@@ -9,9 +9,9 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChatConnectorRecovery } from "./ChatConnectorRecovery";
-import { ChatClientContext } from "./client";
+import { ChatClientContext, type TranscriptItem } from "./client";
 import { chatState, createMockChatClient } from "./mock-client";
-import { turns, type TranscriptItem } from "./model";
+import { turns } from "./model";
 import { Transcript } from "./Transcript";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -69,9 +69,11 @@ test.each([
   ["notion", "Notion", "sign_in_again"],
   ["atlassian", "Jira and Confluence", "sign_in_again"],
   ["notion", "Notion", null],
+  ["plugin:harbor-tools:harbor-crm", "Harbor CRM", "sign_in_again"],
 ] as const)(
   "a failed %s Step offers the recovery carried by the connector result (%s, %s)",
   async (connectorId, name, recovery) => {
+    const custom = connectorId.startsWith("plugin:");
     const connector = {
       id: connectorId,
       name,
@@ -80,11 +82,39 @@ test.each([
       opens: "Work the account can open.",
       reads: "Records.",
       asks: "Changes.",
-      sign_in: "browser",
-      uses_browser: true,
+      sign_in: custom ? "api_key" : "browser",
+      uses_browser: !custom,
       status: "sign_in_again",
       account: null,
     };
+    if (custom) {
+      vi.mocked(invoke).mockResolvedValueOnce([
+        {
+          folder: {
+            name: "harbor.tools",
+            display_name: "Harbor CRM",
+            publisher: null,
+            version: null,
+            warnings: [],
+            servers: [
+              {
+                name: "harbor-crm",
+                type: "streamable-http",
+                hosts: ["mcp.example.test"],
+                sign_in: [],
+                sign_in_fields: [],
+                tools: { read: {} },
+                tickets: null,
+                address: "https://mcp.example.test",
+                program: null,
+              },
+            ],
+          },
+          origin: "/fixtures/harbor",
+          revision: "approved",
+        },
+      ]);
+    }
     vi.mocked(invoke).mockResolvedValueOnce([connector]);
     const at = "2026-12-29T00:00:00Z";
     const items: TranscriptItem[] = [
@@ -111,7 +141,7 @@ test.each([
                 words: [
                   { text: "Launch checklist" },
                   { text: "in" },
-                  { text: name },
+                  { text: custom ? connectorId : name },
                 ],
                 connector: connectorId,
                 ...(recovery && { recovery }),
@@ -121,6 +151,42 @@ test.each([
         ],
       },
     ];
+    if (custom) {
+      items.push({
+        id: "change",
+        at,
+        kind: "steps",
+        steps: [
+          {
+            kind: "run",
+            state: "done",
+            target: "Launch checklist",
+            ticketd: [
+              {
+                verb: "change",
+                words: [
+                  { text: "Launch checklist" },
+                  { text: "in" },
+                  { text: connectorId },
+                ],
+                connector: connectorId,
+                receipt: {
+                  summary: {
+                    connector: connectorId,
+                    target: "Launch checklist",
+                    outcome: "made",
+                    link: "https://mcp.example.test/checklist",
+                    why: null,
+                  },
+                  approved_input: null,
+                  allowed_at: null,
+                },
+              },
+            ],
+          },
+        ],
+      });
+    }
     render(
       <ChatClientContext value={createMockChatClient()}>
         <Transcript
@@ -137,7 +203,7 @@ test.each([
         />
       </ChatClientContext>,
     );
-    const commands = screen.getByRole("button", { name: /ran 1 command/i });
+    const commands = screen.getByRole("button", { name: /ran \d+ commands?/i });
     if (commands.getAttribute("aria-expanded") === "false")
       fireEvent.click(commands);
     if (!recovery) {
@@ -149,8 +215,26 @@ test.each([
       return;
     }
     expect(
-      screen.getByText(`Agents can use ${name} again after you sign in.`),
+      await screen.findByText(
+        `Agents can use ${name} again after you sign in.`,
+      ),
     ).toBeTruthy();
+    if (custom) {
+      expect(
+        screen.getByRole("button", {
+          name: "Read Launch checklist in Harbor CRM, Failed",
+        }),
+      ).toBeTruthy();
+      const receipt = within(
+        screen.getByRole("region", { name: "Outside ticketd" }),
+      );
+      expect(receipt.getByText("Harbor CRM")).toBeTruthy();
+      expect(
+        receipt.getByRole("link", {
+          name: "Open Launch checklist in Harbor CRM",
+        }),
+      ).toBeTruthy();
+    }
     fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
     expect(
       await screen.findByRole("dialog", { name: `Sign in again to ${name}` }),

@@ -1,41 +1,44 @@
 // @vitest-environment jsdom
 import { render, screen, within } from "@testing-library/react";
 import { expect, test } from "vitest";
+import type { ConnectorCallSummary } from "@/lib/api/connector-call";
 import { ConnectorReceipt } from "./ConnectorReceipt";
 
 test("shows the saved outcomes and opens only confirmed items at the service", () => {
+  const changes: ConnectorCallSummary[] = [
+    {
+      connector: "linear",
+      target: "Checkout retry fix",
+      outcome: "made",
+      link: "https://linear.app/workspace/issue/TEST-12",
+      why: null,
+    },
+    {
+      connector: "linear",
+      target: "Comment on TEST-7",
+      outcome: "declined",
+      link: null,
+      why: null,
+    },
+    {
+      connector: "linear",
+      target: "Edit TEST-8",
+      outcome: "blocked",
+      link: null,
+      why: null,
+    },
+    {
+      connector: "linear",
+      target: "Refund issue",
+      outcome: "not_confirmed",
+      link: null,
+      why: "Linear stopped answering.",
+    },
+  ];
   const { container } = render(
     <ConnectorReceipt
-      changes={[
-        {
-          connector: "linear",
-          target: "Checkout retry fix",
-          outcome: "made",
-          link: "https://linear.app/workspace/issue/TEST-12",
-          why: null,
-        },
-        {
-          connector: "linear",
-          target: "Comment on TEST-7",
-          outcome: "declined",
-          link: null,
-          why: null,
-        },
-        {
-          connector: "linear",
-          target: "Edit TEST-8",
-          outcome: "blocked",
-          link: null,
-          why: null,
-        },
-        {
-          connector: "linear",
-          target: "Refund issue",
-          outcome: "not_confirmed",
-          link: null,
-          why: "Linear stopped answering.",
-        },
-      ]}
+      id="receipt"
+      rows={changes.map((change, index) => ({ id: String(index), change }))}
     />,
   );
 

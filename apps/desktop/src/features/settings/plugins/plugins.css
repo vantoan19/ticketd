@@ -60,7 +60,15 @@
   background: var(--surface);
 }
 
-.connector-tool-list:not([hidden]) {
+[data-connector-tool-toggle] > svg {
+  transition: transform var(--dur-enter) var(--ease-out);
+}
+
+[data-connector-tool-toggle][aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+
+.connector-tool-group > .ui-expand > .ui-expand-body {
   padding-inline-start: var(--space-4, 1rem);
   background: var(--muted);
 }
