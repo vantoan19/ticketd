@@ -56,9 +56,8 @@ impl CheckTarget {
         };
         let target = serde_json::from_str(target).ok()?;
         match &target {
-            Self::Name(name) if !name.trim().is_empty() => Some(target),
-            Self::Folder(folder) if folder.is_absolute() => Some(target),
-            _ => None,
+            Self::Name(name) => (!name.trim().is_empty()).then_some(target),
+            Self::Folder(folder) => folder.is_absolute().then_some(target),
         }
     }
 }

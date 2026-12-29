@@ -94,6 +94,12 @@ fn document<T: serde::de::DeserializeOwned>(root: &Path, file: &str) -> Result<T
     serde_json::from_slice(&bytes).map_err(|e| e.to_string())
 }
 
+pub(super) fn manifest_id(folder: &Path) -> Option<String> {
+    let plugin = document::<Value>(folder, "plugin.json").ok()?;
+    let name = plugin.get("name")?.as_str()?;
+    Some(name.replace('.', "-"))
+}
+
 pub fn read(folder: &Path, registry: &ExtensionRegistry) -> Result<Folder, FolderError> {
     inspect(folder, |id| registry.registration_exists(id))
 }

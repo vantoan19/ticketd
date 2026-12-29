@@ -1137,9 +1137,11 @@ fn a_plugin_update_preserves_sign_in_and_blocks_new_or_changed_tools() {
     }"#;
     std::fs::write(&manifest, original).unwrap();
     let plugins = ExtensionRegistry::new(root.path().join("extensions")).plugins();
-    let approved = plugins.add(plugins.prepare(&origin).unwrap()).unwrap();
     let keychain = Arc::new(MemoryKeychain::default());
     let mut workspace = open(&root.path().join("workspace.sqlite3"), &keychain);
+    let approved = plugins
+        .add(plugins.prepare(&origin).unwrap(), &workspace)
+        .unwrap();
     let tool = |name: &str| FolderTool {
         shape: ToolShape {
             name: name.into(),
@@ -1201,7 +1203,7 @@ fn a_plugin_update_preserves_sign_in_and_blocks_new_or_changed_tools() {
     )
     .unwrap();
     let (staged, _) = plugins.prepare_update("harbor").unwrap();
-    let updated = plugins.add(staged).unwrap();
+    let updated = plugins.add(staged, &workspace).unwrap();
     let entry = &updated.folder.servers[0];
     assert!(
         workspace
@@ -1397,13 +1399,15 @@ fn hosted_resume_cannot_pair_an_old_key_with_a_replacement_binding() {
         }"#,
     )
     .unwrap();
-    let registry = ExtensionRegistry::new(root.path().join("extensions")).plugins();
-    let plugin = registry.add(registry.prepare(&origin).unwrap()).unwrap();
-    let server = &plugin.folder.servers[0];
-    let id = ConnectorId::from_plugin(&plugin.folder, &server.name).unwrap();
     let path = root.path().join("workspace.sqlite3");
     let keys = Arc::new(MemoryKeychain::default());
     let mut workspace = open(&path, &keys);
+    let registry = ExtensionRegistry::new(root.path().join("extensions")).plugins();
+    let plugin = registry
+        .add(registry.prepare(&origin).unwrap(), &workspace)
+        .unwrap();
+    let server = &plugin.folder.servers[0];
+    let id = ConnectorId::from_plugin(&plugin.folder, &server.name).unwrap();
 
     let connect = |workspace: &mut Workspace, secret: &str, name: &str| {
         let tool = FolderTool {

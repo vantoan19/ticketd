@@ -288,6 +288,11 @@ impl PluginSource {
     }
 
     pub(super) fn sign_in(&self, by: Asking<'_>) -> Result<ProgramSignIn, SourceError> {
+        if !by.connection.plugin_owner_matches(&self.plugin) {
+            return Err(SourceError::Unavailable(
+                "This saved connection has no verified ownership for this plugin. Add a new connection in Ticket sources.".into(),
+            ));
+        }
         let settings = self.plain(by.settings);
         for field in self
             .server
@@ -321,6 +326,7 @@ impl PluginSource {
             settings,
             secrets,
             connection: by.connection.id.clone().unwrap_or_default(),
+            source_current: by.connection.program_binding(),
         }
     }
 
@@ -332,16 +338,16 @@ impl PluginSource {
         let deadline = Instant::now() + CALL_LIMIT;
         let program = self
             .registry
-            .program_generation_until(
-                &self.plugin,
-                &self.server.name,
+            .ticket_source_program_until(
+                (&self.plugin, &self.server.name),
                 (&self.revision, self.generation),
-                Purpose::TicketSource(sign_in.connection.clone()),
+                sign_in.connection.clone(),
                 Given {
                     settings: &sign_in.settings,
                     secrets: &sign_in.secrets,
                 },
                 until.map_or(deadline, |until| until.min(deadline)),
+                sign_in.source_current.clone(),
             )
             .await
             .map_err(start_error)?;
@@ -1122,6 +1128,7 @@ pub(super) struct ProgramSignIn {
     settings: BTreeMap<String, String>,
     secrets: BTreeMap<String, String>,
     connection: String,
+    source_current: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
 }
 
 #[derive(Default, Serialize, Deserialize)]

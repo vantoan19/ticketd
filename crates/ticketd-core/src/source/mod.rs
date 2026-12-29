@@ -1066,6 +1066,42 @@ impl Workspace {
 
     /// Removes one device-local connection and pauses its tickets until rediscovery.
     pub fn remove_source_connection(&mut self, id: &str) -> Result<(), Error> {
+        // Owned plugin rows must go through the registry to stop live programs.
+        if configured_source(&self.connection, id)?
+            .and_then(|source| source.credential_binding)
+            .is_some_and(|binding| binding.plugin_owner.is_some())
+        {
+            return Err(SourceError::Unavailable(
+                "Disconnect this plugin connection through its source registry.".into(),
+            )
+            .into());
+        }
+        self.forget_source_connection(id)
+    }
+
+    /// Retire just this connection's programs before releasing its key references.
+    pub fn remove_source_connection_with_registry(
+        &mut self,
+        registry: &ExtensionRegistry,
+        id: &str,
+    ) -> Result<(), Error> {
+        if configured_source(&self.connection, id)?.is_none() {
+            return Err(unknown_connection(id));
+        }
+        let _retirement = registry
+            .plugins()
+            .retire_ticket_programs(id)
+            .map_err(|error| {
+                SourceError::shutdown_unconfirmed(
+                    ExtensionLifecycleFailure::ShutdownUnconfirmed,
+                    "Could not confirm the ticket source program stopped",
+                    std::sync::Arc::new(error),
+                )
+            })?;
+        self.forget_source_connection(id)
+    }
+
+    fn forget_source_connection(&self, id: &str) -> Result<(), Error> {
         self.keys.forget(&self.connection, id, |transaction| {
             if configured_source(transaction, id)?.is_none() {
                 return Err(unknown_connection(id));
@@ -1446,7 +1482,7 @@ impl Workspace {
                         (id, name, provider, site, configuration, account, account_key, contract_version, saved_at, derived_configuration, revision)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?9, ?10)",
                     params![id, name, provider, verified.site, serde_json::to_string(&config)?, verified.account,
-                        account_key, CONTRACT_VERSION, serde_json::to_string(&derived)?, uuid::Uuid::new_v4().to_string()],
+                        account_key, CONTRACT_VERSION, derived_with_owner(&derived, engine.plugin_source(provider).map(|plugin| plugin.plugin.as_str()))?, uuid::Uuid::new_v4().to_string()],
                 )?;
             } else {
                 let current =
@@ -1514,7 +1550,9 @@ fn update_saved_configuration(
     }
     transaction.execute(
         "UPDATE source_connections SET configuration = ?2, account = ?3, contract_version = ?4,
-             saved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), derived_configuration = ?5,
+             saved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+             derived_configuration = json_set(?5, '$.ticketd_plugin_owner',
+                 json_extract(derived_configuration, '$.ticketd_plugin_owner')),
              revision = ?6, derived_checked_at = NULL, credential_namespace = ?7 WHERE id = ?1",
         params![
             current.saved.id,
@@ -1773,17 +1811,53 @@ fn remove_connections(db: &rusqlite::Connection, ids: &[&str]) -> Result<(), Err
     Ok(())
 }
 
+// The owner is local Workspace metadata, never supplied by a source program.
+fn derived_with_owner(
+    derived: &DerivedConfiguration,
+    plugin: Option<&str>,
+) -> Result<String, serde_json::Error> {
+    #[derive(serde::Serialize)]
+    struct SavedDerived<'a> {
+        #[serde(flatten)]
+        derived: &'a DerivedConfiguration,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        ticketd_plugin_owner: Option<&'a str>,
+    }
+    serde_json::to_string(&SavedDerived {
+        derived,
+        ticketd_plugin_owner: plugin,
+    })
+}
+
+pub(crate) fn has_foreign_plugin_sources(
+    db: &rusqlite::Connection,
+    plugin: &str,
+    provider: &str,
+) -> Result<bool, Error> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM source_connections WHERE provider = ?1
+         AND json_extract(derived_configuration, '$.ticketd_plugin_owner') IS NOT ?2)",
+        params![provider, plugin],
+        |row| row.get(0),
+    )?)
+}
+
 fn plugin_source_ids(
     db: &rusqlite::Connection,
+    plugin: &str,
     providers: &[String],
 ) -> Result<Vec<String>, Error> {
-    let mut statement =
-        db.prepare("SELECT id FROM source_connections WHERE provider = ?1 ORDER BY id")?;
+    // Older rows may have been created by another source that used the same ID.
+    // Preserve such rows unless this Workspace explicitly recorded ownership.
+    let mut statement = db.prepare(
+        "SELECT id FROM source_connections WHERE provider = ?1
+         AND json_extract(derived_configuration, '$.ticketd_plugin_owner') = ?2 ORDER BY id",
+    )?;
     let mut ids = Vec::new();
     for provider in providers {
         ids.extend(
             statement
-                .query_map([provider], |row| row.get::<_, String>(0))?
+                .query_map(params![provider, plugin], |row| row.get::<_, String>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?,
         );
     }
@@ -1792,18 +1866,20 @@ fn plugin_source_ids(
 
 pub(crate) fn plugin_retained_tickets(
     db: &rusqlite::Connection,
+    plugin: &str,
     providers: &[String],
 ) -> Result<usize, Error> {
-    let ids = plugin_source_ids(db, providers)?;
+    let ids = plugin_source_ids(db, plugin, providers)?;
     let ids: Vec<_> = ids.iter().map(String::as_str).collect();
     Ok(connection_tickets(db, &ids)?.len())
 }
 
 pub(crate) fn remove_plugin_sources(
     db: &rusqlite::Connection,
+    plugin: &str,
     providers: &[String],
 ) -> Result<Vec<uuid::Uuid>, Error> {
-    let ids = plugin_source_ids(db, providers)?;
+    let ids = plugin_source_ids(db, plugin, providers)?;
     let mut references = Vec::new();
     for id in &ids {
         references.extend(crate::keys::Keys::source_references(db, id)?.into_values());

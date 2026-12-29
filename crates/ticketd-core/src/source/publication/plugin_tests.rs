@@ -80,7 +80,7 @@ impl Tracker {
         .unwrap();
         let plugins = registry.plugins();
         let approved = plugins
-            .add(plugins.prepare(folder.path()).unwrap())
+            .add(plugins.prepare(folder.path()).unwrap(), &workspace)
             .unwrap();
         let provider = &approved.folder.servers[0].tickets.as_ref().unwrap().id;
         let mut engine = registry.engine().unwrap();

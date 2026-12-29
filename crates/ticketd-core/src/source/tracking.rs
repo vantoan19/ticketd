@@ -1124,13 +1124,9 @@ fn refresh_failure(
     received_at: &dyn Fn() -> Option<String>,
 ) -> ObservedFailure {
     let SourceError::RateLimited { retry_after_secs } = error else {
-        let lifecycle = match error {
-            SourceError::ExtensionLifecycle { failure, .. } => Some(*failure),
-            _ => None,
-        };
         return ObservedFailure {
             stable: failure_of(error),
-            lifecycle,
+            lifecycle: error.lifecycle_failure(),
         };
     };
     let hold = freshness::RateLimitHold::new(received_at().as_deref(), *retry_after_secs);
@@ -2487,8 +2483,11 @@ impl Workspace {
                 }
                 let code = match (attempt.reporting, found.failure.lifecycle) {
                     (RefreshReporting::Workspace, _) => stable.code.as_str(),
-                    (_, Some(lifecycle)) => lifecycle.desktop_code(),
-                    (_, None)
+                    (
+                        RefreshReporting::DesktopManual | RefreshReporting::Scheduled,
+                        Some(lifecycle),
+                    ) => lifecycle.desktop_code(),
+                    (RefreshReporting::DesktopManual | RefreshReporting::Scheduled, None)
                         if found.scope == FailureScope::Partition
                             && ExtensionLifecycleFailure::is_desktop_code(&stable.code) =>
                     {
@@ -2496,7 +2495,9 @@ impl Workspace {
                         // can report a lifecycle outcome.
                         FailureCode::Unavailable.as_str()
                     }
-                    (_, None) => stable.code.as_str(),
+                    (RefreshReporting::DesktopManual | RefreshReporting::Scheduled, None) => {
+                        stable.code.as_str()
+                    }
                 };
                 failures.push(RefreshFailure {
                     provider: found.provider.clone(),

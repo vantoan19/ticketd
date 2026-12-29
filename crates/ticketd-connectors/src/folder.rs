@@ -561,11 +561,12 @@ mod tests {
         let registry = ExtensionRegistry::new(fixture.path().join("extensions")).plugins();
         let prepared = registry.prepare(&folder).unwrap();
         assert!(registry.list().unwrap().is_empty());
-        let approved = registry.add(prepared).unwrap();
+        let db = fixture.path().join("workspace.sqlite3");
+        let workspace = Workspace::open(&db).unwrap();
+        let approved = registry.add(prepared, &workspace).unwrap();
+        drop(workspace);
         let entry = approved.folder.servers[0].clone();
 
-        let db = fixture.path().join("workspace.sqlite3");
-        drop(Workspace::open(&db).unwrap());
         let session = WorkspaceSession::for_file_with_memory_keys(db).unwrap();
         assert_eq!(
             session
@@ -750,10 +751,13 @@ mod tests {
         )
         .unwrap();
         let registry = ExtensionRegistry::new(root.path().join("extensions")).plugins();
-        let approved = registry.add(registry.prepare(&folder).unwrap()).unwrap();
-        let entry = approved.folder.servers[0].clone();
         let db = root.path().join("workspace.sqlite3");
-        drop(Workspace::open(&db).unwrap());
+        let workspace = Workspace::open(&db).unwrap();
+        let approved = registry
+            .add(registry.prepare(&folder).unwrap(), &workspace)
+            .unwrap();
+        let entry = approved.folder.servers[0].clone();
+        drop(workspace);
         let session = WorkspaceSession::for_file_with_memory_keys(db).unwrap();
         let mut adapter = FolderRemote::new(
             registry.clone(),

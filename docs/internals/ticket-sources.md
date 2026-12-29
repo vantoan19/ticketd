@@ -57,6 +57,16 @@ saved connection revision, account and reference set. The two uses link the
 same keychain references and can replace their own sign-ins independently.
 Keys deletes a shared key only after the last reference is removed.
 
+The Workspace records the approved plugin name when it saves a plugin source
+connection. Approval refuses to claim a provider used by another saved source.
+Older saved rows without a recorded plugin owner stay on the device, including
+their credentials, when a plugin is removed. To use such a row with a plugin,
+add a new plugin source connection with its own verified sign-in.
+
+Removing a saved plugin source connection blocks new starts for that connection
+and waits for its program lease to be released before forgetting its key. Other
+source connections and their saved-key references stay active.
+
 ## Saving credentials
 
 Core Keys keeps the original source references and OS keychain entry names.

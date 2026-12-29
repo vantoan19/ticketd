@@ -232,7 +232,10 @@ pub(super) async fn complete_program_connector(
             "The program returned a tool list that does not match its plugin folder.".into(),
         )
     })?;
-    trial.end().await;
+    trial
+        .end()
+        .await
+        .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
     let account = if entry.tickets.is_some() {
         let trial = registry
             .try_program_at_approval(&plugin, &entry.name, Purpose::Tickets, pending.given())
@@ -241,7 +244,10 @@ pub(super) async fn complete_program_connector(
         let account = ProgramAccount::check(trial.program())
             .await
             .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
-        trial.end().await;
+        trial
+            .end()
+            .await
+            .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
         Some(account)
     } else {
         None
@@ -249,7 +255,9 @@ pub(super) async fn complete_program_connector(
     blocking(move || {
         let view = open_workspace()?
             .complete_program_connector_sign_in(pending, &registry, tools, account)?;
-        registry.end_wait(&plugin.folder.name, &entry.name, Purpose::Tools);
+        registry
+            .end_wait(&plugin.folder.name, &entry.name, Purpose::Tools)
+            .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
         registry.remember_program_tools(&plugin, &entry.name, &inventory);
         plugin_folder_commands::register(&broker, &registry, plugin, entry, changes_recovered)?;
         Ok(view)
@@ -380,11 +388,15 @@ fn disconnect_plugin_connector(
         let (plugin, entry) = plugin_folder_commands::find_connector(&registry, &connector_id)?;
         use ticketd_core::plugins::Purpose;
         if entry.program().is_some() {
-            registry.end_wait(&plugin.folder.name, &entry.name, Purpose::Tools);
+            registry
+                .end_wait(&plugin.folder.name, &entry.name, Purpose::Tools)
+                .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
         }
         let view = open_workspace()?.disconnect_folder_connector(&plugin, &entry)?;
         if entry.program().is_some() {
-            registry.end_wait(&plugin.folder.name, &entry.name, Purpose::Tools);
+            registry
+                .end_wait(&plugin.folder.name, &entry.name, Purpose::Tools)
+                .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
         }
         plugin_folder_commands::register(&broker, &registry, plugin, entry, changes.0)?;
         return Ok(ConnectorView::Folder(Box::new(view)));

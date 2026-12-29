@@ -57,6 +57,178 @@ fn scheduled_refresh_discards_unreadable_approval_results_and_keeps_other_result
 }
 
 #[test]
+fn a_registry_lock_failure_discards_only_its_own_refresh_batch() {
+    mixed_registry_refresh(
+        "extensions/.agent-plugins/.approvals.lock",
+        "fixture-tracker",
+    );
+    mixed_registry_refresh("extensions/.approvals.lock", "z-extension");
+}
+
+#[test]
+fn unreadable_plugin_approval_is_reported_while_extensions_continue() {
+    mixed_registry_refresh(
+        "extensions/.agent-plugins/fixture-tracker.json",
+        "fixture-tracker",
+    );
+}
+
+fn mixed_registry_refresh(damaged_path: &str, rejected_provider: &str) {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    let registry = ExtensionRegistry::new(root.join("extensions"));
+    let extension = refresh_package(root, "z-extension", "Z");
+    install_fixture(&registry, &extension);
+
+    let listener = fixture_listener();
+    let database = root.join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&database).unwrap();
+    let folder = root.join("fixture-tracker");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("plugin.json"), r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json","name":"fixture-tracker"}"#).unwrap();
+    fs::write(folder.join("mcp.json"), r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json","mcpServers":{"tracker":{"type":"stdio","command":"node","args":["server.mjs"],"extensions":{"dev.ticketd":{"tickets":{"place":"Board"}}}}}}"#).unwrap();
+    fs::write(
+        folder.join("server.mjs"),
+        include_str!("../../../../tests/fixtures/plugin-tickets/server.mjs"),
+    )
+    .unwrap();
+    let plugins = registry.plugins();
+    plugins
+        .add(plugins.prepare(&folder).unwrap(), &workspace)
+        .unwrap();
+    let engine = registry.engine().unwrap();
+    for (provider, config) in [
+        ("fixture-tracker", json!({"places": ["docs"]})),
+        (
+            "z-extension",
+            json!({"mode": "normal", "port": listener.local_addr().unwrap().port().to_string()}),
+        ),
+    ] {
+        workspace
+            .add_source_connection(
+                &engine,
+                provider,
+                None,
+                None,
+                &config.as_object().unwrap().clone(),
+            )
+            .unwrap();
+    }
+    let clock = Arc::new(RefreshClock(AtomicU64::new(1_772_323_200)));
+    let coordinator = RefreshCoordinator::new(clock.clone(), RefreshPolicy::default());
+    let open = || Workspace::open(&database);
+    let seed = coordinator.refresh_now(&engine, &open, None).unwrap();
+    assert!(seed.failures.is_empty(), "{:?}", seed.failures);
+    assert_eq!(seed.imported.len(), 2);
+    let retained = workspace
+        .list_tickets()
+        .unwrap()
+        .into_iter()
+        .find(|ticket| ticket.source.as_ref().unwrap().provider != rejected_provider)
+        .unwrap();
+
+    fs::write(root.join("refresh"), "").unwrap();
+    fs::write(
+        root.join("extensions/.agent-plugins/plugin-data/fixture-tracker/edited"),
+        "true",
+    )
+    .unwrap();
+    clock.0.store(1_772_496_000, Ordering::Relaxed);
+    let report = thread::scope(|scope| {
+        let run = scope.spawn(|| coordinator.tick(&engine, &open).unwrap());
+        let connection = fixture_socket(&listener, Duration::from_secs(5));
+        let path = root.join(damaged_path);
+        let backup = path.with_extension("backup");
+        fs::rename(&path, &backup).unwrap();
+        if damaged_path.ends_with(".lock") {
+            fs::create_dir(&path).unwrap();
+        } else {
+            fs::write(&path, b"{").unwrap();
+        }
+        connection.shutdown(Shutdown::Write).unwrap();
+        let Run::Ran(report) = run.join().unwrap() else {
+            panic!("expected both connections to be due");
+        };
+        if damaged_path.ends_with(".lock") {
+            fs::remove_dir(&path).unwrap();
+        } else {
+            fs::remove_file(&path).unwrap();
+        }
+        fs::rename(backup, path).unwrap();
+        report
+    });
+    assert_eq!(report.updated, vec![retained.reference]);
+    let [failure] = report.failures.as_slice() else {
+        panic!(
+            "expected a failed approval check, got {:?}",
+            report.failures
+        );
+    };
+    assert_eq!(failure.provider, rejected_provider);
+    assert_eq!(failure.connection_id.as_deref(), Some(rejected_provider));
+    assert_eq!(
+        coordinator.tick(&engine, &open).unwrap(),
+        Run::Skipped(Skip::NotDue { in_secs: 300 })
+    );
+}
+
+#[test]
+fn a_plugin_cannot_take_ownership_of_a_saved_extension_connection() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    let provider = "prior-tracker";
+    let registry = ExtensionRegistry::new(root.join("extensions"));
+    let extension = root.join("prior-extension");
+    package_for(&extension, provider);
+    install_fixture(&registry, &extension);
+    let keys = crate::keys::Keys::memory();
+    let mut workspace =
+        Workspace::open_with_keys(&root.join("workspace.sqlite3"), keys.clone()).unwrap();
+    let saved = workspace
+        .add_source_connection(
+            &registry.engine().unwrap(),
+            provider,
+            None,
+            None,
+            &json!({"mode":"credential_account","fixture_key":"private-first"})
+                .as_object()
+                .unwrap()
+                .clone(),
+        )
+        .unwrap()
+        .source;
+    let reference = crate::keys::Keys::source_references(&workspace.connection, &saved.id).unwrap()
+        ["fixture_key"];
+    registry.remove(provider).unwrap();
+
+    let folder = root.join("plugin");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("plugin.json"), r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json","name":"prior-tracker"}"#).unwrap();
+    fs::write(folder.join("mcp.json"), r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json","mcpServers":{"tracker":{"type":"stdio","command":"node","extensions":{"dev.ticketd":{"tickets":{"place":"Board"}}}}}}"#).unwrap();
+    let plugins = registry.plugins();
+    let preview = plugins.prepare(&folder).unwrap();
+    let error = plugins.add(preview, &workspace).unwrap_err();
+    assert!(error.to_string().contains("saved ticket source"));
+    assert!(plugins.list().unwrap().is_empty());
+
+    // Simulate a record left by the earlier approval path. Even an already
+    // approved plugin must not delete another source's connection or key.
+    let empty = Workspace::open(&root.join("empty.sqlite3")).unwrap();
+    plugins
+        .add(plugins.prepare(&folder).unwrap(), &empty)
+        .unwrap();
+    let removal = workspace
+        .preview_plugin_removal(&plugins, provider)
+        .unwrap();
+    workspace.remove_plugin(&plugins, &removal).unwrap();
+    assert_eq!(
+        workspace.source_connection(&saved.id).unwrap().config,
+        saved.config
+    );
+    assert_eq!(keys.read(reference).unwrap(), "private-first");
+}
+
+#[test]
 fn extension_partition_warnings_cannot_claim_a_desktop_lifecycle_outcome() {
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path();

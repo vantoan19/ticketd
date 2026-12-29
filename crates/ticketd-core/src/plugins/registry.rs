@@ -223,13 +223,22 @@ impl PluginRegistry {
         prepared.tool_changes = review
             .servers
             .iter()
-            .filter(|server| !server.new_tools.is_empty() || !server.changed_tools.is_empty())
+            .filter(|server| {
+                !server.new_tools.is_empty()
+                    || !server.changed_tools.is_empty()
+                    || !server.removed_tools.is_empty()
+            })
             .map(|server| {
                 (
                     server.name.clone(),
                     ToolChanges {
                         added: server.new_tools.clone(),
-                        changed: server.changed_tools.clone(),
+                        changed: server
+                            .changed_tools
+                            .iter()
+                            .chain(&server.removed_tools)
+                            .cloned()
+                            .collect(),
                     },
                 )
             })
@@ -237,7 +246,11 @@ impl PluginRegistry {
         Ok((prepared, review))
     }
 
-    pub fn add(&self, prepared: PreparedPlugin) -> Result<ApprovedPlugin, FolderError> {
+    pub fn add(
+        &self,
+        prepared: PreparedPlugin,
+        workspace: &crate::Workspace,
+    ) -> Result<ApprovedPlugin, FolderError> {
         let _registry = self.extensions.lock_registry()?;
         let PreparedPlugin {
             registry,
@@ -279,9 +292,27 @@ impl PluginRegistry {
         let mut ticket_providers = previous
             .as_ref()
             .map_or_else(Vec::new, |record| record.ticket_providers.clone());
+        let mut prior_ticket_providers = Vec::new();
         if previous.is_some() {
             let old = self.read_copy(&registry, &id, false)?;
+            add_ticket_providers(&mut prior_ticket_providers, &old.folder);
             add_ticket_providers(&mut ticket_providers, &old.folder);
+        }
+        let mut active_ticket_providers = Vec::new();
+        add_ticket_providers(&mut active_ticket_providers, &folder);
+        for provider in &active_ticket_providers {
+            if !prior_ticket_providers.contains(provider)
+                && crate::source::has_foreign_plugin_sources(
+                    &workspace.connection,
+                    &folder.name,
+                    provider,
+                )
+                .map_err(io::Error::other)?
+            {
+                return Err(FolderError::Refused(format!(
+                    "A saved ticket source already uses {provider:?}. Remove that connection or choose another plugin name."
+                )));
+            }
         }
         add_ticket_providers(&mut ticket_providers, &folder);
         let mut record = Record {
@@ -331,8 +362,17 @@ impl PluginRegistry {
         drop(_approval);
         if let Some(previous) = previous {
             self.end_plugin_wait(&folder.name);
-            remove_package(&registry.join(previous.package.to_string()));
-            let _ = fs::remove_file(pause_marker(&registry, previous.package));
+            match self.approved.lock_programs(&id, true) {
+                Ok(_stopped) => {
+                    remove_package(&registry.join(previous.package.to_string()));
+                    let _ = fs::remove_file(pause_marker(&registry, previous.package));
+                }
+                Err(error) => {
+                    // The approval is already committed. Keep the old files if
+                    // any process could still be using them.
+                    tracing::warn!(error_kind = ?error.kind(), plugin_id = id, "kept previous plugin package while programs stopped");
+                }
+            }
         }
         Ok(ApprovedPlugin {
             folder,
@@ -499,8 +539,8 @@ impl PluginRegistry {
                 let id = path.file_stem()?.to_str()?;
                 match self.read(&registry, id) {
                     Ok(plugin) => Some(plugin),
-                    Err(_) => {
-                        tracing::warn!("could not load a plugin approval");
+                    Err(error) => {
+                        log_damaged_approval(id, &error);
                         None
                     }
                 }
@@ -522,6 +562,8 @@ impl PluginRegistry {
     }
 
     pub fn for_check(&self, target: &super::CheckTarget) -> Result<ApprovedPlugin, FolderError> {
+        let registry = self.approved.registry_dir()?;
+        let _approval = self.approved.lock_approvals(false)?;
         let matches = self.check_records(target)?;
         let id = match matches.as_slice() {
             [id] => id,
@@ -537,8 +579,6 @@ impl PluginRegistry {
                 ));
             }
         };
-        let registry = self.approved.registry_dir()?;
-        let _approval = self.approved.lock_approvals(false)?;
         let plugin = self.read_copy(&registry, id, true)?;
         if let super::CheckTarget::Name(name) = target
             && plugin.folder.name != *name
@@ -570,12 +610,20 @@ impl PluginRegistry {
                 }
                 let registry = self.approved.registry_dir()?;
                 let mut matches = Vec::new();
+                let mut damaged = Vec::new();
                 for (file, bytes) in files {
                     let Some(id) = file.file_stem().and_then(|id| id.to_str()) else {
                         continue;
                     };
-                    let record: Record =
-                        serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+                    let record: Record = match serde_json::from_slice(&bytes) {
+                        Ok(record) => record,
+                        Err(error) => {
+                            let error = FolderError::Storage(io::Error::other(error));
+                            log_damaged_approval(id, &error);
+                            damaged.push(id.to_owned());
+                            continue;
+                        }
+                    };
                     let installed = registry
                         .join(record.package.to_string())
                         .join(super::store::PACKAGE_DIR);
@@ -585,6 +633,13 @@ impl PluginRegistry {
                     {
                         matches.push(id.to_owned());
                     }
+                }
+                if !damaged.is_empty()
+                    && super::folder::manifest_id(path).is_some_and(|id| damaged.contains(&id))
+                {
+                    return Err(FolderError::Storage(io::Error::other(
+                        "The folder's plugin approval could not be read. Check its approval in Settings → Plugins.",
+                    )));
                 }
                 Ok(matches)
             }
@@ -710,10 +765,32 @@ impl PluginRegistry {
         revision: &str,
         generation: Uuid,
     ) -> Option<File> {
-        let registry = self.approved.registry_dir().ok()?;
         let approval = self.approved.lock_approvals(false).ok()?;
-        let record = self.program_record(plugin, revision).ok()?;
-        (record.package == generation && !self.paused(&registry, &record)).then_some(approval)
+        self.current_program_while_locked(plugin, revision, generation)
+            .ok()?
+            .then_some(approval)
+    }
+
+    /// The caller holds this store's approval lock across the local commit.
+    pub(crate) fn current_program_while_locked(
+        &self,
+        plugin: &str,
+        revision: &str,
+        generation: Uuid,
+    ) -> io::Result<bool> {
+        let id = plugin.replace('.', "-");
+        if !valid_plugin_id(&id) {
+            return Ok(false);
+        }
+        let registry = self.approved.registry_dir()?;
+        let record = match self.read_record(&id) {
+            Ok(record) => record,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        Ok(record.revision == revision
+            && record.package == generation
+            && !self.paused(&registry, &record))
     }
 
     /// The most recent complete listing for this approved server. Callers may
@@ -796,11 +873,13 @@ impl PluginRegistry {
         if !valid_plugin_id(&id) {
             return Err(StartError::NotApproved);
         }
-        let bytes = self
-            .approved
-            .read_record(&id)
-            .map_err(|_| StartError::NotApproved)?;
-        let record: Record = serde_json::from_slice(&bytes).map_err(|_| StartError::NotApproved)?;
+        let record = self.read_record(&id).map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                StartError::NotApproved
+            } else {
+                StartError::NotStarted(format!("The plugin approval could not be read: {error}"))
+            }
+        })?;
         if record.revision != revision || record.removing.is_some() {
             return Err(StartError::NotApproved);
         }
@@ -808,7 +887,7 @@ impl PluginRegistry {
     }
 
     /// Called after removing a plugin approval and ending its processes.
-    pub fn remove_program_data(&self, plugin: &str) -> Result<(), FolderError> {
+    fn remove_program_data(&self, plugin: &str) -> Result<(), FolderError> {
         let id = plugin.replace('.', "-");
         if !valid_plugin_id(&id) {
             return Err(io::Error::other("Invalid plugin name.").into());
@@ -834,7 +913,8 @@ impl PluginRegistry {
     }
 
     fn read_record(&self, id: &str) -> io::Result<Record> {
-        serde_json::from_slice(&self.approved.read_record(id)?).map_err(io::Error::other)
+        serde_json::from_slice(&self.approved.read_record(id)?)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
     }
 
     fn write_record(&self, id: &str, record: &Record) -> io::Result<()> {
@@ -1026,6 +1106,16 @@ fn checked_id(name: &str) -> Result<String, FolderError> {
     } else {
         Err(FolderError::Refused("Invalid plugin name.".into()))
     }
+}
+
+fn log_damaged_approval(id: &str, error: &FolderError) {
+    let error_kind = match error {
+        FolderError::Refused(_) => "refused",
+        FolderError::NothingToUse(_) => "nothing_to_use",
+        FolderError::Storage(_) => "storage",
+    };
+    let plugin_id = valid_plugin_id(id).then_some(id);
+    tracing::warn!(error_kind, plugin_id, "could not load a plugin approval");
 }
 
 fn valid_plugin_id(id: &str) -> bool {
