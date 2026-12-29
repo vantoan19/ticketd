@@ -24,8 +24,8 @@ use crate::chat_view::{LinkedRecord, Summary};
 use crate::chats::{
     Answer, AttachmentInput, AttentionChats, BranchChatInput, ChatFailure, Chats, CloseAction,
     Created, DocumentSelection, FolderFile, HarnessStatus, HistorySelection, LinkRef, NewChatInput,
-    Opened, Overview, QueueEditSave, QueueEditStatus, QueuedDraft, QuitAction, Restored, Retention,
-    UncertainDecision, close_action, quit_action,
+    Opened, Overview, OverviewCheck, QueueEditSave, QueueEditStatus, QueuedDraft, QuitAction,
+    Restored, Retention, UncertainDecision, close_action, quit_action,
 };
 use crate::quick_capture_prefs::QuickCaptureSettings;
 use crate::ticket_agents::TicketAgentView;
@@ -216,15 +216,18 @@ pub fn on_notification_click(app: &AppHandle) {
         let Some(chat_id) = chat_id else {
             return;
         };
-        let archived = bridge.chats.chat_retention(&chat_id).unwrap_or("active");
         show_window(&handle);
-        let _ = handle.emit(
-            OPEN_EVENT,
-            OpenRequest {
-                chat_id,
-                retention: archived,
-            },
-        );
+        let chats = bridge.chats.clone();
+        let emit_handle = handle.clone();
+        tauri::async_runtime::spawn(async move {
+            let lookup_id = chat_id.clone();
+            let retention = blocking(move || chats.chat_retention(&lookup_id))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or("active");
+            let _ = emit_handle.emit(OPEN_EVENT, OpenRequest { chat_id, retention });
+        });
     });
 }
 
@@ -413,21 +416,29 @@ pub fn watch_overview(app: &AppHandle) {
             }
             changed.borrow_and_update();
             // Nothing was written and no live state moved: nothing to read, unless a
-            // quiet window has ended.
-            let written = {
-                let chats = chats.clone();
-                blocking(move || chats.digest()).await.ok().flatten()
-            };
+            // quiet window has ended. Check and build the bundle under one checkout.
             let due = notifier.deadline().is_some_and(|at| at <= Instant::now());
-            if written.is_none() || (written == seen && !due && !projects_changed) {
-                continue;
-            }
-            seen = written;
-            let Ok(bundle_result) = ({
+            let force = due || projects_changed;
+            let Ok((prev_seen, check)) = ({
                 let chats = chats.clone();
-                blocking(move || chats.overview_bundle(true)).await
+                let prev_seen = seen.take();
+                blocking(move || {
+                    let check = chats.overview_bundle_if_changed(prev_seen.as_ref(), force, true);
+                    (prev_seen, check)
+                })
+                .await
             }) else {
                 continue;
+            };
+            let bundle_result = match check {
+                OverviewCheck::Unavailable | OverviewCheck::Unchanged => {
+                    seen = prev_seen;
+                    continue;
+                }
+                OverviewCheck::Changed { digest, bundle } => {
+                    seen = Some(digest);
+                    bundle
+                }
             };
             let Ok(bundle) = bundle_result else {
                 // A label or sub-agent link change waits for the overview too: try again soon.
@@ -1499,7 +1510,26 @@ pub fn show_window(app: &AppHandle) {
 #[tauri::command]
 pub fn close_keeps_running(app: AppHandle, bridge: State<'_, ChatBridge>) -> bool {
     let prefs = crate::quick_capture_prefs::current(&app);
-    page_close_keeps_running(&bridge, &prefs)
+    let keeps = page_close_keeps_running(&bridge, &prefs);
+    if keeps {
+        let chat_keeps = cached_chat_close_action(&bridge) == CloseAction::KeepRunning;
+        let overview = bridge.chats.cached_overview().unwrap_or(Overview {
+            working: bridge.chats.working(),
+            ..Overview::default()
+        });
+        let chats = bridge.chats.clone();
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(window) = handle.get_webview_window("main")
+                && window.is_visible().unwrap_or(false)
+            {
+                let _ = window.hide();
+                chats.notify_usage_activity();
+                tray::hide_main_with_overview(&handle, &overview, chat_keeps);
+            }
+        });
+    }
+    keeps
 }
 
 /// The page asks this once per close, after the shell's own close handling. A confirmed
@@ -1513,6 +1543,11 @@ fn page_close_keeps_running(bridge: &ChatBridge, prefs: &QuickCaptureSettings) -
 
 fn chat_close_action(bridge: &ChatBridge) -> CloseAction {
     let (stopping, automations_on, continues_scheduled) = bridge.chats.close_check();
+    close_action(stopping, automations_on || continues_scheduled)
+}
+
+fn cached_chat_close_action(bridge: &ChatBridge) -> CloseAction {
+    let (stopping, automations_on, continues_scheduled) = bridge.chats.cached_close_check();
     close_action(stopping, automations_on || continues_scheduled)
 }
 
@@ -1647,7 +1682,7 @@ pub fn on_run_event(app: &AppHandle, event: &RunEvent) {
             let chat_close = if quit_confirmed {
                 CloseAction::Exit
             } else {
-                chat_close_action(&bridge)
+                cached_chat_close_action(&bridge)
             };
             if tray::close_decision(&prefs, chat_close, quit_confirmed) == CloseDecision::HideToTray
             {

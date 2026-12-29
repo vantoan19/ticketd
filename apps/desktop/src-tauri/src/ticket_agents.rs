@@ -262,6 +262,21 @@ impl Facts {
 type Summarize<'a> = dyn Fn(&Chat, &ChatLive) -> Outcome<Summary> + 'a;
 type SnapshotLoader<'a> = dyn Fn(&str) -> Outcome<Arc<ChatSnapshot>> + 'a;
 
+fn in_read_scope<T>(workspace: &Workspace, read: impl FnOnce() -> Outcome<T>) -> Outcome<T> {
+    let mut outcome = None;
+    workspace.read(|_| {
+        outcome = Some(read());
+        Ok(())
+    })?;
+    outcome.unwrap_or_else(|| {
+        Err(crate::chats::ChatFailure {
+            code: "failed",
+            message: "read scope did not run".to_owned(),
+            prepared_worktree: None,
+        })
+    })
+}
+
 /// Reads the agents of tickets from the Chats on this computer.
 pub struct Reader<'a> {
     workspace: &'a Workspace,
@@ -273,14 +288,20 @@ pub struct Reader<'a> {
     summarize: &'a Summarize<'a>,
     snapshot_loader: Option<&'a SnapshotLoader<'a>>,
     ticket_references: HashMap<String, String>,
+    missing_ticket_references: HashSet<String>,
     facts: HashMap<String, Rc<Facts>>,
     work: Vec<TicketWorkAttempt>,
+    work_by_ticket: HashMap<String, Vec<usize>>,
     owners: HashSet<Owner>,
     /// The writers of the tickets [`Reader::all`] is about to ask for, read together.
     writers: HashMap<String, Vec<TicketWritingAgent>>,
     /// Tickets known by [`Reader::all`] to have running linked sub-agents, so
     /// [`Reader::agents`] can skip `ticket_linked_sub_agents` for other tickets.
     has_running_linked_sub_agents: Option<HashSet<String>>,
+    /// Memoized `ticket_linked_sub_agents` per ticket ID.
+    linked_sub_agents: HashMap<String, Vec<(String, String)>>,
+    /// Memoized `ticket_start_agent` per `(chat_id, ticket_id)`.
+    started_agents: HashMap<(String, String), Option<String>>,
 }
 
 impl<'a> Reader<'a> {
@@ -311,6 +332,13 @@ impl<'a> Reader<'a> {
                     .get(&attempt.chat_id)
                     .is_some_and(|chat| !chat.interactions.is_empty())
         }));
+        let mut work_by_ticket: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, attempt) in work.iter().enumerate() {
+            work_by_ticket
+                .entry(attempt.ticket_id.clone())
+                .or_default()
+                .push(index);
+        }
         let mut chats_by_id = HashMap::with_capacity(chats.len());
         let mut chats_by_ticket: HashMap<&'a str, Vec<&'a str>> = HashMap::new();
         for chat in chats {
@@ -333,11 +361,15 @@ impl<'a> Reader<'a> {
             summarize,
             snapshot_loader: None,
             ticket_references: HashMap::new(),
+            missing_ticket_references: HashSet::new(),
             facts: HashMap::new(),
             work,
+            work_by_ticket,
             owners,
             writers: HashMap::new(),
             has_running_linked_sub_agents: None,
+            linked_sub_agents: HashMap::new(),
+            started_agents: HashMap::new(),
         })
     }
 
@@ -388,6 +420,10 @@ impl<'a> Reader<'a> {
 
     /// The agents at work on one ticket, in display order.
     pub fn agents(&mut self, ticket_id: &str, reference: &str) -> Outcome<Vec<TicketAgentView>> {
+        in_read_scope(self.workspace, || self.agents_in(ticket_id, reference))
+    }
+
+    fn agents_in(&mut self, ticket_id: &str, reference: &str) -> Outcome<Vec<TicketAgentView>> {
         let linked: Vec<&'a str> = self
             .chats_by_ticket
             .get(ticket_id)
@@ -415,8 +451,21 @@ impl<'a> Reader<'a> {
             .as_ref()
             .is_none_or(|tickets| tickets.contains(ticket_id))
         {
-            for linked_sub in self.workspace.ticket_linked_sub_agents(ticket_id)? {
-                wanted.push((linked_sub.chat_id, Some(linked_sub.sub_agent_id)));
+            if let Some(cached) = self.linked_sub_agents.get(ticket_id) {
+                for (chat_id, sub_agent_id) in cached {
+                    wanted.push((chat_id.clone(), Some(sub_agent_id.clone())));
+                }
+            } else {
+                let found: Vec<(String, String)> = self
+                    .workspace
+                    .ticket_linked_sub_agents(ticket_id)?
+                    .into_iter()
+                    .map(|linked_sub| (linked_sub.chat_id, linked_sub.sub_agent_id))
+                    .collect();
+                for (chat_id, sub_agent_id) in &found {
+                    wanted.push((chat_id.clone(), Some(sub_agent_id.clone())));
+                }
+                self.linked_sub_agents.insert(ticket_id.to_owned(), found);
             }
         }
         for chat_id in linked {
@@ -461,13 +510,13 @@ impl<'a> Reader<'a> {
                 rows.push((view, facts.summary.updated_at.clone()));
             }
         }
-        let work: Vec<_> = self
-            .work
-            .iter()
-            .filter(|work| work.ticket_id == ticket_id)
+        let work_indices = self
+            .work_by_ticket
+            .get(ticket_id)
             .cloned()
-            .collect();
-        for attempt in work {
+            .unwrap_or_default();
+        for index in work_indices {
+            let attempt = self.work[index].clone();
             if let Some(chat) = self.chats_by_id.get(attempt.chat_id.as_str()).copied() {
                 let facts = self.facts(chat)?;
                 if let Some(view) = facts.work_view(&attempt) {
@@ -478,9 +527,16 @@ impl<'a> Reader<'a> {
         order(&mut rows);
         let mut agents: Vec<TicketAgentView> = rows.into_iter().map(|(view, _)| view).collect();
         for view in agents.iter_mut().filter(|view| view.sub_agent.is_none()) {
-            view.started_agent_id = self
-                .workspace
-                .ticket_start_agent(&view.chat_id, ticket_id)?;
+            let key = (view.chat_id.clone(), ticket_id.to_owned());
+            if let Some(started) = self.started_agents.get(&key) {
+                view.started_agent_id = started.clone();
+            } else {
+                let started = self
+                    .workspace
+                    .ticket_start_agent(&view.chat_id, ticket_id)?;
+                self.started_agents.insert(key, started.clone());
+                view.started_agent_id = started;
+            }
         }
         Ok(agents)
     }
@@ -488,6 +544,10 @@ impl<'a> Reader<'a> {
     /// Every ticket that has agents at work now, with them: what a change of the label
     /// anywhere is read from.
     pub fn all(&mut self) -> Outcome<Vec<(String, Vec<TicketAgentView>)>> {
+        in_read_scope(self.workspace, || self.all_in())
+    }
+
+    fn all_in(&mut self) -> Outcome<Vec<(String, Vec<TicketAgentView>)>> {
         let mut tickets: BTreeMap<String, String> = BTreeMap::new();
         // A Chat whose main turn ended can still hold a sub-agent's request: its tickets
         // are candidates too, and `agents` leaves out the ones with no one at work.
@@ -538,13 +598,20 @@ impl<'a> Reader<'a> {
         }
         self.has_running_linked_sub_agents = Some(has_running_linked);
         for attempt in &self.work {
-            if !tickets.contains_key(&attempt.ticket_id) {
+            if !tickets.contains_key(&attempt.ticket_id)
+                && !self.missing_ticket_references.contains(&attempt.ticket_id)
+            {
                 if let Some(reference) = self.ticket_references.get(&attempt.ticket_id) {
                     tickets.insert(attempt.ticket_id.clone(), reference.clone());
                 } else if let Some(reference) =
                     self.workspace.ticket_reference_of(&attempt.ticket_id)?
                 {
+                    self.ticket_references
+                        .insert(attempt.ticket_id.clone(), reference.clone());
                     tickets.insert(attempt.ticket_id.clone(), reference);
+                } else {
+                    self.missing_ticket_references
+                        .insert(attempt.ticket_id.clone());
                 }
             }
         }
@@ -555,7 +622,7 @@ impl<'a> Reader<'a> {
         };
         let mut all = Vec::new();
         for (id, reference) in tickets {
-            let agents = self.agents(&id, &reference)?;
+            let agents = self.agents_in(&id, &reference)?;
             if !agents.is_empty() {
                 all.push((id, agents));
             }

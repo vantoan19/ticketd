@@ -20,8 +20,8 @@ use ticketd_core::{
     },
     sync::{
         AttachmentAvailability, AttachmentDownload, MAX_FILE_BYTES, S3Binding, SetupOptions,
-        SyncChoice, SyncConflict, SyncConnection, SyncDevice, SyncItem, SyncNotice, SyncProvider,
-        SyncRecovery, SyncResolution, SyncSettings, SyncStatus, SyncUploadProgress,
+        SyncChoice, SyncConflict, SyncDevice, SyncItem, SyncNotice, SyncProvider, SyncRecovery,
+        SyncResolution, SyncSettings, SyncStatus, SyncUploadProgress,
         remote::{RemoteError, RemoteKey, RemoteKind, RemoteRevision, RemoteStorage},
     },
 };
@@ -1555,35 +1555,49 @@ fn read_desktop_status(scheduler: &Scheduler) -> Outcome<DesktopSyncStatus> {
     })
 }
 
-fn read_desktop_status_and_fingerprint(
+struct StatusSnapshot {
+    status: DesktopSyncStatus,
+    fingerprint: Option<ticketd_core::sync::SyncStatusFingerprint>,
+}
+
+fn read_desktop_status_if_changed(
     scheduler: &Scheduler,
-) -> Outcome<(
-    DesktopSyncStatus,
-    Option<ticketd_core::sync::SyncStatusFingerprint>,
-)> {
+    idle_and_quiet: bool,
+    shown_fp: Option<&ticketd_core::sync::SyncStatusFingerprint>,
+) -> Outcome<Option<StatusSnapshot>> {
     let workspace = open_workspace()?;
-    let status = workspace.sync_status()?;
-    let fingerprint = workspace.sync_status_fingerprint()?;
+    let (status, fingerprint) = workspace.read(|workspace| {
+        if idle_and_quiet {
+            let fp = workspace.sync_status_fingerprint()?;
+            if fp.is_some() && fp.as_ref() == shown_fp {
+                return Ok((None, fp));
+            }
+            let status = workspace.sync_status()?;
+            return Ok((Some(status), fp));
+        }
+        let status = workspace.sync_status()?;
+        let fp = workspace.sync_status_fingerprint()?;
+        Ok((Some(status), fp))
+    })?;
+    let Some(status) = status else {
+        return Ok(None);
+    };
     let pass = scheduler.pass_status();
-    Ok((
-        DesktopSyncStatus {
+    Ok(Some(StatusSnapshot {
+        status: DesktopSyncStatus {
             status,
             syncing: pass.running,
             upload_progress: pass.upload_progress,
         },
         fingerprint,
-    ))
-}
-
-fn status_fingerprint() -> Outcome<Option<ticketd_core::sync::SyncStatusFingerprint>> {
-    open_workspace()?
-        .sync_status_fingerprint()
-        .map_err(Into::into)
+    }))
 }
 
 /// Tells the interface the sync status each time it changes, so no view polls it.
-/// It is read when something may have changed it (a local change, a sync command,
-/// a run), every two seconds while connected, and otherwise at the idle fallback.
+/// It wakes reactively via `wake::CHANGED` on local changes, sync commands, and
+/// pass transitions, polling every two seconds only while a sync pass, upload,
+/// first sync, or attachment download is active, and sleeping until `wake::IDLE`
+/// while idle.
 pub fn publish_status(app: tauri::AppHandle, scheduler: Arc<Scheduler>) {
     use tauri::Emitter;
     let spawned = std::thread::Builder::new()
@@ -1602,28 +1616,31 @@ pub fn publish_status(app: tauri::AppHandle, scheduler: Arc<Scheduler>) {
                         && current.status.attachment_downloads.count == 0
                         && current.status.first_sync.is_none()
                 });
-                let next_fp = if idle_and_quiet {
-                    status_fingerprint().ok().flatten()
-                } else {
-                    None
-                };
-                let unchanged = idle_and_quiet && next_fp.is_some() && next_fp == shown_fp;
-                if !unchanged {
-                    // A failed read keeps what is shown; the next one tries again.
-                    if let Ok((status, fp)) = read_desktop_status_and_fingerprint(&scheduler) {
-                        shown_fp = fp;
-                        if shown.as_ref() != Some(&status) {
-                            if let Err(error) = app.emit(STATUS_EVENT, &status) {
-                                tracing::warn!(%error, "could not send the sync status");
-                            }
-                            shown = Some(status);
+                // A failed read keeps what is shown; the next one tries again.
+                if let Ok(Some(StatusSnapshot {
+                    status,
+                    fingerprint,
+                })) =
+                    read_desktop_status_if_changed(&scheduler, idle_and_quiet, shown_fp.as_ref())
+                {
+                    shown_fp = fingerprint;
+                    if shown.as_ref() != Some(&status) {
+                        if let Err(error) = app.emit(STATUS_EVENT, &status) {
+                            tracing::warn!(%error, "could not send the sync status");
                         }
+                        shown = Some(status);
                     }
                 }
-                let connected = shown
-                    .as_ref()
-                    .is_some_and(|status| status.status.connection != SyncConnection::NotConnected);
-                let wait = if connected {
+                let latest_pass = scheduler.pass_status();
+                let active = latest_pass.running
+                    || latest_pass.upload_progress.is_some()
+                    || shown.as_ref().is_none_or(|current| {
+                        current.syncing
+                            || current.upload_progress.is_some()
+                            || current.status.attachment_downloads.count > 0
+                            || current.status.first_sync.is_some()
+                    });
+                let wait = if active {
                     STATUS_READ
                 } else {
                     crate::wake::IDLE

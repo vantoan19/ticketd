@@ -64,28 +64,30 @@ pub struct StorageWorktreeRemovalPreview {
 pub async fn worktree_storage_list() -> Result<Vec<StorageWorktree>, BridgeFailure> {
     blocking(|| {
         let workspace = open_workspace()?;
-        let projects: HashMap<_, _> = workspace
-            .list_projects()?
-            .into_iter()
-            .map(|project| (project.id, (project.name, project.archived)))
-            .collect();
-        Ok(workspace
-            .managed_worktrees()?
-            .into_iter()
-            .map(|worktree| {
-                let project = projects.get(&worktree.project_id);
-                StorageWorktree {
-                    in_use: if worktree.availability == WorktreeAvailability::Available {
-                        workspace.managed_worktree_in_use(worktree.id).ok()
-                    } else {
-                        None
-                    },
-                    project_name: project.map(|(name, _)| name.clone()),
-                    project_archived: project.is_some_and(|(_, archived)| *archived),
-                    worktree,
-                }
-            })
-            .collect())
+        let worktrees = workspace.managed_worktrees()?;
+        Ok(workspace.read(|workspace| {
+            let projects: HashMap<_, _> = workspace
+                .list_projects()?
+                .into_iter()
+                .map(|project| (project.id, (project.name, project.archived)))
+                .collect();
+            Ok(worktrees
+                .into_iter()
+                .map(|worktree| {
+                    let project = projects.get(&worktree.project_id);
+                    StorageWorktree {
+                        in_use: if worktree.availability == WorktreeAvailability::Available {
+                            workspace.managed_worktree_in_use(worktree.id).ok()
+                        } else {
+                            None
+                        },
+                        project_name: project.map(|(name, _)| name.clone()),
+                        project_archived: project.is_some_and(|(_, archived)| *archived),
+                        worktree,
+                    }
+                })
+                .collect())
+        })?)
     })
     .await
     .map_err(BridgeFailure::from)?
