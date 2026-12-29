@@ -262,3 +262,41 @@ async fn stopping_a_chat_before_transport_refuses_the_read_even_after_a_new_admi
     assert_eq!(service.reads.load(Ordering::SeqCst), 0);
     assert!(workspace.has_connector_call(&chat_id, None, id).unwrap());
 }
+
+#[tokio::test]
+async fn an_unavailable_workspace_is_distinct_from_a_chat_without_an_active_turn() {
+    let service = Arc::new(SlowService {
+        arrived: Notify::new(),
+        release: Semaphore::new(0),
+        reads: AtomicUsize::new(0),
+    });
+    let unavailable = Arc::new(ReadBroker::new(
+        Arc::new(|| Err(ticketd_core::Error::Chat("private fixture detail".into()))),
+        [("fixture", service.clone() as Arc<dyn ReadServer>)].into(),
+    ));
+    let reply = unavailable
+        .answers(admission("fixture-chat"), read_call("fixture"))
+        .await;
+    assert!(matches!(&reply, AppReply::Error { code, .. } if code == "workspace_error"));
+    assert!(!format!("{reply:?}").contains("private fixture detail"));
+
+    let (_folder, mut workspace, chat, _service, broker) = setup();
+    workspace
+        .record_chat_observations(
+            &chat,
+            vec![ChatObservation::TurnEnded {
+                turn_id: "test-turn".into(),
+                state: ticketd_core::ChatTurnState::Completed,
+                detail: None,
+                problem: None,
+                problem_resets_at: None,
+                ending: None,
+            }],
+        )
+        .unwrap();
+    assert!(matches!(
+        broker.answers(admission(&chat), read_call("fixture")).await,
+        AppReply::Error { code, .. } if code == "no_active_chat"
+    ));
+    assert_eq!(service.reads.load(Ordering::SeqCst), 0);
+}

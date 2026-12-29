@@ -17,6 +17,7 @@ pub struct Development {
 }
 
 const TITLE: &str = "Launch checklist";
+const MAX_SERVER_ANSWER_BYTES: usize = 16 * 1024 * 1024;
 const NOTE_ID: &str = "launch";
 const NOTE: &str = "Launch checklist\n\nConfirm support coverage, review the release notes, and verify the rollback procedure.\n";
 
@@ -136,7 +137,25 @@ impl ReadServer for Development {
                     .map_err(|_| ReadError::invalid("Give a note ID."))?;
                 tokio::time::sleep(Duration::from_millis(read.delay_ms)).await;
                 permit.check()?;
-                self.note()?.repeat(read.repeat)
+                let note = self.note()?;
+                let Some(whole_limit) = MAX_SERVER_ANSWER_BYTES.checked_div(note.len()) else {
+                    return Ok(ReadAnswer {
+                        text: note,
+                        link: None,
+                    });
+                };
+                let whole = read.repeat.min(whole_limit);
+                let tail = if whole < read.repeat {
+                    note.floor_char_boundary(MAX_SERVER_ANSWER_BYTES % note.len())
+                } else {
+                    0
+                };
+                let mut text = String::with_capacity(whole * note.len() + tail);
+                for _ in 0..whole {
+                    text.push_str(&note);
+                }
+                text.push_str(&note[..tail]);
+                text
             };
             Ok(ReadAnswer { text, link: None })
         })
@@ -215,5 +234,50 @@ impl DevelopmentChanges for Development {
                 link: None,
             })
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[tokio::test]
+    async fn repeated_development_text_stops_at_the_server_limit_on_a_character_boundary() {
+        use crate::reads::{ReadAdmission, ReadCaller};
+        use std::sync::Arc;
+        use tokio::sync::watch;
+
+        let admission = ReadAdmission {
+            caller: ReadCaller {
+                chat_id: "development-fixture".into(),
+                participant_id: None,
+                run_id: None,
+                agent_id: None,
+                advice_lead_chat_id: None,
+            },
+            while_current: Arc::new(|effect| {
+                effect();
+                true
+            }),
+        };
+        let permit = ReadPermit {
+            admission: &admission,
+            shutdown: &watch::channel(false).0,
+        };
+        let server = Development::default();
+        let input = json!({"id": NOTE_ID, "text": "€".repeat(4096)});
+        let note =
+            DevelopmentChanges::prepare(&server, CHANGE_TOOL, input.as_object().unwrap().clone())
+                .unwrap();
+        server.send_once(note).unwrap().await.unwrap();
+
+        let input = json!({"id": NOTE_ID, "repeat": 1400});
+        let read =
+            ReadServer::prepare(&server, "read_note", input.as_object().unwrap().clone()).unwrap();
+        let answer = server.read(&read, &permit).await.unwrap();
+        assert_eq!(answer.text.len(), 16 * 1024 * 1024 - 1);
+        assert!(answer.text.chars().all(|c| c == '€'));
     }
 }

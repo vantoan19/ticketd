@@ -30,7 +30,7 @@ pub(super) const MIGRATION: Migration = Migration {
                  target TEXT NOT NULL, link TEXT, why TEXT,
                  started_at TEXT NOT NULL, ended_at TEXT, sent_at TEXT,
                  generation TEXT, fingerprint BLOB, place TEXT,
-                 answer TEXT, truncated INTEGER, next TEXT,
+                 next TEXT,
                  CHECK (state NOT IN ('waiting','sending') OR
                      (generation IS NOT NULL AND fingerprint IS NOT NULL AND place IS NOT NULL)),
                  CHECK (kind <> 'read' OR state IN ('made','not_made','blocked')),
@@ -86,7 +86,7 @@ pub(super) const MIGRATION: Migration = Migration {
     ],
 };
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ChangeOwner {
     pub chat_id: String,
     pub run_id: Option<String>,
@@ -115,11 +115,10 @@ pub enum ChangeStart {
     Unavailable,
 }
 
+#[derive(Clone)]
 pub enum ChangeEnd {
     Made {
-        answer: String,
         link: Option<String>,
-        truncated: bool,
     },
     NotMade {
         why: &'static str,
@@ -136,8 +135,6 @@ pub struct ChangeRecord {
     pub link: Option<String>,
     pub why: Option<String>,
     pub next: Option<String>,
-    pub answer: Option<String>,
-    pub truncated: bool,
 }
 
 const UNKNOWN_NEXT: &str =
@@ -271,7 +268,7 @@ impl Workspace {
         let result = self
             .connection
             .query_row(
-                "SELECT id, state, link, why, next, answer, coalesce(truncated, 0)
+                "SELECT id, state, link, why, next
              FROM connector_calls
              WHERE id = COALESCE((SELECT call_id FROM connector_call_aliases WHERE id = ?1), ?1)
                AND kind <> 'read' AND chat_id = ?2 AND run_id IS ?3 AND generation = ?4",
@@ -288,14 +285,12 @@ impl Workspace {
                         row.get(2)?,
                         row.get(3)?,
                         row.get(4)?,
-                        row.get(5)?,
-                        row.get(6)?,
                     ))
                 },
             )
             .optional()?;
         result
-            .map(|(id, state, link, why, next, answer, truncated)| {
+            .map(|(id, state, link, why, next)| {
                 let state = match state.as_str() {
                     "waiting" | "sending" => CallState::Waiting,
                     "made" => CallState::Made,
@@ -311,8 +306,6 @@ impl Workspace {
                     link,
                     why,
                     next,
-                    answer,
-                    truncated,
                 })
             })
             .transpose()
@@ -364,9 +357,7 @@ fn blocked_at(
 
 struct Terminal {
     state: CallState,
-    answer: Option<String>,
     link: Option<String>,
-    truncated: bool,
     why: Option<&'static str>,
     next: Option<&'static str>,
 }
@@ -375,9 +366,7 @@ impl Terminal {
     fn blocked() -> Self {
         Self {
             state: CallState::Blocked,
-            answer: None,
             link: None,
-            truncated: false,
             why: Some(APPROVAL_WHY),
             next: Some(UNKNOWN_NEXT),
         }
@@ -387,31 +376,21 @@ impl Terminal {
 impl From<ChangeEnd> for Terminal {
     fn from(end: ChangeEnd) -> Self {
         match end {
-            ChangeEnd::Made {
-                answer,
-                link,
-                truncated,
-            } => Self {
+            ChangeEnd::Made { link } => Self {
                 state: CallState::Made,
-                answer: Some(answer),
                 link,
-                truncated,
                 why: None,
                 next: None,
             },
             ChangeEnd::NotMade { why, next } => Self {
                 state: CallState::NotMade,
-                answer: None,
                 link: None,
-                truncated: false,
                 why: Some(why),
                 next: Some(next),
             },
             ChangeEnd::NotConfirmed { why } => Self {
                 state: CallState::NotConfirmed,
-                answer: None,
                 link: None,
-                truncated: false,
                 why: Some(why),
                 next: Some(UNKNOWN_NEXT),
             },
@@ -425,19 +404,11 @@ fn finish(db: &Connection, id: &str, end: &Terminal) -> Result<(), Error> {
         .query_row(
             &format!(
                 "UPDATE connector_calls SET state = ?2, ended_at = {NOW}, link = ?3, why = ?4,
-                 answer = ?5, truncated = ?6, next = ?7
+                 next = ?5
                  WHERE id = ?1 AND state IN ('waiting','sending') AND kind <> 'read'
                  RETURNING chat_id, turn_id, connector, tool, target"
             ),
-            params![
-                id,
-                state,
-                end.link,
-                end.why,
-                end.answer,
-                end.truncated,
-                end.next
-            ],
+            params![id, state, end.link, end.why, end.next],
             |row| {
                 Ok((
                     row.get::<_, String>(0)?,
@@ -470,7 +441,9 @@ fn finish(db: &Connection, id: &str, end: &Terminal) -> Result<(), Error> {
             state: match end.state {
                 CallState::Made => ChatToolState::Completed,
                 CallState::NotConfirmed => ChatToolState::Unknown,
-                _ => ChatToolState::Failed,
+                CallState::NotMade | CallState::Blocked | CallState::Waiting => {
+                    ChatToolState::Failed
+                }
             },
             output: None,
         },
