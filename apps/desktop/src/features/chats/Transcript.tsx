@@ -2116,7 +2116,7 @@ const TurnView = memo(function TurnView({
       (row) => row.kind === "step" && row.step.state === "running",
     );
   const liveResults = liveResultsBeforeWork ? (
-    <Card className="chat-results-card" role="group" aria-label="Turn results">
+    <Card data-chat-results="" role="group" aria-label="Turn results">
       {artifactCards}
       {commitCards}
     </Card>
@@ -2430,11 +2430,7 @@ const TurnView = memo(function TurnView({
         <p className="agent-cut-line">The answer stops here.</p>
       )}
       {turn.marker && !liveResultsBeforeWork && (
-        <Card
-          className="chat-results-card"
-          role="group"
-          aria-label="Turn artifacts"
-        >
+        <Card data-chat-results="" role="group" aria-label="Turn artifacts">
           {artifactCards}
         </Card>
       )}
@@ -2447,11 +2443,7 @@ const TurnView = memo(function TurnView({
           />
         </div>
       )}
-      <Card
-        className="chat-results-card"
-        role="group"
-        aria-label="Turn results"
-      >
+      <Card data-chat-results="" role="group" aria-label="Turn results">
         {!turn.marker && !liveResultsBeforeWork && artifactCards}
         {!turn.live &&
           turn.files &&

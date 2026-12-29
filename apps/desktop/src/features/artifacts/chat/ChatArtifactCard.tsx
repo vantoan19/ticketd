@@ -45,7 +45,12 @@ export function ChatArtifactCard({
     <button
       type="button"
       className="chat-artifact-card"
-      aria-label={[`Open ${card.title}`, ...facts].join(", ")}
+      aria-label={[
+        card.released
+          ? `Open current version of ${card.title}`
+          : `Open ${card.title}`,
+        ...facts,
+      ].join(", ")}
       onClick={() =>
         open({
           id: card.artifact_id,

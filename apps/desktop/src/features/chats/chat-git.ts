@@ -479,7 +479,8 @@ const CHECK_TOOLS = new Set([
 /** Only attribute a result when the command's exit status describes the check. */
 function checkCommandLabel(command: string): string | null {
   // A pipeline or fallback can give the check an unrelated exit status.
-  if (/[|;\r\n`]/.test(command) || /\$\(/.test(command)) return null;
+  if (/[|;&\r\n`]/.test(command.replaceAll("&&", "")) || /\$\(/.test(command))
+    return null;
   const segments = splitCommandSegments(command);
   const last = segments.pop();
   if (!last || segments.some((part) => !/^\s*(?:cd|export)\s/.test(part)))
@@ -490,7 +491,10 @@ function checkCommandLabel(command: string): string | null {
     (token) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(token),
   );
   if (start < 0) return null;
-  const [program, action, script] = tokens.slice(start);
+  const args = tokens.slice(start);
+  if (args.some((arg) => ["--help", "--version", "--if-present"].includes(arg)))
+    return null;
+  const [program, action, script] = args;
   const tool = program?.split(/[/\\]/).at(-1);
   if (!tool) return null;
   if (program === "./scripts/check" || program?.endsWith("/scripts/check"))

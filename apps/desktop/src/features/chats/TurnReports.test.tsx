@@ -784,7 +784,7 @@ test("expands edit inline diff sub-cards with typographic minus and single-row w
   ).toBeTruthy();
 });
 
-test("turn actions bar offers Copy, Save as Document, and Quote alongside flat ReceiptRow", async () => {
+test("turn actions bar offers Copy, Save as Document, and Quote alongside the ticket result", async () => {
   clearQuoteDrafts();
   try {
     await open({
@@ -814,8 +814,7 @@ test("turn actions bar offers Copy, Save as Document, and Quote alongside flat R
       ],
     });
 
-    const receiptRow = document.querySelector(".chat-records");
-    expect(receiptRow?.textContent).toContain("Moved T-UB717 to Done");
+    expect(screen.getByText("In progress → Done")).toBeTruthy();
 
     const bar = document.querySelector(".turn-actions-bar");
     expect(bar).not.toBeNull();
@@ -1046,7 +1045,7 @@ test("StepDetail reports fileDiff rejections, notes baseline_missing and binary 
   ).toHaveLength(2);
 });
 
-test("renders compact WorkspaceEntityCard alongside ReceiptRow and opens ChatTicketPane in inspector", async () => {
+test("opens the exact ticket from the compact result row in the Chat inspector", async () => {
   const client = createMockChatClient({
     chats: [
       {
@@ -1103,16 +1102,10 @@ test("renders compact WorkspaceEntityCard alongside ReceiptRow and opens ChatTic
   fireEvent.click(await screen.findByRole("button", { name: /^Receipt Card/ }));
   await screen.findByRole("heading", { name: "Receipt Card" });
 
-  const recordsRow = document.querySelector(".chat-records");
-  expect(recordsRow?.textContent).toContain("Moved T-UB692 to In review");
-
-  const card = document.querySelector(".chat-records-group .rich-entity-card");
-  expect(card).not.toBeNull();
-  expect(
-    within(card as HTMLElement).getByText("Guard dev workspace DB"),
-  ).toBeTruthy();
-
-  fireEvent.click(screen.getByRole("button", { name: "Open T-UB692" }));
+  const card = screen.getByRole("button", { name: "Open T-UB692" });
+  expect(within(card).getByText("Guard dev workspace DB")).toBeTruthy();
+  expect(within(card).getByText("In progress → In review")).toBeTruthy();
+  fireEvent.click(card);
   const panel = await screen.findByRole("complementary", {
     name: "Tabs",
   });
@@ -1743,7 +1736,7 @@ test("finished turn summary line uses harness name, counts failed sub-agents in 
     const filesEl = screen.getByRole("button", {
       name: /Preview Edited src\/retry\.ts/,
     });
-    const recordsEl = document.querySelector(".chat-records")!;
+    const recordsEl = screen.getByRole("button", { name: "Open T-UB956" });
     const actionsEl = document.querySelector(".turn-actions-bar")!;
     const follows = (a: Element, b: Element) =>
       Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);

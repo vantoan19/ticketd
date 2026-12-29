@@ -721,7 +721,7 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
     ).toBe("true");
   });
 
-  test("single italic preview replacement, double-click keep, read-only diff w/ Open externally & review comments, expand/restore, and reload persistence", async () => {
+  test("single preview replacement, double-click keep, read-only diff w/ Open externally & review comments, expand/restore, and reload persistence", async () => {
     const user = userEvent.setup();
     const sharedClient = createMockChatClient({
       chats: [
@@ -796,7 +796,7 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
       within(panel).getByRole("tab", { name: "app.ts", selected: true }),
     ).toBeTruthy();
 
-    // Clicking src/router.ts replaces the single italic preview tab in place
+    // Clicking src/router.ts replaces the single preview tab in place
     await user.click(
       within(details).getByRole("button", { name: /src\/router\.ts/ }),
     );
@@ -809,11 +809,6 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
       true,
     );
 
-    expect(
-      panel
-        .querySelector('[role="tab"][aria-selected="true"]')
-        ?.getAttribute("aria-describedby"),
-    ).toBeTruthy();
     expect(
       within(panel).getByRole("tab", {
         description: /next item replaces this preview.*press Enter to keep it/,

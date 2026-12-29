@@ -70,13 +70,13 @@ function WorkspaceEntityCardView({
       </>
     );
     return gone || !open ? (
-      <div className="chat-result-row" data-gone={gone ? "" : undefined}>
+      <div data-chat-result-row="" data-gone={gone ? "" : undefined}>
         {body}
       </div>
     ) : (
       <button
         type="button"
-        className="chat-result-row"
+        data-chat-result-row=""
         aria-label={`Open ${reference}`}
         aria-description={`${resolvedTitle}, ${projectStatus?.name ?? resolvedStatus}`}
         onClick={(event) =>

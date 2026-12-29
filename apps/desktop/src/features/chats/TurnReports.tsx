@@ -305,11 +305,13 @@ export function FileRow({
   reportId,
   onOpen,
   onPreview,
+  summary = false,
 }: {
   file: ChangedFile;
   reportId: string;
   onOpen: (path: string) => Promise<void>;
   onPreview?: OpenChatFile | undefined;
+  summary?: boolean;
 }) {
   const [failure, setFailure] = useState("");
   const { copied, copy } = useCopy();
@@ -317,11 +319,15 @@ export function FileRow({
   const kind = file.confirmed ? fileKind(file) : null;
   const words = (
     <>
-      <File size={16} aria-hidden />
+      {summary ? (
+        <FileDiff size={16} aria-hidden />
+      ) : (
+        <File size={16} aria-hidden />
+      )}
       <span className="chat-file-path">
-        <PathText path={file.path} />
+        {summary ? fileTabTitle(file.path) : <PathText path={file.path} />}
       </span>
-      {kind && (
+      {kind && !summary && (
         <span
           className="chat-file-kind"
           {...(file.from && { title: `Renamed from ${file.from}` })}
@@ -437,6 +443,7 @@ export function FilesSummary({
         <ul className="chat-file-list" aria-label="Changed files">
           <FileRow
             file={onlyFile}
+            summary
             reportId={item.id}
             onOpen={onOpen}
             onPreview={onPreview}

@@ -28,9 +28,9 @@
 }
 
 .git-inspect-branch {
-  font-family: var(--font-mono);
-  font-size: var(--text-diff);
-  line-height: var(--text-diff-line);
+  font-family: inherit;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 400;
   color: var(--foreground);
 }
@@ -45,9 +45,9 @@
 }
 
 .git-inspect-committed {
-  font-family: var(--font-mono);
-  font-size: var(--text-diff);
-  line-height: var(--text-diff-line);
+  font-family: inherit;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 400;
   color: var(--icon-positive);
   white-space: nowrap;
@@ -78,7 +78,7 @@
 }
 
 .git-commit-summary {
-  font-family: var(--font-mono);
+  font-family: inherit;
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
   font-weight: 400;
@@ -147,4 +147,9 @@
 
 .git-commit-card .git-diff-del {
   color: var(--error-foreground);
+}
+
+.tabs-panel[data-presentation="chat"]
+  :is(.git-inspect-bar, .git-commit-drawer) {
+  border-bottom-color: transparent;
 }

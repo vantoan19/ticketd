@@ -133,7 +133,7 @@ function DocumentRow({
     <div className="chat-result-document" data-chat-search={search}>
       <RecordLink
         gone={Boolean(change.gone) || !open}
-        className="chat-result-row"
+        data-chat-result-row=""
         onClick={() => open?.(change.document_id)}
       >
         <FileText size={16} aria-hidden />
@@ -179,13 +179,22 @@ export function ReceiptRow({
     .slice(0, SHOWN)
     .filter(({ change }) => change.kind !== "document");
   const first = shown[0]?.change;
-  const rest = changes.length - SHOWN;
+  const rest = named
+    .slice(SHOWN)
+    .filter(({ change }) => change.kind !== "document").length;
   const rewrites = changes.filter((c) => c.kind === "notes_rewritten");
   const boards = new Set(rewrites.map((change) => change.board_id)).size;
   const ticketCards = ticketCardsFromChanges(changes);
+  const cardsSayIt =
+    rest === 0 &&
+    shown.length > 0 &&
+    shown.every(
+      ({ change }) =>
+        (change.kind === "status" || change.kind === "update") && !change.gone,
+    );
   return (
     <div className="chat-records-group">
-      {(first || rest > 0) && (
+      {!cardsSayIt && (first || rest > 0) && (
         <div className="chat-records">
           {first && <ChangeIcon change={first} />}
           <span className="chat-records-items">
@@ -233,15 +242,28 @@ export function ReceiptRow({
       {ticketCards.length > 0 && (
         <div className="rich-entity-list">
           {ticketCards.map((card) => (
-            <WorkspaceEntityCard
-              key={card.reference}
-              row
-              reference={card.reference}
-              {...(card.title !== undefined && { title: card.title })}
-              {...(card.status !== undefined && { status: card.status })}
-              projectStatus={card.projectStatus}
-              {...(card.summary !== undefined && { summary: card.summary })}
-            />
+            <div className="chat-result-ticket" key={card.reference}>
+              {cardsSayIt &&
+                shown.map(({ change, search }) =>
+                  search &&
+                  (change.kind === "status" || change.kind === "update") &&
+                  change.reference === card.reference ? (
+                    <span
+                      key={search}
+                      className="sr-only"
+                      data-chat-search={search}
+                    />
+                  ) : null,
+                )}
+              <WorkspaceEntityCard
+                row
+                reference={card.reference}
+                title={card.title}
+                status={card.status}
+                projectStatus={card.projectStatus}
+                summary={card.summary}
+              />
+            </div>
           ))}
         </div>
       )}

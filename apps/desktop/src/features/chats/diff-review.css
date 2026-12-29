@@ -259,12 +259,6 @@
   padding: 10px 16px;
 }
 
-@media (min-width: 780px) and (min-height: 720px) {
-  .review-batch-bar {
-    padding-bottom: 56px;
-  }
-}
-
 .review-batch-count {
   white-space: nowrap;
 }
