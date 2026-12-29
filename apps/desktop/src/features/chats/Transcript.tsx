@@ -1851,9 +1851,7 @@ function StretchView({
           onClick={toggle}
         >
           <span>{summary}</span>
-          {failures && (
-            <span className="chat-turn-failed"> · {failures}</span>
-          )}
+          {failures && <span className="chat-turn-failed"> · {failures}</span>}
           {open ? (
             <ChevronDown size={14} aria-hidden />
           ) : (
