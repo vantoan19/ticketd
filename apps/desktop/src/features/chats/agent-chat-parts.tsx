@@ -1,5 +1,5 @@
 /** What a Chat that involves saved Agents shows beyond an ordinary Chat. */
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { AdviceCard, AdviceFold } from "@/features/chats/AdviceFold";
 import type { AgentChat } from "@/features/chats/agent-chat-context";
 import type { ChatState, TranscriptItem } from "@/features/chats/client";
@@ -12,12 +12,39 @@ import {
 } from "@/features/chats/use-agent-records";
 import type { Advice } from "@/lib/api/advice";
 
+const EMPTY_PLACED: {
+  byMessage: Map<string, Advice[]>;
+  byAnswer: Map<string, Advice[]>;
+} = {
+  byMessage: new Map(),
+  byAnswer: new Map(),
+};
+
+function sameAdvicePlacement(
+  a: { byMessage: Map<string, Advice[]>; byAnswer: Map<string, Advice[]> },
+  b: { byMessage: Map<string, Advice[]>; byAnswer: Map<string, Advice[]> },
+): boolean {
+  const sameMap = (x: Map<string, Advice[]>, y: Map<string, Advice[]>) => {
+    if (x.size !== y.size) return false;
+    for (const [k, vx] of x) {
+      const vy = y.get(k);
+      if (!vy || vx.length !== vy.length) return false;
+      for (let i = 0; i < vx.length; i += 1) {
+        if (vx[i] !== vy[i]) return false;
+      }
+    }
+    return true;
+  };
+  return sameMap(a.byMessage, b.byMessage) && sameMap(a.byAnswer, b.byAnswer);
+}
+
 /**
  * Advice by the answer it belongs under, keyed by the first item of the turn
  * that answered the message it was asked for. A message with nothing after it
  * yet keeps its advice for the end.
  */
 function placeAdvice(items: readonly TranscriptItem[], advice: Advice[]) {
+  if (advice.length === 0) return EMPTY_PLACED;
   const byMessage = new Map<string, Advice[]>();
   for (const each of advice) {
     const group = byMessage.get(each.lead_message_id);
@@ -51,10 +78,17 @@ export function useAgentChatParts(
   const agents = useAgentRecords(involved);
   const references = useMessageReferences(id, items.length);
   const [advice, reload] = useAdvice(id, items.length);
-  const placed = useMemo(
-    () => placeAdvice(items, advice ?? []),
+  const rawPlaced = useMemo(
+    () => (advice?.length ? placeAdvice(items, advice) : EMPTY_PLACED),
     [items, advice],
   );
+  const [placed, setPlaced] = useState(EMPTY_PLACED);
+  const stablePlaced = sameAdvicePlacement(placed, rawPlaced)
+    ? placed
+    : rawPlaced;
+  if (stablePlaced !== placed) {
+    setPlaced(stablePlaced);
+  }
   // Cut off by something other than the person's own Stop.
   const stopped = [...items]
     .reverse()
@@ -71,13 +105,13 @@ export function useAgentChatParts(
       agents,
       homeAgentId,
       references: new Map(references?.map((each) => [each.message_id, each])),
-      adviceByAnswer: placed.byAnswer,
+      adviceByAnswer: stablePlaced.byAnswer,
       onAdviceChange: reload,
       cutOff,
     }),
     // `reload` only asks for another read, so an older one does the same.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [agents, homeAgentId, references, placed, cutOff],
+    [agents, homeAgentId, references, stablePlaced, cutOff],
   );
   const lead = (each: Advice) => ({
     id: each.lead_agent_id,
@@ -87,7 +121,8 @@ export function useAgentChatParts(
       "The Agent",
   });
   // The answer is waiting on the person: advice cut off, or none arrived.
-  const answered = (each: Advice) => placed.byMessage.has(each.lead_message_id);
+  const answered = (each: Advice) =>
+    stablePlaced.byMessage.has(each.lead_message_id);
   const paused = advice?.some(
     (each) => cutOff && ["interrupted", "answered"].includes(each.state),
   )

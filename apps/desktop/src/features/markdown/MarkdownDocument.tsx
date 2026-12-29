@@ -5,6 +5,7 @@ import {
   isValidElement,
   createContext,
   createElement,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -1517,6 +1518,10 @@ function hideFolded(
   }
 }
 
+function readPlaceMentions(mentions: PlaceMentions) {
+  return mentions.current;
+}
+
 export function MarkdownDocument({
   source,
   select,
@@ -1598,61 +1603,67 @@ export function MarkdownDocument({
   useLayoutEffect(() => {
     currentSource.current = source;
   }, [source]);
-  async function changeTaskMarker(
-    start: number,
-    end: number,
-    checked: boolean,
-  ) {
-    if (!onChange || currentSource.current !== source) return;
-    const next =
-      source.slice(0, start) + (checked ? "x" : " ") + source.slice(end);
-    try {
-      await onChange(next, new AbortController().signal);
-    } catch {
-      statusLine.show({
-        tone: "error",
-        message: "Couldn't change checklist item",
-      });
-    }
-  }
-  function replacement(node: ExtraProps["node"], uri: string) {
-    const start = node?.position?.start.offset;
-    const end = node?.position?.end.offset;
-    if (!onChange || start === undefined || end === undefined) return undefined;
-    return async (
-      file: Attachment,
-      _requestId: string,
-      signal: AbortSignal,
-    ) => {
-      const nextUri = await attachments.uri(file.id);
-      signal.throwIfAborted();
-      replacementHistory.current ??= `undo:attachment-replacement:${crypto.randomUUID()}`;
-      await recovery.put(
-        replacementHistory.current,
-        null,
-        [source, `[File](${nextUri})`],
-        "undo",
-      );
-      signal.throwIfAborted();
-      if (currentSource.current !== source)
-        throw new Error(
-          "The content changed while choosing a replacement. Close the preview and select the reference again.",
+  const changeTaskMarker = useCallback(
+    async (start: number, end: number, checked: boolean) => {
+      if (!onChange || currentSource.current !== source) return;
+      const next =
+        source.slice(0, start) + (checked ? "x" : " ") + source.slice(end);
+      try {
+        await onChange(next, new AbortController().signal);
+      } catch {
+        statusLine.show({
+          tone: "error",
+          message: "Couldn't change checklist item",
+        });
+      }
+    },
+    [onChange, source, statusLine],
+  );
+  const replacement = useCallback(
+    (node: ExtraProps["node"], uri: string) => {
+      const start = node?.position?.start.offset;
+      const end = node?.position?.end.offset;
+      if (!onChange || start === undefined || end === undefined)
+        return undefined;
+      return async (
+        file: Attachment,
+        _requestId: string,
+        signal: AbortSignal,
+      ) => {
+        const nextUri = await attachments.uri(file.id);
+        signal.throwIfAborted();
+        replacementHistory.current ??= `undo:attachment-replacement:${crypto.randomUUID()}`;
+        await recovery.put(
+          replacementHistory.current,
+          null,
+          [source, `[File](${nextUri})`],
+          "undo",
         );
-      await onChange(
-        source.slice(0, start) +
-          replaceDestination(source.slice(start, end), uri, nextUri) +
-          source.slice(end),
-        signal,
-      );
-    };
-  }
+        signal.throwIfAborted();
+        if (currentSource.current !== source)
+          throw new Error(
+            "The content changed while choosing a replacement. Close the preview and select the reference again.",
+          );
+        await onChange(
+          source.slice(0, start) +
+            replaceDestination(source.slice(start, end), uri, nextUri) +
+            source.slice(end),
+          signal,
+        );
+      };
+    },
+    [onChange, source, recovery],
+  );
   // The files this text links or shows, in reading order, noted while it parses.
   const [mentions] = useState<PlaceMentions>(() => ({ current: [] }));
-  const place = () =>
-    mentions.current.map(({ uri, node }) => ({
-      uri,
-      replace: replacement(node, uri),
-    }));
+  const place = useCallback(
+    () =>
+      readPlaceMentions(mentions).map(({ uri, node }) => ({
+        uri,
+        replace: replacement(node, uri),
+      })),
+    [mentions, replacement],
+  );
   // Parsing is the cost (about 70 ms at 50 kB): cache the text and fade marks.
   // What a block needs besides its text reaches it through the providers below.
   const scopedImages = renderUnattachedImage !== undefined;
@@ -1698,9 +1709,29 @@ export function MarkdownDocument({
     if (root.current && headings)
       hideFolded(root.current, headings, folding?.folded, folding?.introFolded);
   }, [rendered, headings, folding?.folded, folding?.introFolded]);
+  const ticketNavigation = useMemo(
+    () => ({ select, revision }),
+    [select, revision],
+  );
+  const taskMarker = useMemo(
+    () => (onChange ? changeTaskMarker : null),
+    [onChange, changeTaskMarker],
+  );
+  const ticketCardOptions = useMemo(
+    () => ({
+      enabled: entityCards,
+      render: renderTicketCard,
+      artifact: renderArtifactCard,
+    }),
+    [entityCards, renderTicketCard, renderArtifactCard],
+  );
+  const visualActions = useMemo(
+    () => ({ onSendToChat, onOpenVisualPreview }),
+    [onSendToChat, onOpenVisualPreview],
+  );
   return (
     <div className="markdown-document" ref={root}>
-      <TicketNavigation.Provider value={{ select, revision }}>
+      <TicketNavigation.Provider value={ticketNavigation}>
         <MentionTarget.Provider value={mention ?? null}>
           <HeadingAnchors.Provider value={anchors ?? null}>
             <Folding.Provider value={folding ?? null}>
@@ -1709,22 +1740,14 @@ export function MarkdownDocument({
                   <AttachmentCards.Provider value={attachmentCards}>
                     <AttachmentPlace.Provider value={place}>
                       <BlockRangeRenderer.Provider value={renderRange ?? null}>
-                        <ChangeTaskMarker.Provider
-                          value={onChange ? changeTaskMarker : null}
-                        >
+                        <ChangeTaskMarker.Provider value={taskMarker}>
                           <FileLineOpener.Provider
                             value={onOpenFileLine ?? null}
                           >
                             <TicketCardOptions.Provider
-                              value={{
-                                enabled: entityCards,
-                                render: renderTicketCard,
-                                artifact: renderArtifactCard,
-                              }}
+                              value={ticketCardOptions}
                             >
-                              <VisualActions.Provider
-                                value={{ onSendToChat, onOpenVisualPreview }}
-                              >
+                              <VisualActions.Provider value={visualActions}>
                                 <RichMediaRenderer.Provider
                                   value={renderProofGroup}
                                 >

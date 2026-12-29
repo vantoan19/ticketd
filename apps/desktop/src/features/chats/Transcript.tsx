@@ -629,14 +629,14 @@ function UserMessage({
 const Response = memo(function Response({
   item,
   harness,
-  save,
+  onSave,
   showAuthor = true,
   artifactCards,
 }: {
   item: ItemOf<"response">;
   harness: string;
   /** Set on a turn's final response: its menu offers Save as Document. */
-  save?: () => void;
+  onSave?: ((item: ItemOf<"response">) => void) | undefined;
   /** False when the turn's summary line already displays the harness/agent name. */
   showAuthor?: boolean;
   artifactCards?: boolean;
@@ -652,7 +652,7 @@ const Response = memo(function Response({
   return (
     <div className="chat-turn">
       <Arrives id={item.id} className="flex flex-col">
-        <ResponseMenu item={item} save={save}>
+        <ResponseMenu item={item} onSave={onSave}>
           {showAuthor && !subAgent && (
             <span className="chat-reply-author">{harness}</span>
           )}
@@ -686,11 +686,11 @@ const ChatQuoteContext = createContext<{
  */
 function ResponseMenu({
   item,
-  save,
+  onSave,
   children,
 }: {
   item: ItemOf<"response">;
-  save: (() => void) | undefined;
+  onSave: ((item: ItemOf<"response">) => void) | undefined;
   children: ReactNode;
 }) {
   const { chatId } = useContext(ChatFilesContext);
@@ -733,8 +733,8 @@ function ResponseMenu({
             <ContextMenuItem onSelect={() => copy("response", item.text)}>
               <Copy aria-hidden /> Copy response
             </ContextMenuItem>
-            {save && (
-              <ContextMenuItem onSelect={save}>
+            {onSave && (
+              <ContextMenuItem onSelect={() => onSave(item)}>
                 <FilePlus2 aria-hidden /> Save as Document
               </ContextMenuItem>
             )}
@@ -1937,7 +1937,7 @@ const TurnView = memo(function TurnView({
   isLatestAnswer = true,
 }: {
   turn: Turn;
-  chat: ChatState;
+  chat: Pick<ChatState, "id" | "folder" | "activity">;
   chatId: string;
   harness: string;
   readOnly: boolean;
@@ -2319,9 +2319,7 @@ const TurnView = memo(function TurnView({
             artifactCards
             harness={harness}
             showAuthor={!summaryLineShowsAuthor}
-            {...(!readOnly && {
-              save: () => actions.saveAsDocument(turn.final!),
-            })}
+            onSave={readOnly ? undefined : actions.saveAsDocument}
           />
         </div>
       )}
@@ -2502,7 +2500,7 @@ const Item = memo(function Item({
           <Response
             item={item}
             harness={harness}
-            {...(!readOnly && { save: () => actions.saveAsDocument(item) })}
+            onSave={readOnly ? undefined : actions.saveAsDocument}
           />
           <ReplyActions
             item={item}
@@ -2898,6 +2896,10 @@ export function Transcript({
   const { jump } = useReading();
   const selectedMatch = useChatSearchMarks(searchable, parts, jump);
   const chatId = chat.id;
+  const gitChat = useMemo<Pick<ChatState, "id" | "folder" | "activity">>(
+    () => ({ id: chat.id, folder: chat.folder, activity: chat.activity }),
+    [chat.id, chat.folder, chat.activity],
+  );
   const folder = chat.folder.name;
   const folderPath = chat.folder.path;
   const missing = chat.folder.missing;
@@ -3172,7 +3174,7 @@ export function Transcript({
                             {marker}
                             <TurnView
                               turn={part.turn}
-                              chat={chat}
+                              chat={gitChat}
                               chatId={chat.id}
                               harness={harness}
                               readOnly={readOnly}

@@ -1287,26 +1287,29 @@ function Conversation({
     for (const item of items)
       if (item.kind === "response" && item.state === "complete")
         newestAnswer = item.id;
+  const agentValue = agentParts.value;
   // Only a discussion's Chat adds to what its Agent parts read.
-  const agentChat = discussion
-    ? {
-        ...agentParts.value,
-        discussion,
-        discussionId,
-        paused,
-        results:
-          discussionId && onDiscussion && newestAnswer
-            ? {
-                discussionId,
-                answerId: newestAnswer,
-                open: onDiscussion,
-                openTicket: openResultTicket,
-              }
-            : undefined,
-        contextSlot,
-        setContextSlot,
-      }
-    : agentParts.value;
+  const results = useMemo(
+    () =>
+      discussionId && onDiscussion && newestAnswer
+        ? {
+            discussionId,
+            answerId: newestAnswer,
+            open: onDiscussion,
+            openTicket: openResultTicket,
+          }
+        : undefined,
+    [discussionId, onDiscussion, newestAnswer, openResultTicket],
+  );
+  const agentChat = useDiscussionAgentChat(
+    discussion,
+    agentValue,
+    discussionId,
+    paused,
+    results,
+    contextSlot,
+    setContextSlot,
+  );
   const [answered, setAnswered] = useState<{
     id: string;
     origin: Element | null;
@@ -3095,6 +3098,40 @@ export type ChatTabBarInfo = {
 };
 
 /** One open Chat: its header, linked records, conversation and composer. */
+function useDiscussionAgentChat<T extends object, P, R>(
+  discussion: boolean,
+  agentValue: T,
+  discussionId: string | undefined,
+  paused: P,
+  results: R,
+  contextSlot: HTMLElement | null,
+  setContextSlot: (element: HTMLElement | null) => void,
+) {
+  return useMemo(
+    () =>
+      discussion
+        ? {
+            ...agentValue,
+            discussion,
+            discussionId,
+            paused,
+            results,
+            contextSlot,
+            setContextSlot,
+          }
+        : agentValue,
+    [
+      discussion,
+      agentValue,
+      discussionId,
+      paused,
+      results,
+      contextSlot,
+      setContextSlot,
+    ],
+  );
+}
+
 export const ChatDetail = memo(function ChatDetail({
   id,
   expanded,
