@@ -536,7 +536,7 @@ mod tests {
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}/mcp", listener.local_addr().unwrap());
-        let network = tokio::spawn(serve_fixture(listener));
+        let network = tokio::spawn(serve_fixture(listener, false));
         let mut adapter = FolderRemote::new(
             registry.clone(),
             approved.clone(),
@@ -586,10 +586,91 @@ mod tests {
         network.await.unwrap();
     }
 
-    async fn serve_fixture(listener: TcpListener) {
+    #[tokio::test]
+    async fn installed_remote_diagnostics_only_sample_the_reviewed_read() {
+        use ticketd_core::plugins::CheckState;
+
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("plugin");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("plugin.json"), r#"{
+          "$schema":"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json","name":"remote-fixture"
+        }"#).unwrap();
+        fs::write(
+            folder.join("mcp.json"),
+            r#"{
+          "$schema":"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+          "mcpServers":{"Docs":{"type":"streamable-http","url":"https://docs.example/mcp",
+            "headers":{"X-Product":"fixture-product"},
+            "extensions":{"dev.ticketd":{"tools":{"explicit_deletion":{"kind":"delete"}}}}
+          }}
+        }"#,
+        )
+        .unwrap();
+        let registry = ExtensionRegistry::new(root.path().join("extensions")).plugins();
+        let approved = registry.add(registry.prepare(&folder).unwrap()).unwrap();
+        let entry = approved.folder.servers[0].clone();
+        let db = root.path().join("workspace.sqlite3");
+        drop(Workspace::open(&db).unwrap());
+        let session = WorkspaceSession::for_file_with_memory_keys(db).unwrap();
+        let mut adapter = FolderRemote::new(
+            registry.clone(),
+            approved.clone(),
+            entry.clone(),
+            Vec::new(),
+        )
+        .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        adapter.endpoint = format!("http://{}/mcp", listener.local_addr().unwrap());
+        let discovery = tokio::spawn(serve_fixture(listener, false));
+        let pending = session
+            .read(|workspace| {
+                workspace.begin_folder_connector_sign_in(approved.clone(), &entry, BTreeMap::new())
+            })
+            .unwrap();
+        let checked = adapter.check_sign_in(pending).await.unwrap();
+        session
+            .write(|workspace| workspace.complete_folder_connector_sign_in(checked, &registry))
+            .unwrap();
+        discovery.await.unwrap();
+        adapter.tools = session
+            .read(|workspace| workspace.folder_connector_tools(&adapter.id, &approved.revision))
+            .unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        adapter.endpoint = format!("http://{}/mcp", listener.local_addr().unwrap());
+        let server = tokio::spawn(serve_fixture(listener, true));
+        let id = adapter.id().as_str().to_owned();
+        let broker = crate::reads::ReadBroker::new(
+            Arc::new(move || session.workspace()),
+            Default::default(),
+        );
+        broker.register_remote_connector(Arc::new(adapter), true);
+        let findings = broker
+            .check_connection(&id, Some(&approved.approval_id()), None)
+            .await;
+        assert!(
+            findings.iter().all(|item| item.state == CheckState::Passed),
+            "{findings:?}"
+        );
+        let sampled = findings
+            .iter()
+            .filter_map(|item| item.tool.as_deref())
+            .collect::<Vec<_>>();
+        assert_eq!(sampled, ["service_read"]);
+        assert!(
+            !serde_json::to_string(&findings)
+                .unwrap()
+                .contains("private-fixture-content")
+        );
+        server.await.unwrap();
+    }
+
+    async fn serve_fixture(listener: TcpListener, sample: bool) {
         let mut listed = false;
         let mut initialized = false;
-        while !listed || !initialized {
+        let mut sampled = false;
+        while !listed || !initialized || (sample && !sampled) {
             let (mut stream, _) = listener.accept().await.unwrap();
             let mut request = Vec::new();
             let (headers, body) = loop {
@@ -638,7 +719,14 @@ mod tests {
                         }));
                         Some(json!({"tools": tools}))
                     }
-                    method => panic!("Connect attempted unexpected method {method}"),
+                    "tools/call" if sample => {
+                        assert!(!sampled);
+                        assert_eq!(call["params"]["name"], "service_read");
+                        assert_eq!(call["params"]["arguments"], json!({}));
+                        sampled = true;
+                        Some(json!({"content":[{"type":"text","text":"private-fixture-content"}]}))
+                    }
+                    method => panic!("The connector attempted unexpected method {method}"),
                 };
                 result.map_or(("202 Accepted", String::new()), |result| {
                     (
