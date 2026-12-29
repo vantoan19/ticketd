@@ -360,15 +360,17 @@ async function workingLabelStaysReadable(page) {
         }, 0);
 
       for (let surface = label; surface; surface = surface.parentElement) {
-        const background = channels(getComputedStyle(surface).backgroundColor);
+        const background = channels(
+          window.getComputedStyle(surface).backgroundColor,
+        );
         if (background[3] === 0) continue;
         if (background[3] !== 255)
           throw new Error("Expected an opaque surface");
         const ground = luminance(background);
         return {
-          text: luminance(channels(getComputedStyle(label).color)),
+          text: luminance(channels(window.getComputedStyle(label).color)),
           highlight: luminance(
-            channels(getComputedStyle(band, "::before").color),
+            channels(window.getComputedStyle(band, "::before").color),
           ),
           ground,
         };
