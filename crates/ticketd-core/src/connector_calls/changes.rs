@@ -491,12 +491,12 @@ fn recover(db: &Connection, restored: bool) -> Result<(), Error> {
     Ok(())
 }
 
-pub(crate) fn end_restored(db: &mut Connection) -> Result<(), Error> {
+pub(crate) fn end_restored(db: &Connection) -> Result<(), Error> {
     // Earlier backups may have the read ledger but no durable changes.
     if !crate::backup::table_exists(db, "chat_later_notes")? {
         return Ok(());
     }
-    let tx = db.transaction()?;
+    let tx = crate::write_scope::begin_immediate(db)?;
     recover(&tx, true)?;
     tx.commit()?;
     Ok(())
