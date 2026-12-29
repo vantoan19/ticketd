@@ -139,6 +139,29 @@ export type AttentionContext = {
   latestStatusChanges: ReadonlyMap<string, HistoryEntry>;
   reviewEntryIds?: ReadonlyMap<string, number | null>;
 };
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function olderReview(entry: Entry, now: Date) {
+  return (
+    !!entry.review_cycle &&
+    now.getTime() - Date.parse(entry.timestamp) > WEEK_MS
+  );
+}
+
+export function countAttentionEntries(
+  entries: readonly Entry[],
+  context: AttentionContext,
+  now: Date,
+) {
+  const keys = new Set<string>();
+  for (const entry of entries) {
+    if (!needsYou(entry, context, now)) continue;
+    const plan = entry.review_cycle?.plan_id;
+    keys.add(plan ? `plan:${plan}` : `entry:${entry.id}`);
+  }
+  return keys.size;
+}
+
 export type AttentionGroup = "Needs you" | "Updates" | "Earlier";
 
 /** Attribution names an agent only when supplied; absence never establishes a human. */
@@ -148,6 +171,7 @@ export function needsYou(
   now: Date,
 ): boolean {
   if (entry.kind === "automation_run") return entry.run_needs_you === true;
+  if (entry.review_cycle) return !olderReview(entry, now);
   if (entry.kind === "status") {
     // Local changes stay in history even when they do not notify the Inbox.
     // An old review must not become urgent again in a later review cycle.

@@ -532,6 +532,7 @@ export type BridgeCommand =
   | "set_project_topic_mode"
   | "set_quick_capture_settings"
   | "set_reminder"
+  | "set_reviews_dismissed"
   | "set_start_at_login"
   | "set_sync_read"
   | "set_sync_settings"

@@ -281,7 +281,7 @@ mod history;
 mod readiness;
 pub use counts::{SidebarCounts, StatusCounts, TicketPeekCounts};
 mod inbox;
-pub use inbox::{InboxAttention, InboxEntry, ReminderState, ReviewState};
+pub use inbox::{InboxAttention, InboxEntry, ReminderState, ReviewCycle, ReviewState};
 #[cfg(all(feature = "perf-lab", not(debug_assertions), not(ticketd_perf_lab)))]
 compile_error!(
     "the `perf-lab` feature cannot be enabled in a release build without `--cfg ticketd_perf_lab`"

@@ -1,3 +1,10 @@
+#[path = "inbox_review_cycles.rs"]
+mod review_cycles;
+pub use review_cycles::ReviewCycle;
+pub(crate) use review_cycles::{
+    dismissed_review_references, report_author, resume as resume_review,
+};
+
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 
 const ENTRIES_TABLE: Table = Table::exported(
@@ -18,12 +25,15 @@ pub(crate) const STORAGE: Storage = Storage {
         )
         .legacy_export_order(35),
     ],
-    migrations: &[Migration {
-        id: "inbox.standalone-run-attention",
-        requires: &[],
-        apply: migrate_run_attention,
-        tables: &[ENTRIES_TABLE],
-    }],
+    migrations: &[
+        review_cycles::MIGRATION,
+        Migration {
+            id: "inbox.standalone-run-attention",
+            requires: &[],
+            apply: migrate_run_attention,
+            tables: &[ENTRIES_TABLE],
+        },
+    ],
 };
 
 use crate::{Error, Workspace};
@@ -56,6 +66,9 @@ pub struct InboxEntry {
     /// True when the update this entry announces has since been deleted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_cycle: Option<ReviewCycle>,
     /// An unfinished Automation run still needs action even after being read.
     #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -129,6 +142,7 @@ fn entry_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<InboxEntry> {
         read: row.get(7)?,
         editing_agent: row.get(8)?,
         deleted: row.get(9)?,
+        review_cycle: None,
         from_project_status: row.get(10)?,
         to_project_status: row.get(11)?,
         run_needs_you: row.get(12)?,
@@ -626,7 +640,7 @@ impl Workspace {
         crate::read_scope::run(&self.connection, |connection| {
             let mut statement = connection
                 .prepare_cached(&format!("{ENTRIES} WHERE i.person = ?1 ORDER BY i.id DESC"))?;
-            let entries = statement
+            let mut entries = statement
                 .query_map([LOCAL_PERSON], entry_from_row)?
                 .collect::<Result<Vec<_>, _>>()?;
             let identities = review_identities(connection, &entries)?;
@@ -665,7 +679,7 @@ impl Workspace {
                   ORDER BY t.number DESC",
                 crate::statuses::ref_sql("x")
             ))?;
-            let reviews = statement
+            let mut reviews = statement
                 .query_map([LOCAL_PERSON], |row| {
                     let latest_status_change = match row.get::<_, Option<String>>(2)? {
                         Some(kind) => Some(crate::HistoryEntry {
@@ -722,6 +736,7 @@ impl Workspace {
                     })
                 })?
                 .collect::<Result<_, _>>()?;
+            review_cycles::overlay(connection, &mut entries, &mut reviews)?;
             Ok(InboxAttention {
                 entries,
                 reviews,
@@ -749,6 +764,9 @@ impl Workspace {
             // is deleted), and marking it is then a no-op. An ID that was never issued
             // is a mistake, and nothing changes when any ID is one.
             for id in ids {
+                if *id < 0 {
+                    continue;
+                }
                 let issued: bool = scope.query_row(
                     "SELECT EXISTS(SELECT 1 FROM inbox_entries WHERE person = ?1 AND id = ?2)
                          OR ?2 BETWEEN 1 AND COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'inbox_entries'), 0)",
@@ -760,6 +778,10 @@ impl Workspace {
                 }
             }
             for id in ids {
+                if *id < 0 {
+                    review_cycles::set_read(scope, *id, read)?;
+                    continue;
+                }
                 scope.execute(
                     "UPDATE inbox_entries SET read = ?1 WHERE person = ?2 AND id = ?3",
                     params![read, LOCAL_PERSON, id],

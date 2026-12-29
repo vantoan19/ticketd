@@ -1,3 +1,4 @@
+import type { Entry } from "@/lib/api/inbox";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import {
   useCallback,
@@ -56,6 +57,14 @@ export function InboxTriageProvider({
   const registerWalk = useCallback((callback: (direction: 1 | -1) => void) => {
     walk.current = callback;
   }, []);
+  const planReview = useRef<(entry: Entry) => void>(() => {});
+  const nextPlanReview = useCallback(
+    (entry: Entry) => planReview.current(entry),
+    [],
+  );
+  const registerPlanReview = useCallback((callback: (entry: Entry) => void) => {
+    planReview.current = callback;
+  }, []);
   useEffect(() => {
     onSelectionChange?.(active ? selection : null);
   }, [active, selection, onSelectionChange]);
@@ -76,6 +85,8 @@ export function InboxTriageProvider({
         setPosition,
         adjacent,
         registerWalk,
+        nextPlanReview,
+        registerPlanReview,
       }}
     >
       {children}

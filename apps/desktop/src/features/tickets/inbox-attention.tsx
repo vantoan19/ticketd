@@ -34,7 +34,11 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
-import { waitingChats, needsYou, sameTransition } from "./inboxModel";
+import {
+  waitingChats,
+  countAttentionEntries,
+  sameTransition,
+} from "./inboxModel";
 
 type TicketRead = {
   entries: Entry[];
@@ -391,8 +395,7 @@ export function InboxAttentionProvider({
 
   const needsCount =
     state.waitingChats.length +
-    state.entries.filter((entry) => needsYou(entry, state, new Date(now)))
-      .length;
+    countAttentionEntries(state.entries, state, new Date(now));
   const reload = useSteady(() => setAttempt((value) => value + 1));
   const readLatest = useSteady(async (isCurrentVisit: () => boolean) => {
     const [ticket, chat] = await Promise.all([
@@ -404,8 +407,7 @@ export function InboxAttentionProvider({
       ...fresh,
       needsCount:
         fresh.waitingChats.length +
-        fresh.entries.filter((entry) => needsYou(entry, fresh, new Date()))
-          .length,
+        countAttentionEntries(fresh.entries, fresh, new Date()),
       reload,
     };
   });
@@ -414,6 +416,10 @@ export function InboxAttentionProvider({
       // A review without an agent never needed you ("absence never
       // establishes a human", see `needsYou`), so there is nothing to
       // bring back and its Undo has nothing left to record.
+      if (entry.review_cycle) {
+        setAttempt((value) => value + 1);
+        return;
+      }
       if (entry.editing_agent === null) return;
       const review = (await inboxClient.attention()).reviews.find(
         ({ reference }) => reference === entry.reference,

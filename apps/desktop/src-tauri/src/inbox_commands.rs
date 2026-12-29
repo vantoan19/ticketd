@@ -83,6 +83,23 @@ fn set_inbox_read(ids: Vec<i64>, read: bool, request_id: String) -> Result<(), B
         .map_err(BridgeFailure::from)
 }
 
+#[tauri::command]
+fn set_reviews_dismissed(
+    ids: Vec<String>,
+    dismissed: bool,
+    request_id: String,
+) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| {
+            w.write(
+                Some(&request_id),
+                WriteRequest::SetReviewsDismissed { ids, dismissed },
+            )
+        })
+        .map(|_| ())
+        .map_err(BridgeFailure::from)
+}
+
 /// Every Inbox entry, newest first, along with review state and active reminders, in one read.
 #[tauri::command]
 fn inbox_attention() -> Result<ticketd_core::InboxAttention, BridgeFailure> {
@@ -99,5 +116,6 @@ command_family![
     is_following: blocking,
     set_following: blocking,
     set_inbox_read: blocking,
+    set_reviews_dismissed: blocking,
     sidebar_counts: blocking,
 ];

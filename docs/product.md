@@ -31,6 +31,12 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
 - **Trash is recoverable:** Tickets and Documents are trashed rather than permanently deleted. Trashed tickets cannot be edited until restored (except visible tickets detaching links, following, or reminders), keep their relationships intact, and do not change whether prerequisites are satisfied.
 - **Scoped tag groups:** Tags share one Workspace vocabulary (name, color, icon, description). A tag group enforces zero-or-one selection only within its scoped collections (Tickets, Documents, Files); outside that scope each tag stays independently assignable.
 
+### Reviewing work in the Inbox
+
+Every ticket an agent, Automation, or command moves to **In review** appears in the Inbox, whether you follow it or not. Existing reviews appear as read when you upgrade. Reviews in the same Plan count as one entry. Open the Plan row to review its tickets one by one or move the whole group to Done. Each ticket uses its Project’s default Done status. If a ticket cannot move, its row stays and explains why.
+
+After seven days, a review moves under **Reviews older than seven days** and no longer counts toward **Needs you**. Open that group to review or dismiss entries, or dismiss the whole group with one Undo. Use the row’s context menu to dismiss a recent review. Dismissal leaves the ticket in review and hides its to-do until you undo the dismissal or a later submission starts a new review. A later submission can ask for review again. Following a ticket still brings its updates to the Inbox.
+
 ### Today
 
 - The Today day starts at 04:00 in local time. The displayed day stays put when the clock moves back. Unfinished to-dos keep their date until someone moves them.

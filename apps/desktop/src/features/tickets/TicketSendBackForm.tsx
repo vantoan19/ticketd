@@ -90,7 +90,7 @@ export function TicketSendBackForm({
               "ticket-review-send-back-submit",
             )}
           >
-            Send back
+            Ask for a change
             <ButtonKeyHint>
               {shortcutLabel("ticket-review-send-back-submit")}
             </ButtonKeyHint>

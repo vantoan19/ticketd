@@ -573,6 +573,13 @@ write_requests! {
         workspace.set_inbox_read(&ids, read)?;
         WriteResult::InboxRead(read)
     },
+    SetReviewsDismissed {
+        ids: Vec<String>,
+        dismissed: bool,
+    } => {
+        workspace.set_reviews_dismissed(&ids, dismissed)?;
+        WriteResult::InboxRead(dismissed)
+    },
     CreateTicket {
         title: String,
         project_id: Option<String>,

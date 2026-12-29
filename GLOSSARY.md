@@ -86,7 +86,9 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Tag group**: A named set of tags (at most one group per tag) enforcing zero-or-one selection on its scoped collections (e.g. `Type` on Tickets) while remaining freely assignable elsewhere.
 
-**Followed ticket / Attention inbox**: Tickets a person explicitly follows to receive unread change notifications in their personal inbox.
+**Followed ticket**: A ticket a person follows to receive updates in their Inbox.
+
+**Inbox review / Review cycle**: A request created when work outside the desktop moves a ticket into a status of kind `In review`. A move between statuses of that kind keeps the same cycle. Undo restores its original cycle, a new submission starts another, and dismissal applies to one cycle. Reviews from the same Plan share one row in the Inbox. After seven days a review moves into the closed older-reviews group.
 
 **Ticket reminder**: A scheduled prompt bringing a ticket back to attention independently of status or readiness.
 
