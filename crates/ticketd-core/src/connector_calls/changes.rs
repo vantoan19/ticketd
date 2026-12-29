@@ -193,7 +193,7 @@ pub struct NewChange {
     pub agent_id: Option<String>,
     pub advice_lead_chat_id: Option<String>,
     pub connector: String,
-    pub tool: &'static str,
+    pub tool: String,
     pub review: ConnectorToolKey,
     pub fingerprint: [u8; 32],
     pub place: String,

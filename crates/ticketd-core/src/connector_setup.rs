@@ -3,6 +3,8 @@
 mod atlassian;
 pub use atlassian::{ATLASSIAN_ADDRESS, ATLASSIAN_TOOLS, AtlassianTool, atlassian_tool};
 mod credentials;
+mod folder;
+pub use folder::{CheckedFolderSignIn, FolderConnectorView, FolderTool, PendingFolderSignIn};
 mod linear_tools;
 pub use linear_tools::{
     LINEAR_CHANGES, LINEAR_CREATE_ISSUE, LINEAR_MCP_ADDRESS, LinearChangeTool, linear_change_tool,
@@ -483,6 +485,8 @@ struct Binding {
     browser_account: Option<Account>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     key_refused: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    folder: Option<Vec<FolderTool>>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -611,6 +615,7 @@ impl PendingBrowserSignIn {
                 browser_tools: Some(tools),
                 browser_account: account,
                 key_refused: false,
+                folder: None,
             },
             key: Key::new(key),
         })
@@ -625,6 +630,7 @@ impl Binding {
             browser_tools: None,
             browser_account: None,
             key_refused: false,
+            folder: None,
         }
     }
 }
@@ -859,6 +865,7 @@ impl Workspace {
                     browser_tools: None,
                     browser_account: None,
                     key_refused: false,
+                    folder: None,
                 },
                 None,
             )?;

@@ -1329,3 +1329,68 @@ fn typing_yes_cannot_add_or_link_an_extension_without_the_desktop() {
         }
     }
 }
+
+#[test]
+fn plugin_add_requests_review_without_reading_or_installing_the_folder() {
+    use std::io::{BufRead, BufReader, Write};
+    use ticketd_core::terminal_ipc::{
+        PROTOCOL_VERSION, PluginFolderIpcRequest, TerminalEndpointMetadata,
+        endpoint_path_for_workspace, generate_token, write_endpoint_metadata,
+    };
+
+    let fixture = tempfile::tempdir().unwrap();
+    let workspace = fixture.path().join("workspace.sqlite3");
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let metadata = TerminalEndpointMetadata {
+        version: PROTOCOL_VERSION,
+        port: listener.local_addr().unwrap().port(),
+        token: generate_token(),
+        pid: std::process::id(),
+    };
+    write_endpoint_metadata(&endpoint_path_for_workspace(&workspace), &metadata).unwrap();
+
+    let mut cli = Command::new(env!("CARGO_BIN_EXE_ticketd"));
+    cli.current_dir(fixture.path())
+        .env("TICKETD_TEST_WORKSPACE", &workspace)
+        .env_remove(ticketd_core::AUTOMATION_RUN_ID_VARIABLE)
+        .args(["plugin", "add", "choose-in-window"]);
+    let call = std::thread::spawn(move || cli.output().unwrap());
+    listener.set_nonblocking(true).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "CLI did not open the Add plugin dialog"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(error) => panic!("{error}"),
+        }
+    };
+    let mut line = String::new();
+    BufReader::new(&stream).read_line(&mut line).unwrap();
+    let request: PluginFolderIpcRequest = serde_json::from_str(&line).unwrap();
+    assert_eq!(request.token, metadata.token);
+    assert_eq!(
+        request.plugin_folder.canonicalize().unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
+    );
+    assert_eq!(
+        request.plugin_folder.file_name().unwrap(),
+        "choose-in-window"
+    );
+    serde_json::to_writer(&stream, &Ok::<(), String>(())).unwrap();
+    stream.write_all(b"\n").unwrap();
+    let output = call.join().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Opened Add plugin"));
+    assert!(!workspace.exists());
+    assert!(!fixture.path().join("extensions").exists());
+}

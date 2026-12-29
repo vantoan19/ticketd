@@ -15,7 +15,7 @@ use ticketd_core::app_channel::{
 };
 use ticketd_core::terminal_ipc::{
     ExtensionIpcRequest, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, PROTOCOL_VERSION,
-    TerminalEndpointMetadata, endpoint_path_for_workspace, generate_token,
+    PluginFolderIpcRequest, TerminalEndpointMetadata, endpoint_path_for_workspace, generate_token,
     remove_endpoint_metadata_if_matches, tokens_equal, write_endpoint_metadata,
 };
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -208,6 +208,14 @@ impl Channel {
                     .dialogs
                     .request(request, self.open_workspace.clone(), reader.into_inner())
                     .await;
+                let _ = write_reply(&mut writer, &result).await;
+            }
+            return;
+        }
+
+        if let Ok(request) = serde_json::from_slice::<PluginFolderIpcRequest>(&request) {
+            if self.serving.load(Ordering::SeqCst) && tokens_equal(&request.token, &self.token) {
+                let result = (self.dialogs.open_plugin)(request.plugin_folder);
                 let _ = write_reply(&mut writer, &result).await;
             }
             return;

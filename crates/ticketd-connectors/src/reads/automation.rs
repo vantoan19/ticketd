@@ -37,8 +37,8 @@ impl ReadBroker {
         let mut workspace = (self.open_workspace)()?;
         let choices = workspace.automation_connector_choices(agent)?;
         let requests = workspace.automation_connector_requests(agent)?;
-        let ids: BTreeSet<_> = self
-            .servers
+        let servers = self.servers();
+        let ids: BTreeSet<_> = servers
             .keys()
             .map(String::as_str)
             .chain(requests.iter().map(|request| request.connector.as_str()))
@@ -153,8 +153,11 @@ impl ReadBroker {
         workspace: &Workspace,
         id: &str,
     ) -> Result<(String, PluginConnectorStatus), Error> {
-        if !self.servers.contains_key(id) {
+        let Some(server) = self.server(id) else {
             return Ok((id.to_owned(), PluginConnectorStatus::Unavailable));
+        };
+        if let Some(status) = server.setup_status(workspace)? {
+            return Ok((server.display_name().unwrap_or(id).to_owned(), status));
         }
         match id {
             linear::CONNECTOR => {

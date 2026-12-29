@@ -16,8 +16,7 @@ impl ReadBroker {
         connector: &str,
     ) -> Vec<ReviewedConnectorTool> {
         let mut inventory = self
-            .servers
-            .get(connector)
+            .server(connector)
             .map(|server| server.policy_tools(workspace))
             .unwrap_or_default();
         inventory.extend(self.changes.reviewed_tools(workspace, connector));

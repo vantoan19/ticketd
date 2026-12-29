@@ -48,7 +48,16 @@ pub(super) fn read(db: &Connection, id: &ConnectorId) -> Result<Snapshot, Error>
             (None, None, None) => true,
             _ => false,
         };
-        if !consistent || binding.browser_account.is_some() && !snapshot.browser {
+        let folder_consistent = binding.folder.as_ref().is_none_or(|_| {
+            id.as_str().starts_with("plugin:")
+                && binding.sign_in.is_none()
+                && binding.browser_tools.is_none()
+                && binding.browser_account.is_none()
+                && !snapshot.browser
+        });
+        if !(folder_consistent && (consistent || binding.folder.is_some()))
+            || binding.browser_account.is_some() && !snapshot.browser
+        {
             return Err(ConnectorFailure::Damaged.into());
         }
     } else if snapshot.address.is_some() {

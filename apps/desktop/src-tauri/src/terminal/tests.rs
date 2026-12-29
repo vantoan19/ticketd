@@ -1609,6 +1609,7 @@ fn dialogs_for_test(
             db.with_extension("extensions"),
         )),
         pending: Arc::default(),
+        open_plugin: Arc::new(|_| Err("No plugin dialog.".into())),
         notify,
     }
 }
