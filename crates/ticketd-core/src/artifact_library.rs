@@ -227,7 +227,7 @@ pub(crate) fn stands_for(filename: &str, primary: bool, found: Option<&ArtifactT
 /// Everything needed to filter and order Artifacts, before inspecting their members.
 fn entries(tx: &Connection) -> Result<HashMap<String, ArtifactLibraryEntry>, Error> {
     let mut found = tx
-        .prepare(
+        .prepare_cached(
             "SELECT a.id, a.title, a.summary, a.type, a.current_version_id, v.number, v.origin,
                     a.archived,
                     EXISTS(SELECT 1 FROM artifact_favorites f WHERE f.artifact_id = a.id)
@@ -271,7 +271,7 @@ fn entries(tx: &Connection) -> Result<HashMap<String, ArtifactLibraryEntry>, Err
         })
         .collect::<Result<HashMap<_, _>, Error>>()?;
 
-    let mut statement = tx.prepare(
+    let mut statement = tx.prepare_cached(
         "SELECT c.artifact_id, v.origin FROM artifact_contenders c
          JOIN artifact_versions v ON v.id = c.version_id ORDER BY v.id",
     )?;
@@ -289,7 +289,7 @@ fn entries(tx: &Connection) -> Result<HashMap<String, ArtifactLibraryEntry>, Err
     }
 
     let mut statement =
-        tx.prepare("SELECT artifact_id, tag_name FROM artifact_tags ORDER BY tag_name")?;
+        tx.prepare_cached("SELECT artifact_id, tag_name FROM artifact_tags ORDER BY tag_name")?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         if let Some(entry) = found.get_mut(&row.get::<_, String>(0)?) {
@@ -314,7 +314,7 @@ fn read_members<'a>(
         .iter()
         .map(|entry| &entry.current_version_id)
         .collect();
-    let mut statement = tx.prepare(
+    let mut statement = tx.prepare_cached(
         "SELECT page.key, m.name = v.primary_member, m.attachment_id, m.payload_id, m.filename,
                 m.size_bytes, v.primary_member
          FROM json_each(?1) page
@@ -323,8 +323,10 @@ fn read_members<'a>(
          ORDER BY page.key, m.position",
     )?;
     let mut rows = statement.query([serde_json::to_string(&versions)?])?;
+    let mut chosen: Vec<Option<(String, String, String)>> = vec![None; entries.len()];
     while let Some(row) = rows.next()? {
-        let entry = &mut entries[row.get::<_, usize>(0)?];
+        let index = row.get::<_, usize>(0)?;
+        let entry = &mut entries[index];
         let primary: bool = row.get(1)?;
         let attachment_id: String = row.get(2)?;
         let filename: String = row.get(4)?;
@@ -339,7 +341,19 @@ fn read_members<'a>(
             entry.primary = row.get(6)?;
             entry.primary_filename.clone_from(&filename);
         }
-        if here && stands_for(&filename, primary, entry.thumbnail.as_ref()) {
+        let current = chosen[index].as_ref().map(|(_, _, loc)| ArtifactThumbnail {
+            attachment_id: String::new(),
+            target: None,
+            locator: loc.clone(),
+        });
+        if here && stands_for(&filename, primary, current.as_ref()) {
+            chosen[index] = Some((attachment_id, payload_id, locator));
+        }
+    }
+    drop(rows);
+    drop(statement);
+    for (entry, picked) in entries.iter_mut().zip(chosen) {
+        if let Some((attachment_id, payload_id, locator)) = picked {
             entry.thumbnail = Some(ArtifactThumbnail {
                 target: artifacts::view::member_target(tx, &attachment_id, &payload_id, "")?,
                 attachment_id,
@@ -358,14 +372,14 @@ fn link_work(
     found: &mut HashMap<String, ArtifactLibraryEntry>,
 ) -> Result<(), Error> {
     let projects = tx
-        .prepare("SELECT id, name FROM projects")?
+        .prepare_cached("SELECT id, name FROM projects")?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<HashMap<String, String>, _>>()?;
     // Sorted and without repeats, however many links name the same thing.
     let mut tickets: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
     let mut plans: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
     let mut linked: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
-    let mut statement = tx.prepare(
+    let mut statement = tx.prepare_cached(
         "WITH links AS (SELECT DISTINCT artifact_id, owner_kind, owner_id FROM artifact_references
                         WHERE owner_kind IN ('ticket', 'plan', 'document')),
          -- The tickets whose Project a link brings with it.

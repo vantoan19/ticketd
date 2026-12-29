@@ -175,6 +175,33 @@ pub(crate) fn reclaim_file(connection: &Connection, root: &Path, id: &str) {
     }
 }
 
+pub(crate) fn retained_bytes_for(
+    connection: &Connection,
+    files: &[Attachment],
+) -> Result<std::collections::HashMap<String, u64>, Error> {
+    let mut result = std::collections::HashMap::new();
+    if files.is_empty() {
+        return Ok(result);
+    }
+    let ids = serde_json::to_string(&files.iter().map(|file| &file.id).collect::<Vec<_>>())?;
+    let mut statement = connection.prepare_cached(
+        "SELECT DISTINCT attachment_id FROM attachment_revisions
+         WHERE id != attachment_id AND attachment_id IN (SELECT value FROM json_each(?1))",
+    )?;
+    let versioned: std::collections::HashSet<String> = statement
+        .query_map([&ids], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    if versioned.is_empty() {
+        return Ok(result);
+    }
+    for file in files {
+        if versioned.contains(&file.id) {
+            result.insert(file.id.clone(), retained_bytes(connection, file)?);
+        }
+    }
+    Ok(result)
+}
+
 pub(crate) fn retained_bytes(connection: &Connection, file: &Attachment) -> Result<u64, Error> {
     let mut seen = BTreeSet::from([file.locator.clone()]);
     let mut bytes = 0_u64;

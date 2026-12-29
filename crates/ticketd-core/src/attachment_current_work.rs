@@ -458,9 +458,45 @@ impl Workspace {
         // A file appears at most once: its name takes precedence over its ticket,
         // and its ticket takes precedence over its Plan. Rank a whole stack by its newest file.
         let mut statement = self.connection.prepare(&format!(
-            "WITH {USED_ATTACHMENTS}, attachment_ids AS (
-                SELECT id FROM attachments a
-                WHERE ((?2 = 'quarantined' AND quarantined = 1 AND purge_state <> 'purged')
+            "WITH {USED_ATTACHMENTS}, matching_tickets(id) AS (
+                SELECT id FROM tickets
+                WHERE trashed = 0
+                  AND (instr(lower(title), lower(?1)) > 0 OR instr(lower(reference), lower(?1)) > 0)
+             ), matching_plans(id) AS (
+                SELECT id FROM plans
+                WHERE instr(lower(name), lower(?1)) > 0 OR instr(lower(id), lower(?1)) > 0
+             ), candidate_tickets(id) AS (
+                SELECT id FROM matching_tickets
+                UNION SELECT t.id FROM matching_plans p
+                JOIN tickets t ON t.plan_id = p.id AND t.trashed = 0
+             ), candidate_ids(id) AS (
+                SELECT id FROM attachments
+                WHERE instr(lower(display_name), lower(?1)) > 0
+                   OR instr(lower(original_filename), lower(?1)) > 0
+                   OR instr(lower(id), lower(?1)) > 0
+                UNION SELECT ta.attachment_id FROM candidate_tickets ct
+                JOIN ticket_attachments ta ON ta.ticket_id = ct.id
+                UNION SELECT e.attachment_id FROM candidate_tickets ct
+                JOIN embedded_attachments e ON e.source_id = ct.id
+                WHERE e.attachment_id IS NOT NULL
+                UNION SELECT e.attachment_id FROM candidate_tickets ct
+                JOIN activities n ON n.ticket_id = ct.id
+                JOIN embedded_attachments e ON e.source_id = n.id
+                WHERE e.attachment_id IS NOT NULL
+                UNION SELECT e.attachment_id FROM candidate_tickets ct
+                JOIN activities n ON n.ticket_id = ct.id
+                JOIN documents d ON d.id = n.supporting_document_id AND d.trashed = 0
+                JOIN embedded_attachments e ON e.source_id = d.id
+                WHERE e.attachment_id IS NOT NULL
+                UNION SELECT e.attachment_id FROM matching_plans mp
+                JOIN plan_documents pd ON pd.plan_id = mp.id
+                JOIN documents d ON d.id = pd.document_id AND d.trashed = 0
+                JOIN embedded_attachments e ON e.source_id = d.id
+                WHERE e.attachment_id IS NOT NULL
+             ), attachment_ids AS (
+                SELECT a.id FROM attachments a
+                WHERE a.id IN (SELECT id FROM candidate_ids)
+                  AND ((?2 = 'quarantined' AND quarantined = 1 AND purge_state <> 'purged')
                    OR (quarantined = 0 AND purge_state = 'retained' AND
                        (?2 = 'all' OR (?2 = 'in_use' AND id IN used) OR
                         (?2 = 'unused' AND id NOT IN used))))
@@ -631,9 +667,29 @@ impl Workspace {
                 "WHERE w.document_id = ?1",
                 "SELECT DISTINCT attachment_id AS id FROM embedded_attachments WHERE source_id = ?1",
             ),
-            AttachmentContactSheetSource::Plan(id) => {
-                (id, "WHERE w.plan_id = ?1", "SELECT id FROM attachments")
-            }
+            AttachmentContactSheetSource::Plan(id) => (
+                id,
+                "WHERE w.plan_id = ?1",
+                "SELECT ta.attachment_id AS id FROM tickets t
+                 JOIN ticket_attachments ta ON ta.ticket_id = t.id
+                 WHERE t.plan_id = ?1 AND t.trashed = 0
+                 UNION SELECT e.attachment_id FROM tickets t
+                 JOIN embedded_attachments e ON e.source_id = t.id
+                 WHERE t.plan_id = ?1 AND t.trashed = 0 AND e.attachment_id IS NOT NULL
+                 UNION SELECT e.attachment_id FROM tickets t
+                 JOIN activities n ON n.ticket_id = t.id
+                 JOIN embedded_attachments e ON e.source_id = n.id
+                 WHERE t.plan_id = ?1 AND t.trashed = 0 AND e.attachment_id IS NOT NULL
+                 UNION SELECT e.attachment_id FROM tickets t
+                 JOIN activities n ON n.ticket_id = t.id
+                 JOIN documents d ON d.id = n.supporting_document_id AND d.trashed = 0
+                 JOIN embedded_attachments e ON e.source_id = d.id
+                 WHERE t.plan_id = ?1 AND t.trashed = 0 AND e.attachment_id IS NOT NULL
+                 UNION SELECT e.attachment_id FROM plan_documents pd
+                 JOIN documents d ON d.id = pd.document_id AND d.trashed = 0
+                 JOIN embedded_attachments e ON e.source_id = d.id
+                 WHERE pd.plan_id = ?1 AND e.attachment_id IS NOT NULL",
+            ),
         };
         let homes = home_ctes();
         let usage = usage();

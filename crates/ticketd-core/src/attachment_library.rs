@@ -125,7 +125,7 @@ impl Workspace {
             query,
             file_type,
             filter,
-            attachment_retention::read_usage_for,
+            attachment_retention::read_usages_for,
         )
     }
 
@@ -141,7 +141,7 @@ impl Workspace {
             query,
             file_type,
             filter,
-            attachment_retention::read_protection_summary,
+            attachment_retention::read_protection_summaries,
         )
     }
 
@@ -150,7 +150,10 @@ impl Workspace {
         query: &AttachmentQuery,
         file_type: AttachmentBrowseType,
         filter: &LibraryTagFilter,
-        read_usage: impl Fn(&Connection, &Attachment) -> Result<Usage, Error>,
+        read_usages: impl Fn(
+            &Connection,
+            &[Attachment],
+        ) -> Result<std::collections::HashMap<String, Usage>, Error>,
     ) -> Result<Vec<AttachmentSearchResult<Usage>>, Error> {
         self.prepare_discovery()?;
         // `run` joins an enclosing read snapshot instead of opening a second transaction.
@@ -186,7 +189,7 @@ impl Workspace {
                 SELECT attachment_id FROM ticket_attachments WHERE ticket_id=?1
                 UNION SELECT attachment_id FROM embedded_attachments WHERE source_id IN (SELECT id FROM related_sources)
              )
-             SELECT a.id, a.id IN (SELECT attachment_id FROM related WHERE attachment_id IS NOT NULL) AS is_related,
+             SELECT {}, a.id IN (SELECT attachment_id FROM related WHERE attachment_id IS NOT NULL) AS is_related,
                     o.last_opened_at, {ATTACHMENT_TAGS_COLUMN}
              FROM attachments a LEFT JOIN attachment_opens o ON o.attachment_id = a.id
              WHERE NOT EXISTS (SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id)
@@ -199,26 +202,33 @@ impl Workspace {
                         OR instr(lower(json_extract(d.metadata, '$.mime_type')), lower(?2)) > 0)))
              AND (?3=0 OR (?3=1 AND a.id IN used) OR (?3=2 AND a.id NOT IN used AND a.quarantined=0) OR (?3=3 AND a.quarantined=1 AND a.purge_state<>'purged'))
              AND (?6 = 'all' OR attachment_browse_type(a.original_filename) = ?6){tags}
-             ORDER BY is_related DESC, a.rowid DESC LIMIT ?4 OFFSET ?5"),
+             ORDER BY is_related DESC, a.rowid DESC LIMIT ?4 OFFSET ?5", attachments::ATTACHMENT_COLUMNS),
         )?;
-            let ids = statement
+            let rows = statement
                 .query_map(params_from_iter(values), |row| {
                     Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, bool>(1)?,
-                        row.get("last_opened_at")?,
+                        attachments::attachment_row(row)?,
+                        row.get::<_, bool>(10)?,
+                        row.get::<_, Option<String>>(11)?,
                         attachment_tags_from_row(row)?,
                     ))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
             drop(statement);
-            let results = ids
+            let files: Vec<Attachment> = rows.iter().map(|(file, _, _, _)| file.clone()).collect();
+            let mut usages = read_usages(tx, &files)?;
+            let results = rows
                 .into_iter()
-                .map(|(id, related, last_opened_at, tags)| {
-                    let attachment = attachments::read_attachment(tx, &id)?;
+                .map(|(attachment, related, last_opened_at, tags)| {
+                    let usage = usages.remove(&attachment.id).ok_or_else(|| {
+                        Error::Attachment(format!(
+                            "missing usage summary for attachment '{}'",
+                            attachment.id
+                        ))
+                    })?;
                     Ok(AttachmentSearchResult {
                         missing: self.snapshot_missing(&attachment),
-                        usage: read_usage(tx, &attachment)?,
+                        usage,
                         attachment,
                         tags,
                         related,

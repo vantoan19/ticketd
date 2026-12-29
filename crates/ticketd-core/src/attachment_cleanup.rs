@@ -58,14 +58,27 @@ fn review(tx: &Connection, id: &str) -> Result<AttachmentCleanupReview, Error> {
 
 fn review_status(tx: &Connection, id: &str) -> Result<ReviewStatus, Error> {
     let attachment = attachments::read_attachment(tx, id)?;
-    let usage = crate::attachment_retention::read_usage(tx, id)?;
+    let usage = crate::attachment_retention::read_usage_for(tx, &attachment)?;
+    let mut canonical_root = None;
+    review_status_with(tx, attachment, usage, &mut canonical_root)
+}
+
+fn review_status_with(
+    tx: &Connection,
+    attachment: Attachment,
+    usage: AttachmentUsage,
+    canonical_root: &mut Option<PathBuf>,
+) -> Result<ReviewStatus, Error> {
     let validated = (attachment.kind == AttachmentKind::LocalSnapshot
         && attachment.purge_state == AttachmentPurgeState::Retained)
         .then(|| attachments::validate_attachment_bytes(tx, &attachment));
     let in_quarantine = if attachment.quarantined
         && let Some(Ok(source)) = &validated
     {
-        let root = attachments::attachment_directory(tx)?.canonicalize()?;
+        let root = match canonical_root {
+            Some(root) => root,
+            None => canonical_root.insert(attachments::attachment_directory(tx)?.canonicalize()?),
+        };
         *source == root.join(quarantine_locator(&attachment.locator))
     } else {
         false
@@ -256,18 +269,31 @@ impl Workspace {
     ) -> Result<Vec<AttachmentCleanupReview>, Error> {
         self.recover_uploads()?;
         let tx = crate::read_scope::begin_snapshot(&self.connection)?;
-        let mut statement =
-            tx.prepare("SELECT id FROM attachments ORDER BY rowid DESC LIMIT ?1 OFFSET ?2")?;
-        let ids = statement
-            .query_map(rusqlite::params![limit.min(1000), offset], |row| {
-                row.get::<_, String>(0)
-            })?
+        let mut statement = tx.prepare_cached(&format!(
+            "SELECT {} FROM attachments a ORDER BY a.rowid DESC LIMIT ?1 OFFSET ?2",
+            attachments::ATTACHMENT_COLUMNS
+        ))?;
+        let attachments = statement
+            .query_map(
+                rusqlite::params![limit.min(1000), offset],
+                attachments::attachment_row,
+            )?
             .collect::<Result<Vec<_>, _>>()?;
         drop(statement);
-        let results = ids
-            .iter()
-            .map(|id| review(&tx, id))
-            .collect::<Result<_, _>>()?;
+        let mut usages = crate::attachment_retention::read_usages_for(&tx, &attachments)?;
+        let mut canonical_root = None;
+        let results = attachments
+            .into_iter()
+            .map(|attachment| {
+                let usage = usages.remove(&attachment.id).ok_or_else(|| {
+                    Error::Attachment(format!(
+                        "missing usage summary for attachment '{}'",
+                        attachment.id
+                    ))
+                })?;
+                Ok(review_status_with(&tx, attachment, usage, &mut canonical_root)?.review)
+            })
+            .collect::<Result<_, Error>>()?;
         tx.commit()?;
         Ok(results)
     }

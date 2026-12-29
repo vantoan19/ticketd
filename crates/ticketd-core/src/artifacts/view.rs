@@ -152,12 +152,11 @@ pub(crate) fn member_target(
     revision_id: &str,
 ) -> Result<Option<String>, Error> {
     let found: Option<String> = connection
-        .query_row(
+        .prepare_cached(
             "SELECT id FROM attachment_revisions WHERE attachment_id=?1 AND payload_id=?2
              ORDER BY id=?3 DESC, saved_at DESC LIMIT 1",
-            params![file_id, payload_id, revision_id],
-            |row| row.get(0),
-        )
+        )?
+        .query_row(params![file_id, payload_id, revision_id], |row| row.get(0))
         .optional()?;
     let revision = match found {
         Some(revision) => Some(revision),
@@ -174,7 +173,8 @@ fn link_label(connection: &Connection, kind: &str, record: &str) -> Result<Optio
         _ => return Ok(Some(record.to_owned())),
     };
     Ok(connection
-        .query_row(sql, [record], |row| row.get(0))
+        .prepare_cached(sql)?
+        .query_row([record], |row| row.get(0))
         .optional()?)
 }
 

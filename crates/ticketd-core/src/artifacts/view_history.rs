@@ -61,6 +61,15 @@ fn ids(connection: &Connection, sql: &str, id: &str) -> Result<HashSet<String>, 
 impl Workspace {
     /// The newest version waiting for a choice, when any is.
     pub(super) fn newest_contender(&self, id: &str) -> Result<Option<String>, Error> {
+        let has_contenders: bool = self
+            .connection
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM artifact_contenders WHERE artifact_id = ?1)",
+            )?
+            .query_row([id], |row| row.get(0))?;
+        if !has_contenders {
+            return Ok(None);
+        }
         Ok(self
             .artifact_view_versions(id)?
             .into_iter()
