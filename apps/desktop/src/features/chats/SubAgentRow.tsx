@@ -34,14 +34,21 @@ const STOPPERS = {
 } as const;
 
 /** Additional context for the row, when the harness reported it. */
-function tooltipOf(row: ItemOf<"sub_agent">, record: SubAgent | undefined) {
-  const parts = [
-    "Sub-agent",
+function tooltipOf(
+  row: ItemOf<"sub_agent">,
+  record: SubAgent | undefined,
+  title: string,
+  detail: string | undefined,
+) {
+  return [
+    title,
+    detail,
     record?.type,
     record?.capabilities.model && record.model,
     row.status === "stopped" && row.stopped_by && STOPPERS[row.stopped_by],
-  ].filter(Boolean);
-  return parts.length > 1 ? parts.join(" · ") : undefined;
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function ticketAnchorLabel(ticket: SubAgentLinkedTicket) {
@@ -210,7 +217,7 @@ export const SubAgentRow = memo(function SubAgentRow({
       data-state={item.status}
       data-running={running ? "" : undefined}
     >
-      <Tooltip content={tooltipOf(item, record)} side="right">
+      <Tooltip content={tooltipOf(item, record, title, detail)} side="right">
         <button
           type="button"
           className="chat-steps chat-subagent"

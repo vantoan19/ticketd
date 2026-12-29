@@ -3000,6 +3000,7 @@ export function Transcript({
   lead,
   trail,
   workingName,
+  requestVisible = false,
   readOnly: readOnlyView = false,
   alwaysOpenTurns = false,
   partsId,
@@ -3025,6 +3026,8 @@ export function Transcript({
   trail?: ReactNode;
   /** The saved Agent the running turn answers, named on its working line. */
   workingName?: string | undefined;
+  /** The surrounding Chat already shows the active request. */
+  requestVisible?: boolean;
   /** Set while picking history; holds the chosen message ids. */
   picked?: ReadonlySet<string> | undefined;
   pickDisabled?: boolean;
@@ -3242,9 +3245,6 @@ export function Transcript({
       }),
   );
   const empty = items.length === 0 && !chat.catching_up && !isLive(chat);
-  const asking = items.some(
-    (item) => item.kind === "request" && item.state === "pending",
-  );
   const lastAnswerPart = lastOf(
     parts,
     (part) =>
@@ -3381,10 +3381,7 @@ export function Transcript({
                     {chat.catching_up ? (
                       <WorkingLine label="Catching up…" />
                     ) : chat.activity === "waiting" && turnOn ? (
-                      // The dock already shows the request; the slot keeps its height.
-                      chat.has_composer && asking ? (
-                        <WorkingSlot />
-                      ) : (
+                      !requestVisible && (
                         <WorkingLine label="Waiting for you" spinner={false} />
                       )
                     ) : working && chat.stopping ? (
