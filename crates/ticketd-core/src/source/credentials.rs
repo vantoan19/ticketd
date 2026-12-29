@@ -210,6 +210,37 @@ pub(super) fn env_keys(schema: &ConfigSchema, id: &str) -> HashSet<String> {
         .collect()
 }
 
+// Visibility can depend on a credential. Check presence without invoking a
+// password command or opening the keychain, including for incomplete drafts.
+pub(super) fn draft_visibility<'a>(
+    schema: &'a ConfigSchema,
+    id: Option<&str>,
+    references: &References,
+    permitted: Option<&HashSet<String>>,
+    draft: &ConfigValues,
+) -> (ConfigValues, Option<(&'a SchemaField, String)>) {
+    let mut active_override = None;
+    let mut effective = draft.clone();
+    for field in &schema.fields {
+        if !matches!(field.kind, FieldKind::Secret) {
+            continue;
+        }
+        let name = id.and_then(|id| {
+            let key = env_key(id, &field.key);
+            [format!("{key}_COMMAND"), key].into_iter().find(|name| {
+                permitted.is_none_or(|names| names.contains(name)) && env::var_os(name).is_some()
+            })
+        });
+        if name.is_some() || references.contains_key(&field.key) {
+            effective.insert(field.key.clone(), "present".into());
+        }
+        if let Some(name) = name {
+            active_override.get_or_insert((field, name));
+        }
+    }
+    (effective, active_override)
+}
+
 // Contract 2 has no address field type. Compare every possible address before
 // resolving any credentials, including when a form is only asking for choices.
 pub(super) fn check_draft_address(
@@ -221,25 +252,8 @@ pub(super) fn check_draft_address(
         &current.saved.id,
         current.permitted_env.namespace.as_deref(),
     );
-    let mut active_override = None;
-    let mut effective = draft.clone();
-    for field in &schema.fields {
-        if !matches!(field.kind, FieldKind::Secret) {
-            continue;
-        }
-        let key = env_key(&id, &field.key);
-        let name = [format!("{key}_COMMAND"), key]
-            .into_iter()
-            .find(|name| env::var_os(name).is_some());
-        // show_if can depend on a credential. Its presence is enough to tell
-        // which address fields the extension will receive.
-        if name.is_some() || current.credentials.contains_key(&field.key) {
-            effective.insert(field.key.clone(), "present".into());
-        }
-        if let Some(name) = name {
-            active_override.get_or_insert((field, name));
-        }
-    }
+    let (effective, active_override) =
+        draft_visibility(schema, Some(&id), &current.credentials, None, draft);
     let changed = schema.fields.iter().any(|field| {
         if !matches!(field.kind, FieldKind::Text { .. }) {
             return false;

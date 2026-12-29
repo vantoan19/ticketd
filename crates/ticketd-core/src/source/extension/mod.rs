@@ -42,6 +42,36 @@ pub fn contract_schema() -> schemars::Schema {
     wire::schema()
 }
 
+pub(super) fn reject_copied_credentials(
+    schema: &super::ConfigSchema,
+    resolved: &ConfigValues,
+) -> Result<(), SourceError> {
+    let redactions = redaction::Redactions::default();
+    redactions.register(schema.fields.iter().filter_map(|field| {
+        if matches!(field.kind, FieldKind::Secret) {
+            resolved.get(&field.key).and_then(serde_json::Value::as_str)
+        } else {
+            None
+        }
+    }));
+    for field in &schema.fields {
+        if !matches!(field.kind, FieldKind::Secret)
+            && schema.is_active(field, resolved)
+            && resolved
+                .get(&field.key)
+                .is_some_and(|value| redactions.contains_secret(value))
+        {
+            return Err(SourceError::InvalidConfiguration(vec![
+                FieldIssue::for_field(
+                    &field.key,
+                    "contains a credential; enter it in its credential field",
+                ),
+            ]));
+        }
+    }
+    Ok(())
+}
+
 #[derive(Clone)]
 struct ExtensionSource {
     definition: Definition,
@@ -198,29 +228,7 @@ impl SourceAdapter for ExtensionSource {
         let id = self.connection_id()?;
         let schema = &self.description.descriptor.schema;
         let resolved = self.resolve_credentials(id, raw)?;
-        let redactions = redaction::Redactions::default();
-        redactions.register(schema.fields.iter().filter_map(|field| {
-            if matches!(field.kind, FieldKind::Secret) {
-                resolved.get(&field.key).and_then(serde_json::Value::as_str)
-            } else {
-                None
-            }
-        }));
-        for field in &schema.fields {
-            if !matches!(field.kind, FieldKind::Secret)
-                && schema.is_active(field, &resolved)
-                && resolved
-                    .get(&field.key)
-                    .is_some_and(|value| redactions.contains_secret(value))
-            {
-                return Err(SourceError::InvalidConfiguration(vec![
-                    FieldIssue::for_field(
-                        &field.key,
-                        "contains a credential; enter it in its credential field",
-                    ),
-                ]));
-            }
-        }
+        reject_copied_credentials(schema, &resolved)?;
         let mut config = schema
             .validate(&resolved)
             .map_err(SourceError::InvalidConfiguration)?;

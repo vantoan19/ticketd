@@ -33,16 +33,39 @@ impl SourceConnection {
         references: credentials::References,
         permitted_env: Option<CredentialEnvironment>,
     ) -> Self {
-        let (settings, typed) = split(&schema, raw);
-        Self {
+        let mut connection = Self {
             id: id.map(str::to_owned),
-            settings,
+            settings: ConfigValues::new(),
+            typed: split(&schema, raw).1,
             schema,
-            typed,
             references,
             permitted_env,
             keys: OnceLock::new(),
-        }
+        };
+        connection.settings = connection.draft_settings(raw);
+        connection
+    }
+
+    pub(super) fn draft_settings(&self, raw: &ConfigValues) -> ConfigValues {
+        let env = self.permitted_env.as_ref();
+        let id = self
+            .id
+            .as_deref()
+            .map(|id| credentials::env_id(id, env.and_then(|env| env.namespace.as_deref())));
+        let (effective, _) = credentials::draft_visibility(
+            &self.schema,
+            id.as_deref(),
+            &self.references,
+            env.map(|env| &env.names),
+            raw,
+        );
+        let mut settings = raw.clone();
+        settings.retain(|key, _| {
+            self.schema.field(key).is_some_and(|field| {
+                !matches!(field.kind, FieldKind::Secret) && self.schema.is_active(field, &effective)
+            })
+        });
+        settings
     }
 
     /// Resolve active fields once so every page uses the account we checked.
@@ -78,6 +101,7 @@ impl SourceConnection {
             for (field, value) in self.keys()? {
                 settings.insert(field.clone(), value.expose().into());
             }
+            super::extension::reject_copied_credentials(&self.schema, &settings)?;
         }
         let mut checked = self
             .schema

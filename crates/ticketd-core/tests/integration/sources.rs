@@ -513,6 +513,7 @@ mod ticket_source {
     enum Script {
         Private,
         Public,
+        Draft,
     }
 
     impl TicketSource for Script {
@@ -524,6 +525,14 @@ mod ticket_source {
                 fields.push(
                     json!({"type":"secret", "key":"token", "label":"Token", "required":true}),
                 );
+            }
+            if matches!(self, Self::Draft) {
+                fields.extend([
+                    json!({"type":"text", "key":"region", "label":"Region"}),
+                    json!({"type":"text", "key":"address", "label":"Address", "show_if":"team"}),
+                    json!({"type":"multi_select", "key":"boards", "label":"Boards", "max_items":5,
+                           "options":{"source":"dynamic", "depends_on":["region"]}}),
+                ]);
             }
             Facts {
                 description: SourceDescription {
@@ -551,7 +560,13 @@ mod ticket_source {
                 assert!(saving);
             }
             assert!(!by.connection.settings.contains_key("token"));
-            assert_eq!(by.settings, &values(json!({"team":"west"})));
+            if matches!(self, Self::Draft) {
+                assert!(!saving);
+                assert_eq!(by.settings, &values(json!({"region":"west"})));
+                assert_eq!(&by.connection.settings, by.settings);
+            } else {
+                assert_eq!(by.settings, &values(json!({"team":"west"})));
+            }
             if matches!(self, Self::Private) {
                 assert_eq!(by.connection.keys()?["token"].expose(), "test key");
             }
@@ -576,11 +591,13 @@ mod ticket_source {
 
         fn choices(
             &self,
-            _: Asking<'_>,
+            by: Asking<'_>,
             _: &str,
             _: &str,
         ) -> Result<Vec<ChoiceOption>, SourceError> {
-            Err(SourceError::Unsupported("choices"))
+            assert_eq!(by.settings, &values(json!({"region":"west"})));
+            assert_eq!(&by.connection.settings, by.settings);
+            Ok(Vec::new())
         }
 
         fn list(
@@ -654,6 +671,29 @@ mod ticket_source {
                 complete: false,
             })
         }
+    }
+
+    #[test]
+    fn a_credential_in_an_ordinary_setting_is_rejected_before_the_account_check() {
+        let mut engine = Engine::new();
+        engine.register_source(Box::new(Script::Private)).unwrap();
+        let raw = values(json!({"team":"west-test key", "token":"test key"}));
+        let error = engine.validate_configuration("fake", &raw).unwrap_err();
+        assert_eq!(error.issues()[0].field.as_deref(), Some("team"));
+        assert!(error.to_string().contains("contains a credential"));
+        assert!(!error.to_string().contains("test key"));
+    }
+
+    #[test]
+    fn account_and_choices_omit_an_inactive_address_from_an_incomplete_draft() {
+        let (_dir, mut ws) = workspace();
+        let mut engine = Engine::new();
+        engine.register_source(Box::new(Script::Draft)).unwrap();
+        let raw = values(json!({"region":"west", "address":"hidden.example"}));
+        ws.check_source_connection(&engine, "fake", None, &raw)
+            .unwrap();
+        ws.source_options(&engine, "fake", None, "boards", "", &raw)
+            .unwrap();
     }
 
     #[test]

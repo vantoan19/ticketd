@@ -969,16 +969,11 @@ impl Engine {
             // The old adapter still resolves typed credentials from the request.
             Source::Legacy(bridge) if full => bridge.0.configuration_for_request(raw)?,
             Source::Legacy(_) => raw.clone(),
-            Source::Current(_) => {
-                let normalized;
-                let values = if full {
-                    normalized = with_guidance(&facts, connection.checked(raw))?;
-                    &normalized
-                } else {
-                    raw
-                };
-                connection::split(&facts.description.descriptor.schema, values).0
+            Source::Current(_) if full => {
+                let normalized = with_guidance(&facts, connection.checked(raw))?;
+                connection::split(&facts.description.descriptor.schema, &normalized).0
             }
+            Source::Current(_) => connection.draft_settings(raw),
         };
         let by = Asking {
             connection: &connection,
