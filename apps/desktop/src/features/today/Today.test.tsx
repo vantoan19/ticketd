@@ -553,3 +553,65 @@ test("counts and opens an unlisted ticket completed today", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Print labels" }));
   expect(open).toHaveBeenCalledWith("T-AB42");
 });
+
+test("keeps focus on a working Chat when another Chat is added ahead of it", async () => {
+  const day = "2026-12-29";
+  const recent = "2026-12-29T09:30:00Z";
+  bridge.list.mockResolvedValue({ day, rows: [] });
+  const first = {
+    id: "first",
+    title: "Print labels",
+    harness_name: "Codex",
+    retention: "active",
+    activity: "working",
+    needs_you: false,
+    muted: false,
+    created_at: recent,
+    updated_at: recent,
+    tickets: [{ reference: "T-AB42", status: "In progress" }],
+    status: { rank: "working", unseen: false, word: "Working" },
+  } as const;
+  const model: Attention = {
+    chats: [{ ...first, tickets: [...first.tickets] }],
+    waitingChats: [],
+    entries: [],
+    loading: false,
+    error: null,
+    needsCount: 0,
+    statuses: new Map(),
+    reminders: new Map(),
+    latestStatusChanges: new Map(),
+    reload() {},
+  };
+  const widget = (value: Attention) => (
+    <InboxAttentionContext value={value}>
+      <Today />
+    </InboxAttentionContext>
+  );
+  const view = render(widget(model), { wrapper: TestReads });
+  const working = within(
+    await screen.findByRole("list", { name: "Working now" }),
+  );
+  const selected = working.getByRole("button", { name: "Print labels" });
+  act(() => selected.focus());
+  view.rerender(
+    widget({
+      ...model,
+      chats: [
+        ...model.chats,
+        {
+          ...first,
+          id: "next",
+          title: "Check output",
+          harness_name: "Claude Code",
+          created_at: "2026-12-29T09:35:00Z",
+          tickets: [...first.tickets],
+        },
+      ],
+    }),
+  );
+  expect(working.getAllByRole("listitem")).toHaveLength(2);
+  expect(working.getByRole("button", { name: "Check output" })).toBeTruthy();
+  expect(document.activeElement).toBe(selected);
+  expect(working.getAllByRole("listitem")[0]?.contains(selected)).toBe(true);
+});

@@ -1119,7 +1119,7 @@ function AppContent() {
   };
   function showTodayWork(reference: string) {
     setTodayWork({ reference });
-    goTo("today");
+    openView("today");
   }
   function actionReference() {
     const focused =
