@@ -116,7 +116,11 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
   `ticketd connector tools` and call them through the running desktop. The
   command follows the Harness's existing permission rules and a read needs
   no approval in ticketd. Development builds include a synthetic connector
-  for testing this path.
+  for testing this path. The Linear connector offers reviewed tools for
+  issues, comments, projects and teams. ticketd checks the saved connection
+  and live tool before each read. A missing or ended sign-in offers recovery
+  in the Chat, and an ended sign-in also appears at the top of Settings › Plugins.
+  Service replies are data and cannot authorize a call or change a choice.
 - **Changes from a Chat:** Development builds can ask for approval before
   changing a synthetic note. The Chat request names the Agent when known, the
   connector and the note. Exact text shows every value ticketd will send.

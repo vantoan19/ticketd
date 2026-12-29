@@ -1,3 +1,4 @@
+import { ChatConnectorRecovery } from "@/features/chats/ChatConnectorRecovery";
 import { ConnectorMark } from "@/features/settings/plugins/PluginsPicture";
 import { NoteSentence } from "@/features/chats/note-receipt";
 import { BoardChatContext } from "@/features/chats/board-chat";
@@ -1264,7 +1265,11 @@ export const StepRow = memo(function StepRow({
       Boolean(step.output) ||
       (step.targets?.length ?? 0) > 2 ||
       Boolean(step.omitted_files && step.targets?.length) ||
-      Boolean(words.detail || step.result || step.truncated));
+      Boolean(
+        words.detail ||
+        (step.result && step.ticketd?.[0]?.connector !== "linear") ||
+        step.truncated,
+      ));
   const diffExpandable =
     !task &&
     !detail &&
@@ -1446,10 +1451,16 @@ export const StepRow = memo(function StepRow({
       <Tooltip content={decision} side="right">
         {row}
       </Tooltip>
+      {call?.connector === "linear" && !call.recovery && step.result && (
+        <p className="chat-fine chat-step-alert">{step.result}</p>
+      )}
       {failure && (
         <p className="chat-fine chat-step-alert" role="alert">
           {failure}
         </p>
+      )}
+      {call?.connector === "linear" && call.recovery && (
+        <ChatConnectorRecovery recovery={call.recovery} />
       )}
       {open && (detail || diffExpandable) && (
         <StepDetail id={id} step={step} harness={harness} />

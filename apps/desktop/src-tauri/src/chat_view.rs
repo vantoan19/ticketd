@@ -4681,6 +4681,7 @@ mod tests {
             tool: "read_note".into(),
             target: "Launch checklist".into(),
             why: None,
+            recovery: None,
         })
         .expect("the call record serializes");
         let mut observed = tool(STEP_RECORD, &input, ChatToolState::Completed, None);

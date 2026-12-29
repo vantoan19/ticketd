@@ -48,7 +48,7 @@ impl ReadServer for SlowService {
     fn read<'a>(
         &'a self,
         _: &'a PreparedRead,
-        permit: &'a ReadPermit<'_>,
+        permit: &'a ReadPermit,
     ) -> Pin<Box<dyn Future<Output = Result<ReadAnswer, ReadError>> + Send + 'a>> {
         Box::pin(async move {
             self.arrived.notify_one();
@@ -57,6 +57,7 @@ impl ReadServer for SlowService {
             Ok(ReadAnswer {
                 text: format!("{}é😀", "a".repeat(24_999)),
                 link: None,
+                target: None,
             })
         })
     }
@@ -216,6 +217,7 @@ async fn an_interrupted_command_leaves_one_paged_read_and_one_record_in_its_own_
             tool: "read_note".into(),
             target: "Release note".into(),
             why: None,
+            recovery: None,
         },
     );
 }

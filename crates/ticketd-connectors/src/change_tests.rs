@@ -44,7 +44,7 @@ impl Default for Service {
 fn error(why: &'static str) -> ReadError {
     ReadError {
         code: "simulated",
-        why,
+        why: why.into(),
         next: "Inspect the note.",
     }
 }
@@ -93,6 +93,7 @@ impl DevelopmentChanges for Service {
             Ok(ReadAnswer {
                 text: format!("Applied change {n}"),
                 link: None,
+                target: None,
             })
         }))
     }

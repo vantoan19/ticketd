@@ -109,12 +109,21 @@ impl CallState {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadRecovery {
+    Connect,
+    SignInAgain,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallStep {
     pub connector: String,
     pub tool: String,
     pub target: String,
     pub why: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<ReadRecovery>,
 }
 
 pub struct FinishedRead {
@@ -148,6 +157,8 @@ pub struct CallPage {
     pub next: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reused: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answer_notice: Option<String>,
     // Keep the answer last so harness output caps preserve metadata.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub answer: Option<String>,
@@ -164,6 +175,7 @@ impl CallPage {
             why: None,
             next: Some(format!("ticketd connector result {id}")),
             reused: None,
+            answer_notice: None,
             answer: None,
         }
     }

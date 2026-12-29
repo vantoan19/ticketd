@@ -86,6 +86,45 @@ impl Default for Keys {
     }
 }
 
+#[cfg(feature = "test-connector-keys")]
+impl Keys {
+    pub(crate) fn memory() -> Self {
+        #[derive(Default)]
+        struct Memory(Mutex<HashMap<Uuid, Vec<u8>>>);
+
+        impl Keychain for Memory {
+            fn put(&self, id: Uuid, key: &[u8]) -> Result<(), KeychainError> {
+                self.0
+                    .lock()
+                    .map_err(|_| KeychainError::Failed)?
+                    .insert(id, key.into());
+                Ok(())
+            }
+
+            fn read(&self, id: Uuid) -> Result<Vec<u8>, KeychainError> {
+                self.0
+                    .lock()
+                    .map_err(|_| KeychainError::Failed)?
+                    .get(&id)
+                    .cloned()
+                    .ok_or(KeychainError::Missing)
+            }
+
+            fn delete(&self, id: Uuid) -> Result<(), KeychainError> {
+                self.0
+                    .lock()
+                    .map_err(|_| KeychainError::Failed)?
+                    .remove(&id);
+                Ok(())
+            }
+        }
+
+        Self {
+            keychain: Arc::new(Memory::default()),
+        }
+    }
+}
+
 #[cfg(test)]
 struct SessionOnly;
 
