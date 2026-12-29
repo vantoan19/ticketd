@@ -15,7 +15,7 @@ use std::{
 use crate::{
     ChatJournalCutoff, Error, SettledChatJournalCutoff, UpgradeState, Workspace,
     backup_archive::{ExternalFiles, Meter, linked_store, pack, pack_external},
-    backup_review::{BackupCheck, Ladder, check_backup_metered},
+    backup_review::{BackupCheck, Ladder, check_backup_into, check_backup_metered},
 };
 use rusqlite::{Connection, backup::Backup};
 use serde::{Deserialize, Serialize};
@@ -115,13 +115,30 @@ pub(crate) const PRE_MIGRATION_MARKER: &str = ".pre-migration-";
 /// Between a pre-migration copy's identifier and the version of ticketd that migrated.
 pub(crate) const PRE_MIGRATION_VERSION_MARKER: &str = "-for-";
 
-/// Restore accepts exactly the files that inspecting a backup calls valid.
-pub(crate) fn validate(connection: &Connection) -> Result<(), Error> {
-    validate_against(connection, Ladder::Required)
+/// Restore accepts exactly the files that inspecting a backup calls valid, extracting
+/// packaged attachment bytes during the same read pass.
+pub(crate) fn validate_and_extract(
+    connection: &Connection,
+    destination: &Path,
+) -> Result<(), Error> {
+    if table_exists(connection, "efforts").unwrap_or(false) {
+        return Err(Error::LegacyEffortWorkspace);
+    }
+    let check = check_backup_into(connection, Ladder::Required, Some(destination), None)?;
+    map_backup_check(&check)
 }
 
-fn validate_against(connection: &Connection, ladder: Ladder) -> Result<(), Error> {
-    validate_against_metered(connection, ladder, None)
+fn map_backup_check(check: &BackupCheck) -> Result<(), Error> {
+    match check {
+        BackupCheck::Valid { .. } => Ok(()),
+        BackupCheck::NewerFormat {
+            backup_version,
+            supported_version,
+        } if backup_version > supported_version => {
+            Err(Error::NewerSchema(i64::from(*backup_version)))
+        }
+        other => Err(Error::Backup(other.refusal().unwrap_or_default())),
+    }
 }
 
 fn validate_against_metered(
@@ -134,16 +151,7 @@ fn validate_against_metered(
         return Err(Error::LegacyEffortWorkspace);
     }
     let check = check_backup_metered(connection, ladder, meter)?;
-    match &check {
-        BackupCheck::Valid { .. } => Ok(()),
-        BackupCheck::NewerFormat {
-            backup_version,
-            supported_version,
-        } if backup_version > supported_version => {
-            Err(Error::NewerSchema(i64::from(*backup_version)))
-        }
-        other => Err(Error::Backup(other.refusal().unwrap_or_default())),
-    }
+    map_backup_check(&check)
 }
 
 /// Open the Workspace for a snapshot only after the accepted Chat prefix settles.
@@ -537,6 +545,14 @@ fn save_snapshot_packed_inner(
     if check_schema {
         crate::source::forget_connections(&destination)?;
     }
+    // `staged` is a private temp file nobody else reads until publish; disable journaling
+    // while packing and restore durable defaults before the final sync_all below.
+    destination.execute_batch(
+        "PRAGMA synchronous = OFF;
+         PRAGMA journal_mode = OFF;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA cache_size = -65536;",
+    )?;
     // Links are made beside the staged file, and move to the final name before the file does.
     let staged_store = linked_store(staged.path());
     let file_count = files.len() as u64;
@@ -567,6 +583,10 @@ fn save_snapshot_packed_inner(
             // The ladder is not required of the live Workspace: see `Ladder::Unchecked`.
             validate_against_metered(&destination, Ladder::Unchecked, meter)?;
         }
+        Ok(())
+    });
+    let result = result.and_then(|()| {
+        destination.execute_batch("PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL;")?;
         Ok(())
     });
     let pack_ms = crate::elapsed_ms(pack_started);

@@ -233,11 +233,20 @@ pub(crate) fn check_backup_metered(
     ladder: Ladder,
     meter: Option<&crate::backup_archive::Meter<'_>>,
 ) -> Result<BackupCheck, Error> {
+    check_backup_into(connection, ladder, None, meter)
+}
+
+pub(crate) fn check_backup_into(
+    connection: &Connection,
+    ladder: Ladder,
+    destination: Option<&Path>,
+    meter: Option<&crate::backup_archive::Meter<'_>>,
+) -> Result<BackupCheck, Error> {
     use rusqlite::ErrorCode::{
         DatabaseBusy, DatabaseCorrupt, DatabaseLocked, DiskFull, NotADatabase,
         OperationInterrupted, OutOfMemory, PermissionDenied, ReadOnly, SystemIoFailure,
     };
-    match check_backup_file(connection, ladder, meter) {
+    match check_backup_file(connection, ladder, destination, meter) {
         Err(Error::Database(rusqlite::Error::SqliteFailure(failure, message))) => {
             match failure.code {
                 NotADatabase => Ok(BackupCheck::NotTicketd),
@@ -258,6 +267,55 @@ pub(crate) fn check_backup_metered(
         }
         other => other,
     }
+}
+
+/// Checks schema requirements and summarizes a backup whose integrity, foreign keys, FTS5
+/// indexes, and attachment bytes were just verified on this same snapshot.
+pub(crate) fn check_schema_and_summarize(connection: &Connection) -> Result<BackupCheck, Error> {
+    if !table_exists(connection, "tickets")? {
+        return Ok(BackupCheck::NotTicketd);
+    }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version > FORMAT_VERSION {
+        return Ok(BackupCheck::NewerFormat {
+            backup_version: u32::try_from(version).unwrap_or(u32::MAX),
+            supported_version: supported_version(),
+        });
+    }
+    if !(1..=FORMAT_VERSION).contains(&version) {
+        return Ok(BackupCheck::NotTicketd);
+    }
+    let applied = if version == FORMAT_VERSION {
+        if !table_exists(connection, "workspace_migrations")? {
+            return Ok(BackupCheck::MissingTables {
+                tables: vec!["workspace_migrations".into()],
+            });
+        }
+        match crate::workspace_storage::SCHEMA.recorded_migrations(connection) {
+            Ok(applied) => Some(applied),
+            Err(Error::UnknownWorkspaceMigration(_)) => {
+                return Ok(BackupCheck::NewerFormat {
+                    backup_version: supported_version(),
+                    supported_version: supported_version(),
+                });
+            }
+            Err(Error::Backup(reason)) => return Ok(BackupCheck::Damaged { reason }),
+            Err(error) => return Err(error),
+        }
+    } else {
+        None
+    };
+    let missing = missing_objects(connection, version, applied.as_ref())?;
+    let complete_preview = (101..=103).contains(&version)
+        && missing == ["documents.summary"]
+        && missing_objects(connection, version + 1, None)? == ["documents.summary"];
+    if !missing.is_empty() && !complete_preview {
+        return Ok(BackupCheck::MissingTables { tables: missing });
+    }
+    Ok(BackupCheck::Valid {
+        format_version: u32::try_from(version).unwrap_or_default(),
+        summary: summarize(connection)?,
+    })
 }
 
 /// The first line of a SQLite message, bounded so a report stays short.
@@ -655,6 +713,7 @@ fn check_fts_indexes(connection: &Connection) -> Result<Option<String>, Error> {
 fn check_backup_file(
     connection: &Connection,
     ladder: Ladder,
+    destination: Option<&Path>,
     meter: Option<&crate::backup_archive::Meter<'_>>,
 ) -> Result<BackupCheck, Error> {
     if !table_exists(connection, "tickets")? {
@@ -717,7 +776,10 @@ fn check_backup_file(
     if let Some(reason) = check_fts_indexes(connection)? {
         return Ok(BackupCheck::Damaged { reason });
     }
-    if let Err(error) = crate::backup_archive::validate_metered(connection, meter) {
+    if let Err(error) = crate::backup_archive::validate_into(connection, destination, meter) {
+        if destination.is_some() && matches!(error, Error::Directory(_)) {
+            return Err(error);
+        }
         return Ok(BackupCheck::Damaged {
             reason: match error {
                 Error::Backup(reason) => reason,

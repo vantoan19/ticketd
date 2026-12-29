@@ -30,7 +30,9 @@ use crate::{
     Error, Workspace, WorkspaceGuard,
     backup::{PRE_MIGRATION_VERSION_MARKER, Packing, complete_snapshot, save_snapshot_packed},
     backup_archive::{SHARED_FILES_FOLDER, sync_directory},
-    backup_review::{BackupCheck, Ladder, WorkspaceSummary, check_backup, open_backup, summarize},
+    backup_review::{
+        BackupCheck, WorkspaceSummary, check_schema_and_summarize, open_backup, summarize,
+    },
 };
 
 /// How many daily and saved-by-you points are kept; safety copies are kept besides them.
@@ -358,9 +360,13 @@ impl Workspace {
             None,
         )?;
         drop(uploads);
-        // The check a restore would make, on the file as saved. A point that fails it is kept
-        // and says so: the person finds out now, not when they need it.
-        let (summary, problem) = match check(&path) {
+        // The schema check and summary run on the file just written and validated above;
+        // read the shared hash list from that same open connection.
+        let CheckedPoint {
+            summary,
+            problem,
+            files,
+        } = match check_and_hashes(&path) {
             Ok(checked) => checked,
             Err(error) => {
                 let _ = fs::remove_file(&path);
@@ -373,7 +379,7 @@ impl Workspace {
             local_date: now.date_naive().to_string(),
             summary,
             problem,
-            files: shared_hashes(&path)?,
+            files,
         };
         let staged = tempfile::Builder::new()
             .prefix(".tmp")
@@ -601,12 +607,32 @@ fn prune(folder: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-/// What restoring this file would find: its summary, or why it cannot be restored.
-fn check(path: &Path) -> Result<(Option<WorkspaceSummary>, Option<String>), Error> {
+struct CheckedPoint {
+    summary: Option<WorkspaceSummary>,
+    problem: Option<String>,
+    files: Vec<String>,
+}
+
+/// Checks required schema objects, summarizes, and reads distinct shared file hashes in one open
+/// for a point whose integrity, foreign keys, FTS5 indexes, and files were just verified.
+fn check_and_hashes(path: &Path) -> Result<CheckedPoint, Error> {
     let connection = open_backup(path)?;
-    Ok(match check_backup(&connection, Ladder::Required)? {
+    let (summary, problem) = match check_schema_and_summarize(&connection)? {
         BackupCheck::Valid { summary, .. } => (Some(summary), None),
         other => (None, other.refusal()),
+    };
+    let files = if crate::backup::table_exists(&connection, "ticketd_backup_files")? {
+        let mut query = connection.prepare("SELECT DISTINCT sha256 FROM ticketd_backup_files")?;
+        query
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<Vec<String>, _>>()?
+    } else {
+        Vec::new()
+    };
+    Ok(CheckedPoint {
+        summary,
+        problem,
+        files,
     })
 }
 
@@ -627,11 +653,6 @@ fn is_directory(path: &Path) -> Result<bool, Error> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(io(error)),
     }
-}
-
-/// The attachment files a saved point needs, by checksum.
-fn shared_hashes(path: &Path) -> Result<Vec<String>, Error> {
-    read_shared_hashes(path, false)
 }
 
 /// [`shared_hashes`] for a point whose record is lost: its inventory is believed only when it

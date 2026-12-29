@@ -1,15 +1,49 @@
 //! Single-file attachment backup container, independent of the workspace schema.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc,
+    },
 };
 
 use rusqlite::{Connection, MAIN_DB, blob::ZeroBlob, params};
 use sha2::{Digest, Sha256};
 
 use crate::{Error, backup::table_exists};
+
+fn io_workers() -> usize {
+    std::thread::available_parallelism().map_or(4, |count| count.get().clamp(2, 8))
+}
+
+/// Threshold where spawning worker threads pays off over sequential execution.
+const PARALLEL_THRESHOLD: usize = 8;
+
+/// Format a SHA-256 digest as lowercase hex without intermediate allocations.
+fn sha256_hex(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+/// Sync a written file before a single directory `F_FULLFSYNC` on macOS.
+///
+/// Rust's `File::sync_data()` still invokes `F_FULLFSYNC` on macOS (~5 ms per file).
+/// Calling POSIX `fsync(2)` via `rustix` flushes file pages and metadata to storage
+/// cache so the caller's trailing `sync_directory()` `F_FULLFSYNC` persists the batch
+/// in one barrier.
+pub(crate) fn sync_file(file: &File) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        rustix::fs::fsync(file).map_err(std::io::Error::from)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        file.sync_all()
+    }
+}
 
 /// Attachment files are inside the backup, as blobs: a backup saved anywhere restores anywhere.
 const CONTAINER_VERSION: i64 = 1;
@@ -183,7 +217,80 @@ pub(crate) fn retained_file_inventory(root: &Path) -> Result<Vec<(String, PathBu
     let mut files = Vec::new();
     #[cfg(test)]
     INVENTORY_WALKS.set(INVENTORY_WALKS.get() + 1);
-    retained_files(root, root, &mut files)?;
+    if !root.exists() {
+        return Ok(files);
+    }
+    let mut subdirs = Vec::new();
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name == ".uploads.lock" || name.to_string_lossy().starts_with(".upload-") {
+            continue;
+        }
+        let kind = entry.file_type()?;
+        if kind.is_symlink() || (!kind.is_dir() && !kind.is_file()) {
+            return Err(Error::Backup(format!(
+                "attachment storage contains a non-regular entry: {}",
+                entry.path().display()
+            )));
+        }
+        if kind.is_dir() {
+            subdirs.push(entry.path());
+        } else {
+            let relative = entry
+                .path()
+                .strip_prefix(root)
+                .map_err(|e| Error::Backup(e.to_string()))?
+                .to_str()
+                .ok_or_else(|| Error::Backup("attachment paths must be Unicode".into()))?
+                .replace('\\', "/");
+            checked_path(&relative)?;
+            files.push((relative, entry.path()));
+        }
+    }
+    if subdirs.len() < PARALLEL_THRESHOLD {
+        for dir in subdirs {
+            retained_files(root, &dir, &mut files)?;
+        }
+        return Ok(files);
+    }
+    let workers = io_workers().min(subdirs.len());
+    let next = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let results: Vec<Result<Vec<(String, PathBuf)>, Error>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                let subdirs = &subdirs;
+                let next = &next;
+                let stop = &stop;
+                scope.spawn(move || {
+                    let mut local = Vec::new();
+                    while !stop.load(Ordering::Acquire) {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(dir) = subdirs.get(index) else {
+                            break;
+                        };
+                        if let Err(error) = retained_files(root, dir, &mut local) {
+                            stop.store(true, Ordering::Release);
+                            return Err(error);
+                        }
+                    }
+                    Ok(local)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|_| Err(Error::Backup("inventory worker panicked".into())))
+            })
+            .collect()
+    });
+    for result in results {
+        files.extend(result?);
+    }
     Ok(files)
 }
 
@@ -202,6 +309,18 @@ pub(crate) fn follow_undo(files: &mut [(String, PathBuf)]) -> Result<(), Error> 
     Ok(())
 }
 
+fn quarantine_fallback(source: &Path) -> Result<PathBuf, Error> {
+    let parent = source
+        .parent()
+        .and_then(Path::parent)
+        .ok_or_else(|| Error::Backup("invalid retained byte path".into()))?;
+    Ok(parent.join("bytes").join(
+        source
+            .file_name()
+            .ok_or_else(|| Error::Backup("invalid retained filename".into()))?,
+    ))
+}
+
 /// The retained file to read for `source`. Cleanup holds the upload lock, but canonical Undo may
 /// restore a file after inventory capture. It can only move quarantine -> bytes here.
 fn open_retained(source: &Path, relative: &str) -> Result<PathBuf, Error> {
@@ -211,15 +330,23 @@ fn open_retained(source: &Path, relative: &str) -> Result<PathBuf, Error> {
             if error.kind() == std::io::ErrorKind::NotFound
                 && relative.contains("/quarantine/") =>
         {
-            let parent = source
-                .parent()
-                .and_then(Path::parent)
-                .ok_or_else(|| Error::Backup("invalid retained byte path".into()))?;
-            Ok(parent.join("bytes").join(
-                source
-                    .file_name()
-                    .ok_or_else(|| Error::Backup("invalid retained filename".into()))?,
-            ))
+            quarantine_fallback(source)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Open `source` directly without a redundant `stat`, falling back to `bytes/` only on ENOENT
+/// for quarantined paths.
+fn open_retained_file(source: &Path, relative: &str) -> Result<(File, PathBuf), Error> {
+    match File::open(source) {
+        Ok(file) => Ok((file, source.to_path_buf())),
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                && relative.contains("/quarantine/") =>
+        {
+            let fallback = quarantine_fallback(source)?;
+            Ok((File::open(&fallback)?, fallback))
         }
         Err(error) => Err(error.into()),
     }
@@ -227,6 +354,73 @@ fn open_retained(source: &Path, relative: &str) -> Result<PathBuf, Error> {
 
 /// Small files are read once into a reused buffer instead of double-reading + ZeroBlob.
 const INLINE_PACK_MAX: u64 = 4 * 1024 * 1024;
+
+enum PackedEntry {
+    Inline {
+        relative: String,
+        size: u64,
+        hash: String,
+        data: Vec<u8>,
+    },
+    Stream {
+        relative: String,
+        path: PathBuf,
+        size: u64,
+    },
+}
+
+fn read_exact_capped(input: &mut File, size: u64, relative: &str) -> Result<Vec<u8>, Error> {
+    let mut buffer = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
+    let read = input
+        .take(size.saturating_add(1))
+        .read_to_end(&mut buffer)?;
+    if read as u64 != size {
+        return Err(Error::Backup(format!(
+            "attachment changed during backup: {relative}"
+        )));
+    }
+    Ok(buffer)
+}
+
+fn insert_streamed_file(
+    tx: &Connection,
+    relative: &str,
+    path: &Path,
+    size: u64,
+    input: Option<File>,
+) -> Result<(), Error> {
+    let blob_size = i32::try_from(size)
+        .ok()
+        .filter(|_| size <= crate::attachments::MAX_BACKUP_FILE_BYTES)
+        .ok_or_else(|| too_large(tx, relative, size))?;
+    let mut input = match input {
+        Some(file) => file,
+        None => File::open(path)?,
+    };
+    // The checksum is known before the row is written. Updating a row afterwards would
+    // rewrite its whole blob and leave the old pages free, doubling the backup's size.
+    let (hashed, hash) = transfer(&mut input, &mut std::io::sink())?;
+    if hashed != size {
+        return Err(Error::Backup(format!(
+            "attachment changed during backup: {relative}"
+        )));
+    }
+    tx.prepare_cached(
+        "INSERT INTO ticketd_backup_files(path, size_bytes, sha256, data) VALUES (?1, ?2, ?3, ?4)",
+    )?
+    .execute(params![relative, size, hash, ZeroBlob(blob_size)])?;
+    let id = tx.last_insert_rowid();
+    let mut blob = tx.blob_open(MAIN_DB, "ticketd_backup_files", "data", id, false)?;
+    input.seek(SeekFrom::Start(0))?;
+    let (copied, copied_hash) = transfer(&mut input, &mut blob)?;
+    drop(blob);
+    if copied != size || copied_hash != hash {
+        return Err(Error::Backup(format!(
+            "attachment changed during backup: {relative}"
+        )));
+    }
+    Ok(())
+}
 
 /// The caller holds the upload lock; ordinary writes can resume while bytes stream.
 pub(crate) fn pack(
@@ -247,53 +441,115 @@ pub(crate) fn pack(
          INSERT INTO ticketd_backup_container VALUES (1, '');
          CREATE TABLE ticketd_backup_files(path TEXT NOT NULL UNIQUE, size_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL, data BLOB NOT NULL);"
     )?;
-    let mut buffer = Vec::new();
-    for (relative, source) in files {
-        let path = open_retained(&source, &relative)?;
-        let mut input = File::open(&path)?;
-        let size = input.metadata()?.len();
-        let blob_size = i32::try_from(size)
-            .ok()
-            .filter(|_| size <= crate::attachments::MAX_BACKUP_FILE_BYTES)
-            .ok_or_else(|| too_large(&tx, &relative, size))?;
-        if size <= INLINE_PACK_MAX {
-            buffer.clear();
-            let read = (&mut input)
-                .take(size.saturating_add(1))
-                .read_to_end(&mut buffer)?;
-            if read as u64 != size {
-                return Err(Error::Backup(format!(
-                    "attachment changed during backup: {relative}"
-                )));
+    if files.len() < PARALLEL_THRESHOLD {
+        let mut buffer = Vec::new();
+        for (relative, source) in files {
+            let (mut input, path) = open_retained_file(&source, &relative)?;
+            let size = input.metadata()?.len();
+            if size <= INLINE_PACK_MAX {
+                let _ = i32::try_from(size)
+                    .ok()
+                    .ok_or_else(|| too_large(&tx, &relative, size))?;
+                buffer.clear();
+                let read = (&mut input)
+                    .take(size.saturating_add(1))
+                    .read_to_end(&mut buffer)?;
+                if read as u64 != size {
+                    return Err(Error::Backup(format!(
+                        "attachment changed during backup: {relative}"
+                    )));
+                }
+                let hash = sha256_hex(&buffer);
+                tx.prepare_cached(
+                    "INSERT INTO ticketd_backup_files(path, size_bytes, sha256, data) VALUES (?1, ?2, ?3, ?4)",
+                )?
+                .execute(params![relative, size, hash, buffer.as_slice()])?;
+            } else {
+                insert_streamed_file(&tx, &relative, &path, size, Some(input))?;
             }
-            let hash = format!("{:x}", Sha256::digest(&buffer));
-            tx.prepare_cached(
-                "INSERT INTO ticketd_backup_files(path, size_bytes, sha256, data) VALUES (?1, ?2, ?3, ?4)",
-            )?
-            .execute(params![relative, size, hash, buffer.as_slice()])?;
-            continue;
         }
-        // The checksum is known before the row is written. Updating a row afterwards would
-        // rewrite its whole blob and leave the old pages free, doubling the backup's size.
-        let (hashed, hash) = transfer(&mut input, &mut std::io::sink())?;
-        if hashed != size {
-            return Err(Error::Backup(format!(
-                "attachment changed during backup: {relative}"
-            )));
-        }
-        tx.prepare_cached(
-            "INSERT INTO ticketd_backup_files(path, size_bytes, sha256, data) VALUES (?1, ?2, ?3, ?4)",
-        )?
-        .execute(params![relative, size, hash, ZeroBlob(blob_size)])?;
-        let id = tx.last_insert_rowid();
-        let mut blob = tx.blob_open(MAIN_DB, "ticketd_backup_files", "data", id, false)?;
-        input.seek(SeekFrom::Start(0))?;
-        let (copied, copied_hash) = transfer(&mut input, &mut blob)?;
-        drop(blob);
-        if copied != size || copied_hash != hash {
-            return Err(Error::Backup(format!(
-                "attachment changed during backup: {relative}"
-            )));
+    } else {
+        let workers = io_workers().min(files.len());
+        let next = AtomicUsize::new(0);
+        let stop = AtomicBool::new(false);
+        let mut first_error = None;
+        std::thread::scope(|scope| {
+            let (sender, receiver) = mpsc::sync_channel::<Result<PackedEntry, Error>>(workers * 4);
+            for _ in 0..workers {
+                let files = &files;
+                let next = &next;
+                let stop = &stop;
+                let sender = sender.clone();
+                scope.spawn(move || {
+                    while !stop.load(Ordering::Acquire) {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some((relative, source)) = files.get(index) else {
+                            break;
+                        };
+                        let prepared = (|| -> Result<PackedEntry, Error> {
+                            let (mut input, path) = open_retained_file(source, relative)?;
+                            let size = input.metadata()?.len();
+                            if size <= INLINE_PACK_MAX {
+                                let data = read_exact_capped(&mut input, size, relative)?;
+                                let hash = sha256_hex(&data);
+                                Ok(PackedEntry::Inline {
+                                    relative: relative.clone(),
+                                    size,
+                                    hash,
+                                    data,
+                                })
+                            } else {
+                                Ok(PackedEntry::Stream {
+                                    relative: relative.clone(),
+                                    path,
+                                    size,
+                                })
+                            }
+                        })();
+                        let failed = prepared.is_err();
+                        if failed {
+                            stop.store(true, Ordering::Release);
+                        }
+                        if sender.send(prepared).is_err() {
+                            break;
+                        }
+                        if failed {
+                            break;
+                        }
+                    }
+                });
+            }
+            drop(sender);
+            for item in receiver {
+                let outcome = match item {
+                    Ok(PackedEntry::Inline {
+                        relative,
+                        size,
+                        hash,
+                        data,
+                    }) => tx
+                        .prepare_cached(
+                            "INSERT INTO ticketd_backup_files(path, size_bytes, sha256, data) VALUES (?1, ?2, ?3, ?4)",
+                        )
+                        .and_then(|mut stmt| stmt.execute(params![relative, size, hash, data]))
+                        .map(|_| ())
+                        .map_err(Error::from),
+                    Ok(PackedEntry::Stream {
+                        relative,
+                        path,
+                        size,
+                    }) => insert_streamed_file(&tx, &relative, &path, size, None),
+                    Err(error) => Err(error),
+                };
+                if let Err(error) = outcome {
+                    stop.store(true, Ordering::Release);
+                    first_error = Some(error);
+                    break;
+                }
+            }
+        });
+        if let Some(error) = first_error {
+            return Err(error);
         }
     }
     let inventory = inventory_digest(&tx)?;
@@ -306,6 +562,108 @@ pub(crate) fn pack(
         validate(connection)?;
     }
     Ok(())
+}
+
+fn lock_for_hash(
+    hash_locks: &Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    hash: &str,
+) -> Arc<Mutex<()>> {
+    let mut map = hash_locks
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    map.entry(hash.to_owned())
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
+}
+
+fn pack_external_one(
+    relative: &str,
+    source: &Path,
+    store: &Path,
+    kind: ExternalFiles,
+    verified: &Mutex<HashSet<String>>,
+    hash_locks: &Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    mut progress: impl FnMut(u64),
+) -> Result<(String, u64, String), Error> {
+    let (mut input, path) = open_retained_file(source, relative)?;
+    let size = input.metadata()?.len();
+    let (hash, inline) = if size <= INLINE_PACK_MAX {
+        let data = read_exact_capped(&mut input, size, relative)?;
+        let hash = sha256_hex(&data);
+        progress(size);
+        (hash, Some(data))
+    } else {
+        let mut hasher = Sha256::new();
+        let mut hashed = 0u64;
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            let read = input.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+            hashed += read as u64;
+            progress(read as u64);
+        }
+        if hashed != size {
+            return Err(Error::Backup(format!(
+                "attachment changed during backup: {relative}"
+            )));
+        }
+        (format!("{:x}", hasher.finalize()), None)
+    };
+    if verified
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains(&hash)
+    {
+        return Ok((relative.to_owned(), size, hash));
+    }
+    let guard = lock_for_hash(hash_locks, &hash);
+    let _hash_lock = guard
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if verified
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains(&hash)
+    {
+        return Ok((relative.to_owned(), size, hash));
+    }
+    let shared = store.join(&hash);
+    if kept_unchanged(&shared, size, &hash) {
+        // The same bytes are already kept for an earlier point.
+    } else if kind == ExternalFiles::Linked
+        && !crate::attachments::natively_openable(relative)
+        && fs::hard_link(&path, &shared).is_ok()
+    {
+        // Ticketd never writes retained files in place, only moves or deletes them, and a
+        // link keeps the bytes through either. A file handed to an application to open
+        // may be saved in place, which would change the backup too: it is copied below,
+        // as is any file the file system cannot link.
+    } else {
+        let mut staged = tempfile::NamedTempFile::new_in(store)?;
+        if let Some(data) = inline {
+            staged.write_all(&data)?;
+        } else {
+            input.seek(SeekFrom::Start(0))?;
+            let (copied, copied_hash) = transfer(&mut input, &mut staged)?;
+            if copied != size || copied_hash != hash {
+                return Err(Error::Backup(format!(
+                    "attachment changed during backup: {relative}"
+                )));
+            }
+        }
+        sync_file(staged.as_file())?;
+        staged
+            .persist(&shared)
+            .map_err(|error| Error::Directory(error.error))?;
+    }
+    verified
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(hash.clone());
+    Ok((relative.to_owned(), size, hash))
 }
 
 /// [`pack`] for a restore point: the files go into `store`, one file per distinct content, and
@@ -337,50 +695,107 @@ pub(crate) fn pack_external(
          INSERT INTO ticketd_backup_container VALUES ({version}, '');
          CREATE TABLE ticketd_backup_files(path TEXT NOT NULL UNIQUE, size_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL, data BLOB NOT NULL);"
     ))?;
-    for (relative, source) in files {
-        let path = open_retained(&source, &relative)?;
-        let mut input = File::open(&path)?;
-        let size = input.metadata()?.len();
-        let (hashed, hash) = transfer_metered(&mut input, &mut std::io::sink(), meter)?;
-        if hashed != size {
-            return Err(Error::Backup(format!(
-                "attachment changed during backup: {relative}"
-            )));
+    let verified = Mutex::new(HashSet::new());
+    let hash_locks = Mutex::new(HashMap::new());
+    if files.len() < PARALLEL_THRESHOLD {
+        for (relative, source) in files {
+            let (relative, size, hash) = pack_external_one(
+                &relative,
+                &source,
+                store,
+                kind,
+                &verified,
+                &hash_locks,
+                |bytes| {
+                    if let Some(meter) = meter {
+                        meter.add(bytes);
+                    }
+                },
+            )?;
+            tx.prepare_cached(
+                "INSERT INTO ticketd_backup_files(path, size_bytes, sha256, data) VALUES (?1, ?2, ?3, x'')",
+            )?
+            .execute(params![relative, size, hash])?;
         }
-        let shared = store.join(&hash);
-        if kept_unchanged(&shared, size, &hash) {
-            // The same bytes are already kept for an earlier point.
-        } else if kind == ExternalFiles::Linked
-            && !crate::attachments::natively_openable(&relative)
-            && fs::hard_link(&path, &shared).is_ok()
-        {
-            // Ticketd never writes retained files in place, only moves or deletes them, and a
-            // link keeps the bytes through either. A file handed to an application to open
-            // may be saved in place, which would change the backup too: it is copied below,
-            // as is any file the file system cannot link.
-        } else {
-            input.seek(SeekFrom::Start(0))?;
-            let mut staged = tempfile::NamedTempFile::new_in(store)?;
-            let (copied, copied_hash) = transfer(&mut input, &mut staged)?;
-            if copied != size || copied_hash != hash {
-                return Err(Error::Backup(format!(
-                    "attachment changed during backup: {relative}"
-                )));
+    } else {
+        enum ExternalMsg {
+            Progress(u64),
+            Done(Result<(String, u64, String), Error>),
+        }
+        let workers = io_workers().min(files.len());
+        let next = AtomicUsize::new(0);
+        let stop = AtomicBool::new(false);
+        let mut first_error = None;
+        std::thread::scope(|scope| {
+            let (sender, receiver) = mpsc::sync_channel::<ExternalMsg>(workers * 8);
+            for _ in 0..workers {
+                let files = &files;
+                let next = &next;
+                let stop = &stop;
+                let verified = &verified;
+                let hash_locks = &hash_locks;
+                let sender = sender.clone();
+                scope.spawn(move || {
+                    while !stop.load(Ordering::Acquire) {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some((relative, source)) = files.get(index) else {
+                            break;
+                        };
+                        let outcome = pack_external_one(
+                            relative,
+                            source,
+                            store,
+                            kind,
+                            verified,
+                            hash_locks,
+                            |bytes| {
+                                let _ = sender.send(ExternalMsg::Progress(bytes));
+                            },
+                        );
+                        let failed = outcome.is_err();
+                        if failed {
+                            stop.store(true, Ordering::Release);
+                        }
+                        if sender.send(ExternalMsg::Done(outcome)).is_err() {
+                            break;
+                        }
+                        if failed {
+                            break;
+                        }
+                    }
+                });
             }
-            // On macOS, sync_data() issues fsync(fd) without a per-file F_FULLFSYNC drive flush;
-            // sync_directory(store) below issues one F_FULLFSYNC before committing the inventory.
-            #[cfg(target_os = "macos")]
-            staged.as_file().sync_data()?;
-            #[cfg(not(target_os = "macos"))]
-            staged.as_file().sync_all()?;
-            staged
-                .persist(&shared)
-                .map_err(|error| Error::Directory(error.error))?;
+            drop(sender);
+            for msg in receiver {
+                match msg {
+                    ExternalMsg::Progress(bytes) => {
+                        if let Some(meter) = meter {
+                            meter.add(bytes);
+                        }
+                    }
+                    ExternalMsg::Done(Ok((relative, size, hash))) => {
+                        let outcome = tx
+                            .prepare_cached(
+                                "INSERT INTO ticketd_backup_files(path, size_bytes, sha256, data) VALUES (?1, ?2, ?3, x'')",
+                            )
+                            .and_then(|mut stmt| stmt.execute(params![relative, size, hash]));
+                        if let Err(error) = outcome {
+                            stop.store(true, Ordering::Release);
+                            first_error = Some(Error::from(error));
+                            break;
+                        }
+                    }
+                    ExternalMsg::Done(Err(error)) => {
+                        stop.store(true, Ordering::Release);
+                        first_error = Some(error);
+                        break;
+                    }
+                }
+            }
+        });
+        if let Some(error) = first_error {
+            return Err(error);
         }
-        tx.prepare_cached(
-            "INSERT INTO ticketd_backup_files(path, size_bytes, sha256, data) VALUES (?1, ?2, ?3, x'')",
-        )?
-        .execute(params![relative, size, hash])?;
     }
     let inventory = inventory_digest(&tx)?;
     tx.execute(
@@ -500,6 +915,16 @@ pub(crate) fn validate_metered(
     connection: &Connection,
     meter: Option<&Meter<'_>>,
 ) -> Result<(), Error> {
+    validate_into(connection, None, meter)
+}
+
+/// Validates a backup container and optionally extracts its retained files in one pass.
+/// Destination I/O errors remain `Error::Directory`; source corruption remains `Error::Backup`.
+pub(crate) fn validate_into(
+    connection: &Connection,
+    destination: Option<&Path>,
+    meter: Option<&Meter<'_>>,
+) -> Result<(), Error> {
     let version = container_version(connection)?;
     let packaged = version.is_some();
     // `visit_files` reads every packaged blob or shared file to EOF and checks
@@ -513,7 +938,7 @@ pub(crate) fn validate_metered(
         if inventory_digest(connection)? != expected {
             return Err(Error::Backup("retained attachment file inventory is incomplete or damaged; choose a complete backup. Nothing was restored".into()));
         }
-        visit_files(connection, None, meter)?
+        visit_files(connection, destination, meter)?
     } else if table_exists(connection, "ticketd_backup_files")? {
         return Err(Error::Backup(
             "attachment backup container header is missing".into(),
@@ -581,6 +1006,9 @@ pub(crate) fn validate_metered(
             )));
         }
     }
+    if let Some(root) = destination {
+        sync_directory(root)?;
+    }
     Ok(())
 }
 
@@ -601,16 +1029,54 @@ pub(crate) fn inventory_is_intact(connection: &Connection) -> Result<bool, Error
 
 fn inventory_digest(connection: &Connection) -> Result<String, Error> {
     let mut hash = Sha256::new();
+    let mut buffer = Vec::new();
     let mut query = connection
         .prepare("SELECT path, size_bytes, sha256 FROM ticketd_backup_files ORDER BY path")?;
     let mut rows = query.query([])?;
     while let Some(row) = rows.next()? {
-        let path: String = row.get(0)?;
+        let path = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
         let size: u64 = row.get(1)?;
-        let digest: String = row.get(2)?;
-        hash.update(serde_json::to_vec(&(path, size, digest))?);
+        let digest = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
+        buffer.clear();
+        serde_json::to_writer(&mut buffer, &(path, size, digest))?;
+        hash.update(&buffer);
     }
     Ok(format!("{:x}", hash.finalize()))
+}
+
+fn write_extracted_file(
+    root: &Path,
+    relative: &Path,
+    bytes: &[u8],
+    created_dirs: &mut HashSet<PathBuf>,
+) -> Result<(), Error> {
+    let target = root.join(relative);
+    if let Some(parent) = target.parent()
+        && created_dirs.insert(parent.to_path_buf())
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let mut output = File::options().write(true).create_new(true).open(&target)?;
+    output.write_all(bytes)?;
+    sync_file(&output)?;
+    Ok(())
+}
+
+fn damaged_file(path: &str) -> Error {
+    Error::Backup(format!(
+        "missing or damaged attachment bytes: {path}; choose a complete backup"
+    ))
+}
+
+fn unreadable_source() -> Error {
+    Error::Backup(
+        "its attachment bytes could not be read to the end; the file may be cut short or corrupted"
+            .into(),
+    )
+}
+
+fn valid_sha256_name(expected: &str) -> bool {
+    expected.len() == 64 && expected.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn visit_files(
@@ -622,63 +1088,469 @@ fn visit_files(
         Some(version) if version != CONTAINER_VERSION => Some(shared_files(connection, version)?),
         _ => None,
     };
-    let mut query = connection.prepare(
-        "SELECT rowid, path, size_bytes, sha256 FROM ticketd_backup_files ORDER BY path",
-    )?;
+    if let Some(store) = &shared {
+        return visit_shared_files(connection, store, destination, meter);
+    }
+    visit_embedded_files(connection, destination, meter)
+}
+
+fn visit_shared_files(
+    connection: &Connection,
+    store: &Path,
+    destination: Option<&Path>,
+    meter: Option<&Meter<'_>>,
+) -> Result<HashMap<String, u64>, Error> {
+    struct SharedRow {
+        path: String,
+        relative: PathBuf,
+        size: u64,
+        expected: String,
+    }
+    let mut query = connection
+        .prepare("SELECT path, size_bytes, sha256 FROM ticketd_backup_files ORDER BY path")?;
     let mut rows = query.query([])?;
-    let mut verified = HashMap::new();
+    let mut entries = Vec::new();
     while let Some(row) = rows.next()? {
-        let id: i64 = row.get(0)?;
-        let path: String = row.get(1)?;
-        let size: u64 = row.get(2)?;
-        let expected: String = row.get(3)?;
+        let path: String = row.get(0)?;
+        let size: u64 = row.get(1)?;
+        let expected: String = row.get(2)?;
         let relative = checked_path(&path)?;
-        let damaged = || {
-            Error::Backup(format!(
-                "missing or damaged attachment bytes: {path}; choose a complete backup"
-            ))
-        };
         // A point's file is named by its checksum, so a name that is not one is not read.
-        let mut source: Box<dyn Read> = if let Some(store) = &shared {
-            if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Err(damaged());
-            }
-            Box::new(File::open(store.join(&expected)).map_err(|_| damaged())?)
-        } else {
-            Box::new(connection.blob_open(MAIN_DB, "ticketd_backup_files", "data", id, true)?)
-        };
-        let (actual_size, hash) = if let Some(root) = destination {
-            let target = root.join(relative);
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            let mut output = File::options().write(true).create_new(true).open(&target)?;
-            let result = transfer_metered(&mut source, &mut output, meter)?;
-            // On macOS, sync_data() issues fsync(fd) without a per-file F_FULLFSYNC drive flush;
-            // extract() issues one F_FULLFSYNC via sync_directory() before returning.
-            #[cfg(target_os = "macos")]
-            output.sync_data()?;
-            #[cfg(not(target_os = "macos"))]
-            output.sync_all()?;
-            result
-        } else {
-            transfer_metered(&mut source, &mut std::io::sink(), meter)?
-        };
-        if size != actual_size || hash != expected {
-            return Err(Error::Backup(format!(
-                "missing or damaged attachment bytes: {path}; choose a complete backup"
-            )));
+        if !valid_sha256_name(&expected) {
+            return Err(damaged_file(&path));
         }
-        verified.insert(path, size);
+        entries.push(SharedRow {
+            path,
+            relative,
+            size,
+            expected,
+        });
+    }
+    let mut verified = HashMap::with_capacity(entries.len());
+    if destination.is_none() {
+        let mut by_hash: HashMap<&str, Vec<&SharedRow>> = HashMap::new();
+        for entry in &entries {
+            by_hash.entry(&entry.expected).or_default().push(entry);
+        }
+        let unique: Vec<(&str, &SharedRow)> = by_hash
+            .iter()
+            .filter_map(|(hash, group)| group.first().map(|first| (*hash, *first)))
+            .collect();
+        let hash_one = |expected: &str,
+                        first: &SharedRow,
+                        progress: &mut dyn FnMut(u64)|
+         -> Result<(u64, String), Error> {
+            let mut source =
+                File::open(store.join(expected)).map_err(|_| damaged_file(&first.path))?;
+            let mut hasher = Sha256::new();
+            let mut total = 0u64;
+            let mut buffer = [0u8; 64 * 1024];
+            loop {
+                let read = source.read(&mut buffer).map_err(|_| unreadable_source())?;
+                if read == 0 {
+                    break;
+                }
+                hasher.update(&buffer[..read]);
+                total += read as u64;
+                progress(read as u64);
+            }
+            Ok((total, format!("{:x}", hasher.finalize())))
+        };
+        let mut actuals: HashMap<&str, (u64, String)> = HashMap::with_capacity(unique.len());
+        if unique.len() < PARALLEL_THRESHOLD {
+            for (expected, first) in unique {
+                let mut progress = |bytes| {
+                    if let Some(meter) = meter {
+                        meter.add(bytes);
+                    }
+                };
+                let (actual_size, actual_hash) = hash_one(expected, first, &mut progress)?;
+                if actual_size != first.size || actual_hash != expected {
+                    return Err(damaged_file(&first.path));
+                }
+                actuals.insert(expected, (actual_size, actual_hash));
+            }
+        } else {
+            enum CheckMsg {
+                Progress(u64),
+                Done(usize, Result<(u64, String), Error>),
+            }
+            let workers = io_workers().min(unique.len());
+            let next = AtomicUsize::new(0);
+            let stop = AtomicBool::new(false);
+            let mut first_error = None;
+            std::thread::scope(|scope| {
+                let (sender, receiver) = mpsc::sync_channel::<CheckMsg>(workers * 8);
+                for _ in 0..workers {
+                    let unique = &unique;
+                    let next = &next;
+                    let stop = &stop;
+                    let sender = sender.clone();
+                    scope.spawn(move || {
+                        while !stop.load(Ordering::Acquire) {
+                            let index = next.fetch_add(1, Ordering::Relaxed);
+                            let Some(&(expected, first)) = unique.get(index) else {
+                                break;
+                            };
+                            let mut progress = |bytes| {
+                                let _ = sender.send(CheckMsg::Progress(bytes));
+                            };
+                            let result = hash_one(expected, first, &mut progress);
+                            let failed = result.is_err();
+                            if failed {
+                                stop.store(true, Ordering::Release);
+                            }
+                            if sender.send(CheckMsg::Done(index, result)).is_err() {
+                                break;
+                            }
+                            if failed {
+                                break;
+                            }
+                        }
+                    });
+                }
+                drop(sender);
+                for msg in receiver {
+                    match msg {
+                        CheckMsg::Progress(bytes) => {
+                            if let Some(meter) = meter {
+                                meter.add(bytes);
+                            }
+                        }
+                        CheckMsg::Done(index, Ok((actual_size, actual_hash))) => {
+                            let (expected, first) = unique[index];
+                            if actual_size != first.size || actual_hash != expected {
+                                stop.store(true, Ordering::Release);
+                                first_error = Some(damaged_file(&first.path));
+                                break;
+                            }
+                            actuals.insert(expected, (actual_size, actual_hash));
+                        }
+                        CheckMsg::Done(_, Err(error)) => {
+                            stop.store(true, Ordering::Release);
+                            first_error = Some(error);
+                            break;
+                        }
+                    }
+                }
+            });
+            if let Some(error) = first_error {
+                return Err(error);
+            }
+        }
+        for (expected, group) in by_hash {
+            let Some((actual_size, actual_hash)) = actuals.get(expected) else {
+                continue;
+            };
+            for (position, entry) in group.into_iter().enumerate() {
+                if entry.size != *actual_size || actual_hash != &entry.expected {
+                    return Err(damaged_file(&entry.path));
+                }
+                if position > 0
+                    && let Some(meter) = meter
+                {
+                    meter.add(entry.size);
+                }
+                verified.insert(entry.path.clone(), entry.size);
+            }
+        }
+        return Ok(verified);
+    }
+
+    let root = destination.unwrap_or_else(|| Path::new(""));
+    let extract_one = |entry: &SharedRow,
+                       created_dirs: &mut HashSet<PathBuf>,
+                       progress: &mut dyn FnMut(u64)|
+     -> Result<(), Error> {
+        let mut source =
+            File::open(store.join(&entry.expected)).map_err(|_| damaged_file(&entry.path))?;
+        let source_len = source.metadata().map_err(|_| unreadable_source())?.len();
+        if source_len <= INLINE_PACK_MAX {
+            let mut bytes = Vec::with_capacity(usize::try_from(source_len).unwrap_or(0));
+            let read = (&mut source)
+                .take(source_len.saturating_add(1))
+                .read_to_end(&mut bytes)
+                .map_err(|_| unreadable_source())?;
+            progress(read as u64);
+            if read as u64 != entry.size || sha256_hex(&bytes) != entry.expected {
+                return Err(damaged_file(&entry.path));
+            }
+            write_extracted_file(root, &entry.relative, &bytes, created_dirs)?;
+            return Ok(());
+        }
+        let target = root.join(&entry.relative);
+        if let Some(parent) = target.parent()
+            && created_dirs.insert(parent.to_path_buf())
+        {
+            fs::create_dir_all(parent)?;
+        }
+        let mut output = File::options().write(true).create_new(true).open(&target)?;
+        let mut hasher = Sha256::new();
+        let mut total = 0u64;
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            let read = source.read(&mut buffer).map_err(|_| unreadable_source())?;
+            if read == 0 {
+                break;
+            }
+            output.write_all(&buffer[..read])?;
+            hasher.update(&buffer[..read]);
+            total += read as u64;
+            progress(read as u64);
+        }
+        sync_file(&output)?;
+        if total != entry.size || format!("{:x}", hasher.finalize()) != entry.expected {
+            return Err(damaged_file(&entry.path));
+        }
+        Ok(())
+    };
+    if entries.len() < PARALLEL_THRESHOLD {
+        let mut created_dirs = HashSet::new();
+        for entry in &entries {
+            let mut progress = |bytes| {
+                if let Some(meter) = meter {
+                    meter.add(bytes);
+                }
+            };
+            extract_one(entry, &mut created_dirs, &mut progress)?;
+            verified.insert(entry.path.clone(), entry.size);
+        }
+    } else {
+        enum ExtractMsg {
+            Progress(u64),
+            Done(Result<(), Error>),
+        }
+        let workers = io_workers().min(entries.len());
+        let next = AtomicUsize::new(0);
+        let stop = AtomicBool::new(false);
+        let mut first_error = None;
+        std::thread::scope(|scope| {
+            let (sender, receiver) = mpsc::sync_channel::<ExtractMsg>(workers * 8);
+            for _ in 0..workers {
+                let entries = &entries;
+                let next = &next;
+                let stop = &stop;
+                let sender = sender.clone();
+                scope.spawn(move || {
+                    let mut created_dirs = HashSet::new();
+                    while !stop.load(Ordering::Acquire) {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(entry) = entries.get(index) else {
+                            break;
+                        };
+                        let mut progress = |bytes| {
+                            let _ = sender.send(ExtractMsg::Progress(bytes));
+                        };
+                        let outcome = extract_one(entry, &mut created_dirs, &mut progress);
+                        let failed = outcome.is_err();
+                        if failed {
+                            stop.store(true, Ordering::Release);
+                        }
+                        if sender.send(ExtractMsg::Done(outcome)).is_err() {
+                            break;
+                        }
+                        if failed {
+                            break;
+                        }
+                    }
+                });
+            }
+            drop(sender);
+            for msg in receiver {
+                match msg {
+                    ExtractMsg::Progress(bytes) => {
+                        if let Some(meter) = meter {
+                            meter.add(bytes);
+                        }
+                    }
+                    ExtractMsg::Done(Ok(())) => {}
+                    ExtractMsg::Done(Err(error)) => {
+                        stop.store(true, Ordering::Release);
+                        first_error = Some(error);
+                        break;
+                    }
+                }
+            }
+        });
+        if let Some(error) = first_error {
+            return Err(error);
+        }
+        for entry in entries {
+            verified.insert(entry.path, entry.size);
+        }
     }
     Ok(verified)
 }
 
-pub(crate) fn extract(connection: &Connection, destination: &Path) -> Result<(), Error> {
-    if container_version(connection)?.is_some() {
-        visit_files(connection, Some(destination), None)?;
+fn visit_embedded_files(
+    connection: &Connection,
+    destination: Option<&Path>,
+    meter: Option<&Meter<'_>>,
+) -> Result<HashMap<String, u64>, Error> {
+    struct InlineJob {
+        path: String,
+        relative: PathBuf,
+        size: u64,
+        expected: String,
+        bytes: Vec<u8>,
     }
-    sync_directory(destination)
+    let mut query = connection.prepare(
+        "SELECT rowid, path, size_bytes, sha256,
+                CASE WHEN typeof(data) = 'blob' AND size_bytes <= ?1 AND length(data) <= ?1 THEN data ELSE NULL END
+         FROM ticketd_backup_files ORDER BY path",
+    )?;
+    let mut rows = query.query([INLINE_PACK_MAX as i64])?;
+    let mut verified = HashMap::new();
+    let workers = io_workers();
+    let mut buffered: Vec<InlineJob> = Vec::with_capacity(PARALLEL_THRESHOLD);
+    let mut created_dirs = HashSet::new();
+    let mut inline_count = 0usize;
+
+    let process_inline =
+        |job: InlineJob, dirs: &mut HashSet<PathBuf>| -> Result<(String, u64), Error> {
+            if job.bytes.len() as u64 != job.size || sha256_hex(&job.bytes) != job.expected {
+                return Err(damaged_file(&job.path));
+            }
+            if let Some(root) = destination {
+                write_extracted_file(root, &job.relative, &job.bytes, dirs)?;
+            }
+            Ok((job.path, job.size))
+        };
+
+    let mut parallel_started = false;
+    let mut first_error = None;
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|scope| -> Result<(), Error> {
+        let mut sender: Option<mpsc::SyncSender<InlineJob>> = None;
+        let mut error_receiver: Option<mpsc::Receiver<Error>> = None;
+
+        while let Some(row) = rows.next()? {
+            if stop.load(Ordering::Acquire) {
+                break;
+            }
+            let id: i64 = row.get(0)?;
+            let path: String = row.get(1)?;
+            let size: u64 = row.get(2)?;
+            let expected: String = row.get(3)?;
+            let inline: Option<Vec<u8>> = row.get(4)?;
+            let relative = checked_path(&path)?;
+
+            if let Some(bytes) = inline {
+                if let Some(meter) = meter {
+                    meter.add(bytes.len() as u64);
+                }
+                let job = InlineJob {
+                    path: path.clone(),
+                    relative,
+                    size,
+                    expected,
+                    bytes,
+                };
+                verified.insert(path, size);
+                inline_count += 1;
+                if parallel_started {
+                    if let Some(tx) = &sender
+                        && tx.send(job).is_err()
+                    {
+                        break;
+                    }
+                    continue;
+                }
+                buffered.push(job);
+                if inline_count >= PARALLEL_THRESHOLD {
+                    parallel_started = true;
+                    let (job_tx, job_rx) = mpsc::sync_channel::<InlineJob>(workers * 4);
+                    let job_rx = Arc::new(Mutex::new(job_rx));
+                    let (err_tx, err_rx) = mpsc::channel::<Error>();
+                    for _ in 0..workers {
+                        let job_rx = Arc::clone(&job_rx);
+                        let err_tx = err_tx.clone();
+                        let stop = &stop;
+                        scope.spawn(move || {
+                            let mut local_dirs = HashSet::new();
+                            while !stop.load(Ordering::Acquire) {
+                                let next = {
+                                    let rx = job_rx
+                                        .lock()
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                    rx.recv()
+                                };
+                                let Ok(job) = next else {
+                                    break;
+                                };
+                                if job.bytes.len() as u64 != job.size
+                                    || sha256_hex(&job.bytes) != job.expected
+                                {
+                                    stop.store(true, Ordering::Release);
+                                    let _ = err_tx.send(damaged_file(&job.path));
+                                    break;
+                                }
+                                if let Some(root) = destination
+                                    && let Err(error) = write_extracted_file(
+                                        root,
+                                        &job.relative,
+                                        &job.bytes,
+                                        &mut local_dirs,
+                                    )
+                                {
+                                    stop.store(true, Ordering::Release);
+                                    let _ = err_tx.send(error);
+                                    break;
+                                }
+                            }
+                        });
+                    }
+                    drop(err_tx);
+                    for pending in buffered.drain(..) {
+                        if job_tx.send(pending).is_err() {
+                            break;
+                        }
+                    }
+                    sender = Some(job_tx);
+                    error_receiver = Some(err_rx);
+                }
+            } else {
+                let mut source =
+                    connection.blob_open(MAIN_DB, "ticketd_backup_files", "data", id, true)?;
+                let (actual_size, hash) = if let Some(root) = destination {
+                    let target = root.join(relative);
+                    if let Some(parent) = target.parent()
+                        && created_dirs.insert(parent.to_path_buf())
+                    {
+                        fs::create_dir_all(parent)?;
+                    }
+                    let mut output = File::options().write(true).create_new(true).open(&target)?;
+                    let result = transfer_metered(&mut source, &mut output, meter)?;
+                    sync_file(&output)?;
+                    result
+                } else {
+                    transfer_metered(&mut source, &mut std::io::sink(), meter)?
+                };
+                if size != actual_size || hash != expected {
+                    stop.store(true, Ordering::Release);
+                    first_error = Some(damaged_file(&path));
+                    break;
+                }
+                verified.insert(path, size);
+            }
+        }
+        drop(sender);
+        if let Some(err_rx) = error_receiver
+            && let Ok(error) = err_rx.recv()
+            && first_error.is_none()
+        {
+            first_error = Some(error);
+        }
+        Ok(())
+    })?;
+    if let Some(error) = first_error {
+        return Err(error);
+    }
+    for job in buffered {
+        let (path, size) = process_inline(job, &mut created_dirs)?;
+        verified.insert(path, size);
+    }
+    Ok(verified)
 }
 
 pub(crate) fn unpack_database(connection: &Connection) -> Result<(), Error> {

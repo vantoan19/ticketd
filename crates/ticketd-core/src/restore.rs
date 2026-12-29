@@ -336,17 +336,24 @@ impl Workspace {
             return Err(Error::Backup("backup is the current workspace".into()));
         }
         let source = backup_review::open_backup(backup)?;
-        backup::validate(&source)?;
         let parent = workspace
             .parent()
             .ok_or_else(|| Error::Backup("workspace has no directory".into()))?;
         let staged_files = tempfile::Builder::new()
             .prefix(".ticketd-restore-")
             .tempdir_in(parent)?;
-        backup_archive::extract(&source, staged_files.path())?;
+        backup::validate_and_extract(&source, staged_files.path())?;
         let staged = tempfile::NamedTempFile::new_in(parent)?;
         let mut restored = Connection::open(staged.path())?;
         backup::copy_exclusive(&source, &mut restored)?;
+        // `staged` is a private temp file nobody else reads until publish; turn off journaling
+        // for VACUUM and staging updates, then restore durable defaults before sync_all.
+        restored.execute_batch(
+            "PRAGMA synchronous = OFF;
+             PRAGMA journal_mode = OFF;
+             PRAGMA temp_store = MEMORY;
+             PRAGMA cache_size = -65536;",
+        )?;
         backup_archive::unpack_database(&restored)?;
         // The backup may be older than references this device has since issued, or come from
         // another device: a fresh code keeps the restored counter from issuing one twice.
@@ -434,6 +441,7 @@ impl Workspace {
         clear_restored_chat_continuations(&restored)?;
         crate::chats::journal::renew_generation(&restored)?;
         crate::chats::addressing::forget_restored_sessions(&restored)?;
+        restored.execute_batch("PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL;")?;
         drop(restored);
         staged.as_file().sync_all()?;
         let root = backup_archive::attachment_root(&workspace);
