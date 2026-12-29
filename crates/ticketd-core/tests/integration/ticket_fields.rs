@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use ticketd_core::{
     AgentChanges, Error, FieldType, MarkdownExportSource, ProjectFieldEdit, StatusPlace, SyncKind,
-    SyncRecord, SyncValue, Ticket, TicketPatch, TicketTagColor, Workspace, WorkspaceFieldDelete,
+    SyncRecord, SyncValue, Ticket, TicketFilter, TicketPatch, TicketTagColor, Workspace,
+    WorkspaceFieldDelete,
     sync::{
         SyncChoice, SyncNoticeKind, SyncResolution,
         remote::{RemoteKey, RemoteKind, RemoteStorage},
@@ -72,6 +73,194 @@ fn is(expected: &[(&str, Value)]) -> Vec<(String, Value)> {
         .iter()
         .map(|(name, value)| ((*name).to_owned(), value.clone()))
         .collect()
+}
+
+#[test]
+fn a_project_can_interleave_workspace_fields_and_keeps_that_placement_through_exclusion() {
+    let mut world = world();
+    let (workspace, project) = (&mut world.workspace, &world.project);
+    workspace
+        .add_workspace_field("Brief", FieldType::Text, true, &[], None)
+        .unwrap();
+    workspace
+        .add_workspace_field("Area", FieldType::Text, true, &[], None)
+        .unwrap();
+    add(workspace, project, "Budget", FieldType::Number);
+    add(workspace, project, "Channel", FieldType::Text);
+    let names = |workspace: &Workspace| {
+        workspace
+            .project_fields(project)
+            .unwrap()
+            .into_iter()
+            .map(|field| field.name)
+            .collect::<Vec<_>>()
+    };
+    workspace
+        .move_project_field(project, "Brief", StatusPlace::After("Budget"))
+        .unwrap();
+    workspace
+        .edit_project_field(
+            project,
+            "Brief",
+            ProjectFieldEdit {
+                on_cards: Some(false),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(names(workspace), ["Area", "Budget", "Brief", "Channel"]);
+    workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    workspace
+        .edit_workspace_field(
+            "Brief",
+            ProjectFieldEdit {
+                types: Some(vec!["bug".into()]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let fields = workspace.project_fields(project).unwrap();
+    assert_eq!(fields[2].types, ["bug"]);
+    assert!(!fields[2].types_overridden);
+    assert!(fields[2].position_overridden && fields[2].cards_overridden);
+    workspace
+        .add_workspace_field(
+            "Links",
+            FieldType::Text,
+            false,
+            &[],
+            Some(StatusPlace::Before("Area")),
+        )
+        .unwrap();
+    assert_eq!(
+        names(workspace),
+        ["Links", "Area", "Budget", "Brief", "Channel"]
+    );
+    let ticket = workspace
+        .create_ticket_with_fields(
+            "Write the brief",
+            Some(project),
+            None,
+            values(&[("Brief", json!("Campaign"))]),
+        )
+        .unwrap();
+    workspace.delete_project_field(project, "Brief").unwrap();
+    assert_eq!(names(workspace), ["Links", "Area", "Budget", "Channel"]);
+    assert!(
+        workspace
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .fields
+            .is_empty()
+    );
+    assert_eq!(
+        workspace.excluded_project_fields(project).unwrap()[0].name,
+        "Brief"
+    );
+    let mut all = TicketFilter::default();
+    workspace
+        .filter_field(&mut all, "Brief", "Campaign")
+        .unwrap();
+    assert!(
+        workspace
+            .find_tickets(&all)
+            .unwrap()
+            .iter()
+            .any(|found| found.reference == ticket.reference)
+    );
+    workspace.restore_project_field(project, "Brief").unwrap();
+    assert_eq!(
+        names(workspace),
+        ["Links", "Area", "Budget", "Brief", "Channel"]
+    );
+    assert!(!workspace.project_fields(project).unwrap()[3].on_cards);
+    assert!(workspace.workspace_fields().unwrap()[0].on_cards);
+    assert_eq!(
+        shown(&workspace.show_ticket(&ticket.reference).unwrap()),
+        is(&[("Brief", json!("Campaign"))])
+    );
+}
+
+#[test]
+fn offline_edits_to_separate_project_placement_settings_merge_and_restore() {
+    let mut devices = Devices::new(&["desk", "laptop"]);
+    let checkout = tempfile::tempdir().unwrap();
+    let desk = &mut devices.workspaces[0];
+    let project = desk
+        .create_project("Press kit", checkout.path().to_str().unwrap())
+        .unwrap()
+        .id;
+    desk.create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let shared = desk
+        .add_workspace_field("Area", FieldType::Single, true, &["bug".into()], None)
+        .unwrap()[0]
+        .id
+        .clone();
+    settle(&mut devices);
+    devices.workspaces[0]
+        .edit_project_field(
+            &project,
+            &shared,
+            ProjectFieldEdit {
+                on_cards: Some(false),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    devices.workspaces[1]
+        .edit_project_field(
+            &project,
+            &shared,
+            ProjectFieldEdit {
+                types: Some(Vec::new()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    settle(&mut devices);
+    for workspace in &devices.workspaces {
+        let fields = workspace.project_fields(&project).unwrap();
+        assert_eq!(fields[0].id, shared);
+        assert!(!fields[0].on_cards && fields[0].types.is_empty());
+        let differences = workspace.project_field_overrides().unwrap();
+        let difference = &differences[&project][0];
+        assert_eq!(difference.on_cards, Some(false));
+        assert_eq!(difference.types, Some(Vec::new()));
+        assert!(difference.position.is_none() && !difference.excluded);
+    }
+    devices.workspaces[0]
+        .delete_project_field(&project, &shared)
+        .unwrap();
+    settle(&mut devices);
+    let laptop = &mut devices.workspaces[1];
+    let excluded = laptop.excluded_project_fields(&project).unwrap();
+    assert_eq!(excluded[0].id, shared);
+    assert!(excluded[0].cards_overridden && excluded[0].types_overridden);
+    let restored = laptop.restore_project_field(&project, &shared).unwrap();
+    assert!(!restored[0].on_cards && restored[0].types.is_empty());
+    let owned = laptop.workspace_fields().unwrap();
+    assert!(owned[0].on_cards);
+    assert_eq!(owned[0].types, ["bug"]);
+    assert!(
+        laptop
+            .edit_project_field(
+                &project,
+                &shared,
+                ProjectFieldEdit {
+                    name: Some("Renamed".into()),
+                    ..Default::default()
+                }
+            )
+            .is_err()
+    );
+    assert!(
+        laptop
+            .add_field_option(&project, &shared, "Studio", TicketTagColor::Neutral, None)
+            .is_err()
+    );
 }
 
 #[test]

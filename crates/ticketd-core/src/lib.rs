@@ -67,7 +67,8 @@ pub use agent_memory::{
 };
 pub use fields::{
     FieldOption, FieldOptionRemoval, FieldType, ProjectField, ProjectFieldColumn, ProjectFieldEdit,
-    ProjectFieldRemoval, TicketFieldRef, TicketFieldValue, WorkspaceFieldDelete,
+    ProjectFieldOverride, ProjectFieldRemoval, TicketFieldRef, TicketFieldValue,
+    WorkspaceFieldDelete,
 };
 mod backlinks;
 pub use backlinks::{

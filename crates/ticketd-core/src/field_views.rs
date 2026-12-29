@@ -113,7 +113,9 @@ fn target(
         .prepare_cached(&format!(
             "SELECT f.type FROM ticket_fields f WHERE f.id = ?1 AND {}
                 AND (?2 IS NULL OR EXISTS (SELECT 1 FROM project_fields p
-                      WHERE (p.project_id = ?2 OR p.workspace = 1) AND p.field_id = f.id AND p.trashed = 0))",
+                      WHERE (p.project_id = ?2 OR p.workspace = 1) AND p.field_id = f.id AND p.trashed = 0 AND p.inherited = 0))
+                AND NOT EXISTS (SELECT 1 FROM project_fields local WHERE local.project_id = ?2
+                      AND local.field_id = f.id AND local.trashed = 1)",
             fields::used_sql("f.id")
         ))?
         .query_row(params![field, project], |row| row.get(0))
@@ -399,7 +401,9 @@ fn named(connection: &Connection, filter: &TicketFilter, name: &str) -> Result<D
         &format!(
             "SELECT f.id, f.name, f.type, {} FROM ticket_fields f
               WHERE {} AND ((?1 IS NULL AND NOT ?2) OR (?2 AND f.id = ?3) OR EXISTS (SELECT 1 FROM project_fields p
-                    WHERE p.field_id = f.id AND p.trashed = 0 AND (p.project_id = ?1 OR p.workspace = 1)))
+                    WHERE p.field_id = f.id AND p.trashed = 0 AND p.inherited = 0 AND (p.project_id = ?1 OR p.workspace = 1)))
+                AND NOT EXISTS (SELECT 1 FROM project_fields local WHERE local.project_id = ?1
+                      AND local.field_id = f.id AND local.trashed = 1)
               ORDER BY f.name, f.id",
             fields::options_sql("f.id"),
             fields::used_sql("f.id")

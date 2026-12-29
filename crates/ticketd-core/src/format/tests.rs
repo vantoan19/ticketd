@@ -63,7 +63,12 @@ fn the_workspace_field_migration_keeps_old_placements_and_values_dormant_or_priv
     let migrations = named::ordered(table::migrations(SCHEMA.storage)).unwrap();
     let previous = migrations
         .iter()
-        .filter(|step| step.id != "fields.workspace-placement")
+        .filter(|step| {
+            !matches!(
+                step.id,
+                "fields.workspace-placement" | "fields.project-placement-overrides"
+            )
+        })
         .map(|step| step.id.to_owned())
         .collect();
     run_migrations(

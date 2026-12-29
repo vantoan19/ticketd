@@ -952,7 +952,14 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
             &[(WORKSPACE_STATUS_OWNER, Type::Flag, false)]
         }
         Block::Record(SyncKind::ProjectField) if format >= FILE_FORMAT_WITH_WORKSPACE_STATUS => {
-            &[(WORKSPACE_FIELD_OWNER, Type::Flag, false)]
+            &[
+                (WORKSPACE_FIELD_OWNER, Type::Flag, false),
+                ("inherited", Type::Flag, false),
+                ("position_override", Type::Text, false),
+                ("cards_override", Type::Choice(&["show", "hide"]), false),
+                // An explicit empty list means all types. A missing key inherits them.
+                ("types_override", Type::Text, false),
+            ]
         }
         Block::Record(SyncKind::Ticket) if format < FILE_FORMAT_WITH_TYPED_SOURCE => {
             SOURCE_STATE_V1
@@ -1450,6 +1457,17 @@ fn workspace_field(fields: &Fields) -> bool {
     fields.get(WORKSPACE_FIELD_OWNER) == Some(&SyncValue::Flag(true))
 }
 
+fn project_field_overrides(fields: &Fields) -> bool {
+    [
+        "inherited",
+        "position_override",
+        "cards_override",
+        "types_override",
+    ]
+    .iter()
+    .any(|key| present(fields, key).is_some())
+}
+
 fn workspace_status_fence(kind: SyncKind, fields: &Fields) -> bool {
     match kind {
         SyncKind::ProjectStatus => {
@@ -1483,7 +1501,9 @@ fn write_block(
             .keys()
             .any(|field| ticket_tags::group_id(field).is_some());
     let format = match block {
-        Block::Record(SyncKind::ProjectField) if workspace_field(fields) => {
+        Block::Record(SyncKind::ProjectField)
+            if workspace_field(fields) || project_field_overrides(fields) =>
+        {
             FILE_FORMAT_WITH_WORKSPACE_STATUS
         }
         Block::Record(kind) if workspace_status_fence(kind, fields) => {
@@ -2228,6 +2248,11 @@ impl SyncRecord {
                     {
                         fields.remove(WORKSPACE_FIELD_OWNER);
                     }
+                    if kind == SyncKind::ProjectField
+                        && fields.get("inherited") == Some(&SyncValue::Flag(false))
+                    {
+                        fields.remove("inherited");
+                    }
                     if kind == SyncKind::Project && format < FILE_FORMAT_WITH_PROJECT_ARCHIVE {
                         // The merge base must agree with the Active value stored in the Workspace.
                         fields.insert("archived".into(), SyncValue::Flag(false));
@@ -2359,6 +2384,46 @@ impl SyncRecord {
 
     /// Check a record built or merged in code the way a parsed file is checked.
     pub fn validate(&self) -> Result<(), Error> {
+        if self.kind == SyncKind::ProjectField && project_field_overrides(&self.fields) {
+            if workspace_field(&self.fields) {
+                return Err(bad(
+                    "a Workspace placement cannot contain Project overrides",
+                ));
+            }
+            let Some((project, field)) =
+                text(&self.fields, "project").zip(text(&self.fields, "field"))
+            else {
+                return Err(bad("field overrides require a Project field placement"));
+            };
+            let inherited = present(&self.fields, "inherited").is_some();
+            if inherited && crate::fields::project_placement_id(project, field) != self.id {
+                return Err(bad(
+                    "an inherited field requires the Project's placement GUID",
+                ));
+            }
+            if (self.fields.contains_key("cards_override")
+                || self.fields.contains_key("types_override"))
+                && !inherited
+            {
+                return Err(bad(
+                    "card and ticket type overrides require an inherited field",
+                ));
+            }
+            if text(&self.fields, "position_override")
+                .is_some_and(|rank| crate::fields::read_project_rank(rank).is_none())
+            {
+                return Err(bad(
+                    "a Project field override position must be a safe whole number",
+                ));
+            }
+            if text(&self.fields, "types_override")
+                .is_some_and(|types| serde_json::from_str::<Vec<String>>(types).is_err())
+            {
+                return Err(bad(
+                    "a Project field ticket type override must be a JSON list of names",
+                ));
+            }
+        }
         if self.kind == SyncKind::ProjectField && workspace_field(&self.fields) {
             if self.fields.contains_key("project") {
                 return Err(bad(
@@ -3071,8 +3136,12 @@ fn read_record_before_source_presentation(
             &["field", "name", "color", "position", "trashed"],
         )],
         SyncKind::ProjectField => &[(
-            "SELECT project_id, field_id, CAST(position AS TEXT), on_cards, trashed, CASE WHEN workspace = 1 THEN 1 END FROM project_fields WHERE id = ?1",
-            &["project", "field", "position", "on_cards", "trashed", WORKSPACE_FIELD_OWNER],
+            "SELECT project_id, field_id, CAST(position AS TEXT), on_cards, trashed,
+                    CASE WHEN workspace = 1 THEN 1 END, CASE WHEN inherited = 1 THEN 1 END,
+                    CAST(position_override AS TEXT), CASE cards_override WHEN 1 THEN 'show' WHEN 0 THEN 'hide' END, types_override
+               FROM project_fields WHERE id = ?1",
+            &["project", "field", "position", "on_cards", "trashed", WORKSPACE_FIELD_OWNER,
+                "inherited", "position_override", "cards_override", "types_override"],
         )],
         SyncKind::AgentMemory => &[(
             "SELECT agent_id, project_id, all_projects, source, created_at, forgotten, text FROM agent_memories WHERE id = ?1",
@@ -3800,6 +3869,20 @@ impl Apply<'_> {
                 put(c, table, field, id, &position)?;
             }
             (SyncKind::ProjectField, "on_cards") => put(c, table, field, id, &flag)?,
+            (SyncKind::ProjectField, "inherited") => put(c, table, field, id, &flag)?,
+            (SyncKind::ProjectField, "position_override") => {
+                put(
+                    c,
+                    table,
+                    field,
+                    id,
+                    &value.and_then(crate::fields::read_project_rank),
+                )?;
+            }
+            (SyncKind::ProjectField, "cards_override") => {
+                put(c, table, field, id, &value.map(|card| card == "show"))?;
+            }
+            (SyncKind::ProjectField, "types_override") => put(c, table, field, id, &value)?,
             (SyncKind::ProjectField, "types") => put(
                 c,
                 table,
@@ -4233,6 +4316,20 @@ impl Apply<'_> {
                 return Err(bad(
                     "a field placement cannot move between a Project and the Workspace",
                 ));
+            }
+            if present(&current.fields, "inherited").is_some()
+                && present(&record.fields, "inherited").is_none()
+            {
+                return Err(bad(
+                    "an inherited field placement cannot become a private field",
+                ));
+            }
+            if project_field_overrides(&current.fields)
+                && ["project", "field"]
+                    .iter()
+                    .any(|key| current.fields.get(*key) != record.fields.get(*key))
+            {
+                return Err(bad("a field override cannot change its Project or field"));
             }
         }
         if record.kind == SyncKind::Ticket
@@ -4947,7 +5044,7 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             "project_status: project name status_kind color position default trashed workspace\n",
         ).replace(
             "project_field: project field position on_cards types trashed\n",
-            "project_field: project field position on_cards types trashed workspace\n",
+            "project_field: project field position on_cards types trashed workspace inherited position_override cards_override types_override\n",
         );
         assert_eq!(LATEST_FILE_FORMAT, 21);
         for (format, expected) in [

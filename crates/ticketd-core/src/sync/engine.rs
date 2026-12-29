@@ -1623,7 +1623,9 @@ fn merge_records(
     // Where a status, an option or a field stands: nobody can answer a question about a
     // number, so the file's is taken and every desktop ends with it.
     top.conflicts.retain(|conflict| {
-        if conflict.field != "position" {
+        if conflict.field != "position"
+            && !(local.kind == SyncKind::ProjectField && conflict.field == "position_override")
+        {
             return true;
         }
         if let Some(theirs) = &conflict.remote {

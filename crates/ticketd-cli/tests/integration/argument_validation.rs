@@ -402,6 +402,66 @@ fn workspace_status_commands_preview_and_update_unlinked_tickets() {
 }
 
 #[test]
+fn project_field_commands_exclude_and_restore_an_inherited_field_without_losing_its_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("w.sqlite3");
+    let json = |args: &[&str]| -> serde_json::Value {
+        let output = run(&workspace, args, "");
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let project = json(&[
+        "project",
+        "create",
+        "Campaign",
+        dir.path().to_str().unwrap(),
+    ]);
+    let project = project["id"].as_str().unwrap();
+    json(&[
+        "workspace",
+        "field",
+        "add",
+        "Budget",
+        "--type",
+        "number",
+        "--on-cards",
+    ]);
+    let ticket = json(&[
+        "create",
+        "Design the campaign",
+        "--project",
+        project,
+        "--field",
+        "Budget=200",
+    ]);
+    let ticket = ticket["reference"].as_str().unwrap();
+    let fields = json(&[
+        "project",
+        "field",
+        "edit",
+        project,
+        "Budget",
+        "--on-cards",
+        "false",
+    ]);
+    assert_eq!(fields[0]["on_cards"], false);
+    assert_eq!(json(&["workspace", "fields"])[0]["on_cards"], true);
+    json(&["project", "field", "delete", project, "Budget"]);
+    assert_eq!(json(&["project", "fields", project]), serde_json::json!([]));
+    assert_eq!(
+        json(&["project", "fields", project, "--excluded"])[0]["name"],
+        "Budget"
+    );
+    assert_eq!(
+        json(&["list", "--field", "Budget=200", "--sort", "Budget"])[0]["reference"],
+        ticket
+    );
+    let fields = json(&["project", "field", "restore", project, "Budget"]);
+    assert_eq!(fields[0]["on_cards"], false);
+    assert_eq!(json(&["show", ticket])["fields"][0]["value"], 200);
+}
+
+#[test]
 fn a_project_shows_workspace_statuses_without_editing_their_definitions() {
     let dir = tempfile::tempdir().unwrap();
     let workspace = dir.path().join("w.sqlite3");

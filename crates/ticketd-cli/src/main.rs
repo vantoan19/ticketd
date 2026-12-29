@@ -1957,7 +1957,12 @@ enum ProjectCommand {
     /// List the statuses a project uses, in order
     Statuses { project: String },
     /// List the fields of a project, in order
-    Fields { project: String },
+    Fields {
+        project: String,
+        /// List shared fields this Project has left out
+        #[arg(long)]
+        excluded: bool,
+    },
     /// Add or change a project's fields
     Field {
         #[command(subcommand)]
@@ -2105,7 +2110,7 @@ enum FieldCommand {
         #[command(flatten)]
         args: FieldMove,
     },
-    /// Remove a field from a project and print how many tickets use it. Values are kept
+    /// Remove a Project field or leave a Workspace field out. Ticket values are kept
     Delete { project: String, field: String },
     /// Undo a delete: the field returns with its values
     Restore { project: String, field: String },
@@ -3796,8 +3801,13 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 )))?;
                 project_status_json(statuses, source)?
             }
-            ProjectCommand::Fields { project } => {
-                serde_json::to_string(&workspace.project_fields(&project)?)?
+            ProjectCommand::Fields { project, excluded } => {
+                let fields = if excluded {
+                    workspace.excluded_project_fields(&project)?
+                } else {
+                    workspace.project_fields(&project)?
+                };
+                serde_json::to_string(&fields)?
             }
             ProjectCommand::Field { command } => match command {
                 FieldCommand::Add {
