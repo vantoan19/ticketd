@@ -1900,7 +1900,7 @@ export interface ChatClient {
   resolveUncertain(
     id: string,
     messageId: string,
-    decision: "resend" | "discard",
+    decision: "resend" | "discard" | "undo_discard",
   ): Promise<void>;
   /** Re-probes whatever blocked the Chat. */
   checkAgain(id: string): Promise<void>;
@@ -1969,7 +1969,11 @@ export interface ChatClient {
   suggestions(folder: string | null, linked: string[]): Promise<Suggestion[]>;
   /** Mark as read clears an unseen outcome, never a live request. */
   markRead(id: string): Promise<void>;
-  dismissTurnAttention?(id: string, turnId: string): Promise<void>;
+  dismissTurnAttention?(
+    id: string,
+    turnId: string,
+    undo?: boolean,
+  ): Promise<void>;
   continueInterrupted?(id: string, turnId: string): Promise<void>;
   /** The last turn reads as unseen until the Chat is next opened. */
   markUnread(id: string): Promise<void>;

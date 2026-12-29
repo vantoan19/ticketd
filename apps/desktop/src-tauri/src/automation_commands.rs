@@ -312,9 +312,12 @@ pub fn automation_run_now(id: String) -> Result<AutomationRun, String> {
 
 /// The person wants nothing more from a run that needs attention.
 #[tauri::command]
-pub fn automation_run_dismiss(id: String) -> Result<AutomationRun, String> {
+pub fn automation_run_dismiss(id: String, undo: Option<bool>) -> Result<AutomationRun, String> {
     open_workspace()
-        .and_then(|mut workspace| workspace.dismiss_automation_run(&id))
+        .and_then(|mut workspace| match undo {
+            Some(undo) => workspace.set_run_attention_dismissed(&id, !undo),
+            None => workspace.dismiss_automation_run(&id),
+        })
         .map_err(|error| error.to_string())
 }
 

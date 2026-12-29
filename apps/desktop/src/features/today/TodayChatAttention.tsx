@@ -88,7 +88,7 @@ export function TodayChatAttention({
       </>
     );
 
-  const recovery = problem?.kind;
+  const recovery = problem?.kind ?? chat.problem;
   const setupProblem =
     recovery === "not_installed" ||
     recovery === "not_signed_in" ||
@@ -200,6 +200,14 @@ export function TodayChatAttention({
                       problem.message_id!,
                       decision,
                     ),
+                  ...(decision === "discard" && {
+                    undo: () =>
+                      chats.resolveUncertain(
+                        chat.id,
+                        problem.message_id!,
+                        "undo_discard",
+                      ),
+                  }),
                 })
               }
             >

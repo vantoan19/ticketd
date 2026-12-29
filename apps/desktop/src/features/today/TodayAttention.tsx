@@ -307,6 +307,7 @@ export function TodayAttention({
             });
           }
           function dismiss() {
+            const turn = chat?.status.attention_turn;
             perform(held, {
               message:
                 reviewIds.length === 1
@@ -316,16 +317,21 @@ export function TodayAttention({
                     : "Dismissed",
               send: () =>
                 held.kind === "run"
-                  ? automationsClient.dismissRun(held.entry.from_value)
-                  : held.kind === "chat" && chat?.status.attention_turn
-                    ? chats.dismissTurnAttention!(
-                        chat.id,
-                        chat.status.attention_turn,
-                      )
+                  ? automationsClient.dismissRun(held.entry.from_value, false)
+                  : held.kind === "chat" && chat && turn
+                    ? chats.dismissTurnAttention!(chat.id, turn, false)
                     : inboxClient.dismissReviews(reviewIds, true),
               ...(reviewIds.length && {
                 undo: () => inboxClient.dismissReviews(reviewIds, false),
               }),
+              ...(held.kind === "run" && {
+                undo: () =>
+                  automationsClient.dismissRun(held.entry.from_value, true),
+              }),
+              ...(chat &&
+                turn && {
+                  undo: () => chats.dismissTurnAttention!(chat.id, turn, true),
+                }),
             });
           }
           return (
@@ -694,6 +700,7 @@ function TodayRunAttention({
               onClick={() =>
                 perform({
                   message: "Run queued",
+                  delayed: true,
                   send: () => automationsClient.runAgain(id, true),
                 })
               }

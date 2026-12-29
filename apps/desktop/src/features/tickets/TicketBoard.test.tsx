@@ -800,7 +800,9 @@ test("Ask for a change from the board peek posts the reason and keeps the decisi
     expectedStatusHistoryNumber: 0,
     requestId: expect.any(String),
   });
-  const decision = within(screen.getByRole("region", { name: "Sent back" }));
+  const decision = within(
+    screen.getByRole("region", { name: "Change requested" }),
+  );
   expect(decision.getByText(reason)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Open ticket" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();

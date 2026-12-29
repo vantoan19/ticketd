@@ -492,8 +492,11 @@ export const automationsClient = {
     await invoke("automation_run_now", { id: automationId });
   },
   /** The person wants nothing more from a run that needs attention. */
-  async dismissRun(id: string): Promise<void> {
-    await invoke("automation_run_dismiss", { id });
+  async dismissRun(id: string, undo?: boolean): Promise<void> {
+    await invoke("automation_run_dismiss", {
+      id,
+      ...(undo !== undefined && { undo }),
+    });
   },
   /** The run the person took over through this Chat; null for any other Chat. */
   async takenOverIn(chatId: string): Promise<TicketRun | null> {

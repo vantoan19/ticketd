@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { useStatusLine } from "@/components/ui/use-status-line";
 import { InboxReviewPreview } from "@/features/tickets/InboxReviewPreview";
 import { completeTicketReview } from "@/features/tickets/use-ticket-review-decision";
 import { browserClient } from "@/lib/api/browser";
@@ -185,6 +186,7 @@ function TodayReviewTicket({
   const [writing, setWriting] = useState(false);
   const [brief, setBrief] = useState("");
   const wrote = useWrote();
+  const line = useStatusLine();
   const source = ticket.value?.source;
   const external = source && ticket.value && closesAtSource(ticket.value);
   const blocked =
@@ -232,17 +234,18 @@ function TodayReviewTicket({
       },
       outcome: () => message,
       undo: async () => {
-        const { ticket } = await client.undoSendBack(
-          entry.reference,
-          request,
-          undoRequest,
-        );
+        const { ticket, notifiedChat, deliveryUnconfirmed } =
+          await client.undoSendBack(entry.reference, request, undoRequest);
         if (todoAdded)
           await todayClient.write({
             operation: "undo",
             request_id: todoRequest,
           });
         await wrote({ ticket });
+        if (notifiedChat || deliveryUnconfirmed)
+          line.show({
+            message: "Review restored. The Chat may already have your note.",
+          });
       },
     });
   }
