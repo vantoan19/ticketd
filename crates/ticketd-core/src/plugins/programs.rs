@@ -21,7 +21,7 @@ use tokio::{
 use uuid::Uuid;
 
 use super::{
-    PluginRegistry, SignInField,
+    ApprovedPlugin, PluginRegistry, SignInField,
     program_launch::{self, Launch},
     program_wire::{self, Handshake, Line, Wire},
     store::Store,
@@ -100,6 +100,12 @@ pub enum Answer {
 #[derive(Clone)]
 pub struct Program(Arc<Session>);
 
+impl std::fmt::Debug for Program {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Program").finish_non_exhaustive()
+    }
+}
+
 struct Session {
     peer: Peer<RoleClient>,
     wire: Arc<Wire>,
@@ -134,6 +140,23 @@ impl Program {
         input: JsonObject,
         deadline: Instant,
         check: impl FnOnce(&Tool) -> Result<(), String> + Send + 'static,
+    ) -> Result<Answer, Fault> {
+        self.call_guarded(name, input, deadline, move |tool, send| {
+            check(tool)?;
+            send();
+            Ok(())
+        })
+        .await
+    }
+
+    /// Hold the caller's final permission guards around the first write. Call
+    /// the supplied send function synchronously only while permission is valid.
+    pub async fn call_guarded(
+        &self,
+        name: impl Into<String>,
+        input: JsonObject,
+        deadline: Instant,
+        check: impl FnOnce(&Tool, &mut dyn FnMut()) -> Result<(), String> + Send + 'static,
     ) -> Result<Answer, Fault> {
         let _activity = Activity::begin(&self.0);
         if !self.0.wire.alive() || Instant::now() >= deadline {
@@ -261,12 +284,23 @@ struct Running {
 }
 
 #[derive(PartialEq, Eq)]
-struct Binding {
+struct ExpectedApproval {
     revision: String,
+    generation: Option<Uuid>,
+}
+
+struct Binding {
+    approval: ExpectedApproval,
     values: BTreeMap<String, String>,
 }
 
-type Slots = Mutex<HashMap<Key, Arc<AsyncMutex<Slot>>>>;
+#[derive(Default)]
+struct ProgramSlot {
+    state: AsyncMutex<Slot>,
+    end: watch::Sender<u64>,
+}
+
+type Slots = Mutex<HashMap<Key, Arc<ProgramSlot>>>;
 static PROGRAMS: OnceLock<Slots> = OnceLock::new();
 
 fn slots() -> &'static Slots {
@@ -274,7 +308,15 @@ fn slots() -> &'static Slots {
 }
 
 impl Key {
-    fn slot(&self) -> Arc<AsyncMutex<Slot>> {
+    fn existing_slot(&self) -> Option<Arc<ProgramSlot>> {
+        slots()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(self)
+            .cloned()
+    }
+
+    fn slot(&self) -> Arc<ProgramSlot> {
         Arc::clone(
             slots()
                 .lock()
@@ -339,7 +381,44 @@ impl PluginRegistry {
         deadline: Instant,
     ) -> Result<Program, StartError> {
         let key = self.program_key(name, server, purpose);
-        self.open_program(key, revision, given, deadline).await
+        self.open_program(key, (revision, None), given, deadline)
+            .await
+    }
+
+    pub async fn program_at_approval(
+        &self,
+        plugin: &ApprovedPlugin,
+        server: &str,
+        purpose: Purpose,
+        given: Given<'_>,
+    ) -> Result<Program, StartError> {
+        self.program_generation_until(
+            &plugin.folder.name,
+            server,
+            (&plugin.revision, plugin.generation),
+            purpose,
+            given,
+            Instant::now() + START_LIMIT,
+        )
+        .await
+    }
+
+    pub(crate) async fn program_generation_until(
+        &self,
+        name: &str,
+        server: &str,
+        approval: (&str, Uuid),
+        purpose: Purpose,
+        given: Given<'_>,
+        deadline: Instant,
+    ) -> Result<Program, StartError> {
+        self.open_program(
+            self.program_key(name, server, purpose),
+            (approval.0, Some(approval.1)),
+            given,
+            deadline,
+        )
+        .await
     }
 
     /// Sign-in and author checks have their own process. Dropping the trial
@@ -352,11 +431,39 @@ impl PluginRegistry {
         purpose: Purpose,
         given: Given<'_>,
     ) -> Result<ProgramTrial, StartError> {
-        let mut key = self.program_key(name, server, purpose);
+        self.trial(
+            self.program_key(name, server, purpose),
+            (revision, None),
+            given,
+        )
+        .await
+    }
+
+    pub async fn try_program_at_approval(
+        &self,
+        plugin: &ApprovedPlugin,
+        server: &str,
+        purpose: Purpose,
+        given: Given<'_>,
+    ) -> Result<ProgramTrial, StartError> {
+        self.trial(
+            self.program_key(&plugin.folder.name, server, purpose),
+            (&plugin.revision, Some(plugin.generation)),
+            given,
+        )
+        .await
+    }
+
+    async fn trial(
+        &self,
+        mut key: Key,
+        approval: (&str, Option<Uuid>),
+        given: Given<'_>,
+    ) -> Result<ProgramTrial, StartError> {
         key.trial = Some(Uuid::new_v4());
         let slot = TrialSlot(key.clone());
         let program = self
-            .open_program(key, revision, given, Instant::now() + START_LIMIT)
+            .open_program(key, approval, given, Instant::now() + START_LIMIT)
             .await?;
         Ok(ProgramTrial {
             program,
@@ -367,13 +474,16 @@ impl PluginRegistry {
     async fn open_program(
         &self,
         key: Key,
-        revision: &str,
+        approval: (&str, Option<Uuid>),
         given: Given<'_>,
         deadline: Instant,
     ) -> Result<Program, StartError> {
         let runtime = runtime().map_err(start_error)?;
         let registry = self.clone();
-        let revision = revision.to_owned();
+        let approval = ExpectedApproval {
+            revision: approval.0.into(),
+            generation: approval.1,
+        };
         let settings = given.settings.clone();
         let secrets = given.secrets.clone();
         let deadline = deadline.min(Instant::now() + START_LIMIT);
@@ -381,7 +491,7 @@ impl PluginRegistry {
             start_cached(
                 registry,
                 key,
-                revision,
+                approval,
                 Given {
                     settings: &settings,
                     secrets: &secrets,
@@ -426,7 +536,10 @@ impl PluginRegistry {
     ) -> Result<Program, StartError> {
         let registry = self.clone();
         let key = self.program_key(name, server, purpose);
-        let revision = revision.to_owned();
+        let approval = ExpectedApproval {
+            revision: revision.into(),
+            generation: None,
+        };
         let settings = given.settings.clone();
         let secrets = given.secrets.clone();
         let deadline = deadline.min(Instant::now() + START_LIMIT);
@@ -434,7 +547,7 @@ impl PluginRegistry {
             start_cached(
                 registry,
                 key,
-                revision,
+                approval,
                 Given {
                     settings: &settings,
                     secrets: &secrets,
@@ -450,6 +563,33 @@ impl PluginRegistry {
     pub async fn end(&self, name: &str, server: &str, purpose: Purpose) {
         let key = self.program_key(name, server, purpose);
         end_matching(|candidate| candidate == &key).await;
+    }
+
+    pub fn program_stopped(&self, name: &str, server: &str, purpose: Purpose) -> bool {
+        let key = self.program_key(name, server, purpose);
+        let Some(slot) = key.existing_slot() else {
+            return false;
+        };
+        let Ok(slot) = slot.state.try_lock() else {
+            return false;
+        };
+        let current = slot
+            .crashes
+            .iter()
+            .filter(|time| time.elapsed() <= CRASH_WINDOW)
+            .count();
+        let just_crashed = slot
+            .running
+            .as_ref()
+            .is_some_and(|running| running.program.0.wire.crashed.load(Ordering::Acquire));
+        current + usize::from(just_crashed) >= CRASH_LIMIT
+    }
+
+    pub fn end_wait(&self, name: &str, server: &str, purpose: Purpose) {
+        let registry = self.clone();
+        let name = name.to_owned();
+        let server = server.to_owned();
+        let _ = wait(async move { registry.end(&name, &server, purpose).await });
     }
 
     pub async fn end_all(&self) {
@@ -512,7 +652,7 @@ impl Drop for TrialSlot {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .remove(&self.0)
-            && let Ok(slot) = slot.try_lock()
+            && let Ok(slot) = slot.state.try_lock()
             && let Some(running) = &slot.running
         {
             request_stop(&running.program);
@@ -536,13 +676,20 @@ async fn end_matching(matches: impl Fn(&Key) -> bool) {
         .filter(|(key, _)| matches(key))
         .map(|(_, slot)| Arc::clone(slot))
         .collect();
-    for slot in matched {
-        let mut slot = slot.lock().await;
-        slot.crashes.clear();
-        if let Some(running) = slot.running.take() {
-            stop(&running.program).await;
-        }
+    for slot in &matched {
+        slot.end.send_modify(|epoch| *epoch = epoch.wrapping_add(1));
     }
+    let mut ending = tokio::task::JoinSet::new();
+    for slot in matched {
+        ending.spawn(async move {
+            let mut slot = slot.state.lock().await;
+            slot.crashes.clear();
+            if let Some(running) = slot.running.take() {
+                stop(&running.program).await;
+            }
+        });
+    }
+    while ending.join_next().await.is_some() {}
 }
 
 fn request_stop(program: &Program) {
@@ -559,27 +706,56 @@ async fn stop(program: &Program) {
 async fn start_cached(
     registry: PluginRegistry,
     key: Key,
-    revision: String,
+    approval: ExpectedApproval,
     given: Given<'_>,
     deadline: Instant,
 ) -> Result<Program, StartError> {
     let slot = key.slot();
-    let mut slot = tokio::time::timeout_at(deadline.into(), slot.lock())
+    let mut ended = slot.end.subscribe();
+    let work = start_slot(&registry, &key, approval, given, deadline, &slot);
+    tokio::select! {
+        biased;
+        _ = ended.changed() => Err(StartError::NotStarted("The program was stopped before it started.".into())),
+        result = work => result,
+    }
+}
+
+async fn start_slot(
+    registry: &PluginRegistry,
+    key: &Key,
+    approval: ExpectedApproval,
+    given: Given<'_>,
+    deadline: Instant,
+    slot: &ProgramSlot,
+) -> Result<Program, StartError> {
+    let mut slot = tokio::time::timeout_at(deadline.into(), slot.state.lock())
         .await
         .map_err(|_| StartError::Timeout)?;
+    if approval.generation.is_some_and(|generation| {
+        !registry.program_approval_current(&key.plugin, &approval.revision, generation)
+    }) {
+        return Err(StartError::NotApproved);
+    }
     if let Some(running) = &slot.running
-        && running.binding.revision == revision
+        && running.binding.approval.revision == approval.revision
+        && approval
+            .generation
+            .is_none_or(|generation| generation == running.program.0.generation)
         && running.binding.values == program_launch::values(&running.fields, given)
         && !running.program.0.wire.crashed.load(Ordering::Acquire)
         && running.program.0.wire.alive()
-        && registry.program_approval_current(&key.plugin, &revision, running.program.0.generation)
+        && registry.program_approval_current(
+            &key.plugin,
+            &approval.revision,
+            running.program.0.generation,
+        )
     {
         drop(Activity::begin(&running.program.0));
         return Ok(running.program.clone());
     }
     let lookup = registry.clone();
     let plugin = key.plugin.clone();
-    let lookup_revision = revision.clone();
+    let lookup_revision = approval.revision.clone();
     let server = key.server.clone();
     let entry = tokio::time::timeout_at(
         deadline.into(),
@@ -591,7 +767,7 @@ async fn start_cached(
     .map_err(|_| StartError::Timeout)?
     .map_err(|_| StartError::NotApproved)??;
     let binding = Binding {
-        revision,
+        approval,
         values: program_launch::values(&entry.sign_in_fields, given),
     };
     if let Some(running) = slot.running.take() {
@@ -615,7 +791,7 @@ async fn start_cached(
             .filter(|field| field.secret)
             .filter_map(|field| binding.values.get(&field.key).map(String::as_str)),
     );
-    let attempt = start(&registry, &key, &binding, redactions, deadline).await;
+    let attempt = start(registry, key, &binding, redactions, deadline).await;
     match attempt {
         Ok(program) => {
             slot.running = Some(Running {
@@ -657,7 +833,7 @@ async fn start(
         store: key.store.clone(),
         name: key.plugin.clone(),
         server: key.server.clone(),
-        revision: binding.revision.clone(),
+        revision: binding.approval.revision.clone(),
     };
     let choice = handshakes
         .lock()
@@ -685,6 +861,7 @@ async fn start(
         }
         Err(error) => return Err(error.failure()),
     };
+    let inventory_generation = wire.inventory_generation();
     let tools =
         tokio::time::timeout_at(deadline.into(), program_wire::list_tools(line.peer())).await;
     let tools = match tools {
@@ -707,7 +884,7 @@ async fn start(
         registry: registry.clone(),
         plugin: key.plugin.clone(),
         server: key.server.clone(),
-        revision: binding.revision.clone(),
+        revision: binding.approval.revision.clone(),
         generation,
         cache: key.trial.is_none(),
     };
@@ -715,8 +892,16 @@ async fn start(
         program_wire::shutdown(Some(line), &wire).await;
         return Err((StartError::NotApproved, false));
     }
+    if !wire.publish_tools(inventory_generation, tools.clone()) {
+        program_wire::shutdown(Some(line), &wire).await;
+        return Err((
+            StartError::NotStarted(
+                "The program changed its tools during startup. Try again.".into(),
+            ),
+            false,
+        ));
+    }
     run.cache_tools(&tools);
-    wire.set_tools(Some(tools));
     handshakes
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -765,9 +950,10 @@ async fn connect(
     let approval_registry = registry.clone();
     let plugin = key.plugin.clone();
     let approved_plugin = plugin.clone();
-    let approved_revision = binding.revision.clone();
+    let approved_revision = binding.approval.revision.clone();
     let server = key.server.clone();
-    let revision = binding.revision.clone();
+    let revision = binding.approval.revision.clone();
+    let generation = binding.approval.generation;
     let values = binding.values.clone();
     let redactions = redactions.clone();
     let (mut child, generation) = tokio::time::timeout_at(
@@ -778,6 +964,9 @@ async fn connect(
             let path = program_launch::terminal_path();
             let (approved, descriptor, _approval, data) =
                 registry.approved_program(&plugin, &server, &revision)?;
+            if generation.is_some_and(|generation| generation != approved.generation) {
+                return Err(StartError::NotApproved);
+            }
             let launch = Launch::resolve(
                 &descriptor,
                 &approved.installed,
@@ -884,12 +1073,14 @@ async fn monitor(session: Arc<Session>, line: Line, run: ApprovedRun, done: watc
                 }
                 let session = Arc::clone(&session);
                 let run = run.clone();
+                let generation = session.wire.inventory_generation();
                 refresh = Some(tokio::spawn(async move {
                     if let Ok(Ok(tools)) = tokio::time::timeout(START_LIMIT, program_wire::list_tools(&session.peer)).await
                         && serde_json::to_value(&tools).is_ok_and(|value| !session.redactions.contains_secret(&value))
                     {
-                        run.cache_tools(&tools);
-                        session.wire.set_tools(Some(tools));
+                        if session.wire.publish_tools(generation, tools.clone()) {
+                            run.cache_tools(&tools);
+                        }
                     }
                 }));
             }

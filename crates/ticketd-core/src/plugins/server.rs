@@ -63,7 +63,12 @@ impl ProgramDescriptor {
             .or_else(|| file.strip_suffix(".exe"))
             .or_else(|| file.strip_suffix(".bat"))
             .unwrap_or(&file);
-        matches!(command, "npx" | "uvx")
+        matches!(command, "npx" | "uvx" | "bunx")
+            || (matches!(command, "npm" | "pnpm" | "yarn")
+                && self
+                    .args
+                    .first()
+                    .is_some_and(|arg| matches!(arg.as_str(), "exec" | "dlx")))
     }
 }
 
@@ -282,14 +287,7 @@ pub(super) fn entry(
                 command: program.command.clone(),
                 args: program.args.clone(),
                 cwd: program.cwd.clone(),
-                downloads_code: matches!(
-                    program.command.as_str(),
-                    "npx" | "uvx" | "bunx" | "npx.cmd" | "uvx.exe" | "bunx.exe"
-                ) || (matches!(program.command.as_str(), "npm" | "pnpm" | "yarn")
-                    && program
-                        .args
-                        .first()
-                        .is_some_and(|arg| matches!(arg.as_str(), "exec" | "dlx"))),
+                downloads_code: program.downloads_code(),
             }),
             ServerDescriptor::Remote(_) => None,
         },

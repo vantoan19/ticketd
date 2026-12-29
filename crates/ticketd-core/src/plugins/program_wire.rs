@@ -1,11 +1,12 @@
 use std::{
     collections::{HashMap, HashSet},
-    future::Future,
+    future::{Future, poll_fn},
     io,
     sync::{
         Arc, Mutex, RwLock,
         atomic::{AtomicBool, Ordering},
     },
+    task::Poll,
     time::{Duration, Instant},
 };
 
@@ -32,7 +33,7 @@ use super::Fault;
 
 const DISPATCH_MARK: &str = "dev.ticketd/dispatch";
 
-type Check = Box<dyn FnOnce(&Tool) -> Result<(), String> + Send>;
+type Check = Box<dyn FnOnce(&Tool, &mut dyn FnMut()) -> Result<(), String> + Send>;
 
 pub(super) struct PendingCall {
     id: String,
@@ -66,13 +67,19 @@ struct Admitted {
     tool: Tool,
     deadline: Instant,
     sent: Arc<AtomicBool>,
-    check: Check,
+    check: Option<Check>,
+}
+
+#[derive(Default)]
+struct Catalogue {
+    generation: u64,
+    tools: Option<Vec<Tool>>,
 }
 
 pub(super) struct Wire {
     child: Mutex<Option<OwnedChild>>,
     approved: Box<dyn Fn() -> bool + Send + Sync>,
-    catalogue: RwLock<Option<Vec<Tool>>>,
+    catalogue: RwLock<Catalogue>,
     calls: Mutex<HashMap<String, Admitted>>,
     pub list_changed: Notify,
     pub stopped: AtomicBool,
@@ -84,7 +91,7 @@ impl Wire {
         Self {
             child: Mutex::new(Some(child)),
             approved,
-            catalogue: RwLock::new(None),
+            catalogue: RwLock::default(),
             calls: Mutex::default(),
             list_changed: Notify::new(),
             stopped: AtomicBool::new(false),
@@ -113,15 +120,37 @@ impl Wire {
         self.catalogue
             .read()
             .unwrap_or_else(|error| error.into_inner())
+            .tools
             .clone()
             .unwrap_or_default()
     }
 
-    pub(super) fn set_tools(&self, tools: Option<Vec<Tool>>) {
-        *self
+    pub(super) fn inventory_generation(&self) -> u64 {
+        self.catalogue
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .generation
+    }
+
+    pub(super) fn publish_tools(&self, generation: u64, tools: Vec<Tool>) -> bool {
+        let mut catalogue = self
             .catalogue
             .write()
-            .unwrap_or_else(|error| error.into_inner()) = tools;
+            .unwrap_or_else(|error| error.into_inner());
+        if catalogue.generation != generation {
+            return false;
+        }
+        catalogue.tools = Some(tools);
+        true
+    }
+
+    fn invalidate_tools(&self) {
+        let mut catalogue = self
+            .catalogue
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
+        catalogue.generation = catalogue.generation.wrapping_add(1);
+        catalogue.tools = None;
     }
 
     pub(super) fn admit(
@@ -134,6 +163,7 @@ impl Wire {
             .catalogue
             .read()
             .unwrap_or_else(|error| error.into_inner())
+            .tools
             .as_ref()
             .and_then(|tools| tools.iter().find(|tool| tool.name == name))
             .cloned()
@@ -151,7 +181,7 @@ impl Wire {
                     tool,
                     deadline,
                     sent: Arc::clone(&sent),
-                    check,
+                    check: Some(check),
                 },
             );
         Ok(PendingCall {
@@ -161,48 +191,40 @@ impl Wire {
         })
     }
 
-    async fn authorize(&self, id: &str) -> io::Result<()> {
+    fn authorize(&self, id: &str, mut write: impl FnMut()) -> io::Result<()> {
+        let cancelled = || io::Error::other("the call was cancelled before writing");
         let (tool, check) = {
             let mut calls = self.calls.lock().unwrap_or_else(|error| error.into_inner());
-            let entry = calls
-                .get_mut(id)
-                .ok_or_else(|| io::Error::other("the call was cancelled before writing"))?;
-            (
-                entry.tool.clone(),
-                std::mem::replace(
-                    &mut entry.check,
-                    Box::new(|_| Err("This call has already been checked.".into())),
-                ),
-            )
+            let entry = calls.get_mut(id).ok_or_else(cancelled)?;
+            let check = entry.check.take().ok_or_else(cancelled)?;
+            (entry.tool.clone(), check)
         };
-        if !self.alive() {
-            return Err(io::Error::other("the program stopped before writing"));
-        }
-        tokio::task::spawn_blocking(move || check(&tool))
-            .await
-            .map_err(|_| io::Error::other("the call permission check stopped"))?
-            .map_err(io::Error::other)?;
-        let calls = self.calls.lock().unwrap_or_else(|error| error.into_inner());
-        let entry = calls
-            .get(id)
-            .ok_or_else(|| io::Error::other("the call was cancelled before writing"))?;
-        let catalogue = self
-            .catalogue
-            .read()
-            .unwrap_or_else(|error| error.into_inner());
-        if Instant::now() >= entry.deadline
-            || !self.alive()
-            || !(self.approved)()
-            || !catalogue
-                .as_ref()
-                .is_some_and(|tools| tools.contains(&entry.tool))
-        {
-            return Err(io::Error::other(
-                "the program, tool or deadline changed before writing",
-            ));
-        }
-        entry.sent.store(true, Ordering::Release);
-        Ok(())
+        let mut sent = false;
+        // This callback encloses the first pipe poll in the caller's original
+        // authorization. No Workspace or stop guard remains across an await.
+        check(&tool, &mut || {
+            let calls = self.calls.lock().unwrap_or_else(|error| error.into_inner());
+            let Some(entry) = calls.get(id) else { return };
+            let catalogue = self
+                .catalogue
+                .read()
+                .unwrap_or_else(|error| error.into_inner());
+            if !sent
+                && Instant::now() < entry.deadline
+                && self.alive()
+                && (self.approved)()
+                && catalogue
+                    .tools
+                    .as_ref()
+                    .is_some_and(|tools| tools.contains(&entry.tool))
+            {
+                sent = true;
+                entry.sent.store(true, Ordering::Release);
+                write();
+            }
+        })
+        .map_err(io::Error::other)?;
+        if sent { Ok(()) } else { Err(cancelled()) }
     }
 }
 
@@ -240,12 +262,26 @@ impl Transport<RoleClient> for CheckedPipes {
         let order = Arc::clone(&self.order);
         async move {
             let _order = order.lock().await;
-            if let Some(tool_id) = tool_id {
-                let tool_id =
-                    tool_id.ok_or_else(|| io::Error::other("missing tool call permit"))?;
-                gate.authorize(&tool_id).await?;
-            }
-            write.await
+            let Some(tool_id) = tool_id else {
+                return write.await;
+            };
+            let tool_id = tool_id.ok_or_else(|| io::Error::other("missing tool call permit"))?;
+            let mut write = std::pin::pin!(write);
+            let mut first = true;
+            poll_fn(|cx| {
+                if !first {
+                    return write.as_mut().poll(cx);
+                }
+                first = false;
+                let mut result = None;
+                let authorized = tokio::task::block_in_place(|| {
+                    gate.authorize(&tool_id, || {
+                        result = Some(write.as_mut().poll(cx));
+                    })
+                });
+                result.unwrap_or_else(|| Poll::Ready(authorized))
+            })
+            .await
         }
     }
 
@@ -260,7 +296,7 @@ impl Transport<RoleClient> for CheckedPipes {
             Some(ServerJsonRpcMessage::Notification(notification))
                 if matches!(notification.notification, ServerNotification::ToolListChangedNotification(_))
         ) {
-            self.gate.set_tools(None);
+            self.gate.invalidate_tools();
             self.gate.list_changed.notify_one();
         }
         message

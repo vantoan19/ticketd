@@ -179,6 +179,7 @@ pub(crate) fn window_may_call(label: &str, command: &str) -> bool {
             | "list_recent_connector_calls"
             | "connect_plugin_connector"
             | "connect_folder_connector"
+            | "retry_program_connector"
             | "share_linear_source_sign_in"
             | "disconnect_plugin_connector"
             | "prepare_plugin_connector_browser"

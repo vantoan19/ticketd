@@ -160,6 +160,7 @@ pub(super) fn draft_visibility<'a>(
 // resolving any credentials, including when a form is only asking for choices.
 pub(super) fn check_draft_address(
     schema: &ConfigSchema,
+    all_plain_fields: bool,
     current: &super::ConfiguredSource,
     draft: &ConfigValues,
 ) -> Result<bool, SourceError> {
@@ -181,7 +182,8 @@ pub(super) fn check_draft_address(
             .map(str::trim)
             .filter(|value| !value.is_empty());
         before != after
-            && (before.is_some_and(is_address)
+            && (all_plain_fields
+                || before.is_some_and(is_address)
                 || after.is_some_and(is_address)
                 || names_address(&field.key)
                 || names_address(&field.label))

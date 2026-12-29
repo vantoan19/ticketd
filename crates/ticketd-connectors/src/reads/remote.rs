@@ -1,6 +1,7 @@
-//! A reviewed provider behind the broker's Streamable HTTP transport.
+//! Reviewed MCP providers behind the broker.
 
 pub(super) mod mcp;
+mod program;
 mod transport;
 
 use serde_json::Value;
@@ -18,6 +19,10 @@ pub trait RemoteConnector: Send + Sync {
     fn id(&self) -> ConnectorId;
     fn address(&self) -> &str;
     fn service(&self) -> &str;
+
+    fn program(&self) -> Option<&crate::FolderRemote> {
+        None
+    }
 
     fn alias(&self) -> Option<&str> {
         None
@@ -465,6 +470,11 @@ impl RemoteRead {
         pin: CredentialPin,
         effect: FirstEffect,
     ) -> Delivery {
+        if let Some(adapter) = self.adapter.program() {
+            return self
+                .write_program(adapter, tool, call, permit, pin.binding, effect)
+                .await;
+        }
         let wire_tool = self.adapter.wire_tool(tool);
         let write = Arc::new(WriteDispatch::new(wire_tool, call.input.clone(), effect));
         let (line, inventory) = match open_line(
@@ -561,6 +571,12 @@ impl RemoteRead {
         permit: &ReadPermit,
         call: Option<&PreparedRead>,
     ) -> Result<ResultOfRead, Fault> {
+        if let Some(adapter) = self.adapter.program() {
+            return self
+                .read_program(adapter, &pin.binding, permit, call)
+                .await
+                .map_err(Into::into);
+        }
         let (line, inventory) = open_line(
             self.adapter.clone(),
             pin.binding.clone(),
@@ -689,7 +705,7 @@ async fn call_once(
 
 async fn complete_call(
     line: &RunningService<RoleClient, InventoryClient>,
-    tool: &'static str,
+    tool: &str,
     input: Input,
 ) -> Result<(bool, Value), Fault> {
     let result = line
