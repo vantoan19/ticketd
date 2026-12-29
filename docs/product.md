@@ -100,8 +100,8 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
 - **Device-local credentials:** Each connector has one sign-in. Keys live in
   the operating system keychain, with a session-only fallback if Linux has no
   Secret Service. For a pasted Linear key, the connector shows the verified
-  account and workspace. Disconnect removes the local sign-in. A locked keychain can delay deletion of the
-  unlinked key until startup.
+  account and workspace. Disconnect removes the local sign-in. A locked
+  keychain can delay deletion of the unlinked key until startup.
 - **Portability:** Connector credentials and sign-in details stay out of sync,
   exports and backups. Restoring a backup preserves the sign-ins already on
   this computer. See [ADR 0074](adr/0074-keep-connector-sign-ins-on-this-computer.md).

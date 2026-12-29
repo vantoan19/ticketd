@@ -195,7 +195,7 @@ pub enum BrowserSignInError {
 }
 
 impl BrowserSignInError {
-    pub fn code(self) -> &'static str {
+    pub fn browser_sign_in_code(self) -> &'static str {
         match self {
             Self::RequiresKey => "browser_requires_key",
             Self::InsecurePage => "browser_insecure_page",
@@ -260,7 +260,7 @@ impl ConnectorFailure {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Service(error) => error.sign_in_code(),
-            Self::Browser(error) => error.code(),
+            Self::Browser(error) => error.browser_sign_in_code(),
             Self::UseGithubCli => "unsupported",
             Self::Changed => "connector_changed",
             Self::Damaged => "connector_damaged",
