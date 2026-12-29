@@ -5566,7 +5566,7 @@ async fn an_unavailable_capability_is_a_notice_line_and_never_hides_why_a_turn_s
     );
     assert_eq!(shown.resets_at, Some(1_730_948_100));
 
-    // So is a sign-in failure, with its guidance, and it is shown, not counted.
+    // Reading a sign-in failure leaves it in Needs you until the person acts.
     f.chats.send(&id, "again", SendMode::Auto).await.unwrap();
     settle().await;
     f.emit(failed_turn("turn-2", failure(ProblemKind::LoginRequired)))
@@ -5581,9 +5581,9 @@ async fn an_unavailable_capability_is_a_notice_line_and_never_hides_why_a_turn_s
     let row = f.chats.list(ChatListFilter::Active).unwrap().remove(0);
     assert_eq!(
         (row.problem, row.needs_you),
-        (Some(ChatProblemKind::NotSignedIn), false)
+        (Some(ChatProblemKind::NotSignedIn), true)
     );
-    assert_eq!(f.chats.overview().unwrap().needs_you, 0);
+    assert_eq!(f.chats.overview().unwrap().needs_you, 1);
 }
 
 #[tokio::test(start_paused = true)]

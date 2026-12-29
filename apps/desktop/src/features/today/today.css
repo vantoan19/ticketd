@@ -3,6 +3,10 @@
 }
 
 .today-date {
+  font-size: var(--text-hero);
+  transform: scale(2);
+  transform-origin: left center;
+  margin-inline-end: 1.25em;
   -webkit-text-fill-color: transparent;
   -webkit-text-stroke: 1px currentColor;
   letter-spacing: var(--tracking-tight);

@@ -873,6 +873,7 @@ fn the_upkeep_keeps_a_run_whose_chat_has_unsaved_journal_history() {
     let (_dir, mut workspace) = workspace();
     let automation = triage(&mut workspace);
     let (run, chat) = needing_attention(&mut workspace);
+    workspace.dismiss_automation_run(&run.id).unwrap();
     let mut journal = ticketd_core::ChatJournal::open(&workspace, 1024 * 1024).unwrap();
     journal
         .accept(ticketd_core::ChatObservationBatch::new(
@@ -1844,6 +1845,7 @@ fn a_chat_that_was_taken_over_is_kept_when_its_run_is_removed_after_90_days() {
     let (run, chat) = needing_attention(&mut workspace);
     workspace.take_over_automation_run(&chat, true).unwrap();
     let (dismissed, owned) = needing_attention(&mut workspace);
+    workspace.dismiss_automation_run(&dismissed.id).unwrap();
     let created = chrono::DateTime::parse_from_rfc3339(&dismissed.created_at).unwrap();
 
     workspace

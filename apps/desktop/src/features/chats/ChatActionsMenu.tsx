@@ -1,3 +1,4 @@
+import { TodayMenuItem } from "@/features/today/TodayMenuItem";
 import { useRef, type ReactNode, type RefObject } from "react";
 import {
   Archive,
@@ -71,6 +72,7 @@ export function ChatActionRows({
           <Separator />
         </>
       )}
+      {!trashed && <TodayMenuItem kind="chat" id={chat.id} />}
       <Item onSelect={actions.markRead}>
         {chat.unseen ? (
           <MailOpen aria-hidden="true" />

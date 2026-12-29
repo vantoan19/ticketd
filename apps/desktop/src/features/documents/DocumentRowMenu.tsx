@@ -102,6 +102,7 @@ export function DocumentRowMenu({
         menu={() => (
           <DocumentActionRows
             actions={{
+              ...(!trashed && { todayId: id }),
               onOpen,
               ...(onOpenGraph && { onOpenGraph }),
               onHistory: () => {

@@ -537,6 +537,7 @@ export const SHORTCUTS = [
       ["ticket-tags", "T", "Edit tags"],
       ["ticket-assign", "A", "Assign an Agent"],
       ["ticket-reminder", "H", "Remind me"],
+      ["ticket-add-today", "D", "Add to Today"],
       ["ticket-follow", "F", "Follow ticket"],
       ["ticket-update", "R", "Write an update"],
     ] as const

@@ -9,7 +9,7 @@ import { invoke, structured } from "@/lib/api/bridge-failure";
  * Markdown source.
  */
 
-/** Every synced record kind can conflict; only tickets and Documents keep History. */
+/** Record kinds read by the sync bridge. Tickets and Documents keep History. */
 const recordKindSchema = z.enum([
   "ticket",
   "document",
@@ -31,6 +31,9 @@ const recordKindSchema = z.enum([
   "artifact",
   "record_origin",
   "discussion",
+  "today_todo",
+  "today_tick",
+  "review_decision",
 ]);
 export type RecordKind = z.infer<typeof recordKindSchema>;
 export type VersionedKind = "ticket" | "document";

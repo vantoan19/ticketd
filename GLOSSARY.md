@@ -88,7 +88,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Followed ticket**: A ticket a person follows to receive updates in their Inbox.
 
-**Inbox review / Review cycle**: A request created when work outside the desktop moves a ticket into a status of kind `In review`. A move between statuses of that kind keeps the same cycle. Undo restores its original cycle, a new submission starts another, and dismissal applies to one cycle. Reviews from the same Plan share one row in the Inbox. After seven days a review moves into the closed older-reviews group.
+**Inbox review / Review cycle**: A request created when work outside the desktop moves a ticket into a status of kind `In review`. A move between statuses of that kind keeps the same cycle. Undo restores its original cycle, a new submission starts another, and dismissal or deferral applies to one cycle. Reviews from the same Plan share one row in the Inbox. After seven days a review moves into the closed older-reviews group.
 
 **Ticket reminder**: A scheduled prompt bringing a ticket back to attention independently of status or readiness.
 

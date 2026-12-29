@@ -6,19 +6,15 @@ import { lazySchema } from "@/lib/api/lazy-schema";
 const bucketSchema = lazySchema(() =>
   z.union([z.object({ date: z.iso.date() }), z.literal("later")]),
 );
+const recordKindSchema = lazySchema(() =>
+  z.enum(["ticket", "plan", "document", "artifact", "whiteboard", "chat"]),
+);
 const targetSchema = lazySchema(() =>
   z.discriminatedUnion("type", [
     z.object({ type: z.literal("text"), words: z.string() }),
     z.object({
       type: z.literal("record"),
-      kind: z.enum([
-        "ticket",
-        "plan",
-        "document",
-        "artifact",
-        "whiteboard",
-        "chat",
-      ]),
+      kind: recordKindSchema,
       id: z.string(),
     }),
   ]),
@@ -59,6 +55,7 @@ const tickSchema = lazySchema(() =>
     todo_id: z.string(),
     day: z.iso.date(),
     done: z.boolean(),
+    automatic: z.boolean().optional(),
     updated_at: z.string(),
     revision: z.string(),
     snapshot: todoSchema,
@@ -73,6 +70,8 @@ const rowSchema = lazySchema(() =>
       reference: z.string().nullable(),
       trashed: z.boolean(),
       missing: z.boolean(),
+      archived: z.boolean().optional(),
+      externally_owned: z.boolean().optional(),
       status: z.enum(ticketStatuses).nullable(),
     }),
   }),
@@ -132,9 +131,55 @@ export const todayClient = {
   async list(bucket?: TodayBucket): Promise<TodayList> {
     return listSchema.parse(await invoke("today_list", { bucket }));
   },
+  async choices(
+    query: string | null,
+    ticketsOnly: boolean,
+    offset: number,
+    limit: number,
+  ) {
+    return choicesSchema.parse(
+      await invoke("today_choices", { query, ticketsOnly, offset, limit }),
+    );
+  },
+  async addMany(targets: TodayTarget[], day: TodayBucket, requestId: string) {
+    return changeSchema
+      .array()
+      .parse(await invoke("today_add_many", { targets, day, requestId }));
+  },
+  async convert(row: string, ticket: string, requestId: string) {
+    return changeSchema
+      .array()
+      .parse(await invoke("today_convert", { row, ticket, requestId }));
+  },
+  async undoMany(batch: string, requestId: string = crypto.randomUUID()) {
+    return changeSchema.array().parse(
+      await invoke("today_undo_many", {
+        batch,
+        requestId,
+      }),
+    );
+  },
   async write(action: TodayAction, requestId: string = crypto.randomUUID()) {
     return changeSchema.parse(
       await invoke("today_write", { action, requestId }),
     );
   },
 };
+
+const choiceSchema = lazySchema(() =>
+  z.object({
+    target: z.object({
+      type: z.literal("record"),
+      kind: recordKindSchema,
+      id: z.string(),
+    }),
+    title: z.string(),
+    reference: z.string().nullable(),
+    reason: z.string().nullable(),
+  }),
+);
+const choicesSchema = lazySchema(() =>
+  z.object({ items: z.array(choiceSchema), has_more: z.boolean() }),
+);
+export type TodayChoice = z.infer<typeof choiceSchema>;
+export type TodayRecordTarget = TodayChoice["target"];

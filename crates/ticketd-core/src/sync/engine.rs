@@ -435,6 +435,9 @@ fn remote_kind(kind: SyncKind) -> RemoteKind {
         SyncKind::ProjectField => RemoteKind::ProjectField,
         SyncKind::RecordOrigin => RemoteKind::RecordOrigin,
         SyncKind::Discussion => RemoteKind::Discussion,
+        SyncKind::TodayTodo => RemoteKind::TodayTodo,
+        SyncKind::TodayTick => RemoteKind::TodayTick,
+        SyncKind::ReviewDecision => RemoteKind::ReviewDecision,
     }
 }
 
@@ -460,6 +463,9 @@ pub(super) fn dirty_kind(kind: SyncKind) -> RecordKind {
         SyncKind::ProjectField => RecordKind::ProjectField,
         SyncKind::RecordOrigin => RecordKind::RecordOrigin,
         SyncKind::Discussion => RecordKind::Discussion,
+        SyncKind::TodayTodo => RecordKind::TodayTodo,
+        SyncKind::TodayTick => RecordKind::TodayTick,
+        SyncKind::ReviewDecision => RecordKind::ReviewDecision,
     }
 }
 
@@ -1603,6 +1609,12 @@ fn merge_records(
     remote: &SyncRecord,
     assume_neutral: bool,
 ) -> Result<(SyncRecord, Vec<Conflict>), Error> {
+    if crate::today::sync::owns(local.kind) {
+        return Ok((
+            crate::today::sync::merge(base, local, remote)?.clone(),
+            Vec::new(),
+        ));
+    }
     let defaults =
         if local.kind == SyncKind::TicketTagAppearance && base.is_none() && assume_neutral {
             // Before the first appearance file, the tag's color is already Neutral.
@@ -2160,6 +2172,9 @@ impl UploadStage {
             | SyncKind::AgentMemory
             | SyncKind::RecordOrigin
             | SyncKind::Discussion
+            | SyncKind::TodayTodo
+            | SyncKind::TodayTick
+            | SyncKind::ReviewDecision
             | SyncKind::ProjectStatus
             | SyncKind::TicketField
             | SyncKind::TicketFieldOption
@@ -3927,6 +3942,9 @@ impl Workspace {
                     crate::artifacts::grouping::sync::title(&self.connection, id)?
                 }
                 SyncKind::Discussion => "Discussion".into(),
+                SyncKind::TodayTodo => "To-do".into(),
+                SyncKind::TodayTick => "To-do tick".into(),
+                SyncKind::ReviewDecision => "Review decision".into(),
                 SyncKind::ProjectField => self.connection.query_row(
                     "SELECT f.name FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
                       WHERE p.id = ?1",
