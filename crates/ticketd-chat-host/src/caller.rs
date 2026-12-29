@@ -1,12 +1,13 @@
 //! Authority for app commands is issued and revoked with the Harness process.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use thiserror::Error;
 use ticketd_core::app_channel::{CallerClaims, SessionSecret};
 
-use crate::advice::{AdviceStops, DispatchMarks};
+use crate::advice::DispatchMarks;
 use crate::host::HostLifecycle;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -58,8 +59,11 @@ impl SessionCalls {
         lifecycle: &Arc<HostLifecycle>,
         workspace_generation: u64,
         identity: CallerIdentity,
-    ) -> SessionGuard {
+    ) -> Option<SessionGuard> {
         let mut entries = self.entries();
+        if !lifecycle.serves_workspace_generation(workspace_generation) {
+            return None;
+        }
         let secret = loop {
             let candidate = SessionSecret::generate();
             if let std::collections::hash_map::Entry::Vacant(entry) = entries.entry(candidate) {
@@ -71,10 +75,16 @@ impl SessionCalls {
                 break candidate;
             }
         };
-        SessionGuard {
+        Some(SessionGuard {
             lifecycle: Arc::downgrade(lifecycle),
             secret,
-        }
+        })
+    }
+
+    pub(crate) fn suspend(&self, flag: &AtomicBool) {
+        let mut entries = self.entries();
+        flag.store(true, Ordering::SeqCst);
+        entries.clear();
     }
 
     /// A normal dispatch supplies both original Stop marks under the Stop lock.
@@ -146,20 +156,7 @@ impl CallerAdmission {
     }
 
     pub fn check(&self) -> Result<(), CallerError> {
-        self.check_with_stops(&self.lifecycle.advice_stops())
-    }
-
-    fn check_with_stops(&self, stops: &AdviceStops) -> Result<(), CallerError> {
-        if self
-            .lifecycle
-            .serves_workspace_generation(self.workspace_generation)
-            && self.marks.allow_command(stops, &self.identity.chat_id)
-            && self.lifecycle.sessions.entries().contains_key(&self.secret)
-        {
-            Ok(())
-        } else {
-            Err(CallerError::Inactive)
-        }
+        self.with_admission(|| ())
     }
 
     /// Serialize an immediate effect (such as a nonblocking transport write) with Stop.

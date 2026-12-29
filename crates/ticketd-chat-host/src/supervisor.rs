@@ -3012,7 +3012,7 @@ impl Supervisor {
                     return;
                 }
                 let chat_id = request.chat_id.clone();
-                let session = saved_agent.map(|agent_id| {
+                let session = saved_agent.and_then(|agent_id| {
                     let unattended = request.unattended.as_ref();
                     lifecycle.sessions.register(
                         &lifecycle,

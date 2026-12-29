@@ -144,6 +144,9 @@ pub fn call_endpoint(
     proof: SessionSecret,
     command: AppCommand,
 ) -> Result<CommandResult, TerminalIpcError> {
+    if endpoint.version != PROTOCOL_VERSION {
+        return Err(TerminalIpcError::VersionMismatch);
+    }
     let id = command.id;
     let request = AppRequest {
         version: PROTOCOL_VERSION,
@@ -165,18 +168,7 @@ pub fn call_endpoint(
     let mut first = [0u8];
     match stream.read_exact(&mut first) {
         Ok(()) => {}
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-            ) =>
-        {
-            return Ok(CommandResult {
-                reply: AppReply::Waiting { id },
-                id,
-                stream: None,
-            });
-        }
+        Err(error) if is_timeout(&error) => return Ok(waiting(id)),
         Err(error) => return Err(transport(error)),
     }
     let mut frame = Vec::new();
@@ -189,7 +181,11 @@ pub fn call_endpoint(
             })
             .take((MAX_RESPONSE_BYTES + 1) as u64),
     );
-    reader.read_until(b'\n', &mut frame).map_err(transport)?;
+    match reader.read_until(b'\n', &mut frame) {
+        Ok(_) => {}
+        Err(error) if is_timeout(&error) => return Ok(waiting(id)),
+        Err(error) => return Err(transport(error)),
+    }
     if frame.len() > MAX_RESPONSE_BYTES || !frame.ends_with(b"\n") {
         return Err(TerminalIpcError::Protocol(
             "response exceeded the size limit or had no line ending".into(),
@@ -232,6 +228,21 @@ pub fn encode_frame(value: &impl Serialize, limit: usize) -> Result<Vec<u8>, ser
     serde_json::to_writer(&mut frame, value)?;
     frame.bytes.push(b'\n');
     Ok(frame.bytes)
+}
+
+fn waiting(id: Uuid) -> CommandResult {
+    CommandResult {
+        reply: AppReply::Waiting { id },
+        id,
+        stream: None,
+    }
+}
+
+fn is_timeout(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+    )
 }
 
 fn transport(error: io::Error) -> TerminalIpcError {

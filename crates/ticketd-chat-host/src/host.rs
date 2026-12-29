@@ -1589,7 +1589,8 @@ impl ChatHost {
     /// Chat was switched off: refuses every request that would reach or start a
     /// supervisor, on every clone of this host, then stops every running Chat.
     pub async fn turn_off(&self) -> Vec<UnconfirmedCleanup> {
-        self.inner.lifecycle.off.store(true, Ordering::SeqCst);
+        let lifecycle = &self.inner.lifecycle;
+        lifecycle.sessions.suspend(&lifecycle.off);
         self.stop_all(StopReason::TurnedOff).await
     }
 
@@ -1695,7 +1696,8 @@ impl ChatHost {
 
     /// Refuses new work, then stops every running Chat. Close storage after this returns.
     pub async fn quit(&self) -> Vec<UnconfirmedCleanup> {
-        self.inner.lifecycle.quitting.store(true, Ordering::SeqCst);
+        let lifecycle = &self.inner.lifecycle;
+        lifecycle.sessions.suspend(&lifecycle.quitting);
         let unconfirmed = self.stop_all(StopReason::Quit).await;
         let _ = timeout(CLOSE_TIMEOUT, self.inner.persistence.pause_drain()).await;
         unconfirmed
@@ -1711,7 +1713,8 @@ impl ChatHost {
     /// reach or start a supervisor, on every clone of this host, then stops every
     /// running Chat. Nothing runs until `finish_restore`.
     pub async fn begin_restore(&self) -> Result<Vec<UnconfirmedCleanup>, UnconfirmedCleanup> {
-        self.inner.lifecycle.restoring.store(true, Ordering::SeqCst);
+        let lifecycle = &self.inner.lifecycle;
+        lifecycle.sessions.suspend(&lifecycle.restoring);
         let mut warnings = self.stop_all(StopReason::Restore).await;
         // Cleanup may save to the original file. Fence it once restore is
         // ready to hand off to the Workspace's exclusive replacement.

@@ -1,12 +1,6 @@
-//! Device-local authenticated IPC protocol for read-only agent access to desktop terminals.
+//! Desktop endpoint discovery shared by the app channel and extension reviews.
 //!
-//! Consistent with ADR 0004 and ADR 0054, the CLI never requires an always-running daemon.
-//! While the desktop app is open for a Workspace, it binds a loopback TCP listener on an
-//! ephemeral port and writes a `0600` endpoint metadata file next to the Workspace database
-//! holding `{ version, port, token, pid }`. The CLI reads that file to issue authenticated
-//! `list` and paged `read` requests, and reports a clean error when the desktop is closed
-//! or the metadata is stale. Terminal access remains read-only. A separate request on
-//! the same channel can open an extension dialog but cannot answer it.
+//! See ADR 0054 for terminal ownership and ADR 0073 for caller authentication.
 
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
