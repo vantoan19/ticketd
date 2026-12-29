@@ -132,6 +132,8 @@ pub struct PreparedRead {
 pub struct ReadAnswer {
     pub text: String,
     pub link: Option<String>,
+    /// An optional, credential-checked label for the Chat Step.
+    pub target: Option<String>,
 }
 
 #[derive(Clone, Debug, thiserror::Error)]
@@ -661,9 +663,12 @@ impl ReadBroker {
         } else {
             Err(ReadError::stopped())
         };
-        let outcome = match result {
-            Ok(answer) => CallOutcome::made(id, answer.text, answer.link),
-            Err(error) => CallOutcome::failed(id, error),
+        let (outcome, target) = match result {
+            Ok(answer) => (
+                CallOutcome::made(id, answer.text, answer.link),
+                answer.target.unwrap_or(prepared.target),
+            ),
+            Err(error) => (CallOutcome::failed(id, error), prepared.target),
         };
         let store = self.open_workspace.clone();
         let caller = admission.caller;
@@ -682,7 +687,7 @@ impl ReadBroker {
             step: CallStep {
                 connector: shape.connector.into(),
                 tool: prepared.tool.into(),
-                target: prepared.target,
+                target,
                 why: outcome.error.as_ref().map(|error| error.why.to_string()),
                 recovery: outcome.error.as_ref().and_then(|error| match error.code {
                     "disconnected" => Some(ReadRecovery::Connect),

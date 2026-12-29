@@ -474,7 +474,34 @@ async fn dispatch(
     if !safe_value(&text, secret, previous) {
         return Err(withheld().into());
     }
-    Ok(Outcome::Answer(ReadAnswer { text, link: None }))
+    Ok(Outcome::Answer(ReadAnswer {
+        text,
+        link: None,
+        target: issue_reference(call),
+    }))
+}
+
+// Only the credential-checked argument of a completed read becomes a label.
+fn issue_reference(call: &PreparedRead) -> Option<String> {
+    let field = match call.tool {
+        "get_issue" => "id",
+        "list_comments" => "issueId",
+        _ => return None,
+    };
+    let reference = call.input.get(field)?.as_str()?;
+    let (prefix, number) = reference.split_once('-')?;
+    if !(1..=16).contains(&prefix.len())
+        || !(1..=12).contains(&number.len())
+        || !prefix.bytes().all(|byte| byte.is_ascii_uppercase())
+        || !number.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(if call.tool == "list_comments" {
+        format!("comments on {reference}")
+    } else {
+        reference.into()
+    })
 }
 
 fn safe_value(
@@ -647,7 +674,7 @@ fn changed() -> ReadError {
     ReadError {
         code: "blocked",
         why: "This Linear tool is missing or differs from the reviewed version.".into(),
-        next: "Review the connector’s tools in Settings → Plugins.",
+        next: "Ask the person to check the Linear connection in Settings → Plugins.",
     }
 }
 

@@ -354,7 +354,7 @@ impl ReadBroker {
 
 async fn reply_outcome(reply: ChangeReply) -> ChangeEnd {
     match tokio::time::timeout(READ_DEADLINE, reply).await {
-        Ok(Ok(ReadAnswer { text, link })) => {
+        Ok(Ok(ReadAnswer { text, link, .. })) => {
             let (answer, truncated) = bound_answer(text);
             ChangeEnd::Made {
                 answer,

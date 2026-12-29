@@ -90,6 +90,7 @@ impl DevelopmentChanges for Service {
             Ok(ReadAnswer {
                 text: format!("Applied change {n}"),
                 link: None,
+                target: None,
             })
         }))
     }

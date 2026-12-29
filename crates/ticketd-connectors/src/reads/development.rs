@@ -138,7 +138,11 @@ impl ReadServer for Development {
                 permit.check()?;
                 self.note()?.repeat(read.repeat)
             };
-            Ok(ReadAnswer { text, link: None })
+            Ok(ReadAnswer {
+                text,
+                link: None,
+                target: None,
+            })
         })
     }
 }
@@ -213,6 +217,7 @@ impl DevelopmentChanges for Development {
             Ok(ReadAnswer {
                 text: "Updated the synthetic launch note.".into(),
                 link: None,
+                target: None,
             })
         }))
     }

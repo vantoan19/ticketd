@@ -57,6 +57,7 @@ impl ReadServer for SlowService {
             Ok(ReadAnswer {
                 text: format!("{}é😀", "a".repeat(24_999)),
                 link: None,
+                target: None,
             })
         })
     }

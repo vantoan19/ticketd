@@ -295,6 +295,7 @@ async fn invited_callers_discover_only_reviewed_reads_and_changed_tool_never_run
     let read = fixture.call().await;
     assert_eq!(read.state, CallState::Made);
     assert_eq!(read.answer.as_deref(), Some("PROJ-12: Release checklist"));
+    assert!(fixture.steps().iter().any(|step| step.target == "PROJ-12"));
     assert!(
         read.answer_notice
             .unwrap()
