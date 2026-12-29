@@ -23,6 +23,9 @@ vi.mock(
   async () => (await import("./app-test-mocks")).codeMirrorMock,
 );
 
+import { ChatClientContext } from "@/features/chats/client";
+import { createMockChatClient } from "@/features/chats/mock-client";
+import type { PlanningSettings } from "@/lib/api/today";
 import { updateClient } from "@/features/updates/client";
 import {
   clearWorkspaceFailure,
@@ -2568,8 +2571,8 @@ test("Today explains the queue move once and dismissing the hint survives reopen
   ).toBeNull();
 });
 
-test("the Today launch preference is saved by Settings and used when ticketd reopens", async () => {
-  let settings = {
+test("Today Settings saves the launch page, helper and scheduled suggestions", async () => {
+  let settings: PlanningSettings = {
     helper: null,
     fallback_app: null,
     weekday: false,
@@ -2581,14 +2584,23 @@ test("the Today launch preference is saved by Settings and used when ticketd reo
     if (command === "workspace_info")
       return { ...(bridgeDefault(command, args) as object), tickets: 1 };
     if (command === "today_planning_settings") {
-      const saved = args?.settings as typeof settings | undefined;
+      const saved = args?.settings as PlanningSettings | undefined;
       if (saved) settings = saved;
       return settings;
     }
     if (command === "find_tickets") return [bulkTicket(1)];
     return bridgeDefault(command, args);
   });
-  const first = render(<App />);
+  const chat = createMockChatClient({ chats: [] });
+  chat.setHarnesses([
+    { id: "codex", name: "Codex", status: "ready" },
+    { id: "antigravity", name: "Antigravity", status: "ready" },
+  ]);
+  const first = render(
+    <ChatClientContext value={chat}>
+      <App />
+    </ChatClientContext>,
+  );
   await screen.findByRole("tab", { name: "Today" });
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   const nav = await screen.findByRole("navigation", {
@@ -2608,6 +2620,22 @@ test("the Today launch preference is saved by Settings and used when ticketd reo
   await waitFor(() => expect(offer.hasAttribute("disabled")).toBe(false));
   fireEvent.click(offer);
   await waitFor(() => expect(settings.hidden).toBe(true));
+  const helper = screen.getByRole("combobox", { name: "Who helps you plan" });
+  const weekday = screen.getByRole("switch", {
+    name: "Suggest to-dos every weekday",
+  });
+  await waitFor(() => expect(weekday.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(weekday);
+  await waitFor(() => expect(settings.weekday).toBe(true));
+  expect(settings.helper).toEqual({ kind: "app", id: "codex" });
+  await waitFor(() => expect(helper.hasAttribute("disabled")).toBe(false));
+  fireEvent.keyDown(helper, { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("option", { name: "Antigravity" }));
+  await waitFor(() =>
+    expect(settings.helper).toEqual({ kind: "app", id: "antigravity" }),
+  );
+  expect(settings.weekday).toBe(false);
+  expect(weekday.hasAttribute("disabled")).toBe(true);
   first.unmount();
   render(<App />);
   await screen.findByRole("heading", { name: "All tickets" });
