@@ -3,7 +3,7 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
+  render as renderScreen,
   screen,
   waitFor,
   within,
@@ -15,6 +15,14 @@ import { ChatRequestsContext } from "@/features/chats/use-chats";
 import { PluginsPage } from "./PluginsPage";
 
 Element.prototype.scrollIntoView ??= () => {};
+
+import type { ReactElement } from "react";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { TestReads } from "@/lib/workspace-reads/testing";
+
+function render(view: ReactElement) {
+  return renderScreen(view, { wrapper: TestReads });
+}
 
 vi.mock("@/lib/api/plugin-folders", async (load) => ({
   ...(await load<typeof import("@/lib/api/plugin-folders")>()),
@@ -86,6 +94,11 @@ test("a first visit shows how connectors work and uses the existing GitHub CLI l
   expect(await screen.findByText("sample-user · Your gh login")).toBeTruthy();
   expect(screen.getByTestId("plugins-picture")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Connect GitHub" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "More for GitHub" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "More for Linear" })).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Open in Source Control" }),
+  ).toBeTruthy();
   fireEvent.click(screen.getByText("sample-user · Your gh login"));
   expect(openSourceControl).toHaveBeenCalledOnce();
 });
@@ -147,14 +160,25 @@ test("a refused key leaves Linear disconnected without exposing the key, and a v
     status: "session_only",
     account: { name: "Sample Viewer", details: "Sample Studio" },
   };
-  vi.mocked(invoke)
-    .mockResolvedValueOnce([github, linear])
-    .mockRejectedValueOnce({
-      code: "sign_in_refused",
-      message: `The service echoed ${syntheticKey}`,
-    })
-    .mockResolvedValueOnce(connected)
-    .mockResolvedValueOnce(linear);
+  let current: typeof linear | typeof connected = linear;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "list_plugin_connectors") return [github, current];
+    if (command === "connect_plugin_connector") {
+      if (args && "key" in args && args.key === syntheticKey) {
+        throw {
+          code: "sign_in_refused",
+          message: `The service echoed ${syntheticKey}`,
+        };
+      }
+      current = connected;
+      return current;
+    }
+    if (command === "disconnect_plugin_connector") {
+      current = linear;
+      return current;
+    }
+    return [];
+  });
   render(<PluginsPage onOpenSourceControl={vi.fn()} />);
 
   fireEvent.click(
@@ -179,16 +203,19 @@ test("a refused key leaves Linear disconnected without exposing the key, and a v
   fireEvent.click(dialog.getByRole("button", { name: "Connect" }));
 
   expect(await dialog.findByText("Linear refused this key.")).toBeTruthy();
+  expect(
+    screen
+      .getByRole("dialog")
+      .querySelector(".map-link")
+      ?.getAttribute("data-state"),
+  ).toBe("broken");
   expect(keyField.value).toBe("");
   fireEvent.click(dialog.getByRole("button", { name: "Details" }));
   expect(dialog.queryByText(syntheticKey, { exact: false })).toBeNull();
-  expect(vi.mocked(invoke)).toHaveBeenLastCalledWith(
-    "connect_plugin_connector",
-    {
-      connectorId: "linear",
-      key: syntheticKey,
-    },
-  );
+  expect(vi.mocked(invoke)).toHaveBeenCalledWith("connect_plugin_connector", {
+    connectorId: "linear",
+    key: syntheticKey,
+  });
 
   fireEvent.change(keyField, { target: { value: "second-fake-key" } });
   fireEvent.click(dialog.getByRole("button", { name: "Connect" }));
@@ -210,7 +237,7 @@ test("a refused key leaves Linear disconnected without exposing the key, and a v
     await screen.findByRole("button", { name: "Connect Linear" }),
   ).toBeTruthy();
   expect(screen.queryByText("Sample Studio")).toBeNull();
-  expect(vi.mocked(invoke)).toHaveBeenLastCalledWith(
+  expect(vi.mocked(invoke)).toHaveBeenCalledWith(
     "disconnect_plugin_connector",
     {
       connectorId: "linear",
@@ -223,15 +250,22 @@ test.each([
   ["unavailable", "Keychain unavailable"],
   ["keychain_locked", "Keychain locked"],
 ])("a saved %s sign-in can still be disconnected", async (status, label) => {
-  vi.mocked(invoke)
-    .mockResolvedValueOnce([
-      {
-        ...linear,
-        status,
-        account: { name: "Sample Studio", details: null },
-      },
-    ])
-    .mockResolvedValueOnce(linear);
+  let current = {
+    ...linear,
+    status,
+    account: { name: "Sample Studio", details: null } as {
+      name: string;
+      details: string | null;
+    } | null,
+  };
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "list_plugin_connectors") return [current];
+    if (command === "disconnect_plugin_connector") {
+      current = linear;
+      return linear;
+    }
+    return [];
+  });
   render(<PluginsPage onOpenSourceControl={vi.fn()} />);
 
   await screen.findByRole("button", { name: "Linear" });
@@ -280,9 +314,12 @@ test("an ended sign-in appears once at the top of the connector directory", asyn
 
 test("a saved keychain lock can be refreshed from Linear’s detail without disconnecting", async () => {
   const account = { name: "Sample Viewer", details: "Sample Studio" };
-  vi.mocked(invoke)
-    .mockResolvedValueOnce([{ ...linear, status: "keychain_locked", account }])
-    .mockResolvedValueOnce([{ ...linear, status: "connected", account }]);
+  let status = "keychain_locked";
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "list_plugin_connectors")
+      return [{ ...linear, status, account }];
+    return [];
+  });
   render(<PluginsPage onOpenSourceControl={vi.fn()} />);
 
   const openLinear = await screen.findByRole("button", { name: "Linear" });
@@ -291,20 +328,27 @@ test("a saved keychain lock can be refreshed from Linear’s detail without disc
 
   expect(screen.getByText(/unlock this computer’s keychain/i)).toBeTruthy();
   expect(screen.getByText("Sample Studio")).toBeTruthy();
+  status = "connected";
   fireEvent.click(screen.getByRole("button", { name: "Check again" }));
   expect(await screen.findByText("Connected", { exact: true })).toBeTruthy();
   expect(screen.getByText("Sample Studio")).toBeTruthy();
-  expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toEqual([
-    "list_plugin_connectors",
-    "list_plugin_connectors",
-  ]);
+  expect(invoke).not.toHaveBeenCalledWith(
+    "disconnect_plugin_connector",
+    expect.anything(),
+  );
 });
 
 test("successfully signing in again focuses the updated Linear details", async () => {
   const account = { name: "Sample Viewer", details: "Sample Studio" };
-  vi.mocked(invoke)
-    .mockResolvedValueOnce([{ ...linear, status: "sign_in_again", account }])
-    .mockResolvedValueOnce({ ...linear, status: "connected", account });
+  let current = { ...linear, status: "sign_in_again", account };
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "list_plugin_connectors") return [current];
+    if (command === "connect_plugin_connector") {
+      current = { ...current, status: "connected" };
+      return current;
+    }
+    return [];
+  });
   render(<PluginsPage onOpenSourceControl={vi.fn()} />);
 
   await screen.findByRole("button", { name: "Linear" });
@@ -365,7 +409,7 @@ test("browser sign-in discloses the discovered host, can open again, and ends in
   expect(await screen.findByText("Waiting for Linear")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Open again" }));
   await waitFor(() =>
-    expect(invoke).toHaveBeenLastCalledWith("open_plugin_connector_browser", {
+    expect(invoke).toHaveBeenCalledWith("open_plugin_connector_browser", {
       attemptId: browserAttempt.attempt_id,
     }),
   );
@@ -394,12 +438,17 @@ test("Notion shows browser consent and the verified workspace without offering a
     uses_browser: true,
     account: { name: "Sample Person", details: "Sample Notion Workspace" },
   };
-  vi.mocked(invoke)
-    .mockResolvedValueOnce([github, linear, notion])
-    .mockResolvedValueOnce(browserAttempt)
-    .mockResolvedValueOnce(undefined)
-    .mockResolvedValueOnce(connected)
-    .mockResolvedValue([]);
+  let current: typeof notion | typeof connected = notion;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "list_plugin_connectors") return [github, linear, current];
+    if (command === "prepare_plugin_connector_browser") return browserAttempt;
+    if (command === "finish_plugin_connector_browser") {
+      current = connected;
+      return current;
+    }
+    if (command === "open_plugin_connector_browser") return undefined;
+    return [];
+  });
   render(<PluginsPage onOpenSourceControl={vi.fn()} />);
 
   fireEvent.click(
@@ -414,7 +463,7 @@ test("Notion shows browser consent and the verified workspace without offering a
   fireEvent.click(initial.getByRole("button", { name: "Use your browser" }));
 
   expect(await screen.findByText(browserAttempt.host)).toBeTruthy();
-  expect(invoke).toHaveBeenLastCalledWith("prepare_plugin_connector_browser", {
+  expect(invoke).toHaveBeenCalledWith("prepare_plugin_connector_browser", {
     connectorId: "notion",
   });
   expect(screen.queryByRole("button", { name: "Use an API key" })).toBeNull();
@@ -457,7 +506,7 @@ test("Jira and Confluence use one site-scoped sign-in and explain organization d
   expect(screen.getByText(/sites you select at Atlassian/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Use your browser" }));
   expect(await screen.findByText("mcp.atlassian.com")).toBeTruthy();
-  expect(invoke).toHaveBeenLastCalledWith("prepare_plugin_connector_browser", {
+  expect(invoke).toHaveBeenCalledWith("prepare_plugin_connector_browser", {
     connectorId: "atlassian",
   });
   fireEvent.click(screen.getByRole("button", { name: "Continue in browser" }));
@@ -510,12 +559,9 @@ test.each(["denied", "cancelled"])(
       await screen.findByRole("button", { name: "Connect Linear" }),
     ).toBeTruthy();
     if (outcome === "cancelled") {
-      expect(invoke).toHaveBeenLastCalledWith(
-        "cancel_plugin_connector_browser",
-        {
-          attemptId: browserAttempt.attempt_id,
-        },
-      );
+      expect(invoke).toHaveBeenCalledWith("cancel_plugin_connector_browser", {
+        attemptId: browserAttempt.attempt_id,
+      });
       result.reject({ code: "browser_sign_in_cancelled" });
     }
     expect(screen.queryByRole("button", { name: "Open Linear" })).toBeNull();
@@ -608,7 +654,11 @@ test.each(["finish first", "cancel first"])(
 test("recent connector activity shows the last use and opens the recorded Chat", async () => {
   const lastUse = new Date().toISOString();
   const requestChat = vi.fn();
+  const signal = fakeChangeSignal();
+  let called = false;
+  let fails = false;
   vi.mocked(invoke).mockImplementation(async (command) => {
+    if (fails) throw { code: "unavailable", message: "Fixture unavailable" };
     if (command === "list_plugin_connectors") {
       return [
         github,
@@ -616,11 +666,12 @@ test("recent connector activity shows the last use and opens the recorded Chat",
           ...linear,
           status: "connected",
           account: { name: "Synthetic account", details: null },
-          last_used_at: lastUse,
+          last_used_at: called ? lastUse : null,
         },
       ];
     }
     if (command === "list_recent_connector_calls") {
+      if (!called) return [];
       return [
         {
           id: "55dad3a6-1924-4a1f-a160-96b5764c3e97",
@@ -642,15 +693,34 @@ test("recent connector activity shows the last use and opens the recorded Chat",
     throw new Error(`Unexpected command ${command}`);
   });
 
-  render(
-    <ChatRequestsContext.Provider
-      value={{ requestChat, openRequest: null, chatRequest: null }}
-    >
-      <PluginsPage onOpenSourceControl={vi.fn()} />
-    </ChatRequestsContext.Provider>,
+  renderScreen(
+    <TestReads signal={signal}>
+      <ChatRequestsContext.Provider
+        value={{ requestChat, openRequest: null, chatRequest: null }}
+      >
+        <PluginsPage onOpenSourceControl={vi.fn()} />
+      </ChatRequestsContext.Provider>
+    </TestReads>,
   );
-  expect(await screen.findByText("Used just now")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Linear" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Linear" }));
+  expect(await screen.findByText("No recent calls")).toBeTruthy();
+  called = true;
+  act(() => signal.change());
+  expect(await screen.findByText("Get issue · Fixture issue")).toBeTruthy();
+  fails = true;
+  act(() => signal.change());
+  await screen.findAllByRole("alert");
+  expect(screen.getByRole("heading", { name: "Linear" })).toBeTruthy();
+  expect(screen.getByText("Get issue · Fixture issue")).toBeTruthy();
+  fails = false;
+  called = false;
+  const activity = within(
+    screen.getByRole("region", { name: "Recent activity" }),
+  );
+  fireEvent.click(activity.getByRole("button", { name: "Retry" }));
+  expect(await activity.findByText("No recent calls")).toBeTruthy();
+  called = true;
+  act(() => signal.change());
   fireEvent.click(
     await screen.findByRole("button", {
       name: "Open Chat Check the retry fix",

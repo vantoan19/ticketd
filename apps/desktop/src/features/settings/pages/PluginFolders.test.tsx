@@ -2,7 +2,7 @@
 import {
   cleanup,
   fireEvent,
-  render,
+  render as renderScreen,
   screen,
   waitFor,
   within,
@@ -17,6 +17,13 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { afterEach, expect, test, vi } from "vitest";
 import { PluginFolderRequest } from "@/features/settings/plugins/PluginFolderRequest";
 import { PluginsPage } from "./PluginsPage";
+
+import type { ReactElement } from "react";
+import { TestReads } from "@/lib/workspace-reads/testing";
+
+function render(view: ReactElement) {
+  return renderScreen(view, { wrapper: TestReads });
+}
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
@@ -60,6 +67,27 @@ const directory = {
   origin,
   revision: "revision-one",
 };
+test("Brings uses the directory’s service label for a dotted plugin", async () => {
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "list_plugin_folders")
+      return [
+        {
+          ...directory,
+          folder: { ...directory.folder, name: "harbor.tools" },
+          connectors: {
+            crm: { id: "plugin:harbor-tools:crm", name: "Harbor CRM" },
+          },
+        },
+      ];
+    if (command === "list_plugin_connectors")
+      throw { code: "failed", message: "Fixture unavailable" };
+    throw new Error(`Unexpected command: ${command}`);
+  });
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  const brings = within(await screen.findByRole("group", { name: "Brings" }));
+  expect(brings.getByText("Harbor CRM")).toBeTruthy();
+});
+
 const connectorId = "plugin:harbor:crm";
 const connector = {
   id: connectorId,
@@ -82,11 +110,14 @@ const connector = {
 
 test("choosing a folder discloses its publisher, address and tools before approval, then requires explicit Connect", async () => {
   let added = false;
+  let connected = false;
   vi.mocked(open).mockResolvedValue(origin);
   vi.mocked(invoke).mockImplementation(async (command) => {
     switch (command) {
       case "list_plugin_connectors":
-        return added ? [connector] : [];
+        return added
+          ? [{ ...connector, status: connected ? "connected" : "disconnected" }]
+          : [];
       case "list_plugin_folders":
         return added ? [directory] : [];
       case "plugin_folder_prepare":
@@ -95,8 +126,10 @@ test("choosing a folder discloses its publisher, address and tools before approv
         added = true;
         return directory;
       case "connect_folder_connector":
+        connected = true;
         return { ...connector, status: "connected" };
       case "disconnect_plugin_connector":
+        connected = false;
         return connector;
       case "list_connector_tool_settings":
       case "list_recent_connector_calls":

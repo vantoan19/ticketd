@@ -50,7 +50,12 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { relativeDateTime } from "@/lib/format";
-import { pluginsClient, type PluginConnector } from "@/lib/api/plugins";
+import type { PluginConnector } from "@/lib/api/plugins";
+import { useRead, useWrote } from "@/lib/workspace-reads";
+import {
+  connectorDirectoryRead,
+  updateConnectorDirectory,
+} from "@/features/settings/plugins/connector-reads";
 import "@/features/settings/plugins/plugins.css";
 
 function hasSavedSignIn(connector: PluginConnector) {
@@ -59,10 +64,6 @@ function hasSavedSignIn(connector: PluginConnector) {
   );
 }
 
-type Directory =
-  { connectors: PluginConnector[] } | { failure: FailureDescription };
-type FolderDirectory =
-  { folders: InstalledPlugin[] } | { failure: FailureDescription };
 type FolderRequest = React.ComponentProps<typeof PluginFolderDialog>["request"];
 type Filter = "all" | "connectors" | "plugins";
 type RowAction = RefObject<HTMLButtonElement | null>;
@@ -87,11 +88,16 @@ export function PluginsPage({
   initialLinear?: boolean;
   onBackToPlugins?: () => void;
 }) {
-  const [directory, setDirectory] = useState<Directory | null>(null);
-  const [attempt, setAttempt] = useState(0);
+  const {
+    value: connectors,
+    failure: directoryFailure,
+    retry: retryDirectory,
+  } = useRead(connectorDirectoryRead, null);
+  const wrote = useWrote();
   const [folderAttempt, setFolderAttempt] = useState(0);
-  const [folderDirectory, setFolderDirectory] =
-    useState<FolderDirectory | null>(null);
+  const [folders, setFolders] = useState<InstalledPlugin[]>();
+  const [folderReadFailure, setFolderReadFailure] =
+    useState<FailureDescription | null>(null);
   const [folderDialog, setFolderDialog] = useState<{
     request: FolderRequest;
   } | null>(null);
@@ -120,32 +126,24 @@ export function PluginsPage({
   const dialogOpener = useRef<HTMLButtonElement>(null);
   const directoryOpener = useRef<RowAction | null>(null);
   const savedAfterDialog = useRef<PluginConnector | null>(null);
+  const lastFolderRevision = useRef(folderRevision);
   useEffect(() => {
-    let current = true;
-    void pluginsClient.list().then(
-      (connectors) => {
-        if (current) setDirectory({ connectors });
-      },
-      (reason: unknown) => {
-        if (current)
-          setDirectory({ failure: describeFailure(reason, "load connectors") });
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [attempt, folderAttempt, folderRevision]);
+    if (lastFolderRevision.current === folderRevision) return;
+    lastFolderRevision.current = folderRevision;
+    void retryDirectory();
+  }, [folderRevision, retryDirectory]);
+
   useEffect(() => {
     let current = true;
     void pluginFoldersClient.list().then(
       (folders) => {
-        if (current) setFolderDirectory({ folders });
+        if (!current) return;
+        setFolders(folders);
+        setFolderReadFailure(null);
       },
       (reason: unknown) => {
         if (current)
-          setFolderDirectory({
-            failure: describeFailure(reason, "load plugins"),
-          });
+          setFolderReadFailure(describeFailure(reason, "load plugins"));
       },
     );
     return () => {
@@ -153,16 +151,10 @@ export function PluginsPage({
     };
   }, [folderAttempt, folderRevision]);
 
-  const connectors =
-    directory && "connectors" in directory ? directory.connectors : null;
   const detail = connectors?.find((connector) => connector.id === detailId);
   const linearSources =
     connectors?.find((connector) => connector.id === "linear")
       ?.linear_sources ?? [];
-  const folders =
-    folderDirectory && "folders" in folderDirectory
-      ? folderDirectory.folders
-      : null;
   const pluginDetail = folders?.find(
     ({ folder }) => folder.name === folderDetail,
   );
@@ -261,17 +253,7 @@ export function PluginsPage({
     const updated = savedAfterDialog.current;
     savedAfterDialog.current = null;
     if (!updated) return;
-    setDirectory((current) =>
-      current && "connectors" in current
-        ? {
-            connectors: current.connectors.map((connector) =>
-              connector.id === updated.id
-                ? { ...connector, ...updated }
-                : connector,
-            ),
-          }
-        : current,
-    );
+    void wrote({ fills: [updateConnectorDirectory(updated)] });
     if (updated.status === "disconnected") {
       setDetailId(null);
       requestAnimationFrame(() => directoryOpener.current?.current?.focus());
@@ -335,19 +317,16 @@ export function PluginsPage({
             title="Connectors"
             caption="Services your agents can use. One sign-in works for every agent."
           >
-            {!directory && (
+            {!connectors && !directoryFailure && (
               <p className="text-sm text-muted-foreground" role="status">
                 Loading connectors…
               </p>
             )}
-            {directory && "failure" in directory && (
+            {directoryFailure && (
               <FailureAlert
                 size="compact"
-                failure={directory.failure}
-                onRetry={() => {
-                  setDirectory(null);
-                  setAttempt((count) => count + 1);
-                }}
+                failure={directoryFailure}
+                onRetry={retryDirectory}
               />
             )}
             {shownConnectors && (
@@ -415,10 +394,10 @@ export function PluginsPage({
               )
             }
           >
-            {folderDirectory && "failure" in folderDirectory && (
+            {folderReadFailure && (
               <FailureAlert
                 size="compact"
-                failure={folderDirectory.failure}
+                failure={folderReadFailure}
                 onRetry={() => setFolderAttempt((count) => count + 1)}
               />
             )}
@@ -452,7 +431,7 @@ export function PluginsPage({
             {folderFailure && (
               <FailureAlert size="compact" failure={folderFailure} />
             )}
-            {folderDirectory && !folders?.length && (
+            {folders?.length === 0 && (
               <PluginFolderDrop
                 enabled={canDrop}
                 opener={dropOpener}
@@ -474,31 +453,22 @@ export function PluginsPage({
           }
           onChanged={(updated) => {
             if (updated) {
-              setFolderDirectory((current) =>
-                current && "folders" in current
-                  ? {
-                      folders: current.folders.map((folder) =>
-                        folder.folder.name === updated.folder.name
-                          ? updated
-                          : folder,
-                      ),
-                    }
-                  : current,
+              setFolders((current) =>
+                current?.map((folder) =>
+                  folder.folder.name === updated.folder.name ? updated : folder,
+                ),
               );
             }
             setFolderAttempt((count) => count + 1);
+            void wrote();
           }}
           onRemoved={() => {
-            setFolderDirectory((current) =>
-              current && "folders" in current
-                ? {
-                    folders: current.folders.filter(
-                      (folder) =>
-                        folder.folder.name !== pluginDetail.folder.name,
-                    ),
-                  }
-                : current,
+            setFolders((current) =>
+              current?.filter(
+                (folder) => folder.folder.name !== pluginDetail.folder.name,
+              ),
             );
+            void wrote();
             setFolderDetail(null);
             setQuery("");
             setFolderAttempt((count) => count + 1);
@@ -517,19 +487,18 @@ export function PluginsPage({
           request={folderDialog.request}
           returnFocus={folderOpener}
           onClose={() => setFolderDialog(null)}
-          onAdded={() => setFolderAttempt((count) => count + 1)}
+          onAdded={() => {
+            setFolderAttempt((count) => count + 1);
+            void wrote();
+          }}
         />
       )}
       {detail && (
         <ConnectorDetails
           key={`${detail.id}-${detail.status}`}
           connector={detail}
-          onRefresh={async () => {
-            const refreshed = await pluginsClient.list();
-            setDirectory((current) =>
-              current === directory ? { connectors: refreshed } : current,
-            );
-          }}
+          onRefresh={retryDirectory}
+          directoryFailure={directoryFailure}
           onBack={() => {
             if (initialLinear) {
               onBackToPlugins?.();
@@ -598,29 +567,22 @@ function ConnectorRow({
   const github = connector.sign_in === "github_cli";
   const connected = hasSavedSignIn(connector);
   const expired = connector.status === "sign_in_again";
-  const canOpen = github || connected || connector.plugin_changes_pending;
+  const canDisconnect =
+    connected &&
+    !connector.plugin_changes_pending &&
+    Boolean(connector.plugin_name || connector.sign_in !== "none_required");
   const menuLabel = `More for ${connector.name}`;
   const openService = () => onOpen(serviceButton);
   const openFromAction = () => onOpen(actionButton);
   const menu = () => (
     <ConnectorActions
-      openLabel={
-        github ? "Open in Source Control" : canOpen ? "Open" : "Connect…"
-      }
-      openIcon={canOpen ? "ArrowUpRight" : "Plus"}
       onOpen={expired ? openService : openFromAction}
-      onDisconnect={
-        connected &&
-        !connector.plugin_changes_pending &&
-        (connector.plugin_name || connector.sign_in !== "none_required")
-          ? () => onDisconnect(expired ? serviceButton : actionButton)
-          : undefined
-      }
+      onDisconnect={() => onDisconnect(expired ? serviceButton : actionButton)}
     />
   );
 
   return (
-    <ContextMenuTarget label={menuLabel} menu={menu}>
+    <ContextMenuTarget label={menuLabel} menu={menu} disabled={!canDisconnect}>
       <li className="plugin-directory-row" data-expired={expired || undefined}>
         <DirectoryOpen
           buttonRef={serviceButton}
@@ -658,12 +620,21 @@ function ConnectorRow({
             <DesktopIcon name="LogIn" />
             Sign in again
           </Button>
-        ) : canOpen ? (
+        ) : canDisconnect ? (
           <DirectoryMenu
             label={menuLabel}
             buttonRef={actionButton}
             menu={menu}
           />
+        ) : github || connected || connector.plugin_changes_pending ? (
+          <IconButton
+            ref={actionButton}
+            label={github ? "Open in Source Control" : `Open ${connector.name}`}
+            variant="secondary"
+            onClick={openFromAction}
+          >
+            <DesktopIcon name="ArrowUpRight" />
+          </IconButton>
         ) : (
           <IconButton
             ref={actionButton}
@@ -680,32 +651,24 @@ function ConnectorRow({
 }
 
 function ConnectorActions({
-  openLabel,
-  openIcon,
   onOpen,
   onDisconnect,
 }: {
-  openLabel: string;
-  openIcon: "ArrowUpRight" | "Plus";
   onOpen: () => void;
-  onDisconnect: (() => void) | undefined;
+  onDisconnect: () => void;
 }) {
   const { Item, Separator } = useMenuParts();
   return (
     <>
       <Item onSelect={onOpen}>
-        <DesktopIcon name={openIcon} />
-        {openLabel}
+        <DesktopIcon name="ArrowUpRight" />
+        Open
       </Item>
-      {onDisconnect && (
-        <>
-          <Separator />
-          <Item onSelect={onDisconnect} variant="destructive">
-            <DesktopIcon name="Unplug" />
-            Disconnect…
-          </Item>
-        </>
-      )}
+      <Separator />
+      <Item onSelect={onDisconnect} variant="destructive">
+        <DesktopIcon name="Unplug" />
+        Disconnect…
+      </Item>
     </>
   );
 }
@@ -847,12 +810,7 @@ function InstalledPluginRow({
                 <Fragment key={name}>
                   <span>
                     <DesktopIcon name="Plug" size={14} />
-                    {connectors?.find(
-                      (connector) => connector.server_name === name,
-                    )?.name ??
-                      (folder.servers.length === 1
-                        ? folder.display_name
-                        : name)}
+                    {plugin.connectors?.[name]?.name ?? name}
                   </span>
                   {tickets && (
                     <span>

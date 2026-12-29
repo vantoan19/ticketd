@@ -16,6 +16,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { pluginsClient, type PluginConnector } from "@/lib/api/plugins";
+import { useWrote } from "@/lib/workspace-reads";
 import { folderConnectorRecovery } from "./folder-connector-recovery";
 import { ConnectorMark } from "./PluginsPicture";
 import { ConnectorPermissions } from "./ConnectorPermissions";
@@ -42,6 +43,7 @@ export function ConnectorDetails({
   connector,
   onBack,
   onRefresh,
+  directoryFailure,
   onReconnect,
   onDisconnect,
   onOpenTicketSources,
@@ -50,11 +52,13 @@ export function ConnectorDetails({
   connector: PluginConnector;
   onBack: () => void;
   onRefresh: () => Promise<void>;
+  directoryFailure: FailureDescription | null;
   onReconnect: (button: HTMLButtonElement) => void;
   onDisconnect: (button: HTMLButtonElement) => void;
   onOpenTicketSources?: () => void;
   onShareLinear?: (button: HTMLButtonElement) => void;
 }) {
+  const wrote = useWrote();
   const { status } = connector;
   const recovery = folderConnectorRecovery(connector);
   const [refreshing, setRefreshing] = useState(false);
@@ -94,8 +98,12 @@ export function ConnectorDetails({
     setRefreshing(true);
     setFailure(null);
     try {
-      if (recovery) await pluginsClient.retryFolderConnector(connector.id);
-      await onRefresh();
+      if (recovery) {
+        await pluginsClient.retryFolderConnector(connector.id);
+        await wrote();
+      } else {
+        await onRefresh();
+      }
     } catch (reason) {
       setFailure(
         describeFailure(reason, `check the ${connector.name} sign-in`),
@@ -157,6 +165,13 @@ export function ConnectorDetails({
       onBack={onBack}
       scrollTitleIntoView
     >
+      {directoryFailure && (
+        <FailureAlert
+          size="compact"
+          failure={directoryFailure}
+          onRetry={onRefresh}
+        />
+      )}
       {shownFailure && <FailureAlert size="compact" failure={shownFailure} />}
       {onShareLinear && (disconnected || reconnect) && (
         <Button

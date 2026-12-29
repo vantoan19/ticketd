@@ -183,11 +183,46 @@ fn take_plugin_folder_request(
     operations.take_request()
 }
 
+#[derive(Serialize)]
+struct InstalledPluginView {
+    #[serde(flatten)]
+    plugin: ApprovedPlugin,
+    connectors: BTreeMap<String, PluginConnectorName>,
+}
+
+#[derive(Serialize)]
+struct PluginConnectorName {
+    id: String,
+    name: String,
+}
+
+impl From<ApprovedPlugin> for InstalledPluginView {
+    fn from(plugin: ApprovedPlugin) -> Self {
+        let connectors = plugin
+            .folder
+            .servers
+            .iter()
+            .filter_map(|server| {
+                let id = ConnectorId::from_plugin(&plugin.folder, &server.name)?;
+                Some((
+                    server.name.clone(),
+                    PluginConnectorName {
+                        id: id.as_str().to_owned(),
+                        name: plugin.folder.service_name(server).to_owned(),
+                    },
+                ))
+            })
+            .collect();
+        Self { plugin, connectors }
+    }
+}
+
 #[tauri::command]
 fn list_plugin_folders(
     sources: State<'_, SourceRegistry>,
-) -> Result<Vec<ApprovedPlugin>, BridgeFailure> {
-    sources.plugins().look().map_err(failure)
+) -> Result<Vec<InstalledPluginView>, BridgeFailure> {
+    let plugins = sources.plugins().look().map_err(failure)?;
+    Ok(plugins.into_iter().map(Into::into).collect())
 }
 
 #[tauri::command]
@@ -237,8 +272,12 @@ fn plugin_folder_develop(
     name: String,
     enabled: bool,
     sources: State<'_, SourceRegistry>,
-) -> Result<ApprovedPlugin, BridgeFailure> {
-    sources.plugins().develop(&name, enabled).map_err(failure)
+) -> Result<InstalledPluginView, BridgeFailure> {
+    sources
+        .plugins()
+        .develop(&name, enabled)
+        .map(Into::into)
+        .map_err(failure)
 }
 
 #[tauri::command]
@@ -248,7 +287,7 @@ async fn plugin_folder_approve(
     operations: State<'_, PluginFolderOperations>,
     broker: State<'_, Arc<ReadBroker>>,
     changes: State<'_, FolderChanges>,
-) -> Result<ApprovedPlugin, BridgeFailure> {
+) -> Result<InstalledPluginView, BridgeFailure> {
     let prepared = operations
         .prepared
         .lock()?
@@ -269,7 +308,7 @@ async fn plugin_folder_approve(
     })
     .await??;
     if approved.changes_pending {
-        return Ok(approved);
+        return Ok(approved.into());
     }
     if let Some(previous) = &previous {
         broker.unregister_plugin_connectors(&previous.folder.name, &previous.approval_id());
@@ -331,7 +370,7 @@ async fn plugin_folder_approve(
             tracing::warn!("could not load an approved plugin connector");
         }
     }
-    Ok(approved)
+    Ok(approved.into())
 }
 
 pub(crate) async fn refresh_resumed_connector(

@@ -1,0 +1,58 @@
+.plugin-directory-row {
+  border-radius: var(--radius-panel);
+}
+
+.plugin-directory-row:hover,
+.plugin-directory-row:has([aria-expanded="true"]) {
+  background: var(--hover);
+}
+
+.plugin-directory-row[data-expired] {
+  box-shadow: var(--shadow-border-base);
+}
+
+.connector-row-open::after {
+  border-radius: inherit;
+}
+
+.connector-row-open:focus-visible {
+  outline: none;
+}
+
+.plugin-directory-row:has(.connector-row-open:focus-visible),
+.installed-plugin-list[data-over] {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.connector-row-open > [data-slot="icon-tile"] {
+  border-radius: var(--radius-card);
+  color: var(--foreground);
+}
+
+.plugin-directory-name {
+  color: var(--foreground);
+  font-size: var(--text-row);
+  font-weight: 500;
+  line-height: var(--text-row-line);
+}
+
+.plugin-directory-byline,
+.installed-plugin-brings {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.installed-plugin-list {
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-border-base);
+}
+
+.plugins-consent > li > svg {
+  color: var(--icon-foreground);
+}
+
+.connector-tool-group > .ui-expand > .ui-expand-body {
+  background: var(--muted);
+}

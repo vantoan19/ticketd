@@ -55,6 +55,9 @@ const folderSchema = lazySchema(() =>
 const installedSchema = lazySchema(() =>
   z.object({
     folder: folderSchema,
+    connectors: z
+      .record(z.string(), z.object({ id: z.string(), name: z.string() }))
+      .optional(),
     origin: z.string(),
     revision: z.string(),
     development: z.boolean().default(false),
