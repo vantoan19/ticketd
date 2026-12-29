@@ -1,16 +1,168 @@
+.plugin-directory,
+.installed-plugin-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plugin-directory {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 8px;
+  margin-inline: -12px;
+}
+
+.plugin-directory-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 8px 12px;
+  border-radius: var(--radius-panel);
+}
+
+.plugin-directory-row:hover,
+.plugin-directory-row:has([aria-expanded="true"]) {
+  background: var(--hover);
+}
+
+.plugin-directory-row[data-expired] {
+  grid-column: 1 / -1;
+  margin: 0 12px 8px;
+  padding-inline: 16px;
+  box-shadow: var(--shadow-border-base);
+}
+
 .connector-row-open {
-  display: block;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 12px;
+  padding: 0;
   text-align: start;
-  cursor: inherit;
+  cursor: pointer;
+}
+
+.connector-row-open::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  content: "";
 }
 
 .connector-row-open:focus-visible {
   outline: none;
 }
 
-.settings-list-row:has(.connector-row-open:focus-visible) {
+.plugin-directory-row:has(.connector-row-open:focus-visible),
+.installed-plugin-list[data-over] {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
+}
+
+.plugin-directory-row > .ui-button {
+  position: relative;
+}
+
+.connector-row-open > [data-slot="icon-tile"] {
+  border-radius: var(--radius-card);
+  color: var(--foreground);
+}
+
+.plugin-directory-text {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.plugin-directory-name {
+  color: var(--foreground);
+  font-size: var(--text-row);
+  font-weight: 500;
+  line-height: var(--text-row-line);
+}
+
+.plugin-directory-byline,
+.installed-plugin-brings {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.plugin-directory-recovery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+
+.installed-plugin-list {
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-border-base);
+}
+
+.installed-plugin-row {
+  grid-template-columns: minmax(0, 1fr) fit-content(50%) auto;
+  padding-inline-start: 16px;
+}
+
+.installed-plugin-row + .installed-plugin-row {
+  border-top: 1px solid var(--hairline);
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+
+.installed-plugin-row:has(+ .installed-plugin-row) {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.installed-plugin-row > .ui-button {
+  grid-column: -2;
+  grid-row: 1;
+}
+
+.installed-plugin-brings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  overflow-wrap: anywhere;
+}
+
+.installed-plugin-brings > span {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+}
+
+@container cfg-column (width < 608px) {
+  .plugin-directory {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .installed-plugin-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 4px;
+  }
+
+  .installed-plugin-brings {
+    grid-column: 1 / -1;
+    padding-inline-start: 52px;
+  }
+}
+
+@container cfg-column (width < 360px) {
+  .plugin-directory-row[data-expired] {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+
+  .plugin-directory-row[data-expired] > .ui-button {
+    margin-inline-start: 52px;
+  }
 }
 
 .plugins-picture-mark {
