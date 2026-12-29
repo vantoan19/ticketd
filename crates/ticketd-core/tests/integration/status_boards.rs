@@ -913,3 +913,67 @@ fn returning_to_the_workspace_previews_trash_and_undo_preserves_later_status_edi
     );
     assert!(world.workspace.undo_project_status_source(&change).is_err());
 }
+
+#[test]
+fn a_project_keeping_built_in_statuses_copies_those_names() {
+    use ticketd_core::{ProjectStatusSource, ProjectStatusSourceOutcome};
+
+    let mut world = world();
+    world
+        .workspace
+        .add_workspace_status("Next", Status::Todo, TicketTagColor::Teal, None)
+        .unwrap();
+    world
+        .workspace
+        .edit_workspace_status(
+            "Next",
+            ProjectStatusEdit {
+                default: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let ticket = world.create("Ticket", true);
+    let source = ProjectStatusSource::BuiltIn;
+    let preview = world
+        .workspace
+        .preview_project_status_source(&world.project, source)
+        .unwrap();
+    assert!(matches!(
+        world
+            .workspace
+            .change_project_status_source(&world.project, source, &preview)
+            .unwrap(),
+        ProjectStatusSourceOutcome::Applied(_)
+    ));
+    assert!(
+        world
+            .workspace
+            .show_ticket(&ticket)
+            .unwrap()
+            .project_status
+            .is_none()
+    );
+
+    let source = ProjectStatusSource::Private;
+    let preview = world
+        .workspace
+        .preview_project_status_source(&world.project, source)
+        .unwrap();
+    assert_eq!(preview.affected_tickets, 0);
+    assert!(matches!(
+        world
+            .workspace
+            .change_project_status_source(&world.project, source, &preview)
+            .unwrap(),
+        ProjectStatusSourceOutcome::Applied(_)
+    ));
+    let status = world
+        .workspace
+        .show_ticket(&ticket)
+        .unwrap()
+        .project_status
+        .unwrap();
+    assert_eq!(status.name, "Todo");
+    assert_eq!(status.color, TicketTagColor::Neutral);
+}

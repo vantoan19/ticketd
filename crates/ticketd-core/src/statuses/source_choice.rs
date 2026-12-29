@@ -282,10 +282,9 @@ fn transition(
 ) -> Result<Transition, Error> {
     projects::ensure_active(connection, project)?;
     let from = project_source(connection, project)?;
-    let workspace = rows(connection, None)?;
-    let copy =
-        (from != to && to == ProjectStatusSource::Private).then(|| copy_rows(project, &workspace));
     let source_rows = scope_rows(connection, project, from)?;
+    let copy = (from != to && to == ProjectStatusSource::Private)
+        .then(|| copy_rows(project, &source_rows));
     let target_rows = match &copy {
         Some(copy) => copy.clone(),
         None => scope_rows(connection, project, to)?,
