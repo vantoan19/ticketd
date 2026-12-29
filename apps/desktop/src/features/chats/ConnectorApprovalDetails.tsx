@@ -4,7 +4,6 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { z } from "zod";
 import type { PendingRequest } from "./model";
 import {
   approvalWarnings,
@@ -14,17 +13,6 @@ import {
 type Approval = NonNullable<PendingRequest["connector_approval"]>;
 type Preview = NonNullable<Approval["preview"]>;
 type ApprovalView = "preview" | "exact";
-
-function legacyPreview(exact: string): Preview | undefined {
-  try {
-    const parsed = z.object({ text: z.string() }).safeParse(JSON.parse(exact));
-    return parsed.success
-      ? { kind: "change", replacement: parsed.data.text }
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 /** Allow only passive Markdown. No product link handlers or remote resources. */
 function OfflineMarkdown({ source }: { source: string }) {
@@ -109,9 +97,28 @@ function ApprovalPreview({
           )}
           <div>
             <dt>Replacement text</dt>
-            <dd>{preview.replacement}</dd>
+            <dd>{showHiddenCharacters(preview.replacement)}</dd>
           </div>
         </dl>
+      );
+    case "comparison":
+      return (
+        <ul
+          className="chat-connector-comparison"
+          role="list"
+          aria-label="Passage changes"
+        >
+          {preview.passages.map(({ before, after }, index) => (
+            <li key={index}>
+              <del aria-label="Current text">
+                {before === "" ? "Empty" : showHiddenCharacters(before)}
+              </del>
+              <ins aria-label="Replacement text">
+                {after === "" ? "Empty" : showHiddenCharacters(after)}
+              </ins>
+            </li>
+          ))}
+        </ul>
       );
     case "delete":
       return null;
@@ -120,7 +127,7 @@ function ApprovalPreview({
 
 export function ConnectorApprovalDetails({ approval }: { approval: Approval }) {
   const [view, setView] = useState<ApprovalView>("preview");
-  const preview = approval.preview ?? legacyPreview(approval.exact);
+  const preview = approval.preview;
   return (
     <div className="chat-connector-approval">
       <p className="chat-connector-place">
@@ -156,7 +163,7 @@ export function ConnectorApprovalWarnings({
 }: {
   approval: Approval;
 }) {
-  const preview = approval.preview ?? legacyPreview(approval.exact);
+  const preview = approval.preview;
   const markdown =
     preview?.kind === "page" || preview?.kind === "comment"
       ? preview.markdown
@@ -166,7 +173,7 @@ export function ConnectorApprovalWarnings({
     warnings.unshift("This delete can’t be undone.");
   if (preview?.kind === "change" && approval.before === null) {
     warnings.unshift(
-      "This tool can’t show the current text. Review the replacement before allowing the change.",
+      "This tool can’t read the current values or check for changes before sending. The preview shows only the new values.",
     );
   }
   if (!warnings.length) return null;

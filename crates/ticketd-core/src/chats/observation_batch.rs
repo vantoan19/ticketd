@@ -139,12 +139,14 @@ pub(crate) fn apply(connection: &Connection, batch: &ChatObservationBatch) -> Re
         })?;
     }
     if let Some(loss) = &batch.runtime_loss {
+        // Connector approvals belong to the desktop and survive Harness contact loss.
         lose_contact(
             connection,
             chat_id,
             &loss.detail,
             &loss.ending,
             end.as_mut(),
+            false,
         )?;
     }
     trim(connection, chat_id)?;
