@@ -16,6 +16,9 @@ import { nameOfId } from "./source-rows";
 /** Command requests arrive even when Settings is closed. Only this window can answer. */
 export function ExtensionRequest({ onAdded }: { onAdded: () => void }) {
   const [request, setRequest] = useState<ExtensionConsent | null>(null);
+  const [visibleRequest, setVisibleRequest] = useState<ExtensionConsent | null>(
+    null,
+  );
   const statusLine = useStatusLine();
   const [retry, setRetry] = useState(0);
   useEffect(() => {
@@ -42,16 +45,22 @@ export function ExtensionRequest({ onAdded }: { onAdded: () => void }) {
       void dispose.then((stop) => stop?.());
     };
   }, [retry, statusLine]);
-  if (!request) return null;
-  const close = () =>
+  if (!visibleRequest) {
+    if (request) setVisibleRequest(request);
+    return null;
+  }
+  const close = () => {
+    setVisibleRequest(null);
     setRequest((current) =>
-      current?.token === request.token ? null : current,
+      current?.token === visibleRequest.token ? null : current,
     );
+  };
   return (
     <ExtensionApproval
       command
-      key={request.token}
-      consent={request}
+      key={visibleRequest.token}
+      consent={visibleRequest}
+      open={request?.token === visibleRequest.token}
       onClose={close}
       onAdded={() => {
         close();
@@ -64,14 +73,19 @@ export function ExtensionRequest({ onAdded }: { onAdded: () => void }) {
 export function ExtensionApproval({
   consent,
   command = false,
+  open = true,
   onClose,
   onAdded,
 }: {
   consent: ExtensionConsent;
   command?: boolean;
+  open?: boolean;
   onClose: () => void;
   onAdded: (id: string) => void;
 }) {
+  const [exit, setExit] = useState<"cancelled" | { added: string } | null>(
+    null,
+  );
   const [adding, setAdding] = useState(false);
   const [canceling, setCanceling] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -92,10 +106,11 @@ export function ExtensionApproval({
     setCanceling(true);
     try {
       await sourcesClient.cancelExtension(token);
-      onClose();
+      setExit("cancelled");
     } catch (reason) {
       const failure = describeFailure(reason, "cancel this request");
       setFailure(`${failure.title}. Try Cancel again.`);
+    } finally {
       setCanceling(false);
     }
   }
@@ -105,11 +120,11 @@ export function ExtensionApproval({
     setFailure(null);
     try {
       const result = await sourcesClient.addExtension(token);
-      onAdded(result.id);
+      setExit({ added: result.id });
     } catch (reason) {
       const error = recoverRegistrationChange(reason, "add", statusLine);
       if (error) setFailure(error);
-      else onAdded(extension.id);
+      else setExit({ added: extension.id });
     } finally {
       setAdding(false);
     }
@@ -117,7 +132,11 @@ export function ExtensionApproval({
 
   return (
     <DialogShell
-      open
+      open={!exit && (open || adding || canceling)}
+      onExitComplete={() => {
+        if (exit && exit !== "cancelled") onAdded(exit.added);
+        else onClose();
+      }}
       onOpenChange={(open) => {
         if (!open && !adding && !canceling) void cancel();
       }}

@@ -15,10 +15,104 @@ import { turns } from "./model";
 import { Transcript } from "./Transcript";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+Element.prototype.scrollIntoView ??= () => {};
 
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
+});
+
+const linear = {
+  id: "linear",
+  name: "Linear",
+  description: "Linear issues",
+  host: "mcp.example.test",
+  opens: "Teams the account can open.",
+  reads: "Issues and comments.",
+  asks: "Changes.",
+  sign_in: "browser_or_api_key",
+  uses_browser: false,
+  status: "disconnected",
+  account: null,
+};
+
+const engineering = {
+  id: "linear-1",
+  name: "Engineering",
+  account: "Riley",
+  revision: "first",
+};
+const design = {
+  id: "linear-2",
+  name: "Design",
+  account: "Sam",
+  revision: "second",
+};
+
+test.each(
+  [[engineering], [engineering, design]].map((sources) => ({ sources })),
+)(
+  "Chat offers an explicit saved Linear sign-in with $sources",
+  async ({ sources }) => {
+    const selected = sources.at(-1)!;
+    vi.mocked(invoke)
+      .mockResolvedValueOnce([{ ...linear, linear_sources: sources }])
+      .mockResolvedValueOnce({ ...linear, status: "connected" });
+    render(<ChatConnectorRecovery connectorId="linear" recovery="connect" />);
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Let agents use Linear" }),
+    );
+    const share = dialog.getByRole<HTMLButtonElement>("button", {
+      name: "Let agents use it",
+    });
+    if (sources.length > 1) {
+      expect(share.disabled).toBe(true);
+      fireEvent.keyDown(
+        dialog.getByRole("combobox", { name: "Ticket source" }),
+        { key: "Enter" },
+      );
+      fireEvent.click(
+        await screen.findByRole("option", { name: "Design · Sam" }),
+      );
+    }
+    expect(
+      dialog.getByText(
+        `Agents will use your sign-in for tickets, ${selected.account}.`,
+      ),
+    ).toBeTruthy();
+    expect(invoke).not.toHaveBeenCalledWith(
+      "share_linear_source_sign_in",
+      expect.anything(),
+    );
+    fireEvent.click(share);
+    expect(
+      await screen.findByText(/Connected to Linear. Ask your agent/),
+    ).toBeTruthy();
+    expect(invoke).toHaveBeenCalledWith("share_linear_source_sign_in", {
+      sourceId: selected.id,
+      revision: selected.revision,
+    });
+  },
+);
+
+test("Chat can use a new Linear sign-in without sharing a saved one", async () => {
+  vi.mocked(invoke).mockResolvedValueOnce([
+    { ...linear, linear_sources: [engineering] },
+  ]);
+  render(<ChatConnectorRecovery connectorId="linear" recovery="connect" />);
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Let agents use Linear" }),
+  );
+  fireEvent.click(dialog.getByRole("button", { name: "Use a new sign-in" }));
+  expect(
+    await screen.findByRole("dialog", { name: "Connect Linear" }),
+  ).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalledWith(
+    "share_linear_source_sign_in",
+    expect.anything(),
+  );
 });
 
 test.each([
@@ -32,19 +126,7 @@ test.each([
 ] as const)(
   "the Chat's %s card opens Linear sign-in in place",
   async (recovery, status, action, title) => {
-    const connector = {
-      id: "linear",
-      name: "Linear",
-      description: "Linear issues",
-      host: "mcp.example.test",
-      opens: "Teams the account can open.",
-      reads: "Issues and comments.",
-      asks: "Changes.",
-      sign_in: "browser_or_api_key",
-      uses_browser: false,
-      status,
-      account: null,
-    };
+    const connector = { ...linear, status };
     vi.mocked(invoke)
       .mockResolvedValueOnce([connector])
       .mockResolvedValueOnce({ ...connector, status: "connected" });
@@ -110,6 +192,7 @@ test.each([
               },
             ],
           },
+          connectors: { "harbor-crm": { id: connectorId, name } },
           origin: "/fixtures/harbor",
           revision: "approved",
         },

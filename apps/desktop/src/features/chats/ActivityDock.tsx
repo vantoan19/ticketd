@@ -1,3 +1,4 @@
+import { ConnectorMark } from "@/features/settings/plugins/PluginsPicture";
 import {
   ConnectorApprovalDetails,
   ConnectorApprovalWarnings,
@@ -118,6 +119,20 @@ function ApprovalTitle({
   );
   const separator =
     request.request === "question" && name && title ? " · " : " ";
+  const approval = request.connector_approval;
+  const service = approval?.service;
+  const brandedTitle =
+    service && title.endsWith(service) ? (
+      <>
+        {title.slice(0, -service.length)}
+        <span className="inline-flex items-center gap-1 align-baseline">
+          <ConnectorMark id={approval?.connector ?? ""} />
+          {service}
+        </span>
+      </>
+    ) : (
+      title
+    );
   return (
     <>
       {name &&
@@ -133,7 +148,7 @@ function ApprovalTitle({
           <span>{name}</span>
         ))}
       {name && title && separator}
-      {title}
+      {brandedTitle}
     </>
   );
 }

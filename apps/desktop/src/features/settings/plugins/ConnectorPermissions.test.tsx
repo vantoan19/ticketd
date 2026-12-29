@@ -2,13 +2,20 @@
 import {
   cleanup,
   fireEvent,
-  render,
+  render as renderScreen,
   screen,
   within,
 } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { ConnectorPermissions } from "./ConnectorPermissions";
+
+import type { ReactElement } from "react";
+import { TestReads } from "@/lib/workspace-reads/testing";
+
+function render(view: ReactElement) {
+  return renderScreen(view, { wrapper: TestReads });
+}
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 afterEach(() => {
@@ -42,6 +49,10 @@ test("a remembered choice is dated and can be taken back for one tool", async ()
     .mockResolvedValueOnce([
       { ...remembered, choice: "ask", always_at: null },
       added,
+    ])
+    .mockResolvedValue([
+      { ...remembered, choice: "ask", always_at: null },
+      added,
     ]);
   render(<ConnectorPermissions connectorId="linear" />);
   fireEvent.click(await screen.findByRole("button", { name: "Read" }));
@@ -51,7 +62,7 @@ test("a remembered choice is dated and can be taken back for one tool", async ()
   const row = within(screen.getByRole("radiogroup", { name: "List issues" }));
   fireEvent.click(row.getByRole("radio", { name: "Ask" }));
   expect(await screen.findByText(/1 ask first/)).toBeTruthy();
-  expect(invoke).toHaveBeenLastCalledWith("choose_connector_tool_settings", {
+  expect(invoke).toHaveBeenCalledWith("choose_connector_tool_settings", {
     connectorId: "linear",
     kind: "read",
     choice: "ask",

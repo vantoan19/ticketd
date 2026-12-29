@@ -14,12 +14,9 @@ export function useInstalledConnectorNames(chatId: string, needed: boolean) {
       (installed) => {
         if (!active) return;
         const known = new Map<string, string>();
-        for (const { folder } of installed) {
-          const prefix = `plugin:${folder.name.replaceAll(".", "-")}:`;
-          for (const server of folder.servers) {
-            const name =
-              folder.servers.length === 1 ? folder.display_name : server.name;
-            known.set(prefix + server.name, name);
+        for (const { connectors } of installed) {
+          for (const { id, name } of Object.values(connectors ?? {})) {
+            known.set(id, name);
           }
         }
         setNames(known);

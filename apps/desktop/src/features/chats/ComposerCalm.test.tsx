@@ -911,8 +911,7 @@ test("connector approval shows the exact input and a quick second choice cannot 
     at,
     kind: "request",
     request: "approval",
-    title:
-      "An agent in this Chat wants to update a note in Development Connector",
+    title: "An agent in this Chat wants to update a note in Notion",
     options: [
       { id: "allow", label: "Allow once" },
       {
@@ -924,6 +923,8 @@ test("connector approval shows the exact input and a quick second choice cannot 
     free_text: false,
     state: "pending",
     connector_approval: {
+      connector: "notion",
+      service: "Notion",
       place: "Launch checklist (launch)",
       before: null,
       preview: {
@@ -963,6 +964,10 @@ test("connector approval shows the exact input and a quick second choice cannot 
     options: change.options.filter((option) => option.id !== "always_allow"),
   };
   const view = render(renderDock([change, next]));
+  const service = within(
+    screen.getByRole("heading", { name: change.title }),
+  ).getByText("Notion");
+  expect(service.querySelector("svg[aria-hidden=true]")).toBeTruthy();
   expect(screen.getByText("Launch checklist (launch)")).toBeTruthy();
   expect(screen.getByText("Prior note")).toBeTruthy();
   fireEvent.click(screen.getByRole("radio", { name: "Exact text" }));

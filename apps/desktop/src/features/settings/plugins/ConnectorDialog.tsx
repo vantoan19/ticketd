@@ -65,6 +65,7 @@ export function ConnectorDialog({
   const keyId = useId();
   const failureId = useId();
   const keyInput = useRef<HTMLInputElement>(null);
+  const firstFolderInput = useRef<HTMLInputElement>(null);
   const fieldsInput = useRef<HTMLDivElement>(null);
   const consent = useRef<HTMLUListElement>(null);
   const inFlight = useRef(false);
@@ -76,6 +77,10 @@ export function ConnectorDialog({
   const connecting = action === "connect";
   const folderConnector = Boolean(connector.plugin_name);
   const [sourceChoices, setSourceChoices] = useState<PluginSignInChoice[]>([]);
+  const [sourceFailure, setSourceFailure] = useState<FailureDescription | null>(
+    null,
+  );
+  const [sourceAttempt, setSourceAttempt] = useState(0);
   const [selectedSource, setSelectedSource] = useState("");
   const sharedSource = sourceChoices.find(
     (source) => source.id === selectedSource,
@@ -86,16 +91,21 @@ export function ConnectorDialog({
     let current = true;
     void pluginsClient.programSourceSignIns(connector.id).then(
       (choices) => {
-        if (current) setSourceChoices(choices);
+        if (!current) return;
+        setSourceChoices(choices);
+        setSourceFailure(null);
       },
-      () => {
-        if (current) setSourceChoices([]);
+      (reason: unknown) => {
+        if (current)
+          setSourceFailure(
+            describeFailure(reason, "load saved ticket source sign-ins"),
+          );
       },
     );
     return () => {
       current = false;
     };
-  }, [canShareSource, connector.id]);
+  }, [canShareSource, connector.id, sourceAttempt]);
   const fields = connector.sign_in_fields ?? [];
   const needsValues = folderConnector ? fields.length > 0 : true;
   const noSecret = folderConnector && !fields.some((field) => field.secret);
@@ -122,13 +132,21 @@ export function ConnectorDialog({
     }
   }, [browserStage]);
   const reconnecting = connector.status === "sign_in_again";
+  const keyRefused =
+    failure?.code === "sign_in_refused" || failure?.code === "invalid_key";
   const connectLabel = reconnecting ? "Sign in again" : "Connect";
 
   useLayoutEffect(() => {
-    if (!failure || !keyInput.current) return;
-    keyInput.current.focus({ preventScroll: true });
-    keyInput.current.scrollIntoView?.({ block: "nearest" });
-  }, [failure]);
+    if (!failure) return;
+    const field =
+      folderConnector && !sharedSource
+        ? (fieldsInput.current?.querySelector<HTMLInputElement>(
+            'input[type="password"]',
+          ) ?? firstFolderInput.current)
+        : keyInput.current;
+    field?.focus({ preventScroll: true });
+    field?.scrollIntoView?.({ block: "nearest" });
+  }, [failure, folderConnector, sharedSource]);
 
   async function submit() {
     if (inFlight.current) return;
@@ -371,7 +389,7 @@ export function ConnectorDialog({
           onSaved(browserStep.connector);
         } else if (browserStep) {
           void leaveBrowser(false);
-        } else {
+        } else if (!inFlight.current) {
           onClose();
         }
       }}
@@ -393,9 +411,9 @@ export function ConnectorDialog({
                   </>
                 )
           : folderConnector && noSecret
-            ? "This disconnects the service on this computer."
+            ? "This disconnects the service on this computer and forgets its tool choices."
             : folderConnector
-              ? "This disconnects the service on this computer and removes its saved sign-in."
+              ? "This removes the service’s saved sign-in and tool choices from this computer."
               : connector.uses_browser
                 ? `This disconnects the service on this computer. You can also remove ticketd in your ${connector.name} account’s connected app settings.`
                 : connector.status === "unavailable" ||
@@ -451,7 +469,9 @@ export function ConnectorDialog({
         browserOnly
           ? "primary"
           : connecting && needsValues
-            ? keyInput
+            ? folderConnector
+              ? firstFolderInput
+              : keyInput
             : "cancel"
       }
       error={
@@ -464,23 +484,36 @@ export function ConnectorDialog({
     >
       {connecting && folderConnector && (
         <>
-          {connector.program && (
-            <PluginProgramWarning programs={[connector.program]} />
-          )}
           <p className="text-sm text-muted-foreground">
             Comes with {connector.plugin_display_name ?? connector.plugin_name}
           </p>
           {connector.host && (
             <p className="break-all text-sm">Connects to {connector.host}</p>
           )}
-          <p className="text-sm text-muted-foreground">
-            Agents ask before they send or change anything.
-            {noSecret
-              ? needsValues
-                ? ""
-                : " No sign-in is required."
-              : " Secret values stay in this computer’s keychain. On Linux without a keychain, they last until ticketd closes."}
-          </p>
+          <ConnectionDisclosure
+            connector={connector}
+            opens="What the connection opens"
+            storageHeading={
+              noSecret ? "Where the settings stay" : "Where the sign-in stays"
+            }
+            storage={
+              noSecret
+                ? needsValues
+                  ? "Connection settings stay on this computer."
+                  : "No sign-in is required."
+                : "Secret values stay in this computer’s keychain. On Linux without a keychain, they last until ticketd closes."
+            }
+          />
+          {connector.program && (
+            <PluginProgramWarning programs={[connector.program]} />
+          )}
+          {sourceFailure && (
+            <FailureAlert
+              size="compact"
+              failure={sourceFailure}
+              onRetry={() => setSourceAttempt((previous) => previous + 1)}
+            />
+          )}
           {sourceChoices.length > 0 && (
             <div className="flex flex-col gap-2">
               <label
@@ -494,7 +527,6 @@ export function ConnectorDialog({
                 disabled={busy}
                 onValueChange={(id) => {
                   setSelectedSource(id === "new" ? "" : id);
-                  setHasKey(false);
                   setFailure(null);
                 }}
               >
@@ -518,9 +550,10 @@ export function ConnectorDialog({
               )}
             </div>
           )}
-          {needsValues && !sharedSource && (
+          {needsValues && (
             <div
               ref={fieldsInput}
+              hidden={Boolean(sharedSource)}
               onChange={() => {
                 const inputs = [
                   ...(fieldsInput.current?.querySelectorAll("input") ?? []),
@@ -542,7 +575,7 @@ export function ConnectorDialog({
                       }
                     >
                       <Input
-                        ref={index === 0 ? keyInput : undefined}
+                        ref={index === 0 ? firstFolderInput : undefined}
                         id={id}
                         name={field.key}
                         type={field.secret ? "password" : "text"}
@@ -561,36 +594,30 @@ export function ConnectorDialog({
       )}
       {connecting && !folderConnector && (
         <>
-          {browserStep || browserOnly ? (
-            <div className="plugins-browser-marks" aria-hidden="true">
-              <IconTile>
-                <span className="plugins-picture-mark" />
-              </IconTile>
-              <MapLink
-                state={
-                  browserConnected
-                    ? "on"
-                    : browserWaiting
-                      ? "out"
-                      : browserStage === "failed"
-                        ? "broken"
-                        : "off"
-                }
-                badge={
-                  browserConnected ? (
-                    <DesktopIcon name="Check" size={14} />
-                  ) : undefined
-                }
-              />
-              <IconTile>
-                <ConnectorMark id={connector.id} />
-              </IconTile>
-            </div>
-          ) : (
+          <div className="plugins-browser-marks" aria-hidden="true">
+            <IconTile>
+              <span className="plugins-picture-mark" />
+            </IconTile>
+            <MapLink
+              state={
+                browserConnected
+                  ? "on"
+                  : browserWaiting
+                    ? "out"
+                    : browserStage === "failed" || (showsKey && keyRefused)
+                      ? "broken"
+                      : "off"
+              }
+              badge={
+                browserConnected ? (
+                  <DesktopIcon name="Check" size={14} />
+                ) : undefined
+              }
+            />
             <IconTile>
               <ConnectorMark id={connector.id} />
             </IconTile>
-          )}
+          </div>
           {(browserStage === "preparing" || browserStage === "opening") && (
             <p className="text-sm text-muted-foreground" role="status">
               {browserStage === "preparing"
@@ -598,38 +625,19 @@ export function ConnectorDialog({
                 : "Opening your browser…"}
             </p>
           )}
-          <ul
-            ref={consent}
-            className="plugins-consent"
-            aria-label="Before you connect"
-            role="list"
-            tabIndex={-1}
-          >
-            <Disclosure
-              icon="Shield"
-              heading={
-                showsKey ? "What your key opens" : "What your sign-in opens"
-              }
-            >
-              {connector.opens}
-            </Disclosure>
-            <Disclosure icon="Eye" heading="Agents can read">
-              {connector.reads}
-            </Disclosure>
-            <Disclosure icon="CircleDot" heading="Agents ask first">
-              {connector.asks}
-            </Disclosure>
-            <Disclosure
-              icon="Lock"
-              heading={
-                showsKey ? "Where the key stays" : "Where the sign-in stays"
-              }
-            >
-              {showsKey
+          <ConnectionDisclosure
+            connector={connector}
+            consentRef={consent}
+            opens={showsKey ? "What your key opens" : "What your sign-in opens"}
+            storageHeading={
+              showsKey ? "Where the key stays" : "Where the sign-in stays"
+            }
+            storage={
+              showsKey
                 ? keychainCopy
-                : "The sign-in stays in this computer’s keychain. On Linux without a keychain, it lasts until ticketd closes. It never syncs and agents never see it."}
-            </Disclosure>
-          </ul>
+                : "The sign-in stays in this computer’s keychain. On Linux without a keychain, it lasts until ticketd closes. It never syncs and agents never see it."
+            }
+          />
           {showsKey && (
             <Steps variant="settings" label={`Connect ${connector.name}`}>
               <Step
@@ -662,11 +670,7 @@ export function ConnectorDialog({
                   autoComplete="off"
                   spellCheck={false}
                   aria-describedby={failure ? failureId : undefined}
-                  aria-invalid={
-                    failure?.code === "sign_in_refused" ||
-                    failure?.code === "invalid_key" ||
-                    undefined
-                  }
+                  aria-invalid={keyRefused || undefined}
                   readOnly={busy}
                   onChange={(event) => {
                     setHasKey(Boolean(event.currentTarget.value.trim()));
@@ -679,6 +683,45 @@ export function ConnectorDialog({
         </>
       )}
     </DialogShell>
+  );
+}
+
+function ConnectionDisclosure({
+  connector,
+  consentRef,
+  opens,
+  storageHeading,
+  storage,
+}: {
+  connector: PluginConnector;
+  consentRef?: RefObject<HTMLUListElement | null>;
+  opens: string;
+  storageHeading: string;
+  storage: string;
+}) {
+  return (
+    <ul
+      ref={consentRef}
+      className="plugins-consent"
+      aria-label="Before you connect"
+      role="list"
+      tabIndex={-1}
+    >
+      <Disclosure icon="Shield" heading={opens}>
+        {connector.opens}
+      </Disclosure>
+      <Disclosure icon="Eye" heading="Agents can read">
+        {connector.reads}
+      </Disclosure>
+      <Disclosure icon="CircleDot" heading="Agents ask first">
+        {connector.status === "sign_in_again"
+          ? `${connector.asks} Signing in again keeps your tool choices.`
+          : connector.asks}
+      </Disclosure>
+      <Disclosure icon="Lock" heading={storageHeading}>
+        {storage}
+      </Disclosure>
+    </ul>
   );
 }
 

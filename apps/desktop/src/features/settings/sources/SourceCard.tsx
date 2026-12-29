@@ -21,7 +21,7 @@ import {
 } from "@/features/settings/icons";
 import { CommandBlock } from "@/components/ui/command-block";
 import { DialogShell } from "@/components/ui/dialog-shell";
-import { FailureDetails } from "@/components/ui/failure-alert";
+import { FailureAlert, FailureDetails } from "@/components/ui/failure-alert";
 import {
   describeFailure,
   describeSourceRefreshFailure,
@@ -364,22 +364,37 @@ export function SourceCard({
   const [sharedSignIn, setSharedSignIn] = useState<PluginSignInChoice | null>(
     null,
   );
+  const [pluginChoiceFailure, setPluginChoiceFailure] =
+    useState<FailureDescription | null>(null);
+  const [pluginChoiceAttempt, setPluginChoiceAttempt] = useState(0);
   const pluginApproval = entry.plugin_approval_revision;
   useEffect(() => {
     if (hidden || programMissing || saved || !pluginApproval) return;
     let current = true;
     void sourcesClient.pluginSignIn(provider, pluginApproval).then(
       (choice) => {
-        if (current) setPluginChoice(choice);
+        if (!current) return;
+        setPluginChoice(choice);
+        setPluginChoiceFailure(null);
       },
-      () => {
-        if (current) setPluginChoice(null);
+      (reason: unknown) => {
+        if (current)
+          setPluginChoiceFailure(
+            describeFailure(reason, "load the saved plugin sign-in"),
+          );
       },
     );
     return () => {
       current = false;
     };
-  }, [hidden, pluginApproval, programMissing, provider, saved]);
+  }, [
+    hidden,
+    pluginApproval,
+    pluginChoiceAttempt,
+    programMissing,
+    provider,
+    saved,
+  ]);
 
   const storedSecrets =
     sharedSignIn?.secret_fields ?? saved?.secret_fields ?? NO_SECRETS;
@@ -1108,6 +1123,15 @@ export function SourceCard({
       >
         <SettingsList>
           <SettingsRow variant="stacked">
+            {!saved && pluginApproval && pluginChoiceFailure && (
+              <FailureAlert
+                size="compact"
+                failure={pluginChoiceFailure}
+                onRetry={() =>
+                  setPluginChoiceAttempt((previous) => previous + 1)
+                }
+              />
+            )}
             {!saved && pluginChoice && (
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-sm text-muted-foreground">

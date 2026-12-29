@@ -1,3 +1,5 @@
+@import "../../../components/ui/surface-roles/settings-plugins.css";
+
 .plugin-directory,
 .installed-plugin-list {
   margin: 0;
@@ -20,19 +22,12 @@
   gap: 12px;
   min-height: 64px;
   padding: 8px 12px;
-  border-radius: var(--radius-panel);
-}
-
-.plugin-directory-row:hover,
-.plugin-directory-row:has([aria-expanded="true"]) {
-  background: var(--hover);
 }
 
 .plugin-directory-row[data-expired] {
   grid-column: 1 / -1;
   margin: 0 12px 8px;
   padding-inline: 16px;
-  box-shadow: var(--shadow-border-base);
 }
 
 .connector-row-open {
@@ -48,27 +43,11 @@
 .connector-row-open::after {
   position: absolute;
   inset: 0;
-  border-radius: inherit;
   content: "";
-}
-
-.connector-row-open:focus-visible {
-  outline: none;
-}
-
-.plugin-directory-row:has(.connector-row-open:focus-visible),
-.installed-plugin-list[data-over] {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
 }
 
 .plugin-directory-row > .ui-button {
   position: relative;
-}
-
-.connector-row-open > [data-slot="icon-tile"] {
-  border-radius: var(--radius-card);
-  color: var(--foreground);
 }
 
 .plugin-directory-text {
@@ -78,29 +57,10 @@
   overflow-wrap: anywhere;
 }
 
-.plugin-directory-name {
-  color: var(--foreground);
-  font-size: var(--text-row);
-  font-weight: 500;
-  line-height: var(--text-row-line);
-}
-
-.plugin-directory-byline,
-.installed-plugin-brings {
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-
 .plugin-directory-recovery {
   display: flex;
   flex-wrap: wrap;
   gap: 0 8px;
-}
-
-.installed-plugin-list {
-  border-radius: var(--radius-panel);
-  box-shadow: var(--shadow-border-base);
 }
 
 .installed-plugin-row {
@@ -192,7 +152,6 @@
 
 .plugins-consent > li > svg {
   margin-top: 2px;
-  color: var(--icon-foreground);
 }
 
 .plugins-browser-marks {
@@ -222,7 +181,6 @@
 
 .connector-tool-group > .ui-expand > .ui-expand-body {
   padding-inline-start: var(--space-4, 1rem);
-  background: var(--muted);
 }
 
 .plugin-folder-drop.attachment-dropzone {

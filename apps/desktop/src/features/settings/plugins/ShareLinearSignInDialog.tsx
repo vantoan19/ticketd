@@ -1,4 +1,5 @@
 import { useId, useRef, useState, type RefObject } from "react";
+import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import {
@@ -27,6 +28,7 @@ export function ShareLinearSignInDialog({
   onClose,
   onExitComplete,
   onSaved,
+  onUseNewSignIn,
 }: {
   connector: PluginConnector;
   sources: LinearSourceChoice[];
@@ -35,6 +37,7 @@ export function ShareLinearSignInDialog({
   onClose: () => void;
   onExitComplete: () => void;
   onSaved: (connector: PluginConnector) => void;
+  onUseNewSignIn?: () => void;
 }) {
   const label = useId();
   const inFlight = useRef(false);
@@ -81,6 +84,19 @@ export function ShareLinearSignInDialog({
       primaryLabel="Let agents use it"
       blockedReason={selected ? null : "Choose a Linear ticket source first."}
       onSubmit={() => void share()}
+      footerLeading={
+        onUseNewSignIn && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            onClick={onUseNewSignIn}
+          >
+            Use a new sign-in
+          </Button>
+        )
+      }
       busy={busy}
       error={failure && <FailureAlert size="compact" failure={failure} />}
     >
@@ -124,10 +140,7 @@ export function ShareLinearSignInDialog({
         >
           {connector.reads}
         </Disclosure>
-        <Disclosure
-          icon="CircleDot"
-          heading="They ask before they send or change anything"
-        >
+        <Disclosure icon="CircleDot" heading="Agents ask first">
           {connector.asks}
         </Disclosure>
         <Disclosure icon="Lock" heading="The sign-in stays on this computer">

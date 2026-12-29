@@ -1,6 +1,7 @@
 import { useContext, useRef, useState } from "react";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { ConnectorDialog } from "@/features/settings/plugins/ConnectorDialog";
+import { ShareLinearSignInDialog } from "@/features/settings/plugins/ShareLinearSignInDialog";
 import { ConnectorRecoveryCard } from "@/features/settings/plugins/ConnectorRecoveryCard";
 import {
   describeFailure,
@@ -26,7 +27,9 @@ export function ChatConnectorRecovery({
   const [dialog, setDialog] = useState<{
     connector: PluginConnector;
     open: boolean;
+    action: "connect" | "share";
   } | null>(null);
+  const useNewSignIn = useRef(false);
   const [connected, setConnected] = useState<PluginConnector | null>(null);
   const [missing, setMissing] = useState(false);
   const name = connectorName(connectorId, useContext(ConnectorNamesContext));
@@ -48,7 +51,14 @@ export function ChatConnectorRecovery({
         setConnected(connector);
         focusConnected();
       } else if (connector) {
-        setDialog({ connector, open: true });
+        setDialog({
+          connector,
+          open: true,
+          action:
+            connector.id === "linear" && connector.linear_sources?.length
+              ? "share"
+              : "connect",
+        });
       } else {
         setMissing(true);
       }
@@ -62,6 +72,23 @@ export function ChatConnectorRecovery({
 
   function close() {
     setDialog((current) => current && { ...current, open: false });
+  }
+
+  function saved(updated: PluginConnector) {
+    setConnected(updated);
+    close();
+  }
+
+  function finish() {
+    if (useNewSignIn.current) {
+      useNewSignIn.current = false;
+      setDialog(
+        (current) => current && { ...current, action: "connect", open: true },
+      );
+    } else {
+      setDialog(null);
+      if (connected) focusConnected();
+    }
   }
 
   function focusConnected() {
@@ -94,21 +121,30 @@ export function ChatConnectorRecovery({
         </p>
       )}
       {failure && <FailureAlert size="compact" failure={failure} />}
-      {dialog && (
+      {dialog?.action === "share" && (
+        <ShareLinearSignInDialog
+          connector={dialog.connector}
+          sources={dialog.connector.linear_sources ?? []}
+          open={dialog.open}
+          returnFocus={opener}
+          onClose={close}
+          onSaved={saved}
+          onExitComplete={finish}
+          onUseNewSignIn={() => {
+            useNewSignIn.current = true;
+            close();
+          }}
+        />
+      )}
+      {dialog?.action === "connect" && (
         <ConnectorDialog
           connector={dialog.connector}
           action="connect"
           open={dialog.open}
           returnFocus={opener}
           onClose={close}
-          onSaved={(updated) => {
-            setConnected(updated);
-            close();
-          }}
-          onExitComplete={() => {
-            setDialog(null);
-            if (connected) focusConnected();
-          }}
+          onSaved={saved}
+          onExitComplete={finish}
         />
       )}
     </div>

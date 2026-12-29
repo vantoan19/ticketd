@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { useChatRequests } from "@/features/chats/use-chats";
 import {
@@ -7,17 +6,10 @@ import {
 } from "@/features/settings/layout/SettingsList";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import { connectorOutcomeLabel } from "@/lib/api/connector-call";
-import { describeFailure } from "@/lib/api/describe-failure";
-import {
-  pluginsClient,
-  type PluginConnector,
-  type RecentConnectorCall,
-} from "@/lib/api/plugins";
+import type { PluginConnector } from "@/lib/api/plugins";
 import { relativeDateTime } from "@/lib/format";
-
-type Activity =
-  | { calls: RecentConnectorCall[] }
-  | { failure: ReturnType<typeof describeFailure> };
+import { useRead } from "@/lib/workspace-reads";
+import { connectorActivityRead } from "./connector-reads";
 
 function actionLabel(tool: string) {
   const words = tool.replaceAll("_", " ");
@@ -30,54 +22,31 @@ export function RecentConnectorCalls({
   connector: PluginConnector;
 }) {
   const { requestChat } = useChatRequests();
-  const [activity, setActivity] = useState<Activity>();
-  const [attempt, setAttempt] = useState(0);
-  const { id, last_used_at: lastUsedAt } = connector;
-
-  useEffect(() => {
-    if (!lastUsedAt) return;
-    let current = true;
-    void pluginsClient.recentCalls(id).then(
-      (calls) => {
-        if (current) setActivity({ calls });
-      },
-      (reason: unknown) => {
-        if (current) {
-          setActivity({
-            failure: describeFailure(reason, "load recent activity"),
-          });
-        }
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [id, lastUsedAt, attempt]);
+  const {
+    value: calls,
+    failure,
+    retry,
+  } = useRead(connectorActivityRead, connector.id);
 
   return (
     <SettingsSection
       title="Recent activity"
       caption="From the Steps in your Chats and runs, not from what an agent says it did."
     >
-      {!lastUsedAt ||
-      (activity && "calls" in activity && !activity.calls.length) ? (
-        <p className="text-sm text-muted-foreground">No recent calls</p>
-      ) : !activity ? (
+      {failure && (
+        <FailureAlert failure={failure} size="compact" onRetry={retry} />
+      )}
+      {!calls && !failure && (
         <p className="text-sm text-muted-foreground" role="status">
           Loading recent activity…
         </p>
-      ) : "failure" in activity ? (
-        <FailureAlert
-          failure={activity.failure}
-          size="compact"
-          onRetry={() => {
-            setActivity(undefined);
-            setAttempt((previous) => previous + 1);
-          }}
-        />
-      ) : (
+      )}
+      {calls?.length === 0 && (
+        <p className="text-sm text-muted-foreground">No recent calls</p>
+      )}
+      {calls && calls.length > 0 && (
         <SettingsList role="list" aria-label="Recent calls">
-          {activity.calls.map((call) => (
+          {calls.map((call) => (
             <SettingsRow
               key={call.id}
               role="listitem"

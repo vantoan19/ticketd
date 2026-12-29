@@ -451,6 +451,8 @@ const ticketdWordSchema = z.object({
 });
 
 const connectorApprovalSchema = z.object({
+  connector: z.string().optional(),
+  service: z.string().optional(),
   place: z.string(),
   before: z.string().nullable(),
   exact: z.string(),

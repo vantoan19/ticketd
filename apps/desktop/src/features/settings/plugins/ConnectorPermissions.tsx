@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -26,6 +26,9 @@ import {
   type ConnectorToolSetting,
   type PluginConnector,
 } from "@/lib/api/plugins";
+
+import { fillRead, useRead, useWrote } from "@/lib/workspace-reads";
+import { connectorToolsRead } from "./connector-reads";
 
 type Kind = ConnectorToolSetting["kind"];
 type Choice = ConnectorToolSetting["choice"];
@@ -71,27 +74,16 @@ export function ConnectorPermissions({
 }: {
   connectorId: PluginConnector["id"];
 }) {
-  const [tools, setTools] = useState<ConnectorToolSetting[] | null>(null);
+  const {
+    value: tools,
+    failure: readFailure,
+    retry,
+  } = useRead(connectorToolsRead, connectorId);
+  const wrote = useWrote();
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [saving, setSaving] = useState(false);
-  const [retry, setRetry] = useState(0);
   const [openKind, setOpenKind] = useState<Kind | null>(null);
   const prefix = useId();
-
-  useEffect(() => {
-    let current = true;
-    void pluginsClient.tools(connectorId).then(
-      (settings) => {
-        if (current) setTools(settings);
-      },
-      (reason: unknown) => {
-        if (current) setFailure(describeFailure(reason, "load tool settings"));
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [connectorId, retry]);
 
   async function choose(
     kind: Kind,
@@ -101,9 +93,15 @@ export function ConnectorPermissions({
     setSaving(true);
     setFailure(null);
     try {
-      setTools(
-        await pluginsClient.chooseTools(connectorId, kind, choice, tool),
+      const settings = await pluginsClient.chooseTools(
+        connectorId,
+        kind,
+        choice,
+        tool,
       );
+      void wrote({
+        fills: [fillRead(connectorToolsRead, connectorId, settings)],
+      });
     } catch (reason) {
       setFailure(describeFailure(reason, "save tool settings"));
     } finally {
@@ -120,17 +118,11 @@ export function ConnectorPermissions({
         ) : undefined
       }
     >
-      {failure && (
-        <FailureAlert
-          size="compact"
-          failure={failure}
-          onRetry={() => {
-            setFailure(null);
-            setRetry((count) => count + 1);
-          }}
-        />
+      {failure && <FailureAlert size="compact" failure={failure} />}
+      {readFailure && (
+        <FailureAlert size="compact" failure={readFailure} onRetry={retry} />
       )}
-      {!tools && !failure && <p role="status">Loading tool settings…</p>}
+      {!tools && !readFailure && <p role="status">Loading tool settings…</p>}
       {tools?.length === 0 && (
         <p className="text-sm text-muted-foreground">No tools are available.</p>
       )}
