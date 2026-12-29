@@ -4,8 +4,8 @@ use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt;
 use ticketd_core::{
     Automation, AutomationAgent, AutomationAgentSettings, AutomationDefinition, AutomationExample,
-    AutomationRun, AutomationRunAgain, AutomationRunScope, AutomationRunSummary, AutomationStepStatus,
-    DEFAULT_AUTOMATION_RUNS_AT_ONCE, MOST_AUTOMATION_RUNS_AT_ONCE,
+    AutomationRun, AutomationRunAgain, AutomationRunScope, AutomationRunSummary,
+    AutomationStepStatus, DEFAULT_AUTOMATION_RUNS_AT_ONCE, MOST_AUTOMATION_RUNS_AT_ONCE,
 };
 
 use crate::automation_runner::AutomationRunner;
@@ -80,7 +80,9 @@ pub fn automation_agent_connectors(
     broker: State<'_, std::sync::Arc<ticketd_connectors::reads::ReadBroker>>,
     id: String,
 ) -> Result<Vec<ticketd_connectors::reads::AutomationConnector>, String> {
-    broker.automation_connectors(&id).map_err(|error| error.to_string())
+    broker
+        .automation_connectors(&id)
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -91,7 +93,8 @@ pub fn automation_agent_choose_connector(
     tool: Option<ticketd_core::connector_calls::ConnectorToolKey>,
     enabled: bool,
 ) -> Result<Vec<ticketd_connectors::reads::AutomationConnector>, String> {
-    broker.choose_automation_connector(&id, &connector, tool, enabled)
+    broker
+        .choose_automation_connector(&id, &connector, tool, enabled)
         .map_err(|error| error.to_string())
 }
 

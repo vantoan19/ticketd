@@ -38,7 +38,9 @@ use crate::connector_calls::{AutomationConnectorEffect, automation::effects};
 #[serde(untagged)]
 pub enum AutomationRunAgain {
     Queued(Box<AutomationRun>),
-    Review { connector_effects: Vec<AutomationConnectorEffect> },
+    Review {
+        connector_effects: Vec<AutomationConnectorEffect>,
+    },
 }
 
 pub(crate) const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";

@@ -133,8 +133,22 @@ let runs: AutomationRunDetail[] = [];
 let projects: unknown[] = [];
 let runReadFailure: string | undefined;
 const connectorEffects = [
-  { id: "call-1", connector: "linear", tool: "create_issue", target: "Confirm delivery", link: null, confirmed: true },
-  { id: "call-2", connector: "linear", tool: "add_comment", target: "MOR-119", link: null, confirmed: false },
+  {
+    id: "call-1",
+    connector: "linear",
+    tool: "create_issue",
+    target: "Confirm delivery",
+    link: null,
+    confirmed: true,
+  },
+  {
+    id: "call-2",
+    connector: "linear",
+    tool: "add_comment",
+    target: "MOR-119",
+    link: null,
+    confirmed: false,
+  },
 ];
 let reviewConnectorEffects = false;
 let nextRunRead: Promise<AutomationRunDetail> | undefined;
@@ -328,7 +342,9 @@ test("a run that needs attention opens on the canvas with each step's status and
 
 test("Run again asks the person to review confirmed and unclear connector changes", async () => {
   reviewConnectorEffects = true;
-  runs = [run({ status: "needs_attention", ended_at: new Date().toISOString() })];
+  runs = [
+    run({ status: "needs_attention", ended_at: new Date().toISOString() }),
+  ];
   await openRun();
 
   fireEvent.click(screen.getByRole("button", { name: "Run again" }));
@@ -338,7 +354,9 @@ test("Run again asks the person to review confirmed and unclear connector change
   expect(within(review).getByText("Not confirmed")).toBeTruthy();
   expect(runs).toHaveLength(1);
   fireEvent.click(within(review).getByRole("button", { name: "Run again" }));
-  await waitFor(() => expect(runs.map(({ id }) => id)).toEqual(["run-2", "run-1"]));
+  await waitFor(() =>
+    expect(runs.map(({ id }) => id)).toEqual(["run-2", "run-1"]),
+  );
   expect(invoke).toHaveBeenCalledWith("automation_run_again", {
     id: "run-1",
     reviewed: connectorEffects,

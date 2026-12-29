@@ -5,7 +5,9 @@ use std::borrow::Cow;
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
-use super::{CHANGE_STEP_RECORD, CallState, CallStep, ConnectorToolKey, ToolChoice, policy};
+use super::{
+    CHANGE_STEP_RECORD, CallState, CallStep, ConnectorToolKey, ToolChoice, automation, policy,
+};
 use crate::{
     ChatObservation, ChatOwner, ChatToolState, Error, Workspace,
     chats::journal::workspace_generation,
@@ -199,9 +201,14 @@ pub struct NewChange {
 }
 
 pub enum ChangeStart {
-    Opened { prior_uncertain: Option<Uuid>, choice: ToolChoice },
+    Opened {
+        prior_uncertain: Option<Uuid>,
+        choice: ToolChoice,
+    },
     Reused,
-    Blocked,
+    Blocked {
+        why: &'static str,
+    },
     Unavailable,
 }
 
@@ -210,7 +217,10 @@ pub enum ChangeEnd {
     Made {
         link: Option<String>,
     },
-    Blocked { why: Cow<'static, str>, next: &'static str },
+    Blocked {
+        why: Cow<'static, str>,
+        next: &'static str,
+    },
     NotMade {
         why: Cow<'static, str>,
         next: &'static str,
@@ -295,18 +305,25 @@ impl Workspace {
                         call.target, call.owner.generation, call.fingerprint, call.place, call.review.kind.name()],
             )?;
             let choice = policy::current_choice(db, &call.review)?;
-            if shape_changed || choice == ToolChoice::Block {
-                finish(db, &id, &Terminal::from(ChangeEnd::Blocked {
-                    why: "This tool is blocked in Settings → Plugins.".into(),
-                    next: "The person can review its tool settings.",
-                }))?;
-                return Ok(ChangeStart::Blocked);
-            }
             let prior_uncertain = latest_uncertain(db, call)?;
-            if prior_uncertain.is_some() && call.owner.run_id.is_some() {
-                finish(db, &id, &Terminal::blocked())?;
-                return Ok(ChangeStart::Blocked);
+            let automation = call.owner.run_id.is_some();
+            let why = if shape_changed || choice == ToolChoice::Block {
+                Some("This tool is blocked in Settings → Plugins.")
+            } else if automation && !automation_allowed(db, call)? {
+                Some("This tool is not allowed for this Automation agent.")
+            } else if automation && prior_uncertain.is_some() {
+                Some(AUTOMATION_UNCERTAIN)
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                finish(db, &id, &Terminal::from(ChangeEnd::Blocked {
+                    why: why.into(),
+                    next: "Review the earlier call or the Automation agent’s connector choices.",
+                }))?;
+                return Ok(ChangeStart::Blocked { why });
             }
+            let choice = if automation { ToolChoice::Allow } else { choice };
             Ok(ChangeStart::Opened { prior_uncertain, choice })
         })
     }
@@ -333,18 +350,35 @@ impl Workspace {
                 return Ok(false);
             }
             let prior = latest_uncertain(db, call)?;
-            if prior != approval.and_then(|approval| approval.prior_uncertain_call) {
-                finish(db, &id, &Terminal::blocked())?;
-                return Ok(false);
-            }
-            let approved = match approval {
-                Some(approval) if approval.call_id == call.id
-                    && approval.tool_review.as_ref() == Some(&call.review) =>
-                {
-                    approval_is_current(db, &call.owner.chat_id, approval, selected)?
+            let approved = if call.owner.run_id.is_some() {
+                let why = if !automation_allowed(db, call)? {
+                    Some("This tool is no longer allowed for this Automation agent.")
+                } else if prior.is_some() {
+                    Some(AUTOMATION_UNCERTAIN)
+                } else {
+                    None
+                };
+                if let Some(why) = why {
+                    finish(db, &id, &Terminal::from(ChangeEnd::Blocked {
+                        why: why.into(),
+                        next: "Review the earlier call or the Automation agent’s connector choices.",
+                    }))?;
                 }
-                None => selected == ToolChoice::Allow && prior.is_none(),
-                _ => false,
+                approval.is_none() && why.is_none()
+            } else {
+                if prior != approval.and_then(|approval| approval.prior_uncertain_call) {
+                    finish(db, &id, &Terminal::blocked())?;
+                    return Ok(false);
+                }
+                match approval {
+                    Some(approval) if approval.call_id == call.id
+                        && approval.tool_review.as_ref() == Some(&call.review) =>
+                    {
+                        approval_is_current(db, &call.owner.chat_id, approval, selected)?
+                    }
+                    None => selected == ToolChoice::Allow && prior.is_none(),
+                    _ => false,
+                }
             };
             if !approved {
                 return Ok(false);
@@ -543,16 +577,29 @@ fn ensure_generation(db: &Connection, owner: &ChangeOwner) -> Result<(), Error> 
     Ok(())
 }
 
+const AUTOMATION_UNCERTAIN: &str =
+    "An earlier change at this place was not confirmed. This Automation cannot change it again.";
+
+fn automation_allowed(db: &Connection, call: &NewChange) -> Result<bool, Error> {
+    let Some((run, agent)) = call.owner.run_id.as_deref().zip(call.agent_id.as_deref()) else {
+        return Ok(false);
+    };
+    automation::allowed(db, &call.owner.chat_id, run, agent, &call.review)
+}
+
 fn latest_uncertain(db: &Connection, call: &NewChange) -> Result<Option<Uuid>, Error> {
-    let prior = db.query_row(
-        "SELECT id FROM connector_calls
-         WHERE connector = ?1 AND tool = ?2 AND place = ?3 AND id <> ?4
+    let prior = db
+        .query_row(
+            "SELECT id FROM connector_calls
+         WHERE connector = ?1 AND place = ?2 AND id <> ?3
            AND state IN ('not_confirmed', 'sending')
          ORDER BY state = 'sending' DESC, ended_at DESC, rowid DESC LIMIT 1",
-        params![call.connector, call.tool, call.place, call.id.to_string()],
-        |row| row.get::<_, String>(0),
-    ).optional()?;
-    prior.map(|id| Uuid::parse_str(&id).map_err(|error| Error::Chat(error.to_string())))
+            params![call.connector, call.place, call.id.to_string()],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?;
+    prior
+        .map(|id| Uuid::parse_str(&id).map_err(|error| Error::Chat(error.to_string())))
         .transpose()
 }
 
@@ -566,8 +613,12 @@ fn approval_is_current(
         "SELECT EXISTS (SELECT 1 FROM chat_interactions WHERE id = ?1 AND chat_id = ?2
            AND kind = 'connector_approval' AND state = 'answered' AND reason = ?3
            AND (response = 'allow' OR (?4 AND response = 'always_allow')))",
-        params![approval.interaction_id(), chat, serde_json::to_string(approval)?,
-            approval.always_allow && selected == ToolChoice::Allow],
+        params![
+            approval.interaction_id(),
+            chat,
+            serde_json::to_string(approval)?,
+            approval.always_allow && selected == ToolChoice::Allow
+        ],
         |row| row.get(0),
     )?)
 }
@@ -582,8 +633,9 @@ impl Workspace {
         let selected = self.connector_tool_choice(key)?;
         match (selected, approval) {
             (ToolChoice::Allow, _) => Ok(true),
-            (ToolChoice::Ask, Some(approval)) if approval.tool_review.as_ref() == Some(key) =>
-                approval_is_current(&self.connection, chat, approval, selected),
+            (ToolChoice::Ask, Some(approval)) if approval.tool_review.as_ref() == Some(key) => {
+                approval_is_current(&self.connection, chat, approval, selected)
+            }
             _ => Ok(false),
         }
     }
@@ -594,12 +646,14 @@ pub(crate) fn remember_approval(
     chat: &str,
     interaction: &str,
 ) -> Result<bool, Error> {
-    let payload = db.query_row(
-        "SELECT reason FROM chat_interactions WHERE id = ?1 AND chat_id = ?2
+    let payload = db
+        .query_row(
+            "SELECT reason FROM chat_interactions WHERE id = ?1 AND chat_id = ?2
           AND kind = 'connector_approval' AND state = 'pending'",
-        params![interaction, chat],
-        |row| row.get::<_, String>(0),
-    ).optional()?;
+            params![interaction, chat],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?;
     let Some(approval) = payload
         .map(|payload| serde_json::from_str::<ConnectorApproval>(&payload))
         .transpose()?

@@ -1,10 +1,12 @@
 //! Connector choices on this computer, independent of an Agent's Chat permissions.
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Error, Workspace, backup::table_exists, connector_setup::ToolKind,
+    Error, Workspace,
+    backup::table_exists,
+    connector_setup::ToolKind,
     format::{ChangeToken::Unchanged, Table, named::Migration},
 };
 
@@ -139,8 +141,7 @@ impl Workspace {
     ) -> Result<bool, Error> {
         allowed(&self.connection, chat, run, agent, key)
     }
-
-} 
+}
 
 pub(crate) fn effects(db: &Connection, run: &str) -> Result<Vec<AutomationConnectorEffect>, Error> {
     let mut query = db.prepare_cached(
@@ -196,15 +197,31 @@ pub(super) fn allowed(
     {
         return Ok(false);
     }
+    let running: Option<(String, String)> = db
+        .query_row(
+            "SELECT step.step_id, run.definition FROM chats AS chat
+         JOIN automation_run_steps AS step ON step.chat_id = chat.id
+         JOIN automation_runs AS run ON run.id = step.run_id
+         WHERE chat.id = ?1 AND NOT chat.trashed AND chat.automation_run_id = ?2
+           AND run.id = ?2 AND run.status = 'running' AND step.status = 'running'",
+            params![chat, run],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((step, definition)) = running else {
+        return Ok(false);
+    };
+    let definition: crate::AutomationDefinition = serde_json::from_str(&definition)?;
+    let matches_agent = crate::automations::find_step(&definition.steps, &step).is_some_and(|step| {
+        matches!(&step.action, crate::StepAction::RunAgent { agent_id: Some(expected), .. } if expected == agent)
+    });
+    if !matches_agent || key.kind == ToolKind::Read {
+        return Ok(matches_agent);
+    }
     Ok(db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM chats AS chat
-             JOIN automation_run_steps AS step ON step.chat_id = chat.id
-             JOIN automation_runs AS run ON run.id = step.run_id
-             WHERE chat.id = ?1 AND NOT chat.trashed AND chat.automation_run_id = ?2
-               AND run.id = ?2 AND run.status = 'running' AND step.status = 'running')
-             AND (?3 OR EXISTS(SELECT 1 FROM automation_connector_choices
-                 WHERE agent_id = ?4 AND connector = ?5 AND tool = ?6 AND revision = ?7))",
-        params![chat, run, key.kind == ToolKind::Read, agent, key.connector, key.tool, key.revision],
+        "SELECT EXISTS(SELECT 1 FROM automation_connector_choices
+         WHERE agent_id = ?1 AND connector = ?2 AND tool = ?3 AND revision = ?4)",
+        params![agent, key.connector, key.tool, key.revision],
         |row| row.get(0),
     )?)
 }
@@ -221,9 +238,8 @@ pub(crate) fn retain(restored: &mut Connection, current: &Connection) -> Result<
     if !table_exists(current, "automation_connector_choices")? {
         return Ok(());
     }
-    let mut query = current.prepare(
-        "SELECT agent_id, connector, tool, revision FROM automation_connector_choices",
-    )?;
+    let mut query = current
+        .prepare("SELECT agent_id, connector, tool, revision FROM automation_connector_choices")?;
     let mut rows = query.query([])?;
     if let Some(first) = rows.next()? {
         if !table_exists(restored, "automation_connector_choices")? {
@@ -237,8 +253,10 @@ pub(crate) fn retain(restored: &mut Connection, current: &Connection) -> Result<
                  SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (
                      SELECT 1 FROM automation_agents WHERE id = ?1 AND NOT trashed)",
                 params![
-                    choice.get::<_, String>(0)?, choice.get::<_, String>(1)?,
-                    choice.get::<_, String>(2)?, choice.get::<_, String>(3)?
+                    choice.get::<_, String>(0)?,
+                    choice.get::<_, String>(1)?,
+                    choice.get::<_, String>(2)?,
+                    choice.get::<_, String>(3)?
                 ],
             )?;
             row = rows.next()?;

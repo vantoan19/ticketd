@@ -4,12 +4,12 @@ pub(crate) mod automation;
 pub(crate) mod changes;
 pub use automation::{AutomationConnectorChoice, AutomationConnectorEffect};
 pub(crate) mod policy;
-pub use policy::{ConnectorToolKey, ConnectorToolSetting, ReviewedConnectorTool, ToolChoice};
 pub use changes::{
     ChangeEnd, ChangeOwner, ChangeRecord, ChangeStart, ConnectorApproval, ConnectorApprovalPreview,
     ConnectorChangePassage, NewChange,
 };
 pub(crate) use changes::{attach_later_notes, read_later_notes, settle_later_notes};
+pub use policy::{ConnectorToolKey, ConnectorToolSetting, ReviewedConnectorTool, ToolChoice};
 
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
