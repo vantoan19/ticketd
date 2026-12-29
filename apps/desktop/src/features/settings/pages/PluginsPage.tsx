@@ -22,7 +22,9 @@ import { pluginsClient, type PluginConnector } from "@/lib/api/plugins";
 import "@/features/settings/plugins/plugins.css";
 
 function hasSavedSignIn(connector: PluginConnector) {
-  return connector.sign_in === "api_key" && connector.status !== "disconnected";
+  return (
+    connector.sign_in !== "github_cli" && connector.status !== "disconnected"
+  );
 }
 
 type Directory =
@@ -44,6 +46,7 @@ export function PluginsPage({
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const dialogOpener = useRef<HTMLButtonElement>(null);
   const directoryOpener = useRef<HTMLButtonElement>(null);
+  const detailAfterDialog = useRef<PluginConnector["id"] | null>(null);
   useEffect(() => {
     let current = true;
     void pluginsClient.list().then(
@@ -90,6 +93,9 @@ export function PluginsPage({
     if (updated.status === "disconnected") {
       dialogOpener.current = directoryOpener.current;
       setDetailId(null);
+    } else if (updated.uses_browser) {
+      directoryOpener.current ??= dialogOpener.current;
+      detailAfterDialog.current = updated.id;
     }
     closeDialog();
   }
@@ -179,7 +185,14 @@ export function PluginsPage({
           open={dialog.open}
           returnFocus={dialogOpener}
           onClose={closeDialog}
-          onExitComplete={() => setDialog(null)}
+          onExitComplete={() => {
+            setDialog(null);
+            const next = detailAfterDialog.current;
+            if (next) {
+              detailAfterDialog.current = null;
+              setDetailId(next);
+            }
+          }}
           onSaved={saveConnector}
         />
       )}

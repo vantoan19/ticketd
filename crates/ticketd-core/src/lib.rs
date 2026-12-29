@@ -203,6 +203,7 @@ pub use plan_work::{
 };
 pub mod connector_setup;
 pub mod keys;
+pub mod loopback;
 mod retry;
 pub mod source;
 pub mod sync;

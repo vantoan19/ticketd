@@ -93,10 +93,14 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
   how Agents can use its tools. GitHub displays its existing `gh` sign-in.
   ticketd checks a pasted Linear key with the service before saving it. A
   refused check leaves the current sign-in intact.
+- **Browser sign-in:** Linear also supports signing in through the system
+  browser. ticketd discovers and displays the sign-in host before opening the
+  page. You can open it again or cancel while ticketd waits. It saves the
+  browser sign-in only after verifying access to the connector.
 - **Device-local credentials:** Each connector has one sign-in. Keys live in
   the operating system keychain, with a session-only fallback if Linux has no
-  Secret Service. The connector shows the account and workspace. Disconnect
-  removes the local sign-in. A locked keychain can delay deletion of the
+  Secret Service. For a pasted Linear key, the connector shows the verified
+  account and workspace. Disconnect removes the local sign-in. A locked keychain can delay deletion of the
   unlinked key until startup.
 - **Portability:** Connector credentials and sign-in details stay out of sync,
   exports and backups. Restoring a backup preserves the sign-ins already on

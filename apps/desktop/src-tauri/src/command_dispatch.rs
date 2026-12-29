@@ -169,6 +169,10 @@ pub(crate) fn window_may_call(label: &str, command: &str) -> bool {
             | "list_plugin_connectors"
             | "connect_plugin_connector"
             | "disconnect_plugin_connector"
+            | "prepare_plugin_connector_browser"
+            | "open_plugin_connector_browser"
+            | "finish_plugin_connector_browser"
+            | "cancel_plugin_connector_browser"
     ) {
         return label == "main";
     }
