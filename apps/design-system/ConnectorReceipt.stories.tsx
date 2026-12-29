@@ -7,6 +7,7 @@ import "@/features/chats/rich-blocks.css";
 const meta = {
   title: "Product Examples/Connector receipts",
   component: ConnectorReceipt,
+  tags: ["autodocs"],
   parameters: {
     docs: {
       description: {

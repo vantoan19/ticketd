@@ -518,7 +518,7 @@ mod tests {
         .unwrap();
         // The production folder still requires HTTPS. This test sends the same
         // protocol and headers to a synthetic loopback endpoint.
-        adapter.endpoint = address;
+        adapter.endpoint = Some(address);
         let pending = session
             .read(|workspace| {
                 workspace.begin_folder_connector_sign_in(approved.clone(), &entry, BTreeMap::new())

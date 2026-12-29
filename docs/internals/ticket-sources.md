@@ -35,6 +35,28 @@ diagnostics. Local result acceptance uses the same approval under a shared
 registry lock acquired before the Workspace write lock. Installation probes
 and shutdown waits use neither lock.
 
+## Program plugins
+
+An approved Agent Plugins folder can declare a ticket source on one stdio
+server. The source adapter translates the ticket-only MCP tools into the
+existing source port. It reads the same approved inventory as plugin setup,
+checks live tools before each read, and uses a distinct process for each
+ticket source connection and for the Connector. Each read has 60 seconds
+after initialization. Discovery follows the program's continuation even when
+a page is empty. The engine bounds discovery to 200 pages across at most 25
+selected places. A marked refusal for one place leaves other places readable.
+
+The adapter namespaces issue IDs and discovery partitions by the normalized
+installation URL, including its path. The program still receives its own
+opaque ID for a lookup. A plugin with a configurable tracker should declare
+the installation address in a plain sign-in field.
+
+A person can explicitly select the checked sign-in from the other use of the
+same approved server. The sign-in choice is bound to the approval generation,
+saved connection revision, account and reference set. The two uses link the
+same keychain references and can replace their own sign-ins independently.
+Keys deletes a shared key only after the last reference is removed.
+
 ## Saving credentials
 
 Core Keys keeps the original source references and OS keychain entry names.

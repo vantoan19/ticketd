@@ -33,6 +33,8 @@ impl Store {
     }
 
     pub(crate) fn plugin_store(&self) -> Self {
+        // An older source extension may still have an installed folder
+        // named for its ID directly under this registry.
         Self::new(self.folder.join(".agent-plugins"))
     }
 

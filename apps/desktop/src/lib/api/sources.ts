@@ -684,16 +684,14 @@ export const sourcesClient = {
     );
   },
   async pluginSignIn(provider: string, approvalRevision: string) {
-    return pluginSignInChoiceSchema
-      .nullable()
-      .parse(
-        await structured(
-          invoke("plugin_source_connector_sign_in", {
-            provider,
-            approvalRevision,
-          }),
-        ),
-      );
+    return pluginSignInChoiceSchema.nullable().parse(
+      await structured(
+        invoke("plugin_source_connector_sign_in", {
+          provider,
+          approvalRevision,
+        }),
+      ),
+    );
   },
   async options(
     provider: string,

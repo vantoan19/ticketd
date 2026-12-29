@@ -539,12 +539,17 @@ fi
             fs::write(&file, FIXTURE).unwrap();
             fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
             let root = tempfile::tempdir().unwrap();
-            let extension_path = root.path().join("extensions");
-            let registry = ExtensionRegistry::new(extension_path.clone()).plugins();
+            let registry = ExtensionRegistry::new(root.path().join("extensions")).plugins();
             let approved = registry
                 .add(registry.prepare(origin.path()).unwrap())
                 .unwrap();
-            let data = extension_path.join(".agent-plugins/plugin-data/local-program");
+            let data = approved
+                .installed
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .join("plugin-data/local-program");
             assert!(!data.exists(), "approval does not start the program");
             Self {
                 _origin: origin,
