@@ -116,13 +116,7 @@ impl FolderRemote {
 
     pub(crate) async fn open_program(&self, given: Given<'_>) -> Result<Program, StartError> {
         self.registry
-            .program(
-                &self.plugin.folder.name,
-                &self.entry.name,
-                &self.plugin.revision,
-                Purpose::Tools,
-                given,
-            )
+            .program_at_approval(&self.plugin, &self.entry.name, Purpose::Tools, given)
             .await
     }
 
@@ -306,6 +300,11 @@ impl RemoteConnector for FolderRemote {
     }
 
     fn prepare_change(&self, tool: &str, input: Input) -> Result<PreparedChange, ReadError> {
+        if self.entry.tickets.is_some() && tool == "tickets_create" {
+            return Err(ReadError::invalid(
+                "Use the plugin’s ticket source to create an issue.",
+            ));
+        }
         let comparison = self.comparison(tool, &input);
         let action = tool.replace('_', " ");
         let target = self.service().to_owned();
@@ -344,18 +343,6 @@ impl RemoteConnector for FolderRemote {
         Ok(project(result))
     }
 }
-
-fn contains(value: &Value, secret: &str) -> bool {
-    match value {
-        Value::String(value) => value.contains(secret),
-        Value::Array(values) => values.iter().any(|value| contains(value, secret)),
-        Value::Object(fields) => fields
-            .iter()
-            .any(|(key, value)| key.contains(secret) || contains(value, secret)),
-        _ => false,
-    }
-}
-
 
 fn verify_program_listing(entry: &ServerEntry, inventory: &[Tool]) -> Result<(), Error> {
     let invalid = || ConnectorFailure::Service(SignInError::UnexpectedReply);
@@ -398,6 +385,17 @@ fn verify_program_listing(entry: &ServerEntry, inventory: &[Tool]) -> Result<(),
     Ok(())
 }
 
+fn contains(value: &Value, secret: &str) -> bool {
+    match value {
+        Value::String(value) => value.contains(secret),
+        Value::Array(values) => values.iter().any(|value| contains(value, secret)),
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(key, value)| key.contains(secret) || contains(value, secret)),
+        _ => false,
+    }
+}
+
 fn invalid_header() -> ReadError {
     ReadError {
         code: "invalid_key",
@@ -407,6 +405,9 @@ fn invalid_header() -> ReadError {
 }
 
 fn classify(entry: &ServerEntry, tool: &Tool) -> ToolKind {
+    if entry.tickets.is_some() && tool.name == "tickets_create" {
+        return ToolKind::Change;
+    }
     let annotations = tool.annotations.as_ref();
     let read = annotations.and_then(|hints| hints.read_only_hint);
     let declared = entry

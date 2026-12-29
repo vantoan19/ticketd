@@ -23,6 +23,7 @@ pub struct PluginSignInChoice {
     pub name: String,
     pub account: String,
     pub revision: String,
+    pub approval: String,
     pub settings: ConfigValues,
     pub secret_fields: Vec<String>,
 }
@@ -98,6 +99,7 @@ impl Workspace {
             name: source.name.clone(),
             account: account.name.clone(),
             revision: origin.revision().to_string(),
+            approval: plugin.approval_id(),
             settings: origin
                 .settings()
                 .ok_or_else(changed)?
@@ -124,6 +126,23 @@ impl Workspace {
         let origin = self.plugin_source_share(registry, &engine, provider, sign_in_revision)?;
         let scoped = self.bind_plugin_sign_in(&engine, provider, &id, raw, &origin)?;
         Ok(scoped.options(provider, field, query, raw)?)
+    }
+
+    pub fn check_plugin_source_with_sign_in(
+        &self,
+        registry: &ExtensionRegistry,
+        provider: &str,
+        approval_revision: &str,
+        sign_in_revision: Uuid,
+        raw: &ConfigValues,
+    ) -> Result<ConnectionInfo, Error> {
+        let engine = registry.engine_for_approval(provider, Some(approval_revision))?;
+        let id = self.next_source_connection_id(provider)?;
+        let origin = self.plugin_source_share(registry, &engine, provider, sign_in_revision)?;
+        let scoped = self.bind_plugin_sign_in(&engine, provider, &id, raw, &origin)?;
+        let verified = scoped.check_connection(provider, raw)?;
+        origin.verify_account(&verified)?;
+        Ok(verified)
     }
 
     pub fn preview_plugin_source_with_sign_in(
@@ -270,6 +289,7 @@ impl Workspace {
                 name: source.saved.name,
                 account: source.saved.account,
                 revision: source.revision,
+                approval: plugin.approval_id(),
                 settings: source
                     .saved
                     .config

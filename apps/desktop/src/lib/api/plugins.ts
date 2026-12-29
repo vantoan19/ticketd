@@ -4,6 +4,12 @@ import type { PluginConnector as ConnectorBinding } from "@/lib/api/bindings/Plu
 import { invoke } from "@/lib/api/bridge-failure";
 import { connectorCallSummarySchema } from "@/lib/api/connector-call";
 import { lazySchema } from "@/lib/api/lazy-schema";
+import { pluginSignInChoiceSchema, type PluginSignInChoice } from "./sources";
+import {
+  pluginProgramSchema,
+  signInFieldSchema,
+  type PluginProgram,
+} from "@/lib/api/plugin-folders";
 
 const linearSourcesSchema = lazySchema(() =>
   z.array(
@@ -16,14 +22,26 @@ const linearSourcesSchema = lazySchema(() =>
   ),
 );
 export type LinearSourceChoice = z.infer<typeof linearSourcesSchema>[number];
-export type PluginConnector = ConnectorBinding & {
+export type PluginConnector = Omit<ConnectorBinding, "id"> & {
+  id: string;
   linear_sources?: LinearSourceChoice[];
+  plugin_name?: string | undefined;
+  program?: PluginProgram | null | undefined;
+  plugin_display_name?: string | undefined;
+  sign_in_fields?: z.infer<typeof signInFieldSchema>[] | undefined;
 };
 
 const connectorSchema = lazySchema(() =>
   z
     .object({
-      id: z.enum(["github", "linear", "notion", "atlassian", "development"]),
+      id: z.union([
+        z.enum(["github", "linear", "notion", "atlassian", "development"]),
+        z.string().regex(/^plugin:[^:]+:.+$/),
+      ]),
+      plugin_name: z.string().optional(),
+      program: pluginProgramSchema.nullish(),
+      plugin_display_name: z.string().optional(),
+      sign_in_fields: z.array(signInFieldSchema).optional(),
       name: z.string(),
       description: z.string(),
       host: z.string().nullable(),
@@ -38,7 +56,7 @@ const connectorSchema = lazySchema(() =>
         "none_required",
       ]),
       uses_browser: z.boolean(),
-      last_used_at: z.string().optional(),
+      last_used_at: z.string().nullish(),
       linear_sources: linearSourcesSchema.optional(),
       status: z.enum([
         "disconnected",
@@ -55,7 +73,7 @@ const connectorSchema = lazySchema(() =>
     .transform(
       ({ last_used_at, linear_sources, ...connector }): PluginConnector => ({
         ...connector,
-        ...(last_used_at !== undefined && { last_used_at }),
+        ...(last_used_at != null && { last_used_at }),
         ...(linear_sources !== undefined && { linear_sources }),
       }),
     ),
@@ -140,6 +158,26 @@ export const pluginsClient = {
       }),
     );
   },
+  async programSourceSignIns(
+    connectorId: string,
+  ): Promise<PluginSignInChoice[]> {
+    return z
+      .array(pluginSignInChoiceSchema)
+      .parse(await invoke("list_program_source_sign_ins", { connectorId }));
+  },
+  async shareProgramSourceSignIn(
+    connectorId: string,
+    source: PluginSignInChoice,
+  ) {
+    return connectorSchema.parse(
+      await invoke("share_program_source_sign_in", {
+        connectorId,
+        sourceId: source.id,
+        revision: source.revision,
+        approval: source.approval,
+      }),
+    );
+  },
   async recentCalls(
     connectorId: PluginConnector["id"],
   ): Promise<RecentConnectorCall[]> {
@@ -153,6 +191,11 @@ export const pluginsClient = {
   ): Promise<PluginConnector> {
     return connectorSchema.parse(
       await invoke("connect_plugin_connector", { connectorId, key }),
+    );
+  },
+  async connectFolder(connectorId: string, values: Record<string, string>) {
+    return connectorSchema.parse(
+      await invoke("connect_folder_connector", { connectorId, values }),
     );
   },
   async prepareBrowser(

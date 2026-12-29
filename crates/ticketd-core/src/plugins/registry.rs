@@ -50,6 +50,13 @@ pub struct ApprovedPlugin {
     pub(crate) generation: Uuid,
 }
 
+impl ApprovedPlugin {
+    /// Identifies the exact approved install, including an identical folder added again.
+    pub fn approval_id(&self) -> String {
+        format!("{}@{}", self.revision, self.generation)
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Record {
     package: Uuid,
@@ -283,20 +290,14 @@ impl PluginRegistry {
         Ok(approval)
     }
 
-    pub(crate) fn program_approval_current(&self, plugin: &str, revision: &str) -> bool {
-        self.program_record(plugin, revision).is_ok()
-    }
-
-    pub(crate) fn program_generation_current(
+    pub(crate) fn program_approval_current(
         &self,
         plugin: &str,
         revision: &str,
         generation: Uuid,
     ) -> bool {
-        self.program_approval_current(plugin, revision)
-            && self
-                .program_record(plugin, revision)
-                .is_ok_and(|record| record.package == generation)
+        self.program_record(plugin, revision)
+            .is_ok_and(|record| record.package == generation)
     }
 
     /// The most recent complete listing for this approved server. Callers may

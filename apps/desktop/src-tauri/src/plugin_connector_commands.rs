@@ -219,13 +219,7 @@ pub(super) async fn complete_program_connector(
     use ticketd_core::{connector_setup::ProgramAccount, plugins::Purpose};
 
     let trial = registry
-        .try_program(
-            &plugin.folder.name,
-            &entry.name,
-            &plugin.revision,
-            Purpose::Tools,
-            pending.given(),
-        )
+        .try_program_at_approval(&plugin, &entry.name, Purpose::Tools, pending.given())
         .await
         .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
     let inventory = trial.program().tools();
@@ -234,22 +228,18 @@ pub(super) async fn complete_program_connector(
     let tools = adapter.review_inventory(&inventory).map_err(|error| {
         BridgeFailure::coded(
             error.bridge_code(),
-            "The program returned a tool list that does not match its plugin folder.",
+            "The program returned a tool list that does not match its plugin folder.".into(),
         )
     })?;
     trial.end().await;
     let account = if entry.tickets.is_some() {
         let trial = registry
-            .try_program(
-                &plugin.folder.name,
-                &entry.name,
-                &plugin.revision,
-                Purpose::Tickets,
-                pending.given(),
-            )
+            .try_program_at_approval(&plugin, &entry.name, Purpose::Tickets, pending.given())
             .await
             .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
-        let account = ProgramAccount::check(trial.program()).await?;
+        let account = ProgramAccount::check(trial.program())
+            .await
+            .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
         trial.end().await;
         Some(account)
     } else {
@@ -264,6 +254,85 @@ pub(super) async fn complete_program_connector(
         Ok(view)
     })
     .await?
+}
+
+#[tauri::command]
+async fn retry_program_connector(
+    connector_id: String,
+    sources: State<'_, SourceRegistry>,
+) -> Result<(), BridgeFailure> {
+    use ticketd_core::plugins::Purpose;
+
+    let registry = sources.plugins();
+    let find = registry.clone();
+    let (plugin, entry, sign_in) = blocking(move || {
+        let (plugin, entry) = plugin_folder_commands::find_connector(&find, &connector_id)?;
+        if entry.program().is_none() {
+            return Err(BridgeFailure::rejected(
+                "Choose a connector that runs a program.",
+            ));
+        }
+        let sign_in = open_workspace()?.program_connector_sign_in(&plugin, &entry)?;
+        Ok((plugin, entry, sign_in))
+    })
+    .await??;
+    registry
+        .end(&plugin.folder.name, &entry.name, Purpose::Tools)
+        .await;
+    registry
+        .program_at_approval(&plugin, &entry.name, Purpose::Tools, sign_in.given())
+        .await
+        .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
+    Ok(())
+}
+
+#[tauri::command]
+fn list_program_source_sign_ins(
+    sources: State<'_, SourceRegistry>,
+    connector_id: String,
+) -> Result<Vec<ticketd_core::source::PluginSignInChoice>, BridgeFailure> {
+    let (plugin, entry) =
+        plugin_folder_commands::find_connector(&sources.plugins(), &connector_id)?;
+    Ok(open_workspace()?.program_connector_source_choices(&plugin, &entry)?)
+}
+
+#[tauri::command]
+async fn share_program_source_sign_in(
+    sources: State<'_, SourceRegistry>,
+    broker: State<'_, Arc<ReadBroker>>,
+    changes: State<'_, FolderChanges>,
+    connector_id: String,
+    source_id: String,
+    revision: String,
+    approval: String,
+) -> Result<FolderConnectorView, BridgeFailure> {
+    let registry = sources.plugins();
+    let find = registry.clone();
+    let (plugin, entry, pending) = blocking(move || {
+        let (plugin, entry) = plugin_folder_commands::find_connector(&find, &connector_id)?;
+        if plugin.approval_id() != approval {
+            return Err(BridgeFailure::rejected(
+                "The plugin changed. Choose the sign-in again.",
+            ));
+        }
+        let pending = open_workspace()?.begin_program_connector_source_sign_in(
+            plugin.clone(),
+            &entry,
+            &source_id,
+            &revision,
+        )?;
+        Ok((plugin, entry, pending))
+    })
+    .await??;
+    complete_program_connector(
+        registry,
+        plugin,
+        entry,
+        pending,
+        broker.inner().clone(),
+        changes.0,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -522,6 +591,9 @@ command_family![
     list_recent_connector_calls: blocking,
     connect_plugin_connector,
     connect_folder_connector,
+    retry_program_connector,
+    list_program_source_sign_ins: blocking,
+    share_program_source_sign_in,
     share_linear_source_sign_in,
     disconnect_plugin_connector: blocking,
     prepare_plugin_connector_browser,

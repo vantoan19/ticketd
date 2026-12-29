@@ -126,6 +126,12 @@ impl RemoteRead {
                 },
             ) => response,
         };
+        let current = binding.clone();
+        tokio::task::spawn_blocking(move || current.check_current())
+            .await
+            .map_err(|_| unavailable())?
+            .map_err(credential_error)?;
+        permit.check()?;
         let answer =
             response.map_err(|error| take_error(&fail).unwrap_or_else(|| read_fault(error)))?;
         match answer {

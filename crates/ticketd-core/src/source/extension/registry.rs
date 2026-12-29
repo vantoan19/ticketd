@@ -606,7 +606,7 @@ impl Engine {
 
     /// Exact plugin approval shown when opening a ticket source.
     pub fn plugin_source_revision(&self, provider: &str) -> Option<&str> {
-        Some(&self.plugin_source(provider)?.revision)
+        Some(&self.plugin_source(provider)?.approval)
     }
 
     /// Return the approval that supplied this Engine's source description.
