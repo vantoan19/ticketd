@@ -6,7 +6,7 @@ use uuid::Uuid;
 use super::{TodayAction, TodayDelegation, TodayRecordKind, TodayTarget, TodayTodo, invalid};
 use crate::chats::journal::workspace_generation;
 use crate::format::{ChangeToken, Table, named::Migration};
-use crate::{Error, Workspace, WriteRequest, provenance};
+use crate::{ChatTurnState, Error, Workspace, WriteRequest, provenance};
 
 pub(super) const MIGRATION: Migration = Migration {
     id: "today.chat_starts",
@@ -203,7 +203,7 @@ impl Workspace {
             let returned = chat.trashed || (stopped && chat.active_turn.is_none()
                 && turn.as_ref().is_some_and(|turn| turn.ending.as_deref() == Some("stopped_by_person")));
             let answered = !returned && answer_turn.is_some_and(|id| {
-                chat.active_turn.is_none() && turn.as_ref().is_some_and(|turn| turn.id == id)
+                chat.active_turn.is_none() && turn.as_ref().is_some_and(|turn| turn.id == id && turn.state == ChatTurnState::Completed)
             });
             if !returned && !answered && chat.active_turn.is_none() {
                 return Ok(false);
@@ -212,11 +212,10 @@ impl Workspace {
                 return Ok(false);
             }
             owner.answered = answered;
-            workspace.write(None, WriteRequest::Today {
-                action: TodayAction::Delegate {
-                    row: row.to_owned(),
-                    delegation: (!returned).then_some(owner),
-                },
+            // The ownership check and sync update share this write scope.
+            workspace.apply_today(TodayAction::Delegate {
+                row: row.to_owned(),
+                delegation: (!returned).then_some(owner),
             })?;
             Ok(true)
         })

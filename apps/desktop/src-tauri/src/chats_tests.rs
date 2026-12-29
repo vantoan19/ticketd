@@ -11561,6 +11561,14 @@ async fn today_settles_a_delegated_answer_and_releases_it_when_the_chat_goes_to_
     f.chats.settle_today_delegations(&rows, &trashed);
     let row = f.core().today_todo_for_start(&started.row).unwrap();
     assert!(row.delegation.unwrap().answered);
+    f.chats.settle_today_delegations(&rows, &trashed);
+    assert_eq!(
+        f.core()
+            .today_todo_for_start(&started.row)
+            .unwrap()
+            .revision,
+        row.revision
+    );
     f.core().set_chat_trashed(&started.chat_id, true).unwrap();
     let (_, rows, trashed) = f.chats.overview_digest().unwrap();
     f.chats.settle_today_delegations(&rows, &trashed);
