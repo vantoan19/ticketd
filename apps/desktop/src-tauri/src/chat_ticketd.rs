@@ -117,6 +117,9 @@ pub fn connector_call(step: ticketd_core::connector_calls::CallStep, change: boo
     let name = match step.connector.as_str() {
         ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR => "Development",
         "linear" => "Linear",
+        "github" => "GitHub",
+        "notion" => "Notion",
+        "atlassian" => "Jira and Confluence",
         other => other,
     };
     Call {

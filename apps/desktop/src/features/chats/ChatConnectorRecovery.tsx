@@ -7,13 +7,14 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import type { ConnectorRecovery } from "@/lib/api/bindings/ConnectorRecovery";
+import { connectorName } from "@/lib/api/connector-call";
 import { pluginsClient, type PluginConnector } from "@/lib/api/plugins";
 
-const linear = { id: "linear", name: "Linear" } as const;
-
 export function ChatConnectorRecovery({
+  connectorId,
   recovery,
 }: {
+  connectorId: PluginConnector["id"];
   recovery: ConnectorRecovery;
 }) {
   const opener = useRef<HTMLButtonElement>(null);
@@ -25,7 +26,9 @@ export function ChatConnectorRecovery({
     connector: PluginConnector;
     open: boolean;
   } | null>(null);
-  const [connected, setConnected] = useState(false);
+  const [connected, setConnected] = useState<PluginConnector | null>(null);
+  const [missing, setMissing] = useState(false);
+  const name = connectorName(connectorId);
 
   async function open(button: HTMLButtonElement) {
     if (loading.current) return;
@@ -33,19 +36,23 @@ export function ChatConnectorRecovery({
     opener.current = button;
     setBusy(true);
     setFailure(null);
+    setMissing(false);
     try {
       const connectors = await pluginsClient.list();
-      const connector = connectors.find(({ id }) => id === linear.id);
+      const connector = connectors.find(({ id }) => id === connectorId);
       if (
         connector?.status === "connected" ||
         connector?.status === "session_only"
       ) {
-        showConnected();
+        setConnected(connector);
+        focusConnected();
       } else if (connector) {
         setDialog({ connector, open: true });
+      } else {
+        setMissing(true);
       }
     } catch (reason) {
-      setFailure(describeFailure(reason, "load the Linear connection"));
+      setFailure(describeFailure(reason, `load the ${name} connection`));
     } finally {
       setBusy(false);
       loading.current = false;
@@ -56,8 +63,7 @@ export function ChatConnectorRecovery({
     setDialog((current) => current && { ...current, open: false });
   }
 
-  function showConnected() {
-    setConnected(true);
+  function focusConnected() {
     requestAnimationFrame(() => connectedMessage.current?.focus());
   }
 
@@ -70,15 +76,21 @@ export function ChatConnectorRecovery({
           tabIndex={-1}
           ref={connectedMessage}
         >
-          Connected to Linear. Ask your agent to continue when you’re ready.
+          Connected to {connected.name}. Ask your agent to continue when you’re
+          ready.
         </p>
       ) : (
         <ConnectorRecoveryCard
-          connector={linear}
+          connector={{ id: connectorId, name }}
           recovery={recovery}
           busy={busy}
           onConnect={(button) => void open(button)}
         />
+      )}
+      {missing && (
+        <p className="text-sm text-muted-foreground" role="status">
+          This connector is unavailable. Check Settings → Plugins.
+        </p>
       )}
       {failure && <FailureAlert size="compact" failure={failure} />}
       {dialog && (
@@ -88,13 +100,13 @@ export function ChatConnectorRecovery({
           open={dialog.open}
           returnFocus={opener}
           onClose={close}
-          onSaved={() => {
-            setConnected(true);
+          onSaved={(updated) => {
+            setConnected(updated);
             close();
           }}
           onExitComplete={() => {
             setDialog(null);
-            if (connected) showConnected();
+            if (connected) focusConnected();
           }}
         />
       )}

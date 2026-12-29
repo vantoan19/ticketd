@@ -16,6 +16,10 @@ export function connectorName(connector: string) {
       return "Linear";
     case "github":
       return "GitHub";
+    case "notion":
+      return "Notion";
+    case "atlassian":
+      return "Jira and Confluence";
     case "development":
       return "Development";
     default:
