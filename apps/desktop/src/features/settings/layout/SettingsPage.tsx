@@ -1,5 +1,5 @@
 import { ShellNoticeSlot } from "@/components/ui/list-header";
-import { Fragment, useEffect, useRef, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, type ReactNode } from "react";
 import {
   ChevronDown,
   ChevronLeft,
@@ -83,6 +83,7 @@ export function SettingsPage({
   children: ReactNode;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const descriptionId = useId();
   const shell = useRef<HTMLDivElement>(null);
   // Whether the person's last focus or press was on this page.
   const inside = useRef(false);
@@ -237,9 +238,20 @@ export function SettingsPage({
               )}
               <li aria-current="page">
                 {compactHeader ? (
-                  <h1 ref={heading} tabIndex={-1}>
-                    {title}
-                  </h1>
+                  <>
+                    <h1
+                      ref={heading}
+                      tabIndex={-1}
+                      aria-describedby={lede ? descriptionId : undefined}
+                    >
+                      {title}
+                    </h1>
+                    {lede && (
+                      <span id={descriptionId} className="sr-only">
+                        {lede}
+                      </span>
+                    )}
+                  </>
                 ) : (
                   label
                 )}

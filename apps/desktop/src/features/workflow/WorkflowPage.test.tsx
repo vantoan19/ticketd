@@ -171,6 +171,12 @@ test("Settings opens Workflow on Workspace and selecting a Project reads its own
   expect(
     await screen.findByText("The Workspace uses the built-in statuses."),
   ).toBeTruthy();
+  expect(
+    screen.getByRole("heading", {
+      name: "Workflow",
+      description: "See statuses and fields for this Workspace or a Project.",
+    }),
+  ).toBeTruthy();
   await waitFor(() =>
     expect(bridge.ticketReads).toContainEqual(
       expect.objectContaining({
