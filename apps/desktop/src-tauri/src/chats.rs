@@ -973,29 +973,67 @@ fn ticket_links(
     Ok(links)
 }
 
-fn links(workspace: &Workspace, chat_id: &str) -> Result<Vec<LinkedRecord>, ticketd_core::Error> {
+fn links_from_records(
+    workspace: &Workspace,
+    chat: &Chat,
+    projects: &[Project],
+    records: &[ticketd_core::ChatLinkedRecord],
+) -> Result<Vec<LinkedRecord>, ticketd_core::Error> {
+    let tickets_by_id: HashMap<String, ChatListTicket> =
+        if records.iter().any(|r| r.kind == ChatLinkKind::Ticket) {
+            workspace
+                .chat_list_tickets(std::slice::from_ref(chat))?
+                .into_iter()
+                .flatten()
+                .map(|ticket| (ticket.id.clone(), ticket))
+                .collect()
+        } else {
+            HashMap::new()
+        };
     let mut links = Vec::new();
-    for record in workspace.chat_linked_records(chat_id)? {
-        links.push(match (record.kind, record.reference) {
+    for record in records {
+        links.push(match (record.kind, record.reference.as_deref()) {
             (ChatLinkKind::Ticket, Some(reference)) => {
-                linked_ticket(workspace, record.id, reference, record.title)?
+                if let Some(ticket) = tickets_by_id.get(&record.id) {
+                    LinkedRecord::Ticket {
+                        id: ticket.id.clone(),
+                        reference: ticket.reference.clone(),
+                        title: ticket.title.clone(),
+                        status: status_name(ticket.status)?,
+                    }
+                } else {
+                    linked_ticket(
+                        workspace,
+                        record.id.clone(),
+                        reference.to_owned(),
+                        record.title.clone(),
+                    )?
+                }
             }
             // A ticket always has a reference; without one there is nothing to open.
             (ChatLinkKind::Ticket, None) => continue,
             (ChatLinkKind::Document, _) => LinkedRecord::Document {
-                id: record.id,
-                title: record.title,
+                id: record.id.clone(),
+                title: record.title.clone(),
             },
             (ChatLinkKind::Plan, _) => LinkedRecord::Plan {
-                id: record.id,
-                title: record.title,
+                id: record.id.clone(),
+                title: record.title.clone(),
             },
             (ChatLinkKind::Project, _) => {
-                let project = workspace.show_project(&record.id)?;
-                LinkedRecord::Project {
-                    id: record.id,
-                    title: project_title(&project),
-                    archived: project.archived,
+                if let Some(project) = projects.iter().find(|project| project.id == record.id) {
+                    LinkedRecord::Project {
+                        id: record.id.clone(),
+                        title: project_title(project),
+                        archived: project.archived,
+                    }
+                } else {
+                    let project = workspace.show_project(&record.id)?;
+                    LinkedRecord::Project {
+                        id: record.id.clone(),
+                        title: project_title(&project),
+                        archived: project.archived,
+                    }
                 }
             }
         });
@@ -1153,9 +1191,9 @@ fn surroundings(
             retention: if other.archived { "archived" } else { "active" },
         })
         .collect();
-    let chat_links = links(workspace, &chat.id)?;
-    let trashed_links = workspace
-        .chat_linked_records(&chat.id)?
+    let linked_records = workspace.chat_linked_records(&chat.id)?;
+    let chat_links = links_from_records(workspace, chat, &projects, &linked_records)?;
+    let trashed_links = linked_records
         .into_iter()
         .filter(|record| record.trashed)
         .map(|record| record.id)
@@ -1173,7 +1211,11 @@ fn surroundings(
         (Some(source_id), Some(message_id)) => {
             let (title, retention, available) = match workspace.chat(source_id) {
                 Ok(source) => {
-                    let source_links = links(workspace, source_id).unwrap_or_default();
+                    let source_records =
+                        workspace.chat_linked_records(source_id).unwrap_or_default();
+                    let source_links =
+                        links_from_records(workspace, &source, &projects, &source_records)
+                            .unwrap_or_default();
                     let source_around = Surroundings {
                         links: source_links,
                         ..Surroundings::default()
@@ -1429,6 +1471,12 @@ fn join_response_text(first: &str, next: &str) -> String {
     format!("{first}{gap}{next}")
 }
 
+fn item_digest(item: &Item) -> Option<[u8; 32]> {
+    use sha2::Digest;
+    let bytes = serde_json::to_vec(item).ok()?;
+    Some(sha2::Sha256::digest(&bytes).into())
+}
+
 /// What a view's feed remembers between updates.
 struct View {
     id: u64,
@@ -1444,8 +1492,9 @@ struct View {
     records: HashMap<String, ChatItem>,
     state: ChatState,
     sequence: u64,
-    /// The item last sent under each id, so an unchanged one is not sent again.
-    sent: HashMap<String, Value>,
+    /// SHA-256 digest of the JSON last sent under each item id, so unchanged items are skipped
+    /// without retaining cloned `serde_json::Value` trees.
+    sent: HashMap<String, [u8; 32]>,
     /// Last known Workspace data, also used to project live state during contention.
     around: Surroundings,
     around_stale: bool,
@@ -1493,6 +1542,7 @@ struct BuiltRows {
 }
 
 /// One Chat's row, with the live state and check it was built with.
+#[derive(Clone)]
 struct BuiltRow {
     live: ChatLive,
     checked: Option<String>,
@@ -2227,7 +2277,7 @@ impl Chats {
     fn row_history(&self, workspace: &Workspace, chat_id: &str) -> Outcome<Arc<RowHistory>> {
         // Read first: a write after it is caught by the next call.
         let (generation, sequence) = workspace.chat_change_cursor()?;
-        {
+        let stale_since = {
             let mut histories = lock(&self.row_histories);
             if histories.workspace != generation {
                 *histories = RowHistories {
@@ -2235,15 +2285,34 @@ impl Chats {
                     sequence,
                     kept: HashMap::new(),
                 };
+                None
             } else if histories.sequence < sequence {
-                if !histories.kept.is_empty() {
-                    for (changed, _) in workspace.chats_changed_since(histories.sequence)? {
-                        histories.kept.remove(&changed);
-                    }
+                if histories.kept.is_empty() {
+                    histories.sequence = sequence;
+                    None
+                } else {
+                    Some(histories.sequence)
+                }
+            } else {
+                if let Some(kept) = histories.kept.get(chat_id) {
+                    return Ok(kept.clone());
+                }
+                None
+            }
+        };
+        if let Some(since) = stale_since {
+            let changed = workspace.chats_changed_since(since)?;
+            let mut histories = lock(&self.row_histories);
+            if histories.workspace == generation && histories.sequence == since {
+                for (chat, _) in changed {
+                    histories.kept.remove(&chat);
                 }
                 histories.sequence = sequence;
             }
-            if let Some(kept) = histories.kept.get(chat_id) {
+            if histories.workspace == generation
+                && histories.sequence >= sequence
+                && let Some(kept) = histories.kept.get(chat_id)
+            {
                 return Ok(kept.clone());
             }
         }
@@ -2325,28 +2394,54 @@ impl Chats {
     pub fn overview_digest(&self) -> Outcome<(Overview, Vec<Summary>, Vec<Summary>)> {
         let workspace = self.workspace()?;
         let live = self.live_states();
-        let mut built = lock(&self.built_rows);
         let projects = self.projects.borrow().clone();
-        let projects_changed = !Arc::ptr_eq(&built.projects, &projects);
         // Read first: a write after it is caught by the next call.
         let (generation, sequence) = workspace.chat_change_cursor()?;
-        if built.workspace != generation {
-            built.rows.clear();
-        }
+        let (mut prev_rows, prev_sequence, projects_changed) = {
+            let built = lock(&self.built_rows);
+            let projects_changed = !Arc::ptr_eq(&built.projects, &projects);
+            let prev_rows = if built.workspace == generation {
+                built.rows.clone()
+            } else {
+                HashMap::new()
+            };
+            (prev_rows, built.sequence, projects_changed)
+        };
         // With no row kept there is none to drop.
-        let changed: HashSet<String> = if built.rows.is_empty() {
+        let changed: HashSet<String> = if prev_rows.is_empty() {
             HashSet::new()
         } else {
-            let changed = workspace.chats_changed_since(built.sequence)?;
+            let changed = workspace.chats_changed_since(prev_sequence)?;
             changed.into_iter().map(|(chat_id, _)| chat_id).collect()
         };
         let users = folder_users(&workspace)?;
         let trashed = workspace.list_chats(ChatListFilter::Trashed)?;
+        let mut stale_chats = Vec::new();
+        for chat in users.iter().chain(trashed.iter()) {
+            let chat_live = live.get(&chat.id).cloned().unwrap_or_else(ChatLive::idle);
+            let checked = self.checked(&chat.id);
+            let fresh = prev_rows.get(&chat.id).is_some_and(|row| {
+                !changed.contains(&chat.id) && row.live == chat_live && row.checked == checked
+            });
+            if !fresh {
+                stale_chats.push(chat.clone());
+            }
+        }
+        let mut stale_tickets: HashMap<String, Vec<ChatListTicket>> = if stale_chats.is_empty() {
+            HashMap::new()
+        } else {
+            workspace
+                .chat_list_tickets(&stale_chats)?
+                .into_iter()
+                .zip(stale_chats.iter())
+                .map(|(tickets, chat)| (chat.id.clone(), tickets))
+                .collect()
+        };
         let mut kept = HashMap::new();
         let mut row = |chat: &Chat| -> Outcome<Summary> {
             let live = live.get(&chat.id).cloned().unwrap_or_else(ChatLive::idle);
             let checked = self.checked(&chat.id);
-            let summary = match built.rows.remove(&chat.id) {
+            let summary = match prev_rows.remove(&chat.id) {
                 Some(mut row)
                     if !changed.contains(&chat.id)
                         && row.live == live
@@ -2357,7 +2452,10 @@ impl Chats {
                     }
                     row.summary
                 }
-                _ => self.summary(&workspace, chat, &projects, &live, None)?,
+                _ => {
+                    let tickets = stale_tickets.remove(&chat.id);
+                    self.summary(&workspace, chat, &projects, &live, tickets)?
+                }
             };
             kept.insert(
                 chat.id.clone(),
@@ -2371,12 +2469,15 @@ impl Chats {
         };
         let rows = users.iter().map(&mut row).collect::<Outcome<Vec<_>>>()?;
         let trashed = trashed.iter().map(&mut row).collect::<Outcome<Vec<_>>>()?;
-        *built = BuiltRows {
-            workspace: generation,
-            sequence,
-            projects,
-            rows: kept,
-        };
+        let mut built = lock(&self.built_rows);
+        if built.workspace != generation || sequence >= built.sequence {
+            *built = BuiltRows {
+                workspace: generation,
+                sequence,
+                projects,
+                rows: kept,
+            };
+        }
         Ok((overview_of(&rows), rows, trashed))
     }
 
@@ -3248,134 +3349,143 @@ impl Chats {
         let (attached, subscription) = host
             .attach_with_history(chat_id, history_start, load_earlier)
             .await?;
-        self.check_restore_generation(restore_generation)?;
-        let history_start = attached.snapshot.items.first().map(ChatItem::position);
-        let mut tracker =
-            Tracker::from_snapshot(&attached.snapshot.items, &attached.snapshot.sub_agents)
-                .with_background_tasks(&attached.snapshot.background_tasks);
-        let mut chat = attached.snapshot.chat;
-        let mut workspace = self.workspace();
-        self.check_restore_generation(restore_generation)?;
-        let stored = match &workspace {
-            Ok(workspace) => Some(workspace),
-            Err(failure)
-                if seen_workspace_locked(failure)
-                    && (attached.live.running || attached.live.saving) =>
-            {
-                None
-            }
-            Err(failure) => return Err(failure.clone()),
-        };
-        let around_stale = stored.is_none();
-        // The Steps sub-agents ran before this history only add to counts, so the feed reads
-        // them once the view has its answer.
-        tracker.steps_unread_before = history_start
-            .filter(|_| attached.snapshot.earlier && !attached.snapshot.sub_agents.is_empty());
-        let around = if let Some(workspace) = stored {
-            let mut around = surroundings(
-                workspace,
-                &chat,
-                self.checked(chat_id),
-                &attached.live,
-                &self.missing_folders,
-            )?;
-            around.branch = folder_probe::branch(Path::new(&chat.execution_folder));
-            around
-        } else {
-            let messages = attached.snapshot.items.iter().filter_map(|item| {
-                let ChatItem::Message(message) = item else {
-                    return None;
-                };
-                Some(message.clone())
-            });
-            Surroundings {
-                queue: visible_queue(messages, &attached.live),
-                ..self.live_surroundings(&chat)
-            }
-        };
-        let fresh = self.fresh(chat_id);
-        let items: Vec<Item> = attached
-            .snapshot
-            .items
-            .iter()
-            .flat_map(|record| {
-                let shown = chat_view::items(record, &chat, &attached.live, fresh, &tracker);
-                if let ChatItem::Tool(tool) = record
-                    && !attached.preview_tool_ids.contains(&tool.id)
+        let chats = Arc::clone(self);
+        let chat_id_owned = chat_id.to_owned();
+        let (view, opened_snapshot, seen) = blocking(move || -> Outcome<_> {
+            chats.check_restore_generation(restore_generation)?;
+            let history_start = attached.snapshot.items.first().map(ChatItem::position);
+            let mut tracker =
+                Tracker::from_snapshot(&attached.snapshot.items, &attached.snapshot.sub_agents)
+                    .with_background_tasks(&attached.snapshot.background_tasks);
+            let mut chat = attached.snapshot.chat;
+            let mut workspace = chats.workspace();
+            chats.check_restore_generation(restore_generation)?;
+            let stored = match &workspace {
+                Ok(workspace) => Some(workspace),
+                Err(failure)
+                    if seen_workspace_locked(failure)
+                        && (attached.live.running || attached.live.saving) =>
                 {
-                    tracker.release_saved_output(record, &shown);
+                    None
                 }
-                shown
-            })
-            .map(|item| match stored {
-                Some(workspace) => with_gone(workspace, item),
-                None => item,
-            })
-            .collect();
-        let sent = items
-            .iter()
-            .filter_map(|item| {
-                let item = serde_json::to_value(item).ok()?;
-                Some((item["id"].as_str()?.to_owned(), item))
-            })
-            .collect();
-        let id = self.next_feed.fetch_add(1, Ordering::SeqCst);
-        let (resync, resynced) = oneshot::channel();
-        let (earlier, earlier_pages) = mpsc::channel(1);
-        let (seen, seen_pending) = {
-            let restore = lock(&self.restore_state);
-            if restore.replacing || restore.generation != restore_generation {
-                return Err(failed(RESTORING_WORKSPACE));
+                Err(failure) => return Err(failure.clone()),
+            };
+            let around_stale = stored.is_none();
+            // The Steps sub-agents ran before this history only add to counts, so the feed reads
+            // them once the view has its answer.
+            tracker.steps_unread_before = history_start
+                .filter(|_| attached.snapshot.earlier && !attached.snapshot.sub_agents.is_empty());
+            let around = if let Some(workspace) = stored {
+                let mut around = surroundings(
+                    workspace,
+                    &chat,
+                    chats.checked(&chat_id_owned),
+                    &attached.live,
+                    &chats.missing_folders,
+                )?;
+                around.branch = folder_probe::branch(Path::new(&chat.execution_folder));
+                around
+            } else {
+                let messages = attached.snapshot.items.iter().filter_map(|item| {
+                    let ChatItem::Message(message) = item else {
+                        return None;
+                    };
+                    Some(message.clone())
+                });
+                Surroundings {
+                    queue: visible_queue(messages, &attached.live),
+                    ..chats.live_surroundings(&chat)
+                }
+            };
+            let fresh = chats.fresh(&chat_id_owned);
+            let mut records: HashMap<String, ChatItem> = HashMap::with_capacity(attached.snapshot.items.len());
+            let mut items: Vec<Item> = Vec::new();
+            for mut record in attached.snapshot.items {
+                let is_preview = matches!(&record, ChatItem::Tool(tool) if attached.preview_tool_ids.contains(&tool.id));
+                let shown = chat_view::items(&record, &chat, &attached.live, fresh, &tracker);
+                if !is_preview {
+                    tracker.release_saved_output(&record, &shown);
+                    if chat_view::can_release_record_output(&record, &shown)
+                        && let ChatItem::Tool(tool) = &mut record
+                    {
+                        tool.output = None;
+                    }
+                }
+                records.insert(record.id().to_owned(), record);
+                items.extend(shown.into_iter().map(|item| match stored {
+                    Some(workspace) => with_gone(workspace, item),
+                    None => item,
+                }));
             }
-            let mut feeds = lock(&self.feeds);
-            // Opening always marks the Chat seen. Any retry is registered with the
-            // feed before an explicit read-state change can cancel it.
-            let seen = Self::try_mark_seen(&mut workspace, chat_id);
-            let retry = self.is_focused() && seen.as_ref().is_err_and(seen_workspace_locked);
-            let (seen_retry, seen_pending) = watch::channel(retry);
-            feeds.insert(
+            let sent = items
+                .iter()
+                .filter_map(|item| Some((item.id().to_owned(), item_digest(item)?)))
+                .collect();
+            let id = chats.next_feed.fetch_add(1, Ordering::SeqCst);
+            let (resync, resynced) = oneshot::channel();
+            let (earlier, earlier_pages) = mpsc::channel(1);
+            let (seen, seen_pending) = {
+                let restore = lock(&chats.restore_state);
+                if restore.replacing || restore.generation != restore_generation {
+                    return Err(failed(RESTORING_WORKSPACE));
+                }
+                let mut feeds = lock(&chats.feeds);
+                // Opening always marks the Chat seen. Any retry is registered with the
+                // feed before an explicit read-state change can cancel it.
+                let seen = Self::try_mark_seen(&mut workspace, &chat_id_owned);
+                let retry = chats.is_focused() && seen.as_ref().is_err_and(seen_workspace_locked);
+                let (seen_retry, seen_pending) = watch::channel(retry);
+                feeds.insert(
+                    id,
+                    Feed {
+                        chat_id: chat_id_owned.clone(),
+                        #[cfg(test)]
+                        retained_output_capacity: tracker.retained_output_capacity(),
+                        seen_retry,
+                        _end: resync,
+                        earlier,
+                    },
+                );
+                (seen, seen_pending)
+            };
+            drop(workspace);
+            if let Ok(Some(updated)) = &seen {
+                chat.seen_through = updated.seen_through;
+                chat.marked_unread = updated.marked_unread;
+            }
+            tracker.tally_steps(&chat);
+            let mut state = chat_view::chat_state(&chat, &attached.live, &tracker, &around);
+            let saving = Saving::No.now(attached.live.saving);
+            state.saving_history = false;
+            let view = View {
                 id,
-                Feed {
-                    chat_id: chat_id.to_owned(),
-                    #[cfg(test)]
-                    retained_output_capacity: tracker.retained_output_capacity(),
-                    seen_retry,
-                    _end: resync,
-                    earlier,
-                },
-            );
-            (seen, seen_pending)
-        };
-        drop(workspace);
-        if let Ok(Some(updated)) = &seen {
-            chat.seen_through = updated.seen_through;
-            chat.marked_unread = updated.marked_unread;
-        }
-        tracker.tally_steps(&chat);
-        let mut state = chat_view::chat_state(&chat, &attached.live, &tracker, &around);
-        let saving = Saving::No.now(attached.live.saving);
-        state.saving_history = false;
-        let view = View {
-            id,
-            chat,
-            preview_active_turn: None,
-            seen_retry: seen_pending,
-            live: attached.live,
-            tracker,
-            history_start,
-            records: attached
-                .snapshot
-                .items
-                .into_iter()
-                .map(|item| (item.id().to_owned(), item))
-                .collect(),
-            state: state.clone(),
-            sequence: 0,
-            sent,
-            around,
-            around_stale,
-            saving,
-        };
+                chat,
+                preview_active_turn: None,
+                seen_retry: seen_pending,
+                live: attached.live,
+                tracker,
+                history_start,
+                records,
+                state: state.clone(),
+                sequence: 0,
+                sent,
+                around,
+                around_stale,
+                saving,
+            };
+            let snapshot = Snapshot {
+                chat: state,
+                items,
+                earlier: attached.snapshot.earlier,
+                history_start,
+                cursor: 0,
+            };
+            Ok(((view, resynced, earlier_pages), snapshot, seen))
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))??;
+        let (view, resynced, earlier_pages) = view;
+        let id = view.id;
         let chats = self.clone();
         tokio::spawn(async move {
             chats.publish_seen(&view.chat.id, seen).await;
@@ -3393,13 +3503,7 @@ impl Chats {
         });
         Ok(Opened {
             subscription: id,
-            snapshot: Snapshot {
-                chat: state,
-                items,
-                earlier: attached.snapshot.earlier,
-                history_start,
-                cursor: 0,
-            },
+            snapshot: opened_snapshot,
         })
     }
 
@@ -3499,6 +3603,14 @@ impl Chats {
             .map(|item| self.render_record_links(item, &mut lent))
             .collect();
 
+        let mut prefix_ids = HashSet::new();
+        for item in &items {
+            let id = item.id();
+            prefix_ids.insert(id.to_owned());
+            if let Some(digest) = item_digest(item) {
+                view.sent.insert(id.to_owned(), digest);
+            }
+        }
         view.sequence += 1;
         let history = json!(ChatHistoryChange::History {
             seq: view.sequence,
@@ -3506,13 +3618,6 @@ impl Chats {
             earlier: page.earlier,
             items,
         });
-        let mut prefix_ids = HashSet::new();
-        for item in history["items"].as_array().into_iter().flatten() {
-            if let Some(id) = item["id"].as_str() {
-                prefix_ids.insert(id);
-                view.sent.insert(id.to_owned(), item.clone());
-            }
-        }
         // Only rows with cross-record context can read differently after a
         // prepend. Emit those changes in the normal format, on the same feed.
         let mut changes = Vec::new();
@@ -3523,22 +3628,20 @@ impl Chats {
         }) {
             for item in chat_view::items(record, &view.chat, &view.live, fresh, &view.tracker) {
                 let item = self.render_record_links(item, &mut lent);
-                let Ok(item) = serde_json::to_value(item) else {
+                let Some(digest) = item_digest(&item) else {
                     continue;
                 };
-                let Some(id) = item["id"].as_str() else {
-                    continue;
-                };
-                if view.sent.get(id).is_none_or(|previous| previous == &item) {
+                let id = item.id();
+                if view.sent.get(id).is_none_or(|previous| *previous == digest) {
                     continue;
                 }
-                view.sent.insert(id.to_owned(), item.clone());
+                view.sent.insert(id.to_owned(), digest);
                 view.sequence += 1;
                 changes.push(json!({"kind": "item", "seq": view.sequence, "item": item}));
             }
         }
         let state = self.state(view, &mut lent, false);
-        if state != view.state {
+        if chat_view::chat_state_changed(&view.state, &state) {
             view.state = state;
             view.sequence += 1;
             changes.push(json!({"kind": "chat", "seq": view.sequence, "chat": view.state}));
@@ -3772,10 +3875,15 @@ impl Chats {
                                     view.around_stale = true;
                                     refresh_while_saving = true;
                                 }
+                                let affects_steps = matches!(
+                                    &item,
+                                    ChatItem::SubAgentRun(run)
+                                        if view.tracker.sub_agent_run_affects_steps(run)
+                                );
                                 view.tracker.note_for_feed(&mut item);
                                 view.records.insert(item.id().to_owned(), item.clone());
                                 // A run that moved changes how the Steps it ran read.
-                                if let ChatItem::SubAgentRun(run) = &item {
+                                if affects_steps && let ChatItem::SubAgentRun(run) = &item {
                                     records.extend(view.tracker.sub_agent_steps(&run.sub_agent));
                                 }
                                 records.push(item);
@@ -3873,16 +3981,23 @@ impl Chats {
                             .chain(sending.iter().filter(|id| !held_before.contains(id)))
                             .collect();
                         if !moved.is_empty() {
-                            let Ok(mut moved) = self.workspace().and_then(|workspace| {
-                                moved.iter().try_fold(Vec::new(), |mut messages, id| {
-                                    if let Some(ChatItem::Message(message)) =
-                                        workspace.chat_history_item(&view.chat.id, id)?
-                                    {
-                                        messages.push(message);
-                                    }
-                                    Ok(messages)
+                            let chats = Arc::clone(self);
+                            let chat_id = view.chat.id.clone();
+                            let moved_ids: Vec<String> = moved.into_iter().cloned().collect();
+                            let Ok(Ok(mut moved)) = blocking(move || {
+                                chats.workspace().and_then(|workspace| {
+                                    moved_ids.iter().try_fold(Vec::new(), |mut messages, id| {
+                                        if let Some(ChatItem::Message(message)) =
+                                            workspace.chat_history_item(&chat_id, id)?
+                                        {
+                                            messages.push(message);
+                                        }
+                                        Ok(messages)
+                                    })
                                 })
-                            }) else {
+                            })
+                            .await
+                            else {
                                 break;
                             };
                             // Back in the queue, it has no row; a change cannot remove one.
@@ -3926,6 +4041,11 @@ impl Chats {
                 let shown = chat_view::items(&record, &view.chat, &view.live, fresh, &view.tracker);
                 if index < saved_records {
                     view.tracker.release_saved_output(&record, &shown);
+                    if chat_view::can_release_record_output(&record, &shown)
+                        && let Some(ChatItem::Tool(tool)) = view.records.get_mut(record.id())
+                    {
+                        tool.output = None;
+                    }
                 }
                 if let ChatItem::Tool(tool) = &record
                     && shown.is_empty()
@@ -3935,25 +4055,49 @@ impl Chats {
                 }
                 for item in shown {
                     let item = self.render_record_links(item, &mut lent);
-                    let Ok(item) = serde_json::to_value(&item) else {
+                    let Some(digest) = item_digest(&item) else {
                         continue;
                     };
-                    let Some(id) = item["id"].as_str().map(str::to_owned) else {
-                        continue;
-                    };
+                    let id = item.id().to_owned();
                     // An item the view already has as it is now is not sent again.
-                    if view.sent.get(&id) == Some(&item) {
+                    if view.sent.get(&id) == Some(&digest) {
                         continue;
                     }
-                    view.sent.insert(id, item.clone());
+                    view.sent.insert(id, digest);
                     batch.push(number(&mut view, json!({ "kind": "item", "item": item })));
                 }
             }
             if hidden {
                 break;
             }
-            let state = self.state(&mut view, &mut lent, refresh_while_saving);
-            if state != view.state {
+            if view.around_stale && (!view.live.saving || refresh_while_saving) {
+                let chats = Arc::clone(self);
+                let chat_snapshot = view.chat.clone();
+                let live_snapshot = view.live.clone();
+                if let Ok(Ok(around)) = blocking(move || -> Outcome<Surroundings> {
+                    let workspace = chats.workspace()?;
+                    let mut around = surroundings(
+                        &workspace,
+                        &chat_snapshot,
+                        chats.checked(&chat_snapshot.id),
+                        &live_snapshot,
+                        &chats.missing_folders,
+                    )?;
+                    around.branch =
+                        folder_probe::branch(Path::new(&chat_snapshot.execution_folder));
+                    Ok(around)
+                })
+                .await
+                {
+                    view.around = around;
+                    view.around_stale = false;
+                }
+            }
+            view.tracker.tally_steps(&view.chat);
+            let mut state =
+                chat_view::chat_state(&view.chat, &view.live, &view.tracker, &view.around);
+            state.saving_history &= view.saving == Saving::Slow;
+            if chat_view::chat_state_changed(&view.state, &state) {
                 view.state = state;
                 let change = json!({ "kind": "chat", "chat": view.state });
                 batch.push(number(&mut view, change));

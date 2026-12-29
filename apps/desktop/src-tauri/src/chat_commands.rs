@@ -250,22 +250,43 @@ pub fn watch_overview(app: &AppHandle) {
         let mut labels = LabelWatch::new(None);
         let mut sub_agent_links = SubAgentLinkWatch::new(None);
         let mut notifier = Notifier::default();
-        let mut project_retry = chats
-            .refresh_projects()
-            .err()
-            .map(|_| Instant::now() + OVERVIEW_INTERVAL);
+        let mut project_retry = {
+            let chats = chats.clone();
+            blocking(move || chats.refresh_projects())
+                .await
+                .ok()
+                .and_then(Result::err)
+                .map(|_| Instant::now() + OVERVIEW_INTERVAL)
+        };
         // The first reading sets what is already there; nothing in it is announced.
-        let current = read_labels(&chats);
-        let current_sub_links = chats.sub_agent_link_digest().ok();
-        let sent = if let Ok((overview, rows, trashed)) = chats.overview_digest() {
-            notify(&app, &chats, &mut notifier, &rows);
-            shown = Some((rows, trashed));
+        let initial_digest = {
+            let chats = chats.clone();
+            blocking(move || {
+                (
+                    read_labels(&chats),
+                    chats.sub_agent_link_digest().ok(),
+                    chats.overview_digest(),
+                )
+            })
+            .await
+            .ok()
+        };
+        let sent = if let Some((_, _, Ok((overview, rows, trashed)))) = &initial_digest {
+            notify(&app, &chats, &mut notifier, rows);
+            shown = Some((rows.clone(), trashed.clone()));
             set_badge(&app, overview.app_icon);
-            tray::update_chat_overview(&app, &overview);
-            Some(emit_overview(&app, overview, current.as_ref()))
+            tray::update_chat_overview(&app, overview);
+            Some(emit_overview(
+                &app,
+                overview.clone(),
+                initial_digest.as_ref().and_then(|(c, _, _)| c.as_ref()),
+            ))
         } else {
             None
         };
+        let (current, current_sub_links) = initial_digest
+            .map(|(current, sub_links, _)| (current, sub_links))
+            .unwrap_or((None, None));
         labels.after_overview(current, sent);
         let mut label_retry = labels
             .retry_due()
@@ -276,7 +297,10 @@ pub fn watch_overview(app: &AppHandle) {
             .then(|| Instant::now() + OVERVIEW_INTERVAL);
         loop {
             // Answers settle as Chats change; this also recovers ones left by a quit.
-            chats.publish_agent_answers();
+            {
+                let chats = chats.clone();
+                let _ = blocking(move || chats.publish_agent_answers()).await;
+            }
             // A quiet window that ends is a reason to read again, like a change.
             let quiet = notifier.deadline();
             let refresh_projects = tokio::select! {
@@ -292,29 +316,42 @@ pub fn watch_overview(app: &AppHandle) {
                 () = sleep_until(sub_link_retry) => true,
                 () = sleep_until(quiet) => false,
             };
-            let projects_changed = refresh_projects
-                && match chats.refresh_projects() {
-                    Ok(changed) => {
+            let projects_changed = if refresh_projects {
+                let chats = chats.clone();
+                match blocking(move || chats.refresh_projects()).await {
+                    Ok(Ok(changed)) => {
                         project_retry = None;
                         changed
                     }
-                    Err(_) => {
+                    _ => {
                         project_retry = Some(Instant::now() + OVERVIEW_INTERVAL);
                         false
                     }
-                };
+                }
+            } else {
+                false
+            };
             if refresh_projects && !projects_changed {
                 // A credited write on a ticket can bring an agent onto its label with no
                 // Chat record changing, and a sub-agent link change can happen without
                 // changing parent Chat summaries.
-                let current = read_labels(&chats);
-                let current_sub_links = chats.sub_agent_link_digest().ok();
+                let (current, current_sub_links, overview) = {
+                    let chats = chats.clone();
+                    blocking(move || {
+                        let current = read_labels(&chats);
+                        let sub_links = chats.sub_agent_link_digest().ok();
+                        let overview = chats.overview().ok();
+                        (current, sub_links, overview)
+                    })
+                    .await
+                    .unwrap_or((None, None, None))
+                };
                 announce_refresh(
                     &mut labels,
                     &mut sub_agent_links,
                     current,
                     current_sub_links,
-                    || chats.overview().ok(),
+                    || overview.clone(),
                     |counts, current_labels| emit_overview(&app, counts, current_labels),
                 );
                 label_retry = labels
@@ -331,13 +368,34 @@ pub fn watch_overview(app: &AppHandle) {
             changed.borrow_and_update();
             // Nothing was written and no live state moved: nothing to read, unless a
             // quiet window has ended.
-            let written = chats.digest();
+            let written = {
+                let chats = chats.clone();
+                blocking(move || chats.digest()).await.ok().flatten()
+            };
             let due = notifier.deadline().is_some_and(|at| at <= Instant::now());
             if written.is_none() || (written == seen && !due && !projects_changed) {
                 continue;
             }
             seen = written;
-            let Ok((overview, rows, trashed)) = chats.overview_digest() else {
+            let Ok((digest_result, current, current_sub_links)) = ({
+                let chats = chats.clone();
+                blocking(move || {
+                    let digest = chats.overview_digest();
+                    if digest.is_ok() {
+                        (
+                            digest,
+                            read_labels(&chats),
+                            chats.sub_agent_link_digest().ok(),
+                        )
+                    } else {
+                        (digest, None, None)
+                    }
+                })
+                .await
+            }) else {
+                continue;
+            };
+            let Ok((overview, rows, trashed)) = digest_result else {
                 // A label or sub-agent link change waits for the overview too: try again soon.
                 labels.failed();
                 label_retry = labels
@@ -350,8 +408,6 @@ pub fn watch_overview(app: &AppHandle) {
                 continue;
             };
             notify(&app, &chats, &mut notifier, &rows);
-            let current = read_labels(&chats);
-            let current_sub_links = chats.sub_agent_link_digest().ok();
             let announced = labels.changed(&current) || sub_agent_links.changed(&current_sub_links);
             let digest = (rows, trashed);
             // Lists are fetched again on this event, so it fires only when a row or the

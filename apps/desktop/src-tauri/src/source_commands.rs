@@ -101,6 +101,16 @@ pub(super) struct SourceFailure {
     fields: Vec<ticketd_core::source::FieldIssue>,
 }
 
+impl SourceFailure {
+    pub(super) fn failed(message: String) -> Self {
+        Self {
+            code: "failed",
+            message,
+            fields: Vec::new(),
+        }
+    }
+}
+
 impl From<ticketd_core::Error> for SourceFailure {
     fn from(error: ticketd_core::Error) -> Self {
         match error {

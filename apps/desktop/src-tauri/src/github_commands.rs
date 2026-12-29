@@ -83,10 +83,14 @@ pub(crate) fn check_github_readiness(
     Ok(workspace.github_readiness_with(engine, |host| readiness.check(engine, host, force))?)
 }
 
-#[tauri::command(async)]
-pub(crate) fn get_github_repositories() -> Result<GithubSavedRepositories, SourceFailure> {
-    let workspace = open_workspace()?;
-    read_github_repositories(&workspace)
+#[tauri::command]
+pub(crate) async fn get_github_repositories() -> Result<GithubSavedRepositories, SourceFailure> {
+    crate::command_dispatch::blocking(|| {
+        let workspace = open_workspace()?;
+        read_github_repositories(&workspace)
+    })
+    .await
+    .map_err(|error| SourceFailure::failed(error.to_string()))?
 }
 
 #[tauri::command]

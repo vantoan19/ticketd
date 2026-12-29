@@ -126,43 +126,71 @@ fn command_error(prefix: &str, output: &Output) -> String {
     }
 }
 
-fn parse_porcelain_z(bytes: &[u8]) -> (u32, u32) {
-    let mut dirty = 0u32;
-    let mut staged = 0u32;
-    let mut entries = bytes.split(|&byte| byte == 0);
-    while let Some(entry) = entries.next() {
-        if entry.len() < 4 || entry[2] != b' ' {
-            continue;
-        }
-        let index_status = entry[0];
-        let worktree_status = entry[1];
-        if index_status == b'!' && worktree_status == b'!' {
-            continue;
-        }
-        dirty = dirty.saturating_add(1);
-        if index_status != b'?' && index_status != b' ' {
-            staged = staged.saturating_add(1);
-        }
-        if index_status == b'R' || index_status == b'C' {
-            let _ = entries.next();
-        }
-    }
-    (dirty, staged)
+#[derive(Debug, Default, PartialEq, Eq)]
+struct PorcelainV2Status {
+    branch: Option<String>,
+    detached: bool,
+    ahead: u32,
+    behind: u32,
+    dirty_count: u32,
+    staged_count: u32,
 }
 
-fn parse_ahead_behind(output: &Output) -> (u32, u32) {
-    if !output.status.success() {
-        return (0, 0);
+fn parse_porcelain_v2_branch_z(bytes: &[u8]) -> PorcelainV2Status {
+    let mut status = PorcelainV2Status::default();
+    let mut oid: Option<String> = None;
+    let mut entries = bytes.split(|&byte| byte == 0);
+    while let Some(entry) = entries.next() {
+        if entry.is_empty() {
+            continue;
+        }
+        if let Some(header) = entry.strip_prefix(b"# ") {
+            let line = String::from_utf8_lossy(header);
+            if let Some(value) = line.strip_prefix("branch.oid ") {
+                if value != "(initial)" && !value.is_empty() {
+                    oid = Some(value.to_owned());
+                }
+            } else if let Some(value) = line.strip_prefix("branch.head ") {
+                if value == "(detached)" {
+                    status.detached = true;
+                } else if !value.is_empty() {
+                    status.branch = Some(value.to_owned());
+                    status.detached = false;
+                }
+            } else if let Some(value) = line.strip_prefix("branch.ab ") {
+                for part in value.split_whitespace() {
+                    if let Some(ahead) = part.strip_prefix('+') {
+                        status.ahead = ahead.parse::<u32>().unwrap_or(0);
+                    } else if let Some(behind) = part.strip_prefix('-') {
+                        status.behind = behind.parse::<u32>().unwrap_or(0);
+                    }
+                }
+            }
+            continue;
+        }
+        match entry[0] {
+            b'1' | b'2' | b'u' => {
+                if entry.len() < 4 || entry[1] != b' ' {
+                    continue;
+                }
+                status.dirty_count = status.dirty_count.saturating_add(1);
+                if entry[2] != b'.' {
+                    status.staged_count = status.staged_count.saturating_add(1);
+                }
+                if entry[0] == b'2' {
+                    let _ = entries.next();
+                }
+            }
+            b'?' if entry.len() >= 2 && entry[1] == b' ' => {
+                status.dirty_count = status.dirty_count.saturating_add(1);
+            }
+            _ => {}
+        }
     }
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut parts = text.split_whitespace();
-    let (Some(behind), Some(ahead)) = (parts.next(), parts.next()) else {
-        return (0, 0);
-    };
-    match (ahead.parse::<u32>(), behind.parse::<u32>()) {
-        (Ok(ahead), Ok(behind)) => (ahead, behind),
-        _ => (0, 0),
+    if status.detached && status.branch.is_none() {
+        status.branch = oid.map(|full| full.chars().take(7).collect());
     }
+    status
 }
 
 fn parse_numstat(bytes: &[u8]) -> (u32, u32, u32) {
@@ -294,61 +322,36 @@ pub fn derive_pr_url(remote_url: &str, branch: Option<&str>) -> Option<String> {
     .then_some(candidate)
 }
 
-fn read_branch(folder: &Path, probed: Branch) -> Result<(Option<String>, bool), ChatFailure> {
-    match probed {
-        Branch::Named(name) => Ok((Some(name), false)),
-        Branch::Detached(sha) => Ok((Some(sha), true)),
-        Branch::Unreadable => {
-            let sym = run_git(folder, &["symbolic-ref", "--quiet", "--short", "HEAD"])?;
-            if sym.status.success() {
-                let name = String::from_utf8_lossy(&sym.stdout).trim().to_owned();
-                if !name.is_empty() {
-                    return Ok((Some(name), false));
-                }
-            }
-            let head = run_git(folder, &["rev-parse", "--short", "HEAD"])?;
-            if head.status.success() {
-                let sha = String::from_utf8_lossy(&head.stdout).trim().to_owned();
-                if !sha.is_empty() {
-                    return Ok((Some(sha), true));
-                }
-            }
-            Ok((None, false))
-        }
-    }
-}
-
 pub fn git_status_in_dir(folder: &Path) -> Result<ChatGitStatus, ChatFailure> {
     let Some(probed) = folder_probe::branch(folder) else {
         return Ok(ChatGitStatus::non_git());
     };
-    let work_tree = run_git(folder, &["rev-parse", "--is-inside-work-tree"])?;
-    if !work_tree.status.success() || String::from_utf8_lossy(&work_tree.stdout).trim() != "true" {
-        return Ok(ChatGitStatus::non_git());
-    }
-
-    let (branch, detached) = read_branch(folder, probed)?;
-    let (ahead, behind) = if detached {
-        (0, 0)
-    } else {
-        let rev_list = run_git(
-            folder,
-            &["rev-list", "--left-right", "--count", "@{upstream}...HEAD"],
-        )?;
-        parse_ahead_behind(&rev_list)
-    };
-
-    let status_out = run_git(folder, &["status", "--porcelain=v1", "-z"])?;
+    let status_out = run_git(folder, &["status", "--porcelain=v2", "--branch", "-z"])?;
     if !status_out.status.success() {
+        let stderr = String::from_utf8_lossy(&status_out.stderr);
+        if stderr.to_ascii_lowercase().contains("not a git repository") {
+            return Ok(ChatGitStatus::non_git());
+        }
         return Err(git_failure(command_error(
             "Could not read Git status",
             &status_out,
         )));
     }
-    let (dirty_count, staged_count) = parse_porcelain_z(&status_out.stdout);
-    let (dirty_added, dirty_removed) = if dirty_count == 0 {
+    let parsed = parse_porcelain_v2_branch_z(&status_out.stdout);
+    let (branch, detached) = match (&probed, parsed.detached, parsed.branch) {
+        (Branch::Detached(sha), true, _) => (Some(sha.clone()), true),
+        (Branch::Named(name), false, None) => (Some(name.clone()), false),
+        (_, detached, branch) => (branch, detached),
+    };
+    let (ahead, behind) = if detached {
         (0, 0)
     } else {
+        (parsed.ahead, parsed.behind)
+    };
+    let dirty_count = parsed.dirty_count;
+    let staged_count = parsed.staged_count;
+
+    let read_numstat = || -> (u32, u32) {
         match run_git(folder, &["diff", "--numstat", "HEAD"]) {
             Ok(diff_out) if diff_out.status.success() => {
                 let (_files, added, removed) = parse_numstat(&diff_out.stdout);
@@ -357,17 +360,29 @@ pub fn git_status_in_dir(folder: &Path) -> Result<ChatGitStatus, ChatFailure> {
             _ => (0, 0),
         }
     };
-
-    let pr_url = if detached {
-        None
-    } else {
+    let read_pr_url = || -> Result<Option<String>, ChatFailure> {
         let remote = run_git(folder, &["remote", "get-url", "origin"])?;
         if remote.status.success() {
             let remote_url = String::from_utf8_lossy(&remote.stdout);
-            derive_pr_url(&remote_url, branch.as_deref())
+            Ok(derive_pr_url(&remote_url, branch.as_deref()))
         } else {
-            None
+            Ok(None)
         }
+    };
+
+    let ((dirty_added, dirty_removed), pr_url) = if dirty_count > 0 && !detached {
+        std::thread::scope(|scope| {
+            let diff_handle = scope.spawn(read_numstat);
+            let pr_url = read_pr_url()?;
+            let numstat = diff_handle.join().unwrap_or((0, 0));
+            Ok::<_, ChatFailure>((numstat, pr_url))
+        })?
+    } else if dirty_count > 0 {
+        (read_numstat(), None)
+    } else if !detached {
+        ((0, 0), read_pr_url()?)
+    } else {
+        ((0, 0), None)
     };
 
     Ok(ChatGitStatus {
@@ -845,5 +860,66 @@ mod tests {
             resolve_pr_url_in_dir(dir.path(), Some("chat-7277")).unwrap(),
             "https://github.com/org/repo/compare/chat-7277?expand=1"
         );
+    }
+
+    #[test]
+    fn porcelain_v2_parser_handles_branch_headers_renames_untracked_and_conflicts() {
+        let detached = parse_porcelain_v2_branch_z(
+            b"# branch.oid 0123456789abcdef0123456789abcdef01234567\0# branch.head (detached)\0",
+        );
+        assert_eq!(
+            detached,
+            PorcelainV2Status {
+                branch: Some("0123456".to_owned()),
+                detached: true,
+                ahead: 0,
+                behind: 0,
+                dirty_count: 0,
+                staged_count: 0,
+            }
+        );
+
+        let unborn = parse_porcelain_v2_branch_z(
+            b"# branch.oid (initial)\0# branch.head main\0? new file.txt\0",
+        );
+        assert_eq!(
+            unborn,
+            PorcelainV2Status {
+                branch: Some("main".to_owned()),
+                detached: false,
+                ahead: 0,
+                behind: 0,
+                dirty_count: 1,
+                staged_count: 0,
+            }
+        );
+
+        let mixed = parse_porcelain_v2_branch_z(
+            b"# branch.oid abcdef1234567890\0# branch.head feat/perf\0# branch.ab +3 -2\0\
+              1 M. N... 100644 100644 100644 111 222 src/a.rs\0\
+              1 .M N... 100644 100644 100644 111 222 src/b.rs\0\
+              2 R. N... 100644 100644 100644 111 222 R100 new name.rs\0old name.rs\0\
+              u UU N... 100644 100644 100644 100644 111 222 333 conflict.rs\0\
+              ? untracked file.txt\0\
+              ! ignored.log\0",
+        );
+        assert_eq!(
+            mixed,
+            PorcelainV2Status {
+                branch: Some("feat/perf".to_owned()),
+                detached: false,
+                ahead: 3,
+                behind: 2,
+                dirty_count: 5,
+                staged_count: 3,
+            }
+        );
+
+        let clean =
+            parse_porcelain_v2_branch_z(b"# branch.oid abcdef1234567890\0# branch.head main\0");
+        assert_eq!(clean.ahead, 0);
+        assert_eq!(clean.behind, 0);
+        assert_eq!(clean.dirty_count, 0);
+        assert_eq!(clean.staged_count, 0);
     }
 }
