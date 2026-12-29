@@ -1,0 +1,38 @@
+.plugins-picture-mark {
+  width: 20px;
+  height: 20px;
+  background: url("/wordmark/pinwheel.svg") center / contain no-repeat;
+}
+
+.dark .plugins-picture-mark {
+  background-image: url("/wordmark/pinwheel-dark.svg");
+}
+
+.plugins-consent-mark {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-card);
+  background: var(--recessed);
+}
+
+.plugins-consent {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plugins-consent > li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+}
+
+.plugins-consent > li > svg {
+  margin-top: 2px;
+  color: var(--icon-foreground);
+}

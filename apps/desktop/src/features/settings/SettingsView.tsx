@@ -43,6 +43,7 @@ import { SetupPage } from "@/features/settings/pages/SetupPage";
 import { GithubPage } from "@/features/settings/pages/GithubPage";
 import { SourceControlPage } from "@/features/settings/pages/SourceControlPage";
 import { SourcePage } from "@/features/settings/pages/SourcePage";
+import { PluginsPage } from "@/features/settings/pages/PluginsPage";
 import { SourcesPage } from "@/features/settings/pages/SourcesPage";
 import { useFadeThrough } from "@/features/settings/fade-through";
 import { showSetting } from "@/features/settings/settings-highlight";
@@ -300,6 +301,9 @@ export function SettingsView({
           void refreshGithubReadiness?.(false);
         }}
       />
+      {selected === "plugins" && (
+        <PluginsPage onOpenSourceControl={() => onSelect?.("source-control")} />
+      )}
       {selected === "ticket-sources" && (
         <SourcesPage
           active={chosen === "ticket-sources"}
