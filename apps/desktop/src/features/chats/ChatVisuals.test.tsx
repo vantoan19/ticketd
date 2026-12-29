@@ -315,7 +315,6 @@ test("the running Step keeps its spinner below earlier grouped Steps", async () 
   expect(earlier.getAttribute("aria-expanded")).toBe("false");
   const running = screen.getByRole("button", {
     name: "Running npm test",
-    exact: true,
   });
   const icon = (row: Element | undefined) =>
     row?.querySelector(".chat-row-icon svg")?.getAttribute("class");
