@@ -8132,6 +8132,28 @@ test("a working Chat opens with its done stretches folded and the one in progres
   noButton(/Worked/);
 });
 
+test("new running work keeps the earlier Step output open and focused", async () => {
+  const chatId = "stretch-inspected";
+  const client = await open(
+    one({ id: chatId, title: "Limiter", activity: "working" }, [
+      youSaid,
+      turnTiming("active"),
+      stepItem("read", readLimiter),
+      stepItem("failed", failedRun, "failed"),
+    ]),
+  );
+  fireEvent.click(button("Run npm run test:all, Failed"));
+  const output = () =>
+    screen.getByRole("region", { name: "Output of npm run test:all" });
+  output().focus();
+
+  act(() => client.push(chatId, stepItem("next", npmTest, "running")));
+
+  expect(button("Running npm test")).toBeTruthy();
+  expect(output().textContent).toContain("FAIL limiter.test.ts");
+  expect(document.activeElement).toBe(output());
+});
+
 /** What the transcript's reader sees: the scroller is 600px tall, `place` is where a stretch sits. */
 function watching() {
   const place = { top: 100, bottom: 200 };

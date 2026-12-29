@@ -1896,13 +1896,12 @@ function StretchView({
       )}
     </div>
   );
-  return foldingLive && beforeCurrent ? (
+  // Keep the Stretch mounted when live results move ahead of it.
+  return (
     <>
-      {beforeCurrent}
+      {foldingLive && beforeCurrent}
       {view}
     </>
-  ) : (
-    view
   );
 }
 
