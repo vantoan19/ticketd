@@ -56,7 +56,6 @@ import {
   connectorDirectoryRead,
   updateConnectorDirectory,
 } from "@/features/settings/plugins/connector-reads";
-import "@/features/settings/plugins/plugins.css";
 
 function hasSavedSignIn(connector: PluginConnector) {
   return (

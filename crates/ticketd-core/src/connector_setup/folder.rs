@@ -160,7 +160,7 @@ impl Workspace {
             plugin_display_name: plugin.folder.display_name.clone(),
             host: host.clone(),
             opens: "The service and data available to this connector.",
-            reads: "Agents can use the service’s read tools.",
+            reads: "Agents can use the service’s read tools without asking by default.",
             asks: "Agents ask before sending or changing anything unless you allow it.",
             sign_in: if server.sign_in_fields.is_empty() {
                 PluginConnectorSignIn::NoneRequired
