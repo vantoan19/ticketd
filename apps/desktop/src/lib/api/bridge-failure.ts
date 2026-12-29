@@ -86,6 +86,7 @@ export const failureCodes = [
   "browser_sign_in_unavailable",
   "browser_open_failed",
   "browser_sign_in_denied",
+  "atlassian_admin_approval",
   "browser_sign_in_cancelled",
   "browser_sign_in_timeout",
   "browser_unexpected_reply",
@@ -93,6 +94,9 @@ export const failureCodes = [
   "keychain_locked",
   "connector_changed",
   "connector_damaged",
+  "linear_source_changed",
+  "linear_source_account_changed",
+  "linear_publication_unavailable",
   "failed",
 ] as const;
 export type FailureCode = (typeof failureCodes)[number];

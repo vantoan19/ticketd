@@ -2,6 +2,7 @@
 
 use super::*;
 use serde_json::Value;
+use std::time::Duration;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -139,6 +140,108 @@ async fn a_cursor_after_the_hundredth_page_stops_discovery() {
     assert_eq!(result, Err(SignInError::UnexpectedReply));
 }
 
+#[tokio::test]
+async fn notion_projects_its_verified_workspace_and_only_offers_reviewed_tools() {
+    let (result, requests) = fixture_with(
+        &[
+            Response::Initialize,
+            Response::Initialized,
+            Response::NotionTools,
+            Response::NotionAccount,
+        ],
+        async |mcp, _, key| crate::notion::verify(mcp, key).await,
+    )
+    .await;
+    assert_eq!(requests, [INITIALIZE, NOTIFY, LIST, "tools/call"]);
+    let sign_in = result.unwrap();
+    assert_eq!(sign_in.account.name, "Sample Person");
+    assert_eq!(sign_in.account.workspace, "Sample Notion Workspace");
+    assert_eq!(
+        sign_in
+            .tools
+            .iter()
+            .filter(|tool| ticketd_core::connector_setup::notion_tool(&tool.name).is_some())
+            .map(|tool| (tool.name.as_str(), tool.kind))
+            .collect::<Vec<_>>(),
+        [
+            ("notion-create-comment", ToolKind::Send),
+            ("notion-search", ToolKind::Read)
+        ]
+    );
+    assert_eq!(
+        sign_in
+            .tools
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "notion-create-comment",
+            "notion-get-async-task",
+            "notion-search"
+        ]
+    );
+    assert!(
+        !serde_json::to_string(&sign_in)
+            .unwrap()
+            .contains("sample@example.test")
+    );
+}
+
+#[tokio::test]
+async fn atlassian_checks_sites_before_identity_and_excludes_unreviewed_tools() {
+    let (result, requests) = fixture_with(
+        &[
+            Response::Initialize,
+            Response::Initialized,
+            Response::AtlassianTools,
+            Response::AtlassianRead("getAccessibleAtlassianResources", r#"[{"id":"2a962466-22df-4b8d-a96e-cc6b91d74cde","url":"https://mori.atlassian.net"}]"#),
+            Response::AtlassianRead("atlassianUserInfo", r#"{"account_id":"sample-id","name":"Sample Person","email":"sample@example.test"}"#),
+        ],
+        async |mcp, _, key| crate::atlassian::verify(mcp, key).await,
+    )
+    .await;
+    assert_eq!(
+        requests,
+        [INITIALIZE, NOTIFY, LIST, "tools/call", "tools/call"]
+    );
+    let checked = result.unwrap();
+    assert_eq!(checked.account.name, "Sample Person");
+    assert_eq!(checked.account.workspace, "mori.atlassian.net");
+    assert_eq!(
+        checked
+            .tools
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "getAccessibleAtlassianResources",
+            "getConfluenceContent",
+            "getJiraIssue"
+        ]
+    );
+    assert!(
+        !serde_json::to_string(&checked)
+            .unwrap()
+            .contains("sample@example.test")
+    );
+}
+
+#[tokio::test]
+async fn atlassian_organization_denial_fails_sign_in_before_requesting_identity() {
+    let (result, requests) = fixture_with(
+        &[
+            Response::Initialize,
+            Response::Initialized,
+            Response::AtlassianTools,
+            Response::AtlassianRead("getAccessibleAtlassianResources", r#"{"error":{"code":"organization_policy_denied","message":"Private explanation"}}"#),
+        ],
+        async |mcp, _, key| crate::atlassian::verify(mcp, key).await,
+    )
+    .await;
+    assert_eq!(requests, [INITIALIZE, NOTIFY, LIST, "tools/call"]);
+    assert_eq!(result, Err(SignInError::AdministratorApproval));
+}
+
 #[derive(Clone, Copy)]
 enum Response {
     Initialize,
@@ -152,11 +255,22 @@ enum Response {
     InterruptedStream,
     Viewer,
     ViewerRefused,
+    NotionTools,
+    NotionAccount,
+    AtlassianTools,
+    AtlassianRead(&'static str, &'static str),
     Status(&'static str, &'static str),
     Redirect,
 }
 
 async fn fixture(responses: &[Response]) -> (Result<SignIn, SignInError>, Vec<String>) {
+    fixture_with(responses, check).await
+}
+
+async fn fixture_with(
+    responses: &[Response],
+    verify: impl AsyncFnOnce(&str, &str, &str) -> Result<SignIn, SignInError>,
+) -> (Result<SignIn, SignInError>, Vec<String>) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
     let responses = responses.to_vec();
@@ -210,6 +324,60 @@ async fn fixture(responses: &[Response]) -> (Result<SignIn, SignInError>, Vec<St
                     String::new(),
                     String::new(),
                 ),
+                Response::NotionTools => {
+                    let names = ["notion-search", "notion-create-comment", "notion-get-self",
+                        "notion-delete-pages", "notion-get-async-task", "notion-connector-search"];
+                    (
+                        "200 OK",
+                        "application/json",
+                        String::new(),
+                        rpc(json!({
+                            "tools": names.into_iter().map(|name| json!({
+                                "name": name, "inputSchema": {"type": "object"}
+                            })).collect::<Vec<_>>()
+                        })),
+                    )
+                }
+                Response::NotionAccount => {
+                    assert_eq!(request["params"]["name"], "notion-get-self");
+                    assert_eq!(request["params"]["arguments"], json!({}));
+                    (
+                        "200 OK",
+                        "application/json",
+                        String::new(),
+                        rpc(json!({"content": [{"type": "text", "text": json!({
+                            "workspace": {"id": "workspace-id", "name": "Sample Notion Workspace"},
+                            "user": {"id": "user-id", "type": "person", "name": "Sample Person", "email": "sample@example.test"}
+                        }).to_string()}]})),
+                    )
+                }
+                Response::AtlassianTools => {
+                    let site = json!({"type":"string"});
+                    let schema = |target| json!({"type":"object","properties":{"cloudId":site,(target):{"type":"string"}}});
+                    ("200 OK", "application/json", String::new(), rpc(json!({"tools":[
+                        {"name":"getAccessibleAtlassianResources","inputSchema":{"type":"object"}},
+                        {"name":"atlassianUserInfo","inputSchema":{"type":"object"}},
+                        {"name":"getJiraIssue","inputSchema":schema("issueIdOrKey")},
+                        {"name":"getConfluenceContent","inputSchema":schema("pageId")},
+                        {"name":"updateConfluenceContent","inputSchema":{"type":"object","properties":{"cloudId":site,"pageId":site,"body":site}}},
+                        {"name":"executeWrite","inputSchema":{"type":"object"}},
+                        {"name":"enrichedSearch","inputSchema":{"type":"object"}},
+                        {"name":"deleteJiraIssue","inputSchema":{"type":"object"}}
+                    ]})))
+                }
+                Response::AtlassianRead(tool, text) => {
+                    assert_eq!(request["params"]["name"], tool);
+                    assert_eq!(request["params"]["arguments"], json!({}));
+                    (
+                        "200 OK",
+                        "application/json",
+                        String::new(),
+                        rpc(json!({
+                            "isError":text.contains("organization_policy_denied"),
+                            "content":[{"type":"text","text":text}]
+                        })),
+                    )
+                }
                 Response::Tools => (
                     "200 OK",
                     "application/json",
@@ -295,7 +463,7 @@ async fn fixture(responses: &[Response]) -> (Result<SignIn, SignInError>, Vec<St
     });
     let result = tokio::time::timeout(
         Duration::from_secs(5),
-        check(
+        verify(
             &format!("http://{address}/mcp"),
             &format!("http://{address}/graphql"),
             KEY,

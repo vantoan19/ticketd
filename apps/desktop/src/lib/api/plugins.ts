@@ -1,13 +1,25 @@
 import { z } from "zod";
 import type { BrowserConnectorPrompt } from "@/lib/api/bindings/BrowserConnectorPrompt";
-import type { PluginConnector as BuiltInPluginConnector } from "@/lib/api/bindings/PluginConnector";
+import type { PluginConnector as ConnectorBinding } from "@/lib/api/bindings/PluginConnector";
 import { invoke } from "@/lib/api/bridge-failure";
 import { connectorCallSummarySchema } from "@/lib/api/connector-call";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { signInFieldSchema } from "@/lib/api/plugin-folders";
 
-export type PluginConnector = Omit<BuiltInPluginConnector, "id"> & {
+const linearSourcesSchema = lazySchema(() =>
+  z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      account: z.string(),
+      revision: z.string(),
+    }),
+  ),
+);
+export type LinearSourceChoice = z.infer<typeof linearSourcesSchema>[number];
+export type PluginConnector = Omit<ConnectorBinding, "id"> & {
   id: string;
+  linear_sources?: LinearSourceChoice[];
   plugin_name?: string | undefined;
   plugin_display_name?: string | undefined;
   sign_in_fields?: z.infer<typeof signInFieldSchema>[] | undefined;
@@ -17,7 +29,7 @@ const connectorSchema = lazySchema(() =>
   z
     .object({
       id: z.union([
-        z.enum(["github", "linear", "development"]),
+        z.enum(["github", "linear", "notion", "atlassian", "development"]),
         z.string().regex(/^plugin:[^:]+:.+$/),
       ]),
       plugin_name: z.string().optional(),
@@ -33,10 +45,12 @@ const connectorSchema = lazySchema(() =>
         "github_cli",
         "api_key",
         "browser_or_api_key",
+        "browser",
         "none_required",
       ]),
       uses_browser: z.boolean(),
       last_used_at: z.string().optional(),
+      linear_sources: linearSourcesSchema.optional(),
       status: z.enum([
         "disconnected",
         "connected",
@@ -49,8 +63,12 @@ const connectorSchema = lazySchema(() =>
         .object({ name: z.string(), details: z.string().nullable() })
         .nullable(),
     })
-    .transform(({ last_used_at, ...connector }): PluginConnector =>
-      last_used_at === undefined ? connector : { ...connector, last_used_at },
+    .transform(
+      ({ last_used_at, linear_sources, ...connector }): PluginConnector => ({
+        ...connector,
+        ...(last_used_at !== undefined && { last_used_at }),
+        ...(linear_sources !== undefined && { linear_sources }),
+      }),
     ),
 );
 
@@ -122,6 +140,16 @@ export const pluginsClient = {
   },
   async list(): Promise<PluginConnector[]> {
     return connectorsSchema.parse(await invoke("list_plugin_connectors"));
+  },
+  async shareLinearSourceSignIn(
+    source: LinearSourceChoice,
+  ): Promise<PluginConnector> {
+    return connectorSchema.parse(
+      await invoke("share_linear_source_sign_in", {
+        sourceId: source.id,
+        revision: source.revision,
+      }),
+    );
   },
   async recentCalls(
     connectorId: PluginConnector["id"],

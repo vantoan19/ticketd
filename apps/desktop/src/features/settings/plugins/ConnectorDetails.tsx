@@ -19,24 +19,53 @@ import type { PluginConnector } from "@/lib/api/plugins";
 import { ConnectorMark } from "./PluginsPicture";
 import { ConnectorPermissions } from "./ConnectorPermissions";
 
+const chatExamples = {
+  linear: [
+    "Find the Linear issues assigned to me.",
+    "Summarize a Linear project and its latest issues.",
+    "Draft a Linear issue for me to review.",
+  ],
+  atlassian: [
+    "Find the Jira issues about keyboard shortcuts.",
+    "Summarize the Confluence launch brief and its comments.",
+    "Draft a Jira issue comment for me to review.",
+  ],
+  notion: [
+    "Find the Notion brief for this project.",
+    "Summarize the brief and its comments.",
+    "Draft the results as a Notion page for me to review.",
+  ],
+};
+
 export function ConnectorDetails({
   connector,
   onBack,
   onRefresh,
   onReconnect,
   onDisconnect,
+  onOpenTicketSources,
+  onShareLinear,
 }: {
   connector: PluginConnector;
   onBack: () => void;
   onRefresh: () => Promise<void>;
   onReconnect: (button: HTMLButtonElement) => void;
   onDisconnect: (button: HTMLButtonElement) => void;
+  onOpenTicketSources?: () => void;
+  onShareLinear?: (button: HTMLButtonElement) => void;
 }) {
   const { status } = connector;
   const [refreshing, setRefreshing] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const examples =
+    connector.id === "linear" ||
+    connector.id === "notion" ||
+    connector.id === "atlassian"
+      ? chatExamples[connector.id]
+      : [];
   const canRefresh = status === "keychain_locked" || status === "unavailable";
   const reconnect = status === "sign_in_again";
+  const disconnected = status === "disconnected";
   const statusLabel = {
     disconnected: "Disconnected",
     connected: "Connected",
@@ -78,7 +107,11 @@ export function ConnectorDetails({
       label={connector.name}
       icon={Plug}
       iconContent={<ConnectorMark id={connector.id} />}
-      lede={connector.description}
+      lede={
+        disconnected && onShareLinear
+          ? "You’re signed in to Linear for tickets. Agents can use the same sign-in."
+          : connector.description
+      }
       titleAccessory={
         <StatusLabel
           tone={status === "connected" ? "positive" : "attention"}
@@ -98,13 +131,19 @@ export function ConnectorDetails({
             Check again
           </Button>
         ) : (
-          reconnect && (
+          (reconnect || disconnected) && (
             <Button
               type="button"
               size="sm"
-              onClick={(event) => onReconnect(event.currentTarget)}
+              onClick={(event) =>
+                (onShareLinear ?? onReconnect)(event.currentTarget)
+              }
             >
-              Sign in again
+              {onShareLinear
+                ? "Let agents use it"
+                : reconnect
+                  ? "Sign in again"
+                  : "Connect"}
             </Button>
           )
         )
@@ -113,18 +152,40 @@ export function ConnectorDetails({
       scrollTitleIntoView
     >
       {failure && <FailureAlert size="compact" failure={failure} />}
+      {onShareLinear && (disconnected || reconnect) && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={(event) => onReconnect(event.currentTarget)}
+        >
+          Use another sign-in
+        </Button>
+      )}
       <ConnectorPermissions connectorId={connector.id} />
       {connector.uses_browser &&
+        examples.length > 0 &&
         (status === "connected" || status === "session_only") && (
           <SettingsSection title="Try in a Chat">
             <SettingsList>
-              <SettingsRow title="Find the Linear issues assigned to me." />
-              <SettingsRow title="Summarize a Linear project and its latest issues." />
-              <SettingsRow title="Draft a Linear issue for me to review." />
+              {examples.map((example) => (
+                <SettingsRow key={example} title={example} />
+              ))}
             </SettingsList>
           </SettingsSection>
         )}
       <RecentConnectorCalls connector={connector} />
+      {onOpenTicketSources && (
+        <SettingsSection title="Ticket source">
+          <SettingsList>
+            <SettingsRow
+              title="Linear issues can come in as tickets"
+              openText="Ticket sources"
+              onOpen={onOpenTicketSources}
+            />
+          </SettingsList>
+        </SettingsSection>
+      )}
       <SettingsSection title="Details">
         <SettingsList>
           {connector.account && (
@@ -158,31 +219,34 @@ export function ConnectorDetails({
               description={
                 folderConnector
                   ? "Plugin sign-in"
-                  : connector.uses_browser
-                    ? "Browser"
-                    : "API key"
+                  : disconnected && onShareLinear
+                    ? "The sign-in your tickets use"
+                    : connector.uses_browser
+                      ? "Browser"
+                      : "API key"
               }
             />
           )}
           {connector.host && (
             <SettingsRow title="Connects to" description={connector.host} />
           )}
-          {(folderConnector || connector.sign_in !== "none_required") && (
-            <SettingsListFooter
-              actions={
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={(event) => onDisconnect(event.currentTarget)}
-                >
-                  Disconnect…
-                </Button>
-              }
-            >
-              {connector.sign_in !== "none_required" && storageNote}
-            </SettingsListFooter>
-          )}
+          {(folderConnector || connector.sign_in !== "none_required") &&
+            !disconnected && (
+              <SettingsListFooter
+                actions={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={(event) => onDisconnect(event.currentTarget)}
+                  >
+                    Disconnect…
+                  </Button>
+                }
+              >
+                {connector.sign_in !== "none_required" && storageNote}
+              </SettingsListFooter>
+            )}
         </SettingsList>
       </SettingsSection>
     </SettingsDrillIn>

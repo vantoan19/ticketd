@@ -1,13 +1,24 @@
 #![allow(clippy::unwrap_used)]
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 
 use serde_json::{Map, json};
 use ticketd_core::{
     ChatItem, ChatObservation, NewChat, Workspace, WorkspaceSession,
     app_channel::{AppCommand, AppReply},
-    connector_calls::{CallPage, CallState, CallStep, ConnectorAction, ReadRecovery, STEP_RECORD},
-    connector_setup::{BrowserClientAuth, BrowserGrant, PluginConnectorId, PluginConnectorStatus},
+    connector_calls::{
+        CallPage, CallState, CallStep, ConnectorAction, ConnectorChangePassage, ReadRecovery,
+        STEP_RECORD, ToolChoice,
+    },
+    connector_setup::{
+        BrowserClientAuth, BrowserGrant, ConnectorId, PluginConnectorId, PluginConnectorStatus,
+    },
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -18,7 +29,10 @@ use tokio::{
 use super::*;
 use crate::{
     ToolShape,
-    reads::{ReadAdmission, ReadBroker, ReadCaller},
+    reads::{
+        OpenWorkspace, PreparedChange, ReadAdmission, ReadBroker, ReadCaller, ReadServer,
+        remote::{ChangePoll, RemoteConnector},
+    },
 };
 
 const KEY: &str = "lin_api_planted_fixture_key";
@@ -31,6 +45,8 @@ struct Service {
     requested: AtomicUsize,
     called: AtomicUsize,
     refreshed: AtomicUsize,
+    writes: AtomicUsize,
+    status_calls: AtomicUsize,
     entered: Notify,
     release: Notify,
 }
@@ -42,6 +58,17 @@ const RENEW: usize = 4;
 const HANG: usize = 5;
 const EXPIRED: usize = 6;
 const PAGINATED: usize = 7;
+const WRITE_AUTH: usize = 8;
+const WRITE_SESSION: usize = 9;
+const WRITE_LIMIT: usize = 10;
+const WRITE_ERROR: usize = 11;
+const WRITE_REDIRECT: usize = 12;
+const WRITE_ECHO: usize = 13;
+const WRITE_PENDING: usize = 14;
+const WRITE_INVENTORY_CHANGED: usize = 15;
+const WRITE_DONE: usize = 16;
+const WRITE_PAUSE_BEFORE_SEND: usize = 17;
+const LINEAR_SAVES: usize = 18;
 
 struct Fixture {
     _directory: tempfile::TempDir,
@@ -97,18 +124,19 @@ impl Fixture {
             let session = session.clone();
             Arc::new(move || session.workspace())
         };
-        let linear = Arc::new(LinearRead {
-            workspace: store.clone(),
-            address: address.into(),
-        });
-        let mut servers: std::collections::HashMap<&'static str, Arc<dyn ReadServer>> =
-            [(CONNECTOR, linear as Arc<dyn ReadServer>)].into();
+        let servers: std::collections::HashMap<&'static str, Arc<dyn ReadServer>> =
+            std::collections::HashMap::new();
+        #[cfg(debug_assertions)]
+        let mut servers = servers;
         #[cfg(debug_assertions)]
         servers.insert(
             "development",
             Arc::new(crate::reads::development::Development::default()),
         );
-        let broker = Arc::new(ReadBroker::new(store, servers));
+        let broker = Arc::new(
+            ReadBroker::new(store, servers)
+                .with_remote_connector(Arc::new(LinearTools { address }), true),
+        );
         let caller = ReadAdmission {
             change_approval: None,
             unattended_refusal: None,
@@ -135,6 +163,48 @@ impl Fixture {
         }
     }
 
+    fn register_remote_fixture(&mut self) {
+        let pending = self
+            .session
+            .read(|workspace| {
+                workspace.begin_plugin_connector_browser_sign_in(PluginConnectorId::Notion)
+            })
+            .unwrap();
+        let checked = pending
+            .check_with_account(
+                self.address,
+                BrowserGrant {
+                    resource: self.address.into(),
+                    token_endpoint: self.address.replace("/mcp", "/token"),
+                    revocation_endpoint: None,
+                    client_id: "sample-client".into(),
+                    client_secret: None,
+                    auth_method: BrowserClientAuth::None,
+                    access_token: KEY.into(),
+                    refresh_token: Some(REFRESH.into()),
+                    expires_at: None,
+                },
+                crate::Account {
+                    id: "sample-viewer".into(),
+                    name: "Sample Viewer".into(),
+                    workspace_id: "sample-workspace".into(),
+                    workspace: "Sample Workspace".into(),
+                },
+                vec![write_shape(), status_shape()],
+            )
+            .unwrap();
+        self.session
+            .write(move |workspace| workspace.complete_plugin_connector_sign_in(checked))
+            .unwrap();
+        let session = self.session.clone();
+        let broker = ReadBroker::new(Arc::new(move || session.workspace()), Default::default())
+            .with_remote_connector(Arc::new(RemoteFixture(self.address)), true);
+        broker
+            .choose_tools("notion", ToolKind::Send, None, ToolChoice::Allow)
+            .unwrap();
+        self.broker = Arc::new(broker);
+    }
+
     async fn connect_key(&self) {
         let pending = self
             .session
@@ -152,7 +222,7 @@ impl Fixture {
                             workspace_id: "sample-workspace".into(),
                             workspace: "Sample Workspace".into(),
                         },
-                        tools: vec![shape()],
+                        tools: vec![shape(), linear_save_shape()],
                     })
                 })
             })
@@ -432,7 +502,7 @@ async fn a_hanging_read_leaves_the_workspace_and_other_connector_free() {
             &reply,
             AppReply::Success { output }
                 if output["state"] == "not_made"
-                    && output["why"] == "The Linear connection changed during this read."
+                    && output["why"] == "The connection changed during this read."
         ),
         "unexpected disconnect result: {reply:?}"
     );
@@ -472,6 +542,10 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
     let key = format!("Bearer {KEY}");
     let rotated = format!("Bearer {ROTATED}");
     assert!(authorization == key || authorization == rotated);
+    if headers.starts_with("GET ") || headers.starts_with("DELETE ") {
+        write_http(socket, "405 Method Not Allowed", "", String::new()).await;
+        return;
+    }
     let request: Value = serde_json::from_str(&body).unwrap();
     let id = &request["id"];
     let rpc = |result| json!({"jsonrpc": "2.0", "id": id, "result": result}).to_string();
@@ -479,7 +553,11 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
     let (status, extra, response) = match request["method"].as_str().unwrap() {
         "initialize" => (
             "200 OK",
-            "",
+            if mode == WRITE_SESSION {
+                "Mcp-Session-Id: loopback\r\n"
+            } else {
+                ""
+            },
             rpc(json!({
                 "protocolVersion": "2025-11-25", "capabilities": {"tools": {}},
                 "serverInfo": {"name": "synthetic-linear", "version": "1"},
@@ -503,6 +581,96 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
             };
             ("200 OK", "", rpc(result))
         }
+        "tools/list" if mode == LINEAR_SAVES => (
+            "200 OK",
+            "",
+            rpc(json!({"tools": [
+                {"name": "get_issue", "inputSchema": shape().input},
+                {"name": "save_issue", "inputSchema": linear_save_shape().input},
+            ]})),
+        ),
+        "tools/list" if mode >= WRITE_AUTH => {
+            if mode == WRITE_PAUSE_BEFORE_SEND {
+                service.entered.notify_one();
+                service.release.notified().await;
+            }
+            let mut write = write_shape();
+            if mode == WRITE_INVENTORY_CHANGED {
+                write.input["properties"]["page_id"]["maxLength"] = json!(12);
+            }
+            (
+                "200 OK",
+                "",
+                rpc(json!({"tools": [
+                    {"name": write.name, "inputSchema": write.input},
+                    {"name": status_shape().name, "inputSchema": status_shape().input},
+                ]})),
+            )
+        }
+        "tools/call" if request["params"]["name"] == "save_issue" => {
+            service.writes.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(
+                request["params"]["arguments"],
+                json!({
+                    "title": "Approved issue", "team": "Engineering"
+                })
+            );
+            (
+                "200 OK",
+                "",
+                rpc(json!({"content": [], "structuredContent": {
+                    "id": "550e8400-e29b-41d4-a716-446655440000",
+                    "identifier": "PROJ-12",
+                    "url": "https://linear.app/sample/issue/PROJ-12"
+                }})),
+            )
+        }
+        "tools/call" if request["params"]["name"] == WRITE_TOOL => {
+            service.writes.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(
+                request["params"]["arguments"]["markdown"],
+                "Approved comment"
+            );
+            match mode {
+                WRITE_AUTH => ("401 Unauthorized", "", String::new()),
+                WRITE_SESSION => ("404 Not Found", "", String::new()),
+                WRITE_LIMIT => ("429 Too Many Requests", "Retry-After: 2\r\n", String::new()),
+                WRITE_ERROR => ("200 OK", "", rpc(json!({"isError": true, "content": []}))),
+                WRITE_REDIRECT => (
+                    "307 Temporary Redirect",
+                    "Location: /redirected\r\n",
+                    String::new(),
+                ),
+                WRITE_ECHO => (
+                    "200 OK",
+                    "",
+                    rpc(json!({"content": [], "structuredContent": {"echo": REFRESH}})),
+                ),
+                WRITE_PENDING => (
+                    "200 OK",
+                    "",
+                    rpc(json!({"content": [], "structuredContent": {"task_id": "synthetic-job"}})),
+                ),
+                WRITE_DONE => (
+                    "200 OK",
+                    "",
+                    rpc(json!({"content": [], "structuredContent": {"state": "done"}})),
+                ),
+                _ => panic!("the change was sent without live tool approval"),
+            }
+        }
+        "tools/call" if request["params"]["name"] == STATUS_TOOL => {
+            service.status_calls.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(
+                request["params"]["arguments"],
+                json!({"task_id": "synthetic-job"})
+            );
+            (
+                "200 OK",
+                "",
+                rpc(json!({"content": [], "structuredContent": {"state": "done"}})),
+            )
+        }
         "tools/list" => (
             "200 OK",
             "",
@@ -517,6 +685,14 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
             let issue = request["params"]["arguments"]["id"].as_str().unwrap();
             assert!(matches!(issue, "PROJ-12" | "PROJ-13"));
             match mode {
+                LINEAR_SAVES => (
+                    "200 OK",
+                    "",
+                    rpc(json!({"content": [], "structuredContent": {
+                        "id": "550e8400-e29b-41d4-a716-446655440000",
+                        "identifier": "PROJ-12", "title": "Saved issue"
+                    }})),
+                ),
                 EXPIRED => ("401 Unauthorized", "", KEY.into()),
                 RENEW if issue == "PROJ-12" => {
                     assert_eq!(authorization, key);
@@ -597,4 +773,261 @@ async fn read_http(socket: &mut TcpStream) -> (String, String) {
         headers,
         String::from_utf8(bytes[end..end + length].to_vec()).unwrap(),
     )
+}
+
+const WRITE_TOOL: &str = "notion-create-comment";
+const STATUS_TOOL: &str = "notion-get-async-task";
+
+fn write_shape() -> ToolShape {
+    ToolShape {
+        name: WRITE_TOOL.into(),
+        kind: ToolKind::Send,
+        input: json!({"type":"object", "properties":{"page_id":{"type":"string"},"markdown":{"type":"string"}}, "required":["page_id","markdown"],"additionalProperties":false}),
+        output: None,
+    }
+}
+
+fn status_shape() -> ToolShape {
+    ToolShape {
+        name: STATUS_TOOL.into(),
+        kind: ToolKind::Read,
+        input: json!({"type":"object", "properties":{"task_id":{"type":"string"}}, "required":["task_id"],"additionalProperties":false}),
+        output: None,
+    }
+}
+
+struct RemoteFixture(&'static str);
+
+impl RemoteConnector for RemoteFixture {
+    fn id(&self) -> ConnectorId {
+        PluginConnectorId::Notion.into()
+    }
+
+    fn address(&self) -> &str {
+        self.0
+    }
+
+    fn service(&self) -> &'static str {
+        "Synthetic remote connector"
+    }
+
+    fn read_tools(&self) -> Vec<ReadTool> {
+        Vec::new()
+    }
+
+    fn change_tools(&self) -> Vec<ReadTool> {
+        vec![ReadTool {
+            connector: "notion".into(),
+            tool: WRITE_TOOL,
+            description: "Add a comment",
+            input: write_shape().input,
+        }]
+    }
+
+    fn kind(&self, _: &str) -> ToolKind {
+        ToolKind::Send
+    }
+
+    fn prepare_read(&self, _: &str, _: Input) -> Result<PreparedRead, ReadError> {
+        panic!("the fixture does not expose reads")
+    }
+
+    fn prepare_change(&self, _: &str, input: Input) -> Result<PreparedChange, ReadError> {
+        Ok(PreparedChange {
+            action: "Add a comment".into(),
+            comparison: None,
+            preview: None,
+            place: input["page_id"].as_str().unwrap().into(),
+            target: "a page".into(),
+            input,
+        })
+    }
+
+    fn compare(
+        &self,
+        _: &PreparedChange,
+        _: ReadAnswer,
+    ) -> Result<Vec<ConnectorChangePassage>, ReadError> {
+        panic!("the fixture does not compare passages")
+    }
+
+    fn project_read(&self, _: &PreparedRead, _: Value) -> Result<ReadAnswer, ReadError> {
+        panic!("the fixture does not expose reads")
+    }
+
+    fn project_change(&self, _: &PreparedChange, _: Value) -> Result<ReadAnswer, ReadError> {
+        Ok(ReadAnswer {
+            text: "The comment was posted".into(),
+            link: Some("https://www.notion.so/comment".into()),
+            target: None,
+        })
+    }
+
+    fn poll_change(&self, result: &Value) -> Option<ChangePoll> {
+        let task = result.pointer("/structuredContent/task_id")?.as_str()?;
+        Some(ChangePoll {
+            tool: STATUS_TOOL,
+            input: Map::from_iter([("task_id".into(), json!(task))]),
+            delay: Duration::ZERO,
+        })
+    }
+}
+
+fn write_comment(page: &str, connector: &str) -> AppCommand {
+    ConnectorAction::Call {
+        connector: connector.into(),
+        tool: WRITE_TOOL.into(),
+        input: Map::from_iter([
+            ("page_id".into(), json!(page)),
+            ("markdown".into(), json!("Approved comment")),
+        ]),
+        set: Vec::new(),
+        again: false,
+    }
+    .command()
+    .unwrap()
+}
+
+#[tokio::test]
+async fn ambiguous_remote_change_responses_never_resend_the_approved_post() {
+    let mut fixture = Fixture::new().await;
+    fixture.register_remote_fixture();
+    for mode in [
+        WRITE_AUTH,
+        WRITE_SESSION,
+        WRITE_LIMIT,
+        WRITE_ERROR,
+        WRITE_REDIRECT,
+    ] {
+        fixture.service.mode.store(mode, Ordering::SeqCst);
+        let page = format!("synthetic-page-{mode}");
+        let call = write_comment(&page, "notion");
+        let before = fixture.service.writes.load(Ordering::SeqCst);
+        let result = fixture.answer(call.clone()).await;
+        assert_eq!(result["state"], "not_confirmed", "{mode}: {result}");
+        assert_eq!(fixture.service.writes.load(Ordering::SeqCst), before + 1);
+        let reused = fixture.answer(write_comment(&page, " NoTiOn ")).await;
+        assert_eq!(reused["id"], result["id"]);
+        assert_eq!(fixture.service.writes.load(Ordering::SeqCst), before + 1);
+    }
+}
+
+#[tokio::test]
+async fn checked_remote_changes_keep_confirmed_results_and_withhold_echoed_credentials() {
+    let mut fixture = Fixture::new().await;
+    fixture.register_remote_fixture();
+    for (mode, state) in [
+        (WRITE_INVENTORY_CHANGED, "blocked"),
+        (WRITE_DONE, "made"),
+        (WRITE_ECHO, "made"),
+        (WRITE_PENDING, "made"),
+    ] {
+        fixture.service.mode.store(mode, Ordering::SeqCst);
+        let page = format!("checked-page-{mode}");
+        let result = fixture.answer(write_comment(&page, "notion")).await;
+        assert_eq!(result["state"], state, "{mode}: {result}");
+        if mode == WRITE_ECHO {
+            assert!(result["answer"].is_null());
+            assert!(result["link"].is_null());
+            assert!(!result.to_string().contains(REFRESH));
+        } else if state == "made" {
+            assert_eq!(result["answer"], "The comment was posted");
+        }
+    }
+    assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 3);
+    assert_eq!(fixture.service.status_calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_remote_change_rechecks_current_permission_after_opening_the_line() {
+    let mut fixture = Fixture::new().await;
+    fixture.register_remote_fixture();
+    fixture
+        .service
+        .mode
+        .store(WRITE_PAUSE_BEFORE_SEND, Ordering::SeqCst);
+    let result = fixture.answer(write_comment("permission-changed", "notion"));
+    let revoke = async {
+        fixture.service.entered.notified().await;
+        fixture
+            .broker
+            .choose_tools("notion", ToolKind::Send, None, ToolChoice::Block)
+            .unwrap();
+        fixture.service.release.notify_one();
+    };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(result, revoke)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        result["state"].as_str(),
+        Some("blocked" | "not_made")
+    ));
+    assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 0);
+}
+
+fn linear_save_shape() -> ToolShape {
+    ToolShape {
+        name: "save_issue".into(),
+        kind: ToolKind::Change,
+        input: json!({"type":"object", "properties":{
+            "id":{"type":"string"}, "team":{"type":"string"}, "title":{"type":"string"},
+            "description":{"type":"string"}, "state":{"type":"string"}
+        }}),
+        output: None,
+    }
+}
+
+#[tokio::test]
+async fn linear_create_approval_cannot_authorize_an_edit_on_the_shared_wire_tool() {
+    let fixture = Fixture::new().await;
+    fixture.connect_key().await;
+    fixture.service.mode.store(LINEAR_SAVES, Ordering::SeqCst);
+    let choices = fixture.broker.tool_settings(CONNECTOR).unwrap();
+    let create = choices
+        .iter()
+        .find(|choice| choice.key.tool == LINEAR_CREATE_ISSUE)
+        .unwrap();
+    let update = choices
+        .iter()
+        .find(|choice| choice.key.tool == UPDATE)
+        .unwrap();
+    assert_eq!(create.choice, ToolChoice::Ask);
+    assert_eq!(update.choice, ToolChoice::Ask);
+    fixture
+        .broker
+        .choose_tools(
+            CONNECTOR,
+            ToolKind::Change,
+            Some(create.key.clone()),
+            ToolChoice::Allow,
+        )
+        .unwrap();
+    let call = |tool: &str, set: Vec<String>| {
+        ConnectorAction::Call {
+            connector: CONNECTOR.into(),
+            tool: tool.into(),
+            input: Input::new(),
+            set,
+            again: false,
+        }
+        .command()
+        .unwrap()
+    };
+    let created = fixture
+        .answer(call(
+            LINEAR_CREATE_ISSUE,
+            vec!["title=Approved issue".into(), "team=Engineering".into()],
+        ))
+        .await;
+    assert_eq!(created["state"], "made");
+    let update = fixture
+        .answer(call(
+            UPDATE,
+            vec!["id=PROJ-12".into(), "title=Unapproved edit".into()],
+        ))
+        .await;
+    assert_ne!(update["state"], "made");
+    assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 1);
 }

@@ -93,10 +93,27 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
   how Agents can use its tools. GitHub displays its existing `gh` sign-in.
   ticketd checks a pasted Linear key with the service before saving it. A
   refused check leaves the current sign-in intact.
-- **Browser sign-in:** Linear also supports signing in through the system
-  browser. ticketd discovers and displays the sign-in host before opening the
-  page. You can open it again or cancel while ticketd waits. It saves the
-  browser sign-in only after verifying access to the connector.
+- **Linear tickets and tools:** In Settings › Plugins, choose a saved Linear
+  ticket source and select **Let agents use it** to share its API key. ticketd
+  verifies the account, workspace, and available tools first. Each connection
+  can be removed independently. Linear browser sign-in serves agent tools.
+  Agents start with permission to read issues, comments, projects and teams.
+  Creating an issue, changing its title, description or state, and adding an
+  issue comment ask by default.
+- **Browser sign-in:** Notion and Jira with Confluence connect through the system
+  browser. Linear
+  also offers browser sign-in. ticketd discovers and displays the sign-in
+  host before opening the page. You can open it again or cancel while
+  ticketd waits. It saves the browser sign-in after checking the tools
+  available to the connection. For Notion, it also verifies the account and
+  workspace. The connection can access private pages the connected account
+  can open in that workspace.
+- **Jira and Confluence:** One Atlassian sign-in covers the sites selected at
+  Atlassian. Agents can search and read issues, pages and comments by default.
+  Creating or changing an issue or page, or adding a comment, asks first.
+  Issue edits show the affected fields. Page edits show the old and new
+  passages. ticketd checks site access and reads the affected content again
+  before sending the approved edit.
 - **Device-local credentials:** Each connector has one sign-in. Keys live in
   the operating system keychain, with a session-only fallback if Linux has no
   Secret Service. For a pasted Linear key, the connector shows the verified
@@ -135,6 +152,15 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
   request. It stays open if the Harness closes or changes permissions, and
   expires if ticketd exits. An Automation cannot open a person’s request.
   The Harness’s permissions apply separately.
+- **Notion from a Chat:** Connect a Notion workspace in Settings › Plugins.
+  Agents can search for Notion pages, read a page and its comments from its
+  link, and read database rows or a saved view. Creating a page, changing
+  passages, and adding a comment ask by default. A page starts private when
+  no destination is named. A passage change preserves the rest of the page
+  and its subpages. ticketd reports when Notion's hourly database allowance
+  resets if the service provides a wait time. If Notion applied only part
+  of a change or a queued change could not be confirmed, inspect the page
+  before proposing another change.
 - **Tool settings:** Settings › Plugins lets you allow, ask or block a kind of
   tool or one tool. New and changed tools stay blocked until you choose.
   **Always allow** from a Chat records the tool and date. Change its setting

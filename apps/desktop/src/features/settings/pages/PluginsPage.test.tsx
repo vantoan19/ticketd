@@ -13,6 +13,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ChatRequestsContext } from "@/features/chats/use-chats";
 import { PluginsPage } from "./PluginsPage";
 
+Element.prototype.scrollIntoView ??= () => {};
+
 vi.mock("@/lib/api/plugin-folders", async (load) => ({
   ...(await load<typeof import("@/lib/api/plugin-folders")>()),
   pluginFoldersClient: { list: async () => [] },
@@ -54,6 +56,22 @@ const linear = {
   reads: "Search, issues, comments, projects and teams.",
   asks: "Create or change issues and add comments.",
   sign_in: "browser_or_api_key",
+  uses_browser: false,
+  status: "disconnected",
+  account: null,
+};
+
+const notion = {
+  id: "notion",
+  name: "Notion",
+  description: "Pages, databases, and comments.",
+  host: "mcp.notion.com",
+  opens:
+    "Everything you can open in one Notion workspace, including your private pages.",
+  reads:
+    "Agents can search Notion and read its pages, databases, and comments.",
+  asks: "Agents ask before creating or changing a page or adding a comment.",
+  sign_in: "browser",
   uses_browser: false,
   status: "disconnected",
   account: null,
@@ -313,6 +331,89 @@ test("browser sign-in discloses the discovered host, can open again, and ends in
   ).toBeTruthy();
 });
 
+test("Notion shows browser consent and the verified workspace without offering an API key", async () => {
+  const connected = {
+    ...notion,
+    status: "connected",
+    uses_browser: true,
+    account: { name: "Sample Person", details: "Sample Notion Workspace" },
+  };
+  vi.mocked(invoke)
+    .mockResolvedValueOnce([github, linear, notion])
+    .mockResolvedValueOnce(browserAttempt)
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce(connected)
+    .mockResolvedValue([]);
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Connect Notion" }),
+  );
+  const initial = within(
+    screen.getByRole("dialog", { name: "Connect Notion" }),
+  );
+  expect(initial.getByText(/including your private pages/)).toBeTruthy();
+  expect(initial.getByText("Where the sign-in stays")).toBeTruthy();
+  expect(initial.queryByLabelText("Paste the key here")).toBeNull();
+  fireEvent.click(initial.getByRole("button", { name: "Use your browser" }));
+
+  expect(await screen.findByText(browserAttempt.host)).toBeTruthy();
+  expect(invoke).toHaveBeenLastCalledWith("prepare_plugin_connector_browser", {
+    connectorId: "notion",
+  });
+  expect(screen.queryByRole("button", { name: "Use an API key" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Continue in browser" }));
+  const success = within(
+    await screen.findByRole("dialog", { name: "Connected to Notion" }),
+  );
+  fireEvent.click(success.getByRole("button", { name: "Close" }));
+
+  const details = within(
+    await screen.findByRole("region", { name: "Details" }),
+  );
+  expect(details.getByText("Sample Notion Workspace")).toBeTruthy();
+  expect(details.getByText("Sample Person")).toBeTruthy();
+  expect(
+    screen.getByText("Find the Notion brief for this project."),
+  ).toBeTruthy();
+});
+
+test("Jira and Confluence use one site-scoped sign-in and explain organization denial", async () => {
+  const atlassian = {
+    ...notion,
+    id: "atlassian",
+    name: "Jira and Confluence",
+    opens: "Everything you can open on the sites you select at Atlassian.",
+  };
+  vi.mocked(invoke)
+    .mockResolvedValueOnce([atlassian])
+    .mockResolvedValueOnce({ ...browserAttempt, host: "mcp.atlassian.com" })
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce({
+      code: "atlassian_admin_approval",
+      message: "planted-provider-secret",
+    });
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Connect Jira and Confluence" }),
+  );
+  expect(screen.getByText(/sites you select at Atlassian/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Use your browser" }));
+  expect(await screen.findByText("mcp.atlassian.com")).toBeTruthy();
+  expect(invoke).toHaveBeenLastCalledWith("prepare_plugin_connector_browser", {
+    connectorId: "atlassian",
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Continue in browser" }));
+  expect(
+    await screen.findByText(
+      "Ask an Atlassian administrator to allow ticketd for your organization.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Use an API key" })).toBeNull();
+  expect(screen.queryByText(/planted-provider-secret/)).toBeNull();
+});
+
 test.each(["denied", "cancelled"])(
   "a browser sign-in that is %s leaves the connector disconnected",
   async (outcome) => {
@@ -504,4 +605,60 @@ test("recent connector activity shows the last use and opens the recorded Chat",
     chatId: "synthetic-chat",
     retention: "archived",
   });
+});
+
+test("sharing a saved Linear sign-in requires an explicit choice and confirmation", async () => {
+  const sources = [
+    {
+      id: "linear-1",
+      name: "Engineering",
+      account: "Riley",
+      revision: "first",
+    },
+    { id: "linear-2", name: "Design", account: "Sam", revision: "second" },
+  ];
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "list_plugin_connectors")
+      return [{ ...linear, linear_sources: sources }];
+    if (command === "share_linear_source_sign_in")
+      return {
+        ...linear,
+        status: "connected",
+        account: { name: "Sam", details: "Design" },
+      };
+    return [];
+  });
+  const openTicketSources = vi.fn();
+  render(
+    <PluginsPage
+      onOpenSourceControl={vi.fn()}
+      onOpenTicketSources={openTicketSources}
+    />,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Connect Linear" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Ticket sources" }));
+  expect(openTicketSources).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Let agents use it" }));
+  const dialog = within(
+    screen.getByRole("dialog", { name: "Let agents use Linear" }),
+  );
+  const share = dialog.getByRole("button", { name: "Let agents use it" });
+  fireEvent.click(share);
+  expect(
+    vi.mocked(invoke).mock.calls.map(([command]) => command),
+  ).not.toContain("share_linear_source_sign_in");
+  fireEvent.keyDown(dialog.getByRole("combobox", { name: "Ticket source" }), {
+    key: "Enter",
+  });
+  fireEvent.click(await screen.findByRole("option", { name: "Design · Sam" }));
+  fireEvent.click(share);
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("share_linear_source_sign_in", {
+      sourceId: "linear-2",
+      revision: "second",
+    }),
+  );
+  expect(await screen.findByText("Connected", { exact: true })).toBeTruthy();
 });

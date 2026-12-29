@@ -3,15 +3,15 @@ use uuid::Uuid;
 
 use crate::Error;
 
-use super::{API_KEY, BROWSER_GRANT, Binding, ConnectorFailure, Snapshot};
+use super::{API_KEY, BROWSER_GRANT, Binding, ConnectorFailure, ConnectorId, Snapshot};
 
-pub(super) fn linear(db: &Connection) -> Result<Snapshot, Error> {
+pub(super) fn read(db: &Connection, id: &ConnectorId) -> Result<Snapshot, Error> {
     // Read the revision, account, tool inventory, destination and reference in
     // a single SQLite snapshot without opening a transaction across service I/O.
     let mut query = db.prepare_cached(
-        "SELECT address, field, reference, plain FROM connector_sign_ins WHERE connector = 'linear'",
+        "SELECT address, field, reference, plain FROM connector_sign_ins WHERE connector = ?1",
     )?;
-    let mut rows = query.query([])?;
+    let mut rows = query.query([id.as_str()])?;
     let mut snapshot = Snapshot::default();
     while let Some(row) = rows.next()? {
         let address: String = row.get(0)?;
@@ -48,7 +48,7 @@ pub(super) fn linear(db: &Connection) -> Result<Snapshot, Error> {
             (None, None, None) => true,
             _ => false,
         };
-        if !consistent {
+        if !consistent || binding.browser_account.is_some() && !snapshot.browser {
             return Err(ConnectorFailure::Damaged.into());
         }
     } else if snapshot.address.is_some() {
@@ -57,26 +57,27 @@ pub(super) fn linear(db: &Connection) -> Result<Snapshot, Error> {
     Ok(snapshot)
 }
 
-pub(super) fn replace_linear(
+pub(super) fn replace(
     db: &Connection,
+    id: &ConnectorId,
     address: &str,
     binding: &Binding,
     reference: Option<(&str, Uuid)>,
 ) -> Result<(), Error> {
     db.execute(
-        "DELETE FROM connector_sign_ins WHERE connector = 'linear'",
-        [],
+        "DELETE FROM connector_sign_ins WHERE connector = ?1",
+        [id.as_str()],
     )?;
     db.execute(
         "INSERT INTO connector_sign_ins (connector, address, field, plain)
-         VALUES ('linear', ?1, 'binding', ?2)",
-        params![address, serde_json::to_string(binding)?],
+         VALUES (?1, ?2, 'binding', ?3)",
+        params![id.as_str(), address, serde_json::to_string(binding)?],
     )?;
     if let Some((field, reference)) = reference {
         db.execute(
             "INSERT INTO connector_sign_ins (connector, address, field, reference)
-             VALUES ('linear', ?1, ?2, ?3)",
-            params![address, field, reference.to_string()],
+             VALUES (?1, ?2, ?3, ?4)",
+            params![id.as_str(), address, field, reference.to_string()],
         )?;
     }
     Ok(())

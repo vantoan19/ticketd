@@ -412,6 +412,80 @@ async fn cancelling_before_the_binding_switch_preserves_the_saved_sign_in() {
     assert_eq!(entries.values().next().unwrap(), PLANTED.as_bytes());
 }
 
+#[tokio::test]
+async fn replacing_or_disconnecting_notion_preserves_the_linear_sign_in() {
+    const NOTION: &str = "https://mcp.notion.com/mcp";
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.ticketd");
+    let keychain = Arc::new(MemoryKeychain::default());
+    let workspace = open(&path, &keychain);
+    let linear = workspace
+        .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Casey").await)
+        .unwrap();
+
+    let connect_notion = |name: &str| {
+        let mut grant = browser_grant();
+        grant.resource = NOTION.into();
+        let mut identity = sign_in(name);
+        identity.tools[0].name = "notion-fetch".into();
+        workspace
+            .begin_plugin_connector_browser_sign_in(PluginConnectorId::Notion)
+            .unwrap()
+            .check_with_account(NOTION, grant, identity.account, identity.tools)
+            .unwrap()
+    };
+    let notion = workspace
+        .complete_plugin_connector_sign_in(connect_notion("Riley"))
+        .unwrap();
+    assert_eq!(notion.id, PluginConnectorId::Notion);
+    assert_eq!(notion.account.as_ref().unwrap().name, "Riley");
+    assert_eq!(notion.sign_in, PluginConnectorSignIn::Browser);
+
+    let credentials = workspace
+        .connector_credentials(PluginConnectorId::Notion, NOTION)
+        .unwrap();
+    assert_eq!(credentials.tools()[0].name, "notion-fetch");
+    assert!(matches!(
+        workspace.connector_credentials(PluginConnectorId::Notion, ADDRESS),
+        Err(ConnectorCredentialError::SignInAgain)
+    ));
+    assert!(credentials.read().unwrap().browser());
+    workspace
+        .complete_plugin_connector_sign_in(connect_notion("Morgan"))
+        .unwrap();
+    assert_eq!(
+        credentials.check_current(),
+        Err(ConnectorCredentialError::SignInAgain)
+    );
+
+    let reopened = open(&path, &keychain);
+    let notion = reopened
+        .plugin_connector(PluginConnectorId::Notion)
+        .unwrap();
+    assert_eq!(notion.account.unwrap().name, "Morgan");
+    assert_eq!(notion.status, PluginConnectorStatus::Connected);
+    reopened
+        .disconnect_plugin_connector(PluginConnectorId::Notion)
+        .unwrap();
+    assert_eq!(
+        reopened
+            .plugin_connector(PluginConnectorId::Notion)
+            .unwrap()
+            .status,
+        PluginConnectorStatus::Disconnected
+    );
+    assert_eq!(reopened.linear_connector().unwrap(), linear);
+    assert_eq!(
+        reopened
+            .linear_credentials(ADDRESS)
+            .unwrap()
+            .read()
+            .unwrap()
+            .access_token(),
+        PLANTED
+    );
+}
+
 fn browser_grant() -> BrowserGrant {
     BrowserGrant {
         resource: ADDRESS.into(),
@@ -525,4 +599,153 @@ async fn a_replaced_sign_in_keeps_choices_and_fences_stale_reviews() {
         .remove(0);
     assert_eq!(reconnected.choice, ToolChoice::Allow);
     assert!(reconnected.review.is_none());
+}
+
+fn bundled_linear(root: &Path) -> crate::source::ExtensionRegistry {
+    let registry = crate::source::ExtensionRegistry::new(root.join("extensions"));
+    let program = root.join(format!("linear-fixture{}", std::env::consts::EXE_SUFFIX));
+    std::fs::write(&program, "synthetic executable, never run").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let description = serde_json::from_str(include_str!(
+        "../../../ticketd-source-linear/description.json"
+    ))
+    .unwrap();
+    registry
+        .install_bundled(&program, "1.0.0", description)
+        .unwrap();
+    registry
+}
+
+fn seed_linear_source(workspace: &Workspace, id: &str, account: &str, saved_key: &str) {
+    workspace
+        .keys
+        .save(
+            &workspace.connection,
+            id,
+            BTreeMap::from([(API_KEY.into(), Key::new(saved_key.into()))]),
+            |_, error| panic!("could not seed fake key: {error:?}"),
+            |db| {
+                db.execute(
+                "INSERT INTO source_connections (id, name, provider, site, configuration, account,
+                     account_key, contract_version, saved_at, revision) VALUES
+                     (?1, ?1, 'linear', 'verified-workspace', '{}', ?2, ?2, 2, 'saved', ?1)",
+                rusqlite::params![id, account],
+            )?;
+                Ok(())
+            },
+        )
+        .unwrap();
+}
+
+async fn check_shared(pending: PendingLinearSourceSignIn) -> CheckedLinearSourceSignIn {
+    let mut info = sign_in("Riley Hart");
+    info.tools.push(ToolShape {
+        name: "save_issue".into(),
+        kind: ToolKind::Change,
+        input: serde_json::json!({"type":"object", "properties":{
+            "team":{"type":"string"}, "title":{"type":"string"}, "description":{"type":"string"}
+        }}),
+        output: None,
+    });
+    pending
+        .check(&info, |info, key| {
+            Box::pin(async move {
+                assert_eq!(key, PLANTED);
+                Ok(info.clone())
+            })
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_shared_linear_key_lives_until_both_connections_have_released_it() {
+    let root = tempfile::tempdir().unwrap();
+    let keychain = Arc::new(MemoryKeychain::default());
+    let mut workspace = open(&root.path().join("workspace.sqlite3"), &keychain);
+    let registry = bundled_linear(root.path());
+    seed_linear_source(&workspace, "linear-1", "verified-person", PLANTED);
+    seed_linear_source(&workspace, "linear-2", "second-person", REPLACEMENT);
+    let choices = workspace.linear_source_sign_in_choices(&registry).unwrap();
+    assert_eq!(choices.len(), 2);
+    let choice = choices
+        .iter()
+        .find(|choice| choice.id == "linear-1")
+        .unwrap();
+    let source = workspace.saved_source(&choice.id).unwrap().unwrap();
+    assert_eq!(
+        workspace.linear_connector().unwrap().status,
+        PluginConnectorStatus::Disconnected
+    );
+    for _ in 0..2 {
+        let pending = workspace
+            .begin_linear_source_sign_in(&registry, &choice.id, &choice.revision)
+            .unwrap();
+        let saved = workspace
+            .complete_linear_source_sign_in(&registry, check_shared(pending).await)
+            .unwrap();
+        assert_eq!(saved.status, PluginConnectorStatus::Connected);
+        assert_eq!(keychain.entries.lock().unwrap().len(), 2);
+        assert_eq!(workspace.saved_source(&choice.id).unwrap().unwrap(), source);
+        let publish = workspace
+            .linear_publication_tool(&registry, &choice.id)
+            .unwrap();
+        assert_eq!(publish.setting.key.tool, LINEAR_CREATE_ISSUE);
+        assert_eq!(
+            publish.setting.choice,
+            crate::connector_calls::ToolChoice::Ask
+        );
+        assert!(
+            workspace
+                .linear_publication_tool(&registry, "linear-2")
+                .is_err()
+        );
+        if workspace.saved_source("linear-2").unwrap().is_some() {
+            workspace
+                .disconnect_plugin_connector(PluginConnectorId::Linear)
+                .unwrap();
+            assert_eq!(keychain.entries.lock().unwrap().len(), 2);
+            workspace.remove_source_connection("linear-2").unwrap();
+        }
+    }
+    workspace.remove_source_connection(&choice.id).unwrap();
+    assert_eq!(
+        workspace.linear_connector().unwrap().status,
+        PluginConnectorStatus::Connected
+    );
+    assert_eq!(keychain.entries.lock().unwrap().len(), 1);
+    workspace
+        .disconnect_plugin_connector(PluginConnectorId::Linear)
+        .unwrap();
+    assert!(keychain.entries.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_source_change_during_verification_cannot_grant_linear_access() {
+    let root = tempfile::tempdir().unwrap();
+    let keychain = Arc::new(MemoryKeychain::default());
+    let mut workspace = open(&root.path().join("workspace.sqlite3"), &keychain);
+    let registry = bundled_linear(root.path());
+    seed_linear_source(&workspace, "linear-1", "verified-person", PLANTED);
+    let pending = workspace
+        .begin_linear_source_sign_in(&registry, "linear-1", "linear-1")
+        .unwrap();
+    let checked = check_shared(pending).await;
+    workspace
+        .rename_source("linear-1", "Renamed source")
+        .unwrap();
+    let error = workspace
+        .complete_linear_source_sign_in(&registry, checked)
+        .err()
+        .unwrap();
+    assert_eq!(error.bridge_code(), "linear_source_changed");
+    assert_eq!(
+        workspace.linear_connector().unwrap().status,
+        PluginConnectorStatus::Disconnected
+    );
+    assert_eq!(keychain.entries.lock().unwrap().len(), 1);
 }

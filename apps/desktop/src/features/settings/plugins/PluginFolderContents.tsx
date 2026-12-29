@@ -9,14 +9,7 @@ import type {
   PluginFolderServer,
 } from "@/lib/api/plugin-folders";
 
-export function pluginByline(folder: PluginFolder) {
-  return [
-    folder.publisher ?? "Publisher not listed",
-    folder.version && `Version ${folder.version}`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
+import { pluginByline } from "./plugin-folder-byline";
 
 export function PluginFolderContents({
   folder,

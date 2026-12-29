@@ -7,12 +7,15 @@ use std::{
 use serde::Serialize;
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
-use ticketd_connectors::{BrowserSignIn, Linear, check_sign_in, reads::ReadBroker};
+use ticketd_connectors::{
+    BrowserConnector, BrowserSignIn, Linear, check_sign_in, reads::ReadBroker,
+};
 use ticketd_core::connector_calls::{
     ConnectorToolKey, ConnectorToolSetting, RecentConnectorCall, ToolChoice,
 };
 use ticketd_core::connector_setup::{
-    BrowserSignInError, PendingBrowserSignIn, PluginConnector, PluginConnectorId, ToolKind,
+    BrowserSignInError, LinearSourceChoice, PendingBrowserSignIn, PluginConnector,
+    PluginConnectorId, ToolKind,
 };
 use tokio::sync::Notify;
 use uuid::Uuid;
@@ -26,34 +29,52 @@ use crate::{
 fn list_plugin_connectors(
     sources: State<'_, SourceRegistry>,
     github: State<'_, GithubReadinessChecks>,
-) -> Result<Vec<PluginConnector>, BridgeFailure> {
-    let linear = {
+) -> Result<Vec<ConnectorDirectoryEntry>, BridgeFailure> {
+    let (linear, notion, atlassian, linear_sources) = {
         let workspace = open_workspace()?;
-        let mut linear = workspace.linear_connector()?;
-        linear.last_used_at = workspace.connector_last_used_at("linear")?;
-        linear
+        (
+            workspace.plugin_connector(PluginConnectorId::Linear)?,
+            workspace.plugin_connector(PluginConnectorId::Notion)?,
+            workspace.plugin_connector(PluginConnectorId::Atlassian)?,
+            workspace.linear_source_sign_in_choices(&sources)?,
+        )
     };
     let engine = sources.engine().map_err(ticketd_core::Error::from)?;
     let readiness = github.check(&engine, "github.com", false)?;
-    let connectors = vec![PluginConnector::github(readiness), linear];
+    let connectors = vec![
+        PluginConnector::github(readiness),
+        linear,
+        notion,
+        atlassian,
+    ];
     #[cfg(debug_assertions)]
     let connectors = {
         let mut connectors = connectors;
         let mut development = PluginConnector::development();
         development.last_used_at =
-            open_workspace()?.connector_last_used_at(policy_connector(development.id))?;
+            open_workspace()?.connector_last_used_at(development.id.as_str())?;
         connectors.push(development);
         connectors
     };
-    Ok(connectors)
+    Ok(connectors
+        .into_iter()
+        .map(|connector| ConnectorDirectoryEntry {
+            linear_sources: if connector.id == PluginConnectorId::Linear {
+                linear_sources.clone()
+            } else {
+                Vec::new()
+            },
+            connector,
+        })
+        .collect())
 }
 
-fn policy_connector(id: PluginConnectorId) -> &'static str {
-    match id {
-        PluginConnectorId::Linear => "linear",
-        PluginConnectorId::Development => ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR,
-        PluginConnectorId::Github => "github",
-    }
+#[derive(Serialize)]
+struct ConnectorDirectoryEntry {
+    #[serde(flatten)]
+    connector: PluginConnector,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    linear_sources: Vec<LinearSourceChoice>,
 }
 
 #[tauri::command]
@@ -62,7 +83,7 @@ fn list_connector_tool_settings(
     broker: State<'_, Arc<ReadBroker>>,
 ) -> Result<Vec<ConnectorToolSetting>, BridgeFailure> {
     broker
-        .tool_settings(policy_connector(connector_id))
+        .tool_settings(connector_id.as_str())
         .map_err(Into::into)
 }
 
@@ -75,7 +96,7 @@ fn choose_connector_tool_settings(
     broker: State<'_, Arc<ReadBroker>>,
 ) -> Result<Vec<ConnectorToolSetting>, BridgeFailure> {
     broker
-        .choose_tools(policy_connector(connector_id), kind, tool, choice)
+        .choose_tools(connector_id.as_str(), kind, tool, choice)
         .map_err(Into::into)
 }
 
@@ -83,7 +104,7 @@ fn choose_connector_tool_settings(
 fn list_recent_connector_calls(
     connector_id: PluginConnectorId,
 ) -> Result<Vec<RecentConnectorCall>, BridgeFailure> {
-    Ok(open_workspace()?.recent_connector_calls(policy_connector(connector_id))?)
+    Ok(open_workspace()?.recent_connector_calls(connector_id.as_str())?)
 }
 
 #[tauri::command]
@@ -96,6 +117,24 @@ async fn connect_plugin_connector(
             .await??;
     let checked = check_sign_in(pending, &Linear).await?;
     blocking(move || open_workspace()?.complete_plugin_connector_sign_in(checked))
+        .await?
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+async fn share_linear_source_sign_in(
+    sources: State<'_, SourceRegistry>,
+    source_id: String,
+    revision: String,
+) -> Result<PluginConnector, BridgeFailure> {
+    let registry = sources.inner().clone();
+    let pending = blocking(move || {
+        open_workspace()?.begin_linear_source_sign_in(&registry, &source_id, &revision)
+    })
+    .await??;
+    let checked = Linear.check_source_sign_in(pending).await?;
+    let registry = sources.inner().clone();
+    blocking(move || open_workspace()?.complete_linear_source_sign_in(&registry, checked))
         .await?
         .map_err(Into::into)
 }
@@ -122,6 +161,7 @@ pub(crate) struct BrowserConnectorOperations(
 );
 
 struct BrowserConnectorOperation {
+    connector: BrowserConnector,
     url: String,
     state: Mutex<BrowserOperationState>,
     cancelled: Notify,
@@ -172,11 +212,13 @@ async fn prepare_plugin_connector_browser(
     let pending =
         blocking(move || open_workspace()?.begin_plugin_connector_browser_sign_in(connector_id))
             .await??;
-    let sign_in = Linear.prepare_browser().await.map_err(browser_failure)?;
+    let connector = BrowserConnector::for_pending(&pending)?;
+    let sign_in = connector.prepare().await.map_err(browser_failure)?;
     let host = sign_in.host().to_owned();
     let url = sign_in.authorization_url().to_owned();
     let attempt_id = Uuid::new_v4();
     let operation = Arc::new(BrowserConnectorOperation {
+        connector,
         url,
         state: Mutex::new(BrowserOperationState {
             phase: BrowserPhase::Prepared,
@@ -264,7 +306,7 @@ async fn finish_plugin_connector_browser(
             },
             checked = async {
                 let grant = sign_in.finish().await.map_err(browser_failure)?;
-                Linear.check_browser(pending, grant).await.map_err(BridgeFailure::from)
+                operation.connector.check(pending, grant).await.map_err(BridgeFailure::from)
             } => checked?,
         };
         blocking(move || {
@@ -314,6 +356,7 @@ command_family![
     choose_connector_tool_settings: blocking,
     list_recent_connector_calls: blocking,
     connect_plugin_connector,
+    share_linear_source_sign_in,
     disconnect_plugin_connector: blocking,
     prepare_plugin_connector_browser,
     open_plugin_connector_browser: blocking,

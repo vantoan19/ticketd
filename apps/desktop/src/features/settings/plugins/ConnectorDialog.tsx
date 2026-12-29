@@ -69,8 +69,10 @@ export function ConnectorDialog({
   const fields = connector.sign_in_fields ?? [];
   const needsValues = folderConnector ? fields.length > 0 : true;
   const noSecret = folderConnector && !fields.some((field) => field.secret);
-  const offersBrowser =
+  const browserOnly = connecting && connector.sign_in === "browser";
+  const canChooseBrowser =
     connecting && connector.sign_in === "browser_or_api_key";
+  const showsKey = !browserOnly && !browserStep;
   const browserStage = browserStep?.stage;
 
   useEffect(
@@ -163,7 +165,17 @@ export function ConnectorDialog({
 
   function showBrowserFailure(reason: unknown) {
     const described = describeFailure(reason, `sign in to ${connector.name}`);
-    setFailure({ ...described, details: described.sentence });
+    const insecurePage =
+      browserOnly && described.code === "browser_insecure_page";
+    const sentence = insecurePage
+      ? "The service didn’t provide a secure sign-in page. Try again."
+      : described.sentence;
+    setFailure({
+      ...described,
+      sentence,
+      details: sentence,
+      action: insecurePage ? "retry" : described.action,
+    });
   }
 
   async function prepareBrowser() {
@@ -303,7 +315,7 @@ export function ConnectorDialog({
     >
       Open again <DesktopIcon name="ExternalLink" size={14} />
     </Button>
-  ) : !browserConnected && browserStage !== "opening" ? (
+  ) : canChooseBrowser && !browserConnected && browserStage !== "opening" ? (
     <Button
       type="button"
       variant="ghost"
@@ -353,15 +365,23 @@ export function ConnectorDialog({
                 : connector.status === "unavailable" ||
                     connector.status === "keychain_locked"
                   ? "This disconnects the service now. ticketd removes the saved key when this computer’s keychain is available."
-                  : "This removes the connector’s sign-in from this computer. The API key stays active at the service."
+                  : connector.id === "linear"
+                    ? "Agents can’t use Linear anymore, and their tool choices are forgotten. Tickets from Linear keep coming in."
+                    : "This removes the connector’s sign-in from this computer. The API key stays active at the service."
       }
       size={connecting ? "md" : "sm"}
       primaryLabel={
-        browserStep ? browserPrimary : connecting ? connectLabel : "Disconnect"
+        browserStep
+          ? browserPrimary
+          : browserOnly
+            ? "Use your browser"
+            : connecting
+              ? connectLabel
+              : "Disconnect"
       }
       primaryVariant={connecting ? "default" : "destructive"}
       blockedReason={
-        connecting && !browserStep && needsValues && !hasKey
+        connecting && showsKey && needsValues && !hasKey
           ? folderConnector
             ? "Fill in the connection fields to connect."
             : "Paste an API key to connect."
@@ -369,7 +389,8 @@ export function ConnectorDialog({
       }
       onSubmit={() => {
         if (browserStage === "ready") void continueInBrowser();
-        else if (browserStage === "failed") void prepareBrowser();
+        else if (browserStage === "failed" || (browserOnly && !browserStep))
+          void prepareBrowser();
         else if (!browserStep) void submit();
       }}
       busy={busy}
@@ -378,7 +399,7 @@ export function ConnectorDialog({
       footerLeading={
         browserStep
           ? browserFooter
-          : offersBrowser && (
+          : canChooseBrowser && (
               <Button
                 type="button"
                 variant="ghost"
@@ -390,7 +411,13 @@ export function ConnectorDialog({
               </Button>
             )
       }
-      initialFocus={connecting && needsValues ? keyInput : "cancel"}
+      initialFocus={
+        browserOnly
+          ? "primary"
+          : connecting && needsValues
+            ? keyInput
+            : "cancel"
+      }
       error={
         failure && (
           <div id={failureId}>
@@ -399,194 +426,187 @@ export function ConnectorDialog({
         )
       }
     >
-      {connecting &&
-        (folderConnector ? (
-          <>
-            <p className="text-sm text-muted-foreground">
-              Comes with{" "}
-              {connector.plugin_display_name ?? connector.plugin_name}
-            </p>
-            {connector.host && (
-              <p className="break-all text-sm">Connects to {connector.host}</p>
-            )}
-            <p className="text-sm text-muted-foreground">
-              Agents ask before they send or change anything.
-              {noSecret
-                ? needsValues
-                  ? ""
-                  : " No sign-in is required."
-                : " Secret values stay in this computer’s keychain. On Linux without a keychain, they last until ticketd closes."}
-            </p>
-            {needsValues && (
-              <div
-                ref={fieldsInput}
-                onChange={() => {
-                  const inputs = [
-                    ...(fieldsInput.current?.querySelectorAll("input") ?? []),
-                  ];
-                  setHasKey(
-                    inputs.every((input) => Boolean(input.value.trim())),
+      {connecting && folderConnector && (
+        <>
+          <p className="text-sm text-muted-foreground">
+            Comes with {connector.plugin_display_name ?? connector.plugin_name}
+          </p>
+          {connector.host && (
+            <p className="break-all text-sm">Connects to {connector.host}</p>
+          )}
+          <p className="text-sm text-muted-foreground">
+            Agents ask before they send or change anything.
+            {noSecret
+              ? needsValues
+                ? ""
+                : " No sign-in is required."
+              : " Secret values stay in this computer’s keychain. On Linux without a keychain, they last until ticketd closes."}
+          </p>
+          {needsValues && (
+            <div
+              ref={fieldsInput}
+              onChange={() => {
+                const inputs = [
+                  ...(fieldsInput.current?.querySelectorAll("input") ?? []),
+                ];
+                setHasKey(inputs.every((input) => Boolean(input.value.trim())));
+                setFailure(null);
+              }}
+            >
+              <Steps variant="settings" label={`Connect ${connector.name}`}>
+                {fields.map((field, index) => {
+                  const id = `${keyId}-${index}`;
+                  const helpId = `${id}-help`;
+                  return (
+                    <Step
+                      key={field.key}
+                      title={<label htmlFor={id}>{field.title}</label>}
+                      description={
+                        field.help && <span id={helpId}>{field.help}</span>
+                      }
+                    >
+                      <Input
+                        ref={index === 0 ? keyInput : undefined}
+                        id={id}
+                        name={field.key}
+                        type={field.secret ? "password" : "text"}
+                        autoComplete="off"
+                        spellCheck={false}
+                        readOnly={busy}
+                        aria-describedby={field.help ? helpId : undefined}
+                      />
+                    </Step>
                   );
-                  setFailure(null);
-                }}
-              >
-                <Steps variant="settings" label={`Connect ${connector.name}`}>
-                  {fields.map((field, index) => {
-                    const id = `${keyId}-${index}`;
-                    const helpId = `${id}-help`;
-                    return (
-                      <Step
-                        key={field.key}
-                        title={<label htmlFor={id}>{field.title}</label>}
-                        description={
-                          field.help && <span id={helpId}>{field.help}</span>
-                        }
-                      >
-                        <Input
-                          ref={index === 0 ? keyInput : undefined}
-                          id={id}
-                          name={field.key}
-                          type={field.secret ? "password" : "text"}
-                          autoComplete="off"
-                          spellCheck={false}
-                          readOnly={busy}
-                          aria-describedby={field.help ? helpId : undefined}
-                        />
-                      </Step>
-                    );
-                  })}
-                </Steps>
-              </div>
-            )}
-          </>
-        ) : (
-          <>
-            {browserStep ? (
-              <div className="plugins-browser-marks" aria-hidden="true">
-                <IconTile>
-                  <span className="plugins-picture-mark" />
-                </IconTile>
-                <MapLink
-                  state={
-                    browserConnected
-                      ? "on"
-                      : browserWaiting
-                        ? "out"
-                        : browserStage === "failed"
-                          ? "broken"
-                          : "off"
-                  }
-                  badge={
-                    browserConnected ? (
-                      <DesktopIcon name="Check" size={14} />
-                    ) : undefined
-                  }
-                />
-                <IconTile>
-                  <ConnectorMark id={connector.id} />
-                </IconTile>
-              </div>
-            ) : (
+                })}
+              </Steps>
+            </div>
+          )}
+        </>
+      )}
+      {connecting && !folderConnector && (
+        <>
+          {browserStep || browserOnly ? (
+            <div className="plugins-browser-marks" aria-hidden="true">
+              <IconTile>
+                <span className="plugins-picture-mark" />
+              </IconTile>
+              <MapLink
+                state={
+                  browserConnected
+                    ? "on"
+                    : browserWaiting
+                      ? "out"
+                      : browserStage === "failed"
+                        ? "broken"
+                        : "off"
+                }
+                badge={
+                  browserConnected ? (
+                    <DesktopIcon name="Check" size={14} />
+                  ) : undefined
+                }
+              />
               <IconTile>
                 <ConnectorMark id={connector.id} />
               </IconTile>
-            )}
-            {(browserStage === "preparing" || browserStage === "opening") && (
-              <p className="text-sm text-muted-foreground" role="status">
-                {browserStage === "preparing"
-                  ? "Finding the sign-in page…"
-                  : "Opening your browser…"}
-              </p>
-            )}
-            <ul
-              ref={consent}
-              className="plugins-consent"
-              aria-label="Before you connect"
-              role="list"
-              tabIndex={-1}
+            </div>
+          ) : (
+            <IconTile>
+              <ConnectorMark id={connector.id} />
+            </IconTile>
+          )}
+          {(browserStage === "preparing" || browserStage === "opening") && (
+            <p className="text-sm text-muted-foreground" role="status">
+              {browserStage === "preparing"
+                ? "Finding the sign-in page…"
+                : "Opening your browser…"}
+            </p>
+          )}
+          <ul
+            ref={consent}
+            className="plugins-consent"
+            aria-label="Before you connect"
+            role="list"
+            tabIndex={-1}
+          >
+            <Disclosure
+              icon="Shield"
+              heading={
+                showsKey ? "What your key opens" : "What your sign-in opens"
+              }
             >
-              <Disclosure
-                icon="Shield"
-                heading={
-                  browserStep
-                    ? "What your sign-in opens"
-                    : "What your key opens"
-                }
-              >
-                {connector.opens}
-              </Disclosure>
-              <Disclosure icon="Eye" heading="Agents can read">
-                {connector.reads}
-              </Disclosure>
-              <Disclosure icon="CircleDot" heading="Agents ask first">
-                {connector.asks}
-              </Disclosure>
-              <Disclosure
-                icon="Lock"
-                heading={
-                  browserStep
-                    ? "Where the sign-in stays"
-                    : "Where the key stays"
-                }
-              >
-                {browserStep
-                  ? "The sign-in stays in this computer’s keychain. On Linux without a keychain, it lasts until ticketd closes. It never syncs and agents never see it."
-                  : keychainCopy}
-              </Disclosure>
-            </ul>
-            {!browserStep && (
-              <Steps variant="settings" label={`Connect ${connector.name}`}>
-                <Step
-                  title={`Create an API key in ${connector.name}`}
-                  description="Give it Read and Write access for the teams you pick."
-                  action={
-                    <Button
-                      type="button"
-                      variant="link"
-                      size="inline"
-                      onClick={() => {
-                        void workspaceClient
-                          .openLink(LINEAR_KEY_SETTINGS)
-                          .catch((reason: unknown) =>
-                            setFailure(
-                              describeFailure(reason, "open Linear settings"),
-                            ),
-                          );
-                      }}
-                    >
-                      Open Linear <DesktopIcon name="ExternalLink" size={14} />
-                    </Button>
-                  }
-                />
-                <Step title={<label htmlFor={keyId}>Paste the key here</label>}>
-                  <Input
-                    ref={keyInput}
-                    id={keyId}
-                    type="password"
-                    autoComplete="off"
-                    spellCheck={false}
-                    aria-describedby={failure ? failureId : undefined}
-                    aria-invalid={
-                      failure?.code === "sign_in_refused" ||
-                      failure?.code === "invalid_key" ||
-                      undefined
-                    }
-                    readOnly={busy}
-                    onChange={(event) => {
-                      setHasKey(Boolean(event.currentTarget.value.trim()));
-                      setFailure(null);
+              {connector.opens}
+            </Disclosure>
+            <Disclosure icon="Eye" heading="Agents can read">
+              {connector.reads}
+            </Disclosure>
+            <Disclosure icon="CircleDot" heading="Agents ask first">
+              {connector.asks}
+            </Disclosure>
+            <Disclosure
+              icon="Lock"
+              heading={
+                showsKey ? "Where the key stays" : "Where the sign-in stays"
+              }
+            >
+              {showsKey
+                ? keychainCopy
+                : "The sign-in stays in this computer’s keychain. On Linux without a keychain, it lasts until ticketd closes. It never syncs and agents never see it."}
+            </Disclosure>
+          </ul>
+          {showsKey && (
+            <Steps variant="settings" label={`Connect ${connector.name}`}>
+              <Step
+                title={`Create an API key in ${connector.name}`}
+                description="Give it Read and Write access for the teams you pick."
+                action={
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="inline"
+                    onClick={() => {
+                      void workspaceClient
+                        .openLink(LINEAR_KEY_SETTINGS)
+                        .catch((reason: unknown) =>
+                          setFailure(
+                            describeFailure(reason, "open Linear settings"),
+                          ),
+                        );
                     }}
-                  />
-                </Step>
-              </Steps>
-            )}
-          </>
-        ))}
+                  >
+                    Open Linear <DesktopIcon name="ExternalLink" size={14} />
+                  </Button>
+                }
+              />
+              <Step title={<label htmlFor={keyId}>Paste the key here</label>}>
+                <Input
+                  ref={keyInput}
+                  id={keyId}
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-describedby={failure ? failureId : undefined}
+                  aria-invalid={
+                    failure?.code === "sign_in_refused" ||
+                    failure?.code === "invalid_key" ||
+                    undefined
+                  }
+                  readOnly={busy}
+                  onChange={(event) => {
+                    setHasKey(Boolean(event.currentTarget.value.trim()));
+                    setFailure(null);
+                  }}
+                />
+              </Step>
+            </Steps>
+          )}
+        </>
+      )}
     </DialogShell>
   );
 }
 
-function Disclosure({
+export function Disclosure({
   icon,
   heading,
   children,
