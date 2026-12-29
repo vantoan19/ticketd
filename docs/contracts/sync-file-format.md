@@ -555,18 +555,17 @@ A field removed from a Project is never deleted: sync does not remove files.
 
 ### Automation agent
 
-| Field                                                 | Value                                                                                                                        |
-| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `name`                                                | The agent's name.                                                                                                            |
-| `harness`                                             | Required: claude-code or codex.                                                                                              |
-| `model`                                               | The model; left out for the harness's own default.                                                                           |
-| `turn_limit`, `time_limit_minutes`                    | Required. Whole numbers of at least 1.                                                                                       |
-| `read_files`, `edit_files`, `run_commands`, `use_web` | What the agent may do.                                                                                                       |
-| `any_command`                                         | With `run_commands`, any command may run. Left out or false: only the listed ones.                                           |
-| `allowed_commands`                                    | With `run_commands`, and without `any_command`, the only commands allowed; none listed allows none. Their order is not kept. |
-| `trashed`                                             | Whether the agent was deleted.                                                                                               |
-
-| `connector_requests` | Format 21. The requested connector IDs and optional `connector/tool` pairs. Each pair also needs its connector ID in the list. Within an ID, `%` and `/` are escaped as `%25` and `%2F`. |
+| Field                                                 | Value                                                                                                                                                                                    |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                                                | The agent's name.                                                                                                                                                                        |
+| `harness`                                             | Required: claude-code or codex.                                                                                                                                                          |
+| `model`                                               | The model; left out for the harness's own default.                                                                                                                                       |
+| `turn_limit`, `time_limit_minutes`                    | Required. Whole numbers of at least 1.                                                                                                                                                   |
+| `read_files`, `edit_files`, `run_commands`, `use_web` | What the agent may do.                                                                                                                                                                   |
+| `any_command`                                         | With `run_commands`, any command may run. Left out or false: only the listed ones.                                                                                                       |
+| `allowed_commands`                                    | With `run_commands`, and without `any_command`, the only commands allowed; none listed allows none. Their order is not kept.                                                             |
+| `trashed`                                             | Whether the agent was deleted.                                                                                                                                                           |
+| `connector_requests`                                  | Format 21. The requested connector IDs and optional `connector/tool` pairs. Each pair also needs its connector ID in the list. Within an ID, `%` and `/` are escaped as `%25` and `%2F`. |
 
 For example, `["linear", "linear/create_comment"]` requests Linear reads and the comment tool. A connector or tool that is unavailable on this computer remains in the record. Concurrent changes merge by ID. Removing a connector also removes all its requested tools. Each computer approves reading and each requested mutation separately. Removing a choice takes effect on a computer as soon as the change arrives, and adding the choice back needs local approval again. The file carries only the IDs. Local approval, tool revisions, accounts and credentials stay on the computer. Older versions preserve the entire format 21 file and hold local edits until they can read it.
 

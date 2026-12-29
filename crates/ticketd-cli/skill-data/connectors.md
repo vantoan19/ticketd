@@ -51,7 +51,6 @@ the Chat. Tell the person what you couldn't read and continue with the rest
 of the task. After the person connects it, discover the tools and use
 `--again` if you still need the read.
 
-
 An Automation agent uses only the connector choices saved for it on this
 computer. Use discovery to see the tools it can use. The run fails the step
 if it calls a blocked tool or the sign-in has ended. The run never asks for
