@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { PluginConnector } from "@/lib/api/bindings/PluginConnector";
 import { invoke } from "@/lib/api/bridge-failure";
 import { lazySchema } from "@/lib/api/lazy-schema";
 
@@ -27,18 +28,23 @@ const connectorSchema = lazySchema(() =>
 
 const connectorsSchema = lazySchema(() => z.array(connectorSchema));
 
-export type PluginConnector = z.infer<typeof connectorSchema>;
+export type { PluginConnector };
 
 export const pluginsClient = {
-  async list() {
+  async list(): Promise<PluginConnector[]> {
     return connectorsSchema.parse(await invoke("list_plugin_connectors"));
   },
-  async connect(connectorId: PluginConnector["id"], key: string) {
+  async connect(
+    connectorId: PluginConnector["id"],
+    key: string,
+  ): Promise<PluginConnector> {
     return connectorSchema.parse(
       await invoke("connect_plugin_connector", { connectorId, key }),
     );
   },
-  async disconnect(connectorId: PluginConnector["id"]) {
+  async disconnect(
+    connectorId: PluginConnector["id"],
+  ): Promise<PluginConnector> {
     return connectorSchema.parse(
       await invoke("disconnect_plugin_connector", { connectorId }),
     );
