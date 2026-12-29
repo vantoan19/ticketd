@@ -4,8 +4,8 @@ use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt;
 use ticketd_core::{
     Automation, AutomationAgent, AutomationAgentSettings, AutomationDefinition, AutomationExample,
-    AutomationRun, AutomationRunScope, AutomationRunSummary, AutomationStepStatus,
-    DEFAULT_AUTOMATION_RUNS_AT_ONCE, MOST_AUTOMATION_RUNS_AT_ONCE,
+    AutomationRun, AutomationRunAgain, AutomationRunScope, AutomationRunSummary,
+    AutomationStepStatus, DEFAULT_AUTOMATION_RUNS_AT_ONCE, MOST_AUTOMATION_RUNS_AT_ONCE,
 };
 
 use crate::automation_runner::AutomationRunner;
@@ -72,6 +72,29 @@ pub fn automation_agent_update(
 ) -> Result<AutomationAgent, String> {
     open_workspace()
         .and_then(|mut workspace| workspace.update_automation_agent(&id, settings))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn automation_agent_connectors(
+    broker: State<'_, std::sync::Arc<ticketd_connectors::reads::ReadBroker>>,
+    id: String,
+) -> Result<Vec<ticketd_connectors::reads::AutomationConnector>, String> {
+    broker
+        .automation_connectors(&id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn automation_agent_choose_connector(
+    broker: State<'_, std::sync::Arc<ticketd_connectors::reads::ReadBroker>>,
+    id: String,
+    connector: String,
+    tool: Option<ticketd_core::connector_calls::ConnectorToolKey>,
+    enabled: bool,
+) -> Result<Vec<ticketd_connectors::reads::AutomationConnector>, String> {
+    broker
+        .choose_automation_connector(&id, &connector, tool, enabled)
         .map_err(|error| error.to_string())
 }
 
@@ -286,9 +309,14 @@ pub async fn automation_run_stop(
 /// Queues a new run for the event that started a finished one, which then no
 /// longer needs the person.
 #[tauri::command]
-pub fn automation_run_again(id: String) -> Result<AutomationRun, String> {
+pub fn automation_run_again(
+    id: String,
+    reviewed: Option<Vec<ticketd_core::connector_calls::AutomationConnectorEffect>>,
+) -> Result<AutomationRunAgain, String> {
     open_workspace()
-        .and_then(|mut workspace| workspace.run_automation_again(&id))
+        .and_then(|mut workspace| {
+            workspace.run_automation_again_after_review(&id, reviewed.as_deref().unwrap_or(&[]))
+        })
         .map_err(|error| error.to_string())
 }
 
@@ -381,6 +409,8 @@ command_family![
     automation_agent_create: blocking,
     automation_agent_update: blocking,
     automation_agent_delete: blocking,
+    automation_agent_connectors: blocking,
+    automation_agent_choose_connector: blocking,
     automation_list: blocking,
     automation_create: blocking,
     automation_create_example: blocking,

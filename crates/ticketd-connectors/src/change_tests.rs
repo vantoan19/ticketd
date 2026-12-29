@@ -273,6 +273,7 @@ fn advance_turn(workspace: &mut Workspace, chat: &str) {
 fn caller(chat: &str) -> ReadAdmission {
     ReadAdmission {
         change_approval: None,
+        unattended_refusal: None,
         caller: ReadCaller {
             chat_id: chat.into(),
             participant_id: None,
@@ -871,7 +872,11 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
     let review = fixture
         .broker()
         .tool_settings(DEVELOPMENT_CONNECTOR)
-        .unwrap().into_iter().find(|tool| tool.key.tool == "update_note").unwrap().key;
+        .unwrap()
+        .into_iter()
+        .find(|tool| tool.key.tool == "update_note")
+        .unwrap()
+        .key;
     let open = |fingerprint, place: &str| NewChange {
         id: Uuid::new_v4(),
         owner: owner.clone(),
@@ -1089,8 +1094,14 @@ async fn a_busy_workspace_does_not_lose_a_received_change_confirmation() {
     let owner = fixture.owner(&fixture.chat);
     let (locked, wait_locked) = tokio::sync::oneshot::channel();
     let (release, wait_release) = std::sync::mpsc::channel();
-    let review = fixture.broker().tool_settings(DEVELOPMENT_CONNECTOR).unwrap()
-        .into_iter().find(|tool| tool.key.tool == "update_note").unwrap().key;
+    let review = fixture
+        .broker()
+        .tool_settings(DEVELOPMENT_CONNECTOR)
+        .unwrap()
+        .into_iter()
+        .find(|tool| tool.key.tool == "update_note")
+        .unwrap()
+        .key;
     let lock = tokio::task::spawn_blocking(move || {
         let mut workspace = Workspace::open(&path).unwrap();
         let contender = NewChange {
@@ -1242,7 +1253,12 @@ async fn a_chat_grant_can_be_taken_back_and_never_skips_an_uncertain_place() {
             .await,
     );
     assert_eq!(first.state, CallState::Made);
-    let chosen = broker.tool_settings(DEVELOPMENT_CONNECTOR).unwrap().into_iter().find(|tool| tool.key.tool == "update_note").unwrap();
+    let chosen = broker
+        .tool_settings(DEVELOPMENT_CONNECTOR)
+        .unwrap()
+        .into_iter()
+        .find(|tool| tool.key.tool == "update_note")
+        .unwrap();
     assert_eq!(chosen.choice, ToolChoice::Allow);
     assert!(chosen.always_at.is_some());
 
@@ -1312,8 +1328,12 @@ async fn a_chat_grant_can_be_taken_back_and_never_skips_an_uncertain_place() {
     assert_eq!(blocked.state, CallState::Blocked);
     assert_eq!(fixture.sends(), 3);
     assert!(
-        broker.tool_settings(DEVELOPMENT_CONNECTOR).unwrap().into_iter()
-            .find(|tool| tool.key.tool == "update_note").unwrap()
+        broker
+            .tool_settings(DEVELOPMENT_CONNECTOR)
+            .unwrap()
+            .into_iter()
+            .find(|tool| tool.key.tool == "update_note")
+            .unwrap()
             .always_at
             .is_none()
     );
@@ -1327,7 +1347,11 @@ fn approving_an_earlier_uncertain_result_does_not_cover_a_newer_one() {
     let review = fixture
         .broker()
         .tool_settings(DEVELOPMENT_CONNECTOR)
-        .unwrap().into_iter().find(|tool| tool.key.tool == "update_note").unwrap().key;
+        .unwrap()
+        .into_iter()
+        .find(|tool| tool.key.tool == "update_note")
+        .unwrap()
+        .key;
     let mut workspace = fixture.workspace();
     let turn = workspace
         .chat(&fixture.chat)
@@ -1485,4 +1509,166 @@ async fn receipt_and_recent_activity_reopen_from_saved_calls() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn automation_changes_use_only_the_step_agents_choices_and_review_reruns() {
+    use ticketd_core::{
+        AgentHarness, AutomationAgentSettings, AutomationDefinition, AutomationRunAgain, RunAction,
+        Step, StepAction, StepOutcome, Trigger,
+    };
+
+    for harness in [AgentHarness::ClaudeCode, AgentHarness::Codex] {
+        let fixture = Fixture::new();
+        let broker = fixture.broker();
+        let mut workspace = fixture.workspace();
+        let agent = workspace
+            .create_automation_agent(AutomationAgentSettings {
+                harness,
+                ..Default::default()
+            })
+            .unwrap();
+        let automation = workspace
+            .create_automation(AutomationDefinition {
+                name: "Change a note".into(),
+                trigger: Some(Trigger::ByHand),
+                conditions: Vec::new(),
+                steps: vec![Step {
+                    id: "change".into(),
+                    action: StepAction::RunAgent {
+                        agent_id: Some(agent.id.clone()),
+                        execution_folder: Some(fixture._folder.path().to_string_lossy().into()),
+                        on_failure: None,
+                    },
+                }],
+            })
+            .unwrap();
+        let run = workspace.run_automation_now(&automation.id).unwrap();
+        workspace.start_automation_runs(1).unwrap();
+        let RunAction::RunAgent(step) = workspace.advance_automation_run(&run.id, None).unwrap()
+        else {
+            panic!("the run starts the agent step");
+        };
+        start_turn(&mut workspace, &step.chat_id);
+        let mut admitted = caller(&step.chat_id);
+        admitted.caller.run_id = Some(run.id.clone());
+        admitted.caller.agent_id = Some(agent.id.clone());
+        let refusals = Arc::new(Mutex::new(Vec::new()));
+        admitted.unattended_refusal = Some(Arc::new({
+            let refusals = refusals.clone();
+            move |why| refusals.lock().unwrap().push(why)
+        }));
+        admitted.change_approval = Some(ChangeApproval {
+            while_current: admitted.while_current.clone(),
+            ask: Arc::new(|_| panic!("an Automation must never ask")),
+        });
+        let denied = |text| {
+            broker.clone().answers(
+                admitted.clone(),
+                request(DEVELOPMENT_CONNECTOR, "note", text, true),
+            )
+        };
+        let tool = broker
+            .tool_settings(DEVELOPMENT_CONNECTOR)
+            .unwrap()
+            .pop()
+            .unwrap();
+        broker
+            .choose_tools(
+                DEVELOPMENT_CONNECTOR,
+                ToolKind::Change,
+                Some(tool.key.clone()),
+                ToolChoice::Allow,
+            )
+            .unwrap();
+        assert_eq!(
+            page(denied("blocked without a connector").await).state,
+            CallState::Blocked
+        );
+        workspace
+            .set_automation_connector(&agent.id, DEVELOPMENT_CONNECTOR, true)
+            .unwrap();
+        assert_eq!(
+            page(denied("blocked without a switch").await).state,
+            CallState::Blocked
+        );
+        assert_eq!(fixture.sends(), 0);
+        workspace
+            .set_automation_connector_tool(&agent.id, &tool.key, true)
+            .unwrap();
+        let mut other = admitted.clone();
+        other.caller.agent_id = Some(
+            workspace
+                .create_automation_agent(AutomationAgentSettings::default())
+                .unwrap()
+                .id,
+        );
+        let other_reply = broker
+            .clone()
+            .answers(
+                other,
+                request(
+                    DEVELOPMENT_CONNECTOR,
+                    "note",
+                    "blocked for another agent",
+                    true,
+                ),
+            )
+            .await;
+        assert_eq!(page(other_reply).state, CallState::Blocked);
+        assert_eq!(fixture.sends(), 0);
+        let made = broker
+            .clone()
+            .answers(
+                admitted.clone(),
+                request(DEVELOPMENT_CONNECTOR, "another note", "confirmed", true),
+            )
+            .await;
+        assert_eq!(page(made).state, CallState::Made);
+        assert_eq!(
+            page(denied("lost reply").await).state,
+            CallState::NotConfirmed
+        );
+        assert_eq!(
+            page(denied("try the same place again").await).state,
+            CallState::Blocked
+        );
+        assert_eq!(fixture.sends(), 2);
+        assert!(
+            refusals
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|reason| reason.contains("not confirmed"))
+        );
+
+        workspace
+            .advance_automation_run(
+                &run.id,
+                Some(StepOutcome::Failed {
+                    reason: "Connector refused.".into(),
+                }),
+            )
+            .unwrap();
+        let AutomationRunAgain::Review { connector_effects } = workspace
+            .run_automation_again_after_review(&run.id, &[])
+            .unwrap()
+        else {
+            panic!("external effects must be reviewed before queuing");
+        };
+        assert_eq!(connector_effects.len(), 2);
+        assert_eq!(
+            connector_effects
+                .iter()
+                .filter(|effect| effect.confirmed)
+                .count(),
+            1
+        );
+        assert!(matches!(
+            workspace
+                .run_automation_again_after_review(&run.id, &connector_effects)
+                .unwrap(),
+            AutomationRunAgain::Queued(_)
+        ));
+    }
 }

@@ -356,7 +356,77 @@ function inOrder<T>(edit: () => Promise<T>): Promise<T> {
   return sent;
 }
 
+const connectorEffectSchema = z.object({
+  id: z.string(),
+  connector: z.string(),
+  tool: z.string(),
+  target: z.string(),
+  link: z.string().nullable(),
+  confirmed: z.boolean(),
+});
+export type AutomationConnectorEffect = z.infer<typeof connectorEffectSchema>;
+
+const runAgainSchema = z.union([
+  automationRunDetailSchema,
+  z.object({ connector_effects: z.array(connectorEffectSchema) }),
+]);
+
+const automationConnectorToolKeySchema = z.object({
+  connector: z.string(),
+  tool: z.string(),
+  kind: z.enum(["read", "send", "change", "delete"]),
+  revision: z.string(),
+});
+const automationConnectorToolSchema = automationConnectorToolKeySchema.extend({
+  description: z.string(),
+  enabled: z.boolean(),
+  blocked: z.boolean(),
+  can_read_back: z.boolean(),
+});
+const automationConnectorsSchema = z.array(
+  z.object({
+    id: z.string(),
+    name: z.string(),
+    status: z.enum([
+      "disconnected",
+      "connected",
+      "session_only",
+      "sign_in_again",
+      "keychain_locked",
+      "unavailable",
+    ]),
+    selected: z.boolean(),
+    tools: z.array(automationConnectorToolSchema),
+  }),
+);
+export type AutomationConnector = z.infer<
+  typeof automationConnectorsSchema
+>[number];
+export type AutomationConnectorToolKey = z.infer<
+  typeof automationConnectorToolKeySchema
+>;
+
 export const automationsClient = {
+  async agentConnectors(id: string): Promise<AutomationConnector[]> {
+    return automationConnectorsSchema.parse(
+      await invoke("automation_agent_connectors", { id }),
+    );
+  },
+  async chooseAgentConnector(
+    id: string,
+    connector: string,
+    enabled: boolean,
+    tool?: AutomationConnectorToolKey,
+  ): Promise<AutomationConnector[]> {
+    return automationConnectorsSchema.parse(
+      await invoke("automation_agent_choose_connector", {
+        id,
+        connector,
+        enabled,
+        ...(tool && { tool: automationConnectorToolKeySchema.parse(tool) }),
+      }),
+    );
+  },
   async automations(): Promise<Automation[]> {
     return z.array(automationSchema).parse(await invoke("automation_list"));
   },
@@ -476,9 +546,12 @@ export const automationsClient = {
    * Queues a new run for the event that started a finished one, which then no
    * longer needs the person.
    */
-  async runAgain(id: string): Promise<AutomationRunDetail> {
-    return automationRunDetailSchema.parse(
-      await invoke("automation_run_again", { id }),
+  async runAgain(id: string, reviewed?: readonly AutomationConnectorEffect[]) {
+    return runAgainSchema.parse(
+      await invoke("automation_run_again", {
+        id,
+        ...(reviewed && { reviewed }),
+      }),
     );
   },
   /** "Run now": queues a run of an Automation that is run by hand. */

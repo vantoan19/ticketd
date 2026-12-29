@@ -26,6 +26,7 @@ pub(crate) struct UnattendedChat {
     pub(crate) turned_off: watch::Sender<bool>,
     pub(crate) turn_id: OnceLock<String>,
     pub(crate) ending: OnceLock<ObservedEnd>,
+    connector_denial: watch::Sender<Option<String>>,
     shutdown_save: OnceLock<watch::Receiver<ShutdownSave>>,
 }
 
@@ -52,6 +53,7 @@ impl UnattendedChat {
             turned_off: watch::channel(false).0,
             turn_id: OnceLock::new(),
             ending: OnceLock::new(),
+            connector_denial: watch::channel(None).0,
             shutdown_save: OnceLock::new(),
         })
     }
@@ -110,6 +112,30 @@ pub enum TurnEnd {
 }
 
 impl ChatHost {
+    /// A connector refusal is a tool denial even when a Harness treats a failed
+    /// ticketd command as an ordinary command result.
+    pub fn refuse_unattended_connector(&self, admission: &crate::CallerAdmission, detail: String) {
+        let identity = admission.identity();
+        let (Some(run), Some(agent), Some(current)) = (
+            identity.run_id.as_deref(),
+            identity.agent_id.as_deref(),
+            self.settings(&identity.chat_id),
+        ) else {
+            return;
+        };
+        if current.settings.run_id == run && current.settings.agent == agent {
+            let _ = admission.with_admission(|| {
+                current.connector_denial.send_if_modified(|denial| {
+                    if denial.is_some() {
+                        return false;
+                    }
+                    *denial = Some(detail);
+                    true
+                });
+            });
+        }
+    }
+
     /// Sends `text` as the first message of a Chat nobody watches and returns how its
     /// turn ended. The harness runs with `unattended`'s settings; a turn still active
     /// after `time_limit` is stopped. The unattended harness process is closed before
@@ -173,6 +199,7 @@ impl ChatHost {
         // Subscribed before the send, so no step of the turn is missed.
         let mut changed = self.listen(chat_id);
         let mut turned_off = unattended.turned_off.subscribe();
+        let mut connector_denial = unattended.connector_denial.subscribe();
         let routing = chat_id.to_owned();
         let owner = unattended.clone();
         let Some(agent) = self
@@ -205,6 +232,9 @@ impl ChatHost {
                 if !self.owns_unattended(chat_id, unattended) {
                     return Ok(TurnEnd::TakenOver);
                 }
+                if let Some(detail) = connector_denial.borrow().clone() {
+                    return Ok(TurnEnd::ToolDenied { detail });
+                }
                 if agent.is_closed() {
                     let reason = self.serving().err();
                     return Ok(TurnEnd::Stopped(reason.as_ref().and_then(StopReason::of)));
@@ -231,6 +261,7 @@ impl ChatHost {
                 }
                 tokio::select! {
                     () = agent.closed() => {}
+                    result = connector_denial.changed() => result.map_err(|_| HostError::Quitting)?,
                     result = turned_off.changed() => result.map_err(|_| HostError::Quitting)?,
                     result = changed.changed() => result.map_err(|_| HostError::Quitting)?,
                 }

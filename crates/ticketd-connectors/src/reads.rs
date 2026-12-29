@@ -1,10 +1,12 @@
 //! Authenticated Connector discovery, dispatch, and result pickup.
 
+mod automation;
+pub use automation::AutomationConnector;
 mod changes;
 mod policy;
 #[cfg(debug_assertions)]
 pub use changes::{ChangeReply, ComparisonSource, DevelopmentChanges, PreparedChange};
-use policy::{ReadPolicy, blocked_tool, changed_tool, unanswered};
+use policy::{ReadPolicy, automation_blocked, blocked_tool, changed_tool, unanswered};
 
 #[cfg(debug_assertions)]
 pub mod development;
@@ -23,8 +25,8 @@ use ticketd_core::WorkspaceGuard;
 use ticketd_core::app_channel::{AppCommand, AppReply};
 pub use ticketd_core::connector_calls::CallState;
 use ticketd_core::connector_calls::{
-    CallPage, CallStep, ConnectorAction, ConnectorApproval, FinishedRead, MAX_INPUT_BYTES,
-    ReadRecovery, ReviewedConnectorTool, ToolChoice,
+    CallPage, CallStep, ConnectorAction, ConnectorApproval, ConnectorToolKey, FinishedRead,
+    MAX_INPUT_BYTES, ReadRecovery, ReviewedConnectorTool, ToolChoice,
 };
 use ticketd_core::connector_setup::ToolKind;
 use tokio::sync::{Semaphore, watch};
@@ -49,6 +51,19 @@ pub struct ReadCaller {
     pub advice_lead_chat_id: Option<String>,
 }
 
+impl ReadCaller {
+    fn automation_allowed(
+        &self,
+        workspace: &ticketd_core::Workspace,
+        key: &ConnectorToolKey,
+    ) -> Result<bool, ticketd_core::Error> {
+        let Some((run, agent)) = self.run_id.as_deref().zip(self.agent_id.as_deref()) else {
+            return Ok(false);
+        };
+        workspace.automation_connector_allowed(&self.chat_id, run, agent, key)
+    }
+}
+
 type WhileCurrent = dyn Fn(&mut dyn FnMut()) -> bool + Send + Sync;
 
 /// Identity comes from the authenticated AppPart. The hook runs an immediate effect
@@ -58,6 +73,7 @@ pub struct ReadAdmission {
     pub caller: ReadCaller,
     pub while_current: Arc<WhileCurrent>,
     pub change_approval: Option<ChangeApproval>,
+    pub unattended_refusal: Option<Arc<dyn Fn(String) + Send + Sync>>,
 }
 
 /// The authenticated Chat supplies this capability. No AppPart command accepts
@@ -73,6 +89,14 @@ type AskChange =
 pub type ApprovalReply = Pin<Box<dyn Future<Output = Option<bool>> + Send>>;
 
 impl ReadAdmission {
+    fn refuse(&self, connector: &str, tool: &str, why: &str) {
+        if self.caller.run_id.is_some()
+            && let Some(refuse) = &self.unattended_refusal
+        {
+            refuse(format!("{connector} · {}. {why}", tool.replace('_', " ")));
+        }
+    }
+
     fn is_current(&self) -> bool {
         (self.while_current)(&mut || {})
     }
@@ -89,7 +113,7 @@ pub struct ReadPermit {
 impl ReadPermit {
     pub fn check(&self) -> Result<(), ReadError> {
         if let Some(policy) = &self.policy {
-            drop(policy.check(&self.admission.caller.chat_id)?);
+            drop(policy.check(&self.admission.caller)?);
         }
         self.with_stop_marks(|| ())
     }
@@ -99,14 +123,26 @@ impl ReadPermit {
         let Some(policy) = &self.policy else {
             return self.with_stop_marks(effect);
         };
-        let chat = &self.admission.caller.chat_id;
-        let mut workspace = policy.check(chat)?;
-        workspace
-            .dispatch_connector_read(&policy.key, chat, policy.approval.as_ref(), || {
-                self.with_stop_marks(effect)
-            })
-            .map_err(|_| ReadError::stopped())?
-            .ok_or_else(blocked_tool)?
+        let caller = &self.admission.caller;
+        let mut workspace = policy.check(caller)?;
+        let write = || self.with_stop_marks(effect);
+        if let Some(run) = caller.run_id.as_deref() {
+            let agent = caller.agent_id.as_deref().ok_or_else(automation_blocked)?;
+            workspace
+                .dispatch_automation_connector_read(&caller.chat_id, run, agent, &policy.key, write)
+                .map_err(|_| ReadError::stopped())?
+                .ok_or_else(automation_blocked)?
+        } else {
+            workspace
+                .dispatch_connector_read(
+                    &policy.key,
+                    &caller.chat_id,
+                    policy.approval.as_ref(),
+                    write,
+                )
+                .map_err(|_| ReadError::stopped())?
+                .ok_or_else(blocked_tool)?
+        }
     }
 
     fn with_stop_marks<T>(&self, effect: impl FnOnce() -> T) -> Result<T, ReadError> {
@@ -212,6 +248,19 @@ pub struct ReadError {
 }
 
 impl ReadError {
+    fn denies_automation(&self) -> bool {
+        matches!(
+            self.code,
+            "blocked"
+                | "disconnected"
+                | "sign_in_again"
+                | "session_ended"
+                | "connection_unavailable"
+                | "connection_changed"
+                | "dispatch_access_revoked"
+        )
+    }
+
     fn stopped() -> Self {
         Self {
             code: "inactive_session",
@@ -439,7 +488,7 @@ impl ReadBroker {
         let reply = match ConnectorAction::from_command(&command) {
             Some(ConnectorAction::Tools { words }) => {
                 if admission.caller.run_id.is_some() {
-                    return (reply(Vec::<ReadTool>::new()), None);
+                    return (self.find_automation_tools(&admission, &words).await, None);
                 }
                 self.find_tools(&admission, &words).await
             }
@@ -478,6 +527,76 @@ impl ReadBroker {
             receipt.participant_id.as_deref(),
             receipt.id,
         )
+    }
+
+    async fn find_automation_tools(&self, admission: &ReadAdmission, words: &str) -> AppReply {
+        let query = words.trim().to_ascii_lowercase();
+        let caller = admission.caller.clone();
+        let store = self.open_workspace.clone();
+        let mut inventory = self.changes.tools();
+        inventory.extend(self.servers.values().flat_map(|server| server.tools()));
+        let inventories = self.servers.clone();
+        let mutations = self.changes.reviewed_tools();
+        let matching = tokio::task::spawn_blocking(move || {
+            let mut workspace = store()?;
+            let mut matches = Vec::new();
+            let choices = workspace
+                .automation_connector_choices(caller.agent_id.as_deref().unwrap_or_default())?;
+            for (id, server) in inventories {
+                if !choices
+                    .iter()
+                    .any(|choice| choice.connector == id && choice.tool.is_empty())
+                {
+                    continue;
+                }
+                let mut reviewed = server.policy_tools(&workspace);
+                reviewed.extend(
+                    mutations
+                        .iter()
+                        .filter(|tool| tool.connector == id)
+                        .cloned(),
+                );
+                for tool in workspace.review_connector_tools(id, &reviewed)? {
+                    if !caller.automation_allowed(&workspace, &tool.key)? {
+                        continue;
+                    }
+                    if let Some(shape) = inventory
+                        .iter()
+                        .find(|shape| shape.connector == id && shape.tool == tool.key.tool)
+                    {
+                        let score = matches_query(shape, &query);
+                        if score > 0 || query.is_empty() {
+                            matches.push((score, shape.clone()));
+                        }
+                    }
+                }
+            }
+            matches.sort_by(|(left, a), (right, b)| {
+                right
+                    .cmp(left)
+                    .then_with(|| (a.connector, a.tool).cmp(&(b.connector, b.tool)))
+            });
+            if !query.is_empty() {
+                matches.truncate(10);
+            }
+            Ok::<_, ticketd_core::Error>(
+                matches
+                    .into_iter()
+                    .map(|(_, tool)| tool)
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .await;
+        if !admission.is_current() {
+            return app_error(ReadError::stopped());
+        }
+        match matching {
+            Ok(Ok(tools)) => reply(tools),
+            _ => AppReply::error(
+                "workspace_error",
+                "Could not read this Automation agent’s connector choices.",
+            ),
+        }
     }
 
     async fn find_tools(&self, admission: &ReadAdmission, words: &str) -> AppReply {
@@ -553,19 +672,6 @@ impl ReadBroker {
             again,
             id,
         } = request;
-        if admission.caller.run_id.is_some() {
-            return reply(
-                CallOutcome::failed(
-                    id,
-                    ReadError {
-                        code: "blocked",
-                        why: "This Automation cannot use the connector.".into(),
-                        next: "Use a person-driven Chat.",
-                    },
-                )
-                .page(0),
-            );
-        }
         let canonical = connector.trim().to_ascii_lowercase();
         if canonical == ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR
             && let Some(shape) = self
@@ -577,6 +683,11 @@ impl ReadBroker {
             return self.change(admission, shape, id, input, set, again).await;
         }
         let Some((&connector, server)) = self.servers.get_key_value(canonical.as_str()) else {
+            admission.refuse(
+                "Connector",
+                "call",
+                "The requested connector is unavailable.",
+            );
             return AppReply::error(
                 "unknown_connector",
                 "This connector is unavailable. Run ticketd connector tools to find an available tool.",
@@ -588,6 +699,11 @@ impl ReadBroker {
             .into_iter()
             .find(|entry| entry.connector == connector && entry.tool == tool)
         else {
+            admission.refuse(
+                connector,
+                "call",
+                "This connector has no reviewed tool with that name.",
+            );
             return reply(
                 CallOutcome::failed(
                     id,
@@ -786,7 +902,7 @@ impl ReadBroker {
             Err(error) => (CallOutcome::failed(id, error), prepared.target),
         };
         let store = self.open_workspace.clone();
-        let caller = admission.caller;
+        let caller = admission.caller.clone();
         let finished = FinishedRead {
             id,
             chat_id: caller.chat_id,
@@ -826,6 +942,13 @@ impl ReadBroker {
                 },
             )
         };
+        if let Some(error) = outcome
+            .error
+            .as_ref()
+            .filter(|error| error.denies_automation())
+        {
+            admission.refuse(shape.connector, shape.tool, &error.why);
+        }
         let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(entry) = calls.entries.get_mut(&id) {
             entry.finished = Some(Instant::now());
@@ -863,6 +986,13 @@ impl ReadBroker {
                 .drain(..)
                 .find(|setting| setting.key.tool == name)
                 .ok_or_else(changed_tool)?;
+            if caller.run_id.is_some()
+                && !caller
+                    .automation_allowed(&workspace, &setting.key)
+                    .map_err(|_| ReadError::stopped())?
+            {
+                return Err(automation_blocked());
+            }
             if setting.choice != ToolChoice::Block {
                 server_snapshot.validate_policy_input(&workspace, &input, name)?;
             }
@@ -876,6 +1006,7 @@ impl ReadBroker {
         .await
         .map_err(|_| ReadError::stopped())??;
         let approval = match setting.choice {
+            _ if admission.caller.run_id.is_some() => None,
             ToolChoice::Block if setting.review.is_some() => return Err(changed_tool()),
             ToolChoice::Block => return Err(blocked_tool()),
             ToolChoice::Allow => None,

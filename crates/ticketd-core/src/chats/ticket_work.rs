@@ -477,7 +477,7 @@ impl Workspace {
                 &format!(
                     "SELECT i.kind FROM chat_interactions i
                 WHERE i.chat_id = ?1 AND i.id IN (SELECT value FROM json_each(?2))
-                  AND i.state = 'pending' AND NOT EXISTS (
+                  AND i.state = 'pending' AND i.kind IN ('approval', 'question') AND NOT EXISTS (
                     SELECT 1 FROM ticket_work_attempts w {JOINS}
                     WHERE w.chat_id = i.chat_id
                       AND w.worker_key = COALESCE('sub:' || i.sub_agent_id, 'main')

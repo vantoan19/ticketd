@@ -921,7 +921,13 @@ test("connector approval shows the exact input and a quick second choice cannot 
     state: "pending",
     connector_approval: {
       place: "Launch checklist (launch)",
-      before: "Prior note",
+      before: null,
+      preview: {
+        kind: "comparison",
+        passages: [
+          { before: "Prior note", after: "New note\nWith line breaks" },
+        ],
+      },
       exact: JSON.stringify(
         { id: "launch", text: "New note\nWith line breaks" },
         null,
