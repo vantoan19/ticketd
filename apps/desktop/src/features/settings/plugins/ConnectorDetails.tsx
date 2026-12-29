@@ -17,6 +17,19 @@ import {
 import type { PluginConnector } from "@/lib/api/plugins";
 import { ConnectorMark } from "./PluginsPicture";
 
+const chatExamples = {
+  linear: [
+    "Find the Linear issues assigned to me.",
+    "Summarize a Linear project and its latest issues.",
+    "Draft a Linear issue for me to review.",
+  ],
+  notion: [
+    "Find the Notion brief for this project.",
+    "Summarize the brief and its comments.",
+    "Draft the results as a Notion page for me to review.",
+  ],
+};
+
 export function ConnectorDetails({
   connector,
   onBack,
@@ -33,6 +46,10 @@ export function ConnectorDetails({
   const { status } = connector;
   const [refreshing, setRefreshing] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const examples =
+    connector.id === "linear" || connector.id === "notion"
+      ? chatExamples[connector.id]
+      : [];
   const canRefresh = status === "keychain_locked" || status === "unavailable";
   const reconnect = status === "sign_in_again";
   const statusLabel = {
@@ -61,7 +78,9 @@ export function ConnectorDetails({
     try {
       await onRefresh();
     } catch (reason) {
-      setFailure(describeFailure(reason, "check the Linear sign-in"));
+      setFailure(
+        describeFailure(reason, `check the ${connector.name} sign-in`),
+      );
     } finally {
       setRefreshing(false);
     }
@@ -118,12 +137,13 @@ export function ConnectorDetails({
         </SettingsList>
       </SettingsSection>
       {connector.uses_browser &&
+        examples.length > 0 &&
         (status === "connected" || status === "session_only") && (
           <SettingsSection title="Try in a Chat">
             <SettingsList>
-              <SettingsRow title="Find the Linear issues assigned to me." />
-              <SettingsRow title="Summarize a Linear project and its latest issues." />
-              <SettingsRow title="Draft a Linear issue for me to review." />
+              {examples.map((example) => (
+                <SettingsRow key={example} title={example} />
+              ))}
             </SettingsList>
           </SettingsSection>
         )}

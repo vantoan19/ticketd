@@ -47,6 +47,22 @@ const linear = {
   account: null,
 };
 
+const notion = {
+  id: "notion",
+  name: "Notion",
+  description: "Pages, databases, and comments.",
+  host: "mcp.notion.com",
+  opens:
+    "Everything you can open in one Notion workspace, including your private pages.",
+  reads:
+    "Agents can search Notion and read its pages, databases, and comments.",
+  asks: "Agents ask before creating or changing a page or adding a comment.",
+  sign_in: "browser",
+  uses_browser: false,
+  status: "disconnected",
+  account: null,
+};
+
 test("a first visit shows how connectors work and uses the existing GitHub CLI login", async () => {
   vi.mocked(invoke).mockResolvedValue([github, linear]);
   const openSourceControl = vi.fn();
@@ -298,6 +314,49 @@ test("browser sign-in discloses the discovered host, can open again, and ends in
     confirm.getByText(
       /remove ticketd in your Linear account’s connected app settings/,
     ),
+  ).toBeTruthy();
+});
+
+test("Notion shows browser consent and the verified workspace without offering an API key", async () => {
+  const connected = {
+    ...notion,
+    status: "connected",
+    uses_browser: true,
+    account: { name: "Sample Person", details: "Sample Notion Workspace" },
+  };
+  vi.mocked(invoke)
+    .mockResolvedValueOnce([github, linear, notion])
+    .mockResolvedValueOnce(browserAttempt)
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce(connected);
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Connect Notion" }),
+  );
+  const initial = within(
+    screen.getByRole("dialog", { name: "Connect Notion" }),
+  );
+  expect(initial.getByText(/including your private pages/)).toBeTruthy();
+  expect(initial.getByText("Where the sign-in stays")).toBeTruthy();
+  expect(initial.queryByLabelText("Paste the key here")).toBeNull();
+  fireEvent.click(initial.getByRole("button", { name: "Use your browser" }));
+
+  expect(await screen.findByText(browserAttempt.host)).toBeTruthy();
+  expect(invoke).toHaveBeenLastCalledWith("prepare_plugin_connector_browser", {
+    connectorId: "notion",
+  });
+  expect(screen.queryByRole("button", { name: "Use an API key" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Continue in browser" }));
+  const success = within(
+    await screen.findByRole("dialog", { name: "Connected to Notion" }),
+  );
+  fireEvent.click(success.getByRole("button", { name: "Close" }));
+
+  expect(await screen.findByText("Sample Notion Workspace")).toBeTruthy();
+  expect(screen.getByText("Sample Person")).toBeTruthy();
+  expect(
+    screen.getByText("Find the Notion brief for this project."),
   ).toBeTruthy();
 });
 

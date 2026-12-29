@@ -1,33 +1,17 @@
-use std::{sync::Arc, time::Duration};
-
 use reqwest::{Client, StatusCode, header};
-use rmcp::{
-    ClientHandler, ServiceExt,
-    model::{ClientConfig, PaginatedRequestParams, ProtocolVersion, Tool},
-    service::ClientInitializeError,
-    transport::{
-        common::client_side_sse::NeverRetry,
-        streamable_http_client::{
-            StreamableHttpClientTransport, StreamableHttpClientTransportConfig, StreamableHttpError,
-        },
-    },
-};
 use serde::Deserialize;
 use serde_json::json;
 use ticketd_core::connector_setup::{
     BrowserGrant, BrowserSignInError, CheckedConnectorSignIn, PendingBrowserSignIn,
-    validate_pasted_api_key,
+    PluginConnectorId, validate_pasted_api_key,
 };
 
-use crate::{Account, BrowserSignIn, Server, SignIn, SignInError, ToolKind, ToolShape};
+use crate::{Account, BrowserSignIn, Server, SignIn, SignInError, ToolKind, ToolShape, setup_mcp};
+use setup_mcp::{DEADLINE, http_error, http_request_error, setup_client};
+pub(crate) use setup_mcp::{RESPONSE_LIMIT, TOOL_COUNT_LIMIT, TOOL_PAGE_LIMIT};
 
 const MCP: &str = "https://mcp.linear.app/mcp";
 const GRAPHQL: &str = "https://api.linear.app/graphql";
-const DEADLINE: Duration = Duration::from_secs(30);
-pub(crate) const RESPONSE_LIMIT: usize = 16 * 1024 * 1024;
-pub(crate) const TOOL_PAGE_LIMIT: usize = 100;
-pub(crate) const TOOL_COUNT_LIMIT: usize = 2048;
-
 /// Linear's connector uses the services' published endpoints. Alternate
 /// addresses are available only to the loopback protocol tests.
 #[derive(Default)]
@@ -54,31 +38,15 @@ impl Linear {
         pending: PendingBrowserSignIn,
         grant: BrowserGrant,
     ) -> Result<CheckedConnectorSignIn, ticketd_core::Error> {
-        let client = setup_client().map_err(|_| BrowserSignInError::Unavailable)?;
-        // The MCP grant is verified only at its intended resource. In particular
-        // the Linear GraphQL API cannot verify the account for an MCP grant.
-        let tools = tokio::time::timeout(DEADLINE, discover(&client, MCP, &grant.access_token))
-            .await
-            .map_err(|_| BrowserSignInError::Timeout)?
-            .map_err(|error| match error {
-                SignInError::Refused => BrowserSignInError::Denied,
-                SignInError::Timeout => BrowserSignInError::Timeout,
-                SignInError::Unavailable | SignInError::RateLimited => {
-                    BrowserSignInError::Unavailable
-                }
-                SignInError::InvalidKey | SignInError::UnexpectedReply => {
-                    BrowserSignInError::UnexpectedReply
-                }
-            })?;
+        if pending.connector() != PluginConnectorId::Linear {
+            return Err(BrowserSignInError::UnexpectedReply.into());
+        }
+        let tools = async {
+            let client = setup_client()?;
+            discover(&client, MCP, &grant.access_token).await
+        };
+        let tools = setup_mcp::check_browser(tools).await?;
         pending.check(MCP, grant, tools)
-    }
-}
-
-struct SignInClient;
-
-impl ClientHandler for SignInClient {
-    fn get_info(&self) -> ClientConfig {
-        ClientConfig::default().with_protocol_version(ProtocolVersion::V_2025_11_25)
     }
 }
 
@@ -94,137 +62,22 @@ async fn check(mcp: &str, graphql: &str, key: &str) -> Result<SignIn, SignInErro
     .map_err(|_| SignInError::Timeout)?
 }
 
-fn setup_client() -> Result<Client, SignInError> {
-    Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .retry(reqwest::retry::never())
-        .connect_timeout(Duration::from_secs(5))
-        .build()
-        .map_err(|_| SignInError::Unavailable)
-}
-
 async fn discover(
     client: &Client,
     endpoint: &str,
     key: &str,
 ) -> Result<Vec<ToolShape>, SignInError> {
-    let mut config = StreamableHttpClientTransportConfig::with_uri(endpoint.to_owned())
-        .auth_header(key)
-        .max_json_response_size(RESPONSE_LIMIT)
-        .max_sse_event_size(RESPONSE_LIMIT)
-        .max_error_response_size(0)
-        .reinit_on_expired_session(false);
-    config.retry_config = Arc::new(NeverRetry::default());
-    let line = SignInClient
-        .serve(StreamableHttpClientTransport::with_client(
-            client.clone(),
-            config,
-        ))
-        .await
-        .map_err(initialize_error)?;
-    let result = list_tools(&line).await;
-    // Close the setup line before the verified sign-in can be installed.
-    let _ = line.cancel().await;
-    let mut tools = Vec::new();
-    for tool in result? {
-        let name = tool.name.as_ref();
-        if name.len() > 128 || name.is_empty() || name.contains(key) {
-            return Err(SignInError::UnexpectedReply);
-        }
-        // Linear's explicit read list takes precedence over server hints.
-        // New and unfamiliar tools are treated as changes.
-        let kind = if crate::reads::linear::is_reviewed_tool(name) {
-            ToolKind::Read
-        } else {
-            ToolKind::Change
-        };
-        tools.push(ToolShape {
-            name: name.to_owned(),
-            kind,
-            input: serde_json::Value::Object((*tool.input_schema).clone()),
-            output: tool
-                .output_schema
-                .map(|schema| serde_json::Value::Object((*schema).clone())),
-        });
-    }
-    if tools.is_empty() {
-        return Err(SignInError::UnexpectedReply);
-    }
-    tools.sort_unstable_by(|first, second| first.name.cmp(&second.name));
-    if tools.windows(2).any(|pair| pair[0].name == pair[1].name) {
-        return Err(SignInError::UnexpectedReply);
-    }
-    Ok(tools)
-}
-
-async fn list_tools(
-    line: &rmcp::service::Peer<rmcp::RoleClient>,
-) -> Result<Vec<Tool>, SignInError> {
-    let mut tools = Vec::new();
-    let mut cursor = None;
-    for _ in 0..TOOL_PAGE_LIMIT {
-        let params =
-            cursor.map(|cursor| PaginatedRequestParams::default().with_cursor(Some(cursor)));
-        let page = line.list_tools(params).await.map_err(|error| match error {
-            rmcp::ServiceError::TransportSend(error) => transport_error(&error),
-            _ => SignInError::UnexpectedReply,
-        })?;
-        if page.tools.len() > TOOL_COUNT_LIMIT - tools.len() {
-            return Err(SignInError::UnexpectedReply);
-        }
-        tools.extend(page.tools);
-        cursor = page.next_cursor;
-        if cursor.is_none() {
-            return Ok(tools);
-        }
-    }
-    Err(SignInError::UnexpectedReply)
-}
-
-fn initialize_error(error: ClientInitializeError) -> SignInError {
-    match error {
-        ClientInitializeError::TransportError { error, .. } => transport_error(&error),
-        _ => SignInError::UnexpectedReply,
-    }
-}
-
-fn transport_error(error: &rmcp::transport::DynamicTransportError) -> SignInError {
-    match error
-        .error
-        .downcast_ref::<StreamableHttpError<reqwest::Error>>()
-    {
-        Some(StreamableHttpError::AuthRequired(_) | StreamableHttpError::InsufficientScope(_)) => {
-            SignInError::Refused
-        }
-        Some(StreamableHttpError::HttpStatus(status)) => StatusCode::from_u16(status.status)
-            .map(http_error)
-            .unwrap_or(SignInError::UnexpectedReply),
-        Some(StreamableHttpError::UnexpectedServerResponse(message))
-            if message.starts_with("HTTP 401") || message.starts_with("HTTP 403") =>
-        {
-            SignInError::Refused
-        }
-        Some(StreamableHttpError::Client(error)) => http_request_error(error),
-        _ => SignInError::UnexpectedReply,
-    }
-}
-
-fn http_error(status: StatusCode) -> SignInError {
-    match status {
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => SignInError::Refused,
-        StatusCode::TOO_MANY_REQUESTS => SignInError::RateLimited,
-        status if status.is_server_error() => SignInError::Unavailable,
-        _ => SignInError::UnexpectedReply,
-    }
-}
-
-fn http_request_error(error: &reqwest::Error) -> SignInError {
-    if error.is_timeout() {
-        SignInError::Timeout
-    } else {
-        SignInError::Unavailable
-    }
+    setup_mcp::inspect(client, endpoint, key, async |_, tools| {
+        setup_mcp::checked_shapes(tools, |name| {
+            // New and unfamiliar Linear tools are treated as changes.
+            Some(if crate::reads::linear::is_reviewed_tool(name) {
+                ToolKind::Read
+            } else {
+                ToolKind::Change
+            })
+        })
+    })
+    .await
 }
 
 #[derive(Deserialize)]

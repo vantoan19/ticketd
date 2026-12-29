@@ -6,14 +6,14 @@ import { lazySchema } from "@/lib/api/lazy-schema";
 
 const connectorSchema = lazySchema(() =>
   z.object({
-    id: z.enum(["github", "linear"]),
+    id: z.enum(["github", "linear", "notion"]),
     name: z.string(),
     description: z.string(),
     host: z.string().nullable(),
     opens: z.string(),
     reads: z.string(),
     asks: z.string(),
-    sign_in: z.enum(["github_cli", "api_key", "browser_or_api_key"]),
+    sign_in: z.enum(["github_cli", "api_key", "browser_or_api_key", "browser"]),
     uses_browser: z.boolean(),
     status: z.enum([
       "disconnected",

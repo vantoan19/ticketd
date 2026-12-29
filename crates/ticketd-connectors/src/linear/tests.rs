@@ -2,6 +2,7 @@
 
 use super::*;
 use serde_json::Value;
+use std::time::Duration;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -139,6 +140,40 @@ async fn a_cursor_after_the_hundredth_page_stops_discovery() {
     assert_eq!(result, Err(SignInError::UnexpectedReply));
 }
 
+#[tokio::test]
+async fn notion_projects_its_verified_workspace_and_only_offers_reviewed_tools() {
+    let (result, requests) = fixture_with(
+        &[
+            Response::Initialize,
+            Response::Initialized,
+            Response::NotionTools,
+            Response::NotionAccount,
+        ],
+        async |mcp, _, key| crate::notion::verify(mcp, key).await,
+    )
+    .await;
+    assert_eq!(requests, [INITIALIZE, NOTIFY, LIST, "tools/call"]);
+    let sign_in = result.unwrap();
+    assert_eq!(sign_in.account.name, "Sample Person");
+    assert_eq!(sign_in.account.workspace, "Sample Notion Workspace");
+    assert_eq!(
+        sign_in
+            .tools
+            .iter()
+            .map(|tool| (tool.name.as_str(), tool.kind))
+            .collect::<Vec<_>>(),
+        [
+            ("notion-create-comment", ToolKind::Send),
+            ("notion-search", ToolKind::Read)
+        ]
+    );
+    assert!(
+        !serde_json::to_string(&sign_in)
+            .unwrap()
+            .contains("sample@example.test")
+    );
+}
+
 #[derive(Clone, Copy)]
 enum Response {
     Initialize,
@@ -152,11 +187,20 @@ enum Response {
     InterruptedStream,
     Viewer,
     ViewerRefused,
+    NotionTools,
+    NotionAccount,
     Status(&'static str, &'static str),
     Redirect,
 }
 
 async fn fixture(responses: &[Response]) -> (Result<SignIn, SignInError>, Vec<String>) {
+    fixture_with(responses, check).await
+}
+
+async fn fixture_with(
+    responses: &[Response],
+    verify: impl AsyncFnOnce(&str, &str, &str) -> Result<SignIn, SignInError>,
+) -> (Result<SignIn, SignInError>, Vec<String>) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
     let responses = responses.to_vec();
@@ -210,6 +254,33 @@ async fn fixture(responses: &[Response]) -> (Result<SignIn, SignInError>, Vec<St
                     String::new(),
                     String::new(),
                 ),
+                Response::NotionTools => {
+                    let names = ["notion-search", "notion-create-comment", "notion-get-self",
+                        "notion-delete-pages", "notion-get-async-task", "notion-connector-search"];
+                    (
+                        "200 OK",
+                        "application/json",
+                        String::new(),
+                        rpc(json!({
+                            "tools": names.into_iter().map(|name| json!({
+                                "name": name, "inputSchema": {"type": "object"}
+                            })).collect::<Vec<_>>()
+                        })),
+                    )
+                }
+                Response::NotionAccount => {
+                    assert_eq!(request["params"]["name"], "notion-get-self");
+                    assert_eq!(request["params"]["arguments"], json!({}));
+                    (
+                        "200 OK",
+                        "application/json",
+                        String::new(),
+                        rpc(json!({"content": [{"type": "text", "text": json!({
+                            "workspace": {"id": "workspace-id", "name": "Sample Notion Workspace"},
+                            "user": {"id": "user-id", "type": "person", "name": "Sample Person", "email": "sample@example.test"}
+                        }).to_string()}]})),
+                    )
+                }
                 Response::Tools => (
                     "200 OK",
                     "application/json",
@@ -295,7 +366,7 @@ async fn fixture(responses: &[Response]) -> (Result<SignIn, SignInError>, Vec<St
     });
     let result = tokio::time::timeout(
         Duration::from_secs(5),
-        check(
+        verify(
             &format!("http://{address}/mcp"),
             &format!("http://{address}/graphql"),
             KEY,

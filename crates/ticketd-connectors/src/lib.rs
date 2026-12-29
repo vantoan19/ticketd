@@ -1,11 +1,14 @@
 //! Connector service endpoints. A sign-in check cannot call a changing tool.
 
 mod browser;
-pub use browser::BrowserSignIn;
+pub use browser::{BrowserConnector, BrowserSignIn};
 mod linear;
+mod notion;
 pub mod reads;
+mod setup_mcp;
 
 pub use linear::Linear;
+pub use notion::Notion;
 use std::future::Future;
 pub use ticketd_core::connector_setup::{Account, SignIn, SignInError, ToolKind, ToolShape};
 

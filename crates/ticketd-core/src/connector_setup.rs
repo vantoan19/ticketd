@@ -1,6 +1,8 @@
 //! Workspace workflows for inspecting, connecting and disconnecting connectors.
 
 mod credentials;
+mod notion;
+pub use notion::{NotionTool, notion_tool};
 mod storage;
 
 use credentials::StoredBrowserGrant;
@@ -461,6 +463,10 @@ impl PendingConnectorSignIn {
 }
 
 impl PendingBrowserSignIn {
+    pub fn connector(&self) -> PluginConnectorId {
+        self.0.connector
+    }
+
     pub fn check(
         self,
         address: &str,
@@ -488,7 +494,8 @@ impl PendingBrowserSignIn {
         tools: Vec<ToolShape>,
     ) -> Result<CheckedConnectorSignIn, Error> {
         if tools.is_empty()
-            || self.0.connector == PluginConnectorId::Notion && account.is_none()
+            || self.0.connector == PluginConnectorId::Notion
+                && (account.is_none() || grant.resource != address)
             || account.as_ref().is_some_and(|account| !account.valid())
         {
             return Err(BrowserSignInError::UnexpectedReply.into());

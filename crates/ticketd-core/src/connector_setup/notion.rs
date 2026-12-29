@@ -1,0 +1,31 @@
+use super::ToolKind;
+
+pub struct NotionTool {
+    pub name: &'static str,
+    pub description: &'static str,
+    pub kind: ToolKind,
+}
+
+/// Only these tools are available to Agents. The account and asynchronous
+/// operation checks are service interactions for ticketd itself.
+pub fn notion_tool(name: &str) -> Option<NotionTool> {
+    let (name, description, kind) = match name {
+        "notion-search" => ("notion-search", "Search", ToolKind::Read),
+        "notion-fetch" => ("notion-fetch", "Read a page", ToolKind::Read),
+        "notion-query-data-sources" => (
+            "notion-query-data-sources",
+            "Read a database",
+            ToolKind::Read,
+        ),
+        "notion-get-comments" => ("notion-get-comments", "Read comments", ToolKind::Read),
+        "notion-create-pages" => ("notion-create-pages", "Create a page", ToolKind::Change),
+        "notion-update-page" => ("notion-update-page", "Change a page", ToolKind::Change),
+        "notion-create-comment" => ("notion-create-comment", "Add a comment", ToolKind::Send),
+        _ => return None,
+    };
+    Some(NotionTool {
+        name,
+        description,
+        kind,
+    })
+}
