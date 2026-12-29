@@ -41,7 +41,12 @@ export function ConnectorApprovalDetails({
           </div>
         </dl>
       )}
-      <Disclosure label="Exact text" variant="caption" open={exact} onOpenChange={setExact}>
+      <Disclosure
+        label="Exact text"
+        variant="caption"
+        open={exact}
+        onOpenChange={setExact}
+      >
         {exact && <pre>{approval.exact}</pre>}
       </Disclosure>
     </div>
