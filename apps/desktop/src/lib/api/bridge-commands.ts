@@ -356,6 +356,7 @@ export type BridgeCommand =
   | "today_undo_many"
   | "today_list"
   | "today_write"
+  | "today_defer_reviews"
   | "inbox_attention"
   | "inspect_attachment"
   | "inspect_backup"

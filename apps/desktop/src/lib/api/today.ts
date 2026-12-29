@@ -125,6 +125,9 @@ export type TodayAction =
   | { operation: "undo"; request_id: string };
 
 export const todayClient = {
+  async deferReviews(ids: string[], day: string, undo = false): Promise<void> {
+    await invoke("today_defer_reviews", { ids, day, undo });
+  },
   async list(bucket?: TodayBucket): Promise<TodayList> {
     return listSchema.parse(await invoke("today_list", { bucket }));
   },

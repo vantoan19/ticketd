@@ -45,6 +45,9 @@ After seven days, a review moves under **Reviews older than seven days** and no 
 - Type on Today to find tickets, Plans, Chats, Documents, Artifacts and whiteboards, or write your own to-do. A pasted list can add up to 50 lines at once, with one Undo. A line containing only a ticket reference or a ticketd link adds the linked ticket.
 
 - People can write, annotate and order daily to-dos without an agent. Deleting a written to-do removes it from the list. The desktop offers ten seconds to undo a write, and the core restores a prior value only while the affected to-do or tick is unchanged.
+- **What needs you** shows unanswered Chat requests, unresolved problems, unfinished Automation runs, and reviews from the last seven days. Questions and permissions take precedence over a review of the same ticket. Reviews from one Plan share a row. Opening a request marks it read in the Inbox. Answering or resolving it clears it from both places.
+- **Not today** brings the same request back on the next day while it remains available in the Inbox. A new request can appear immediately. Review deferrals travel with their review cycle. Chat and Automation run deferrals stay on the computer.
+- Answers, permissions, and requests for a change have a five-second Undo window before they go out. Hovering or focusing the notice pauses the window. Switching views leaves the send pending. Closing the window cancels it. The Chat or review still needs to be current when the action reaches it.
 
 - Workspace sync carries the list, ticks, delegation and the decision to dismiss or defer a review. A linked Chat stays on its own computer. If a linked record is unavailable on this computer, the to-do keeps its last-known title.
 - A backup restores the list, including earlier days and review decisions. Full-workspace JSON exports include the same Today records.

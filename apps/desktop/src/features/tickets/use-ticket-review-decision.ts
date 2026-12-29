@@ -422,7 +422,7 @@ export function useTicketReviewDecision(
               });
         line.show({
           message: send
-            ? `Sent ${reference} back to ${statusWord(updated)}`
+            ? `Asked for a change on ${reference} · ${statusWord(updated)}`
             : `Moved ${reference} to ${statusWord(updated)}`,
           ...(undo && {
             undo: async () => {
@@ -486,7 +486,7 @@ export function useTicketReviewDecision(
           retainingNote
             ? "save the Ask for a change note"
             : send
-              ? `send ${reference} back`
+              ? `ask for a change on ${reference}`
               : `move ${reference} to Done`,
         );
         if (failure.code === "conflict") await retry();

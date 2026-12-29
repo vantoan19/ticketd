@@ -900,8 +900,28 @@ impl Workspace {
     /// Refused while anything in the Automation is unfinished, and while the ticket
     /// has an active run of it.
     pub fn run_automation_again(&mut self, run_id: &str) -> Result<AutomationRun, Error> {
+        self.run_automation_again_checked(run_id, false)
+    }
+
+    /// Retry an unresolved attention row. A run already handled elsewhere
+    /// cannot queue a second attempt through an out-of-date row.
+    pub fn run_automation_again_if_waiting(
+        &mut self,
+        run_id: &str,
+    ) -> Result<AutomationRun, Error> {
+        self.run_automation_again_checked(run_id, true)
+    }
+
+    fn run_automation_again_checked(
+        &mut self,
+        run_id: &str,
+        must_need_you: bool,
+    ) -> Result<AutomationRun, Error> {
         crate::write_scope::run(&self.connection, |transaction| {
             let run = one(transaction, run_id)?;
+            if must_need_you && !run.needs_you {
+                return Err(Error::AutomationRun("the run no longer needs you".into()));
+            }
             if matches!(
                 run.status,
                 AutomationRunStatus::Queued | AutomationRunStatus::Running

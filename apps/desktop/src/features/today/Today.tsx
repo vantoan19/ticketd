@@ -1,14 +1,21 @@
+import {
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import { client } from "@/lib/api/client";
 import { historyClient } from "@/lib/api/history";
 import { documents } from "@/features/documents/api";
 import { whiteboardApi } from "@/features/whiteboards/api";
-import { useChatClient } from "@/features/chats/client";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useChatClient, type ChatSummary } from "@/features/chats/client";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { PaneHeader } from "@/components/ui/list-header";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import {
+  StatusLineContext,
   useStatusLine,
   type StatusLineAction,
 } from "@/components/ui/use-status-line";
@@ -26,6 +33,8 @@ import { useWaitingDelay } from "@/lib/waiting";
 import { useRead, useWrote } from "@/lib/workspace-reads";
 import { TodayComposer } from "./TodayComposer";
 import { TodayTodo } from "./TodayTodo";
+import { TodayAttention } from "./TodayAttention";
+import { useTodayAttention } from "./use-today-attention";
 import { TodayPlaces, todayRead, type TodayPlace } from "./today-context";
 import "./today.css";
 
@@ -34,10 +43,12 @@ type TodayProps = {
   projects?: readonly TodayPlace[];
   plans?: readonly TodayPlace[];
   onOpenTicket?: (reference: string) => void;
+  onGiveChatToAnotherAgent?: (chat: ChatSummary) => void;
   onOpenRecord?: (target: TodayRecordTarget) => void;
 };
 
 export function Today(props: TodayProps) {
+  const shellLine = useContext(StatusLineContext);
   const result = useRead(todayRead, null);
   const { value, retry } = result;
   const waiting = useWaitingDelay(result.status === "loading");
@@ -46,43 +57,44 @@ export function Today(props: TodayProps) {
     const timer = window.setTimeout(() => void retry(), value.next_read_ms);
     return () => window.clearTimeout(timer);
   }, [value, retry]);
+  const content = (
+    <div className="today-scroll min-h-0 flex-1 overflow-auto">
+      <div className="today-list mx-auto px-4 py-8 sm:px-8 sm:py-10">
+        {result.failure && (
+          <div
+            role="alert"
+            className="mb-4 flex flex-wrap items-center gap-2 text-sm"
+          >
+            <p>
+              {result.failure.title}. {result.failure.sentence}
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void result.retry()}
+            >
+              Retry
+            </Button>
+          </div>
+        )}
+        {result.value ? (
+          <TodayPlaces.Provider
+            value={{ projects: props.projects, plans: props.plans }}
+          >
+            <TodayListContent {...props} list={result.value} />
+          </TodayPlaces.Provider>
+        ) : (
+          <WaitingGate when={waiting} label="Reading Today">
+            <p className="text-sm text-muted-foreground">Reading Today…</p>
+          </WaitingGate>
+        )}
+      </div>
+    </div>
+  );
   return (
     <section className="today flex min-h-0 min-w-0 flex-1 flex-col bg-(--surface)">
       <PaneHeader title="Today" icon={<DesktopIcon name="Calendar" />} />
-      <StatusLineRegion>
-        <div className="today-scroll min-h-0 flex-1 overflow-auto">
-          <div className="today-list mx-auto px-4 py-8 sm:px-8 sm:py-10">
-            {result.failure && (
-              <div
-                role="alert"
-                className="mb-4 flex flex-wrap items-center gap-2 text-sm"
-              >
-                <p>
-                  {result.failure.title}. {result.failure.sentence}
-                </p>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void result.retry()}
-                >
-                  Retry
-                </Button>
-              </div>
-            )}
-            {result.value ? (
-              <TodayPlaces.Provider
-                value={{ projects: props.projects, plans: props.plans }}
-              >
-                <TodayListContent {...props} list={result.value} />
-              </TodayPlaces.Provider>
-            ) : (
-              <WaitingGate when={waiting} label="Reading Today">
-                <p className="text-sm text-muted-foreground">Reading Today…</p>
-              </WaitingGate>
-            )}
-          </div>
-        </div>
-      </StatusLineRegion>
+      {shellLine ? content : <StatusLineRegion>{content}</StatusLineRegion>}
     </section>
   );
 }
@@ -91,10 +103,17 @@ function TodayListContent({
   list,
   disabledReason,
   onOpenTicket,
+  onGiveChatToAnotherAgent,
   onOpenRecord,
 }: TodayProps & { list: TodayList }) {
   const { day, rows } = list;
-  const open = rows.filter((row) => !row.tick?.done);
+  const attention = useTodayAttention(day);
+  const needsCount =
+    attention.rows.length + Number(attention.conflicts.length > 0);
+  const open = rows.filter(
+    (row) =>
+      !row.tick?.done && !attention.occupied.has(row.source.reference ?? ""),
+  );
   const done = rows.filter((row) => row.tick?.done);
   const [hidden, setHidden] = useState(
     () =>
@@ -528,11 +547,15 @@ function TodayListContent({
         </span>
         <div className="min-w-0">
           <h2 className="text-2xl font-semibold">
-            {open.length
-              ? `${open.length} to-do${open.length === 1 ? "" : "s"} left`
-              : done.length
-                ? "All done for today"
-                : "What do you want to get done today?"}
+            {needsCount
+              ? needsCount === 1
+                ? "1 thing needs you"
+                : `${needsCount} things need you`
+              : open.length
+                ? `${open.length} to-do${open.length === 1 ? "" : "s"} left`
+                : done.length
+                  ? "All done for today"
+                  : "What do you want to get done today?"}
           </h2>
           <p className="text-sm text-muted-foreground">
             <time dateTime={day}>
@@ -547,6 +570,21 @@ function TodayListContent({
       </header>
       {disabledReason && (
         <p className="mb-3 text-sm text-muted-foreground">{disabledReason}</p>
+      )}
+      <TodayAttention
+        model={attention}
+        day={day}
+        disabledReason={disabledReason}
+        onOpenTicket={onOpenTicket}
+        onGiveChatToAnotherAgent={onGiveChatToAnotherAgent}
+      />
+      {needsCount > 0 && (
+        <h3 className="mb-2 text-sm font-medium">
+          Your to-dos{" "}
+          <span className="ms-1 text-xs text-muted-foreground">
+            {open.length}
+          </span>
+        </h3>
       )}
       <ul aria-label="To-dos">{visible.map(renderRow)}</ul>
       {open.length > visible.length && (

@@ -28,6 +28,7 @@ const entrySchema = lazySchema(() =>
         plan_id: z.string().nullable(),
         plan_name: z.string().nullable(),
         started_at: z.string().nullable(),
+        deferred_until: z.iso.date().nullable(),
       })
       .optional(),
     run_needs_you: z.boolean().optional(),

@@ -286,9 +286,18 @@ pub async fn automation_run_stop(
 /// Queues a new run for the event that started a finished one, which then no
 /// longer needs the person.
 #[tauri::command]
-pub fn automation_run_again(id: String) -> Result<AutomationRun, String> {
+pub fn automation_run_again(
+    id: String,
+    must_need_you: Option<bool>,
+) -> Result<AutomationRun, String> {
     open_workspace()
-        .and_then(|mut workspace| workspace.run_automation_again(&id))
+        .and_then(|mut workspace| {
+            if must_need_you.unwrap_or(false) {
+                workspace.run_automation_again_if_waiting(&id)
+            } else {
+                workspace.run_automation_again(&id)
+            }
+        })
         .map_err(|error| error.to_string())
 }
 

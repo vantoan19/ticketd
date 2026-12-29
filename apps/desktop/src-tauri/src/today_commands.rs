@@ -46,6 +46,21 @@ fn today_write(action: TodayAction, request_id: String) -> Result<TodayChange, B
 }
 
 #[tauri::command]
+fn today_defer_reviews(
+    ids: Vec<String>,
+    day: chrono::NaiveDate,
+    undo: bool,
+) -> Result<(), BridgeFailure> {
+    let mut workspace = open_workspace()?;
+    if undo {
+        workspace.undo_reviews_deferred(&ids, day)?;
+    } else {
+        workspace.set_reviews_deferred(&ids, Some(day))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn today_choices(
     query: Option<String>,
     tickets_only: bool,
@@ -102,4 +117,5 @@ command_family![
     today_choices: blocking,
     today_list: blocking,
     today_write: blocking,
+    today_defer_reviews: blocking,
 ];

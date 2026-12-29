@@ -1,0 +1,144 @@
+import { describe, expect, test } from "vitest";
+import type { ChatSummary, Rank } from "@/features/chats/client";
+import type { Attention } from "@/features/tickets/use-inbox-attention";
+import type { Entry } from "@/lib/api/inbox";
+import { attentionRows, attentionTickets } from "./today-attention-model";
+
+const day = "2026-12-29";
+const now = Date.parse(`${day}T10:00:00Z`);
+const earlier = "2026-12-28T10:00:00Z";
+
+function chat(
+  id: string,
+  rank: Rank,
+  reference: string,
+  timestamp = earlier,
+): ChatSummary {
+  return {
+    id,
+    title: id,
+    harness_name: "Codex",
+    tickets: [{ reference, status: "In review" }],
+    retention: "active",
+    activity: "waiting",
+    needs_you: true,
+    muted: true,
+    created_at: earlier,
+    updated_at: timestamp,
+    status: { rank, unseen: false, word: rank },
+  };
+}
+
+function review(
+  id: number,
+  reference: string,
+  deferred_until: string | null = null,
+): Entry {
+  return {
+    id,
+    reference,
+    title: reference,
+    kind: "status",
+    from_value: "In progress",
+    to_value: "In review",
+    timestamp: earlier,
+    read: true,
+    editing_agent: "Codex",
+    review_cycle: {
+      id: String(id),
+      plan_id: "plan",
+      plan_name: "Plan",
+      started_at: null,
+      deferred_until,
+    },
+  };
+}
+
+function attention(
+  entries: Entry[],
+  waitingChats: ChatSummary[],
+  chats = waitingChats,
+): Attention {
+  return {
+    entries,
+    waitingChats,
+    chats,
+    needsCount: 0,
+    loading: false,
+    error: null,
+    reload() {},
+    statuses: new Map(),
+    reminders: new Map(),
+    latestStatusChanges: new Map(),
+  };
+}
+
+describe("Today attention precedence", () => {
+  test("retains both muted Chats on one ticket and removes overlapping work, including reviews in a Plan", () => {
+    const first = chat("first", "question", "T-AB1");
+    const second = chat("second", "approval", "T-AB1", `${day}T02:00:00Z`);
+    const working = chat("working", "working", "T-AB2");
+    const problem = chat("problem", "failed", "T-AB3");
+    const rows = attentionRows(
+      attention(
+        [
+          review(1, "T-AB1"),
+          review(2, "T-AB2"),
+          review(3, "T-AB3"),
+          review(4, "T-AB4"),
+        ],
+        [second, first, problem],
+        [second, first, working, problem],
+      ),
+      day,
+      now,
+      () => false,
+    );
+    expect(rows.map(({ key }) => key)).toEqual([
+      "chat:first",
+      "chat:second",
+      "plan:plan",
+    ]);
+    expect([...attentionTickets(rows[2]!)]).toEqual(["T-AB3", "T-AB4"]);
+    expect(rows[2]).toMatchObject({ problem });
+  });
+
+  test("shows a deferred cycle on its return date and excludes old reviews and setup issues", () => {
+    const setup = {
+      ...chat("setup", "blocked", "T-AB5"),
+      problem: "probe_failed" as const,
+    };
+    const expired = {
+      ...review(3, "T-AB3"),
+      timestamp: "2026-12-20T00:00:00Z",
+    };
+    const model = attention(
+      [review(1, "T-AB1", "2026-12-30"), review(2, "T-AB2", day), expired],
+      [setup],
+    );
+    const rows = attentionRows(model, day, now, () => false);
+    expect(rows).toHaveLength(1);
+    expect([...attentionTickets(rows[0]!)]).toEqual(["T-AB2"]);
+  });
+
+  test("a usage limit needs you once its reset arrives or when the reset is unknown", () => {
+    const limited = {
+      ...chat("limited", "idle", "T-AB1"),
+      problem: "usage_limit" as const,
+    };
+    const opensLater = { ...limited, limit_resets_at: now / 1_000 + 60 };
+    expect(
+      attentionRows(attention([], [], [opensLater]), day, now, () => false),
+    ).toEqual([]);
+    const ready = attentionRows(
+      attention([], [], [opensLater]),
+      day,
+      now + 60_000,
+      () => false,
+    );
+    expect(ready[0]).toMatchObject({ key: "chat:limited" });
+    expect(
+      attentionRows(attention([], [], [limited]), day, now, () => false)[0],
+    ).toMatchObject({ key: "chat:limited" });
+  });
+});

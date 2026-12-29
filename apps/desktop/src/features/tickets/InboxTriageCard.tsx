@@ -745,7 +745,7 @@ function InboxTriage({
               >
                 <p className="font-medium">
                   {sentBack
-                    ? `Sent back to ${ticket?.status === "In progress" ? statusWord(ticket) : "In progress"}`
+                    ? `Asked for a change · ${ticket?.status === "In progress" ? statusWord(ticket) : "In progress"}`
                     : `Moved to ${ticket ? statusWord(ticket) : "Done"}`}
                 </p>
                 {sentBack && (

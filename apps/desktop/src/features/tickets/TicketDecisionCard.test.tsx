@@ -394,17 +394,19 @@ test("a delayed Undo reply leaves the newer review decision visible", async () =
     { target: { value: "Feedback for the new review." } },
   );
   fireEvent.click(reviewCard.getByRole("button", { name: "Ask for a change" }));
-  await screen.findByRole("region", { name: "Sent back" });
+  await screen.findByRole("region", { name: "Change requested" });
   holdRefresh = true;
   try {
     await act(async () => finishUndo());
     const newerDecision = within(
-      screen.getByRole("region", { name: "Sent back" }),
+      screen.getByRole("region", { name: "Change requested" }),
     );
     expect(
       newerDecision.getByText("Feedback for the new review."),
     ).toBeTruthy();
-    expect(screen.getByText("Sent T-KQ1 back to In progress")).toBeTruthy();
+    expect(
+      screen.getByText("Asked for a change on T-KQ1 · In progress"),
+    ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
   } finally {
     await act(async () => finishRefresh());
@@ -1519,7 +1521,7 @@ test("Ask for a change keeps its draft after Escape and reopening, then sends an
     key: "Enter",
     [isMacPlatform() ? "metaKey" : "ctrlKey"]: true,
   });
-  const sent = await screen.findByRole("region", { name: "Sent back" });
+  const sent = await screen.findByRole("region", { name: "Change requested" });
   expect(
     within(sent).getByText("This review has no credited Chat."),
   ).toBeTruthy();
@@ -1528,7 +1530,9 @@ test("Ask for a change keeps its draft after Escape and reopening, then sends an
     within(sent).getByRole("link", { name: "Next to review" }),
   );
   expect(select).not.toHaveBeenCalled();
-  expect(screen.getByText("Sent T-KQ1 back to In progress")).toBeTruthy();
+  expect(
+    screen.getByText("Asked for a change on T-KQ1 · In progress"),
+  ).toBeTruthy();
   const send = bridge.invoke.mock.calls.find(
     ([command]) => command === "send_back",
   );
@@ -1594,7 +1598,7 @@ test("a failed Ask for a change keeps the draft and Retry repeats the same write
   expect(field.value).toBe("Add one more example.");
   writeFailure = null;
   fireEvent.click(retry);
-  await screen.findByRole("region", { name: "Sent back" });
+  await screen.findByRole("region", { name: "Change requested" });
   const writes = bridge.invoke.mock.calls.filter(
     ([command]) => command === "send_back",
   );
@@ -1630,7 +1634,7 @@ test("Retry keeps the original review queue when a committed Ask for a change no
   fireEvent.click(retry);
 
   const decision = within(
-    await screen.findByRole("region", { name: "Sent back" }),
+    await screen.findByRole("region", { name: "Change requested" }),
   );
   expect(
     decision.getByRole("link", { name: "Next to review" }).getAttribute("href"),
@@ -1658,7 +1662,7 @@ test("Retry sends the edited Ask for a change draft with a new request ID", asyn
   writeFailure = null;
   fireEvent.click(retry);
   const decision = within(
-    await screen.findByRole("region", { name: "Sent back" }),
+    await screen.findByRole("region", { name: "Change requested" }),
   );
   expect(decision.getByText("Revised reason")).toBeTruthy();
   const writes = bridge.invoke.mock.calls.filter(
@@ -1704,7 +1708,7 @@ test("Retry does not send the older saved Ask for a change note when the edited 
   }
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   const decision = within(
-    await screen.findByRole("region", { name: "Sent back" }),
+    await screen.findByRole("region", { name: "Change requested" }),
   );
   expect(decision.getByText("Revised reason")).toBeTruthy();
   const writes = bridge.invoke.mock.calls.filter(
@@ -1728,7 +1732,7 @@ test("Ask for a change refreshes a ticket that left review without posting its d
   fireEvent.click(screen.getByRole("button", { name: "Ask for a change" }));
   const latest = await screen.findByRole("region", { name: "Latest update" });
   expect(within(latest).getByText("Implemented the rail.")).toBeTruthy();
-  expect(screen.queryByRole("region", { name: "Sent back" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Change requested" })).toBeNull();
 });
 
 test.each(["Move to Done", "Ask for a change"])(
@@ -1770,7 +1774,7 @@ test("a saved Ask for a change note can be submitted in a new review with a new 
     }).value,
   ).toBe(brief);
   fireEvent.click(screen.getByRole("button", { name: "Ask for a change" }));
-  await screen.findByRole("region", { name: "Sent back" });
+  await screen.findByRole("region", { name: "Change requested" });
   const write = bridge.invoke.mock.calls.find(
     ([command]) => command === "send_back",
   );
@@ -1817,8 +1821,10 @@ test("Retry does not show an older Ask for a change as a decision in the current
   });
   expect(writes[1]).toEqual(writes[0]);
   expect(replay).toHaveBeenCalledExactlyOnceWith(writes[0]?.[1]);
-  expect(screen.queryByText("Sent T-KQ1 back to In progress")).toBeNull();
-  expect(screen.queryByRole("region", { name: "Sent back" })).toBeNull();
+  expect(
+    screen.queryByText("Asked for a change on T-KQ1 · In progress"),
+  ).toBeNull();
+  expect(screen.queryByRole("region", { name: "Change requested" })).toBeNull();
   expect(ticket.status).toBe("In review");
 });
 
@@ -1917,7 +1923,9 @@ test("Ask for a change retries a failed Chat handoff without writing the review 
   );
   fireEvent.click(screen.getByRole("button", { name: "Ask for a change" }));
 
-  const card = within(await screen.findByRole("region", { name: "Sent back" }));
+  const card = within(
+    await screen.findByRole("region", { name: "Change requested" }),
+  );
   expect(card.getByRole("alert").textContent).toContain("Chat needs attention");
   expect(card.getByText("Handle a narrow window.")).toBeTruthy();
   const retry = card.getByRole("button", { name: "Retry Chat handoff" });

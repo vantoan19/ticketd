@@ -476,9 +476,15 @@ export const automationsClient = {
    * Queues a new run for the event that started a finished one, which then no
    * longer needs the person.
    */
-  async runAgain(id: string): Promise<AutomationRunDetail> {
+  async runAgain(
+    id: string,
+    mustNeedYou?: boolean,
+  ): Promise<AutomationRunDetail> {
     return automationRunDetailSchema.parse(
-      await invoke("automation_run_again", { id }),
+      await invoke("automation_run_again", {
+        id,
+        ...(mustNeedYou && { mustNeedYou }),
+      }),
     );
   },
   /** "Run now": queues a run of an Automation that is run by hand. */

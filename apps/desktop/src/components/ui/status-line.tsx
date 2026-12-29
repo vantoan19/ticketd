@@ -62,15 +62,28 @@ export function StatusLineRegion({
   const [inset, setInset] = useState(0);
   const [clear, setClear] = useState<HTMLElement | null>(null);
   const counter = useRef(0);
+  const deferred = useRef<{ id: number; cancel: () => void } | null>(null);
+  const queued = useRef<Shown | null>(null);
   const anchor = useRef<HTMLSpanElement>(null);
-  const dismiss = useCallback(() => setShown(null), []);
+  const dismiss = useCallback(() => {
+    deferred.current?.cancel();
+    deferred.current = null;
+    queued.current = null;
+    setShown(null);
+  }, []);
   // A line closes only itself: an action that posts its own outcome (Retry
   // that succeeds with "… · Undo") must not be closed by the line it replaced.
-  const dismissLine = useCallback(
-    (id: number) =>
-      setShown((current) => (current?.id === id ? null : current)),
-    [],
-  );
+  const dismissLine = useCallback((id: number) => {
+    if (queued.current?.id === id) queued.current = null;
+    let next: Shown | null = null;
+    if (deferred.current?.id === id) {
+      deferred.current.cancel();
+      deferred.current = null;
+      next = queued.current;
+      queued.current = null;
+    }
+    setShown((current) => (current?.id === id ? next : current));
+  }, []);
   const show = useCallback(
     (message: StatusLineMessage, retry?: { id: number; action: string }) => {
       const id = ++counter.current;
@@ -79,6 +92,14 @@ export function StatusLineRegion({
         id,
         ...(retry && { failedAction: retry.action }),
       };
+      if (deferred.current && !retry) {
+        // Keep the pending send reachable while other views report their actions.
+        if (message.deferred) message.deferred.cancel();
+        else queued.current = next;
+        return () => dismissLine(id);
+      }
+      if (message.deferred && !retry)
+        deferred.current = { id, cancel: message.deferred.cancel };
       setShown((current) =>
         retry && current?.id !== retry.id ? current : next,
       );
@@ -245,13 +266,15 @@ function FloatingLine({
   const action: StatusLineAction | undefined = shown.undo
     ? { label: "Undo", run: shown.undo }
     : shown.action;
-  const lifetime = error
-    ? null
-    : shown.undo ||
-        action?.label === "Undo" ||
-        shown.secondaryAction?.label === "Undo"
-      ? STATUS_LINE_TIMINGS.undo
-      : STATUS_LINE_TIMINGS.plain;
+  const lifetime =
+    shown.deferred?.ms ??
+    (error
+      ? null
+      : shown.undo ||
+          action?.label === "Undo" ||
+          shown.secondaryAction?.label === "Undo"
+        ? STATUS_LINE_TIMINGS.undo
+        : STATUS_LINE_TIMINGS.plain);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [running, setRunning] = useState<"primary" | "secondary" | null>(null);
@@ -313,9 +336,15 @@ function FloatingLine({
   // Remaining time survives pauses: hovering at 3s of 4s leaves 1s after.
   const remaining = useRef<number | null>(lifetime);
   useEffect(() => {
-    if (paused || remaining.current === null) return;
+    if (!present || paused || remaining.current === null) return;
     const started = Date.now();
-    const timer = window.setTimeout(dismissSelf, remaining.current);
+    const timer = window.setTimeout(() => {
+      try {
+        shown.deferred?.expire();
+      } finally {
+        dismissSelf();
+      }
+    }, remaining.current);
     return () => {
       window.clearTimeout(timer);
       if (remaining.current !== null)
@@ -324,7 +353,7 @@ function FloatingLine({
           remaining.current - (Date.now() - started),
         );
     };
-  }, [paused, dismissSelf]);
+  }, [paused, present, dismissSelf, shown.deferred]);
 
   // A failure that needs an answer takes focus: its action, else Dismiss.
   useEffect(() => {

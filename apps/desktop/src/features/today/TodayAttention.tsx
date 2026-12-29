@@ -1,0 +1,710 @@
+import { use, useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { ContextMenuItem } from "@/components/ui/context-menu";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { StatusDot } from "@/components/ui/status-dot";
+import { useStatusLine } from "@/components/ui/use-status-line";
+import { automationsClient } from "@/features/automations/client";
+import {
+  AutomationNavigation,
+  RunNavigation,
+} from "@/features/automations/navigation";
+import { HarnessMark } from "@/features/chats/HarnessMark";
+import { useChatClient, type ChatSummary } from "@/features/chats/client";
+import { useChatRequests } from "@/features/chats/use-chats";
+import { ConflictReview } from "@/features/sync-review/ConflictReview";
+import { describeFailure } from "@/lib/api/describe-failure";
+import { client } from "@/lib/api/client";
+import { inboxClient } from "@/lib/api/inbox";
+import { todayClient } from "@/lib/api/today";
+import { formatTime } from "@/lib/format";
+import { syncReview, type ConflictSummary } from "@/lib/sync-review-api";
+import { read, useRead, useWrote } from "@/lib/workspace-reads";
+import { TodayChatAttention } from "./TodayChatAttention";
+import { TodayReviewAttention } from "./TodayReviewAttention";
+import {
+  asking,
+  attentionTickets,
+  attentionTitle,
+  needsReading,
+  tomorrowOf,
+  unreadReviewEntries,
+  type TodayAttentionRow,
+} from "./today-attention-model";
+import { useTodaySend } from "./use-today-send";
+import type { useTodayAttention } from "./use-today-attention";
+
+export type TodayOperation = {
+  message?: string;
+  delayed?: boolean;
+  send: () => Promise<unknown>;
+  outcome?: () => string;
+  undo?: () => Promise<void>;
+};
+
+export function TodayAttention({
+  model,
+  day,
+  disabledReason,
+  onOpenTicket,
+  onGiveChatToAnotherAgent,
+}: {
+  model: ReturnType<typeof useTodayAttention>;
+  day: string;
+  disabledReason?: string | null | undefined;
+  onOpenTicket?: ((reference: string) => void) | undefined;
+  onGiveChatToAnotherAgent?: ((chat: ChatSummary) => void) | undefined;
+}) {
+  const { attention, rows, defer, sync, conflicts } = model;
+  const { requestChat } = useChatRequests();
+  const chats = useChatClient();
+  const wrote = useWrote();
+  const line = useStatusLine();
+  const send = useTodaySend();
+  const [reviewing, setReviewing] = useState<ConflictSummary | null>(null);
+  const [conflictsOpen, setConflictsOpen] = useState(false);
+  const [hidden, setHidden] = useState<Set<string> | null>(null);
+  const [open, setOpen] = useState<{
+    key: string;
+    ids: ReadonlySet<number> | undefined;
+    successors: readonly string[];
+    shortcutsAfter: number;
+  }>();
+  const [resolvedHere, setResolvedHere] = useState<{
+    key: string;
+    delayUntil: number;
+  }>();
+  const [working, setWorking] = useState(false);
+  const [problem, setProblem] = useState<{ key: string; sentence: string }>();
+  const [departure, setDeparture] = useState("");
+  const section = useRef<HTMLDivElement>(null);
+  const locked = useRef(false);
+  const mark = useRef<string | undefined>(undefined);
+
+  if (hidden === null && attention && !attention.loading) {
+    setHidden(
+      new Set(rows.length > 6 ? rows.slice(5).map(({ key }) => key) : []),
+    );
+  }
+  const visible = rows.filter(
+    ({ key }) => !hidden?.has(key) || open?.key === key,
+  );
+  const selected = rows.find(({ key }) => key === open?.key);
+  const members =
+    selected?.kind === "review"
+      ? selected.entries.filter(({ id }) => open?.ids?.has(id))
+      : undefined;
+  if (open && (!selected || members?.length === 0)) {
+    const next =
+      resolvedHere?.key === open.key
+        ? rows.find(({ key }) => open.successors.includes(key))
+        : undefined;
+    setOpen(next && opening(next, rows, resolvedHere?.delayUntil ?? 0));
+    setResolvedHere(undefined);
+    if (!next && resolvedHere?.key !== open.key)
+      setDeparture("It was dealt with somewhere else.");
+  }
+
+  useEffect(() => {
+    if (!open || !selected || disabledReason || mark.current === open.key)
+      return;
+    mark.current = open.key;
+    const entries = unreadReviewEntries(selected).filter(
+      ({ id }) => selected.kind !== "review" || open.ids?.has(id),
+    );
+    const write =
+      selected.kind === "chat"
+        ? selected.chat.status.unseen
+          ? chats.markRead(selected.chat.id)
+          : undefined
+        : entries.length
+          ? inboxClient.setRead(
+              entries.map(({ id }) => id),
+              true,
+            )
+          : undefined;
+    if (write)
+      void write.then(
+        () => attention?.reload(),
+        (reason) => {
+          const failure = describeFailure(reason, "mark the request read");
+          setProblem({
+            key: open.key,
+            sentence: `${failure.title}. ${failure.sentence}`,
+          });
+        },
+      );
+    if (open.shortcutsAfter && document.activeElement === document.body)
+      section.current
+        ?.querySelector<HTMLButtonElement>("[data-today-open='true']")
+        ?.focus();
+  }, [open, selected, disabledReason, chats, attention]);
+
+  function perform(row: TodayAttentionRow, operation: TodayOperation) {
+    if (locked.current) return;
+    setProblem(undefined);
+    function failed(reason: unknown) {
+      setResolvedHere(undefined);
+      const description = describeFailure(reason, "save the action");
+      if (!section.current)
+        line.show({
+          tone: "error",
+          message: `${description.title}. ${description.sentence}`,
+          details: description.details,
+        });
+      setProblem({
+        key: row.key,
+        sentence: `${description.title}. ${description.sentence}`,
+      });
+    }
+    async function run() {
+      locked.current = true;
+      setWorking(true);
+      setResolvedHere({ key: row.key, delayUntil: Date.now() + 1_000 });
+      try {
+        await operation.send();
+        setResolvedHere({ key: row.key, delayUntil: Date.now() + 1_000 });
+        attention?.reload();
+        if (!operation.delayed || operation.outcome || operation.undo) {
+          const message = operation.outcome?.() ?? operation.message;
+          if (message)
+            line.show({
+              message,
+              keyboardUndo: true,
+              ...(operation.undo && {
+                undo: async () => {
+                  await operation.undo?.();
+                  attention?.reload();
+                },
+              }),
+            });
+        }
+      } finally {
+        locked.current = false;
+        setWorking(false);
+      }
+    }
+    if (operation.delayed && operation.message)
+      send.schedule({ message: operation.message, send: run, onError: failed });
+    else void run().catch(failed);
+  }
+
+  const disabled = Boolean(disabledReason) || send.pending || working;
+  const count = rows.length + Number(conflicts.length > 0);
+  const [seen, setSeen] = useState<readonly string[] | null>(null);
+  const [arrival, setArrival] = useState<{ key: string; count: number }>();
+  const keys = [
+    ...rows.map(({ key }) => key),
+    ...(conflicts.length ? ["conflicts"] : []),
+  ];
+  if (seen?.join() !== keys.join()) {
+    const added = keys.filter((key) => !seen?.includes(key));
+    if (seen && added.length && !attention?.loading)
+      setArrival({ key: added.join(), count: added.length });
+    setSeen(keys);
+  }
+  if (!count && !departure) return null;
+
+  return (
+    <div className="today-attention mb-8" ref={section}>
+      <ul aria-label="What needs you">
+        {visible.map((row) => {
+          const expanded = open?.key === row.key;
+          if (expanded && row.kind === "review" && !members?.length)
+            return null;
+          const held =
+            expanded && row.kind === "review" && members
+              ? { ...row, entries: members }
+              : row;
+          const chat = held.kind === "chat" ? held.chat : undefined;
+          const title =
+            chat?.status.rank === "question" && chat.status.detail
+              ? chat.status.detail
+              : attentionTitle(held);
+          const review = held.kind === "review" ? held.entries[0] : undefined;
+          const fallback =
+            review &&
+            attention?.chats.find(
+              (candidate) =>
+                candidate.harness_name === review.editing_agent &&
+                candidate.tickets.some(
+                  ({ reference }) => reference === review.reference,
+                ),
+            )?.preview;
+          const detail =
+            held.kind === "chat"
+              ? `${held.chat.status.word} · ${held.chat.harness_name}`
+              : held.kind === "run"
+                ? held.entry.to_value || "This run didn’t finish."
+                : (held.problem?.status.word ??
+                  (held.entries.length > 1
+                    ? `${held.entries.length} tickets waiting for your review`
+                    : `${review?.editing_agent ?? "Command line"} is waiting for your review`));
+          const reminder = [...attentionTickets(held)]
+            .map((reference) => attention?.reminders.get(reference))
+            .find(Boolean);
+          const openChat = () => {
+            if (chat)
+              requestChat({
+                kind: "open",
+                chatId: chat.id,
+                retention: chat.retention,
+              });
+          };
+          function toggle() {
+            mark.current = undefined;
+            setDeparture("");
+            setResolvedHere(undefined);
+            setOpen(expanded ? undefined : opening(held, rows, 0));
+          }
+          const label =
+            held.kind === "review"
+              ? "Review"
+              : chat?.status.rank === "approval"
+                ? "Decide"
+                : chat?.status.rank === "question"
+                  ? "Answer"
+                  : chat?.status.can_continue
+                    ? "Continue"
+                    : "Open";
+          const openPrimary =
+            chat?.status.can_continue &&
+            chat.status.attention_turn &&
+            chats.continueInterrupted
+              ? () =>
+                  perform(held, {
+                    message: `${chat.title} goes on`,
+                    send: () =>
+                      chats.continueInterrupted!(
+                        chat.id,
+                        chat.status.attention_turn!,
+                      ),
+                  })
+              : toggle;
+          const reviewIds =
+            held.kind === "review"
+              ? held.entries.flatMap(({ review_cycle }) =>
+                  review_cycle ? [review_cycle.id] : [],
+                )
+              : [];
+          function notToday() {
+            const tomorrow = tomorrowOf(day);
+            let undo: (() => Promise<void>) | undefined;
+            perform(held, {
+              message:
+                "Not today. It’s back tomorrow, and in the Inbox until then",
+              send: async () => {
+                if (reviewIds.length)
+                  await todayClient.deferReviews(reviewIds, tomorrow);
+                else undo = defer(held);
+              },
+              undo: async () => {
+                if (reviewIds.length)
+                  await todayClient.deferReviews(reviewIds, tomorrow, true);
+                else await undo?.();
+              },
+            });
+          }
+          function dismiss() {
+            perform(held, {
+              message:
+                reviewIds.length === 1
+                  ? "Dismissed. The ticket stays In review"
+                  : reviewIds.length
+                    ? `Dismissed ${reviewIds.length} reviews. The tickets stay In review`
+                    : "Dismissed",
+              send: () =>
+                held.kind === "run"
+                  ? automationsClient.dismissRun(held.entry.from_value)
+                  : held.kind === "chat" && chat?.status.attention_turn
+                    ? chats.dismissTurnAttention!(
+                        chat.id,
+                        chat.status.attention_turn,
+                      )
+                    : inboxClient.dismissReviews(reviewIds, true),
+              ...(reviewIds.length && {
+                undo: () => inboxClient.dismissReviews(reviewIds, false),
+              }),
+            });
+          }
+          return (
+            <ContextMenuTarget
+              key={row.key}
+              label={`${title} actions`}
+              menu={() => (
+                <>
+                  <ContextMenuItem onSelect={toggle}>
+                    {expanded ? "Close" : label === "Continue" ? "Open" : label}
+                  </ContextMenuItem>
+                  <ContextMenuItem disabled={disabled} onSelect={notToday}>
+                    Not today
+                  </ContextMenuItem>
+                  {(held.kind !== "chat" ||
+                    (chat?.status.attention_turn &&
+                      chats.dismissTurnAttention &&
+                      !asking(chat))) && (
+                    <ContextMenuItem disabled={disabled} onSelect={dismiss}>
+                      Dismiss
+                    </ContextMenuItem>
+                  )}
+                </>
+              )}
+            >
+              <li
+                className="border-b border-border"
+                data-arrive="row"
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && expanded) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    toggle();
+                    event.currentTarget
+                      .querySelector<HTMLButtonElement>(
+                        "[data-today-attention-title]",
+                      )
+                      ?.focus();
+                  } else if (
+                    !event.defaultPrevented &&
+                    /^[1-9]$/.test(event.key) &&
+                    event.target instanceof HTMLButtonElement &&
+                    event.target.hasAttribute("data-today-attention-title") &&
+                    expanded &&
+                    Date.now() >= (open?.shortcutsAfter ?? 0) &&
+                    !event.repeat &&
+                    !event.altKey &&
+                    !event.ctrlKey &&
+                    !event.metaKey &&
+                    !event.shiftKey
+                  ) {
+                    event.currentTarget
+                      .querySelector<HTMLButtonElement>(
+                        `[data-today-choice="${event.key}"]`,
+                      )
+                      ?.click();
+                  }
+                }}
+              >
+                <div className="today-row-main min-h-14">
+                  {chat ? (
+                    <HarnessMark
+                      harness={chat.harness_id ?? ""}
+                      name={chat.harness_name}
+                      decorative
+                    />
+                  ) : (
+                    <span className="justify-self-center">
+                      <DesktopIcon
+                        name={held.kind === "run" ? "Zap" : "ClipboardCheck"}
+                        size={16}
+                      />
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="min-w-0 rounded-sm py-2 text-left text-sm focus-visible:ring-2 focus-visible:ring-ring"
+                    data-today-attention-title
+                    data-today-open={expanded}
+                    aria-expanded={expanded}
+                    onClick={toggle}
+                    onKeyDown={(event) => {
+                      if (event.key !== "ArrowUp" && event.key !== "ArrowDown")
+                        return;
+                      const titles = [
+                        ...(section.current?.querySelectorAll<HTMLButtonElement>(
+                          "[data-today-attention-title]",
+                        ) ?? []),
+                      ];
+                      const index = titles.indexOf(event.currentTarget);
+                      const next =
+                        titles[index + (event.key === "ArrowDown" ? 1 : -1)];
+                      if (next) {
+                        event.preventDefault();
+                        next.focus();
+                      }
+                    }}
+                  >
+                    <span className="flex items-baseline gap-1.5">
+                      {needsReading(held) && (
+                        <StatusDot tone="attention" size={5} />
+                      )}
+                      <span>{title}</span>
+                    </span>
+                    <span className="block text-xs text-muted-foreground">
+                      {detail}
+                      {reminder &&
+                        ` · Reminder at ${formatTime(new Date(reminder))}`}
+                    </span>
+                  </button>
+                  <Button
+                    type="button"
+                    variant={expanded ? "ghost" : "outline"}
+                    size="sm"
+                    aria-label={`${expanded ? "Close" : label} ${title}`}
+                    disabled={!expanded && label === "Continue" && disabled}
+                    onClick={expanded ? toggle : openPrimary}
+                  >
+                    <span
+                      className="today-attention-action-label"
+                      hidden={expanded}
+                    >
+                      {label}
+                    </span>
+                    <span
+                      className={expanded ? "" : "today-attention-action-icon"}
+                    >
+                      <DesktopIcon
+                        name={expanded ? "ChevronUp" : "ChevronDown"}
+                        size={14}
+                      />
+                    </span>
+                  </Button>
+                </div>
+                {expanded && (
+                  <div className="today-row-details pb-4">
+                    {held.kind === "review" ? (
+                      <TodayReviewAttention
+                        entries={held.entries}
+                        history={attention?.reviewHistoryNumbers}
+                        fallback={fallback}
+                        disabled={disabled}
+                        openTicket={onOpenTicket}
+                        perform={(operation) => perform(held, operation)}
+                      />
+                    ) : held.kind === "chat" ? (
+                      <TodayChatAttention
+                        chat={held.chat}
+                        disabled={disabled}
+                        shortcutsAfter={open?.shortcutsAfter ?? 0}
+                        openChat={openChat}
+                        giveToAnother={() => {
+                          if (onGiveChatToAnotherAgent) {
+                            onGiveChatToAnotherAgent(held.chat);
+                            return;
+                          }
+                          perform(held, {
+                            send: async () => {
+                              const reference =
+                                held.chat.tickets[0]?.reference ??
+                                held.chat.first_ticket;
+                              if (!reference) {
+                                requestChat({ kind: "new" });
+                                return;
+                              }
+                              const ticket = await client.showTicket(reference);
+                              const folder = ticket.project_id
+                                ? await chats.projectFolder(ticket.project_id)
+                                : null;
+                              requestChat({
+                                kind: "new",
+                                start: {
+                                  folder,
+                                  ticket: {
+                                    kind: "ticket",
+                                    id: ticket.id,
+                                    reference,
+                                    title: ticket.title,
+                                    status: ticket.status,
+                                  },
+                                },
+                              });
+                            },
+                          });
+                        }}
+                        perform={(operation) => perform(held, operation)}
+                      />
+                    ) : (
+                      <TodayRunAttention
+                        id={held.entry.from_value}
+                        disabled={disabled}
+                        dismiss={dismiss}
+                        perform={(operation) => perform(held, operation)}
+                      />
+                    )}
+                  </div>
+                )}
+                {problem?.key === held.key && (
+                  <p
+                    role="alert"
+                    className="today-row-details pb-2 text-sm text-destructive"
+                  >
+                    {problem.sentence}
+                  </p>
+                )}
+              </li>
+            </ContextMenuTarget>
+          );
+        })}
+        {conflicts.length > 0 && (
+          <li className="border-b border-border">
+            <div className="today-row-main min-h-14">
+              <DesktopIcon name="RefreshCw" size={16} />
+              <div className="text-sm">
+                Changed on two computers
+                <p className="text-xs text-muted-foreground">
+                  {conflicts.length} to review
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                aria-expanded={conflictsOpen}
+                onClick={() => {
+                  setConflictsOpen((current) => !current);
+                  const unread = conflicts
+                    .filter(({ read }) => !read)
+                    .map(({ id }) => id);
+                  if (!conflictsOpen && unread.length && !disabledReason)
+                    void syncReview
+                      .setRead(unread, true)
+                      .then(sync.reload, () => {});
+                }}
+              >
+                Review
+              </Button>
+            </div>
+            {conflictsOpen && (
+              <ul className="today-row-details pb-2">
+                {conflicts.map(({ id, conflict, title, summary }) => (
+                  <li key={id}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setReviewing(conflict!)}
+                    >
+                      {title}
+                    </Button>
+                    <span className="text-xs text-muted-foreground">
+                      {summary}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        )}
+      </ul>
+      {reviewing && (
+        <ConflictReview
+          conflict={reviewing}
+          onClose={() => setReviewing(null)}
+          onResolved={async () => {
+            await wrote();
+            sync.reload();
+          }}
+        />
+      )}
+      {rows.length > visible.length && (
+        <Button variant="ghost" size="sm" onClick={() => setHidden(new Set())}>
+          Show {rows.length - visible.length} more
+        </Button>
+      )}
+      <div
+        role="status"
+        className={departure ? "text-xs text-muted-foreground" : "sr-only"}
+      >
+        {departure ||
+          (arrival && (
+            <span key={arrival.key}>
+              {arrival.count === 1
+                ? "One new thing needs you."
+                : `${arrival.count} new things need you.`}
+            </span>
+          ))}
+      </div>
+    </div>
+  );
+}
+
+function opening(
+  row: TodayAttentionRow,
+  rows: readonly TodayAttentionRow[],
+  shortcutsAfter: number,
+) {
+  return {
+    key: row.key,
+    ids:
+      row.kind === "review"
+        ? new Set(row.entries.map(({ id }) => id))
+        : undefined,
+    successors: rows
+      .slice(rows.findIndex(({ key }) => key === row.key) + 1)
+      .map(({ key }) => key),
+    shortcutsAfter,
+  };
+}
+
+const runRead = read({
+  key: "today-attention-run",
+  call: async (id: string) => {
+    const [run, automations] = await Promise.all([
+      automationsClient.run(id),
+      automationsClient.automations(),
+    ]);
+    return {
+      run,
+      automation: automations.find(
+        (automation) => automation.id === run.automation_id,
+      ),
+    };
+  },
+  failure: "read the run",
+});
+
+function TodayRunAttention({
+  id,
+  disabled,
+  dismiss,
+  perform,
+}: {
+  id: string;
+  disabled: boolean;
+  dismiss: () => void;
+  perform: (operation: TodayOperation) => void;
+}) {
+  const openRun = use(RunNavigation);
+  const openAutomation = use(AutomationNavigation);
+  const run = useRead(runRead, id);
+  return (
+    <>
+      {run.failure && (
+        <p role="alert" className="text-sm text-destructive">
+          {run.failure.sentence}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {openRun && (
+          <Button size="sm" variant="outline" onClick={() => openRun(id)}>
+            Open run
+          </Button>
+        )}
+        {run.value?.automation &&
+          (run.value.automation.problems.length && openAutomation ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => openAutomation(run.value!.run.automation_id)}
+            >
+              Open Automation
+            </Button>
+          ) : run.value.automation.problems.length === 0 ? (
+            <Button
+              size="sm"
+              disabled={disabled}
+              onClick={() =>
+                perform({
+                  message: "Run queued",
+                  send: () => automationsClient.runAgain(id, true),
+                })
+              }
+            >
+              Run again
+            </Button>
+          ) : null)}
+        <Button size="sm" variant="ghost" disabled={disabled} onClick={dismiss}>
+          Dismiss
+        </Button>
+      </div>
+    </>
+  );
+}
