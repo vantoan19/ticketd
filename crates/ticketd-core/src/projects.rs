@@ -625,17 +625,30 @@ impl Workspace {
 }
 
 pub(crate) fn list_projects_on(connection: &Connection) -> Result<Vec<Project>, Error> {
-    let mut statement = connection
-        .prepare("SELECT id, name, path, remote, archived FROM projects ORDER BY name, id")?;
-    let rows = statement
+    let mut statement = connection.prepare_cached(
+        "SELECT id, name, path, remote, archived FROM projects ORDER BY name, id",
+    )?;
+    let mut projects = statement
         .query_map([], row)?
         .collect::<Result<Vec<_>, _>>()?;
-    rows.into_iter()
-        .map(|mut project| {
-            project.paths = paths(connection, &project.id)?;
-            Ok(project)
-        })
-        .collect()
+    if projects.is_empty() {
+        return Ok(projects);
+    }
+    let mut checkouts = connection.prepare_cached(
+        "SELECT project_id, path FROM project_checkouts ORDER BY project_id, path",
+    )?;
+    let mut by_project: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::with_capacity(projects.len());
+    let mut rows = checkouts.query([])?;
+    while let Some(row) = rows.next()? {
+        by_project.entry(row.get(0)?).or_default().push(row.get(1)?);
+    }
+    for project in &mut projects {
+        if let Some(paths) = by_project.remove(&project.id) {
+            project.paths = paths;
+        }
+    }
+    Ok(projects)
 }
 
 /// How an execution folder identified an active Project.
@@ -774,13 +787,32 @@ fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
     })
 }
 
+pub(crate) fn exists(connection: &Connection, id: &str) -> Result<(), Error> {
+    let found: Option<i64> = connection
+        .prepare_cached("SELECT 1 FROM projects WHERE id = ?1")?
+        .query_row([id], |row| row.get(0))
+        .optional()?;
+    found
+        .map(|_| ())
+        .ok_or_else(|| Error::ProjectNotFound(id.to_owned()))
+}
+
+pub(crate) fn ensure_active_id(connection: &Connection, id: &str) -> Result<(), Error> {
+    let (name, archived): (String, bool) = connection
+        .prepare_cached("SELECT name, archived FROM projects WHERE id = ?1")?
+        .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?
+        .ok_or_else(|| Error::ProjectNotFound(id.to_owned()))?;
+    if archived {
+        return Err(Error::ProjectArchived(name));
+    }
+    Ok(())
+}
+
 pub(crate) fn find(connection: &Connection, id: &str) -> Result<Project, Error> {
     let mut project = connection
-        .query_row(
-            "SELECT id, name, path, remote, archived FROM projects WHERE id = ?1",
-            [id],
-            row,
-        )
+        .prepare_cached("SELECT id, name, path, remote, archived FROM projects WHERE id = ?1")?
+        .query_row([id], row)
         .optional()?
         .ok_or_else(|| Error::ProjectNotFound(id.to_owned()))?;
     project.paths = paths(connection, id)?;
@@ -814,7 +846,7 @@ pub(crate) fn find_by_remote(
 
 fn paths(connection: &Connection, id: &str) -> Result<Vec<String>, Error> {
     let mut statement = connection
-        .prepare("SELECT path FROM project_checkouts WHERE project_id = ?1 ORDER BY path")?;
+        .prepare_cached("SELECT path FROM project_checkouts WHERE project_id = ?1 ORDER BY path")?;
     Ok(statement
         .query_map([id], |row| row.get(0))?
         .collect::<Result<Vec<_>, _>>()?)

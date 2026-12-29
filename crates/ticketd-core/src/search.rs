@@ -421,18 +421,24 @@ fn trashed_column_for(filter: &TicketFilter, order: TicketOrder) -> &'static str
     }
 }
 
-/// The `ORDER BY` of a page.
-fn order_by(
+/// The `(join_sql, order_sql, key_columns, outer_order)` of a page.
+fn order_clauses(
     connection: &Connection,
     filter: &TicketFilter,
     sorted: &crate::field_views::Sorted,
-) -> Result<String, Error> {
+) -> Result<(String, String, String, String), Error> {
     Ok(match effective_order(filter) {
-        TicketOrder::Newest => format!(" ORDER BY {}", sorted.order),
-        TicketOrder::Workflow => crate::statuses::workflow_order_sql(
+        TicketOrder::Newest => (
+            String::new(),
+            format!(" ORDER BY {}", sorted.order),
+            String::new(),
+            format!(" ORDER BY {}", sorted.outer_order),
+        ),
+        TicketOrder::Workflow => crate::statuses::workflow_order_clauses(
             connection,
             filter.project.as_deref(),
             &sorted.order,
+            &sorted.outer_order,
         )?,
     })
 }
@@ -519,7 +525,7 @@ impl Workspace {
         filter: &TicketFilter,
     ) -> Result<(String, Vec<Value>), Error> {
         if let Some(project) = &filter.project {
-            self.show_project(project)?;
+            crate::projects::exists(&self.connection, project)?;
         }
         if let Some(plan) = &filter.plan {
             crate::plans::get(&self.connection, plan)?;
@@ -665,12 +671,24 @@ impl Workspace {
                 let (conditions, mut values) = self.filter_conditions(filter)?;
                 let order = effective_order(filter);
                 let trashed = trashed_column_for(filter, order);
-                let mut sql =
-                    format!("SELECT {columns} FROM tickets t WHERE {trashed} = 0{conditions}");
                 let sorted = crate::field_views::sorted(connection, filter)?;
-                sql.push_str(&order_by(connection, filter, &sorted)?);
-                values.extend(sorted.order_values);
-                sql.push_str(" LIMIT ? OFFSET ?");
+                let (order_join, order_sql, order_keys, outer_order) =
+                    order_clauses(connection, filter, &sorted)?;
+                let sql = format!(
+                    "WITH page AS MATERIALIZED ( \
+                         SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, \
+                                t.plan_id, t.trashed, t.updated_at, t.number{}{order_keys} \
+                           FROM tickets t{order_join}{} \
+                          WHERE {trashed} = 0{conditions}{order_sql} LIMIT ? OFFSET ? \
+                     ) \
+                     SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, \
+                            t.plan_id, t.trashed, {}, t.number AS local_number \
+                       FROM page t{outer_order}",
+                    sorted.key_columns,
+                    sorted.join,
+                    crate::readiness::indicator_sql("t"),
+                );
+                values.splice(0..0, sorted.join_values);
                 values.push(limit.into());
                 values.push(offset.into());
                 (sql, values)
@@ -745,15 +763,20 @@ impl Workspace {
                 let order = effective_order(filter);
                 let trashed = trashed_column_for(filter, order);
                 let sorted = crate::field_views::sorted(connection, filter)?;
-                let mut sql = format!(
-                    "SELECT {base_columns}, {} FROM tickets t WHERE {trashed} = 0{conditions}",
-                    sorted.value
+                let (order_join, order_sql, order_keys, outer_order) =
+                    order_clauses(connection, filter, &sorted)?;
+                let sql = format!(
+                    "WITH page AS MATERIALIZED ( \
+                         SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, \
+                                t.plan_id, t.updated_at, t.number, t.project_status_id, \
+                                t.assigned_agent_id, {} AS _sort_value{}{order_keys} \
+                           FROM tickets t{order_join}{} \
+                          WHERE {trashed} = 0{conditions}{order_sql} LIMIT ? OFFSET ? \
+                     ) \
+                     SELECT {base_columns}, t._sort_value FROM page t{outer_order}",
+                    sorted.value, sorted.key_columns, sorted.join,
                 );
-                sql.push_str(&order_by(connection, filter, &sorted)?);
-                // The row's own column comes before the conditions.
-                values.splice(0..0, sorted.value_values);
-                values.extend(sorted.order_values);
-                sql.push_str(" LIMIT ? OFFSET ?");
+                values.splice(0..0, sorted.join_values);
                 values.push(fetch_limit.into());
                 values.push(offset.into());
                 (sql, values)
@@ -842,9 +865,7 @@ impl Workspace {
                 let (conditions, mut values) = self.filter_conditions(filter)?;
                 let order = effective_order(filter);
                 let trashed = trashed_column_for(filter, order);
-                let mut sql =
-                    format!("SELECT {columns} FROM tickets t WHERE {trashed} = 0{conditions}");
-                if let Some(selection) = selection {
+                let selection_clause = if let Some(selection) = selection {
                     let (column, named) = match selection {
                         MetadataSelection::Ids(ids) => ("id", ids),
                         MetadataSelection::References(references) => ("reference", references),
@@ -854,15 +875,25 @@ impl Workspace {
                             "Metadata selection exceeds 250 identities".into(),
                         ));
                     }
-                    sql.push_str(&format!(
-                        " AND t.{column} IN (SELECT value FROM json_each(?))"
-                    ));
                     values.push(serde_json::to_string(named)?.into());
-                }
+                    format!(" AND t.{column} IN (SELECT value FROM json_each(?))")
+                } else {
+                    String::new()
+                };
                 let sorted = crate::field_views::sorted(tx, filter)?;
-                sql.push_str(&order_by(tx, filter, &sorted)?);
-                values.extend(sorted.order_values);
-                sql.push_str(" LIMIT ? OFFSET ?");
+                let (order_join, order_sql, order_keys, outer_order) =
+                    order_clauses(tx, filter, &sorted)?;
+                let sql = format!(
+                    "WITH page AS MATERIALIZED ( \
+                         SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, \
+                                t.plan_id, t.updated_at, t.number, t.project_status_id{}{order_keys} \
+                           FROM tickets t{order_join}{} \
+                          WHERE {trashed} = 0{conditions}{selection_clause}{order_sql} LIMIT ? OFFSET ? \
+                     ) \
+                     SELECT {columns} FROM page t{outer_order}",
+                    sorted.key_columns, sorted.join,
+                );
+                values.splice(0..0, sorted.join_values);
                 values.push(limit.into());
                 values.push(offset.into());
                 (sql, values)

@@ -67,13 +67,31 @@ pub(crate) fn condition(
     })
 }
 
+/// Mark the default status of each kind in a project's ordered list (`ORDER BY position, id`).
+fn mark_defaults(statuses: &mut [ProjectStatusColumn]) {
+    for kind in Status::ALL {
+        if statuses
+            .iter()
+            .any(|status| status.kind == kind && status.default)
+        {
+            let mut seen = false;
+            for status in statuses.iter_mut().filter(|status| status.kind == kind) {
+                let keep = status.default && !seen;
+                status.default = keep;
+                seen |= keep;
+            }
+        } else if let Some(first) = statuses.iter_mut().find(|status| status.kind == kind) {
+            first.default = true;
+        }
+    }
+}
+
 /// Every Project's own statuses in order, by Project.
 fn columns(connection: &Connection) -> Result<BTreeMap<String, Vec<ProjectStatusColumn>>, Error> {
-    let mut statement = connection.prepare_cached(&format!(
-        "SELECT s.project_id, s.id, s.name, s.kind, s.color, s.id IS {}
+    let mut statement = connection.prepare_cached(
+        "SELECT s.project_id, s.id, s.name, s.kind, s.color, s.is_default
            FROM project_statuses s WHERE s.trashed = 0 ORDER BY s.project_id, s.position, s.id",
-        default_sql("s.project_id", "s.kind")
-    ))?;
+    )?;
     let rows = statement
         .query_map([], |row| {
             Ok((
@@ -99,7 +117,50 @@ fn columns(connection: &Connection) -> Result<BTreeMap<String, Vec<ProjectStatus
                 default,
             });
     }
+    for statuses in projects.values_mut() {
+        mark_defaults(statuses);
+    }
     Ok(projects)
+}
+
+fn columns_for_project(
+    connection: &Connection,
+    project_id: &str,
+) -> Result<Option<Vec<ProjectStatusColumn>>, Error> {
+    let mut statement = connection.prepare_cached(
+        "SELECT s.id, s.name, s.kind, s.color, s.is_default
+           FROM project_statuses s
+          WHERE s.project_id = ?1 AND s.trashed = 0
+          ORDER BY s.position, s.id",
+    )?;
+    let rows = statement
+        .query_map([project_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, bool>(4)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    let mut statuses = rows
+        .into_iter()
+        .map(|(id, name, kind, color, default)| {
+            Ok(ProjectStatusColumn {
+                id,
+                name,
+                kind: kind.parse()?,
+                color: serde_json::from_value(color.into())?,
+                default,
+            })
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    mark_defaults(&mut statuses);
+    Ok(Some(statuses))
 }
 
 impl Workspace {
@@ -119,7 +180,7 @@ impl Workspace {
         self.read(|workspace| {
             let mut shown = BTreeMap::new();
             let own = match &filter.project {
-                Some(project) => columns(&workspace.connection)?.remove(project),
+                Some(project) => columns_for_project(&workspace.connection, project)?,
                 None => None,
             };
             let Some(own) = own else {

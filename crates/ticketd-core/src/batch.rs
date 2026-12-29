@@ -66,11 +66,76 @@ impl Workspace {
         write_scope::run(&self.connection, |scope| {
             let deadline = Deadline::from_now();
             let mut names = Names::new();
-            let mut results = Vec::new();
+            let change_count = operations
+                .iter()
+                .filter(|op| matches!(op, BatchOperation::Change { .. }))
+                .count();
+            // Pre-compute per-index safety for deferring per-op `read_ticket` hydration.
+            let mut defer_safe = vec![false; operations.len()];
+            if change_count >= 2 {
+                let mut later_has_rel = false;
+                let mut later_changes_meta = false;
+                let mut later_targets: HashSet<&str> = HashSet::new();
+                for (index, op) in operations.iter().enumerate().rev() {
+                    if let BatchOperation::Change { ticket, change } = op {
+                        let own_has_rel = change.parent.is_some()
+                            || !change.add_blockers.is_empty()
+                            || !change.remove_blockers.is_empty();
+                        defer_safe[index] = !later_has_rel
+                            && !own_has_rel
+                            && !later_targets.contains(ticket.as_str());
+                        later_has_rel |= own_has_rel;
+                        later_changes_meta |= change.patch.title.is_some()
+                            || change.patch.status.is_some()
+                            || change.patch.project_status.is_some();
+                        later_targets.insert(ticket.as_str());
+                    }
+                }
+                if later_changes_meta {
+                    let raw_refs: Vec<&str> = operations
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, op)| match op {
+                            BatchOperation::Change { ticket, .. }
+                                if defer_safe[i] && !ticket.starts_with('$') =>
+                            {
+                                Some(ticket.as_str())
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    let linked: HashSet<String> = if raw_refs.is_empty() {
+                        HashSet::new()
+                    } else {
+                        let refs_json = serde_json::to_string(&raw_refs)?;
+                        scope
+                            .prepare_cached(
+                                "SELECT t.reference FROM json_each(?1) j
+                                   JOIN tickets t ON t.reference = j.value
+                                  WHERE EXISTS (SELECT 1 FROM dependencies d WHERE d.blocker_id = t.id OR d.dependent_id = t.id)
+                                     OR EXISTS (SELECT 1 FROM ticket_parents p WHERE p.parent_id = t.id OR p.child_id = t.id)
+                                     OR EXISTS (SELECT 1 FROM duplicate_tickets q WHERE q.source_id = t.id OR q.canonical_id = t.id)",
+                            )?
+                            .query_map([refs_json], |row| row.get(0))?
+                            .collect::<Result<_, _>>()?
+                    };
+                    for (i, op) in operations.iter().enumerate() {
+                        if let BatchOperation::Change { ticket, .. } = op
+                            && defer_safe[i]
+                            && (ticket.starts_with('$') || linked.contains(ticket.as_str()))
+                        {
+                            defer_safe[i] = false;
+                        }
+                    }
+                }
+            }
+            let mut results: Vec<Option<Ticket>> = Vec::with_capacity(operations.len());
+            let mut deferred: Vec<(usize, String)> = Vec::new();
             let mut created = Vec::new();
             let mut created_set = HashSet::new();
             let mut existing_changes = Vec::new();
             for (index, operation) in operations.into_iter().enumerate() {
+                let can_defer = defer_safe[index];
                 let result = (|| {
                     deadline.check()?;
                     match operation {
@@ -90,25 +155,41 @@ impl Workspace {
                             names.insert(name, ticket.reference.clone());
                             created_set.insert(ticket.id.clone());
                             created.push(ticket.id.clone());
-                            Ok(ticket)
+                            Ok(Some(ticket))
                         }
                         BatchOperation::Change { ticket, change } => {
                             let reference = ticket_change::resolve(&names, &ticket)?;
                             let has_activities = !change.activities.is_empty();
                             let has_status_flag = change.patch.status.is_some()
                                 || change.patch.project_status.is_some();
-                            let (updated, delta) = ticket_change::apply(
-                                scope, &reference, *change, &names, &deadline,
-                            )?;
-                            if !created_set.contains(&updated.id) {
-                                existing_changes.push((
-                                    updated.clone(),
-                                    delta,
-                                    has_status_flag,
-                                    has_activities,
-                                ));
+                            if can_defer {
+                                let (id, delta) = ticket_change::apply_edits(
+                                    scope, &reference, *change, &names, &deadline,
+                                )?;
+                                if !created_set.contains(&id) {
+                                    existing_changes.push((
+                                        index,
+                                        delta,
+                                        has_status_flag,
+                                        has_activities,
+                                    ));
+                                }
+                                deferred.push((index, id));
+                                Ok(None)
+                            } else {
+                                let (updated, delta) = ticket_change::apply(
+                                    scope, &reference, *change, &names, &deadline,
+                                )?;
+                                if !created_set.contains(&updated.id) {
+                                    existing_changes.push((
+                                        index,
+                                        delta,
+                                        has_status_flag,
+                                        has_activities,
+                                    ));
+                                }
+                                Ok(Some(updated))
                             }
-                            Ok(updated)
                         }
                     }
                 })();
@@ -117,6 +198,51 @@ impl Workspace {
                     source: Box::new(name_created(source, &names)),
                 })?);
             }
+            if !deferred.is_empty() {
+                let ids_json = serde_json::to_string(
+                    &deferred
+                        .iter()
+                        .map(|(_, id)| id.as_str())
+                        .collect::<Vec<_>>(),
+                )?;
+                let mut stmt = scope.prepare_cached(&format!(
+                    "SELECT id, reference, title, status, body, project_id, plan_id, trashed, {}, number AS local_number
+                       FROM tickets WHERE id IN (SELECT value FROM json_each(?1))",
+                    crate::source::held_sql("tickets.id")
+                ))?;
+                let found = stmt
+                    .query_map([ids_json], |row| {
+                        Ok((crate::ticket_from_row(row)?, row.get::<_, bool>(8)?))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?;
+                drop(stmt);
+                let mut tickets = Vec::with_capacity(found.len());
+                let mut held_by_id = std::collections::HashMap::with_capacity(found.len());
+                for (ticket, held) in found {
+                    held_by_id.insert(ticket.id.clone(), held);
+                    tickets.push(ticket);
+                }
+                crate::hydrate::hydrate(scope, &mut tickets)?;
+                let mut hydrated: std::collections::HashMap<String, Ticket> = tickets
+                    .into_iter()
+                    .map(|mut ticket| {
+                        let held = held_by_id.get(&ticket.id).copied().unwrap_or(false);
+                        ticket.availability = crate::readiness::judge(
+                            ticket.status,
+                            ticket.trashed,
+                            held,
+                            ticket.prerequisites.iter().map(|blocker| blocker.status),
+                        )
+                        .indicator();
+                        (ticket.id.clone(), ticket)
+                    })
+                    .collect();
+                for (slot, id) in deferred {
+                    let ticket = hydrated.remove(&id).ok_or_else(|| Error::NotFound(id))?;
+                    results[slot] = Some(ticket);
+                }
+            }
+            let results: Vec<Ticket> = results.into_iter().flatten().collect();
             for id in &created {
                 if let Some(ticket) = results.iter().rev().find(|ticket| ticket.id == *id) {
                     crate::chats::auto_link::record_write(
@@ -130,10 +256,10 @@ impl Workspace {
                     )?;
                 }
             }
-            for (ticket, delta, has_status_flag, has_activities) in &existing_changes {
+            for (slot, delta, has_status_flag, has_activities) in &existing_changes {
                 ticket_change::record_patch_auto_link(
                     scope,
-                    ticket,
+                    &results[*slot],
                     delta,
                     *has_status_flag,
                     *has_activities,

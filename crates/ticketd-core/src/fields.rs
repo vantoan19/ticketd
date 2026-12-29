@@ -516,15 +516,23 @@ impl Def {
     /// The value as output shows it; `None` when what is stored does not fit the type,
     /// which only a file that arrived before its field can bring.
     fn shown(&self, stored: &SyncValue) -> Option<Value> {
+        self.shown_with_options(&self.options, stored)
+    }
+
+    fn shown_with_options(&self, options: &[Choice], stored: &SyncValue) -> Option<Value> {
         if self.is_choice() {
-            let mut options = self.chosen(stored).into_iter().map(|option| {
-                serde_json::json!({
-                    "id": option.id, "name": option.name, "color": option.color
-                })
-            });
+            let ids: BTreeSet<&str> = members(stored).into_iter().collect();
+            let mut chosen = options
+                .iter()
+                .filter(|option| option.trashed == 0 && ids.contains(option.id.as_str()))
+                .map(|option| {
+                    serde_json::json!({
+                        "id": option.id, "name": option.name, "color": option.color
+                    })
+                });
             return match self.kind {
-                FieldType::Single => options.next(),
-                _ => Some(options.collect::<Vec<_>>())
+                FieldType::Single => chosen.next(),
+                _ => Some(chosen.collect::<Vec<_>>())
                     .filter(|list| !list.is_empty())
                     .map(Value::Array),
             };
@@ -892,7 +900,11 @@ impl FromSql for RowFields {
             value: String,
         }
         let parse = |error| FromSqlError::Other(Box::new(error));
-        let mut held: Vec<Held> = serde_json::from_str(value.as_str()?).map_err(parse)?;
+        let text = value.as_str()?;
+        if text == "[]" {
+            return Ok(Self(Vec::new()));
+        }
+        let mut held: Vec<Held> = serde_json::from_str(text).map_err(parse)?;
         // Fields the Project lists first, in its order.
         held.sort_by(|a, b| {
             (a.position.is_none(), a.position, &a.name, &a.id).cmp(&(
@@ -929,21 +941,125 @@ impl FromSql for RowFields {
     }
 }
 
-/// The values each ticket of a page shows.
+/// The values each ticket of a page shows, loaded in two flat queries instead of
+/// per-ticket correlated JSON aggregation.
 pub(crate) fn of_tickets(
     connection: &Connection,
     ids: &str,
 ) -> Result<HashMap<String, Vec<TicketFieldValue>>, Error> {
+    struct HeldRow {
+        ticket_id: String,
+        field_id: String,
+        name: String,
+        kind: FieldType,
+        position: Option<i64>,
+        raw_value: String,
+    }
     let mut statement = connection.prepare_cached(&format!(
-        "SELECT t.id, {} FROM tickets t WHERE t.id IN (SELECT value FROM json_each(?1))",
-        row_sql("t")
+        "SELECT v.ticket_id, f.id, f.name, f.type, p.position, v.value
+           FROM json_each(?1) j
+           JOIN tickets t ON t.id = j.value
+           JOIN ticket_field_values v ON v.ticket_id = t.id
+           JOIN ticket_fields f ON f.id = v.field_id AND {}
+           LEFT JOIN project_fields p ON p.project_id = t.project_id AND p.field_id = f.id
+          WHERE COALESCE(p.trashed, 0) = 0",
+        used_sql("f.id")
     ))?;
-    let values = statement
-        .query_map([ids], |row| {
-            Ok((row.get(0)?, row.get::<_, RowFields>(1)?.0))
-        })?
-        .collect::<Result<_, _>>()?;
-    Ok(values)
+    let mut rows = statement.query([ids])?;
+    let mut held: Vec<HeldRow> = Vec::new();
+    let mut choice_fields: BTreeSet<String> = BTreeSet::new();
+    while let Some(row) = rows.next()? {
+        let kind_text: String = row.get(3)?;
+        let Some(kind) = FieldType::parse(&kind_text) else {
+            continue;
+        };
+        let field_id: String = row.get(1)?;
+        if matches!(kind, FieldType::Single | FieldType::Multiple) {
+            choice_fields.insert(field_id.clone());
+        }
+        held.push(HeldRow {
+            ticket_id: row.get(0)?,
+            field_id,
+            name: row.get(2)?,
+            kind,
+            position: row.get(4)?,
+            raw_value: row.get(5)?,
+        });
+    }
+    drop(rows);
+    drop(statement);
+    if held.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut options_by_field: HashMap<String, Vec<Choice>> = HashMap::new();
+    if !choice_fields.is_empty() {
+        let field_ids_json = serde_json::to_string(&choice_fields)?;
+        let mut opt_stmt = connection.prepare_cached(
+            "SELECT field_id, id, name, color, position, trashed
+               FROM ticket_field_options
+              WHERE field_id IN (SELECT value FROM json_each(?1))",
+        )?;
+        let mut opt_rows = opt_stmt.query([field_ids_json])?;
+        while let Some(row) = opt_rows.next()? {
+            let color_text: String = row.get(3)?;
+            let color = serde_json::from_value(color_text.into())?;
+            options_by_field
+                .entry(row.get(0)?)
+                .or_default()
+                .push(Choice {
+                    id: row.get(1)?,
+                    name: row.get(2)?,
+                    color,
+                    position: row.get(4)?,
+                    trashed: row.get(5)?,
+                });
+        }
+        for options in options_by_field.values_mut() {
+            in_order(options);
+        }
+    }
+    let mut by_ticket: HashMap<String, Vec<HeldRow>> = HashMap::new();
+    for item in held {
+        by_ticket
+            .entry(item.ticket_id.clone())
+            .or_default()
+            .push(item);
+    }
+    let mut result = HashMap::with_capacity(by_ticket.len());
+    for (ticket_id, mut items) in by_ticket {
+        items.sort_by(|a, b| {
+            (a.position.is_none(), a.position, &a.name, &a.field_id).cmp(&(
+                b.position.is_none(),
+                b.position,
+                &b.name,
+                &b.field_id,
+            ))
+        });
+        let mut values = Vec::with_capacity(items.len());
+        for item in items {
+            let stored: SyncValue = serde_json::from_str(&item.raw_value)?;
+            let options = options_by_field
+                .get(&item.field_id)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let def = Def {
+                id: item.field_id,
+                name: item.name,
+                kind: item.kind,
+                options: Vec::new(),
+            };
+            if let Some(value) = def.shown_with_options(options, &stored) {
+                values.push(TicketFieldValue {
+                    id: def.id,
+                    name: def.name,
+                    kind: def.kind,
+                    value,
+                });
+            }
+        }
+        result.insert(ticket_id, values);
+    }
+    Ok(result)
 }
 
 /// The fields of every Project that has any, without their counts of tickets.
@@ -978,38 +1094,67 @@ fn columns(connection: &Connection) -> Result<BTreeMap<String, Vec<ProjectFieldC
     Ok(projects)
 }
 
+struct ProjectFieldMeta {
+    id: String,
+    name: String,
+    kind: FieldType,
+    position: i64,
+    on_cards: bool,
+    types: Vec<String>,
+}
+
+/// Lightweight metadata of a Project's fields without ticket counts or option arrays.
+fn meta_list(
+    connection: &Connection,
+    project_id: &str,
+    removed: bool,
+) -> Result<Vec<ProjectFieldMeta>, Error> {
+    let rows = connection
+        .prepare_cached(
+            "SELECT f.id, f.name, f.type, p.position, p.on_cards, p.types
+               FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
+              WHERE p.project_id = ?1 AND p.trashed = ?2
+              ORDER BY p.position, f.id",
+        )?
+        .query_map(params![project_id, removed], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, bool>(4)?,
+                row.get::<_, String>(5)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut fields = Vec::with_capacity(rows.len());
+    for (id, name, kind, position, on_cards, types) in rows {
+        let Some(kind) = FieldType::parse(&kind) else {
+            continue;
+        };
+        fields.push(ProjectFieldMeta {
+            id,
+            name,
+            kind,
+            position,
+            on_cards,
+            types: serde_json::from_str(&types)?,
+        });
+    }
+    Ok(fields)
+}
+
 /// The Project's fields in order, or the removed ones.
 fn list(
     connection: &Connection,
     project_id: &str,
     removed: bool,
 ) -> Result<Vec<ProjectField>, Error> {
-    projects::find(connection, project_id)?;
-    // The Project's tickets that hold the field, and of those the ones meeting `also`.
-    let holding = |also: &str| {
-        format!(
-            "CASE f.type WHEN 'agent' THEN
-                 (SELECT COUNT(*) FROM tickets t WHERE t.project_id = ?1 AND t.trashed = 0
-                     AND t.assigned_agent_id IS NOT NULL {also})
-             ELSE
-                 (SELECT COUNT(*) FROM ticket_field_values v JOIN tickets t ON t.id = v.ticket_id
-                   WHERE v.field_id = f.id AND t.project_id = ?1 AND t.trashed = 0 {also}
-                     AND (f.type NOT IN ('single', 'multiple') OR EXISTS (
-                         SELECT 1 FROM json_tree(v.value) j JOIN ticket_field_options o
-                             ON o.id = j.value AND o.field_id = f.id AND o.trashed = 0)))
-             END"
-        )
-    };
-    let tickets = holding("");
-    let kept = holding(
-        "AND NOT EXISTS (SELECT 1 FROM ticket_tags g JOIN json_each(p.types) y
-             ON y.value = g.tag_name WHERE g.ticket_id = t.id)",
-    );
+    projects::exists(connection, project_id)?;
     let options = options_sql("f.id");
     let rows = connection
         .prepare_cached(&format!(
-            "SELECT f.id, f.name, f.type, p.on_cards, p.types, {tickets}, {options},
-                    CASE p.types WHEN '[]' THEN 0 ELSE {kept} END
+            "SELECT f.id, f.name, f.type, p.on_cards, p.types, {options}
                FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
               WHERE p.project_id = ?1 AND p.trashed = ?2
               ORDER BY p.position, f.id"
@@ -1021,17 +1166,61 @@ fn list(
                 row.get::<_, String>(2)?,
                 row.get::<_, bool>(3)?,
                 row.get::<_, String>(4)?,
-                row.get::<_, u64>(5)?,
-                options_at(row, 6)?,
-                row.get::<_, u64>(7)?,
+                options_at(row, 5)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    let mut fields = Vec::new();
-    for (id, name, kind, on_cards, types, tickets, options, kept) in rows {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut count_rows: HashMap<String, (u64, u64)> = HashMap::new();
+    let mut stmt = connection.prepare_cached(
+        "WITH project_tickets AS MATERIALIZED (
+             SELECT id, assigned_agent_id FROM tickets WHERE project_id = ?1 AND trashed = 0
+         )
+         SELECT f.id,
+                COUNT(*),
+                CASE WHEN p.types = '[]' THEN 0 ELSE SUM(
+                    CASE WHEN NOT EXISTS (
+                        SELECT 1 FROM ticket_tags g JOIN json_each(p.types) y
+                          ON y.value = g.tag_name WHERE g.ticket_id = t.id
+                    ) THEN 1 ELSE 0 END
+                ) END
+           FROM project_tickets t
+           JOIN ticket_field_values v ON v.ticket_id = t.id
+           JOIN project_fields p ON p.project_id = ?1 AND p.field_id = v.field_id AND p.trashed = ?2
+           JOIN ticket_fields f ON f.id = v.field_id
+          WHERE f.type <> 'agent'
+            AND (f.type NOT IN ('single', 'multiple') OR EXISTS (
+                SELECT 1 FROM json_tree(v.value) j JOIN ticket_field_options o
+                  ON o.id = j.value AND o.field_id = f.id AND o.trashed = 0
+            ))
+          GROUP BY f.id, p.types
+         UNION ALL
+         SELECT f.id,
+                COUNT(*),
+                CASE WHEN p.types = '[]' THEN 0 ELSE SUM(
+                    CASE WHEN NOT EXISTS (
+                        SELECT 1 FROM ticket_tags g JOIN json_each(p.types) y
+                          ON y.value = g.tag_name WHERE g.ticket_id = t.id
+                    ) THEN 1 ELSE 0 END
+                ) END
+           FROM project_fields p
+           JOIN ticket_fields f ON f.id = p.field_id AND f.type = 'agent'
+           JOIN project_tickets t ON t.assigned_agent_id IS NOT NULL
+          WHERE p.project_id = ?1 AND p.trashed = ?2
+          GROUP BY f.id, p.types",
+    )?;
+    let mut counts = stmt.query(params![project_id, removed])?;
+    while let Some(row) = counts.next()? {
+        count_rows.insert(row.get(0)?, (row.get(1)?, row.get(2)?));
+    }
+    let mut fields = Vec::with_capacity(rows.len());
+    for (id, name, kind, on_cards, types, options) in rows {
         let Some(kind) = FieldType::parse(&kind) else {
             continue;
         };
+        let (tickets, kept) = count_rows.remove(&id).unwrap_or((0, 0));
         fields.push(ProjectField {
             tickets,
             kept,
@@ -1051,7 +1240,7 @@ fn list(
 }
 
 /// The field a text names, by id or name. Two of one name are never picked between.
-fn required<'a>(fields: &'a [ProjectField], text: &str) -> Result<&'a ProjectField, Error> {
+fn required<'a>(fields: &'a [ProjectFieldMeta], text: &str) -> Result<&'a ProjectFieldMeta, Error> {
     if let Some(field) = fields.iter().find(|field| field.id == text) {
         return Ok(field);
     }
@@ -1076,7 +1265,7 @@ fn required<'a>(fields: &'a [ProjectField], text: &str) -> Result<&'a ProjectFie
 }
 
 /// The trimmed name, if a field other than `id` may have it.
-fn valid_name(fields: &[ProjectField], id: &str, name: &str) -> Result<String, Error> {
+fn valid_name(fields: &[ProjectFieldMeta], id: &str, name: &str) -> Result<String, Error> {
     let refuse = |why: String| Err(Error::TicketField(why));
     // `--field NAME=VALUE` ends the name at the first `=`.
     let name = ordered_names::trimmed("field", name, Some('=')).map_err(Error::TicketField)?;
@@ -1136,7 +1325,7 @@ fn position_at(
         StatusPlace::Before(name) => (name, false),
         StatusPlace::After(name) => (name, true),
     };
-    let mut others = list(connection, project_id, false)?;
+    let mut others = meta_list(connection, project_id, false)?;
     others.retain(|field| field.id != moving);
     let target = &required(&others, name)?.id;
     let index = others
@@ -1144,15 +1333,10 @@ fn position_at(
         .position(|field| &field.id == target)
         .unwrap_or_default()
         + usize::from(after);
-    let mut order = Vec::new();
-    for field in &others {
-        let position = connection.query_row(
-            "SELECT position FROM project_fields WHERE project_id = ?1 AND field_id = ?2",
-            [project_id, &field.id],
-            |row| row.get(0),
-        )?;
-        order.push((field.id.as_str(), position));
-    }
+    let order: Vec<(&str, i64)> = others
+        .iter()
+        .map(|field| (field.id.as_str(), field.position))
+        .collect();
     ordered_names::position_at(&order, index, |field_id, position| {
         connection.execute(
             "UPDATE project_fields SET position = ?1 WHERE project_id = ?2 AND field_id = ?3",
@@ -1259,8 +1443,8 @@ fn shared(connection: &Connection, text: &str) -> Result<(String, String), Error
 
 /// The choice field a Project's options are changed through.
 fn choice_field(connection: &Connection, project_id: &str, field: &str) -> Result<Def, Error> {
-    projects::ensure_active(connection, project_id)?;
-    let fields = list(connection, project_id, false)?;
+    projects::ensure_active_id(connection, project_id)?;
+    let fields = meta_list(connection, project_id, false)?;
     let id = &required(&fields, field)?.id;
     let def = by_id(connection, id)?.ok_or_else(|| Error::NotFound(id.clone()))?;
     if !def.is_choice() {
@@ -1363,8 +1547,8 @@ impl Workspace {
         place: Option<StatusPlace<'_>>,
     ) -> Result<Vec<ProjectField>, Error> {
         write_scope::run(&self.connection, |scope| {
-            projects::ensure_active(scope, project_id)?;
-            let existing = list(scope, project_id, false)?;
+            projects::ensure_active_id(scope, project_id)?;
+            let existing = meta_list(scope, project_id, false)?;
             let id = if kind == FieldType::Agent {
                 if existing.iter().any(|field| field.kind == kind) {
                     return Err(Error::TicketField(
@@ -1400,8 +1584,8 @@ impl Workspace {
         place: Option<StatusPlace<'_>>,
     ) -> Result<Vec<ProjectField>, Error> {
         write_scope::run(&self.connection, |scope| {
-            projects::ensure_active(scope, project_id)?;
-            let existing = list(scope, project_id, false)?;
+            projects::ensure_active_id(scope, project_id)?;
+            let existing = meta_list(scope, project_id, false)?;
             let (id, name) = shared(scope, field)?;
             if existing.iter().any(|field| field.id == id) {
                 return Err(Error::TicketField(format!(
@@ -1422,21 +1606,24 @@ impl Workspace {
         edit: ProjectFieldEdit,
     ) -> Result<Vec<ProjectField>, Error> {
         write_scope::run(&self.connection, |scope| {
-            projects::ensure_active(scope, project_id)?;
-            let existing = list(scope, project_id, false)?;
+            projects::ensure_active_id(scope, project_id)?;
+            let existing = meta_list(scope, project_id, false)?;
             let field = required(&existing, field)?;
             if let Some(name) = &edit.name {
                 let name = valid_name(&existing, &field.id, name)?;
                 // The name must be free in every Project that shares the field.
                 let shared_with = scope
-                    .prepare(
+                    .prepare_cached(
                         "SELECT p.project_id FROM project_fields p JOIN projects q ON q.id = p.project_id
                           WHERE p.field_id = ?1 AND p.trashed = 0",
                     )?
                     .query_map([&field.id], |row| row.get::<_, String>(0))?
                     .collect::<Result<Vec<_>, _>>()?;
                 for other in shared_with {
-                    valid_name(&list(scope, &other, false)?, &field.id, &name)?;
+                    if other == project_id {
+                        continue;
+                    }
+                    valid_name(&meta_list(scope, &other, false)?, &field.id, &name)?;
                 }
                 scope.execute(
                     "UPDATE ticket_fields SET name = ?2 WHERE id = ?1",
@@ -1469,8 +1656,8 @@ impl Workspace {
         place: StatusPlace<'_>,
     ) -> Result<Vec<ProjectField>, Error> {
         write_scope::run(&self.connection, |scope| {
-            projects::ensure_active(scope, project_id)?;
-            let id = required(&list(scope, project_id, false)?, field)?
+            projects::ensure_active_id(scope, project_id)?;
+            let id = required(&meta_list(scope, project_id, false)?, field)?
                 .id
                 .clone();
             let position = position_at(scope, project_id, &id, place)?;
@@ -1489,9 +1676,20 @@ impl Workspace {
         field: &str,
     ) -> Result<ProjectFieldRemoval, Error> {
         write_scope::run(&self.connection, |scope| {
-            projects::ensure_active(scope, project_id)?;
+            projects::ensure_active_id(scope, project_id)?;
             let existing = list(scope, project_id, false)?;
-            let field = required(&existing, field)?;
+            let field = existing
+                .iter()
+                .find(|entry| entry.id == field)
+                .map(Ok)
+                .unwrap_or_else(|| {
+                    let meta = meta_list(scope, project_id, false)?;
+                    let id = &required(&meta, field)?.id;
+                    existing
+                        .iter()
+                        .find(|entry| &entry.id == id)
+                        .ok_or_else(|| Error::NotFound(id.clone()))
+                })?;
             set_removed(scope, project_id, &field.id, true)?;
             Ok(ProjectFieldRemoval {
                 id: field.id.clone(),
@@ -1508,10 +1706,14 @@ impl Workspace {
         field: &str,
     ) -> Result<Vec<ProjectField>, Error> {
         write_scope::run(&self.connection, |scope| {
-            projects::ensure_active(scope, project_id)?;
-            let removed = list(scope, project_id, true)?;
+            projects::ensure_active_id(scope, project_id)?;
+            let removed = meta_list(scope, project_id, true)?;
             let field = required(&removed, field)?;
-            valid_name(&list(scope, project_id, false)?, &field.id, &field.name)?;
+            valid_name(
+                &meta_list(scope, project_id, false)?,
+                &field.id,
+                &field.name,
+            )?;
             set_removed(scope, project_id, &field.id, false)?;
             list(scope, project_id, false)
         })

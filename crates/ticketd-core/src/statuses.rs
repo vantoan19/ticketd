@@ -118,39 +118,66 @@ pub(crate) fn shown_sql(row: &str) -> String {
 /// The `project_status` of the ticket row `row`, read as a [`ProjectStatusRef`].
 pub(crate) fn ref_sql(row: &str) -> String {
     format!(
-        "(SELECT json_object('id', ps_s.id, 'name', ps_s.name, 'color', ps_s.color) \
-         FROM project_statuses ps_s WHERE ps_s.id = {})",
-        shown_sql(row)
+        "CASE WHEN {row}.project_status_id IS NOT NULL THEN \
+             (SELECT json_object('id', ps_s.id, 'name', ps_s.name, 'color', ps_s.color) \
+              FROM project_statuses ps_s WHERE ps_s.id = {row}.project_status_id) \
+         WHEN {row}.project_id IS NOT NULL THEN \
+             (SELECT json_object('id', ps_s.id, 'name', ps_s.name, 'color', ps_s.color) \
+              FROM project_statuses ps_s \
+              WHERE ps_s.project_id = {row}.project_id AND ps_s.kind = {row}.status AND ps_s.trashed = 0 \
+              ORDER BY ps_s.is_default DESC, ps_s.position, ps_s.id LIMIT 1) \
+         END"
     )
 }
 
-/// The `ORDER BY` of a ticket list in workflow order, over the ticket row `t`: the kinds in
-/// their order, then `inside_kind`. A list of one Project that has its own statuses also keeps
-/// their order inside each kind.
-pub(crate) fn workflow_order_sql(
+/// The `(join_sql, order_sql, key_columns, outer_order)` of a ticket list in workflow order,
+/// over the ticket row `t`: the kinds in their order, then `inside_kind`. A list of one Project
+/// that has its own statuses also keeps their order inside each kind via one `LEFT JOIN` instead
+/// of per-row correlated subqueries.
+pub(crate) fn workflow_order_clauses(
     connection: &Connection,
     project: Option<&str>,
     inside_kind: &str,
-) -> Result<String, Error> {
+    outer_inside_kind: &str,
+) -> Result<(String, String, String, String), Error> {
     let own = match project {
-        Some(project) => connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM project_statuses WHERE project_id = ?1 AND trashed = 0)",
-            [project],
-            |row| row.get(0),
-        )?,
-        None => false,
+        Some(project) => rows(connection, project)?,
+        None => Vec::new(),
     };
-    let inside = if own {
-        let shown = shown_sql("t");
+    let status_order = Status::workflow_order_sql("t.status");
+    if own.is_empty() {
+        return Ok((
+            String::new(),
+            format!(" ORDER BY {status_order}, {inside_kind}"),
+            String::new(),
+            format!(" ORDER BY {status_order}, {outer_inside_kind}"),
+        ));
+    }
+    let mut pos_cases = String::from("CASE t.status");
+    let mut id_cases = String::from("CASE t.status");
+    for kind in Status::ALL {
+        let Some(default_row) = own
+            .iter()
+            .filter(|row| row.kind == kind)
+            .min_by_key(|row| (!row.default, row.position, row.id.as_str()))
+        else {
+            continue;
+        };
+        let escaped_id = default_row.id.replace('\'', "''");
+        pos_cases.push_str(&format!(" WHEN '{kind}' THEN {}", default_row.position));
+        id_cases.push_str(&format!(" WHEN '{kind}' THEN '{escaped_id}'"));
+    }
+    pos_cases.push_str(" END");
+    id_cases.push_str(" END");
+    Ok((
+        " LEFT JOIN project_statuses ps_o ON ps_o.id = t.project_status_id".to_owned(),
         format!(
-            ", (SELECT ps_o.position FROM project_statuses ps_o WHERE ps_o.id = {shown}), {shown}"
-        )
-    } else {
-        String::new()
-    };
-    Ok(format!(
-        " ORDER BY {}{inside}, {inside_kind}",
-        Status::workflow_order_sql("t.status")
+            " ORDER BY {status_order}, COALESCE(ps_o.position, {pos_cases}), COALESCE(t.project_status_id, {id_cases}), {inside_kind}"
+        ),
+        format!(
+            ", COALESCE(ps_o.position, {pos_cases}) AS _wp, COALESCE(t.project_status_id, {id_cases}) AS _wi"
+        ),
+        format!(" ORDER BY {status_order}, t._wp, t._wi, {outer_inside_kind}"),
     ))
 }
 
@@ -380,9 +407,44 @@ pub(crate) fn default_of(
     project_id: Option<&str>,
     kind: Status,
 ) -> Result<Option<String>, Error> {
+    let Some(project_id) = project_id else {
+        return Ok(None);
+    };
     Ok(connection
         .prepare_cached(&format!("SELECT {}", default_sql("?1", "?2")))?
         .query_row(params![project_id, kind.to_string()], |row| row.get(0))?)
+}
+
+/// The default status of `kind` in the Project as a [`ProjectStatusRef`], if it has one.
+pub(crate) fn default_ref_of(
+    connection: &Connection,
+    project_id: Option<&str>,
+    kind: Status,
+) -> Result<Option<ProjectStatusRef>, Error> {
+    let Some(project_id) = project_id else {
+        return Ok(None);
+    };
+    Ok(connection
+        .prepare_cached(
+            "SELECT id, name, color FROM project_statuses
+              WHERE project_id = ?1 AND kind = ?2 AND trashed = 0
+              ORDER BY is_default DESC, position, id LIMIT 1",
+        )?
+        .query_row(params![project_id, kind.to_string()], |row| {
+            let color: String = row.get(2)?;
+            Ok(ProjectStatusRef {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                color: serde_json::from_value(color.into()).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        2,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })?,
+            })
+        })
+        .optional()?)
 }
 
 /// Whether `id` is a status of `kind` that the Project has.
@@ -977,14 +1039,23 @@ fn change_kind(
 }
 
 fn list(connection: &Connection, project_id: &str) -> Result<ProjectStatuses, Error> {
-    projects::find(connection, project_id)?;
+    projects::exists(connection, project_id)?;
     let own = rows(connection, project_id)?;
+    let defaults: Vec<(Status, &str)> = Status::ALL
+        .into_iter()
+        .filter_map(|kind| {
+            own.iter()
+                .filter(|row| row.kind == kind)
+                .min_by_key(|row| (!row.default, row.position, row.id.as_str()))
+                .map(|row| (kind, row.id.as_str()))
+        })
+        .collect();
+    let default_for = |kind: Status| defaults.iter().find(|(k, _)| *k == kind).map(|(_, id)| *id);
     let counts = connection
-        .prepare(&format!(
-            "SELECT {}, t.status, COUNT(*) FROM tickets t
-              WHERE t.project_id = ?1 AND t.trashed = 0 GROUP BY 1, 2",
-            shown_sql("t")
-        ))?
+        .prepare_cached(
+            "SELECT t.project_status_id, t.status, COUNT(*) FROM tickets t
+              WHERE t.project_id = ?1 AND t.trashed = 0 GROUP BY t.status, t.project_status_id",
+        )?
         .query_map([project_id], |row| {
             Ok((
                 row.get::<_, Option<String>>(0)?,
@@ -993,15 +1064,23 @@ fn list(connection: &Connection, project_id: &str) -> Result<ProjectStatuses, Er
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    let count = |id: Option<&str>, kind: Status| {
-        counts
-            .iter()
-            .filter(|(shown, status, _)| {
-                shown.as_deref() == id && (id.is_some() || *status == kind.to_string())
-            })
-            .map(|(_, _, count)| count)
-            .sum()
-    };
+    let mut by_id: std::collections::HashMap<&str, u64> = std::collections::HashMap::new();
+    let mut by_kind: Vec<(Status, u64)> = Vec::new();
+    for (stored_id, status, count) in &counts {
+        let Ok(kind) = status.parse::<Status>() else {
+            continue;
+        };
+        match stored_id.as_deref().or_else(|| default_for(kind)) {
+            Some(id) => *by_id.entry(id).or_default() += count,
+            None => {
+                if let Some((_, total)) = by_kind.iter_mut().find(|(k, _)| *k == kind) {
+                    *total += count;
+                } else {
+                    by_kind.push((kind, *count));
+                }
+            }
+        }
+    }
     let mut statuses = Vec::new();
     for row in &own {
         statuses.push(ProjectStatus {
@@ -1009,20 +1088,23 @@ fn list(connection: &Connection, project_id: &str) -> Result<ProjectStatuses, Er
             name: row.name.clone(),
             kind: row.kind,
             color: row.color,
-            default: default_of(connection, Some(project_id), row.kind)?.as_deref()
-                == Some(&row.id),
-            tickets: count(Some(&row.id), row.kind),
+            default: default_for(row.kind) == Some(row.id.as_str()),
+            tickets: by_id.get(row.id.as_str()).copied().unwrap_or(0),
         });
     }
     for (kind, color) in BUILT_IN {
-        if own.iter().all(|row| row.kind != kind) {
+        if default_for(kind).is_none() {
+            let tickets = by_kind
+                .iter()
+                .find(|(k, _)| *k == kind)
+                .map_or(0, |(_, total)| *total);
             statuses.push(ProjectStatus {
                 id: None,
                 name: kind.to_string(),
                 kind,
                 color,
                 default: true,
-                tickets: count(None, kind),
+                tickets,
             });
         }
     }

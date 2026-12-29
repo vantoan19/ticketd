@@ -60,14 +60,12 @@ impl WriteScope<'_> {
     /// The ticket, without its relationships, whether or not it is in Trash. For a rule that
     /// must be answered before the ticket is checked for editability.
     pub(crate) fn ticket_even_if_trashed(&self, reference: &str) -> Result<Ticket, Error> {
-        self
-            .query_row(
-                "SELECT id, reference, title, status, body, project_id, plan_id, trashed, number AS local_number FROM tickets WHERE reference = ?1",
-                [reference],
-                ticket_from_row,
-            )
-            .optional()?
-            .ok_or_else(|| Error::NotFound(reference.to_owned()))
+        self.prepare_cached(
+            "SELECT id, reference, title, status, body, project_id, plan_id, trashed, number AS local_number FROM tickets WHERE reference = ?1",
+        )?
+        .query_row([reference], ticket_from_row)
+        .optional()?
+        .ok_or_else(|| Error::NotFound(reference.to_owned()))
     }
 
     /// Refuse a ticket in Trash, for an id already resolved.
@@ -89,11 +87,9 @@ impl WriteScope<'_> {
 
 /// Refuse a ticket in Trash. Every ticket mutation checks this inside its write scope.
 pub(crate) fn ensure_editable(connection: &Connection, id: &str) -> Result<(), Error> {
-    let (trashed, reference): (bool, String) = connection.query_row(
-        "SELECT trashed, reference FROM tickets WHERE id = ?1",
-        [id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
+    let (trashed, reference): (bool, String) = connection
+        .prepare_cached("SELECT trashed, reference FROM tickets WHERE id = ?1")?
+        .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))?;
     if trashed {
         return Err(Error::Trashed(reference));
     }
@@ -245,7 +241,8 @@ pub(crate) fn imported_title(title: &str) -> String {
         .to_owned()
 }
 
-/// A new ticket, in a project and a Plan if given, read back.
+/// A new ticket, in a project and a Plan if given, constructed directly from its known
+/// initial row state without running full relationship hydration.
 pub(crate) fn create(
     scope: &WriteScope<'_>,
     title: &str,
@@ -254,25 +251,56 @@ pub(crate) fn create(
 ) -> Result<Ticket, Error> {
     let title = non_empty_title(title)?;
     if let Some(id) = project_id {
-        projects::ensure_active(scope, id)?;
+        projects::ensure_active_id(scope, id)?;
     }
     if let Some(id) = plan_id {
         plans::ensure_active(scope, id)?;
     }
     let id = Uuid::new_v4().to_string();
     let reference = device::issue_reference(scope)?;
-    let status = statuses::default_of(scope, project_id, Status::Todo)?;
-    scope.execute(
-        "INSERT INTO tickets (id, reference, title, status, project_id, plan_id, project_status_id) VALUES (?1, ?2, ?3, 'Todo', ?4, ?5, ?6)",
-        params![id, reference, title, project_id, plan_id, status],
-    )?;
+    let project_status = statuses::default_ref_of(scope, project_id, Status::Todo)?;
+    let status_id = project_status.as_ref().map(|status| status.id.as_str());
+    scope
+        .prepare_cached(
+            "INSERT INTO tickets (id, reference, title, status, project_id, plan_id, project_status_id) VALUES (?1, ?2, ?3, 'Todo', ?4, ?5, ?6)",
+        )?
+        .execute(params![id, reference, title, project_id, plan_id, status_id])?;
     if let Some(project_id) = project_id {
         history::record(scope, &id, "project", "", project_id, None)?;
     }
     if let Some(plan_id) = plan_id {
         history::record(scope, &id, "plan", "", plan_id, None)?;
     }
-    read_ticket(scope, &reference)
+    let (local_number, updated_at): (i64, Option<String>) = scope
+        .prepare_cached("SELECT number, updated_at FROM tickets WHERE id = ?1")?
+        .query_row([&id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(Ticket {
+        id,
+        local_number: Some(local_number),
+        trashed: false,
+        reference,
+        title: title.to_owned(),
+        status: Status::Todo,
+        project_status,
+        assigned_agent: None,
+        fields: Vec::new(),
+        status_history_number: None,
+        body: String::new(),
+        updated_at,
+        latest_update: None,
+        tags: Vec::new(),
+        plan_id: plan_id.map(str::to_owned),
+        project_id: project_id.map(str::to_owned),
+        availability: readiness::judge(Status::Todo, false, false, std::iter::empty()).indicator(),
+        prerequisites: Vec::new(),
+        duplicate_of: None,
+        duplicates: Vec::new(),
+        duplicate_redirect: None,
+        source: None,
+        publication: None,
+        parent: None,
+        children: Vec::new(),
+    })
 }
 
 /// Effective field changes observed by [`edit`] for autonomous Chat linking.
@@ -290,16 +318,28 @@ pub(crate) fn edit(
     patch: &TicketPatch,
     mode: Mode,
 ) -> Result<PatchAutoLinkDelta, Error> {
+    edit_returning_id(scope, reference, patch, mode).map(|(_, delta)| delta)
+}
+
+fn edit_returning_id(
+    scope: &WriteScope<'_>,
+    reference: &str,
+    patch: &TicketPatch,
+    mode: Mode,
+) -> Result<(String, PatchAutoLinkDelta), Error> {
     let title = patch.title.as_deref().map(non_empty_title).transpose()?;
     let found = scope.ticket_even_if_trashed(reference)?;
     let asked = asked_status(scope, &found, patch)?;
     if mode == Mode::Bulk {
-        refuse_leaving_duplicate(scope, reference, asked.as_ref().map(|asked| asked.kind))?;
+        refuse_leaving_duplicate(scope, &found, asked.as_ref().map(|asked| asked.kind))?;
     }
-    let ticket = scope.editable_ticket(reference)?;
+    if found.trashed {
+        return Err(Error::Trashed(found.reference));
+    }
+    let ticket = found;
     // A refusal below rolls this back with the rest of the write.
     let reassigned = assigned_agent::change(scope, &ticket.id, reference, patch)?;
-    let (_, shown) = statuses::of_ticket(scope, &ticket.id)?;
+    let (initial_stored, shown) = statuses::of_ticket(scope, &ticket.id)?;
     let stale = |new: &Option<String>, expected: &Option<String>, stored: &str| {
         new.is_some()
             && expected
@@ -351,9 +391,13 @@ pub(crate) fn edit(
             patch.editing_agent.as_deref(),
         )?;
     }
-    // Read after the move: a new Project gives the ticket a status of its own.
+    // Re-read only after a Project move, which can give the ticket a status of its own.
     let project = patch.project_id.as_ref().unwrap_or(&ticket.project_id);
-    let (mut stored, before) = statuses::of_ticket(scope, &ticket.id)?;
+    let (mut stored, before) = if patch.project_id.is_some() {
+        statuses::of_ticket(scope, &ticket.id)?
+    } else {
+        (initial_stored, shown)
+    };
     let mut after = before.clone();
     let mut status = ticket.status;
     if let Some(asked) = asked
@@ -437,7 +481,7 @@ pub(crate) fn edit(
     if moved {
         history::set_status_ids(scope, &ticket.id, before.as_deref(), after.as_deref())?;
     }
-    Ok(delta)
+    Ok((ticket.id, delta))
 }
 
 /// The status a patch asks for: a kind, and the Project status when one is named.
@@ -629,17 +673,17 @@ pub(crate) fn set_project(
 /// other rule, so a Duplicate is told to lose its link first whatever else is wrong.
 fn refuse_leaving_duplicate(
     scope: &WriteScope<'_>,
-    reference: &str,
+    current: &Ticket,
     status: Option<Status>,
 ) -> Result<(), Error> {
     let Some(status) = status else {
         return Ok(());
     };
-    let current = scope.ticket_even_if_trashed(reference)?;
     if current.status == Status::Duplicate && status != current.status {
-        let duplicate_of = read_ticket(scope, reference)?.duplicate_of;
+        let duplicate_of = read_ticket(scope, &current.reference)?.duplicate_of;
         return Err(Error::InvalidBatch(format!(
-            "{reference} is a duplicate{}; open it and remove the duplicate link before changing its status",
+            "{} is a duplicate{}; open it and remove the duplicate link before changing its status",
+            current.reference,
             duplicate_of
                 .map(|of| format!(" of {of}"))
                 .unwrap_or_default()
@@ -768,18 +812,16 @@ pub(crate) fn undo_send_back(
     })
 }
 
-/// Make every edit of a combined change to `reference`, in this order: the patch, updates,
-/// tags added then removed, the tag group's value, the parent, blockers removed then added.
-/// Then read the ticket back once. A change that is part of a batch is made in bulk.
-pub(crate) fn apply(
+/// Apply every edit of a combined change to `reference` without reading the ticket back.
+pub(crate) fn apply_edits(
     scope: &WriteScope<'_>,
     reference: &str,
     change: TicketChange,
     names: &Names,
     deadline: &Deadline,
-) -> Result<(Ticket, PatchAutoLinkDelta), Error> {
+) -> Result<(String, PatchAutoLinkDelta), Error> {
     let agent = change.patch.editing_agent.as_deref();
-    let delta = edit(scope, reference, &change.patch, Mode::Bulk)?;
+    let (id, delta) = edit_returning_id(scope, reference, &change.patch, Mode::Bulk)?;
     for note in &change.activities {
         deadline.check()?;
         post_update(scope, reference, note, agent)?;
@@ -811,6 +853,20 @@ pub(crate) fn apply(
         deadline.check()?;
         relationships::add_dependency(scope, &resolve(names, blocker)?, reference, agent)?;
     }
+    Ok((id, delta))
+}
+
+/// Make every edit of a combined change to `reference`, in this order: the patch, updates,
+/// tags added then removed, the tag group's value, the parent, blockers removed then added.
+/// Then read the ticket back once. A change that is part of a batch is made in bulk.
+pub(crate) fn apply(
+    scope: &WriteScope<'_>,
+    reference: &str,
+    change: TicketChange,
+    names: &Names,
+    deadline: &Deadline,
+) -> Result<(Ticket, PatchAutoLinkDelta), Error> {
+    let (_, delta) = apply_edits(scope, reference, change, names, deadline)?;
     Ok((read_ticket(scope, reference)?, delta))
 }
 

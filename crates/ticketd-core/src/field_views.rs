@@ -70,6 +70,9 @@ pub struct TicketSort {
 
 /// Text as people compare it: without capitals and accents.
 fn fold(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
     DecomposingNormalizer::new_nfd()
         .normalize(text)
         .chars()
@@ -196,17 +199,32 @@ fn condition(
         }
         (_, Is::Empty) => Some(no_row()),
         (FieldType::Single | FieldType::Multiple, Is::Equals) => {
-            let live: bool = connection.query_row(
-                "SELECT EXISTS (SELECT 1 FROM ticket_field_options
-                  WHERE id = ?1 AND field_id = ?2 AND trashed = 0)",
-                params![given, id],
-                |row| row.get(0),
-            )?;
+            let live: bool = connection
+                .prepare_cached(
+                    "SELECT EXISTS (SELECT 1 FROM ticket_field_options
+                      WHERE id = ?1 AND field_id = ?2 AND trashed = 0)",
+                )?
+                .query_row(params![given, id], |row| row.get(0))?;
             live.then(|| {
-                (
-                    format!("EXISTS (SELECT 1 {CHOSEN} AND o.id = ?)"),
-                    vec![id.clone(), given.to_owned().into()],
-                )
+                if kind == FieldType::Single {
+                    (
+                        "EXISTS (SELECT 1 FROM ticket_field_values fv
+                          WHERE fv.ticket_id = t.id AND fv.field_id = ?
+                            AND json_type(fv.value, '$.text') = 'text'
+                            AND fv.value ->> '$.text' = ?)"
+                            .into(),
+                        vec![id.clone(), given.to_owned().into()],
+                    )
+                } else {
+                    (
+                        "EXISTS (SELECT 1 FROM ticket_field_values fv
+                          WHERE fv.ticket_id = t.id AND fv.field_id = ?
+                            AND instr(fv.value, ?) > 0
+                            AND EXISTS (SELECT 1 FROM json_tree(fv.value) j WHERE j.value = ?))"
+                            .into(),
+                        vec![id.clone(), given.to_owned().into(), given.to_owned().into()],
+                    )
+                }
             })
         }
         // Only ticked boxes are stored.
@@ -216,12 +234,12 @@ fn condition(
             _ => None,
         },
         (FieldType::Text | FieldType::Link, Is::Equals) => Some(row(
-            " AND ticketd_fold(fv.value ->> '$.text') = ticketd_fold(?)",
-            vec![given.to_owned().into()],
+            " AND ticketd_fold(fv.value ->> '$.text') = ?",
+            vec![fold(given).into()],
         )),
         (FieldType::Text | FieldType::Link, Is::Contains) => Some(row(
-            " AND instr(ticketd_fold(fv.value ->> '$.text'), ticketd_fold(?)) > 0",
-            vec![given.to_owned().into()],
+            " AND instr(ticketd_fold(fv.value ->> '$.text'), ?) > 0",
+            vec![fold(given).into()],
         )),
         (FieldType::Number, _) if !operator.is_empty() => given.parse::<f64>().ok().map(|number| {
             row(
@@ -288,21 +306,26 @@ pub(crate) fn conditions(
     Ok((sql, values))
 }
 
-/// How a filter's order reads: the `ORDER BY` terms, and the column a row shows of them.
+/// How a filter's order reads: an optional `LEFT JOIN` over `tickets t`, the `ORDER BY`
+/// terms, the materialized key columns for outer ordering, and the column a row shows of them.
 pub(crate) struct Sorted {
+    pub join: String,
+    pub join_values: Vec<Value>,
     pub order: String,
-    pub order_values: Vec<Value>,
+    pub key_columns: String,
+    pub outer_order: String,
     pub value: String,
-    pub value_values: Vec<Value>,
 }
 
 impl Default for Sorted {
     fn default() -> Self {
         Self {
+            join: String::new(),
+            join_values: Vec::new(),
             order: "t.number DESC".into(),
-            order_values: Vec::new(),
+            key_columns: String::new(),
+            outer_order: "t.number DESC".into(),
             value: "NULL".into(),
-            value_values: Vec::new(),
         }
     }
 }
@@ -312,83 +335,141 @@ pub(crate) fn sorted(connection: &Connection, filter: &TicketFilter) -> Result<S
         return Ok(Sorted::default());
     };
     let direction = if sort.descending { "DESC" } else { "ASC" };
-    let mut field_id = String::new();
-    // The order's keys, and what a row shows. `None` leaves the row its age.
-    let (keys, value): (Vec<String>, Option<String>) = match sort.by.as_str() {
-        "created" => {
-            return Ok(Sorted {
-                order: format!("t.number {direction}"),
-                ..Sorted::default()
-            });
-        }
-        "updated" => (vec!["t.updated_at".into()], None),
+    match sort.by.as_str() {
+        "created" => Ok(Sorted {
+            order: format!("t.number {direction}"),
+            outer_order: format!("t.number {direction}"),
+            ..Sorted::default()
+        }),
+        "updated" => Ok(Sorted {
+            order: format!("t.updated_at {direction} NULLS LAST, t.number DESC"),
+            outer_order: format!("t.updated_at {direction} NULLS LAST, t.number DESC"),
+            ..Sorted::default()
+        }),
         by => match target(connection, filter.project.as_deref(), by)? {
-            None => return Ok(Sorted::default()),
+            None => Ok(Sorted::default()),
             Some(Target::Agent) => {
-                let name = "(SELECT NULLIF(aa.name, '') FROM automation_agents aa WHERE aa.id = t.assigned_agent_id)";
-                (
-                    vec![format!("ticketd_fold({name})"), name.into()],
-                    Some(name.into()),
-                )
+                let name = "NULLIF(saa.name, '')";
+                Ok(Sorted {
+                    join: " LEFT JOIN automation_agents saa ON saa.id = t.assigned_agent_id".into(),
+                    join_values: Vec::new(),
+                    key_columns: format!(", ticketd_fold({name}) AS _sk0, {name} AS _sk1"),
+                    order: format!(
+                        "_sk0 {direction} NULLS LAST, _sk1 {direction} NULLS LAST, t.number DESC"
+                    ),
+                    outer_order: format!(
+                        "t._sk0 {direction} NULLS LAST, t._sk1 {direction} NULLS LAST, t.number DESC"
+                    ),
+                    value: name.into(),
+                })
             }
             Some(Target::Field { id, kind }) => {
-                field_id = id;
-                let held = |path: &str| format!("(SELECT fv.value ->> '{path}' {ROW})");
+                let join = " LEFT JOIN ticket_field_values sfv ON sfv.ticket_id = t.id AND sfv.field_id = ?";
+                let join_values = vec![Value::from(id)];
                 match kind {
                     FieldType::Text | FieldType::Link => {
-                        let text = held("$.text");
-                        (
-                            vec![format!("ticketd_fold({text})"), text.clone()],
-                            Some(text),
-                        )
+                        let text = "sfv.value ->> '$.text'";
+                        Ok(Sorted {
+                            join: join.into(),
+                            join_values,
+                            key_columns: format!(", ticketd_fold({text}) AS _sk0, {text} AS _sk1"),
+                            order: format!(
+                                "_sk0 {direction} NULLS LAST, _sk1 {direction} NULLS LAST, t.number DESC"
+                            ),
+                            outer_order: format!(
+                                "t._sk0 {direction} NULLS LAST, t._sk1 {direction} NULLS LAST, t.number DESC"
+                            ),
+                            value: text.into(),
+                        })
                     }
                     FieldType::Number => {
-                        let number = held("$.number");
-                        (vec![format!("CAST({number} AS REAL)")], Some(number))
+                        let number = "sfv.value ->> '$.number'";
+                        Ok(Sorted {
+                            join: join.into(),
+                            join_values,
+                            key_columns: format!(", CAST({number} AS REAL) AS _sk0"),
+                            order: format!("_sk0 {direction} NULLS LAST, t.number DESC"),
+                            outer_order: format!("t._sk0 {direction} NULLS LAST, t.number DESC"),
+                            value: number.into(),
+                        })
                     }
-                    FieldType::Date => (vec![held("$.text")], Some(held("$.text"))),
+                    FieldType::Date => {
+                        let text = "sfv.value ->> '$.text'";
+                        Ok(Sorted {
+                            join: join.into(),
+                            join_values,
+                            key_columns: format!(", {text} AS _sk0"),
+                            order: format!("_sk0 {direction} NULLS LAST, t.number DESC"),
+                            outer_order: format!("t._sk0 {direction} NULLS LAST, t.number DESC"),
+                            value: text.into(),
+                        })
+                    }
                     FieldType::Checkbox => {
-                        let ticked = format!("(SELECT 'true' {ROW})");
-                        (vec![ticked.clone()], Some(ticked))
+                        let ticked = "CASE WHEN sfv.ticket_id IS NOT NULL THEN 'true' END";
+                        Ok(Sorted {
+                            join: join.into(),
+                            join_values,
+                            key_columns: format!(", {ticked} AS _sk0"),
+                            order: format!("_sk0 {direction} NULLS LAST, t.number DESC"),
+                            outer_order: format!("t._sk0 {direction} NULLS LAST, t.number DESC"),
+                            value: ticked.into(),
+                        })
                     }
-                    // By the options' own order. Several count by the first of them.
-                    FieldType::Single | FieldType::Multiple => {
+                    FieldType::Single => Ok(Sorted {
+                        join: format!(
+                            "{join} LEFT JOIN ticket_field_options sfo \
+                             ON sfo.id = CASE WHEN json_type(sfv.value, '$.text') = 'text' \
+                                         THEN sfv.value ->> '$.text' END \
+                             AND sfo.field_id = sfv.field_id AND sfo.trashed = 0"
+                        ),
+                        join_values,
+                        key_columns: ", sfo.position AS _sk0, sfo.id AS _sk1".into(),
+                        order: format!(
+                            "_sk0 {direction} NULLS LAST, _sk1 {direction} NULLS LAST, t.number DESC"
+                        ),
+                        outer_order: format!(
+                            "t._sk0 {direction} NULLS LAST, t._sk1 {direction} NULLS LAST, t.number DESC"
+                        ),
+                        value: "sfo.name".into(),
+                    }),
+                    FieldType::Multiple => {
                         let first = |column: &str| {
                             format!(
-                                "(SELECT o.{column} {CHOSEN} ORDER BY o.position, o.id LIMIT 1)"
+                                "CASE WHEN sfv.value IS NOT NULL THEN \
+                                 (SELECT o.{column} FROM json_tree(sfv.value) j \
+                                  JOIN ticket_field_options o ON o.id = j.value \
+                                   AND o.field_id = sfv.field_id AND o.trashed = 0 \
+                                  ORDER BY o.position, o.id LIMIT 1) END"
                             )
                         };
-                        (
-                            vec![first("position"), first("id")],
-                            Some(format!(
-                                "(SELECT group_concat(name, ', ') FROM (SELECT o.name AS name {CHOSEN} ORDER BY o.position, o.id))"
-                            )),
-                        )
+                        Ok(Sorted {
+                            join: join.into(),
+                            join_values,
+                            key_columns: format!(
+                                ", {} AS _sk0, {} AS _sk1",
+                                first("position"),
+                                first("id")
+                            ),
+                            order: format!(
+                                "_sk0 {direction} NULLS LAST, _sk1 {direction} NULLS LAST, t.number DESC"
+                            ),
+                            outer_order: format!(
+                                "t._sk0 {direction} NULLS LAST, t._sk1 {direction} NULLS LAST, t.number DESC"
+                            ),
+                            value: "CASE WHEN sfv.value IS NOT NULL THEN \
+                                    (SELECT group_concat(name, ', ') FROM \
+                                     (SELECT o.name AS name FROM json_tree(sfv.value) j \
+                                      JOIN ticket_field_options o ON o.id = j.value \
+                                       AND o.field_id = sfv.field_id AND o.trashed = 0 \
+                                      ORDER BY o.position, o.id)) END"
+                                .into(),
+                        })
                     }
-                    FieldType::Agent => return Ok(Sorted::default()),
+                    FieldType::Agent => Ok(Sorted::default()),
                 }
             }
         },
-    };
-    let bind = |sql: &str| vec![Value::from(field_id.clone()); sql.matches('?').count()];
-    let mut terms = Vec::new();
-    let mut order_values = Vec::new();
-    if let Some(first) = keys.first() {
-        terms.push(format!("{first} IS NULL"));
-        order_values.extend(bind(first));
     }
-    for key in &keys {
-        terms.push(format!("{key} {direction}"));
-        order_values.extend(bind(key));
-    }
-    terms.push("t.number DESC".into());
-    let value = value.unwrap_or_else(|| "NULL".into());
-    Ok(Sorted {
-        order: terms.join(", "),
-        order_values,
-        value_values: bind(&value),
-        value,
-    })
 }
 
 /// The field a person names, by ID or name, among those in use: the filter's Project's,
