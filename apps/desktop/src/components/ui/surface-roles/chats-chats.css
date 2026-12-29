@@ -1113,17 +1113,52 @@ button.chat-steps:hover .chat-step-command {
 .chat-option[aria-disabled="true"]:not([data-selected]) {
   color: var(--muted-foreground);
 }
-.chat-option:focus-visible {
+.chat-option:is(:focus-visible, :has(> .ui-input:focus-visible)) {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
-.chat-option > [data-slot="button-key-hint"] {
+.chat-option > :is([data-slot="button-key-hint"], .chat-option-marker) {
   border-radius: var(--radius-segment);
   background: var(--recessed);
   color: var(--muted-foreground);
   font-family: inherit;
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
+}
+.chat-option > .chat-option-marker[data-checked] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+[data-request="question"]
+  .chat-option:is(:focus-visible, :focus-within):not([aria-disabled="true"]) {
+  background: var(--recessed);
+}
+.chat-option[data-answer-field] {
+  cursor: text;
+}
+.chat-option > .ui-input {
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  outline: none;
+}
+.chat-question-asker,
+.chat-question-progress,
+[data-request="question"] .chat-request-reason {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.chat-question-asker .ui-record-link {
+  font-size: inherit;
+  line-height: inherit;
+}
+.chat-question-progress .ui-button[data-variant="secondary"] {
+  background: var(--secondary);
+}
+.chat-question-progress .ui-button[data-variant="secondary"]:hover:enabled {
+  background: var(--accent);
 }
 .chat-option small {
   color: var(--muted-foreground);

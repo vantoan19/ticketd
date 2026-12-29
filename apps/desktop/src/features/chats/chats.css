@@ -2593,7 +2593,7 @@ button.web-source-pill {
   padding: 8px;
   overflow-wrap: anywhere;
 }
-.chat-option > span:first-child:not(.ui-spin) {
+.chat-option > span:first-child:not(.ui-spin, .chat-option-marker) {
   grid-area: 1 / 2;
 }
 .chat-option
@@ -2608,6 +2608,12 @@ button.web-source-pill {
   width: 20px;
   min-height: 20px;
   margin: 0;
+}
+.chat-option > .ui-input {
+  grid-area: 1 / 2;
+  min-height: 0;
+  padding: 0;
+  resize: none;
 }
 .chat-option small {
   grid-column: 2;

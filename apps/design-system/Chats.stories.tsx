@@ -13,7 +13,13 @@ const meta = {
     },
     example: {
       control: "select",
-      options: ["question", "split approval", "described approval"],
+      options: [
+        "question",
+        "multiple questions",
+        "choose several",
+        "split approval",
+        "described approval",
+      ],
     },
   },
   tags: ["autodocs"],
@@ -24,9 +30,10 @@ const meta = {
         component: [
           "Inspect a Chat opened from Inbox. The request title receives focus and the status reads Question. Use the arrow keys and Enter, or press the numbered shortcut from the request. Escape moves to Back to Inbox.",
           "After you choose an audience, the reply stays in the local example and the status changes to Working. The Inbox keeps only outstanding requests. Open the other Chat to try the same path from its row.",
+          "Choose Multiple questions to answer in order, then use Back to edit an earlier answer. Choose Choose several to toggle options and write a custom answer. The count includes the custom answer when the field contains text.",
           "Choose Split approval to see the one-time grant, the arrow for wider grants and the Deny button. Focus the request and press 2 to allow the session, or open the arrow and review the exact grant label first. Escape closes the menu and returns focus to the arrow.",
           "Choose Described approval for numbered rows that keep the grant scope visible beside the exact command and Copy action. Pick Pending or Fail once to inspect sending and retry states.",
-          "This focused example uses the desktop request dock, WaitingCard header, Button, DropdownMenu, IconButton and Tooltip. It sends no message to a provider.",
+          "This focused example uses the desktop request dock, WaitingCard header, Button, ButtonKeyHint and Textarea for questions, and DropdownMenu, IconButton and Tooltip for approvals. It sends no message to a provider.",
           "[Request dock source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/chats/ActivityDock.tsx) · [Start from Inbox](./?path=/story/product-examples-inbox--needs-you)",
         ].join("\n\n"),
       },
