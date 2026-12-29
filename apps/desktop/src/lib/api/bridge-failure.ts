@@ -94,11 +94,13 @@ export const failureCodes = [
   "browser_unexpected_reply",
   "keychain_unavailable",
   "keychain_locked",
+  "sign_in_again",
   "connector_changed",
   "connector_damaged",
   "linear_source_changed",
   "linear_source_account_changed",
   "linear_publication_unavailable",
+  "question_queue_full",
   "failed",
 ] as const;
 export type FailureCode = (typeof failureCodes)[number];

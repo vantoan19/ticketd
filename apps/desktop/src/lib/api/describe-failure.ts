@@ -154,6 +154,8 @@ function plainCause(
       return "This computer’s keychain is unavailable. Check your keychain and try again.";
     case "keychain_locked":
       return "Unlock this computer’s keychain and try again.";
+    case "sign_in_again":
+      return "Sign in again in Settings → Plugins.";
     case "connector_changed":
       return "This connector changed while you were using it. Open Plugins again to check its sign-in.";
     case "connector_damaged":
@@ -164,6 +166,8 @@ function plainCause(
       return "Choose the ticket source’s verified sign-in in Settings → Plugins.";
     case "linear_publication_unavailable":
       return "Review Linear’s sign-in and issue creation tool in Settings → Plugins.";
+    case "question_queue_full":
+      return "This Chat already has eight open questions. Answer one before adding another.";
     case "not_configured":
       return "Configure the source before using it.";
     case "extension_crash_limit":
@@ -232,6 +236,7 @@ function nextStep(code: ReportedFailureCode): FailureDescription["action"] {
       return "reload";
     case "linear_source_account_changed":
     case "linear_publication_unavailable":
+    case "sign_in_again":
       return "reconnect";
     case "unrecognized":
     case "connector_damaged":
@@ -263,6 +268,7 @@ function nextStep(code: ReportedFailureCode): FailureDescription["action"] {
       return "choose_another";
     case "automation_run_automation_deleted":
     case "automation_unfinished":
+    case "question_queue_full":
     case "forbidden":
     case "drive_unconfigured":
     case "project_archived":
