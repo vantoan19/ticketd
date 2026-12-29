@@ -75,6 +75,7 @@ enum AdmissionPolicy {
 
 struct DeferredObservation {
     batch: Arc<ChatObservationBatch>,
+    encoded: Arc<[u8]>,
     stop_pause: bool,
     ending: Option<String>,
     retain_on_rejection: bool,
@@ -166,9 +167,10 @@ impl Journal {
         ending: Option<String>,
         policy: AdmissionPolicy,
     ) -> Result<(), String> {
-        let budget = persistence.reserve_deferred(generation, &batch)?;
+        let (budget, encoded) = persistence.reserve_deferred(generation, &batch)?;
         self.deferred.push_back(DeferredObservation {
             batch: Arc::new(batch),
+            encoded,
             ending,
             stop_pause: policy == AdmissionPolicy::StopPause,
             retain_on_rejection: policy != AdmissionPolicy::Ordinary || !self.deferred.is_empty(),
@@ -186,9 +188,10 @@ impl Journal {
         };
         self.admission_retry_at = None;
         let batch = head.batch.clone();
+        let encoded = head.encoded.clone();
         let persistence = persistence.clone();
         self.admission = Some(spawn_blocking(move || {
-            persistence.try_accept(generation, &batch)
+            persistence.try_accept(generation, &batch, Some(&encoded))
         }));
     }
 

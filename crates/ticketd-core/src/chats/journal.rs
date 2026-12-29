@@ -957,11 +957,16 @@ impl ChatJournal {
     }
 
     pub fn accept(&mut self, batch: impl Borrow<ChatObservationBatch>) -> Result<u64, Error> {
-        self.append(batch.borrow()).map_err(unavailable)
+        let payload = serde_json::to_vec(batch.borrow())
+            .map_err(|error| unavailable(error.into()))?;
+        self.append_encoded(&payload).map_err(unavailable)
     }
 
-    fn append(&mut self, batch: &ChatObservationBatch) -> Result<u64, Error> {
-        let payload = serde_json::to_vec(batch)?;
+    pub fn accept_encoded(&mut self, payload: &[u8]) -> Result<u64, Error> {
+        self.append_encoded(payload).map_err(unavailable)
+    }
+
+    fn append_encoded(&mut self, payload: &[u8]) -> Result<u64, Error> {
         self.verify_admission_target()?;
         let transaction = self
             .connection

@@ -927,6 +927,7 @@ impl Session {
             let progress = ToolProgress {
                 title: title.clone(),
                 output: String::new(),
+                tail_start: 0,
                 input: (kind == "commandExecution").then(|| detail.clone()),
             };
             child.tools.insert(id.to_owned(), progress);

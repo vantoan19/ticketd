@@ -75,6 +75,14 @@ impl PendingObservation {
 
 pub(crate) trait PendingStore: Send {
     fn accept(&mut self, generation: u64, batch: &ChatObservationBatch) -> Result<u64, Error>;
+    fn accept_encoded(
+        &mut self,
+        generation: u64,
+        batch: &ChatObservationBatch,
+        _encoded: &[u8],
+    ) -> Result<u64, Error> {
+        self.accept(generation, batch)
+    }
     fn max_batch_bytes(&self) -> usize {
         MAX_PENDING_BYTES
     }
@@ -134,6 +142,15 @@ impl PendingStore for DurableStore {
 
     fn accept(&mut self, _generation: u64, batch: &ChatObservationBatch) -> Result<u64, Error> {
         self.journal.accept(batch)
+    }
+
+    fn accept_encoded(
+        &mut self,
+        _generation: u64,
+        _batch: &ChatObservationBatch,
+        encoded: &[u8],
+    ) -> Result<u64, Error> {
+        self.journal.accept_encoded(encoded)
     }
 
     fn first(&self) -> Result<Option<PendingObservation>, Error> {
@@ -243,20 +260,16 @@ impl PendingStore for MemoryStore {
 
     fn accept(&mut self, generation: u64, batch: &ChatObservationBatch) -> Result<u64, Error> {
         let bytes = batch_bytes(batch)?;
-        if self.pending.len() >= MAX_PENDING_BATCHES || bytes > self.max_bytes - self.bytes {
-            return Err(Error::ChatJournal(LIMIT_REACHED.into()));
-        }
-        self.latest += 1;
-        self.bytes += bytes;
-        self.pending.push_back((
-            PendingObservation::Memory {
-                position: self.latest,
-                generation,
-                batch: Arc::new(batch.clone()),
-            },
-            bytes,
-        ));
-        Ok(self.latest)
+        self.accept_with_len(generation, batch, bytes)
+    }
+
+    fn accept_encoded(
+        &mut self,
+        generation: u64,
+        batch: &ChatObservationBatch,
+        encoded: &[u8],
+    ) -> Result<u64, Error> {
+        self.accept_with_len(generation, batch, encoded.len())
     }
 
     fn first(&self) -> Result<Option<PendingObservation>, Error> {
@@ -274,6 +287,31 @@ impl PendingStore for MemoryStore {
         };
         self.bytes -= bytes;
         Ok(())
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl MemoryStore {
+    fn accept_with_len(
+        &mut self,
+        generation: u64,
+        batch: &ChatObservationBatch,
+        bytes: usize,
+    ) -> Result<u64, Error> {
+        if self.pending.len() >= MAX_PENDING_BATCHES || bytes > self.max_bytes - self.bytes {
+            return Err(Error::ChatJournal(LIMIT_REACHED.into()));
+        }
+        self.latest += 1;
+        self.bytes += bytes;
+        self.pending.push_back((
+            PendingObservation::Memory {
+                position: self.latest,
+                generation,
+                batch: Arc::new(batch.clone()),
+            },
+            bytes,
+        ));
+        Ok(self.latest)
     }
 }
 
@@ -476,8 +514,9 @@ impl Persistence {
         self: &Arc<Self>,
         generation: u64,
         batch: &ChatObservationBatch,
+        encoded: Option<&[u8]>,
     ) -> Result<Admission, String> {
-        let result = self.try_accept_batch(generation, batch);
+        let result = self.try_accept_batch(generation, batch, encoded);
         if let Err(error) = &result {
             let mut replies = self.state();
             for id in batch.sub_agent_reply_ids() {
@@ -495,6 +534,7 @@ impl Persistence {
         self: &Arc<Self>,
         generation: u64,
         batch: &ChatObservationBatch,
+        encoded: Option<&[u8]>,
     ) -> Result<Admission, String> {
         if generation != self.lifecycle.workspace_generation() {
             return Err(WORKSPACE_CHANGED.into());
@@ -523,7 +563,11 @@ impl Persistence {
             }
             return Err(self.fail_admission(batch, &error));
         }
-        let position = match store.accept(generation, batch) {
+        let accepted = match encoded {
+            Some(bytes) => store.accept_encoded(generation, batch, bytes),
+            None => store.accept(generation, batch),
+        };
+        let position = match accepted {
             Ok(position) => position,
             Err(error) if error.kind() == FailureKind::WorkspaceLocked => {
                 return Ok(Admission::Busy);
@@ -549,8 +593,11 @@ impl Persistence {
         self: &Arc<Self>,
         generation: u64,
         batch: &ChatObservationBatch,
-    ) -> Result<DeferredObservationBudget, String> {
-        let bytes = batch_bytes(batch).map_err(|error| error.to_string())?;
+    ) -> Result<(DeferredObservationBudget, Arc<[u8]>), String> {
+        let encoded: Arc<[u8]> = serde_json::to_vec(batch)
+            .map_err(|error| format!("Chat history could not be encoded: {error}"))?
+            .into();
+        let bytes = encoded.len();
         let mut state = self.state();
         if generation != self.lifecycle.workspace_generation() {
             return Err(WORKSPACE_CHANGED.into());
@@ -568,11 +615,14 @@ impl Persistence {
         }
         state.deferred_batches += 1;
         state.deferred_bytes += bytes;
-        Ok(DeferredObservationBudget {
-            persistence: self.clone(),
-            epoch: state.epoch,
-            bytes,
-        })
+        Ok((
+            DeferredObservationBudget {
+                persistence: self.clone(),
+                epoch: state.epoch,
+                bytes,
+            },
+            encoded,
+        ))
     }
 
     fn fail_admission(&self, batch: &ChatObservationBatch, error: &Error) -> String {
@@ -1063,7 +1113,7 @@ mod tests {
             )
         };
         let Admission::Accepted(first) = persistence
-            .try_accept(0, &batch(&first_chat, "first"))
+            .try_accept(0, &batch(&first_chat, "first"), None)
             .unwrap()
         else {
             panic!("the journal is available for the first batch");
@@ -1086,7 +1136,10 @@ mod tests {
             assert!(waiting.committed < first);
         }
         let later = batch(&second_chat, "later");
-        assert_eq!(persistence.try_accept(0, &later).unwrap(), Admission::Busy);
+        assert_eq!(
+            persistence.try_accept(0, &later, None).unwrap(),
+            Admission::Busy
+        );
         assert!(confirmations.borrow().admission_failure.is_none());
         assert_eq!(persistence.state().accepted, first);
 
@@ -1094,7 +1147,7 @@ mod tests {
         let oversized = batch(&second_chat, &"x".repeat(1024));
         let failure = timeout(Duration::from_secs(10), async {
             loop {
-                match persistence.try_accept(0, &oversized) {
+                match persistence.try_accept(0, &oversized, None) {
                     Ok(Admission::Busy) => tokio::task::yield_now().await,
                     Ok(Admission::Accepted(_)) => panic!("an oversized batch cannot be accepted"),
                     Err(error) => break error,
@@ -1122,7 +1175,7 @@ mod tests {
         persistence.retry_admission().unwrap();
         let later = timeout(Duration::from_secs(10), async {
             loop {
-                match persistence.try_accept(0, &later).unwrap() {
+                match persistence.try_accept(0, &later, None).unwrap() {
                     Admission::Accepted(position) => break position,
                     Admission::Busy => tokio::task::yield_now().await,
                 }
@@ -1179,7 +1232,7 @@ mod tests {
                 from_harness: true,
             }],
         );
-        let Admission::Accepted(position) = persistence.try_accept(0, &batch).unwrap() else {
+        let Admission::Accepted(position) = persistence.try_accept(0, &batch, None).unwrap() else {
             panic!("the local journal can record history while the Workspace is busy");
         };
         let mut confirmations = persistence.confirmations();
@@ -1260,7 +1313,7 @@ mod tests {
             }],
         );
         // Workspace generation has not been refreshed yet; try_accept must still refuse it.
-        let error = persistence.try_accept(0, &batch).unwrap_err();
+        let error = persistence.try_accept(0, &batch, None).unwrap_err();
         assert!(error.contains("local Chat journal"), "{error}");
         assert!(
             persistence

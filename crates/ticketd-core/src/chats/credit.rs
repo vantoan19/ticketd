@@ -669,28 +669,43 @@ pub(super) fn writing_agents_at_work(
     connection: &Connection,
     tickets: &BTreeMap<String, String>,
 ) -> Result<HashMap<String, Vec<TicketWritingAgent>>, Error> {
+    if tickets.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let any_active: bool = connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM chat_turns WHERE state = 'active')
+                 OR EXISTS(SELECT 1 FROM chat_sub_agent_runs WHERE state = 'running' AND terminal_only = 0)",
+        )?
+        .query_row([], |row| row.get(0))?;
+    if !any_active {
+        return Ok(tickets.keys().map(|id| (id.clone(), Vec::new())).collect());
+    }
     // Keep a group even for tickets with no writes. Within a batch, json_each keys
     // index these groups in the same order as the map's ticket IDs.
     let mut requested: Vec<_> = (0..tickets.len()).map(|_| Vec::new()).collect();
-    if !tickets.is_empty() {
-        let mut statement = connection.prepare(TICKET_WRITES)?;
-        let mut keys = tickets.keys();
-        for batch in requested.chunks_mut(TICKETS_PER_WRITE_QUERY) {
-            let ids = serde_json::to_string(&keys.by_ref().take(batch.len()).collect::<Vec<_>>())?;
-            let mut rows = statement.query(params![ids, Null, Null, false, true])?;
-            while let Some(row) = rows.next()? {
-                let index = row.get::<_, usize>(5)?;
-                batch[index].push(write_from_row(row)?);
-            }
+    let mut statement = connection.prepare_cached(TICKET_WRITES)?;
+    let mut keys = tickets.keys();
+    for batch in requested.chunks_mut(TICKETS_PER_WRITE_QUERY) {
+        let ids = serde_json::to_string(&keys.by_ref().take(batch.len()).collect::<Vec<_>>())?;
+        let mut rows = statement.query(params![ids, Null, Null, false, true])?;
+        while let Some(row) = rows.next()? {
+            let index = row.get::<_, usize>(5)?;
+            batch[index].push(write_from_row(row)?);
         }
     }
+    drop(statement);
     let placings = Placing::load(connection, requested.iter().flatten())?;
+    let mut running_cache: HashMap<(String, Option<String>), bool> = HashMap::new();
     tickets
         .iter()
         .zip(requested)
         .map(|((id, reference), writes)| {
             let credits = place_writes(writes, reference, &placings);
-            Ok((id.clone(), agents_for_credits(connection, credits)?))
+            Ok((
+                id.clone(),
+                agents_for_credits_cached(connection, credits, &mut running_cache)?,
+            ))
         })
         .collect()
 }
@@ -698,6 +713,15 @@ pub(super) fn writing_agents_at_work(
 fn agents_for_credits(
     connection: &Connection,
     credits: TicketWriteCredits,
+) -> Result<Vec<TicketWritingAgent>, Error> {
+    let mut running_cache = HashMap::new();
+    agents_for_credits_cached(connection, credits, &mut running_cache)
+}
+
+fn agents_for_credits_cached(
+    connection: &Connection,
+    credits: TicketWriteCredits,
+    running_cache: &mut HashMap<(String, Option<String>), bool>,
 ) -> Result<Vec<TicketWritingAgent>, Error> {
     let mut every: Vec<&ChatWriteCredit> = credits
         .statuses
@@ -710,24 +734,32 @@ fn agents_for_credits(
     agents
         .into_iter()
         .map(|credit| {
-            let running = match &credit.sub_agent {
-                Some(native_id) => connection
-                    .prepare_cached(
-                        "SELECT r.state = 'running' FROM chat_sub_agent_runs r
-                         JOIN chat_sub_agents s ON s.id = r.sub_agent_id
-                         WHERE s.chat_id = ?1 AND s.native_id = ?2 AND r.terminal_only = 0
-                         ORDER BY r.run DESC LIMIT 1",
-                    )?
-                    .query_row(params![credit.chat_id, native_id], |row| row.get(0))
-                    .optional()?
-                    .unwrap_or(false),
-                None => connection
-                    .prepare_cached(
-                        "SELECT EXISTS(
-                             SELECT 1 FROM chat_turns WHERE chat_id = ?1 AND state = 'active'
-                         )",
-                    )?
-                    .query_row([&credit.chat_id], |row| row.get(0))?,
+            let key = (credit.chat_id.clone(), credit.sub_agent.clone());
+            let running = match running_cache.get(&key) {
+                Some(cached) => *cached,
+                None => {
+                    let value = match &credit.sub_agent {
+                        Some(native_id) => connection
+                            .prepare_cached(
+                                "SELECT r.state = 'running' FROM chat_sub_agent_runs r
+                                 JOIN chat_sub_agents s ON s.id = r.sub_agent_id
+                                 WHERE s.chat_id = ?1 AND s.native_id = ?2 AND r.terminal_only = 0
+                                 ORDER BY r.run DESC LIMIT 1",
+                            )?
+                            .query_row(params![credit.chat_id, native_id], |row| row.get(0))
+                            .optional()?
+                            .unwrap_or(false),
+                        None => connection
+                            .prepare_cached(
+                                "SELECT EXISTS(
+                                     SELECT 1 FROM chat_turns WHERE chat_id = ?1 AND state = 'active'
+                                 )",
+                            )?
+                            .query_row([&credit.chat_id], |row| row.get(0))?,
+                    };
+                    running_cache.insert(key, value);
+                    value
+                }
             };
             Ok(TicketWritingAgent {
                 chat_id: credit.chat_id.clone(),

@@ -122,6 +122,7 @@ enum RequestKind {
 struct ToolProgress {
     title: String,
     output: String,
+    tail_start: usize,
     input: Option<ProviderDetail>,
 }
 
@@ -709,6 +710,7 @@ impl Session {
             let progress = ToolProgress {
                 title: title.clone(),
                 output: String::new(),
+                tail_start: 0,
                 input: (kind == "commandExecution").then(|| detail.clone()),
             };
             self.tools.insert(id.to_owned(), progress);
@@ -1014,22 +1016,32 @@ fn progress_output(
     let progress = tools.entry(item.to_owned()).or_insert(ToolProgress {
         title: "Command".to_owned(),
         output: String::new(),
+        tail_start: 0,
         input: None,
     });
     progress.output.push_str(delta);
-    let mut excess = progress
-        .output
-        .len()
-        .saturating_sub(MAX_LIVE_TOOL_OUTPUT_BYTES);
-    while !progress.output.is_char_boundary(excess) {
-        excess += 1;
+    let active_len = progress.output.len().saturating_sub(progress.tail_start);
+    if active_len > MAX_LIVE_TOOL_OUTPUT_BYTES {
+        let mut next_start = progress
+            .output
+            .len()
+            .saturating_sub(MAX_LIVE_TOOL_OUTPUT_BYTES);
+        while !progress.output.is_char_boundary(next_start) {
+            next_start += 1;
+        }
+        progress.tail_start = next_start;
     }
-    progress.output.drain(..excess);
+    // Compact only once the discarded prefix matches the live window, keeping
+    // outputDelta amortized O(1) instead of memmoving 64 KiB on every line.
+    if progress.tail_start >= MAX_LIVE_TOOL_OUTPUT_BYTES {
+        progress.output.drain(..progress.tail_start);
+        progress.tail_start = 0;
+    }
     // ponytail: each delta re-sends the bounded live tail (64 KiB at most); send
     // increments if profiling in #267 shows this matters.
     (
         progress.title.clone(),
-        progress.output.clone(),
+        progress.output[progress.tail_start..].to_owned(),
         progress.input.clone(),
     )
 }
