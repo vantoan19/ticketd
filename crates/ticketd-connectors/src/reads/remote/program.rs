@@ -86,7 +86,7 @@ impl RemoteRead {
         let offered = if call.is_none() {
             self.searchable_tools()
         } else {
-            self.tools()
+            self.reviewed_reads()
         };
         let tools = self.live(offered, binding, &program.tools());
         let Some(call) = call else {

@@ -85,6 +85,10 @@ impl RemoteConnector for Notion {
         notion_tool(tool).map_or(ToolKind::Change, |tool| tool.kind)
     }
 
+    fn can_read_back(&self, tool: &str) -> bool {
+        comparison_tool(tool).is_some()
+    }
+
     fn supports(&self, tool: &str, input_schema: &Value) -> bool {
         // A permissive schema accepting unknown keys does not establish that Notion
         // implements them. Require explicit support, especially for privacy and deletion.
@@ -355,6 +359,10 @@ impl RemoteConnector for Notion {
     }
 }
 
+fn comparison_tool(tool: &str) -> Option<&'static str> {
+    (tool == UPDATE).then_some(FETCH)
+}
+
 fn page_input() -> Value {
     json!({"type":"string","description":"A Notion page link or page ID."})
 }
@@ -601,7 +609,9 @@ fn update(input: Input) -> Result<PreparedChange, ReadError> {
     Ok(PreparedChange {
         action: UPDATE_ACTION.into(),
         comparison: Some(ComparisonSource {
-            tool: FETCH.into(),
+            tool: comparison_tool(UPDATE)
+                .ok_or_else(comparison_missing)?
+                .into(),
             input: object(json!({"id":id})),
         }),
         preview: None,

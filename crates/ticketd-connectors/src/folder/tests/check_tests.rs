@@ -1,6 +1,14 @@
 use super::*;
 use std::{io::Write, os::unix::fs::PermissionsExt};
-use ticketd_core::{connector_setup::ProgramAccount, plugins::CheckState};
+use ticketd_core::{
+    ChatObservation, NewChat,
+    app_channel::AppReply,
+    connector_calls::{CallPage, ConnectorAction, ToolChoice},
+    connector_setup::ProgramAccount,
+    plugins::CheckState,
+};
+
+use crate::reads::{ReadAdmission, ReadCaller};
 
 #[tokio::test]
 async fn installed_check_runs_only_safe_reads_with_the_saved_binding() {
@@ -14,7 +22,12 @@ async fn installed_check_runs_only_safe_reads_with_the_saved_binding() {
         "$schema":"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
         "mcpServers":{"fixture":{"type":"stdio","command":"./server","extensions":{"dev.ticketd":{
             "signIn":{"CHECK_KEY":{"title":"Key","secret":true},"CHECK_SITE":{"title":"Site","secret":false}},
-            "tickets":{"place":"Project"}
+            "tickets":{"place":"Project"},
+            "tools":{
+                "write_change":{"kind":"change","now":"read_now"},
+                "write_other":{"kind":"change","now":"read_check"},
+                "read_check":{"kind":"read"}
+            }
         }}}}
     }"#).unwrap();
     let empty = json!({"type":"object"});
@@ -27,7 +40,13 @@ async fn installed_check_runs_only_safe_reads_with_the_saved_binding() {
         ("read_check", true, empty.clone()),
         ("read_with_input", true, required("id")),
         ("_internal", true, empty.clone()),
-        ("write_change", false, empty.clone()),
+        (
+            "write_change",
+            false,
+            json!({"type":"object","properties":{"id":{"type":"string"}}}),
+        ),
+        ("read_now", true, required("id")),
+        ("write_other", false, empty.clone()),
         ("tickets_me", true, empty.clone()),
         ("tickets_places", true, empty),
         ("tickets_list", true, required("place")),
@@ -63,13 +82,13 @@ async fn installed_check_runs_only_safe_reads_with_the_saved_binding() {
     let db = fixture.path().join("workspace.sqlite3");
     drop(Workspace::open(&db).unwrap());
     let session = WorkspaceSession::for_file_with_memory_keys(db).unwrap();
-    let broker = crate::reads::ReadBroker::new(
+    let broker = Arc::new(crate::reads::ReadBroker::new(
         Arc::new({
             let session = session.clone();
             move || session.workspace()
         }),
         Default::default(),
-    );
+    ));
     let adapter = FolderRemote::new(
         registry.clone(),
         approved.clone(),
@@ -137,6 +156,132 @@ async fn installed_check_runs_only_safe_reads_with_the_saved_binding() {
         .unwrap();
     assert_eq!(creation.key.kind, ToolKind::Change);
     assert!(creation.review.is_none());
+    let agent = session
+        .write(|workspace| workspace.create_new_automation_agent())
+        .unwrap();
+    let automation =
+        serde_json::to_value(broker.automation_connectors(&agent.id).unwrap()).unwrap();
+    let connector = automation
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id.as_str())
+        .unwrap();
+    let tools = connector["tools"].as_array().unwrap();
+    assert!(tools.iter().any(|tool| tool["tool"] == "tickets_create"));
+    assert!(
+        !tools
+            .iter()
+            .any(|tool| tool["tool"] == "read_now" || tool["tool"] == "tickets_me")
+    );
+
+    let change = broker
+        .tool_settings(id.as_str())
+        .unwrap()
+        .into_iter()
+        .find(|setting| setting.key.tool == "write_change")
+        .unwrap();
+    broker
+        .choose_tools(
+            id.as_str(),
+            ToolKind::Change,
+            Some(change.key),
+            ToolChoice::Allow,
+        )
+        .unwrap();
+
+    let chat = session
+        .write(|workspace| {
+            let chat = workspace.create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: fixture.path().display().to_string(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )?;
+            workspace.record_chat_observations(
+                &chat.id,
+                vec![ChatObservation::TurnStarted {
+                    turn_id: "test-turn".into(),
+                    native_turn_id: None,
+                    origin: None,
+                }],
+            )?;
+            Ok(chat.id)
+        })
+        .unwrap();
+    let admission = ReadAdmission {
+        caller: ReadCaller {
+            chat_id: chat,
+            participant_id: None,
+            run_id: None,
+            agent_id: None,
+            advice_lead_chat_id: None,
+        },
+        while_current: Arc::new(|effect| {
+            effect();
+            true
+        }),
+        change_approval: None,
+        unattended_refusal: None,
+    };
+    let search = ConnectorAction::Tools {
+        words: String::new(),
+    }
+    .command()
+    .unwrap();
+    let AppReply::Success { output } = broker.clone().answers(admission.clone(), search).await
+    else {
+        panic!("expected the public tool list");
+    };
+    let visible: Vec<_> = output
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["tool"].as_str().unwrap())
+        .collect();
+    assert!(visible.contains(&"write_change"));
+    assert!(visible.contains(&"read_check"));
+    assert!(!visible.contains(&"read_now"));
+    assert!(!visible.iter().any(|name| name.starts_with("tickets_")));
+
+    let call = |tool: &str| {
+        ConnectorAction::Call {
+            connector: id.as_str().into(),
+            tool: tool.into(),
+            input: Input::new(),
+            set: Vec::new(),
+            again: false,
+        }
+        .command()
+        .unwrap()
+    };
+    for private in ["tickets_me", "tickets_create", "read_now"] {
+        let reply = broker
+            .clone()
+            .answers(admission.clone(), call(private))
+            .await;
+        let AppReply::Success { output } = reply else {
+            panic!("expected denial for {private}: {reply:?}");
+        };
+        let page: CallPage = serde_json::from_value(output).unwrap();
+        assert!(
+            page.why.unwrap().contains("no reviewed read tool"),
+            "{private}"
+        );
+    }
+    let invalid = broker
+        .clone()
+        .answers(admission, call("write_change"))
+        .await;
+    assert!(
+        matches!(invalid, AppReply::Error { ref code, .. } if code == "invalid_input"),
+        "{invalid:?}"
+    );
+    assert!(!calls.exists());
 
     let findings = broker
         .check_connection(id.as_str(), Some(&approval), None)
@@ -146,12 +291,47 @@ async fn installed_check_runs_only_safe_reads_with_the_saved_binding() {
         "read_check\ntickets_me\ntickets_places\ntickets_list\ntickets_get\ntickets_comments\n",
         "{findings:?}",
     );
+    let failed: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.state == CheckState::Fix)
+        .collect();
+    assert_eq!(failed.len(), 1, "{findings:?}");
+    assert_eq!(failed[0].tool.as_deref(), Some("read_check"));
     assert_eq!(
-        findings
-            .iter()
-            .filter(|finding| finding.state == CheckState::Fix)
-            .count(),
-        1
+        failed[0].message,
+        "Continue without using this connector result."
+    );
+    let source_samples: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.state == CheckState::Passed)
+        .filter_map(|finding| finding.tool.as_deref())
+        .filter(|tool| tool.starts_with("tickets_"))
+        .collect();
+    assert_eq!(
+        source_samples,
+        [
+            "tickets_me",
+            "tickets_places",
+            "tickets_list",
+            "tickets_get",
+            "tickets_comments"
+        ]
+    );
+
+    fs::write(calls.with_file_name("expanded"), "").unwrap();
+    let expanded = broker
+        .check_connection(id.as_str(), Some(&approval), None)
+        .await;
+    assert_eq!(expanded.len(), 1, "{expanded:?}");
+    assert_eq!(expanded[0].state, CheckState::Fix);
+    assert!(
+        expanded[0].message.contains("live tools changed"),
+        "{expanded:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(&calls).unwrap(),
+        "read_check\ntickets_me\ntickets_places\ntickets_list\ntickets_get\ntickets_comments\n",
+        "the check did not sample the newly advertised tool",
     );
     let report = serde_json::to_string(&findings).unwrap();
     assert!(!report.contains("private-fixture-key"));
@@ -166,7 +346,13 @@ while IFS= read -r request; do
     method=$(printf '%s\n' "$request" | /usr/bin/sed -E 's/.*"method":"([^"]+)".*/\1/')
     case "$method" in
         initialize) result='{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"fixture","version":"1"}}';;
-        tools/list) result="{\"tools\":$TOOLS}";;
+        tools/list)
+            advertised="$TOOLS"
+            if [ -f "$PLUGIN_DATA/expanded" ]; then
+                extra='{"name":"new_read","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}}'
+                advertised="${TOOLS%]}, $extra]"
+            fi
+            result="{\"tools\":$advertised}";;
         tools/call)
             name=$(printf '%s\n' "$request" | /usr/bin/sed -E 's/.*"name":"([^"]+)".*/\1/')
             printf '%s\n' "$name" >> "$PLUGIN_DATA/calls"

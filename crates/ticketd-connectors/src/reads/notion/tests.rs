@@ -315,3 +315,93 @@ fn an_explicit_destination_and_page_comment_prepare_exact_approval_inputs() {
         })
     );
 }
+
+#[test]
+fn automation_inventory_reports_which_notion_changes_read_the_item_back() {
+    use std::sync::Arc;
+
+    use ticketd_core::{
+        Workspace, WorkspaceSession,
+        connector_setup::{Account, BrowserClientAuth, BrowserGrant, ToolShape},
+    };
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("workspace.sqlite3");
+    drop(Workspace::open(&path).unwrap());
+    let session = WorkspaceSession::for_file_with_memory_keys(path).unwrap();
+    let checked = session
+        .read(|workspace| {
+            let sign_in =
+                workspace.begin_plugin_connector_browser_sign_in(PluginConnectorId::Notion)?;
+            let tool = |name: &str, kind, properties| ToolShape {
+                name: name.into(),
+                kind,
+                input: schema(properties, &[]),
+                output: None,
+            };
+            sign_in.check_with_account(
+                Notion::ADDRESS,
+                BrowserGrant {
+                    resource: Notion::ADDRESS.into(),
+                    token_endpoint: "https://example.test/token".into(),
+                    revocation_endpoint: None,
+                    client_id: "fixture-client".into(),
+                    client_secret: None,
+                    auth_method: BrowserClientAuth::None,
+                    access_token: "fixture-access-token".into(),
+                    refresh_token: None,
+                    expires_at: None,
+                },
+                Account {
+                    id: "fixture-person".into(),
+                    name: "Fixture Person".into(),
+                    workspace_id: "fixture-workspace".into(),
+                    workspace: "Fixture Workspace".into(),
+                },
+                vec![
+                    tool(FETCH, ToolKind::Read, json!({"id": {}})),
+                    tool(
+                        CREATE,
+                        ToolKind::Change,
+                        json!({"pages": {}, "parent": {}, "creation_mode": {}}),
+                    ),
+                    tool(
+                        UPDATE,
+                        ToolKind::Change,
+                        json!({
+                            "page_id": {}, "command": {}, "content_updates": {},
+                            "allow_deleting_content": {"type":"boolean"}
+                        }),
+                    ),
+                    tool(
+                        COMMENT,
+                        ToolKind::Send,
+                        json!({"page_id": {}, "markdown": {}}),
+                    ),
+                ],
+            )
+        })
+        .unwrap();
+    let agent = session
+        .write(|workspace| {
+            workspace.complete_plugin_connector_sign_in(checked)?;
+            workspace.create_new_automation_agent()
+        })
+        .unwrap();
+    let broker =
+        crate::reads::ReadBroker::new(Arc::new(move || session.workspace()), Default::default());
+    broker.register_remote_connector(Arc::new(Notion), true);
+
+    let inventory = serde_json::to_value(broker.automation_connectors(&agent.id).unwrap()).unwrap();
+    let notion = inventory
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|connector| connector["id"] == "notion")
+        .unwrap();
+    let tools = notion["tools"].as_array().unwrap();
+    for (name, can_read_back) in [(UPDATE, true), (CREATE, false), (COMMENT, false)] {
+        let tool = tools.iter().find(|tool| tool["tool"] == name).unwrap();
+        assert_eq!(tool["can_read_back"], can_read_back, "{name}");
+    }
+}

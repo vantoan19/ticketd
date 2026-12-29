@@ -52,7 +52,7 @@ impl ReadBroker {
         })
     }
 
-    pub(super) fn saved_tool_settings(
+    pub(super) fn automation_tool_settings(
         &self,
         workspace: &Workspace,
         connector: &str,
@@ -61,6 +61,11 @@ impl ReadBroker {
         Ok(self
             .saved_reviews(workspace, connector, server.as_deref())?
             .into_iter()
+            .filter(|(setting, _)| {
+                server
+                    .as_ref()
+                    .is_none_or(|server| server.allows_automation_setting(&setting.key.tool))
+            })
             .map(|(setting, _)| setting)
             .collect())
     }

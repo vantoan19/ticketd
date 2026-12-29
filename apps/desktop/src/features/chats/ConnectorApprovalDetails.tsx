@@ -182,7 +182,7 @@ export function ConnectorApprovalWarnings({
       ? preview.markdown
       : "";
   const warnings = approvalWarnings(markdown, approval.exact, approval.place);
-  if (preview?.kind === "delete")
+  if (approval.irreversible || preview?.kind === "delete")
     warnings.unshift("This delete can’t be undone.");
   if (preview?.kind === "change" && approval.before === null) {
     warnings.unshift(
