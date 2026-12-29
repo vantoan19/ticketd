@@ -289,7 +289,7 @@ export function ConnectorDialog({
         connecting
           ? browserWaiting
             ? "Allow ticketd in the browser window that opened."
-            : browserStage === "connected"
+            : browserStep?.stage === "connected"
               ? browserStep.connector.status === "session_only"
                 ? "This sign-in lasts until ticketd closes."
                 : undefined
