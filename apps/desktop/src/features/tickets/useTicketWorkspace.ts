@@ -1134,7 +1134,8 @@ export function useTicketWorkspace(
     },
     [prime],
   );
-  const listTickets = ticketListState.value?.tickets ?? EMPTY_TICKETS;
+  const listTickets =
+    (layoutReady && ticketListState.value?.tickets) || EMPTY_TICKETS;
   const boardTickets = useMemo(
     () =>
       layout === "board"
@@ -1255,7 +1256,8 @@ export function useTicketWorkspace(
   const listKnown =
     layout === "board"
       ? boardCounts !== null
-      : ticketListState.status === "ready" &&
+      : layoutReady &&
+        ticketListState.status === "ready" &&
         (trash || statusCountsState.status === "ready");
   const listFailure =
     layoutFailure ??
@@ -1278,7 +1280,7 @@ export function useTicketWorkspace(
   const retryStatusLayout = statusLayoutRead.retry;
   const retryLayout = !layoutReady || layoutFailure !== null;
   const retryList = useCallback(async () => {
-    if (retryLayout) {
+    if (retryLayout && !listActive) {
       await retryStatusLayout();
       return;
     }
@@ -1295,6 +1297,7 @@ export function useTicketWorkspace(
       return;
     }
     await Promise.all([
+      ...(retryLayout ? [retryStatusLayout()] : []),
       ticketListState.retry(),
       ...(trash
         ? []
@@ -1306,6 +1309,7 @@ export function useTicketWorkspace(
     ]);
   }, [
     layout,
+    listActive,
     retryLayout,
     retryStatusLayout,
     retryBoardFailed,

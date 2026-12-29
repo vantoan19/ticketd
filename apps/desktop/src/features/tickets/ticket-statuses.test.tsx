@@ -198,6 +198,7 @@ beforeEach(() => {
       if (command === "list_plans") return [];
       const filter = args?.filter;
       if (command === "find_ticket_rows" && filter) {
+        if (failStatusCatalog) throw new Error("List unavailable");
         const rows = matching(filter).map((item) => ({
           ...compactFixture(item),
           project_status: item.project_status,
@@ -778,8 +779,11 @@ test("All tickets fetches rows and counts while the status catalog loads", async
   pendingCatalog = catalog.promise;
   await open();
   const calls = bridge.invoke.mock.calls.slice();
+  const prematureRow = screen.queryByRole("button", { name: /Ticket 1/ });
   catalog.resolve();
   await settle();
+  expect(prematureRow).toBeNull();
+  expect(screen.getByRole("button", { name: /Ticket 1/ })).toBeTruthy();
   expect(calls).toContainEqual(["workspace_status_columns"]);
   for (const read of ["find_ticket_rows", "count_tickets"]) {
     expect(calls).toContainEqual([
@@ -791,7 +795,7 @@ test("All tickets fetches rows and counts while the status catalog loads", async
   }
 });
 
-test("Retry loads the Workspace catalog when the initial All tickets read fails", async () => {
+test("Retry recovers the Workspace catalog and List together after a failed initial read", async () => {
   sharingProject = true;
   sharedBoard = true;
   workspaceStatuses = statuses;
