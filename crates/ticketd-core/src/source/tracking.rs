@@ -2938,7 +2938,7 @@ impl Workspace {
              LEFT JOIN external_identities i ON i.ticket_id = o.ticket_id \
              WHERE t.trashed = 0{conditions} GROUP BY i.provider"
         );
-        let mut statement = self.connection.prepare(&sql)?;
+        let mut statement = self.connection.prepare_cached(&sql)?;
         let rows = statement
             .query_map(rusqlite::params_from_iter(values), |row| {
                 Ok((row.get::<_, Option<String>>(0)?, row.get::<_, u64>(1)?))

@@ -350,6 +350,81 @@ pub(crate) fn trashed_column(order: TicketOrder) -> &'static str {
     }
 }
 
+fn has_non_status_filters(filter: &TicketFilter) -> bool {
+    !filter.query.is_empty()
+        || filter.project.is_some()
+        || filter.unlinked
+        || filter.plan.is_some()
+        || !filter.tags.is_empty()
+        || !filter.tag_ids.is_empty()
+        || !filter.tag_groups.is_empty()
+        || filter.availability.is_some()
+        || filter.family.is_some()
+        || filter.source.is_some()
+}
+
+fn effective_order(filter: &TicketFilter) -> TicketOrder {
+    if filter.status.is_some() {
+        TicketOrder::Newest
+    } else {
+        filter.order
+    }
+}
+
+fn trashed_column_for(filter: &TicketFilter, order: TicketOrder) -> &'static str {
+    if filter.plan.is_some() {
+        "t.trashed"
+    } else {
+        trashed_column(order)
+    }
+}
+
+fn workflow_bucketed_sql(columns: &str) -> String {
+    let arms: Vec<String> = Status::WORKFLOW_ORDER
+        .iter()
+        .enumerate()
+        .map(|(index, status)| {
+            let prior_sum = if index == 0 {
+                "0".to_owned()
+            } else {
+                let prior: Vec<String> = Status::WORKFLOW_ORDER[..index]
+                    .iter()
+                    .map(|prev| format!("'{prev}'"))
+                    .collect();
+                format!(
+                    "COALESCE((SELECT SUM(n) FROM c WHERE status IN ({})), 0)",
+                    prior.join(", ")
+                )
+            };
+            let cur_cnt = format!("COALESCE((SELECT n FROM c WHERE status = '{status}'), 0)");
+            format!(
+                "SELECT * FROM (
+                    SELECT {columns} FROM tickets t
+                    WHERE +t.trashed = 0 AND t.status = '{status}'
+                    ORDER BY t.number DESC
+                    LIMIT CASE WHEN {cur_cnt} > 0 AND {prior_sum} < (?1 + ?2) AND ({prior_sum} + {cur_cnt}) > ?2
+                               THEN (?1 + ?2 - MAX(?2, {prior_sum})) ELSE 0 END
+                    OFFSET MAX(0, ?2 - {prior_sum})
+                )"
+            )
+        })
+        .collect();
+    format!(
+        "WITH c(status, n) AS MATERIALIZED (SELECT status, COUNT(*) FROM tickets WHERE trashed = 0 GROUP BY status) {}",
+        arms.join(" UNION ALL ")
+    )
+}
+
+fn fixed_status_sql(columns: &str) -> String {
+    format!(
+        "SELECT {columns} FROM tickets t
+         WHERE +t.trashed = 0 AND t.status = ?1
+         ORDER BY t.number DESC
+         LIMIT CASE WHEN EXISTS (SELECT 1 FROM tickets e WHERE e.trashed = 0 AND e.status = ?1) THEN ?2 ELSE 0 END
+         OFFSET ?3"
+    )
+}
+
 /// What a search for some text reads. A trigram index can only narrow a search for three
 /// or more characters; a shorter one matches only what every row shows, the title (and
 /// for `search_tickets` the reference), instead of reading every body.
@@ -499,22 +574,45 @@ impl Workspace {
     /// Each individual tag and every active group must match.
     pub fn find_tickets(&self, filter: &TicketFilter) -> Result<Vec<Ticket>, Error> {
         read_scope::run(&self.connection, |connection| {
-            let (conditions, mut values) = self.filter_conditions(filter)?;
-            let trashed = trashed_column(filter.order);
-            let mut sql = format!(
-                "SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, {}, t.number AS local_number FROM tickets t WHERE {trashed} = 0{conditions}",
+            let columns = format!(
+                "t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, {}, t.number AS local_number",
                 crate::readiness::indicator_sql("t")
             );
-            match filter.order {
-                TicketOrder::Newest => sql.push_str(" ORDER BY t.number DESC"),
-                TicketOrder::Workflow => sql.push_str(&format!(
-                    " ORDER BY {}, t.number DESC",
-                    Status::workflow_order_sql("t.status")
-                )),
-            }
-            sql.push_str(" LIMIT ? OFFSET ?");
-            values.push(i64::from(filter.limit.clamp(1, 100)).into());
-            values.push(i64::from(filter.offset).into());
+            let limit = i64::from(filter.limit.clamp(1, 100));
+            let offset = i64::from(filter.offset);
+            let (sql, values): (String, Vec<Value>) = if filter.order == TicketOrder::Workflow
+                && filter.status.is_none()
+                && !has_non_status_filters(filter)
+            {
+                (
+                    workflow_bucketed_sql(&columns),
+                    vec![limit.into(), offset.into()],
+                )
+            } else if let Some(status) = filter.status
+                && !has_non_status_filters(filter)
+            {
+                (
+                    fixed_status_sql(&columns),
+                    vec![status.to_string().into(), limit.into(), offset.into()],
+                )
+            } else {
+                let (conditions, mut values) = self.filter_conditions(filter)?;
+                let order = effective_order(filter);
+                let trashed = trashed_column_for(filter, order);
+                let mut sql =
+                    format!("SELECT {columns} FROM tickets t WHERE {trashed} = 0{conditions}");
+                match order {
+                    TicketOrder::Newest => sql.push_str(" ORDER BY t.number DESC"),
+                    TicketOrder::Workflow => sql.push_str(&format!(
+                        " ORDER BY {}, t.number DESC",
+                        Status::workflow_order_sql("t.status")
+                    )),
+                }
+                sql.push_str(" LIMIT ? OFFSET ?");
+                values.push(limit.into());
+                values.push(offset.into());
+                (sql, values)
+            };
             let mut statement = connection.prepare_cached(&sql)?;
             let mut tickets = statement
                 .query_map(params_from_iter(values), listed_ticket_from_row)?
@@ -552,23 +650,46 @@ impl Workspace {
         look_ahead: bool,
     ) -> Result<TicketRowPage, Error> {
         let limit = filter.limit.clamp(1, 100);
+        let fetch_limit = i64::from(limit) + i64::from(look_ahead);
+        let offset = i64::from(filter.offset);
         read_scope::run(&self.connection, |connection| {
-            let (conditions, mut values) = self.filter_conditions(filter)?;
-            let trashed = trashed_column(filter.order);
-            let mut sql = format!(
-                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number FROM tickets t WHERE {trashed} = 0{conditions}",
+            let columns = format!(
+                "t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number",
                 crate::readiness::indicator_sql("t")
             );
-            match filter.order {
-                TicketOrder::Newest => sql.push_str(" ORDER BY t.number DESC"),
-                TicketOrder::Workflow => sql.push_str(&format!(
-                    " ORDER BY {}, t.number DESC",
-                    Status::workflow_order_sql("t.status")
-                )),
-            }
-            sql.push_str(" LIMIT ? OFFSET ?");
-            values.push((i64::from(limit) + i64::from(look_ahead)).into());
-            values.push(i64::from(filter.offset).into());
+            let (sql, values): (String, Vec<Value>) = if filter.order == TicketOrder::Workflow
+                && filter.status.is_none()
+                && !has_non_status_filters(filter)
+            {
+                (
+                    workflow_bucketed_sql(&columns),
+                    vec![fetch_limit.into(), offset.into()],
+                )
+            } else if let Some(status) = filter.status
+                && !has_non_status_filters(filter)
+            {
+                (
+                    fixed_status_sql(&columns),
+                    vec![status.to_string().into(), fetch_limit.into(), offset.into()],
+                )
+            } else {
+                let (conditions, mut values) = self.filter_conditions(filter)?;
+                let order = effective_order(filter);
+                let trashed = trashed_column_for(filter, order);
+                let mut sql =
+                    format!("SELECT {columns} FROM tickets t WHERE {trashed} = 0{conditions}");
+                match order {
+                    TicketOrder::Newest => sql.push_str(" ORDER BY t.number DESC"),
+                    TicketOrder::Workflow => sql.push_str(&format!(
+                        " ORDER BY {}, t.number DESC",
+                        Status::workflow_order_sql("t.status")
+                    )),
+                }
+                sql.push_str(" LIMIT ? OFFSET ?");
+                values.push(fetch_limit.into());
+                values.push(offset.into());
+                (sql, values)
+            };
             let mut statement = connection.prepare_cached(&sql)?;
             let mut rows = statement
                 .query_map(params_from_iter(values), |row| {
@@ -621,39 +742,63 @@ impl Workspace {
         prerequisites: bool,
     ) -> Result<TicketMetadataPage, Error> {
         read_scope::run(&self.connection, |tx| {
-            let (conditions, mut values) = self.filter_conditions(filter)?;
-            let trashed = trashed_column(filter.order);
-            let mut sql = format!(
-                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {} FROM tickets t WHERE {trashed} = 0{conditions}",
+            let columns = format!(
+                "t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}",
                 crate::readiness::indicator_sql("t")
             );
-            if let Some(selection) = selection {
-                let (column, named) = match selection {
-                    MetadataSelection::Ids(ids) => ("id", ids),
-                    MetadataSelection::References(references) => ("reference", references),
-                };
-                if named.len() > 250 {
-                    return Err(Error::InvalidBatch(
-                        "Metadata selection exceeds 250 identities".into(),
+            let limit = i64::from(filter.limit.clamp(1, 100));
+            let offset = i64::from(filter.offset);
+            let (sql, values): (String, Vec<Value>) = if selection.is_none()
+                && filter.order == TicketOrder::Workflow
+                && filter.status.is_none()
+                && !has_non_status_filters(filter)
+            {
+                (
+                    workflow_bucketed_sql(&columns),
+                    vec![limit.into(), offset.into()],
+                )
+            } else if selection.is_none()
+                && let Some(status) = filter.status
+                && !has_non_status_filters(filter)
+            {
+                (
+                    fixed_status_sql(&columns),
+                    vec![status.to_string().into(), limit.into(), offset.into()],
+                )
+            } else {
+                let (conditions, mut values) = self.filter_conditions(filter)?;
+                let order = effective_order(filter);
+                let trashed = trashed_column_for(filter, order);
+                let mut sql =
+                    format!("SELECT {columns} FROM tickets t WHERE {trashed} = 0{conditions}");
+                if let Some(selection) = selection {
+                    let (column, named) = match selection {
+                        MetadataSelection::Ids(ids) => ("id", ids),
+                        MetadataSelection::References(references) => ("reference", references),
+                    };
+                    if named.len() > 250 {
+                        return Err(Error::InvalidBatch(
+                            "Metadata selection exceeds 250 identities".into(),
+                        ));
+                    }
+                    sql.push_str(&format!(
+                        " AND t.{column} IN (SELECT value FROM json_each(?))"
                     ));
+                    values.push(serde_json::to_string(named)?.into());
                 }
-                sql.push_str(&format!(
-                    " AND t.{column} IN ({})",
-                    vec!["?"; named.len()].join(",")
-                ));
-                values.extend(named.iter().cloned().map(Value::from));
-            }
-            match filter.order {
-                TicketOrder::Newest => sql.push_str(" ORDER BY t.number DESC"),
-                TicketOrder::Workflow => sql.push_str(&format!(
-                    " ORDER BY {}, t.number DESC",
-                    Status::workflow_order_sql("t.status")
-                )),
-            }
-            sql.push_str(" LIMIT ? OFFSET ?");
-            values.push(i64::from(filter.limit.clamp(1, 100)).into());
-            values.push(i64::from(filter.offset).into());
-            let mut statement = tx.prepare(&sql)?;
+                match order {
+                    TicketOrder::Newest => sql.push_str(" ORDER BY t.number DESC"),
+                    TicketOrder::Workflow => sql.push_str(&format!(
+                        " ORDER BY {}, t.number DESC",
+                        Status::workflow_order_sql("t.status")
+                    )),
+                }
+                sql.push_str(" LIMIT ? OFFSET ?");
+                values.push(limit.into());
+                values.push(offset.into());
+                (sql, values)
+            };
+            let mut statement = tx.prepare_cached(&sql)?;
             let mut items = statement
                 .query_map(params_from_iter(values), |row| {
                     let status: String = row.get(3)?;
@@ -682,7 +827,10 @@ impl Workspace {
             let mut omitted = false;
             if prerequisites && !items.is_empty() {
                 let ids_json = serde_json::to_string(
-                    &items.iter().map(|ticket| ticket.id.as_str()).collect::<Vec<_>>(),
+                    &items
+                        .iter()
+                        .map(|ticket| ticket.id.as_str())
+                        .collect::<Vec<_>>(),
                 )?;
                 let mut sourced_stmt = tx.prepare_cached(
                     "SELECT ticket_id FROM external_identities WHERE ticket_id IN (SELECT value FROM json_each(?1))",
@@ -1062,7 +1210,7 @@ mod tests {
                     assert_eq!(row.local_number, full.ticket.local_number.unwrap());
                 }
                 assert!(
-                    full_trace.statement_count() >= 50 && rows_trace.statement_count() < 10,
+                    full_trace.statement_count() < 15 && rows_trace.statement_count() < 10,
                     "{:?}, {bytes} description bytes: {} full SELECTs, {} compact SELECTs",
                     filter.status,
                     full_trace.statement_count(),

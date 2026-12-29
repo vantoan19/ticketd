@@ -402,14 +402,13 @@ impl Workspace {
     /// Return the scheduled instant in UTC, independent of following.
     pub fn reminder(&self, reference: &str) -> Result<Option<String>, Error> {
         self.read(|_| {
-            let ticket = self.show_ticket(reference)?;
+            let id = crate::relationships::id(&self.connection, reference)?;
             Ok(self
                 .connection
-                .query_row(
+                .prepare_cached(
                     "SELECT due_at FROM ticket_reminders WHERE person = ?1 AND ticket_id = ?2",
-                    params![LOCAL_PERSON, ticket.id],
-                    |row| row.get(0),
-                )
+                )?
+                .query_row(params![LOCAL_PERSON, id], |row| row.get(0))
                 .optional()?)
         })
     }
@@ -468,12 +467,13 @@ impl Workspace {
 
     pub fn is_following(&self, reference: &str) -> Result<bool, Error> {
         self.read(|_| {
-            let ticket = self.show_ticket(reference)?;
-            Ok(self.connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM ticket_follows WHERE person = ?1 AND ticket_id = ?2)",
-                params![LOCAL_PERSON, ticket.id],
-                |row| row.get(0),
-            )?)
+            let id = crate::relationships::id(&self.connection, reference)?;
+            Ok(self
+                .connection
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM ticket_follows WHERE person = ?1 AND ticket_id = ?2)",
+                )?
+                .query_row(params![LOCAL_PERSON, id], |row| row.get(0))?)
         })
     }
     pub fn set_following(&mut self, reference: &str, following: bool) -> Result<(), Error> {

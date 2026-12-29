@@ -215,13 +215,16 @@ fn work_summary(connection: &Connection, plan: &Plan) -> Result<PlanWorkSummary,
         updated_at: None,
         latest_activity_at: crate::plan_activity::latest_activity_at(connection, &plan.id)?,
     };
-    let mut stmt = connection.prepare(&format!(
-        "SELECT t.status, {} AS indicator, NOT EXISTS (
-            SELECT 1 FROM dependencies d JOIN tickets b ON b.id = d.blocker_id
-            WHERE d.dependent_id = t.id AND {} AND (b.trashed = 1 OR b.plan_id = ?1)
-         ) AS only_outside_blockers, count(*), MAX(t.updated_at)
-         FROM tickets t WHERE t.plan_id = ?1 AND t.trashed = 0
-         GROUP BY t.status, indicator, only_outside_blockers",
+    let mut stmt = connection.prepare_cached(&format!(
+        "SELECT status, indicator, only_outside_blockers, count(*), MAX(updated_at)
+         FROM (
+             SELECT t.status, {} AS indicator, NOT EXISTS (
+                 SELECT 1 FROM dependencies d JOIN tickets b ON b.id = d.blocker_id
+                 WHERE d.dependent_id = t.id AND {} AND (b.trashed = 1 OR b.plan_id = ?1)
+             ) AS only_outside_blockers, t.updated_at
+             FROM tickets t WHERE t.plan_id = ?1 AND t.trashed = 0
+         )
+         GROUP BY +status, indicator, only_outside_blockers",
         readiness::indicator_sql("t"),
         readiness::unresolved_sql("b.status"),
     ))?;
@@ -252,23 +255,34 @@ fn member_status_times(
     // Creation is recorded for recent tickets. For older ones the oldest
     // surviving history gives the earliest time we can associate with them.
     let mut stmt = connection.prepare_cached(
-        "WITH creation AS (
+        "WITH members AS (
+            SELECT id, reference, status FROM tickets WHERE plan_id = ?1 AND trashed = 0
+        ),
+        status_times AS (
+            SELECT m.id, m.reference,
+                (SELECT timestamp FROM ticket_history
+                 WHERE ticket_id = m.id AND kind = 'status' AND to_value = m.status
+                 ORDER BY timestamp DESC, number DESC LIMIT 1) AS status_at
+            FROM members m
+        ),
+        needs_creation AS (
+            SELECT id FROM status_times WHERE status_at IS NULL
+        ),
+        creation AS (
             SELECT ticket_id, MIN(at) AS created_at
             FROM workspace_events
-            WHERE type = 'ticket.created'
-              AND ticket_id IN (SELECT id FROM tickets WHERE plan_id = ?1 AND trashed = 0)
+            WHERE EXISTS (SELECT 1 FROM needs_creation)
+              AND type = 'ticket.created'
+              AND ticket_id IN (SELECT id FROM needs_creation)
             GROUP BY ticket_id
         )
-        SELECT t.reference, COALESCE(
-            (SELECT timestamp FROM ticket_history
-             WHERE ticket_id = t.id AND kind = 'status' AND to_value = t.status
-             ORDER BY timestamp DESC, number DESC LIMIT 1),
+        SELECT st.reference, COALESCE(
+            st.status_at,
             creation.created_at,
-            (SELECT timestamp FROM ticket_history WHERE ticket_id = t.id
+            (SELECT timestamp FROM ticket_history WHERE ticket_id = st.id
              ORDER BY timestamp, number LIMIT 1)
         )
-        FROM tickets t LEFT JOIN creation ON creation.ticket_id = t.id
-        WHERE t.plan_id = ?1 AND t.trashed = 0",
+        FROM status_times st LEFT JOIN creation ON creation.ticket_id = st.id",
     )?;
     let rows = stmt.query_map([id], |row| {
         let timestamp = row.get::<_, Option<String>>(1)?;

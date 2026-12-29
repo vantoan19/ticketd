@@ -49,10 +49,24 @@ impl Workspace {
 }
 
 pub(crate) fn latest_activity_at(conn: &Connection, id: &str) -> Result<Option<String>, Error> {
-    Ok(read_plan_activity(conn, id, 1, true)?
-        .into_iter()
-        .next()
-        .map(|event| event.timestamp))
+    let mut stmt = conn.prepare_cached(
+        "SELECT MAX(ts) FROM (
+            SELECT (
+                SELECT timestamp FROM ticket_history
+                WHERE ticket_id = t.id AND (kind = 'status' OR (kind = 'plan' AND to_value = ?1))
+                ORDER BY timestamp DESC, number DESC LIMIT 1
+            ) AS ts
+            FROM tickets t WHERE t.plan_id = ?1 AND t.trashed = 0
+            UNION ALL
+            SELECT (
+                SELECT reported_at FROM activities
+                WHERE ticket_id = t.id
+                ORDER BY reported_at DESC, number DESC LIMIT 1
+            ) AS ts
+            FROM tickets t WHERE t.plan_id = ?1 AND t.trashed = 0
+        )",
+    )?;
+    Ok(stmt.query_row([id], |row| row.get(0))?)
 }
 
 fn read_plan_activity(

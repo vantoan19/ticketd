@@ -432,8 +432,8 @@ impl Workspace {
 
     pub fn ticket_work_attempts(&self, reference: &str) -> Result<Vec<TicketWorkAttempt>, Error> {
         self.read(|connection| {
-            let ticket = self.show_ticket(reference)?;
-            attempts(&connection.connection, "w.ticket_id = ?1", Some(&ticket.id))
+            let id = crate::relationships::id(&connection.connection, reference)?;
+            attempts(&connection.connection, "w.ticket_id = ?1", Some(&id))
         })
     }
 

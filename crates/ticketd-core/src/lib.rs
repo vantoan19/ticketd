@@ -1702,8 +1702,8 @@ impl Workspace {
 
     pub fn ticket_history(&self, reference: &str) -> Result<Vec<HistoryEntry>, Error> {
         self.read(|_| {
-            let ticket = self.show_ticket(reference)?;
-            history::read(&self.connection, &ticket.id)
+            let id = relationships::id(&self.connection, reference)?;
+            history::read(&self.connection, &id)
         })
     }
 
@@ -1802,15 +1802,33 @@ impl Workspace {
         reference: &str,
         review_number: i64,
     ) -> Result<Option<LatestUpdate>, Error> {
+        use rusqlite::OptionalExtension as _;
         self.read(|_| {
-            let ticket = self.show_ticket(reference)?;
-            if ticket.trashed
-                || ticket.status != Status::InReview
-                || ticket.status_history_number != Some(review_number)
+            let (id, trashed, status, status_history_number): (
+                String,
+                bool,
+                String,
+                Option<i64>,
+            ) = self
+                .connection
+                .prepare_cached(
+                    "SELECT t.id, t.trashed, t.status,
+                            (SELECT MAX(number) FROM ticket_history WHERE ticket_id = t.id AND kind = 'status')
+                     FROM tickets t WHERE t.reference = ?1",
+                )?
+                .query_row([reference], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                })
+                .optional()?
+                .ok_or_else(|| Error::NotFound(reference.into()))?;
+            let status: Status = status.parse()?;
+            if trashed
+                || status != Status::InReview
+                || status_history_number != Some(review_number)
             {
                 return Ok(None);
             }
-            activities::inbox_review_report(&self.connection, &ticket.id, review_number)
+            activities::inbox_review_report(&self.connection, &id, review_number)
         })
     }
 
@@ -1826,8 +1844,8 @@ impl Workspace {
         offset: u32,
     ) -> Result<Vec<ActivityFeedEntry>, Error> {
         self.read(|_| {
-            let ticket = self.show_ticket(reference)?;
-            activities::feed(&self.connection, &ticket.id, limit, offset)
+            let id = relationships::id(&self.connection, reference)?;
+            activities::feed(&self.connection, &id, limit, offset)
         })
     }
 
@@ -1853,8 +1871,8 @@ impl Workspace {
 
     pub fn activity(&self, reference: &str, id: &str) -> Result<Activity, Error> {
         self.read(|_| {
-            let ticket = self.show_ticket(reference)?;
-            activities::get(&self.connection, &ticket.id, id)
+            let ticket_id = relationships::id(&self.connection, reference)?;
+            activities::get(&self.connection, &ticket_id, id)
         })
     }
 
@@ -1865,8 +1883,8 @@ impl Workspace {
         offset: u32,
     ) -> Result<Vec<Activity>, Error> {
         self.read(|_| {
-            let ticket = self.show_ticket(reference)?;
-            activities::read(&self.connection, &ticket.id, limit, offset)
+            let id = relationships::id(&self.connection, reference)?;
+            activities::read(&self.connection, &id, limit, offset)
         })
     }
 

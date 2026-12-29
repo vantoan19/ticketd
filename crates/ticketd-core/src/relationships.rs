@@ -107,11 +107,8 @@ fn chain(connection: &Connection, from: &str, to: &str) -> Result<Vec<String>, E
 
 pub(crate) fn id(connection: &Connection, reference: &str) -> Result<String, Error> {
     connection
-        .query_row(
-            "SELECT id FROM tickets WHERE reference = ?1",
-            [reference],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT id FROM tickets WHERE reference = ?1")?
+        .query_row([reference], |row| row.get(0))
         .optional()?
         .ok_or_else(|| Error::NotFound(reference.into()))
 }

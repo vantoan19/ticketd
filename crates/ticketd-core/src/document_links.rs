@@ -511,11 +511,8 @@ impl Workspace {
     pub fn context_link_markdown(&self, reference: &str) -> Result<String, Error> {
         self.read(|_| {
             if reference.starts_with("T-") {
-                let ticket = self.show_ticket(reference)?;
-                return Ok(format!(
-                    "[{}](ticketd://ticket/{})",
-                    ticket.reference, ticket.reference
-                ));
+                crate::relationships::id(&self.connection, reference)?;
+                return Ok(format!("[{reference}](ticketd://ticket/{reference})"));
             }
             let kind: Option<String> = self
                 .connection

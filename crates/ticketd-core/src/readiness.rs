@@ -167,8 +167,8 @@ pub(crate) fn blocked_sql(alias: &str) -> String {
 /// SQL for the indicator text of the ticket named by `alias`: 'Ready', 'Blocked' or NULL.
 pub(crate) fn indicator_sql(alias: &str) -> String {
     format!(
-        "CASE WHEN {} THEN '{READY}' WHEN {} THEN '{BLOCKED}' END",
-        ready_sql(alias),
-        blocked_sql(alias)
+        "CASE WHEN {} THEN CASE WHEN {} THEN '{BLOCKED}' ELSE '{READY}' END END",
+        has_indicator_sql(alias),
+        has_unresolved_blocker_sql(alias),
     )
 }

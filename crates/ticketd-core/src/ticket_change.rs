@@ -30,8 +30,8 @@ use uuid::Uuid;
 use crate::write_scope::{self, WriteScope};
 use crate::{
     Activity, Error, Status, Ticket, TicketPatch, TicketTagGroupSelection, Workspace, activities,
-    device, document_links, duplicates, hierarchy, history, inbox, plans, projects, read_ticket,
-    relationships, source, tags, ticket_from_row,
+    device, document_links, duplicates, hierarchy, history, hydrate, inbox, listed_ticket_from_row,
+    plans, projects, read_ticket, readiness, relationships, source, tags, ticket_from_row,
 };
 
 impl WriteScope<'_> {
@@ -444,7 +444,7 @@ pub(crate) fn move_plan_tickets(
     }
     write_scope::run(connection, |scope| {
         let deadline = Deadline::from_now();
-        let mut tickets = Vec::new();
+        let mut moved_refs = Vec::new();
         let mut skipped = Vec::new();
         for reference in references {
             deadline.check()?;
@@ -458,8 +458,37 @@ pub(crate) fn move_plan_tickets(
                 Err(error) => return Err(error),
             };
             set_plan(scope, &ticket, to_plan_id, None)?;
-            tickets.push(read_ticket(scope, &reference)?);
+            moved_refs.push(reference);
         }
+        let tickets = if moved_refs.is_empty() {
+            Vec::new()
+        } else {
+            let refs_json = serde_json::to_string(&moved_refs)?;
+            let sql = format!(
+                "SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, {}, t.number AS local_number \
+                 FROM tickets t WHERE t.reference IN (SELECT value FROM json_each(?1))",
+                readiness::indicator_sql("t"),
+            );
+            let mut stmt = scope.prepare_cached(&sql)?;
+            let mut fetched = stmt
+                .query_map([&refs_json], listed_ticket_from_row)?
+                .collect::<Result<Vec<_>, _>>()?;
+            drop(stmt);
+            hydrate::hydrate(scope, &mut fetched)?;
+            let by_ref: HashMap<String, Ticket> = fetched
+                .into_iter()
+                .map(|ticket| (ticket.reference.clone(), ticket))
+                .collect();
+            let mut ordered = Vec::with_capacity(moved_refs.len());
+            for reference in moved_refs {
+                let ticket = by_ref
+                    .get(&reference)
+                    .cloned()
+                    .ok_or(Error::NotFound(reference))?;
+                ordered.push(ticket);
+            }
+            ordered
+        };
         Ok(PlanTicketMove { tickets, skipped })
     })
 }

@@ -115,7 +115,10 @@ fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Activity> {
 }
 pub(crate) fn get(conn: &Connection, ticket: &str, id: &str) -> Result<Activity, Error> {
     let origin = provenance::projection(Kind::Activity, "a.id", "a.ticket_id");
-    conn.query_row(&format!("SELECT id, ticket_id, brief, reported_at, updated_at, editing_agent, supporting_document_id, {origin} FROM activities a WHERE ticket_id = ?1 AND id = ?2"), params![ticket,id], row).optional()?.ok_or_else(|| Error::ActivityNotFound(id.to_owned()))
+    conn.prepare_cached(&format!("SELECT id, ticket_id, brief, reported_at, updated_at, editing_agent, supporting_document_id, {origin} FROM activities a WHERE ticket_id = ?1 AND id = ?2"))?
+        .query_row(params![ticket, id], row)
+        .optional()?
+        .ok_or_else(|| Error::ActivityNotFound(id.to_owned()))
 }
 /// True when a brief has no visible text: only whitespace, zero-width characters,
 /// or Markdown whitespace entities such as `&#x20;` and `&nbsp;`.
@@ -243,7 +246,7 @@ pub(crate) fn read(
     offset: u32,
 ) -> Result<Vec<Activity>, Error> {
     let origin = provenance::projection(Kind::Activity, "a.id", "a.ticket_id");
-    let mut statement = conn.prepare(&format!("SELECT id, ticket_id, brief, reported_at, updated_at, editing_agent, supporting_document_id, {origin} FROM activities a WHERE ticket_id = ?1 ORDER BY number LIMIT ?2 OFFSET ?3"))?;
+    let mut statement = conn.prepare_cached(&format!("SELECT id, ticket_id, brief, reported_at, updated_at, editing_agent, supporting_document_id, {origin} FROM activities a WHERE ticket_id = ?1 ORDER BY number LIMIT ?2 OFFSET ?3"))?;
     Ok(statement
         .query_map(params![ticket, limit.clamp(1, 100), offset], row)?
         .collect::<Result<Vec<_>, _>>()?)
@@ -289,7 +292,7 @@ pub(crate) const PROGRESS_ELIGIBILITY: &str = "AND NOT EXISTS (SELECT 1 FROM rec
 
 pub(crate) fn latest(conn: &Connection, ticket: &str) -> Result<Option<LatestUpdate>, Error> {
     let origin = provenance::projection(Kind::Activity, "a.id", "a.ticket_id");
-    Ok(conn.query_row(&format!("SELECT id, brief, reported_at, updated_at, editing_agent, supporting_document_id, {origin} FROM activities a WHERE ticket_id = ?1 {PROGRESS_ELIGIBILITY} ORDER BY number DESC LIMIT 1"), [ticket], |row| {
+    Ok(conn.prepare_cached(&format!("SELECT id, brief, reported_at, updated_at, editing_agent, supporting_document_id, {origin} FROM activities a WHERE ticket_id = ?1 {PROGRESS_ELIGIBILITY} ORDER BY number DESC LIMIT 1"))?.query_row([ticket], |row| {
         Ok(LatestUpdate { activity_id: row.get(0)?, supporting_document_id: row.get(5)?, brief: UpdateBrief::of(&row.get::<_, String>(1)?), reported_at: row.get(2)?, updated_at: row.get(3)?, editing_agent: row.get(4)?, origin: provenance::projected(row, 6)? })
     }).optional()?)
 }
@@ -583,7 +586,7 @@ pub(crate) fn newest(
     offset: u32,
 ) -> Result<Vec<ActivityFeedEntry>, Error> {
     let origin = provenance::projection(Kind::Activity, "a.id", "a.ticket_id");
-    let mut statement = conn.prepare(&format!("SELECT id, ticket_id, brief, reported_at, updated_at, editing_agent, supporting_document_id, {origin} FROM activities a WHERE ticket_id = ?1 ORDER BY reported_at DESC, number DESC LIMIT ?2 OFFSET ?3"))?;
+    let mut statement = conn.prepare_cached(&format!("SELECT id, ticket_id, brief, reported_at, updated_at, editing_agent, supporting_document_id, {origin} FROM activities a WHERE ticket_id = ?1 ORDER BY reported_at DESC, number DESC LIMIT ?2 OFFSET ?3"))?;
     Ok(statement
         .query_map(params![ticket, limit.clamp(1, 100), offset], row)?
         .map(|activity| activity.map(|activity| ActivityFeedEntry::Authored { activity }))
@@ -591,11 +594,9 @@ pub(crate) fn newest(
 }
 
 pub(crate) fn count(conn: &Connection, ticket: &str) -> Result<u32, Error> {
-    Ok(conn.query_row(
-        "SELECT COUNT(*) FROM activities WHERE ticket_id = ?1",
-        [ticket],
-        |row| row.get(0),
-    )?)
+    Ok(conn
+        .prepare_cached("SELECT COUNT(*) FROM activities WHERE ticket_id = ?1")?
+        .query_row([ticket], |row| row.get(0))?)
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -615,7 +616,7 @@ pub(crate) fn feed(
 ) -> Result<Vec<ActivityFeedEntry>, Error> {
     let activity_origin = provenance::projection(Kind::Activity, "a.id", "a.ticket_id");
     let status_origin = provenance::projection(Kind::Status, "h.origin_id", "h.ticket_id");
-    let mut statement = conn.prepare(&format!(
+    let mut statement = conn.prepare_cached(&format!(
         "SELECT * FROM (
             SELECT 1 AS kind, number AS seq, id, brief, reported_at, updated_at,
                    editing_agent, NULL, NULL, supporting_document_id, {activity_origin}

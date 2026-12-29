@@ -421,7 +421,7 @@ impl Workspace {
         Ok(match scope {
             ArtifactSuggestionScope::Workspace => None,
             ArtifactSuggestionScope::Ticket(reference) => {
-                let id = self.show_ticket(reference)?.id;
+                let id = crate::relationships::id(&self.connection, reference)?;
                 Some(Box::new(move |key, _| key.kind == "ticket" && key.id == id))
             }
             ArtifactSuggestionScope::Plan(plan) => {

@@ -73,19 +73,21 @@ impl Status {
         }
     }
 
+    pub(crate) const WORKFLOW_ORDER: [Self; 6] = [
+        Self::InProgress,
+        Self::InReview,
+        Self::Todo,
+        Self::Done,
+        Self::Canceled,
+        Self::Duplicate,
+    ];
+
     /// SQL `CASE` ordering a `status` column by [`Self::workflow_rank`].
     pub(crate) fn workflow_order_sql(column: &str) -> String {
-        let arms: String = [
-            Self::InProgress,
-            Self::InReview,
-            Self::Todo,
-            Self::Done,
-            Self::Canceled,
-            Self::Duplicate,
-        ]
-        .into_iter()
-        .map(|status| format!(" WHEN '{status}' THEN {}", status.workflow_rank()))
-        .collect();
+        let arms: String = Self::WORKFLOW_ORDER
+            .into_iter()
+            .map(|status| format!(" WHEN '{status}' THEN {}", status.workflow_rank()))
+            .collect();
         format!("CASE {column}{arms} END")
     }
 }

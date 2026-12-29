@@ -2197,8 +2197,9 @@ fn read_items(
     }
     if let Some(ids) = by_kind.remove("turn") {
         let json = serde_json::to_string(&ids)?;
-        let mut statement = connection
-            .prepare_cached(&format!("{TURN} WHERE id IN (SELECT value FROM json_each(?1))"))?;
+        let mut statement = connection.prepare_cached(&format!(
+            "{TURN} WHERE id IN (SELECT value FROM json_each(?1))"
+        ))?;
         for row in statement.query_map([&json], turn_from_row)? {
             let turn = row?;
             found.insert(("turn".to_owned(), turn.id.clone()), ChatItem::Turn(turn));
@@ -6348,8 +6349,8 @@ impl Workspace {
     /// it can be told exactly: see `ChatWriteCredit`.
     pub fn ticket_write_credits(&self, reference: &str) -> Result<TicketWriteCredits, Error> {
         self.read(|_| {
-            let ticket = self.show_ticket(reference)?;
-            credit::ticket_credits(&self.connection, &ticket.id, &ticket.reference)
+            let id = crate::relationships::id(&self.connection, reference)?;
+            credit::ticket_credits(&self.connection, &id, reference)
         })
     }
 
@@ -6363,11 +6364,11 @@ impl Workspace {
         status_numbers: &[i64],
     ) -> Result<TicketWriteCredits, Error> {
         self.read(|_| {
-            let ticket = self.show_ticket(reference)?;
+            let id = crate::relationships::id(&self.connection, reference)?;
             credit::ticket_credits_scoped(
                 &self.connection,
-                &ticket.id,
-                &ticket.reference,
+                &id,
+                reference,
                 Some((activity_ids, status_numbers)),
             )
         })
@@ -6380,11 +6381,10 @@ impl Workspace {
         reference: &str,
     ) -> Result<Vec<(crate::HistoryEntry, Option<ChatWriteCredit>)>, Error> {
         self.read(|_| {
-            let ticket = self.show_ticket(reference)?;
-            let entries = crate::history::read(&self.connection, &ticket.id)?;
-            let numbers = crate::history::numbers(&self.connection, &ticket.id)?;
-            let mut credits =
-                credit::ticket_credits(&self.connection, &ticket.id, &ticket.reference)?;
+            let id = crate::relationships::id(&self.connection, reference)?;
+            let entries = crate::history::read(&self.connection, &id)?;
+            let numbers = crate::history::numbers(&self.connection, &id)?;
+            let mut credits = credit::ticket_credits(&self.connection, &id, reference)?;
             Ok(entries
                 .into_iter()
                 .zip(numbers)
@@ -6547,8 +6547,8 @@ impl Workspace {
     /// active turn): the label "{model} is working on this ticket" reads this.
     pub fn ticket_writing_agents(&self, reference: &str) -> Result<Vec<TicketWritingAgent>, Error> {
         self.read(|_| {
-            let ticket = self.show_ticket(reference)?;
-            credit::writing_agents(&self.connection, &ticket.id, &ticket.reference)
+            let id = crate::relationships::id(&self.connection, reference)?;
+            credit::writing_agents(&self.connection, &id, reference)
         })
     }
 
