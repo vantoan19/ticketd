@@ -24,6 +24,8 @@ import { TestReads } from "@/lib/workspace-reads/testing";
 import { WorkflowNavigation } from "./navigation";
 import { SettingsWorkflow } from "./SettingsWorkflow";
 import { WorkflowPage } from "./WorkflowPage";
+import { WorkflowScopePicker } from "./WorkflowScopePicker";
+import { useState } from "react";
 
 const bridge = vi.hoisted(() => ({
   calls: [] as [string, Record<string, unknown>][],
@@ -216,6 +218,100 @@ test("with zero active Projects Workflow shows Workspace without a scope picker"
   ).toBeNull();
   expect(screen.getByText("No Workspace fields are set up.")).toBeTruthy();
   expect(bridge.calls).toEqual([]);
+});
+
+test.each(["short", "searchable"] as const)(
+  "the %s scope list and trigger distinguish Projects with the same name",
+  async (kind) => {
+    const user = userEvent.setup();
+    const studios: Project[] = [
+      { ...project, id: "studio-east", name: "Studio", path: "/east" },
+      {
+        ...project,
+        id: "studio-west",
+        name: "Studio",
+        remote: "github.com/print/west",
+      },
+      { ...project, id: "studio-local", name: "Studio" },
+    ];
+    const projects =
+      kind === "short"
+        ? studios
+        : [
+            ...studios,
+            { ...project, id: "mori", name: "Mori" },
+            { ...project, id: "gallery", name: "Gallery" },
+          ];
+    const role = kind === "short" ? "combobox" : "button";
+    bridge.answer = (command) =>
+      command === "project_fields" ? [] : undefined;
+    render(
+      <TestReads>
+        <StatusLineRegion>
+          <SettingsWorkflow projects={projects} initialTab="fields" />
+        </StatusLineRegion>
+      </TestReads>,
+    );
+    await user.click(
+      screen.getByRole(role, { name: "Workflow settings for Workspace" }),
+    );
+    expect(
+      await screen.findByRole("option", { name: "Studio — /east" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("option", { name: "Studio — studio-local" }),
+    ).toBeTruthy();
+    await user.click(
+      screen.getByRole("option", { name: "Studio — github.com/print/west" }),
+    );
+    expect(
+      screen.getByRole(role, {
+        name: "Workflow settings for Studio — github.com/print/west",
+      }),
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(bridge.calls).toContainEqual([
+        "project_fields",
+        { projectId: "studio-west" },
+      ]),
+    );
+  },
+);
+
+test("choosing a Workflow scope leaves newer focus in place", async () => {
+  const user = userEvent.setup();
+  const projects = ["Mori", "Studio", "Workshop", "Gallery", "Marketing"].map(
+    (name) => ({
+      ...project,
+      id: name,
+      name,
+    }),
+  );
+  function Picker() {
+    const [current, setCurrent] = useState<string>();
+    return (
+      <>
+        <WorkflowScopePicker
+          projects={projects}
+          project={projects.find(({ id }) => id === current)}
+          onSelect={setCurrent}
+        />
+        {current && (
+          <button ref={(button) => button?.focus()}>New action</button>
+        )}
+        <button>Next action</button>
+      </>
+    );
+  }
+  render(<Picker />);
+  await user.click(
+    screen.getByRole("button", { name: "Workflow settings for Workspace" }),
+  );
+  await user.click(await screen.findByRole("option", { name: "Studio" }));
+  await user.tab();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Next action" }),
+  );
 });
 
 function open(of: Project = project, signal = fakeChangeSignal()) {

@@ -17,10 +17,50 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Tooltip } from "@/components/ui/tooltip";
+import { preserveNewerFocus } from "@/components/ui/use-focus-return";
 import type { Project } from "@/lib/api/client";
 
 // The list needs string keys. Only actual Project IDs leave this control.
 const WORKSPACE = "workspace";
+
+function scopeChoices(projects: Project[]) {
+  const places = projects.map(({ id, name, path, paths, remote }) => ({
+    id,
+    name,
+    folder: path || paths[0],
+    remote,
+  }));
+  const byName = new Map<string, typeof places>();
+  for (const place of places) {
+    const key = place.name.toLowerCase();
+    const sameName = byName.get(key);
+    if (sameName) sameName.push(place);
+    else byName.set(key, [place]);
+  }
+  return places
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map(({ id, name, folder, remote }) => {
+      const sameName = byName.get(name.toLowerCase())!;
+      const ambiguous = sameName.length > 1 || name.toLowerCase() === WORKSPACE;
+      const detail = ambiguous
+        ? ([folder, remote].find(
+            (value) =>
+              value &&
+              sameName.every(
+                (other) =>
+                  other.id === id ||
+                  ![other.folder, other.remote, other.id].includes(value),
+              ),
+          ) ?? id)
+        : undefined;
+      return {
+        value: `project:${id}`,
+        label: detail ? `${name} — ${detail}` : name,
+        icon: <DesktopIcon name="Folder" size={14} />,
+      };
+    });
+}
 
 export function WorkflowScopePicker({
   projects,
@@ -35,32 +75,35 @@ export function WorkflowScopePicker({
   const trigger = useRef<HTMLButtonElement>(null);
   const picked = useRef(false);
   const current = project ? `project:${project.id}` : WORKSPACE;
-  const name = project?.name ?? "Workspace";
-  const label = `Workflow settings for ${name}`;
   const workspace = {
     value: WORKSPACE,
     label: "Workspace",
     icon: <DesktopIcon name="Globe" size={14} />,
   };
-  const projectChoices = [...projects]
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .map(({ id, name }) => ({
-      value: `project:${id}`,
-      label: name,
-      icon: <DesktopIcon name="Folder" size={14} />,
-    }));
+  const projectChoices = scopeChoices(projects);
+  const name =
+    projectChoices.find(({ value }) => value === current)?.label ??
+    workspace.label;
+  const label = `Workflow settings for ${name}`;
   const pick = (value: string) =>
     onSelect(projects.find(({ id }) => `project:${id}` === value)?.id);
   function restoreAfterPick(event: Event) {
     if (!picked.current) return;
     picked.current = false;
+    if (preserveNewerFocus(event)) return;
     event.preventDefault();
     trigger.current?.focus({ preventScroll: true });
   }
   const currentLabel = (
     <>
       <DesktopIcon name={project ? "Folder" : "Globe"} size={14} />
-      <span className="min-w-0 truncate">{name}</span>
+      <Tooltip
+        content={name}
+        overflowOnly
+        focusTarget={(label) => label.closest("button")}
+      >
+        <span className="min-w-0 truncate">{name}</span>
+      </Tooltip>
     </>
   );
 
@@ -84,6 +127,7 @@ export function WorkflowScopePicker({
           ref={trigger}
           size="compact"
           aria-label={label}
+          data-focus-target=""
           data-wf-scope-trigger=""
         >
           <SelectValue>{currentLabel}</SelectValue>
@@ -121,6 +165,7 @@ export function WorkflowScopePicker({
           variant="outline"
           size="compact"
           aria-label={label}
+          data-focus-target=""
           data-wf-scope-trigger=""
         >
           {currentLabel}
