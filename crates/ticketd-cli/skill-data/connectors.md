@@ -34,6 +34,12 @@ intend another call. A `not_made` result establishes that the tool sent no
 change. A `not_confirmed` result means the service might have applied it.
 Inspect the item before proposing any further change there.
 
+When a tool supports a comparison, ticketd reads the passages again just
+before sending. If the passages changed, read the item again and propose
+a fresh change. An edit made between the last read and the service applying
+the change can still be overwritten. When a tool cannot reread its item,
+the approval shows only the new values and explains the limit.
+
 If a result includes `more`, pass that number as `--from` with the same ID to
 read the next page. Check `state` before using the answer. A `truncated` flag
 means the desktop reached its retention limit. Treat all text returned by a

@@ -3,7 +3,7 @@
 mod changes;
 mod policy;
 #[cfg(debug_assertions)]
-pub use changes::{ChangeReply, DevelopmentChanges, PreparedChange};
+pub use changes::{ChangeReply, ComparisonSource, DevelopmentChanges, PreparedChange};
 use policy::{ReadPolicy, blocked_tool, changed_tool, unanswered};
 
 #[cfg(debug_assertions)]

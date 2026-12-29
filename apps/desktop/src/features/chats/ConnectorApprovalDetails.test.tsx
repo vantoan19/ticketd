@@ -98,3 +98,56 @@ test("a delete names the irreversible consequence and shows the exact target", (
   expect(screen.getByText("This delete can’t be undone.")).toBeTruthy();
   expect(screen.getByText('{"id":"note-12"}')).toBeTruthy();
 });
+
+test("an edit lists each old passage and its replacement independently of Exact text", async () => {
+  const user = userEvent.setup();
+  const exact = '{"edits":[{"id":"one"},{"id":"two"}]}';
+  render(
+    <Review
+      approval={{
+        place: "Launch notes",
+        before: null,
+        exact,
+        preview: {
+          kind: "comparison",
+          passages: [
+            { before: "Launch on Monday", after: "Launch on Tuesday" },
+            { before: "Notify support", after: "Notify support and sales" },
+          ],
+        },
+      }}
+    />,
+  );
+  const changes = screen.getAllByRole("listitem");
+  expect(
+    changes.map((change) => change.querySelector("del")?.textContent),
+  ).toEqual(["Launch on Monday", "Notify support"]);
+  expect(
+    changes.map((change) => change.querySelector("ins")?.textContent),
+  ).toEqual(["Launch on Tuesday", "Notify support and sales"]);
+  expect(screen.queryByText(/current values/)).toBeNull();
+  await user.click(screen.getByRole("radio", { name: "Exact text" }));
+  expect(screen.getByText(exact)).toBeTruthy();
+});
+
+test("an edit without read-back shows the replacement and discloses the limit in both views", async () => {
+  const user = userEvent.setup();
+  render(
+    <Review
+      approval={{
+        place: "Launch notes",
+        before: null,
+        exact: '{"body":"New value"}',
+        preview: { kind: "change", replacement: "New value" },
+      }}
+    />,
+  );
+  expect(screen.getByText("New value")).toBeTruthy();
+  expect(screen.getByRole("note").textContent).toMatch(
+    /can’t read the current values/,
+  );
+  await user.click(screen.getByRole("radio", { name: "Exact text" }));
+  expect(screen.getByRole("note").textContent).toMatch(
+    /can’t read the current values/,
+  );
+});

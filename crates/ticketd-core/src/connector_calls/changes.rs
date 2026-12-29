@@ -92,9 +92,19 @@ pub(super) const MIGRATION: Migration = Migration {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ConnectorApprovalPreview {
-    Page { title: String, markdown: String },
-    Comment { markdown: String },
-    Change { replacement: String },
+    Page {
+        title: String,
+        markdown: String,
+    },
+    Comment {
+        markdown: String,
+    },
+    Change {
+        replacement: String,
+    },
+    Comparison {
+        passages: Vec<ConnectorChangePassage>,
+    },
     Delete,
 }
 
@@ -118,6 +128,13 @@ pub(super) const LATER_NOTES_MIGRATION: Migration = Migration {
         Unchanged,
     )],
 };
+
+/// An affected value in an edit, read from the same target that will be changed.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ConnectorChangePassage {
+    pub before: String,
+    pub after: String,
+}
 
 /// What the person reviews for one exact invocation. The JSON is the normalized
 /// tool input after defaults, not an abbreviated preview or the original command.
@@ -372,9 +389,11 @@ impl Workspace {
         &mut self,
         call: &NewChange,
         approval: Option<&ConnectorApproval>,
+        comparison: Option<&ConnectorToolKey>,
         effect: impl FnOnce() -> T,
     ) -> Result<Option<T>, Error> {
-        self.chat_write(|db| {
+        let mut dispatched = None;
+        let checked = self.chat_write(|db| {
             ensure_generation(db, &call.owner)?;
             let selected = policy::current_choice(db, &call.review)?;
             let allowed = match (selected, approval) {
@@ -391,8 +410,20 @@ impl Workspace {
                 params![call.id.to_string(), call.owner.generation],
                 |row| row.get(0),
             )?;
-            Ok((allowed && sending).then(effect))
-        })
+            let comparison_allowed = match comparison {
+                Some(key) => policy::current_choice(db, key)? == ToolChoice::Allow,
+                None => true,
+            };
+            if allowed && sending && comparison_allowed {
+                dispatched = Some(effect());
+            }
+            Ok(())
+        });
+        // A failed fence release cannot erase a reply future after the first effect.
+        match dispatched {
+            Some(reply) => Ok(Some(reply)),
+            None => checked.map(|()| None),
+        }
     }
 
     pub fn finish_connector_change(

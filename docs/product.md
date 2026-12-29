@@ -146,6 +146,10 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
   formatted preview. **Exact text** shows the full input. Preview links and
   images are inert. The card points out hidden characters and omitted content
   next to the decision buttons, and warns when a delete can’t be undone.
+  A change shows the current and replacement text for each affected passage.
+  ticketd reads the affected passages again before sending and stops if they
+  changed. For tools without read-back, the request shows the new values
+  and explains that ticketd cannot check the current ones.
 - **Late change outcomes:** A change can finish after its command stops waiting.
   The original recipient hears the stored outcome with their next Chat input.
   An outcome waits for a person's input, survives a restart, and is removed
