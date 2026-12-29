@@ -50,6 +50,7 @@ export type BoardColumn = {
   name?: string;
   color?: TicketTagColor | undefined;
   hideWhenEmpty?: boolean | undefined;
+  unmapped?: boolean | undefined;
   tickets: BrowseTicket[];
   total: number | null;
   hasNextPage: boolean;
@@ -387,6 +388,7 @@ function readColumn(
     name: column.name,
     color: column.color,
     hideWhenEmpty: column.hideWhenEmpty,
+    unmapped: column.unmapped,
   };
   const loadedTickets = cardsState.value?.tickets ?? EMPTY_TICKETS;
   const pageCount = cardsState.value?.pageCount ?? 0;
@@ -475,6 +477,7 @@ function shownColumn(column: ColumnRead): BoardColumn {
     name: column.name,
     color: column.color,
     hideWhenEmpty: column.hideWhenEmpty,
+    unmapped: column.unmapped,
     tickets: column.tickets,
     total: column.total,
     hasNextPage: column.hasNextPage,

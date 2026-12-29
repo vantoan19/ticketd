@@ -409,6 +409,54 @@ test("a sharing All Board keeps archived private tickets in their fallback colum
       { name: /^T-KQ1\D/ },
     ),
   ).toBeTruthy();
+  expect(
+    fallback.queryByRole("button", { name: "Add In progress ticket" }),
+  ).toBeNull();
+
+  const board = screen.getByRole("region", { name: "Ticket status board" });
+  board.getBoundingClientRect = () => new DOMRect(0, 0, 3600, 600);
+  const columns = [
+    ...board.querySelectorAll<HTMLElement>("[data-board-status]"),
+  ];
+  columns.forEach((element, index) => {
+    element.getBoundingClientRect = () => new DOMRect(index * 300, 0, 300, 600);
+  });
+  const from = within(
+    screen.getByRole("region", { name: "Drafting column" }),
+  ).getByRole("button", { name: /^T-KQ1\D/ });
+  const pointer = { pointerId: 1, pointerType: "mouse", clientY: 100 };
+  const targetX =
+    100 +
+    columns.indexOf(
+      screen.getByRole("region", { name: "In progress column" }),
+    ) *
+      300;
+  fireEvent.pointerDown(from, { ...pointer, button: 0, clientX: 100 });
+  fireEvent.pointerMove(window, { ...pointer, clientX: targetX });
+  expect(fallback.getByText("Can't move here")).toBeTruthy();
+  fireEvent.pointerUp(window, { ...pointer, clientX: targetX });
+  await settle(20);
+  expect(changes()).toEqual([]);
+
+  fireEvent.keyDown(screen.getByRole("button", { name: "Filters" }), {
+    key: "Enter",
+  });
+  fireEvent.keyDown(screen.getByRole("menuitem", { name: /^Status/ }), {
+    key: "ArrowRight",
+  });
+  const option = screen.getByRole("menuitemradio", { name: /^In progress/ });
+  expect(option.textContent).toBe("In progress (all statuses)3");
+  fireEvent.click(option);
+  await settle(20);
+  expect(bridge.invoke).toHaveBeenCalledWith(
+    "count_tickets",
+    expect.objectContaining({
+      filter: expect.objectContaining({ status: "In progress" }),
+    }),
+  );
+  expect(
+    within(board).getAllByRole("button", { name: /^T-KQ\d+\D/ }),
+  ).toHaveLength(3);
 });
 
 test.each(scopes)(

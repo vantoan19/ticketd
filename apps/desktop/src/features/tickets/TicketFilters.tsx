@@ -56,6 +56,7 @@ import {
   type BoardColumnSource,
   type BoardColumnSpec,
 } from "./board-columns";
+import { statusCountKey } from "@/lib/statuses";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { TicketPicker } from "./TicketPicker";
 import {
@@ -133,6 +134,10 @@ function formatTagFilterValues(values: string[], conjunction: "and" | "or") {
 }
 const groupDimension = (id: string): Dimension => `tag-group:${id}`;
 
+function statusFilterLabel(column: BoardColumnSpec) {
+  return column.unmapped ? `${column.name} (all statuses)` : column.name;
+}
+
 /** Which dimensions apply in this view, and the value each has now. */
 function dimensions(p: Props, agentName: (id: string) => string | undefined) {
   const tagList = p.tags
@@ -166,7 +171,9 @@ function dimensions(p: Props, agentName: (id: string) => string | undefined) {
       ...(p.statusMissing && { label: p.statusMissing.name }),
       value:
         p.statusMissing?.reason ??
-        columnById(p.columns ?? builtInBoardColumns, p.status).name,
+        statusFilterLabel(
+          columnById(p.columns ?? builtInBoardColumns, p.status),
+        ),
       clear: () => update(p.setStatus, ""),
     });
   if (shown.Availability && p.availability)
@@ -398,10 +405,12 @@ function FiltersMenu(
   const statusCount = (column: BoardColumnSpec) =>
     (p.status && !p.statusMissing) || !p.counts
       ? undefined
-      : source.total(p.counts, column);
+      : column.unmapped
+        ? p.counts[statusCountKey[column.kind]]
+        : source.total(p.counts, column);
   const chosen =
     p.status && !p.statusMissing ? columnById(source, p.status) : undefined;
-  // A kind the Project has no status of is offered while it has tickets.
+  // Optional kinds stay hidden when their filters have no matches.
   const statusOptions = source.columns.filter(
     (column) => !column.hideWhenEmpty || statusCount(column) !== 0,
   );
@@ -453,7 +462,9 @@ function FiltersMenu(
             <DropdownMenuSubTrigger>
               <StatusIcon status={chosen?.kind ?? "Todo"} decorative />
               Status
-              {valueMeta(chosen?.name ?? p.statusMissing?.reason)}
+              {valueMeta(
+                chosen ? statusFilterLabel(chosen) : p.statusMissing?.reason,
+              )}
             </DropdownMenuSubTrigger>
             <DropdownMenuSubContent
               aria-label="Status"
@@ -466,7 +477,7 @@ function FiltersMenu(
                 {statusOptions.map((column) => (
                   <DropdownMenuRadioItem key={column.id} value={column.id}>
                     <StatusIcon status={column.kind} decorative />
-                    {column.name}
+                    {statusFilterLabel(column)}
                     <MenuCount value={statusCount(column)} />
                   </DropdownMenuRadioItem>
                 ))}

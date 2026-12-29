@@ -9,7 +9,7 @@ import { ticketStatusChoices } from "./ticket-source";
 import {
   builtInBoardColumns,
   columnById,
-  ownsStatusColumn,
+  canDropInStatusColumn,
 } from "./board-columns";
 import { useWorkspaceStatusColumns } from "./workspace-statuses";
 import type { TicketWorkspace } from "./useTicketWorkspace";
@@ -102,7 +102,7 @@ export function useBoardDrag(workspace: TicketWorkspace) {
       const target = columnById(source, status);
       if (
         status === source.columnOf(ticket) ||
-        !ownsStatusColumn(
+        !canDropInStatusColumn(
           ticket,
           target,
           latest.current.projects,

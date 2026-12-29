@@ -1081,6 +1081,9 @@ export function TicketList({
                 tickets: shown,
               } = entry.header;
               const done = kind === "Done" ? grouping?.done : undefined;
+              const fallback = grouping?.source?.columns.some(
+                (column) => column.id === status && column.unmapped,
+              );
               // Ready is summarised here, not repeated on every row (list R-10);
               // only a whole group can say how many are ready.
               const ready =
@@ -1134,7 +1137,7 @@ export function TicketList({
                         <CrossfadeText>{`· ${ready} ready`}</CrossfadeText>
                       </span>
                     )}
-                    {grouping?.onAdd && (
+                    {grouping?.onAdd && !fallback && (
                       // Revealed on header hover or focus; it stays in the tab order.
                       <span className="ticket-group-add">
                         <IconButton

@@ -113,19 +113,26 @@ export function statusColumnsFor(
   return project?.status_source === "built_in" ? undefined : project?.statuses;
 }
 
-/** An exact column can only receive tickets that use its definition. */
-export function ownsStatusColumn(
+/** A drop is available when the ticket can actually land in that column. */
+export function canDropInStatusColumn(
   ticket: BrowseTicket,
   column: BoardColumnSpec,
   projects: readonly Project[],
   workspaceStatuses: readonly ProjectStatusColumn[],
 ) {
-  return (
-    column.id === column.kind ||
-    statusColumnsFor(ticket.project_id, projects, workspaceStatuses)?.some(
-      ({ id }) => column.id === id,
-    ) === true
+  if (column.id === column.kind && !column.unmapped) return true;
+  const available = statusColumnsFor(
+    ticket.project_id,
+    projects,
+    workspaceStatuses,
   );
+  if (column.unmapped)
+    return !available?.some(
+      ({ id, kind }) =>
+        kind === column.kind &&
+        workspaceStatuses.some((status) => status.id === id),
+    );
+  return available?.some(({ id }) => column.id === id) === true;
 }
 
 /** The Project status a choice names; a built-in one names only its kind. */
@@ -158,12 +165,14 @@ export function columnSpec(column: {
   id?: string;
   name?: string;
   color?: TicketTagColor | undefined;
+  unmapped?: boolean | undefined;
 }): BoardColumnSpec {
   return {
     id: column.id ?? column.status,
     kind: column.status,
     name: column.name ?? column.status,
     ...(column.color && { color: column.color }),
+    ...(column.unmapped && { unmapped: true }),
   };
 }
 

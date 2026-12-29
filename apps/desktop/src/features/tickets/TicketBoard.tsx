@@ -113,7 +113,7 @@ import {
   columnSpec,
   namedStatus,
   statusChoices,
-  ownsStatusColumn,
+  canDropInStatusColumn,
   statusColumnsFor,
   type BoardColumnSpec,
 } from "./board-columns";
@@ -787,13 +787,15 @@ export function TicketBoard({
           const { tickets: items, total, loading, error } = column;
           // `status` is the column's ID, which on a built-in column is the
           // status's name; `kind` and `name` say what it is.
-          const { id: status, kind, name, color } = columnSpec(column);
+          const spec = columnSpec(column);
+          const { id: status, kind, name, color } = spec;
+          const canAdd = onAdd && kind !== "Duplicate" && !spec.unmapped;
           // The card's own column is not refused, only not a place to drop.
           const allowed =
             drag && status !== source.columnOf(drag.ticket)
-              ? ownsStatusColumn(
+              ? canDropInStatusColumn(
                   drag.ticket,
-                  columnSpec(column),
+                  spec,
                   workspace.projects,
                   workspaceStatuses,
                 ) && ticketStatusChoices(drag.ticket).includes(kind)
@@ -919,16 +921,15 @@ export function TicketBoard({
               key={status}
               name={name}
               disabled={isFolded}
-              {...(onAdd &&
-                kind !== "Duplicate" && {
-                  onAdd: () => {
-                    const add =
-                      boardRef.current?.querySelector<HTMLButtonElement>(
-                        `[data-board-status="${status}"] [data-project-add]`,
-                      );
-                    if (add) onAdd(status, add);
-                  },
-                })}
+              {...(canAdd && {
+                onAdd: () => {
+                  const add =
+                    boardRef.current?.querySelector<HTMLButtonElement>(
+                      `[data-board-status="${status}"] [data-project-add]`,
+                    );
+                  if (add) onAdd(status, add);
+                },
+              })}
               onFold={() => {
                 fold(status);
                 setColumnReveal({ status, kind: "fold" });
@@ -1040,7 +1041,7 @@ export function TicketBoard({
                           >
                             <DesktopIcon name="ChevronsLeftRight" />
                           </IconButton>
-                          {onAdd && kind !== "Duplicate" && (
+                          {canAdd && (
                             <IconButton
                               label={`Add ${name} ticket`}
                               data-project-add=""
