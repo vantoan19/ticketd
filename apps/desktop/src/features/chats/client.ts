@@ -499,6 +499,7 @@ export const ticketdCallSchema = z.object({
   ]),
   words: z.array(ticketdWordSchema),
   connector: z.string().optional(),
+  connector_tool: z.string().optional(),
   receipt: connectorChangeReceiptSchema.optional(),
   recovery: z.enum(["connect", "sign_in_again"]).optional(),
 });

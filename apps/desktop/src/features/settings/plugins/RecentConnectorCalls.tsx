@@ -55,7 +55,10 @@ export function RecentConnectorCalls({
   }, [id, lastUsedAt, attempt]);
 
   return (
-    <SettingsSection title="Recent activity">
+    <SettingsSection
+      title="Recent activity"
+      caption="From the Steps in your Chats and runs, not from what an agent says it did."
+    >
       {!lastUsedAt ||
       (activity && "calls" in activity && !activity.calls.length) ? (
         <p className="text-sm text-muted-foreground">No recent calls</p>

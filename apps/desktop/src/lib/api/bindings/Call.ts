@@ -11,4 +11,8 @@ export type Call = {
  * `read`, `list`, `search`, `create`, `change`, `set`, `post`, `add`, `move`,
  * `restore`, `tag`, `untag`, or `run` for a call whose meaning is not plain.
  */
-verb: string, words: Array<Word>, connector?: string, recovery?: ConnectorRecovery, receipt?: ConnectorChangeReceiptView, };
+verb: string, words: Array<Word>, connector?: string,
+/**
+ * Tool identity saved by the broker for a connector change.
+ */
+connector_tool?: string, recovery?: ConnectorRecovery, receipt?: ConnectorChangeReceiptView, };
