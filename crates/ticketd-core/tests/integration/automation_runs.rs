@@ -1134,6 +1134,34 @@ fn a_run_that_completed_or_is_still_going_does_not_need_you() {
 }
 
 #[test]
+fn deleting_an_automation_clears_its_unfinished_run_from_inbox_attention() {
+    let (_dir, mut workspace) = workspace();
+    let automation = triage(&mut workspace);
+    let (run, _chat) = on_agent_step(&mut workspace);
+    assert_eq!(run.automation_id, automation.id);
+    workspace
+        .end_running_automation_runs(&[], "ticketd closed")
+        .unwrap();
+    assert!(
+        workspace
+            .inbox_attention()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|entry| { entry.from_value == run.id && entry.run_needs_you })
+    );
+    workspace.delete_automation(&automation.id).unwrap();
+    assert!(
+        !workspace
+            .inbox_attention()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|entry| { entry.from_value == run.id && entry.run_needs_you })
+    );
+}
+
+#[test]
 fn only_a_run_ticketd_left_behind_needs_the_person() {
     let (_dir, mut workspace) = workspace();
     let automation = triage(&mut workspace);

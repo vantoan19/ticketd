@@ -17,7 +17,6 @@ export function useTodaySend() {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      current.current = null;
     };
   }, []);
 
@@ -42,7 +41,7 @@ export function useTodaySend() {
       try {
         await action.send();
       } catch (reason) {
-        if (mounted.current) action.onError(reason);
+        action.onError(reason);
       } finally {
         if (current.current === sending) {
           current.current = null;
@@ -56,7 +55,9 @@ export function useTodaySend() {
       keyboardUndo: true,
       deferred: { ms: 5_000, cancel, expire: () => void send() },
     });
-    return true;
+    if (current.current === action) return true;
+    action.onError(new Error("There is already a message waiting to send."));
+    return false;
   }
   return { pending, schedule };
 }

@@ -147,6 +147,12 @@ export function TodayAttention({
     function failed(reason: unknown) {
       setResolvedHere(undefined);
       const description = describeFailure(reason, "save the action");
+      if (!section.current)
+        line.show({
+          tone: "error",
+          message: `${description.title}. ${description.sentence}`,
+          details: description.details,
+        });
       setProblem({
         key: row.key,
         sentence: `${description.title}. ${description.sentence}`,

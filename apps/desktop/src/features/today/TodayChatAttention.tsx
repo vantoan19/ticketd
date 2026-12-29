@@ -94,7 +94,10 @@ export function TodayChatAttention({
     recovery === "not_signed_in" ||
     recovery === "incompatible";
   const needsSettings = setupProblem && !problem?.past;
-  const canContinue = chat.status.can_continue || recovery === "usage_limit" || (setupProblem && !needsSettings);
+  const canContinue =
+    chat.status.can_continue ||
+    recovery === "usage_limit" ||
+    (setupProblem && !needsSettings);
   function sendForTurn(text: string) {
     return async () => {
       const abort = new AbortController();
@@ -132,24 +135,22 @@ export function TodayChatAttention({
           </Button>
         )}
         {!needsSettings && canContinue && (
-            <Button
-              size="sm"
-              disabled={disabled}
-              onClick={() =>
-                perform({
-                  message: `${chat.title} goes on`,
-                  send:
-                    turn &&
-                    chats.continueInterrupted &&
-                    chat.status.can_continue
-                      ? () => chats.continueInterrupted!(chat.id, turn)
-                      : sendForTurn("Continue from where you left off."),
-                })
-              }
-            >
-              Continue
-            </Button>
-          )}
+          <Button
+            size="sm"
+            disabled={disabled}
+            onClick={() =>
+              perform({
+                message: `${chat.title} goes on`,
+                send:
+                  turn && chats.continueInterrupted && chat.status.can_continue
+                    ? () => chats.continueInterrupted!(chat.id, turn)
+                    : sendForTurn("Continue from where you left off."),
+              })
+            }
+          >
+            Continue
+          </Button>
+        )}
         {recovery === "usage_limit" && !problem?.resets_at && (
           <Button
             size="sm"
@@ -165,23 +166,21 @@ export function TodayChatAttention({
             Check again
           </Button>
         )}
-        {!canContinue &&
-          chat.status.rank === "failed" &&
-          recentMessage && (
-            <Button
-              size="sm"
-              disabled={disabled}
-              onClick={() =>
-                perform({
-                  message: `${chat.title} goes on`,
-                  delayed: true,
-                  send: sendForTurn(recentMessage.text),
-                })
-              }
-            >
-              Try again
-            </Button>
-          )}
+        {!canContinue && chat.status.rank === "failed" && recentMessage && (
+          <Button
+            size="sm"
+            disabled={disabled}
+            onClick={() =>
+              perform({
+                message: `${chat.title} goes on`,
+                delayed: true,
+                send: sendForTurn(recentMessage.text),
+              })
+            }
+          >
+            Try again
+          </Button>
+        )}
         {recovery === "uncertain_delivery" &&
           problem?.message_id &&
           (["resend", "discard"] as const).map((decision) => (
@@ -254,12 +253,14 @@ function TodayRequest({
       event.shiftKey ||
       !/^[1-9]$/.test(event.key) ||
       (event.target instanceof Element &&
-        event.target.closest("input, textarea, select, [contenteditable]"))
+        event.target.closest(
+          "input:not([data-today-choice]), textarea, select, [contenteditable]",
+        ))
     )
       return;
     const scope =
       (event.target as HTMLElement).closest("fieldset") ?? event.currentTarget;
-    const option = scope.querySelector<HTMLButtonElement>(
+    const option = scope.querySelector<HTMLElement>(
       `[data-today-choice="${event.key}"]`,
     );
     if (option) {
@@ -310,67 +311,80 @@ function TodayRequest({
                 disabled={disabled}
               >
                 <legend className="mb-1 text-sm">{part.prompt}</legend>
-                <div className="flex flex-wrap gap-2">
+                <div className="overflow-hidden rounded-lg border border-border">
                   {part.options.map((option, at) => {
                     const selected = held.values.includes(option.id);
                     return (
-                      <Button
-                        type="button"
+                      <label
                         key={option.id}
-                        size="sm"
-                        variant={selected ? "secondary" : "outline"}
-                        aria-pressed={selected}
-                        data-today-choice={at + 1}
-                        onClick={() => {
-                          if (!part.multi_select && parts.length === 1) {
-                            onAnswer(
-                              {
-                                answers: [
-                                  { question_id: part.id, values: [option.id] },
-                                ],
-                              },
-                              option.label,
-                            );
-                            return;
-                          }
-                          const values = part.multi_select
-                            ? part.options
-                                .map(({ id }) => id)
-                                .filter((id) =>
-                                  id === option.id
-                                    ? !selected
-                                    : held.values.includes(id),
-                                )
-                            : [option.id];
-                          savePart(part.id, {
-                            other: part.multi_select ? held.other : "",
-                            values,
-                          });
-                        }}
+                        className="flex min-h-11 items-start gap-3 border-b border-border px-3 py-2 text-sm hover:bg-muted"
                       >
-                        {option.label}
+                        <input
+                          type={part.multi_select ? "checkbox" : "radio"}
+                          className="mt-0.5 size-4 shrink-0 accent-primary"
+                          name={`${request.id}-${part.id}`}
+                          checked={selected}
+                          data-today-choice={at + 1}
+                          onChange={() => {
+                            if (!part.multi_select && parts.length === 1) {
+                              onAnswer(
+                                {
+                                  answers: [
+                                    {
+                                      question_id: part.id,
+                                      values: [option.id],
+                                    },
+                                  ],
+                                },
+                                option.label,
+                              );
+                              return;
+                            }
+                            const values = part.multi_select
+                              ? part.options
+                                  .map(({ id }) => id)
+                                  .filter((id) =>
+                                    id === option.id
+                                      ? !selected
+                                      : held.values.includes(id),
+                                  )
+                              : [option.id];
+                            savePart(part.id, {
+                              other: part.multi_select ? held.other : "",
+                              values,
+                            });
+                          }}
+                        />
+                        <span className="min-w-0 flex-1">
+                          {option.label}
+                          {option.description && (
+                            <span className="block text-xs text-muted-foreground">
+                              {option.description}
+                            </span>
+                          )}
+                        </span>
                         {at < 9 && <ButtonKeyHint>{at + 1}</ButtonKeyHint>}
-                      </Button>
+                      </label>
                     );
                   })}
+                  <textarea
+                    className="block w-full bg-transparent px-3 py-2 text-sm"
+                    rows={2}
+                    aria-label={
+                      part.options.length
+                        ? `Your own answer to ${part.prompt}`
+                        : part.prompt
+                    }
+                    placeholder="Write your own answer…"
+                    value={held.other}
+                    onChange={(event) =>
+                      savePart(part.id, {
+                        values: part.multi_select ? held.values : [],
+                        other: event.target.value,
+                      })
+                    }
+                  />
                 </div>
-                <textarea
-                  className="mt-2 block w-full rounded-md border border-border bg-transparent p-2 text-sm"
-                  rows={2}
-                  aria-label={
-                    part.options.length
-                      ? `Your own answer to ${part.prompt}`
-                      : part.prompt
-                  }
-                  placeholder="Write your own answer…"
-                  value={held.other}
-                  onChange={(event) =>
-                    savePart(part.id, {
-                      values: part.multi_select ? held.values : [],
-                      other: event.target.value,
-                    })
-                  }
-                />
               </fieldset>
             );
           })}

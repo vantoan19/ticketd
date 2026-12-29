@@ -42,7 +42,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **In review**: Implementation is finished and awaiting review; remains an unresolved blocker for dependent tickets.
 
-**Send back**: Returning a ticket from `In review` to `In progress` with a saved update explaining why; on desktop, queues a prompt for the credited Chat to read that update.
+**Ask for a change** describes returning a ticket from `In review` to `In progress` with a saved update explaining why. The desktop queues the update for the credited Chat when it can reach it.
 
 **Done**: Work is complete with no further review required.
 

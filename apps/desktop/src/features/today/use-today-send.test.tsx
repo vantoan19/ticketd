@@ -26,7 +26,7 @@ function Example({ submit }: { submit: () => Promise<void> }) {
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
-test("Undo and leaving Today each prevent an answer from being sent", async () => {
+test("Undo and closing the window each prevent an answer from being sent", async () => {
   const submit = vi.fn(async () => {});
   const { unmount } = render(
     <StatusLineRegion inside>
@@ -45,6 +45,27 @@ test("Undo and leaving Today each prevent an answer from being sent", async () =
   unmount();
   act(() => vi.advanceTimersByTime(5_001));
   expect(submit).not.toHaveBeenCalled();
+});
+
+test("switching views keeps the send and its Undo in the window status line", async () => {
+  const submit = vi.fn(async () => {});
+  const { rerender } = render(
+    <StatusLineRegion inside>
+      <Example submit={submit} />
+    </StatusLineRegion>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Answer" }));
+  rerender(
+    <StatusLineRegion inside>
+      <p>Inbox</p>
+    </StatusLineRegion>,
+  );
+  expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+  expect(submit).not.toHaveBeenCalled();
+  await act(async () => {
+    vi.advanceTimersByTime(5_000);
+  });
+  expect(submit).toHaveBeenCalledTimes(1);
 });
 
 test("hovering pauses the send, which only happens once after five unpaused seconds", async () => {

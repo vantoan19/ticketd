@@ -63,35 +63,43 @@ export function StatusLineRegion({
   const [clear, setClear] = useState<HTMLElement | null>(null);
   const counter = useRef(0);
   const deferred = useRef<{ id: number; cancel: () => void } | null>(null);
+  const queued = useRef<Shown | null>(null);
   const anchor = useRef<HTMLSpanElement>(null);
   const dismiss = useCallback(() => {
     deferred.current?.cancel();
     deferred.current = null;
+    queued.current = null;
     setShown(null);
   }, []);
   // A line closes only itself: an action that posts its own outcome (Retry
   // that succeeds with "… · Undo") must not be closed by the line it replaced.
   const dismissLine = useCallback((id: number) => {
+    if (queued.current?.id === id) queued.current = null;
+    let next: Shown | null = null;
     if (deferred.current?.id === id) {
       deferred.current.cancel();
       deferred.current = null;
+      next = queued.current;
+      queued.current = null;
     }
-    setShown((current) => (current?.id === id ? null : current));
+    setShown((current) => (current?.id === id ? next : current));
   }, []);
   const show = useCallback(
     (message: StatusLineMessage, retry?: { id: number; action: string }) => {
       const id = ++counter.current;
-      if (!retry) {
-        deferred.current?.cancel();
-        deferred.current = message.deferred
-          ? { id, cancel: message.deferred.cancel }
-          : null;
-      }
       const next: Shown = {
         ...message,
         id,
         ...(retry && { failedAction: retry.action }),
       };
+      if (deferred.current && !retry) {
+        // Keep the pending send reachable while other views report their actions.
+        if (message.deferred) message.deferred.cancel();
+        else queued.current = next;
+        return () => dismissLine(id);
+      }
+      if (message.deferred && !retry)
+        deferred.current = { id, cancel: message.deferred.cancel };
       setShown((current) =>
         retry && current?.id !== retry.id ? current : next,
       );

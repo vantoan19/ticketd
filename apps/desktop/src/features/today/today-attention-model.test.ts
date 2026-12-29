@@ -120,4 +120,25 @@ describe("Today attention precedence", () => {
     expect(rows).toHaveLength(1);
     expect([...attentionTickets(rows[0]!)]).toEqual(["T-AB2"]);
   });
+
+  test("a usage limit needs you once its reset arrives or when the reset is unknown", () => {
+    const limited = {
+      ...chat("limited", "idle", "T-AB1"),
+      problem: "usage_limit" as const,
+    };
+    const opensLater = { ...limited, limit_resets_at: now / 1_000 + 60 };
+    expect(
+      attentionRows(attention([], [], [opensLater]), day, now, () => false),
+    ).toEqual([]);
+    const ready = attentionRows(
+      attention([], [], [opensLater]),
+      day,
+      now + 60_000,
+      () => false,
+    );
+    expect(ready[0]).toMatchObject({ key: "chat:limited" });
+    expect(
+      attentionRows(attention([], [], [limited]), day, now, () => false)[0],
+    ).toMatchObject({ key: "chat:limited" });
+  });
 });

@@ -1,4 +1,5 @@
 import {
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -9,7 +10,10 @@ import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { PaneHeader } from "@/components/ui/list-header";
 import { StatusLineRegion } from "@/components/ui/status-line";
-import { useStatusLine } from "@/components/ui/use-status-line";
+import {
+  StatusLineContext,
+  useStatusLine,
+} from "@/components/ui/use-status-line";
 import { WaitingGate } from "@/components/ui/waiting";
 import { describeFailure } from "@/lib/api/describe-failure";
 import {
@@ -39,6 +43,7 @@ type TodayProps = {
 };
 
 export function Today(props: TodayProps) {
+  const shellLine = useContext(StatusLineContext);
   const result = useRead(todayRead, null);
   const { value, retry } = result;
   const waiting = useWaitingDelay(result.status === "loading");
@@ -47,39 +52,40 @@ export function Today(props: TodayProps) {
     const timer = window.setTimeout(() => void retry(), value.next_read_ms);
     return () => window.clearTimeout(timer);
   }, [value, retry]);
+  const content = (
+    <div className="today-scroll min-h-0 flex-1 overflow-auto">
+      <div className="today-list mx-auto px-4 py-8 sm:px-8 sm:py-10">
+        {result.failure && (
+          <div
+            role="alert"
+            className="mb-4 flex flex-wrap items-center gap-2 text-sm"
+          >
+            <p>
+              {result.failure.title}. {result.failure.sentence}
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void result.retry()}
+            >
+              Retry
+            </Button>
+          </div>
+        )}
+        {result.value ? (
+          <TodayListContent {...props} list={result.value} />
+        ) : (
+          <WaitingGate when={waiting} label="Reading Today">
+            <p className="text-sm text-muted-foreground">Reading Today…</p>
+          </WaitingGate>
+        )}
+      </div>
+    </div>
+  );
   return (
     <section className="today flex min-h-0 min-w-0 flex-1 flex-col bg-(--surface)">
       <PaneHeader title="Today" icon={<DesktopIcon name="Calendar" />} />
-      <StatusLineRegion>
-        <div className="today-scroll min-h-0 flex-1 overflow-auto">
-          <div className="today-list mx-auto px-4 py-8 sm:px-8 sm:py-10">
-            {result.failure && (
-              <div
-                role="alert"
-                className="mb-4 flex flex-wrap items-center gap-2 text-sm"
-              >
-                <p>
-                  {result.failure.title}. {result.failure.sentence}
-                </p>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void result.retry()}
-                >
-                  Retry
-                </Button>
-              </div>
-            )}
-            {result.value ? (
-              <TodayListContent {...props} list={result.value} />
-            ) : (
-              <WaitingGate when={waiting} label="Reading Today">
-                <p className="text-sm text-muted-foreground">Reading Today…</p>
-              </WaitingGate>
-            )}
-          </div>
-        </div>
-      </StatusLineRegion>
+      {shellLine ? content : <StatusLineRegion>{content}</StatusLineRegion>}
     </section>
   );
 }

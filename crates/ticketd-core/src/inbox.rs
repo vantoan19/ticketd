@@ -120,8 +120,9 @@ const ENTRIES: &str = "SELECT i.id, COALESCE(t.reference, ''), COALESCE(t.title,
         (i.kind = 'activity' AND NOT EXISTS (SELECT 1 FROM activities a WHERE a.id = i.from_value)),
         (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id),
         (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id),
-        EXISTS (SELECT 1 FROM automation_runs r WHERE i.kind = 'automation_run'
-          AND r.id = i.from_value AND r.status = 'needs_attention' AND r.attention_cleared = 0)
+        EXISTS (SELECT 1 FROM automation_runs r JOIN automations a ON a.id = r.automation_id
+          WHERE i.kind = 'automation_run' AND r.id = i.from_value AND a.trashed = 0
+          AND r.status = 'needs_attention' AND r.attention_cleared = 0)
    FROM inbox_entries i LEFT JOIN tickets t ON t.id = i.ticket_id
    LEFT JOIN ticket_history h ON h.number =
         CASE WHEN i.kind = 'status' AND EXISTS (SELECT 1 FROM project_statuses) THEN (

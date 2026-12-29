@@ -404,7 +404,9 @@ test("a delayed Undo reply leaves the newer review decision visible", async () =
     expect(
       newerDecision.getByText("Feedback for the new review."),
     ).toBeTruthy();
-    expect(screen.getByText("Sent T-KQ1 back to In progress")).toBeTruthy();
+    expect(
+      screen.getByText("Asked for a change on T-KQ1 · In progress"),
+    ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
   } finally {
     await act(async () => finishRefresh());
@@ -1519,7 +1521,7 @@ test("Ask for a change keeps its draft after Escape and reopening, then sends an
     key: "Enter",
     [isMacPlatform() ? "metaKey" : "ctrlKey"]: true,
   });
-  const sent = await screen.findByRole("region", { name: "Sent back" });
+  const sent = await screen.findByRole("region", { name: "Change requested" });
   expect(
     within(sent).getByText("This review has no credited Chat."),
   ).toBeTruthy();
@@ -1528,7 +1530,9 @@ test("Ask for a change keeps its draft after Escape and reopening, then sends an
     within(sent).getByRole("link", { name: "Next to review" }),
   );
   expect(select).not.toHaveBeenCalled();
-  expect(screen.getByText("Sent T-KQ1 back to In progress")).toBeTruthy();
+  expect(
+    screen.getByText("Asked for a change on T-KQ1 · In progress"),
+  ).toBeTruthy();
   const send = bridge.invoke.mock.calls.find(
     ([command]) => command === "send_back",
   );
@@ -1817,7 +1821,9 @@ test("Retry does not show an older Ask for a change as a decision in the current
   });
   expect(writes[1]).toEqual(writes[0]);
   expect(replay).toHaveBeenCalledExactlyOnceWith(writes[0]?.[1]);
-  expect(screen.queryByText("Sent T-KQ1 back to In progress")).toBeNull();
+  expect(
+    screen.queryByText("Asked for a change on T-KQ1 · In progress"),
+  ).toBeNull();
   expect(screen.queryByRole("region", { name: "Sent back" })).toBeNull();
   expect(ticket.status).toBe("In review");
 });
