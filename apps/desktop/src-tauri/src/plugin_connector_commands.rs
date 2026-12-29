@@ -228,7 +228,7 @@ pub(super) async fn complete_program_connector(
     let tools = adapter.review_inventory(&inventory).map_err(|error| {
         BridgeFailure::coded(
             error.bridge_code(),
-            "The program returned a tool list that does not match its plugin folder.",
+            "The program returned a tool list that does not match its plugin folder.".into(),
         )
     })?;
     trial.end().await;
