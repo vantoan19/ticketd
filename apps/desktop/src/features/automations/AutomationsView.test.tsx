@@ -128,6 +128,8 @@ beforeEach(() => {
         return add({ ...TRIAGE, id: "copy-1", name: `${TRIAGE.name} copy` });
       case "automation_agent_list":
         return stored;
+      case "automation_agent_connectors":
+        return [];
       case "automation_agent_create": {
         const agent = { id: `agent-${stored.length + 1}`, ...DEFAULTS };
         stored = [agent as unknown as AutomationAgent, ...stored];
