@@ -2977,7 +2977,19 @@ impl Workspace {
                 }
                 None => {
                     arrived.insert(id.to_owned());
-                    (incoming.clone(), Vec::new())
+                    let mut first = incoming.clone();
+                    if kind == SyncKind::TicketFieldOption
+                        && !first.fields.contains_key(FIELD_PROMOTION_FENCE)
+                        && let Some(SyncValue::Text(field)) = first.fields.get("field")
+                        && find_record(&workspace.connection, SyncKind::TicketField, field)?
+                            .is_some_and(|parent| parent.fields.contains_key(FIELD_PROMOTION_FENCE))
+                    {
+                        // Publish a new option under the same fence as its parent.
+                        first
+                            .fields
+                            .insert(FIELD_PROMOTION_FENCE.into(), SyncValue::Flag(true));
+                    }
+                    (first, Vec::new())
                 }
             };
             let guide_field = match kind {

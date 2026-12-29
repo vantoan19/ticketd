@@ -457,6 +457,75 @@ fn a_legacy_edit_that_arrives_before_promotion_is_published_needs_review() {
 }
 
 #[test]
+fn a_new_legacy_option_survives_promotion_in_both_arrival_orders() {
+    for promotion_first in [false, true] {
+        let mut devices = Devices::new(&["desk", "laptop"]);
+        let checkout = tempfile::tempdir().unwrap();
+        let desk = &mut devices.workspaces[0];
+        let project = desk
+            .create_project("Campaign", checkout.path().to_str().unwrap())
+            .unwrap()
+            .id;
+        let field = add(desk, &project, "Channel", FieldType::Single);
+        let option = option(desk, &project, "Channel", "Print");
+        let mut legacy = desk
+            .export_sync_record(SyncKind::TicketFieldOption, &option)
+            .unwrap();
+        legacy.id = uuid::Uuid::new_v4().to_string();
+        legacy
+            .fields
+            .insert("name".into(), SyncValue::Text("Digital".into()));
+        let file = legacy.to_markdown();
+        assert!(file.contains("\nformat: 1\n"), "{file}");
+        let key = RemoteKey::new(RemoteKind::TicketFieldOption, &legacy.id);
+        settle(&mut devices);
+
+        if promotion_first {
+            devices.workspaces[0]
+                .promote_project_field(&project, &field)
+                .unwrap();
+            settle(&mut devices);
+        }
+        devices
+            .remote
+            .write(
+                &devices.folder,
+                &key,
+                "Digital.md",
+                None,
+                &mut std::io::Cursor::new(file.as_bytes()),
+            )
+            .unwrap();
+        settle(&mut devices);
+        if !promotion_first {
+            devices.workspaces[0]
+                .promote_project_field(&project, &field)
+                .unwrap();
+            settle(&mut devices);
+        }
+
+        for workspace in &devices.workspaces {
+            let fields = workspace.workspace_fields().unwrap();
+            let digital = fields[0]
+                .options
+                .iter()
+                .find(|option| option.id == legacy.id);
+            assert_eq!(
+                digital.map(|option| option.name.as_str()),
+                Some("Digital"),
+                "promotion first: {promotion_first}"
+            );
+        }
+        let published = String::from_utf8(devices.desks.file(&key).1).unwrap();
+        assert!(published.contains("\nformat: 21\n"), "{published}");
+        assert!(
+            published.contains("\nworkspace_protected: true\n"),
+            "{published}"
+        );
+    }
+}
+
+#[test]
 fn offline_promotion_and_a_same_name_project_field_keep_both_values() {
     let mut devices = Devices::new(&["desk", "laptop"]);
     let source_checkout = tempfile::tempdir().unwrap();

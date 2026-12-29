@@ -395,16 +395,16 @@ pub(crate) fn trashed_column(order: TicketOrder) -> &'static str {
 
 /// The `ORDER BY` of a page.
 fn order_by(
-    connection: &Connection,
     filter: &TicketFilter,
     sorted: &crate::field_views::Sorted,
-) -> Result<String, Error> {
-    Ok(match filter.order {
+    values: &mut Vec<Value>,
+) -> String {
+    match filter.order {
         TicketOrder::Newest => format!(" ORDER BY {}", sorted.order),
         TicketOrder::Workflow => {
-            crate::status_columns::workflow_order_sql(connection, filter, &sorted.order)?
+            crate::status_columns::workflow_order_sql(filter, &sorted.order, values)
         }
-    })
+    }
 }
 
 /// What a search for some text reads. A trigram index can only narrow a search for three
@@ -572,7 +572,7 @@ impl Workspace {
                 crate::readiness::indicator_sql("t")
             );
             let sorted = crate::field_views::sorted(connection, filter)?;
-            sql.push_str(&order_by(connection, filter, &sorted)?);
+            sql.push_str(&order_by(filter, &sorted, &mut values));
             values.extend(sorted.order_values);
             sql.push_str(" LIMIT ? OFFSET ?");
             values.push(i64::from(filter.limit.clamp(1, 100)).into());
@@ -635,7 +635,7 @@ impl Workspace {
                 crate::assigned_agent::ref_sql("t"),
                 sorted.value
             );
-            sql.push_str(&order_by(connection, filter, &sorted)?);
+            sql.push_str(&order_by(filter, &sorted, &mut values));
             // The row's own column comes before the conditions.
             values.splice(0..0, sorted.value_values);
             values.extend(sorted.order_values);
@@ -722,7 +722,7 @@ impl Workspace {
                 values.extend(named.iter().cloned().map(Value::from));
             }
             let sorted = crate::field_views::sorted(tx, filter)?;
-            sql.push_str(&order_by(tx, filter, &sorted)?);
+            sql.push_str(&order_by(filter, &sorted, &mut values));
             values.extend(sorted.order_values);
             sql.push_str(" LIMIT ? OFFSET ?");
             values.push(i64::from(filter.limit.clamp(1, 100)).into());

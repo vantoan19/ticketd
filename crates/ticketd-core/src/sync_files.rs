@@ -4341,10 +4341,13 @@ impl Apply<'_> {
                 return Err(bad("a status cannot change its owner"));
             }
         }
-        if matches!(
-            record.kind,
-            SyncKind::TicketField | SyncKind::TicketFieldOption
-        ) && present(&current.fields, FIELD_PROMOTION_FENCE).is_some()
+        // A new option can inherit the parent fence as soon as create inserts it.
+        if !created
+            && matches!(
+                record.kind,
+                SyncKind::TicketField | SyncKind::TicketFieldOption
+            )
+            && present(&current.fields, FIELD_PROMOTION_FENCE).is_some()
         {
             if present(&record.fields, FIELD_PROMOTION_FENCE).is_none() {
                 return Err(bad(

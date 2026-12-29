@@ -79,15 +79,12 @@ fn board_scope(connection: &Connection, filter: &TicketFilter) -> Result<BoardSt
             ProjectStatusSource::BuiltIn => BoardStatusScope::Kinds,
         });
     }
-    let owner = owner_sql("p.project_id");
     let mixed: bool = if let Some(plan) = &filter.plan {
         crate::plans::get(connection, plan)?;
         connection
             .prepare_cached(&format!(
-                "SELECT EXISTS (SELECT 1 FROM (
-                SELECT DISTINCT project_id FROM tickets
-                   WHERE plan_id = ?1 AND trashed = 0 AND project_id IS NOT NULL
-            ) p WHERE {owner} IS NOT NULL)"
+                "SELECT EXISTS ({})",
+                plan_outside_workspace_projects_sql()
             ))?
             .query_row([plan], |row| row.get(0))?
     } else {
@@ -125,6 +122,16 @@ fn outside_workspace_projects_sql() -> String {
     format!(
         "SELECT p.id FROM projects p WHERE {} IS NOT NULL",
         owner_sql("p.id")
+    )
+}
+
+fn plan_outside_workspace_projects_sql() -> String {
+    format!(
+        "SELECT 1 FROM (
+            SELECT DISTINCT project_id FROM tickets
+             WHERE plan_id = ? AND trashed = 0 AND project_id IS NOT NULL
+         ) p WHERE {} IS NOT NULL",
+        owner_sql("p.project_id")
     )
 }
 
@@ -184,44 +191,53 @@ fn unmapped_condition(
     })
 }
 
-/// Order named groups inside a kind using the layout loaded for this read.
+/// Resolve and rank the view's columns once inside the page read.
 pub(crate) fn workflow_order_sql(
-    connection: &Connection,
     filter: &TicketFilter,
     inside_kind: &str,
-) -> Result<String, Error> {
-    let layout = board_layout(connection, filter)?;
-    let kind_order = Status::workflow_order_sql("t.status");
-    if layout.columns.is_empty() {
-        return Ok(format!(" ORDER BY {kind_order}, {inside_kind}"));
-    }
-    let mut explicit = String::from("CASE t.project_status_id");
-    let mut implicit = String::from("CASE t.status");
-    for (position, column) in layout.columns.iter().enumerate() {
-        let id = column.id.replace('\'', "''");
-        explicit.push_str(&format!(" WHEN '{id}' THEN {position}"));
-        if column.default {
-            implicit.push_str(&format!(" WHEN '{}' THEN {position}", column.kind));
-        }
-    }
-    let fallback = layout.columns.len();
-    explicit.push_str(&format!(" ELSE {fallback} END"));
-    implicit.push_str(&format!(" ELSE {fallback} END"));
-    let implicit = if layout.scope == BoardStatusScope::Workspace
-        && filter.project.is_none()
-        && !filter.unlinked
-        && filter.plan.is_none()
-    {
+    values: &mut Vec<Value>,
+) -> String {
+    let owner = if filter.unlinked || filter.workspace_status_scope {
+        "SELECT NULL".to_owned()
+    } else if let Some(project) = &filter.project {
+        values.push(project.clone().into());
+        format!("SELECT {} FROM (SELECT ? AS project)", owner_sql("project"))
+    } else if let Some(plan) = &filter.plan {
+        values.push(plan.clone().into());
         format!(
-            "CASE WHEN {} THEN {fallback} ELSE {implicit} END",
-            outside_workspace_sql()
+            "SELECT CASE WHEN EXISTS ({}) THEN char(0) END",
+            plan_outside_workspace_projects_sql()
         )
     } else {
-        implicit
+        format!(
+            "SELECT CASE WHEN EXISTS ({} AND p.archived = 0) THEN char(0) END",
+            outside_workspace_projects_sql()
+        )
     };
-    Ok(format!(
-        " ORDER BY {kind_order}, CASE WHEN t.project_status_id IS NULL THEN {implicit} ELSE {explicit} END, {inside_kind}"
-    ))
+    let kind_order = Status::workflow_order_sql("t.status");
+    let default = default_sql("s.project_id", "s.kind");
+    let eligible = if filter.project.is_none() && !filter.unlinked && filter.plan.is_none() {
+        format!(" WHEN {} THEN NULL", outside_workspace_sql())
+    } else {
+        String::new()
+    };
+    // The uncorrelated guard skips the column lookups entirely when the view uses kinds.
+    format!(
+        " ORDER BY {kind_order}, (
+            WITH workflow_columns AS MATERIALIZED (
+                SELECT s.id, s.kind, s.id IS {default} AS is_default,
+                       ROW_NUMBER() OVER (ORDER BY s.position, s.id) AS rank
+                  FROM project_statuses s WHERE s.trashed = 0 AND s.project_id IS ({owner})
+            )
+            SELECT CASE WHEN EXISTS (SELECT 1 FROM workflow_columns) THEN
+                CASE WHEN t.project_status_id IS NOT NULL THEN (
+                    SELECT rank FROM workflow_columns WHERE id = t.project_status_id
+                ){eligible} ELSE (
+                    SELECT rank FROM workflow_columns WHERE is_default AND kind = t.status
+                ) END
+            END
+        ) NULLS LAST, {inside_kind}"
+    )
 }
 
 /// The condition "has this kind, or shows one of these statuses", over `tickets t`. Each
