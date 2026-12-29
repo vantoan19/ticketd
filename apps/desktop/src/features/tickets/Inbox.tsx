@@ -365,18 +365,20 @@ function InboxReviewMenu({
   reason: string | undefined;
 }) {
   const { Item } = useMenuParts();
-  const { value: ticket } = useTicket(reference);
+  const { value: ticket, failure, retry } = useTicket(reference);
   const recoveryReady = useContext(DraftRecoveryReadyContext);
   const requestedTicket = useRequestedTicket();
   const changed = useTicketChanged();
-  const source = reviewClosingSource(ticket);
-  const unavailable = reason ?? ticketUnavailable(ticket);
+  const source = failure ? null : reviewClosingSource(ticket);
+  const blocked =
+    reason ?? (failure ? `${failure.title}. ${failure.sentence}` : null);
+  const unavailable = blocked ?? ticketUnavailable(ticket);
   const active =
     ticket?.status === "In review" &&
     ticket.status_history_number === actions.number &&
     !ticket.trashed;
   const completeReason =
-    reason ?? reviewCompletionReason(ticket, actions.number);
+    blocked ?? reviewCompletionReason(ticket, actions.number);
   const askReason =
     unavailable ?? (!recoveryReady ? "Drafts are still being restored." : null);
   return (
@@ -403,6 +405,16 @@ function InboxReviewMenu({
           onSelect={actions.askForChange}
         >
           Ask for a change
+        </Item>
+      )}
+      {failure?.action === "retry" && (
+        <Item
+          onSelect={(event) => {
+            event.preventDefault();
+            void retry();
+          }}
+        >
+          Retry loading ticket
         </Item>
       )}
     </>

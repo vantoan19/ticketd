@@ -49,6 +49,7 @@ import {
   PlanNavigation,
 } from "@/features/documents/navigation";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { setPreference } from "@/lib/preferences";
 import {
   clearWorkspaceFailure,
@@ -1359,6 +1360,77 @@ test("the current review's context menu opens the reason composer for that revie
     await screen.findByRole("textbox", { name: "What needs to change?" }),
   ).toBeTruthy();
   expect(calls.some(({ command }) => command === "send_back")).toBe(false);
+});
+
+test("a failed review ticket read disables the menu decisions and offers retry", async () => {
+  const review = entry({
+    id: 42,
+    to_value: "In review",
+    review_cycle: {
+      id: "proof-review",
+      plan_id: null,
+      plan_name: null,
+      started_at: null,
+      deferred_until: null,
+    },
+  });
+  store = [review];
+  reviewStates = [
+    {
+      reference: review.reference,
+      status: "In review",
+      latest_status_change: null,
+      status_history_number: 2,
+      current_review_entry_id: review.id,
+    },
+  ];
+  const offline = new BridgeFailure(
+    "offline",
+    "Request could not reach the service",
+  );
+  const read = vi
+    .spyOn(client, "showTicket")
+    .mockRejectedValueOnce(offline)
+    .mockResolvedValueOnce(
+      ticketFor(review.reference, {
+        status: "In review",
+        status_history_number: 2,
+      }),
+    )
+    .mockRejectedValue(offline);
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
+      <Inbox revision={0} select={vi.fn()} onBrowse={vi.fn()} />
+    </TestReads>,
+  );
+  fireEvent.contextMenu(
+    await screen.findByRole("button", { name: /T-KQ42.*Ticket 42/ }),
+  );
+  const menu = within(
+    await screen.findByRole("menu", { name: "T-KQ42 actions" }),
+  );
+  const move = menu.getByRole("menuitem", { name: "Move to Done" });
+  const ask = menu.getByRole("menuitem", { name: "Ask for a change" });
+  async function expectFailure() {
+    await waitFor(() => {
+      for (const item of [move, ask]) {
+        expect(item.getAttribute("aria-disabled")).toBe("true");
+        expect(item.textContent).toContain(
+          "ticketd can't reach the service. Check the connection.",
+        );
+      }
+    });
+  }
+  await expectFailure();
+  fireEvent.click(menu.getByRole("menuitem", { name: "Retry loading ticket" }));
+  await waitFor(() => {
+    expect(move.getAttribute("aria-disabled")).toBeNull();
+    expect(ask.getAttribute("aria-disabled")).toBeNull();
+  });
+  act(() => signal.change());
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+  await expectFailure();
 });
 
 test("a source-owned review's menu opens the source for completion", async () => {
