@@ -3,8 +3,8 @@
 
 use crate::{BridgeFailure, open_workspace};
 use ticketd_core::{
-    ProjectStatusEdit, ProjectStatusRemovalPreview, ProjectStatuses, RemovedProjectStatus, Status,
-    StatusPlace, TicketTagColor,
+    ProjectStatusColumn, ProjectStatusEdit, ProjectStatusRemovalPreview, ProjectStatuses,
+    RemovedProjectStatus, Status, StatusPlace, TicketTagColor,
 };
 
 fn place<'a>(before: &'a Option<String>, after: &'a Option<String>) -> Option<StatusPlace<'a>> {
@@ -12,6 +12,20 @@ fn place<'a>(before: &'a Option<String>, after: &'a Option<String>) -> Option<St
         .as_deref()
         .map(StatusPlace::Before)
         .or_else(|| after.as_deref().map(StatusPlace::After))
+}
+
+#[tauri::command]
+fn workspace_statuses() -> Result<ProjectStatuses, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.workspace_statuses())
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn workspace_status_columns() -> Result<Vec<ProjectStatusColumn>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.workspace_status_columns())
+        .map_err(BridgeFailure::from)
 }
 
 #[tauri::command]
@@ -104,6 +118,8 @@ fn undo_project_status_removal(
 }
 
 command_family![
+    workspace_statuses: blocking,
+    workspace_status_columns: blocking,
     project_statuses: blocking,
     add_project_status: blocking,
     edit_project_status: blocking,
