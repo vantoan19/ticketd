@@ -1747,7 +1747,7 @@ fn a_damaged_approval_does_not_hide_other_registrations() {
     install_fixture(&registry, &healthy);
     let damaged = scratch.path().join("damaged");
     package_for(&damaged, "damaged");
-    registry.link(&damaged).unwrap();
+    install_fixture(&registry, &damaged);
     let damaged_record = folder.join("damaged.json");
     let saved_record = std::fs::read(&damaged_record).unwrap();
     std::fs::write(&damaged_record, b"invalid record").unwrap();
@@ -1759,11 +1759,22 @@ fn a_damaged_approval_does_not_hide_other_registrations() {
     assert_eq!(states.len(), 1);
     assert_eq!(states[0].extension.id, "healthy");
     assert!(!states[0].stopped);
+    // A removal attempts package cleanup even when the approval cannot be read.
     assert!(registry.remove("damaged").is_err());
 
     std::fs::write(damaged_record, saved_record).unwrap();
     assert_eq!(registry.list().unwrap().len(), 2);
-    assert_eq!(registry.states().unwrap().len(), 2);
+    let states = registry.states().unwrap();
+    assert_eq!(states.len(), 2);
+    assert!(states.iter().all(|state| !state.stopped));
+    let config = configuration("valid");
+    let connection = registry
+        .engine()
+        .unwrap()
+        .for_connection("damaged", "damaged", &config)
+        .check_connection("damaged", &config)
+        .unwrap();
+    assert_eq!(connection.account, "octo");
 }
 
 #[test]

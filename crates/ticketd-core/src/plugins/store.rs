@@ -57,8 +57,9 @@ impl Store {
         };
         let mut files = BTreeMap::new();
         for entry in entries {
+            // An enumeration error leaves the registry listing incomplete.
+            let entry = entry?;
             let result = (|| {
-                let entry = entry?;
                 let path = entry.path();
                 if path.extension() == Some(OsStr::new("json")) && entry.file_type()?.is_file() {
                     let bytes = read_limited(&path, RECORD_LIMIT)?;
