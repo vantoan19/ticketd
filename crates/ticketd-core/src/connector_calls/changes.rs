@@ -312,7 +312,7 @@ impl Workspace {
             } else if choice == ToolChoice::Block {
                 Some("This tool is blocked in Settings → Plugins.")
             } else if automation && !automation_allowed(db, call, &call.review)? {
-                Some("This tool is not allowed for this Automation agent.")
+                Some("This tool is not allowed for this Automation agent on this computer.")
             } else if automation && prior_uncertain.is_some() {
                 Some(AUTOMATION_UNCERTAIN)
             } else {

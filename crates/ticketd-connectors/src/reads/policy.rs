@@ -149,7 +149,7 @@ pub(super) fn blocked_tool() -> ReadError {
 pub(super) fn automation_blocked() -> ReadError {
     ReadError {
         code: "blocked",
-        why: "This tool is not allowed for this Automation agent.".into(),
+        why: "This tool is not allowed for this Automation agent on this computer.".into(),
         next: "Review the agent’s connector choices in Automations.",
     }
 }

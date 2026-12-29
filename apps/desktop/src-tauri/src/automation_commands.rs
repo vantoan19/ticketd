@@ -92,9 +92,16 @@ pub fn automation_agent_choose_connector(
     connector: String,
     tool: Option<ticketd_core::connector_calls::ConnectorToolKey>,
     enabled: bool,
+    here_only: Option<bool>,
 ) -> Result<Vec<ticketd_connectors::reads::AutomationConnector>, String> {
     broker
-        .choose_automation_connector(&id, &connector, tool, enabled)
+        .choose_automation_connector(
+            &id,
+            &connector,
+            tool,
+            enabled,
+            here_only.unwrap_or_default(),
+        )
         .map_err(|error| error.to_string())
 }
 

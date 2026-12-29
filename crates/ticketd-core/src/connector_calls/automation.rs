@@ -1,4 +1,6 @@
-//! Connector choices on this computer, independent of an Agent's Chat permissions.
+//! Synced Automation connector requests and this computer's approvals.
+
+use std::collections::BTreeSet;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -7,7 +9,11 @@ use crate::{
     Error, Workspace,
     backup::table_exists,
     connector_setup::ToolKind,
-    format::{ChangeToken::Unchanged, Table, named::Migration},
+    format::{
+        ChangeToken::{Moves, Unchanged},
+        Table,
+        named::Migration,
+    },
 };
 
 use super::{ConnectorToolKey, ToolChoice, policy};
@@ -32,6 +38,92 @@ pub(super) const MIGRATION: Migration = Migration {
         Unchanged,
     )],
 };
+
+pub(super) const REQUESTS_MIGRATION: Migration = Migration {
+    id: "connectors.automation_requests",
+    requires: &["agent-advisers", "connectors.automation_choices"],
+    apply: |db| {
+        db.execute_batch(
+            "ALTER TABLE automation_agents ADD COLUMN connector_requests TEXT NOT NULL DEFAULT '[]';
+             UPDATE automation_agents
+             SET connector_requests = (
+                 SELECT json_group_array(
+                     replace(replace(connector, '%', '%25'), '/', '%2F')
+                     || CASE WHEN tool = '' THEN ''
+                             ELSE '/' || replace(replace(tool, '%', '%25'), '/', '%2F') END
+                 )
+                 FROM automation_connector_choices WHERE agent_id = automation_agents.id
+             )
+             WHERE EXISTS (SELECT 1 FROM automation_connector_choices WHERE agent_id = automation_agents.id);",
+        )?;
+        Ok(())
+    },
+    tables: &[Table::exported(
+        "automation_agents",
+        "id, name, harness, model, instructions, read_files, edit_files, run_commands, allowed_commands, use_web, turn_limit, time_limit_minutes, any_command, trashed, created_at, handle, avatar, description, preferences, chat_harness, chat_model, advisers, connector_requests",
+        Moves,
+    )],
+};
+
+pub(crate) const REQUESTS_FIELD: &str = "connector_requests";
+
+fn encode_id(id: &str) -> String {
+    id.replace('%', "%25").replace('/', "%2F")
+}
+
+fn request_id(connector: &str, tool: &str) -> String {
+    let connector = encode_id(connector);
+    if tool.is_empty() {
+        connector
+    } else {
+        format!("{connector}/{}", encode_id(tool))
+    }
+}
+
+fn connector_id(request: &str) -> &str {
+    request
+        .split_once('/')
+        .map_or(request, |(connector, _)| connector)
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.trim().is_empty() && !id.chars().any(char::is_control)
+}
+
+fn decode_id(id: &str) -> Result<String, Error> {
+    let id_decoded = percent_encoding::percent_decode_str(id).decode_utf8();
+    match id_decoded {
+        Ok(decoded) if valid_id(&decoded) && encode_id(&decoded) == id => Ok(decoded.into_owned()),
+        _ => Err(Error::Chat(
+            "The Automation connector or tool ID is invalid.".into(),
+        )),
+    }
+}
+
+pub(crate) fn valid_requests(requests: &BTreeSet<String>) -> bool {
+    requests
+        .iter()
+        .all(|request| match request.split_once('/') {
+            None => decode_id(request).is_ok(),
+            Some((connector, tool)) => decode_id(tool).is_ok() && requests.contains(connector),
+        })
+}
+
+pub(crate) fn drop_tools_without_connector(requests: &mut BTreeSet<String>) {
+    let connectors: BTreeSet<_> = requests
+        .iter()
+        .filter(|request| !request.contains('/'))
+        .cloned()
+        .collect();
+    requests.retain(|request| connectors.contains(connector_id(request)));
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutomationConnectorRequest {
+    pub connector: String,
+    /// Empty for connector-wide reading.
+    pub tool: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AutomationConnectorChoice {
@@ -73,6 +165,22 @@ impl Workspace {
             .collect::<rusqlite::Result<_>>()?)
     }
 
+    pub fn automation_connector_requests(
+        &self,
+        agent: &str,
+    ) -> Result<Vec<AutomationConnectorRequest>, Error> {
+        requests(&self.connection, agent)?
+            .into_iter()
+            .map(|request| {
+                let (connector, tool) = match request.split_once('/') {
+                    Some((connector, tool)) => (decode_id(connector)?, decode_id(tool)?),
+                    None => (decode_id(&request)?, String::new()),
+                };
+                Ok(AutomationConnectorRequest { connector, tool })
+            })
+            .collect()
+    }
+
     /// Window workflow: add a connector for reading, or remove it and all its tools.
     pub fn set_automation_connector(
         &mut self,
@@ -81,18 +189,16 @@ impl Workspace {
         enabled: bool,
     ) -> Result<(), Error> {
         self.chat_write(|db| {
-            check_agent(db, agent)?;
+            let mut requested = requests(db, agent)?;
+            let requested_connector = encode_id(connector);
             if enabled {
-                db.execute(
-                    "INSERT INTO automation_connector_choices VALUES (?1, ?2, '', '')
-                     ON CONFLICT DO NOTHING",
-                    params![agent, connector],
-                )?;
+                if requested.insert(requested_connector) {
+                    store_requests(db, agent, &requested)?;
+                }
+                approve_connector(db, agent, connector)?;
             } else {
-                db.execute(
-                    "DELETE FROM automation_connector_choices WHERE agent_id = ?1 AND connector = ?2",
-                    params![agent, connector],
-                )?;
+                requested.retain(|request| connector_id(request) != requested_connector);
+                store_requests(db, agent, &requested)?;
             }
             Ok(())
         })
@@ -105,30 +211,46 @@ impl Workspace {
         key: &ConnectorToolKey,
         enabled: bool,
     ) -> Result<(), Error> {
+        if !valid_id(&key.tool) {
+            return Err(Error::Chat("The Automation tool ID is invalid.".into()));
+        }
         self.chat_write(|db| {
-            check_agent(db, agent)?;
+            let mut requested = requests(db, agent)?;
+            let id = request_id(&key.connector, &key.tool);
             if enabled {
-                if key.kind == ToolKind::Read || !connector_added(db, agent, &key.connector)?
-                    || policy::current_choice(db, key)? == ToolChoice::Block
-                {
-                    return Err(Error::Chat(
-                        "This tool is unavailable. Review the connector and its tools before allowing it."
-                            .into(),
-                    ));
+                if requested.insert(id) {
+                    store_requests(db, agent, &requested)?;
                 }
-                db.execute(
-                    "INSERT INTO automation_connector_choices VALUES (?1, ?2, ?3, ?4)
-                     ON CONFLICT(agent_id, connector, tool) DO UPDATE SET revision = excluded.revision",
-                    params![agent, key.connector, key.tool, key.revision],
-                )?;
+                approve_tool(db, agent, key)?;
             } else {
-                db.execute(
-                    "DELETE FROM automation_connector_choices
-                     WHERE agent_id = ?1 AND connector = ?2 AND tool = ?3 AND revision = ?4",
-                    params![agent, key.connector, key.tool, key.revision],
-                )?;
+                requested.remove(&id);
+                store_requests(db, agent, &requested)?;
             }
             Ok(())
+        })
+    }
+
+    /// Allow only reading for a connector still requested by the Agent.
+    pub fn allow_automation_connector_here(
+        &mut self,
+        agent: &str,
+        connector: &str,
+    ) -> Result<(), Error> {
+        self.chat_write(|db| {
+            check_requested(db, agent, &encode_id(connector))?;
+            approve_connector(db, agent, connector)
+        })
+    }
+
+    /// Allow a requested mutation for the tool revision reviewed on this computer.
+    pub fn allow_automation_connector_tool_here(
+        &mut self,
+        agent: &str,
+        key: &ConnectorToolKey,
+    ) -> Result<(), Error> {
+        self.chat_write(|db| {
+            check_requested(db, agent, &request_id(&key.connector, &key.tool))?;
+            approve_tool(db, agent, key)
         })
     }
 
@@ -180,16 +302,85 @@ pub(crate) fn effects(db: &Connection, run: &str) -> Result<Vec<AutomationConnec
         .collect::<rusqlite::Result<_>>()?)
 }
 
-fn check_agent(db: &Connection, agent: &str) -> Result<(), Error> {
-    if db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM automation_agents WHERE id = ?1 AND NOT trashed)",
-        [agent],
-        |row| row.get::<_, bool>(0),
-    )? {
-        Ok(())
-    } else {
-        Err(Error::AutomationAgentNotFound(agent.to_owned()))
+fn requests(db: &Connection, agent: &str) -> Result<BTreeSet<String>, Error> {
+    let stored: String = db
+        .query_row(
+            "SELECT connector_requests FROM automation_agents WHERE id = ?1 AND NOT trashed",
+            [agent],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| Error::AutomationAgentNotFound(agent.to_owned()))?;
+    Ok(serde_json::from_str(&stored)?)
+}
+
+pub(crate) fn store_requests(
+    db: &Connection,
+    agent: &str,
+    requested: &BTreeSet<String>,
+) -> Result<(), Error> {
+    if !valid_requests(requested) {
+        return Err(Error::Chat(
+            "The Automation connector or tool ID is invalid.".into(),
+        ));
     }
+    db.execute(
+        "UPDATE automation_agents SET connector_requests = ?2 WHERE id = ?1 AND connector_requests <> ?2",
+        params![agent, serde_json::to_string(requested)?],
+    )?;
+    prune_approvals(db, Some(agent))
+}
+
+fn prune_approvals(db: &Connection, agent: Option<&str>) -> Result<(), Error> {
+    db.execute(
+        "DELETE FROM automation_connector_choices AS choice
+         WHERE (?1 IS NULL OR choice.agent_id = ?1)
+           AND NOT EXISTS (
+               SELECT 1 FROM automation_agents AS agent, json_each(agent.connector_requests) AS request
+               WHERE agent.id = choice.agent_id AND NOT agent.trashed
+                 AND request.value = replace(replace(choice.connector, '%', '%25'), '/', '%2F')
+                     || CASE WHEN choice.tool = '' THEN ''
+                             ELSE '/' || replace(replace(choice.tool, '%', '%25'), '/', '%2F') END
+           )",
+        [agent],
+    )?;
+    Ok(())
+}
+
+fn check_requested(db: &Connection, agent: &str, id: &str) -> Result<(), Error> {
+    if !requests(db, agent)?.contains(id) {
+        return Err(Error::Chat(
+            "The agent's connector choices changed. Review them again.".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn approve_connector(db: &Connection, agent: &str, connector: &str) -> Result<(), Error> {
+    db.execute(
+        "INSERT INTO automation_connector_choices VALUES (?1, ?2, '', '')
+         ON CONFLICT DO NOTHING",
+        params![agent, connector],
+    )?;
+    Ok(())
+}
+
+fn approve_tool(db: &Connection, agent: &str, key: &ConnectorToolKey) -> Result<(), Error> {
+    if key.kind == ToolKind::Read
+        || !connector_added(db, agent, &key.connector)?
+        || policy::current_choice(db, key)? == ToolChoice::Block
+    {
+        return Err(Error::Chat(
+            "This tool is unavailable. Review the connector and its tools before allowing it."
+                .into(),
+        ));
+    }
+    db.execute(
+        "INSERT INTO automation_connector_choices VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(agent_id, connector, tool) DO UPDATE SET revision = excluded.revision",
+        params![agent, key.connector, key.tool, key.revision],
+    )?;
+    Ok(())
 }
 
 fn connector_added(db: &Connection, agent: &str, connector: &str) -> Result<bool, Error> {
@@ -251,18 +442,26 @@ pub(crate) fn forget(db: &Connection) -> Result<(), Error> {
 }
 
 pub(crate) fn retain(restored: &mut Connection, current: &Connection) -> Result<(), Error> {
+    if table_exists(restored, "automation_connector_choices")?
+        && !restored.query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('automation_agents') WHERE name = 'connector_requests')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )?
+    {
+        let version = restored.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        crate::workspace_storage::SCHEMA.migrate(restored, version)?;
+    }
     forget(restored)?;
-    if !table_exists(current, "automation_connector_choices")? {
+    if !table_exists(restored, "automation_connector_choices")?
+        || !table_exists(current, "automation_connector_choices")?
+    {
         return Ok(());
     }
     let mut query = current
         .prepare("SELECT agent_id, connector, tool, revision FROM automation_connector_choices")?;
     let mut rows = query.query([])?;
     if let Some(first) = rows.next()? {
-        if !table_exists(restored, "automation_connector_choices")? {
-            let version = restored.pragma_query_value(None, "user_version", |row| row.get(0))?;
-            crate::workspace_storage::SCHEMA.migrate(restored, version)?;
-        }
         let mut row = Some(first);
         while let Some(choice) = row {
             restored.execute(
@@ -278,6 +477,7 @@ pub(crate) fn retain(restored: &mut Connection, current: &Connection) -> Result<
             )?;
             row = rows.next()?;
         }
+        prune_approvals(restored, None)?;
     }
     Ok(())
 }

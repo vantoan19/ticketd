@@ -16,6 +16,8 @@ pub struct AutomationConnector {
     name: String,
     status: PluginConnectorStatus,
     selected: bool,
+    allowed_here: bool,
+    unavailable_tools: Vec<String>,
     tools: Vec<AutomationConnectorTool>,
 }
 
@@ -25,6 +27,7 @@ struct AutomationConnectorTool {
     key: ConnectorToolKey,
     description: String,
     enabled: bool,
+    requested: bool,
     blocked: bool,
     can_read_back: bool,
 }
@@ -33,20 +36,24 @@ impl ReadBroker {
     pub fn automation_connectors(&self, agent: &str) -> Result<Vec<AutomationConnector>, Error> {
         let mut workspace = (self.open_workspace)()?;
         let choices = workspace.automation_connector_choices(agent)?;
+        let requests = workspace.automation_connector_requests(agent)?;
         let ids: BTreeSet<_> = self
             .servers
             .keys()
             .copied()
-            .chain(choices.iter().map(|choice| choice.connector.as_str()))
+            .chain(requests.iter().map(|request| request.connector.as_str()))
             .collect();
         ids.into_iter()
             .map(|id| {
-                let selected = choices
+                let allowed_here = choices
                     .iter()
                     .any(|choice| choice.connector == id && choice.tool.is_empty());
+                let selected = requests
+                    .iter()
+                    .any(|request| request.connector == id && request.tool.is_empty());
                 let (name, status) = self.automation_connector_status(&workspace, id)?;
                 let inventory = self.reviewed_inventory(&workspace, id);
-                let tools = workspace
+                let tools: Vec<_> = workspace
                     .review_connector_tools(id, &inventory)?
                     .into_iter()
                     .map(|tool| {
@@ -57,18 +64,32 @@ impl ReadBroker {
                         });
                         AutomationConnectorTool {
                             can_read_back: self.changes.can_read_back(id, &tool.key.tool),
-                            key: tool.key,
                             description: tool.description,
                             enabled,
+                            requested: requests.iter().any(|request| {
+                                request.connector == id && request.tool == tool.key.tool
+                            }),
                             blocked: tool.choice == ToolChoice::Block,
+                            key: tool.key,
                         }
                     })
+                    .collect();
+                let unavailable_tools = requests
+                    .iter()
+                    .filter(|request| {
+                        request.connector == id
+                            && !request.tool.is_empty()
+                            && !tools.iter().any(|tool| tool.key.tool == request.tool)
+                    })
+                    .map(|request| request.tool.clone())
                     .collect();
                 Ok(AutomationConnector {
                     id: id.to_owned(),
                     name,
                     status,
                     selected,
+                    allowed_here,
+                    unavailable_tools,
                     tools,
                 })
             })
@@ -81,6 +102,7 @@ impl ReadBroker {
         connector: &str,
         tool: Option<ConnectorToolKey>,
         enabled: bool,
+        here_only: bool,
     ) -> Result<Vec<AutomationConnector>, Error> {
         let mut workspace = (self.open_workspace)()?;
         if enabled {
@@ -93,6 +115,11 @@ impl ReadBroker {
                     "Connect this service in Settings → Plugins first.".into(),
                 ));
             }
+        }
+        if here_only && !enabled {
+            return Err(Error::Chat(
+                "Choose Allow here to approve a connector on this computer.".into(),
+            ));
         }
         if let Some(key) = tool {
             if key.connector != connector || key.kind == ToolKind::Read {
@@ -107,7 +134,13 @@ impl ReadBroker {
                     "This connector tool changed. Open the editor again.".into(),
                 ));
             }
-            workspace.set_automation_connector_tool(agent, &key, enabled)?;
+            if here_only {
+                workspace.allow_automation_connector_tool_here(agent, &key)?;
+            } else {
+                workspace.set_automation_connector_tool(agent, &key, enabled)?;
+            }
+        } else if here_only {
+            workspace.allow_automation_connector_here(agent, connector)?;
         } else {
             workspace.set_automation_connector(agent, connector, enabled)?;
         }
