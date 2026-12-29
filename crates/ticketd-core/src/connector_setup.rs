@@ -34,6 +34,7 @@ pub enum PluginConnectorId {
     Github,
     Linear,
     Notion,
+    Development,
 }
 
 impl PluginConnectorId {
@@ -42,6 +43,7 @@ impl PluginConnectorId {
             Self::Github => "github",
             Self::Linear => "linear",
             Self::Notion => "notion",
+            Self::Development => crate::connector_calls::DEVELOPMENT_CONNECTOR,
         }
     }
 }
@@ -80,6 +82,7 @@ pub enum PluginConnectorSignIn {
     ApiKey,
     BrowserOrApiKey,
     Browser,
+    NoneRequired,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -115,6 +118,9 @@ pub struct PluginConnector {
     pub uses_browser: bool,
     pub status: PluginConnectorStatus,
     pub account: Option<PluginConnectorAccount>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_used_at: Option<String>,
 }
 
 impl PluginConnector {
@@ -135,10 +141,29 @@ impl PluginConnector {
                 NotSignedIn => PluginConnectorStatus::Disconnected,
                 NotInstalled | Unavailable => PluginConnectorStatus::Unavailable,
             },
+            last_used_at: None,
             account: readiness.login.map(|name| PluginConnectorAccount {
                 name,
                 details: Some(readiness.host),
             }),
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn development() -> Self {
+        Self {
+            id: PluginConnectorId::Development,
+            name: "Development Connector",
+            description: "Synthetic notes for testing connector tools.",
+            host: None,
+            opens: "Synthetic notes in this development build.",
+            reads: "Search and read synthetic notes.",
+            asks: "Change a synthetic note.",
+            sign_in: PluginConnectorSignIn::NoneRequired,
+            uses_browser: false,
+            last_used_at: None,
+            status: PluginConnectorStatus::Connected,
+            account: None,
         }
     }
 
@@ -158,6 +183,7 @@ impl PluginConnector {
             sign_in: PluginConnectorSignIn::BrowserOrApiKey,
             uses_browser,
             status,
+            last_used_at: None,
             account: account.map(Account::display),
         }
     }
@@ -178,6 +204,7 @@ impl PluginConnector {
             sign_in: PluginConnectorSignIn::Browser,
             uses_browser,
             status,
+            last_used_at: None,
             account: account.map(Account::display),
         }
     }
@@ -197,6 +224,7 @@ impl PluginConnector {
             PluginConnectorId::Github => Err(ConnectorFailure::UseGithubCli.into()),
             PluginConnectorId::Linear => Ok(Self::linear(status, account, saved.browser)),
             PluginConnectorId::Notion => Ok(Self::notion(status, account, saved.browser)),
+            PluginConnectorId::Development => Err(ConnectorFailure::NoSignIn.into()),
         }
     }
 }
@@ -366,6 +394,8 @@ pub enum ConnectorFailure {
     UseGithubCli,
     #[error("Sign in to this service in your browser")]
     UseBrowser,
+    #[error("The development connector does not use a sign-in")]
+    NoSignIn,
     #[error("The connection changed. Open it again and try again")]
     Changed,
     #[error("Could not read the saved connection. Try again")]
@@ -381,7 +411,7 @@ impl ConnectorFailure {
         match self {
             Self::Service(error) => error.sign_in_code(),
             Self::Browser(error) => error.browser_sign_in_code(),
-            Self::UseGithubCli | Self::UseBrowser => "unsupported",
+            Self::UseGithubCli | Self::UseBrowser | Self::NoSignIn => "unsupported",
             Self::Changed => "connector_changed",
             Self::Damaged => "connector_damaged",
             Self::KeychainLocked(_) => "keychain_locked",
@@ -572,7 +602,9 @@ impl Workspace {
                 saved = current;
             }
         }
-        PluginConnector::saved(connector, status, &saved)
+        let mut setup = PluginConnector::saved(connector, status, &saved)?;
+        setup.last_used_at = self.connector_last_used_at(connector.as_str())?;
+        Ok(setup)
     }
 
     fn connector_status(&self, saved: &Snapshot) -> PluginConnectorStatus {
@@ -623,6 +655,7 @@ impl Workspace {
             PluginConnectorId::Github => return Err(ConnectorFailure::UseGithubCli.into()),
             PluginConnectorId::Linear => {}
             PluginConnectorId::Notion => return Err(ConnectorFailure::UseBrowser.into()),
+            PluginConnectorId::Development => return Err(ConnectorFailure::NoSignIn.into()),
         }
         let key = key.trim();
         validate_pasted_api_key(key).map_err(ConnectorFailure::Service)?;
@@ -639,6 +672,7 @@ impl Workspace {
         match connector {
             PluginConnectorId::Github => return Err(ConnectorFailure::UseGithubCli.into()),
             PluginConnectorId::Linear | PluginConnectorId::Notion => {}
+            PluginConnectorId::Development => return Err(ConnectorFailure::NoSignIn.into()),
         }
         Ok(PendingBrowserSignIn(
             self.connector_sign_in_context(connector)?,
@@ -702,6 +736,7 @@ impl Workspace {
                     return Err(BrowserSignInError::Cancelled.into());
                 }
                 storage::replace(tx, &id, &address, &binding, Some((field, reference)))?;
+                seed_connector_tools(tx, context.connector, &binding, true)?;
                 Ok(current.reference.into_iter().collect())
             },
         )?;
@@ -723,6 +758,7 @@ impl Workspace {
         match connector {
             PluginConnectorId::Github => return Err(ConnectorFailure::UseGithubCli.into()),
             PluginConnectorId::Linear | PluginConnectorId::Notion => {}
+            PluginConnectorId::Development => return Err(ConnectorFailure::NoSignIn.into()),
         }
         let id = connector.into();
         let before = storage::read(&self.connection, &id)?;
@@ -765,6 +801,7 @@ impl Workspace {
                 None,
             )?;
             crate::connector_calls::policy::forget(tx, "linear")?;
+            crate::connector_calls::policy::forget(tx, id.as_str())?;
             Ok((
                 PluginConnector::saved(
                     connector,
@@ -778,6 +815,56 @@ impl Workspace {
         self.keys.clean_pending(&self.connection);
         Ok((connector, revoke))
     }
+}
+
+pub(crate) fn seed_saved_linear_tools(db: &rusqlite::Connection) -> Result<(), Error> {
+    let connector = PluginConnectorId::Linear;
+    // A damaged local binding can still be disconnected or recovered after upgrade.
+    if let Ok(saved) = storage::read(db, &connector.into())
+        && let Some(binding) = saved.binding
+        && saved.reference.is_some()
+    {
+        seed_connector_tools(db, connector, &binding, false)?;
+    }
+    Ok(())
+}
+
+fn seed_connector_tools(
+    db: &rusqlite::Connection,
+    connector: PluginConnectorId,
+    binding: &Binding,
+    rotate_revision: bool,
+) -> Result<(), Error> {
+    let tools = binding
+        .browser_tools
+        .as_deref()
+        .or_else(|| {
+            binding
+                .sign_in
+                .as_ref()
+                .map(|sign_in| sign_in.tools.as_slice())
+        })
+        .unwrap_or_default();
+    let inventory: Vec<_> = tools
+        .iter()
+        .filter_map(|tool| match connector {
+            PluginConnectorId::Linear if tool.kind == ToolKind::Read => {
+                Some(crate::connector_calls::ReviewedConnectorTool::new(
+                    connector.as_str(),
+                    &tool.name,
+                    "",
+                    tool.kind,
+                    &tool.input,
+                ))
+            }
+            PluginConnectorId::Notion => {
+                notion_tool(&tool.name).map(|reviewed| reviewed.reviewed(tool))
+            }
+            _ => None,
+        })
+        .collect();
+    crate::connector_calls::policy::review(db, connector.as_str(), &inventory, rotate_revision)?;
+    Ok(())
 }
 
 fn connector_workspace_path(db: &rusqlite::Connection) -> Result<PathBuf, Error> {

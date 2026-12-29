@@ -5470,3 +5470,35 @@ button.web-source-pill {
   padding-inline: 16px;
   padding-block: 8px 0;
 }
+
+.chat-connector-receipt {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  margin-block-start: var(--spacing);
+}
+
+.chat-connector-receipt-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.chat-connector-receipt-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: calc(var(--spacing) * 2);
+  border-block-start: 1px solid var(--border);
+  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
+  font-size: var(--text-sm);
+}
+
+.chat-connector-receipt-target,
+.chat-connector-receipt-reason {
+  overflow-wrap: anywhere;
+}
+
+.chat-connector-receipt-reason {
+  grid-column: 2 / -1;
+  margin: 0;
+}

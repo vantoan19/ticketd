@@ -2,9 +2,9 @@
 
 mod changes;
 mod policy;
-use policy::{ReadPolicy, blocked_tool, changed_tool, unanswered};
 #[cfg(debug_assertions)]
 pub use changes::{ChangeReply, ComparisonSource, DevelopmentChanges, PreparedChange};
+use policy::{ReadPolicy, blocked_tool, changed_tool, unanswered};
 
 #[cfg(debug_assertions)]
 pub mod development;
@@ -23,8 +23,8 @@ use ticketd_core::WorkspaceGuard;
 use ticketd_core::app_channel::{AppCommand, AppReply};
 pub use ticketd_core::connector_calls::CallState;
 use ticketd_core::connector_calls::{
-    CallPage, CallStep, ConnectorAction, ConnectorApproval, FinishedRead, MAX_INPUT_BYTES, ReadRecovery,
-    ReviewedConnectorTool, ToolChoice,
+    CallPage, CallStep, ConnectorAction, ConnectorApproval, FinishedRead, MAX_INPUT_BYTES,
+    ReadRecovery, ReviewedConnectorTool, ToolChoice,
 };
 use ticketd_core::connector_setup::ToolKind;
 use tokio::sync::{Semaphore, watch};
@@ -88,16 +88,28 @@ pub struct ReadPermit {
 
 impl ReadPermit {
     pub fn check(&self) -> Result<(), ReadError> {
-        self.while_current(|| ())
+        if let Some(policy) = &self.policy {
+            drop(policy.check(&self.admission.caller.chat_id)?);
+        }
+        self.with_stop_marks(|| ())
     }
 
     /// The effect must be synchronous and nonblocking.
     pub fn while_current<T>(&self, effect: impl FnOnce() -> T) -> Result<T, ReadError> {
-        // The Workspace stays open through the adapter’s first effect. Only
-        // this synchronous check and effect run under the original Stop marks.
-        let _workspace = self.policy.as_ref()
-            .map(|policy| policy.check(&self.admission.caller.chat_id))
-            .transpose()?;
+        let Some(policy) = &self.policy else {
+            return self.with_stop_marks(effect);
+        };
+        let chat = &self.admission.caller.chat_id;
+        let mut workspace = policy.check(chat)?;
+        workspace
+            .dispatch_connector_read(&policy.key, chat, policy.approval.as_ref(), || {
+                self.with_stop_marks(effect)
+            })
+            .map_err(|_| ReadError::stopped())?
+            .ok_or_else(blocked_tool)?
+    }
+
+    fn with_stop_marks<T>(&self, effect: impl FnOnce() -> T) -> Result<T, ReadError> {
         let mut result = None;
         let mut effect = Some(effect);
         let active = (self.admission.while_current)(&mut || {
@@ -124,7 +136,13 @@ pub struct ReadTool {
 
 impl ReadTool {
     fn reviewed(&self, kind: ToolKind) -> ReviewedConnectorTool {
-        ReviewedConnectorTool::new(self.connector, self.tool, self.description, kind, &self.input)
+        ReviewedConnectorTool::new(
+            self.connector,
+            self.tool,
+            self.description,
+            kind,
+            &self.input,
+        )
     }
 }
 
@@ -134,7 +152,19 @@ pub trait ReadServer: Send + Sync {
     fn tools(&self) -> Vec<ReadTool>;
 
     fn policy_tools(&self, _: &ticketd_core::Workspace) -> Vec<ReviewedConnectorTool> {
-        self.tools().iter().map(|tool| tool.reviewed(ToolKind::Read)).collect()
+        self.tools()
+            .iter()
+            .map(|tool| tool.reviewed(ToolKind::Read))
+            .collect()
+    }
+
+    fn validate_policy_input(
+        &self,
+        _: &ticketd_core::Workspace,
+        _: &Input,
+        _: &str,
+    ) -> Result<(), ReadError> {
+        Ok(())
     }
 
     fn unavailable_policy(&self, _: &ticketd_core::Workspace) -> ReadError {
@@ -731,9 +761,21 @@ impl ReadBroker {
             shutdown: self.shutdown.clone(),
             policy: None,
         };
-        let authorization = self.authorize_read(&admission, &server, &shape, &prepared, id, generation.clone()).await;
+        let authorization = self
+            .authorize_read(
+                &admission,
+                &server,
+                &shape,
+                &prepared,
+                id,
+                generation.clone(),
+            )
+            .await;
         let result = match authorization {
-            Ok(policy) => self.send_read(&server, &shape, &prepared, policy, &permit, &mut shutdown).await,
+            Ok(policy) => {
+                self.send_read(&server, &shape, &prepared, policy, &permit, &mut shutdown)
+                    .await
+            }
             Err(error) => Err(error),
         };
         let (outcome, target) = match result {
@@ -758,6 +800,7 @@ impl ReadBroker {
             state: outcome.state,
             started_at,
             step: CallStep {
+                blocked: outcome.state == CallState::Blocked,
                 connector: shape.connector.into(),
                 tool: prepared.tool.into(),
                 target,
@@ -805,18 +848,33 @@ impl ReadBroker {
         let server_snapshot = server.clone();
         let name = tool.tool;
         let connector = tool.connector;
+        let input = call.input.clone();
         let (setting, shape, asker) = tokio::task::spawn_blocking(move || {
             let mut workspace = store().map_err(|_| ReadError::stopped())?;
             let inventory = server_snapshot.policy_tools(&workspace);
-            let mut settings = workspace.review_connector_tools(connector, &inventory)
+            let mut settings = workspace
+                .review_connector_tools(connector, &inventory)
                 .map_err(|_| ReadError::stopped())?;
-            let shape = inventory.into_iter().find(|shape| shape.tool == name)
+            let shape = inventory
+                .into_iter()
+                .find(|shape| shape.tool == name)
                 .ok_or_else(|| server_snapshot.unavailable_policy(&workspace))?;
-            let setting = settings.drain(..).find(|setting| setting.key.tool == name).ok_or_else(changed_tool)?;
-            let asker = caller.agent_id.as_deref().and_then(|id| workspace.agent(id).ok())
+            let setting = settings
+                .drain(..)
+                .find(|setting| setting.key.tool == name)
+                .ok_or_else(changed_tool)?;
+            if setting.choice != ToolChoice::Block {
+                server_snapshot.validate_policy_input(&workspace, &input, name)?;
+            }
+            let asker = caller
+                .agent_id
+                .as_deref()
+                .and_then(|id| workspace.agent(id).ok())
                 .map_or_else(|| "An agent in this Chat".into(), |agent| agent.name);
             Ok::<_, ReadError>((setting, shape, asker))
-        }).await.map_err(|_| ReadError::stopped())??;
+        })
+        .await
+        .map_err(|_| ReadError::stopped())??;
         let approval = match setting.choice {
             ToolChoice::Block if setting.review.is_some() => return Err(changed_tool()),
             ToolChoice::Block => return Err(blocked_tool()),
@@ -828,7 +886,8 @@ impl ReadBroker {
                     service: match connector {
                         linear::CONNECTOR => "Linear",
                         _ => connector,
-                    }.into(),
+                    }
+                    .into(),
                     action: format!("read with {}", name.replace('_', " ")),
                     place: call.target.clone(),
                     before: None,
@@ -846,7 +905,14 @@ impl ReadBroker {
                 Some(approval)
             }
         };
-        Ok(ReadPolicy { store: self.open_workspace.clone(), server: server.clone(), shape, key: setting.key, approval, generation })
+        Ok(ReadPolicy {
+            store: self.open_workspace.clone(),
+            server: server.clone(),
+            shape,
+            key: setting.key,
+            approval,
+            generation,
+        })
     }
 
     async fn send_read(
@@ -858,11 +924,17 @@ impl ReadBroker {
         permit: &ReadPermit,
         shutdown: &mut watch::Receiver<bool>,
     ) -> Result<ReadAnswer, ReadError> {
-        if !server.tools().iter().any(|current| current == shape) {
+        if !server.tools().iter().any(|current| {
+            current.connector == shape.connector
+                && current.tool == shape.tool
+                && current.input == shape.input
+        }) {
             return Err(changed_tool());
         }
         let mut permit = permit.clone();
-        if policy.approval.is_some() && let Some(capability) = &permit.admission.change_approval {
+        if policy.approval.is_some()
+            && let Some(capability) = &permit.admission.change_approval
+        {
             permit.admission.while_current = capability.while_current.clone();
         }
         permit.policy = Some(policy);

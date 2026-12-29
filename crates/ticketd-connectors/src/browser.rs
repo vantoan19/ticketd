@@ -36,6 +36,7 @@ impl BrowserConnector {
             PluginConnectorId::Github => Err(ConnectorFailure::UseGithubCli.into()),
             PluginConnectorId::Linear => Ok(Self::Linear),
             PluginConnectorId::Notion => Ok(Self::Notion),
+            PluginConnectorId::Development => Err(ConnectorFailure::NoSignIn.into()),
         }
     }
 

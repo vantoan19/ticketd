@@ -1,9 +1,23 @@
-use super::ToolKind;
+use crate::connector_calls::ReviewedConnectorTool;
+
+use super::{PluginConnectorId, ToolKind, ToolShape};
 
 pub struct NotionTool {
     pub name: &'static str,
     pub description: &'static str,
     pub kind: ToolKind,
+}
+
+impl NotionTool {
+    pub fn reviewed(&self, shape: &ToolShape) -> ReviewedConnectorTool {
+        ReviewedConnectorTool::new(
+            PluginConnectorId::Notion.as_str(),
+            self.name,
+            self.description,
+            self.kind,
+            &serde_json::json!({ "input": shape.input, "output": shape.output }),
+        )
+    }
 }
 
 /// Only these tools are available to Agents. The account and asynchronous

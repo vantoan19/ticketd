@@ -1,0 +1,248 @@
+import { useEffect, useId, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { FailureAlert } from "@/components/ui/failure-alert";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import {
+  SettingsList,
+  SettingsListFooter,
+  SettingsRow,
+} from "@/features/settings/layout/SettingsList";
+import { SettingsSection } from "@/features/settings/layout/SettingsSection";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
+import {
+  pluginsClient,
+  type ConnectorToolSetting,
+  type PluginConnector,
+} from "@/lib/api/plugins";
+
+type Kind = ConnectorToolSetting["kind"];
+type Choice = ConnectorToolSetting["choice"];
+
+const kinds: Record<Kind, string> = {
+  read: "Read",
+  send: "Send",
+  change: "Change",
+  delete: "Delete",
+};
+
+const choices = [
+  { value: "allow", label: "Allow" },
+  { value: "ask", label: "Ask" },
+  { value: "block", label: "Block" },
+] satisfies { value: Choice; label: string }[];
+
+function labelsFor(kind: Kind) {
+  return choices.filter(
+    (option) => kind !== "delete" || option.value !== "allow",
+  );
+}
+
+function toolName(tool: string) {
+  const title = tool.replaceAll("_", " ");
+  return title.charAt(0).toUpperCase() + title.slice(1);
+}
+
+function summarize(tools: ConnectorToolSetting[]) {
+  const allowed = tools.filter((tool) => tool.choice === "allow").length;
+  const asks = tools.filter((tool) => tool.choice === "ask").length;
+  const blocked = tools.length - allowed - asks;
+  const counts = [
+    allowed ? `${allowed} run without asking` : "",
+    asks ? `${asks} ask first` : "",
+    blocked ? `${blocked} are blocked` : "",
+  ].filter(Boolean);
+  return `In your Chats, ${new Intl.ListFormat(undefined).format(counts)} out of ${tools.length} tools.`;
+}
+
+export function ConnectorPermissions({
+  connectorId,
+}: {
+  connectorId: PluginConnector["id"];
+}) {
+  const [tools, setTools] = useState<ConnectorToolSetting[] | null>(null);
+  const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [openKind, setOpenKind] = useState<Kind | null>(null);
+  const prefix = useId();
+
+  useEffect(() => {
+    let current = true;
+    void pluginsClient.tools(connectorId).then(
+      (settings) => {
+        if (current) setTools(settings);
+      },
+      (reason: unknown) => {
+        if (current) setFailure(describeFailure(reason, "load tool settings"));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [connectorId, retry]);
+
+  async function choose(
+    kind: Kind,
+    choice: Choice,
+    tool?: ConnectorToolSetting,
+  ) {
+    setSaving(true);
+    setFailure(null);
+    try {
+      setTools(
+        await pluginsClient.chooseTools(connectorId, kind, choice, tool),
+      );
+    } catch (reason) {
+      setFailure(describeFailure(reason, "save tool settings"));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <SettingsSection
+      title="What agents can do"
+      caption={tools?.length ? summarize(tools) : undefined}
+    >
+      {failure && (
+        <FailureAlert
+          size="compact"
+          failure={failure}
+          onRetry={() => {
+            setFailure(null);
+            setRetry((count) => count + 1);
+          }}
+        />
+      )}
+      {!tools && !failure && <p role="status">Loading tool settings…</p>}
+      {tools?.length === 0 && (
+        <p className="text-sm text-muted-foreground">No tools are available.</p>
+      )}
+      {tools && tools.length > 0 && (
+        <SettingsList>
+          {(Object.keys(kinds) as Kind[]).map((kind) => {
+            const group = tools.filter((tool) => tool.kind === kind);
+            const first = group[0];
+            if (!first) return null;
+            const selection = group.every(
+              (tool) => tool.choice === first.choice,
+            )
+              ? first.choice
+              : "mixed";
+            const expanded = openKind === kind;
+            const groupId = `${prefix}-${kind}`;
+            return (
+              <div key={kind}>
+                <SettingsRow
+                  title={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="-ml-2"
+                      aria-expanded={expanded}
+                      aria-controls={groupId}
+                      onClick={() => setOpenKind(expanded ? null : kind)}
+                    >
+                      <DesktopIcon
+                        name={expanded ? "ChevronDown" : "ChevronRight"}
+                      />
+                      {kinds[kind]}
+                    </Button>
+                  }
+                  description={
+                    group.length === 1
+                      ? toolName(first.tool)
+                      : `${group.length} tools`
+                  }
+                  trailing={
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          aria-label={`Choose for ${kinds[kind]} tools`}
+                          disabled={saving}
+                        >
+                          {choices.find((option) => option.value === selection)
+                            ?.label ?? "Mixed"}
+                          <DesktopIcon name="ChevronDown" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuRadioGroup
+                          value={selection}
+                          onValueChange={(value) => {
+                            const selected = labelsFor(kind).find(
+                              (option) => option.value === value,
+                            );
+                            if (selected) void choose(kind, selected.value);
+                          }}
+                        >
+                          {labelsFor(kind).map(({ value, label }) => (
+                            <DropdownMenuRadioItem key={value} value={value}>
+                              {label}
+                            </DropdownMenuRadioItem>
+                          ))}
+                        </DropdownMenuRadioGroup>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  }
+                />
+                <div
+                  id={groupId}
+                  hidden={!expanded}
+                  className="connector-tool-list"
+                >
+                  {group.map((tool) => (
+                    <SettingsRow
+                      key={tool.tool}
+                      tight
+                      title={toolName(tool.tool)}
+                      description={
+                        tool.review
+                          ? `${tool.review === "new" ? "New tool" : "Tool changed"}. Blocked until you choose.`
+                          : tool.always_at
+                            ? `You chose Always allow in a Chat · ${new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date(tool.always_at))}`
+                            : tool.description
+                      }
+                      trailing={
+                        <SegmentedControl
+                          value={tool.choice}
+                          aria-label={toolName(tool.tool)}
+                          options={labelsFor(kind).map((option) => ({
+                            ...option,
+                            disabled: saving,
+                          }))}
+                          onValueChange={(choice) =>
+                            void choose(kind, choice, tool)
+                          }
+                        />
+                      }
+                    />
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+          <SettingsListFooter>
+            Ask shows the exact input before the tool runs. Changes to these
+            settings apply on this computer.
+          </SettingsListFooter>
+        </SettingsList>
+      )}
+    </SettingsSection>
+  );
+}

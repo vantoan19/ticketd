@@ -6,13 +6,14 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
-    Error, Workspace, connector_setup::ToolKind,
+    Error, Workspace,
+    connector_setup::ToolKind,
     format::{ChangeToken::Unchanged, Table, named::Migration},
 };
 
 pub(super) const MIGRATION: Migration = Migration {
     id: "connectors.tool_policy",
-    requires: &["connectors.changes"],
+    requires: &["connectors.changes", "keys.connector-sign-ins"],
     apply: |db| {
         db.execute_batch(
             "CREATE TABLE connector_tool_settings (
@@ -21,10 +22,19 @@ pub(super) const MIGRATION: Migration = Migration {
                  choice TEXT CHECK (choice IN ('allow','ask','block')),
                  review TEXT CHECK (review IN ('new','changed')),
                  always_at TEXT,
+                 active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
                  PRIMARY KEY (connector, tool),
                  CHECK (kind <> 'delete' OR choice IS NOT 'allow')
-             );",
+             );
+             DROP TRIGGER connector_changes_forward;
+             CREATE TRIGGER connector_changes_forward BEFORE UPDATE OF state ON connector_calls
+             WHEN NOT (
+                 (OLD.state = 'waiting' AND NEW.state IN ('sending','not_made','not_confirmed','blocked'))
+                 OR (OLD.state = 'sending' AND NEW.state IN ('made','not_made','not_confirmed','blocked'))
+             )
+             BEGIN SELECT RAISE(ABORT, 'a connector call only moves forward'); END;",
         )?;
+        crate::connector_setup::seed_saved_linear_tools(db)?;
         Ok(())
     },
     tables: &[Table::omitted(
@@ -70,27 +80,44 @@ impl ToolKind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct ReviewedConnectorTool {
-    pub connector: &'static str,
-    pub tool: &'static str,
-    pub description: &'static str,
+    pub connector: String,
+    pub tool: String,
+    pub description: String,
     pub kind: ToolKind,
     shape: String,
 }
 
+impl PartialEq for ReviewedConnectorTool {
+    fn eq(&self, other: &Self) -> bool {
+        self.connector == other.connector
+            && self.tool == other.tool
+            && self.kind == other.kind
+            && self.shape == other.shape
+    }
+}
+
+impl Eq for ReviewedConnectorTool {}
+
 impl ReviewedConnectorTool {
     pub fn new(
-        connector: &'static str,
-        tool: &'static str,
-        description: &'static str,
+        connector: &str,
+        tool: &str,
+        description: &str,
         kind: ToolKind,
         input: &serde_json::Value,
     ) -> Self {
         let mut input = input.clone();
         input.sort_all_objects();
         let shape = format!("{:x}", Sha256::digest(input.to_string()));
-        Self { connector, tool, description, kind, shape }
+        Self {
+            connector: connector.into(),
+            tool: tool.into(),
+            description: description.into(),
+            kind,
+            shape,
+        }
     }
 }
 
@@ -107,20 +134,31 @@ pub struct ConnectorToolKey {
 pub struct ConnectorToolSetting {
     #[serde(flatten)]
     pub key: ConnectorToolKey,
-    pub description: &'static str,
+    pub description: String,
     pub choice: ToolChoice,
     pub review: Option<String>,
     pub always_at: Option<String>,
 }
 
-type Stored = (String, String, String, Option<String>, Option<String>, Option<String>);
+struct Stored {
+    kind: String,
+    shape: String,
+    revision: String,
+    choice: Option<String>,
+    review: Option<String>,
+    always_at: Option<String>,
+    active: bool,
+}
 
 fn stored(db: &Connection, connector: &str, tool: &str) -> Result<Option<Stored>, Error> {
     Ok(db.query_row(
-        "SELECT kind, shape, revision, choice, review, always_at FROM connector_tool_settings
+        "SELECT kind, shape, revision, choice, review, always_at, active FROM connector_tool_settings
          WHERE connector = ?1 AND tool = ?2",
         params![connector, tool],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+        |row| Ok(Stored {
+            kind: row.get(0)?, shape: row.get(1)?, revision: row.get(2)?, choice: row.get(3)?,
+            review: row.get(4)?, always_at: row.get(5)?, active: row.get(6)?,
+        }),
     ).optional()?)
 }
 
@@ -136,14 +174,59 @@ fn choice(kind: ToolKind, selected: Option<&str>, review: Option<&str>) -> ToolC
 
 pub(super) fn current_choice(db: &Connection, key: &ConnectorToolKey) -> Result<ToolChoice, Error> {
     Ok(stored(db, &key.connector, &key.tool)?
-        .filter(|(kind, _, revision, _, _, _)| kind == key.kind.name() && revision == &key.revision)
-        .map_or(ToolChoice::Block, |(_, _, _, selected, review, _)| {
-            choice(key.kind, selected.as_deref(), review.as_deref())
+        .filter(|row| row.active && row.kind == key.kind.name() && row.revision == key.revision)
+        .map_or(ToolChoice::Block, |row| {
+            choice(key.kind, row.choice.as_deref(), row.review.as_deref())
         }))
 }
 
 pub(crate) fn forget(db: &Connection, connector: &str) -> Result<(), Error> {
-    db.execute("DELETE FROM connector_tool_settings WHERE connector = ?1", [connector])?;
+    db.execute(
+        "DELETE FROM connector_tool_settings WHERE connector = ?1",
+        [connector],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn forget_backup(db: &Connection) -> Result<(), Error> {
+    if crate::backup::table_exists(db, "connector_tool_settings")? {
+        db.execute("DELETE FROM connector_tool_settings", [])?;
+    }
+    Ok(())
+}
+
+pub(crate) fn retain_local(restored: &mut Connection, current: &Connection) -> Result<(), Error> {
+    if !crate::backup::table_exists(current, "connector_tool_settings")? {
+        return forget_backup(restored);
+    }
+    if !crate::backup::table_exists(restored, "connector_tool_settings")? {
+        let version = restored.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        crate::workspace_storage::SCHEMA.migrate(restored, version)?;
+    }
+    forget_backup(restored)?;
+    let mut select = current.prepare(
+        "SELECT connector, tool, kind, shape, revision, choice, review, always_at, active
+         FROM connector_tool_settings",
+    )?;
+    let mut insert = restored.prepare(
+        "INSERT INTO connector_tool_settings
+         (connector, tool, kind, shape, revision, choice, review, always_at, active)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+    )?;
+    let mut rows = select.query([])?;
+    while let Some(row) = rows.next()? {
+        insert.execute(params![
+            row.get_ref(0)?,
+            row.get_ref(1)?,
+            row.get_ref(2)?,
+            row.get_ref(3)?,
+            row.get_ref(4)?,
+            row.get_ref(5)?,
+            row.get_ref(6)?,
+            row.get_ref(7)?,
+            row.get_ref(8)?,
+        ])?;
+    }
     Ok(())
 }
 
@@ -159,57 +242,86 @@ pub(super) fn remember_chat_allow(db: &Connection, key: &ConnectorToolKey) -> Re
     )? == 1)
 }
 
+pub(crate) fn review(
+    db: &Connection,
+    connector: &str,
+    tools: &[ReviewedConnectorTool],
+    rotate_revision: bool,
+) -> Result<Vec<ConnectorToolSetting>, Error> {
+    let mut query =
+        db.prepare("SELECT tool FROM connector_tool_settings WHERE connector = ?1 AND active")?;
+    let previous = query
+        .query_map([connector], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let known: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM connector_tool_settings WHERE connector = ?1)",
+        [connector],
+        |row| row.get(0),
+    )?;
+    for removed in previous
+        .iter()
+        .filter(|name| !tools.iter().any(|tool| &tool.tool == *name))
+    {
+        db.execute(
+            "UPDATE connector_tool_settings SET active = 0 WHERE connector = ?1 AND tool = ?2",
+            params![connector, removed],
+        )?;
+    }
+    tools.iter().map(|tool| {
+        debug_assert_eq!(connector, tool.connector);
+        let old = stored(db, connector, &tool.tool)?;
+        let (revision, selected, review, always_at) = match old {
+            Some(mut row) if row.active && row.kind == tool.kind.name() && row.shape == tool.shape => {
+                if rotate_revision {
+                    row.revision = Uuid::new_v4().to_string();
+                    db.execute(
+                        "UPDATE connector_tool_settings SET revision = ?1 WHERE connector = ?2 AND tool = ?3",
+                        params![row.revision, connector, tool.tool],
+                    )?;
+                }
+                (row.revision, row.choice, row.review, row.always_at)
+            }
+            old => {
+                let review = if old.is_some() {
+                    Some("changed")
+                } else if known {
+                    Some("new")
+                } else {
+                    None
+                };
+                let revision = Uuid::new_v4().to_string();
+                db.execute(
+                    "INSERT INTO connector_tool_settings
+                     (connector, tool, kind, shape, revision, review)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                     ON CONFLICT(connector, tool) DO UPDATE SET kind = excluded.kind,
+                     shape = excluded.shape, revision = excluded.revision, active = 1,
+                     choice = NULL, review = excluded.review, always_at = NULL",
+                    params![connector, tool.tool, tool.kind.name(), tool.shape, revision, review],
+                )?;
+                (revision, None, review.map(str::to_owned), None)
+            }
+        };
+        Ok(ConnectorToolSetting {
+            key: ConnectorToolKey { connector: connector.into(), tool: tool.tool.clone(), kind: tool.kind, revision },
+            description: tool.description.clone(),
+            choice: choice(tool.kind, selected.as_deref(), review.as_deref()),
+            review,
+            always_at,
+        })
+    }).collect()
+}
+
 impl Workspace {
     pub fn review_connector_tools(
         &mut self,
         connector: &str,
         tools: &[ReviewedConnectorTool],
     ) -> Result<Vec<ConnectorToolSetting>, Error> {
-        self.chat_write(|db| {
-            let known: bool = db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM connector_tool_settings WHERE connector = ?1)",
-                [connector],
-                |row| row.get(0),
-            )?;
-            tools.iter().map(|tool| {
-                debug_assert_eq!(connector, tool.connector);
-                let old = stored(db, connector, tool.tool)?;
-                let (revision, selected, review, always_at) = match old {
-                    Some((kind, shape, revision, selected, review, always_at))
-                        if kind == tool.kind.name() && shape == tool.shape =>
-                    {
-                        (revision, selected, review, always_at)
-                    }
-                    old => {
-                        let review = if old.is_some() {
-                            Some("changed")
-                        } else if known {
-                            Some("new")
-                        } else {
-                            None
-                        };
-                        let revision = Uuid::new_v4().to_string();
-                        db.execute(
-                            "INSERT INTO connector_tool_settings
-                             (connector, tool, kind, shape, revision, review)
-                             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                             ON CONFLICT(connector, tool) DO UPDATE SET kind = excluded.kind,
-                             shape = excluded.shape, revision = excluded.revision,
-                             choice = NULL, review = excluded.review, always_at = NULL",
-                            params![connector, tool.tool, tool.kind.name(), tool.shape, revision, review],
-                        )?;
-                        (revision, None, review.map(str::to_owned), None)
-                    }
-                };
-                Ok(ConnectorToolSetting {
-                    key: ConnectorToolKey { connector: connector.into(), tool: tool.tool.into(), kind: tool.kind, revision },
-                    description: tool.description,
-                    choice: choice(tool.kind, selected.as_deref(), review.as_deref()),
-                    review,
-                    always_at,
-                })
-            }).collect()
-        })
+        if tools.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.chat_write(|db| review(db, connector, tools, false))
     }
 
     pub fn connector_tool_choice(&self, key: &ConnectorToolKey) -> Result<ToolChoice, Error> {
@@ -231,7 +343,7 @@ impl Workspace {
                 db.execute(
                     "UPDATE connector_tool_settings SET choice = ?1, review = NULL, always_at = NULL
                      WHERE connector = ?2 AND tool = ?3 AND revision = ?4
-                       AND kind = ?5 AND (?6 OR review IS NULL)",
+                       AND kind = ?5 AND active AND (?6 OR review IS NULL)",
                     params![selected.name(), key.connector, key.tool, key.revision, key.kind.name(), single],
                 )?;
             }

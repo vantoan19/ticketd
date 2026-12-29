@@ -1,3 +1,4 @@
+import { connectorCallSummarySchema } from "@/lib/api/connector-call";
 import { projectStatusRefSchema } from "@/lib/api/project-status-ref";
 import type { ContinueChatInput } from "@/lib/api/bindings/ContinueChatInput";
 import type { StartTicketInput } from "@/lib/api/bindings/StartTicketInput";
@@ -449,6 +450,36 @@ const ticketdWordSchema = z.object({
   record: z.enum(["project", "document", "plan"]).nullish(),
 });
 
+const connectorApprovalSchema = z.object({
+  place: z.string(),
+  before: z.string().nullable(),
+  exact: z.string(),
+  preview: z
+    .discriminatedUnion("kind", [
+      z.object({
+        kind: z.literal("page"),
+        title: z.string(),
+        markdown: z.string(),
+      }),
+      z.object({ kind: z.literal("comment"), markdown: z.string() }),
+      z.object({ kind: z.literal("change"), replacement: z.string() }),
+      z.object({
+        kind: z.literal("comparison"),
+        passages: z.array(z.object({ before: z.string(), after: z.string() })),
+      }),
+      z.object({ kind: z.literal("delete") }),
+    ])
+    .optional(),
+});
+const connectorChangeReceiptSchema = z.object({
+  summary: connectorCallSummarySchema,
+  approved_input: connectorApprovalSchema.nullable(),
+  allowed_at: z.string().nullable(),
+});
+export type ConnectorChangeReceipt = z.infer<
+  typeof connectorChangeReceiptSchema
+>;
+
 /** A ticketd CLI call as a sentence: the verb, put in the step's tense, then its words. */
 export const ticketdCallSchema = z.object({
   verb: z.enum([
@@ -468,6 +499,7 @@ export const ticketdCallSchema = z.object({
   ]),
   words: z.array(ticketdWordSchema),
   connector: z.string().optional(),
+  receipt: connectorChangeReceiptSchema.optional(),
   recovery: z.enum(["connect", "sign_in_again"]).optional(),
 });
 export type TicketdCall = z.infer<typeof ticketdCallSchema>;
@@ -509,7 +541,15 @@ const stepSchema = z.object({
    * `not_finished`: the turn ended first; `unknown`: contact was lost.
    */
   state: z
-    .enum(["running", "done", "failed", "declined", "not_finished", "unknown"])
+    .enum([
+      "running",
+      "done",
+      "failed",
+      "declined",
+      "not_finished",
+      "unknown",
+      "blocked",
+    ])
     .optional(),
   /** A note about the output, already readable. */
   result: z.string().nullish(),
@@ -978,31 +1018,7 @@ export const transcriptItemSchema = z.discriminatedUnion("kind", [
     folder: z.string().nullish(),
     /** A command that only calls ticketd, said after the title ("wants to"). */
     ticketd: z.array(ticketdCallSchema).nullish(),
-    connector_approval: z
-      .object({
-        place: z.string(),
-        before: z.string().nullable(),
-        exact: z.string(),
-        preview: z
-          .discriminatedUnion("kind", [
-            z.object({
-              kind: z.literal("page"),
-              title: z.string(),
-              markdown: z.string(),
-            }),
-            z.object({ kind: z.literal("comment"), markdown: z.string() }),
-            z.object({ kind: z.literal("change"), replacement: z.string() }),
-            z.object({
-              kind: z.literal("comparison"),
-              passages: z.array(
-                z.object({ before: z.string(), after: z.string() }),
-              ),
-            }),
-            z.object({ kind: z.literal("delete") }),
-          ])
-          .optional(),
-      })
-      .optional(),
+    connector_approval: connectorApprovalSchema.optional(),
   }),
   z.object({
     ...item,
