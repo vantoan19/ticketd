@@ -336,7 +336,8 @@ test("Notion shows browser consent and the verified workspace without offering a
     .mockResolvedValueOnce([github, linear, notion])
     .mockResolvedValueOnce(browserAttempt)
     .mockResolvedValueOnce(undefined)
-    .mockResolvedValueOnce(connected);
+    .mockResolvedValueOnce(connected)
+    .mockResolvedValue([]);
   render(<PluginsPage onOpenSourceControl={vi.fn()} />);
 
   fireEvent.click(
@@ -361,8 +362,11 @@ test("Notion shows browser consent and the verified workspace without offering a
   );
   fireEvent.click(success.getByRole("button", { name: "Close" }));
 
-  expect(await screen.findByText("Sample Notion Workspace")).toBeTruthy();
-  expect(screen.getByText("Sample Person")).toBeTruthy();
+  const details = within(
+    await screen.findByRole("region", { name: "Details" }),
+  );
+  expect(details.getByText("Sample Notion Workspace")).toBeTruthy();
+  expect(details.getByText("Sample Person")).toBeTruthy();
   expect(
     screen.getByText("Find the Notion brief for this project."),
   ).toBeTruthy();
