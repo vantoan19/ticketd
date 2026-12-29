@@ -181,13 +181,6 @@ pub(super) fn close_windows(connection: &Connection, chat_id: &str) -> Result<()
     Ok(())
 }
 
-pub(super) fn key_matches(id: &str, key: &str) -> bool {
-    id == key
-        || id
-            .strip_suffix(key)
-            .is_some_and(|before| before.ends_with(':'))
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Feed {
     Status,
@@ -314,7 +307,7 @@ impl Placing {
         activities.sort_unstable();
         // SQLite drives this join from the covering Step index. Check for a window
         // first so a Chat with none doesn't walk every Step just to find that out.
-        let mut statement = connection.prepare(include_str!("credit_windows.sql"))?;
+        let mut statement = connection.prepare_cached(include_str!("credit_windows.sql"))?;
         let mut rows = statement.query([chat_id])?;
         while let Some(row) = rows.next()? {
             let mut window = Window {
@@ -348,7 +341,7 @@ impl Placing {
         let Some(&longest) = lengths.last() else {
             return Ok(steps);
         };
-        let mut statement = connection.prepare(
+        let mut statement = connection.prepare_cached(
             "SELECT id, sub_agent_id, position FROM chat_tools WHERE chat_id = ?1 ORDER BY position",
         )?;
         let mut rows = statement.query([chat_id])?;
