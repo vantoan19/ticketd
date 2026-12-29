@@ -540,16 +540,20 @@ impl Workspace {
         match SearchQuery::of(&filter.query) {
             SearchQuery::Empty => {}
             SearchQuery::Short(query) => {
-                sql.push_str(" AND instr(lower(t.title), lower(?)) > 0");
-                values.push(query.to_owned().into());
+                sql.push_str(" AND instr(lower(t.title), ?) > 0");
+                values.push(query.to_ascii_lowercase().into());
             }
             SearchQuery::Long { text, phrase } => {
-                sql.push_str(&format!(" AND t.id IN ({}) AND (instr(lower(t.title), lower(?)) > 0 OR instr(lower(t.body), lower(?)) > 0 OR EXISTS (SELECT 1 FROM activities n WHERE n.ticket_id = t.id AND instr(lower(n.brief), lower(?)) > 0))", trigram_hits("?")));
+                let lower = text.to_ascii_lowercase();
+                sql.push_str(&format!(
+                    " AND t.id IN ({}) AND (instr(lower(t.title), ?) > 0 OR instr(lower(t.body), ?) > 0 OR EXISTS (SELECT 1 FROM activities n WHERE n.ticket_id = t.id AND instr(lower(n.brief), ?) > 0))",
+                    trigram_hits("?")
+                ));
                 values.push(phrase.clone().into());
                 values.push(phrase.into());
-                for _ in 0..3 {
-                    values.push(text.to_owned().into());
-                }
+                values.push(lower.clone().into());
+                values.push(lower.clone().into());
+                values.push(lower.into());
             }
         }
         if let Some(project) = &filter.project {
@@ -1057,34 +1061,47 @@ impl Workspace {
         let (matched, phrase) = match SearchQuery::of(query) {
             SearchQuery::Empty => return Ok(Vec::new()),
             SearchQuery::Short(_) => (
-                "(instr(lower(t.reference), lower(?1)) > 0 OR instr(lower(t.title), lower(?1)) > 0)"
-                    .to_owned(),
+                "(instr(lower(t.reference), ?1) > 0 OR instr(lower(t.title), ?1) > 0)".to_owned(),
                 None,
             ),
             SearchQuery::Long { phrase, .. } => (
                 format!(
-                    "t.id IN ({}) AND (instr(lower(t.reference), lower(?1)) > 0 OR instr(lower(t.title), lower(?1)) > 0 OR instr(lower(t.body), lower(?1)) > 0 OR EXISTS (SELECT 1 FROM activities n WHERE n.ticket_id = t.id AND instr(lower(n.brief), lower(?1)) > 0))",
+                    "t.id IN ({}) AND (instr(lower(t.reference), ?1) > 0 OR instr(lower(t.title), ?1) > 0 OR instr(lower(t.body), ?1) > 0 OR EXISTS (SELECT 1 FROM activities n WHERE n.ticket_id = t.id AND instr(lower(n.brief), ?1) > 0))",
                     trigram_hits("?6")
                 ),
                 Some(phrase),
             ),
         };
+        let lower_query = query.to_ascii_lowercase();
         read_scope::run(&self.connection, |connection| {
             if let Some(id) = project {
-                self.show_project(id)?;
+                crate::projects::exists(connection, id)?;
             }
             let mut statement = connection.prepare_cached(&format!(
-            "SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, {}, t.number AS local_number FROM tickets t WHERE t.trashed = 0 AND (?2 IS NULL OR t.project_id = ?2) AND (?3 = 0 OR t.project_id IS NULL) AND {matched} ORDER BY CASE WHEN lower(t.reference) = lower(?1) OR lower(substr(t.reference, 3)) = lower(?1) THEN 0 WHEN instr(lower(t.reference), lower(?1)) > 0 THEN 1 ELSE 2 END, t.number DESC LIMIT ?4 OFFSET ?5",
-            crate::readiness::indicator_sql("t")
-        ))?;
+                "WITH page AS MATERIALIZED ( \
+                     SELECT t.rowid AS _rowid, t.number, \
+                            CASE WHEN lower(t.reference) = ?1 OR lower(substr(t.reference, 3)) = ?1 THEN 0 \
+                                 WHEN instr(lower(t.reference), ?1) > 0 THEN 1 \
+                                 ELSE 2 END AS _rank \
+                       FROM tickets t \
+                      WHERE t.trashed = 0 AND (?2 IS NULL OR t.project_id = ?2) AND (?3 = 0 OR t.project_id IS NULL) AND {matched} \
+                      ORDER BY _rank, t.number DESC \
+                      LIMIT ?4 OFFSET ?5 \
+                 ) \
+                 SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, {}, t.number AS local_number \
+                   FROM page p \
+                   JOIN tickets t ON t.rowid = p._rowid \
+                  ORDER BY p._rank, p.number DESC",
+                crate::readiness::indicator_sql("t")
+            ))?;
             let limit = limit.clamp(1, 100);
             let rows = match &phrase {
                 Some(phrase) => statement.query_map(
-                    params![query, project, unlinked, limit, offset, phrase],
+                    params![lower_query, project, unlinked, limit, offset, phrase],
                     listed_ticket_from_row,
                 )?,
                 None => statement.query_map(
-                    params![query, project, unlinked, limit, offset],
+                    params![lower_query, project, unlinked, limit, offset],
                     listed_ticket_from_row,
                 )?,
             };

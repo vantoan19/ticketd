@@ -8,17 +8,16 @@
 //!
 //! Two shapes share the rule, and tests drive both through the workspace:
 //!
-//! - [`of`] judges one ticket on a connection, and [`judge`] judges facts already in memory
+//! - [`judge`] judges facts already in memory
 //!   (the duplicate review evaluates hypothetical statuses);
 //! - [`ready_sql`], [`blocked_sql`] and [`indicator_sql`] build SQL for set queries
 //!   (filters, counts, graph nodes) so they need no per-row query.
 //!
 //! The external text of the indicator, "Ready" or "Blocked", is written only here.
 
-use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Status};
+use crate::Status;
 
 const READY: &str = "Ready";
 const BLOCKED: &str = "Blocked";
@@ -86,35 +85,6 @@ pub(crate) fn judge(
     } else {
         Readiness::Ready
     }
-}
-
-/// The readiness of the ticket `id`, read from the connection's current state.
-pub(crate) fn of(connection: &Connection, id: &str) -> Result<Readiness, Error> {
-    let (status, trashed, held): (String, bool, bool) = connection
-        .prepare_cached(&format!(
-            "SELECT t.status, t.trashed, {} FROM tickets t WHERE t.id = ?1",
-            crate::source::held_sql("t.id")
-        ))?
-        .query_row([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
-    let status: Status = status.parse()?;
-    if trashed || held || status != Status::Todo {
-        return Ok(Readiness::NoReadyState);
-    }
-    let mut statement = connection.prepare_cached(
-        "SELECT b.status FROM dependencies d JOIN tickets b ON b.id = d.blocker_id WHERE d.dependent_id = ?1",
-    )?;
-    let blockers = statement
-        .query_map([id], |row| row.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .map(|blocker| blocker.parse::<Status>())
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(judge(status, trashed, held, blockers))
-}
-
-/// The indicator of the ticket `id`: see [`Readiness::indicator`].
-pub(crate) fn indicator(connection: &Connection, id: &str) -> Result<Option<String>, Error> {
-    Ok(of(connection, id)?.indicator())
 }
 
 /// SQL that is true for a ticket, named by its table `alias`, that is Todo, not in the

@@ -1665,90 +1665,95 @@ impl Workspace {
         // While this open waits for exclusive use, warm sessions elsewhere are asked to
         // let go (ADR 0016).
         let mut release: Option<session::ReleaseRequest> = None;
+        let mut try_fast_create = create && resolved.is_none();
         loop {
-            let lock = workspace_lock::lock_file(path)?;
-            if let Err(error) = FileExt::try_lock_shared(&lock) {
-                if error.raw_os_error() != fs2::lock_contended_error().raw_os_error() {
-                    return Err(error.into());
-                }
-                // Only a migration or a restore holds the lock exclusively.
-                open_elsewhere = None;
-                trace.begin_migration_wait();
-                tell(UpgradeState::Waiting);
-                wait_for_migration_lock(migrating)?;
-                continue;
-            }
-            trace.finish_migration_wait();
-            // Another process waits for warm sessions to let go; opening now would
-            // hold it off.
-            if release.is_none() && session::release_requested(path) {
-                drop(lock);
-                wait_for_migration_lock(migrating)?;
-                continue;
-            }
-            if restore::pending(path) {
-                drop(lock);
-                let recovery_lock = workspace_lock::lock_file(path)?;
-                if let Err(error) = FileExt::try_lock_exclusive(&recovery_lock) {
+            let skip_shared = std::mem::replace(&mut try_fast_create, false)
+                && !restore::pending(path)
+                && !session::release_requested(path);
+            if !skip_shared {
+                let lock = workspace_lock::lock_file(path)?;
+                if let Err(error) = FileExt::try_lock_shared(&lock) {
                     if error.raw_os_error() != fs2::lock_contended_error().raw_os_error() {
                         return Err(error.into());
                     }
-                    if release.is_none() {
-                        release = Some(session::ReleaseRequest::new(path)?);
-                    }
-                    trace.begin_exclusive_wait();
-                    wait_for_migration_lock(
-                        *open_elsewhere
-                            .get_or_insert_with(|| Instant::now() + open_workspaces_wait),
-                    )?;
+                    // Only a migration or a restore holds the lock exclusively.
+                    open_elsewhere = None;
+                    trace.begin_migration_wait();
+                    tell(UpgradeState::Waiting);
+                    wait_for_migration_lock(migrating)?;
                     continue;
                 }
-                trace.finish_exclusive_wait();
-                release = None;
-                restore::recover(path)?;
-                continue;
-            }
-            let connection = Connection::open_with_flags(path, flags)?;
-            if backup::table_exists(&connection, "ticketd_backup_container")?
-                || backup::table_exists(&connection, "ticketd_backup_files")?
-            {
-                return Err(Error::Backup("this is an attachment backup container; restore it with `ticketd restore-workspace <backup>` or Settings › Backups & export".into()));
-            }
-            crate::workspace_storage::configure(&connection)?;
-            let version: i64 =
-                connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-            let legacy: bool = connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'efforts')",
-                [], |row| row.get(0),
-            )?;
-            if legacy {
-                return Err(Error::LegacyEffortWorkspace);
-            }
-            let needs_upgrade =
-                crate::workspace_storage::SCHEMA.needs_upgrade(&connection, version)?;
-            if version > 0 && needs_upgrade {
-                migration_guard.check(path, version)?;
-                trace.note_upgrade_needed(version);
-                tell(UpgradeState::NeedsUpgrade);
-            }
-            if !needs_upgrade {
-                connection.pragma_update(None, "foreign_keys", "ON")?;
-                if last.get().is_some() {
-                    tell(UpgradeState::Done);
+                trace.finish_migration_wait();
+                // Another process waits for warm sessions to let go; opening now would
+                // hold it off.
+                if release.is_none() && session::release_requested(path) {
+                    drop(lock);
+                    wait_for_migration_lock(migrating)?;
+                    continue;
                 }
-                return Ok(Self {
-                    connection,
-                    chat_write_budget: None,
-                    acting_local_person: false,
-                    _lock: lock,
-                });
+                if restore::pending(path) {
+                    drop(lock);
+                    let recovery_lock = workspace_lock::lock_file(path)?;
+                    if let Err(error) = FileExt::try_lock_exclusive(&recovery_lock) {
+                        if error.raw_os_error() != fs2::lock_contended_error().raw_os_error() {
+                            return Err(error.into());
+                        }
+                        if release.is_none() {
+                            release = Some(session::ReleaseRequest::new(path)?);
+                        }
+                        trace.begin_exclusive_wait();
+                        wait_for_migration_lock(
+                            *open_elsewhere
+                                .get_or_insert_with(|| Instant::now() + open_workspaces_wait),
+                        )?;
+                        continue;
+                    }
+                    trace.finish_exclusive_wait();
+                    release = None;
+                    restore::recover(path)?;
+                    continue;
+                }
+                let connection = Connection::open_with_flags(path, flags)?;
+                crate::workspace_storage::configure(&connection)?;
+                let probe = probe_open_state(&connection)?;
+                if probe.is_backup_container {
+                    return Err(Error::Backup("this is an attachment backup container; restore it with `ticketd restore-workspace <backup>` or Settings › Backups & export".into()));
+                }
+                if probe.is_legacy_effort {
+                    return Err(Error::LegacyEffortWorkspace);
+                }
+                let version = probe.version;
+                let needs_upgrade =
+                    crate::workspace_storage::SCHEMA.needs_upgrade(&connection, version)?;
+                if version > 0 && needs_upgrade {
+                    migration_guard.check(path, version)?;
+                    trace.note_upgrade_needed(version);
+                    tell(UpgradeState::NeedsUpgrade);
+                }
+                if !needs_upgrade {
+                    connection.pragma_update(None, "foreign_keys", "ON")?;
+                    if last.get().is_some() {
+                        tell(UpgradeState::Done);
+                    }
+                    return Ok(Self {
+                        connection,
+                        chat_write_budget: None,
+                        acting_local_person: false,
+                        _lock: lock,
+                    });
+                }
+                drop(connection);
+                drop(lock);
             }
-            drop(connection);
-            drop(lock);
             let lock = workspace_lock::lock_file(path)?;
             if let Err(error) = FileExt::try_lock_exclusive(&lock) {
                 if error.raw_os_error() != fs2::lock_contended_error().raw_os_error() {
                     return Err(error.into());
+                }
+                if skip_shared {
+                    // Another process is creating or holding the workspace; fall back to
+                    // the shared-lock pass so wait accounting and observer states match.
+                    continue;
                 }
                 if release.is_none() {
                     release = Some(session::ReleaseRequest::new(path)?);
@@ -1761,17 +1766,20 @@ impl Workspace {
             }
             trace.finish_exclusive_wait();
             release = None;
+            if restore::pending(path) {
+                restore::recover(path)?;
+                continue;
+            }
             let mut connection = Connection::open_with_flags(path, flags)?;
             crate::workspace_storage::configure(&connection)?;
-            let version: i64 =
-                connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-            let legacy: bool = connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'efforts')",
-                [], |row| row.get(0),
-            )?;
-            if legacy {
+            let probe = probe_open_state(&connection)?;
+            if probe.is_backup_container {
+                return Err(Error::Backup("this is an attachment backup container; restore it with `ticketd restore-workspace <backup>` or Settings › Backups & export".into()));
+            }
+            if probe.is_legacy_effort {
                 return Err(Error::LegacyEffortWorkspace);
             }
+            let version = probe.version;
             let needs_upgrade =
                 crate::workspace_storage::SCHEMA.needs_upgrade(&connection, version)?;
             if version == 0 && format::is_empty_database(&connection)? {
@@ -1891,10 +1899,8 @@ impl Workspace {
             } else {
                 None
             };
-            tx.execute(
-                "UPDATE activities SET supporting_document_id = ?1 WHERE id = ?2",
-                rusqlite::params![document_id, activity.id],
-            )?;
+            tx.prepare_cached("UPDATE activities SET supporting_document_id = ?1 WHERE id = ?2")?
+                .execute(rusqlite::params![document_id, activity.id])?;
             inbox::record(tx, &ticket, "activity", &activity.id, brief, agent)?;
             chats::auto_link::record_ticket_write(
                 tx,
@@ -2106,6 +2112,27 @@ impl Workspace {
             Ok(found)
         })
     }
+}
+
+struct OpenProbe {
+    version: i64,
+    is_backup_container: bool,
+    is_legacy_effort: bool,
+}
+
+fn probe_open_state(connection: &Connection) -> Result<OpenProbe, Error> {
+    let (version, is_backup_container, is_legacy_effort) = connection
+        .prepare_cached(
+            "SELECT (SELECT user_version FROM pragma_user_version),
+                    EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name IN ('ticketd_backup_container', 'ticketd_backup_files')),
+                    EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'efforts')",
+        )?
+        .query_row([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+    Ok(OpenProbe {
+        version,
+        is_backup_container,
+        is_legacy_effort,
+    })
 }
 
 /// A ticket with everything shown about it. A write calls this at the end of its scope, so

@@ -4,7 +4,7 @@
 //! The ids go in as one JSON array (`json_each`), so every statement has fixed text and
 //! stays in the connection's statement cache however long the page is.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension};
 
@@ -109,17 +109,40 @@ pub(crate) fn parents(
     )
 }
 
-fn children(
-    connection: &Connection,
-    ids: &Ids,
-) -> Result<HashMap<String, Vec<RelatedTicket>>, Error> {
-    grouped(
-        connection,
-        "SELECT p.parent_id, t.reference, t.title, t.trashed FROM ticket_parents p JOIN tickets t ON t.id = p.child_id
-          WHERE p.parent_id IN (SELECT value FROM json_each(?1)) ORDER BY t.number",
-        ids,
-        related,
-    )
+type ParentsAndChildren = (
+    HashMap<String, RelatedTicket>,
+    HashMap<String, Vec<RelatedTicket>>,
+);
+
+fn parents_and_children(connection: &Connection, ids: &Ids) -> Result<ParentsAndChildren, Error> {
+    let mut statement = connection.prepare_cached(
+        "SELECT 0 AS is_child, p.child_id AS ticket_id, t.reference, t.title, t.trashed, t.number
+           FROM ticket_parents p JOIN tickets t ON t.id = p.parent_id
+          WHERE p.child_id IN (SELECT value FROM json_each(?1))
+         UNION ALL
+         SELECT 1 AS is_child, p.parent_id AS ticket_id, t.reference, t.title, t.trashed, t.number
+           FROM ticket_parents p JOIN tickets t ON t.id = p.child_id
+          WHERE p.parent_id IN (SELECT value FROM json_each(?1))
+         ORDER BY is_child, number",
+    )?;
+    let mut rows = statement.query([&ids.0])?;
+    let mut parents: HashMap<String, RelatedTicket> = HashMap::new();
+    let mut children: HashMap<String, Vec<RelatedTicket>> = HashMap::new();
+    while let Some(found) = rows.next()? {
+        let is_child: i64 = found.get(0)?;
+        let ticket_id: String = found.get(1)?;
+        let item = RelatedTicket {
+            reference: found.get(2)?,
+            title: found.get(3)?,
+            trashed: found.get(4)?,
+        };
+        if is_child == 0 {
+            parents.entry(ticket_id).or_insert(item);
+        } else {
+            children.entry(ticket_id).or_default().push(item);
+        }
+    }
+    Ok((parents, children))
 }
 
 /// The ticket each duplicate duplicates: its id and its reference.
@@ -136,18 +159,43 @@ pub(crate) fn duplicate_of(
     )
 }
 
-fn duplicates(connection: &Connection, ids: &Ids) -> Result<HashMap<String, Vec<String>>, Error> {
-    grouped(
-        connection,
-        "SELECT d.canonical_id, t.reference FROM duplicate_tickets d JOIN tickets t ON t.id = d.source_id
-          WHERE d.canonical_id IN (SELECT value FROM json_each(?1)) ORDER BY t.number",
-        ids,
-        |row| row.get(1),
-    )
+type DuplicateLinks = (
+    HashMap<String, (String, String)>,
+    HashMap<String, Vec<String>>,
+);
+
+fn duplicate_links(connection: &Connection, ids: &Ids) -> Result<DuplicateLinks, Error> {
+    let mut statement = connection.prepare_cached(
+        "SELECT 0 AS is_dup, d.source_id AS ticket_id, d.canonical_id, t.reference, t.number
+           FROM duplicate_tickets d JOIN tickets t ON t.id = d.canonical_id
+          WHERE d.source_id IN (SELECT value FROM json_each(?1))
+         UNION ALL
+         SELECT 1 AS is_dup, d.canonical_id AS ticket_id, NULL, t.reference, t.number
+           FROM duplicate_tickets d JOIN tickets t ON t.id = d.source_id
+          WHERE d.canonical_id IN (SELECT value FROM json_each(?1))
+         ORDER BY is_dup, number",
+    )?;
+    let mut rows = statement.query([&ids.0])?;
+    let mut duplicate_of: HashMap<String, (String, String)> = HashMap::new();
+    let mut duplicates: HashMap<String, Vec<String>> = HashMap::new();
+    while let Some(found) = rows.next()? {
+        let is_dup: i64 = found.get(0)?;
+        let ticket_id: String = found.get(1)?;
+        let reference: String = found.get(3)?;
+        if is_dup == 0 {
+            let canonical_id: String = found.get(2)?;
+            duplicate_of
+                .entry(ticket_id)
+                .or_insert((canonical_id, reference));
+        } else {
+            duplicates.entry(ticket_id).or_default().push(reference);
+        }
+    }
+    Ok((duplicate_of, duplicates))
 }
 
 /// The tickets of the page that have the record a query looks for.
-fn having(connection: &Connection, sql: &str, ids: &Ids) -> Result<Vec<String>, Error> {
+fn having(connection: &Connection, sql: &str, ids: &Ids) -> Result<HashSet<String>, Error> {
     let mut statement = connection.prepare_cached(sql)?;
     Ok(statement
         .query_map([&ids.0], |row| row.get(0))?
@@ -212,6 +260,17 @@ fn all<T>(map: &mut HashMap<String, Vec<T>>, id: &str) -> Vec<T> {
     map.remove(id).unwrap_or_default()
 }
 
+#[derive(Default)]
+struct LatestMeta {
+    updated_at: Option<String>,
+    latest_update: Option<ReportedUpdate>,
+    status_history_number: Option<i64>,
+    project_status: Option<crate::ProjectStatusRef>,
+    assigned_agent: Option<crate::AssignedAgent>,
+    sourced: bool,
+    publishing: bool,
+}
+
 /// Fills in everything shown about `tickets` beyond their own rows and availability.
 pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result<(), Error> {
     if tickets.is_empty() {
@@ -221,17 +280,21 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
     let mut tags = tags(connection, &ids)?;
     let mut fields = crate::fields::of_tickets(connection, &ids.0)?;
     let mut prerequisites = prerequisites(connection, &ids)?;
-    let mut parents = parents(connection, &ids)?;
-    let mut children = children(connection, &ids)?;
-    let mut duplicate_of = duplicate_of(connection, &ids)?;
-    let mut duplicates = duplicates(connection, &ids)?;
+    let (mut parents, mut children) = parents_and_children(connection, &ids)?;
+    let (mut duplicate_of, mut duplicates) = duplicate_links(connection, &ids)?;
     let mut latest = grouped(
         connection,
-        &format!("SELECT j.value, t.updated_at, a.id, a.reported_at, a.editing_agent,
-                (SELECT MAX(h.number) FROM ticket_history h WHERE h.ticket_id = t.id AND h.kind = 'status'),
-                {}, {}
-           FROM json_each(?1) j JOIN tickets t ON t.id = j.value
-           LEFT JOIN activities a ON a.number = (SELECT number FROM activities WHERE ticket_id = j.value ORDER BY number DESC LIMIT 1)", crate::statuses::ref_sql("t"), crate::assigned_agent::ref_sql("t")),
+        &format!(
+            "SELECT j.value, t.updated_at, a.id, a.reported_at, a.editing_agent,
+                    (SELECT MAX(h.number) FROM ticket_history h WHERE h.ticket_id = t.id AND h.kind = 'status'),
+                    {}, {},
+                    EXISTS (SELECT 1 FROM external_identities ei WHERE ei.ticket_id = t.id),
+                    EXISTS (SELECT 1 FROM publication_attempts pa WHERE pa.ticket_id = t.id AND pa.status IN ('in_flight', 'unresolved'))
+               FROM json_each(?1) j JOIN tickets t ON t.id = j.value
+               LEFT JOIN activities a ON a.number = (SELECT number FROM activities WHERE ticket_id = j.value ORDER BY number DESC LIMIT 1)",
+            crate::statuses::ref_sql("t"),
+            crate::assigned_agent::ref_sql("t"),
+        ),
         &ids,
         |row| {
             let update = match row.get::<_, Option<String>>(2)? {
@@ -242,49 +305,44 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
                 }),
                 None => None,
             };
-            Ok((
-                row.get::<_, Option<String>>(1)?,
-                update,
-                row.get::<_, Option<i64>>(5)?,
-                row.get::<_, Option<crate::ProjectStatusRef>>(6)?,
-                row.get::<_, Option<crate::AssignedAgent>>(7)?,
-            ))
+            Ok(LatestMeta {
+                updated_at: row.get(1)?,
+                latest_update: update,
+                status_history_number: row.get(5)?,
+                project_status: row.get(6)?,
+                assigned_agent: row.get(7)?,
+                sourced: row.get(8)?,
+                publishing: row.get(9)?,
+            })
         },
     )?;
-    // Few tickets have a source or a publication under way: only those read theirs.
-    let sourced = having(
-        connection,
-        "SELECT ticket_id FROM external_identities WHERE ticket_id IN (SELECT value FROM json_each(?1))",
-        &ids,
-    )?;
-    let publishing = having(connection, PUBLISHING_TICKETS, &ids)?;
     for ticket in tickets.iter_mut() {
         let id = ticket.id.as_str();
         ticket.tags = all(&mut tags, id);
         ticket.fields = all(&mut fields, id);
         ticket.prerequisites = all(&mut prerequisites, id);
-        ticket.parent = first(&mut parents, id);
+        ticket.parent = parents.remove(id);
         ticket.children = all(&mut children, id);
         ticket.duplicates = all(&mut duplicates, id);
-        let direct = first(&mut duplicate_of, id);
+        let direct = duplicate_of.remove(id);
         ticket.duplicate_redirect = match &direct {
             Some((canonical_id, _)) => crate::duplicates::redirect(connection, canonical_id)?,
             None => None,
         };
         ticket.duplicate_of = direct.map(|(_, reference)| reference);
-        (
-            ticket.updated_at,
-            ticket.latest_update,
-            ticket.status_history_number,
-            ticket.project_status,
-            ticket.assigned_agent,
-        ) = first(&mut latest, id).unwrap_or_default();
+        let meta = first(&mut latest, id).unwrap_or_default();
+        ticket.updated_at = meta.updated_at;
+        ticket.latest_update = meta.latest_update;
+        ticket.status_history_number = meta.status_history_number;
+        ticket.project_status = meta.project_status;
+        ticket.assigned_agent = meta.assigned_agent;
         ticket.source = None;
-        if sourced.iter().any(|sourced| sourced == id) {
+        // Few tickets have a source or a publication under way: only those read theirs.
+        if meta.sourced {
             crate::source::populate_tracking(connection, ticket)?;
         }
         ticket.publication = None;
-        if publishing.iter().any(|publishing| publishing == &ticket.id) {
+        if meta.publishing {
             crate::source::populate_publication(connection, ticket)?;
         }
     }
@@ -437,7 +495,7 @@ pub(crate) fn rows(connection: &Connection, rows: &mut [TicketRow]) -> Result<()
         row.parent = first(&mut parents, id);
         row.duplicate_of = first(&mut duplicate_of, id).map(|(_, reference)| reference);
         row.latest_update = first(&mut latest, id);
-        row.publication_pending = publishing.iter().any(|publishing| publishing == id);
+        row.publication_pending = publishing.contains(id);
         row.cover_image = covers.remove(id);
         row.source = if let Some(RowSource {
             provider,

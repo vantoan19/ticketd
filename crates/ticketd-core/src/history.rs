@@ -239,11 +239,20 @@ pub(crate) fn record_at(
             None => crate::provenance::now(transaction)?,
         };
         let origin = crate::RecordOrigin::capture(transaction, time, agent, None)?;
-        transaction.execute(
-            "INSERT INTO ticket_history (ticket_id, kind, from_value, to_value, timestamp, editing_agent, origin_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![ticket_id, kind, from, to, origin.created_at, agent, origin.id],
-        )?;
+        transaction
+            .prepare_cached(
+                "INSERT INTO ticket_history (ticket_id, kind, from_value, to_value, timestamp, editing_agent, origin_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?
+            .execute(params![
+                ticket_id,
+                kind,
+                from,
+                to,
+                origin.created_at,
+                agent,
+                origin.id
+            ])?;
         crate::provenance::save(
             transaction,
             crate::provenance::Kind::Status,
@@ -312,7 +321,11 @@ pub(crate) fn insert(
     to: &str,
     agent: Option<&str>,
 ) -> Result<(), Error> {
-    transaction.execute("INSERT INTO ticket_history (ticket_id, kind, from_value, to_value, editing_agent) VALUES (?1, ?2, ?3, ?4, ?5)", params![ticket_id, kind, from, to, agent])?;
+    transaction
+        .prepare_cached(
+            "INSERT INTO ticket_history (ticket_id, kind, from_value, to_value, editing_agent) VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?
+        .execute(params![ticket_id, kind, from, to, agent])?;
     Ok(())
 }
 
@@ -323,11 +336,12 @@ pub(crate) fn insert_sync_snapshot(
     to: &str,
     origin_id: Option<&str>,
 ) -> Result<(), Error> {
-    connection.execute(
-        "INSERT INTO ticket_history (ticket_id, kind, from_value, to_value, sync_snapshot, origin_id)
-         VALUES (?1, 'status', ?2, ?3, 1, ?4)",
-        params![ticket_id, from, to, origin_id],
-    )?;
+    connection
+        .prepare_cached(
+            "INSERT INTO ticket_history (ticket_id, kind, from_value, to_value, sync_snapshot, origin_id)
+             VALUES (?1, 'status', ?2, ?3, 1, ?4)",
+        )?
+        .execute(params![ticket_id, from, to, origin_id])?;
     Ok(())
 }
 
@@ -336,17 +350,19 @@ pub(crate) fn current_status_origin(
     ticket_id: &str,
     status: &str,
 ) -> Result<Option<String>, Error> {
-    Ok(connection.query_row(
-        "SELECT CASE WHEN h.to_value = ?2 AND NOT EXISTS (
-             SELECT 1 FROM record_origins o WHERE o.id = h.origin_id
-              AND (o.kind != 'status' OR o.ticket_id IS NOT h.ticket_id OR o.to_status IS NOT h.to_value)
-         ) THEN h.origin_id END
-         FROM ticket_history h WHERE h.ticket_id = ?1 AND h.kind = 'status'
-           AND h.from_value <> h.to_value
-         ORDER BY h.number DESC LIMIT 1",
-        params![ticket_id, status],
-        |row| row.get(0),
-    ).optional()?.flatten())
+    Ok(connection
+        .prepare_cached(
+            "SELECT CASE WHEN h.to_value = ?2 AND NOT EXISTS (
+                 SELECT 1 FROM record_origins o WHERE o.id = h.origin_id
+                  AND (o.kind != 'status' OR o.ticket_id IS NOT h.ticket_id OR o.to_status IS NOT h.to_value)
+             ) THEN h.origin_id END
+             FROM ticket_history h WHERE h.ticket_id = ?1 AND h.kind = 'status'
+               AND h.from_value <> h.to_value
+             ORDER BY h.number DESC LIMIT 1",
+        )?
+        .query_row(params![ticket_id, status], |row| row.get(0))
+        .optional()?
+        .flatten())
 }
 
 pub(crate) fn read(connection: &Connection, ticket_id: &str) -> Result<Vec<HistoryEntry>, Error> {
@@ -356,7 +372,7 @@ pub(crate) fn read(connection: &Connection, ticket_id: &str) -> Result<Vec<Histo
         "h.ticket_id",
     );
     let field = crate::fields::history_sql("h");
-    let mut statement = connection.prepare(&format!("SELECT kind, from_value, to_value, timestamp, editing_agent, {origin},
+    let mut statement = connection.prepare_cached(&format!("SELECT kind, from_value, to_value, timestamp, editing_agent, {origin},
             (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id),
             (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id),
             (SELECT name FROM automation_agents a WHERE h.kind = 'assigned_agent' AND a.id = h.from_value),
@@ -385,7 +401,7 @@ pub(crate) fn read(connection: &Connection, ticket_id: &str) -> Result<Vec<Histo
 
 /// The ticket's history numbers, in the order [`read`] lists its entries.
 pub(crate) fn numbers(connection: &Connection, ticket_id: &str) -> Result<Vec<i64>, Error> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT number FROM visible_ticket_history WHERE ticket_id = ?1 ORDER BY timestamp, number",
     )?;
     let numbers = statement

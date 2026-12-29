@@ -76,11 +76,9 @@ impl WriteScope<'_> {
     /// Detaching two tickets from each other is allowed while either one is visible:
     /// refuse only when both are in Trash, naming the second.
     pub(crate) fn ensure_either_editable(&self, first: &str, second: &str) -> Result<(), Error> {
-        let first_trashed: bool = self.query_row(
-            "SELECT trashed FROM tickets WHERE id = ?1",
-            [first],
-            |row| row.get(0),
-        )?;
+        let first_trashed: bool = self
+            .prepare_cached("SELECT trashed FROM tickets WHERE id = ?1")?
+            .query_row([first], |row| row.get(0))?;
         ensure_editable(self, if first_trashed { second } else { first })
     }
 }
@@ -339,7 +337,16 @@ fn edit_returning_id(
     let ticket = found;
     // A refusal below rolls this back with the rest of the write.
     let reassigned = assigned_agent::change(scope, &ticket.id, reference, patch)?;
-    let (initial_stored, shown) = statuses::of_ticket(scope, &ticket.id)?;
+    let initial_status = if asked.is_some()
+        && (patch.project_id.is_none() || patch.expected_project_status.is_some())
+    {
+        Some(statuses::of_ticket(scope, &ticket.id)?)
+    } else {
+        None
+    };
+    let shown = initial_status
+        .as_ref()
+        .and_then(|(_, shown)| shown.as_ref());
     let stale = |new: &Option<String>, expected: &Option<String>, stored: &str| {
         new.is_some()
             && expected
@@ -356,7 +363,7 @@ fn edit_returning_id(
                 || patch
                     .expected_project_status
                     .as_ref()
-                    .is_some_and(|expected| Some(expected) != shown.as_ref())))
+                    .is_some_and(|expected| Some(expected) != shown)))
         || stale(&patch.body, &patch.expected_body, &ticket.body)
     {
         return Err(Error::TicketChanged(reference.to_owned()));
@@ -392,25 +399,42 @@ fn edit_returning_id(
         )?;
     }
     // Re-read only after a Project move, which can give the ticket a status of its own.
-    let project = patch.project_id.as_ref().unwrap_or(&ticket.project_id);
-    let (mut stored, before) = if patch.project_id.is_some() {
-        statuses::of_ticket(scope, &ticket.id)?
-    } else {
-        (initial_stored, shown)
-    };
-    let mut after = before.clone();
-    let mut status = ticket.status;
-    if let Some(asked) = asked
-        && (asked.id.is_some() || asked.kind != ticket.status)
-    {
-        stored = match asked.id {
-            Some(id) => Some(id),
-            None => statuses::default_of(scope, project.as_deref(), asked.kind)?,
-        };
-        after = stored.clone();
-        status = asked.kind;
+    struct StatusWrite {
+        stored: Option<String>,
+        before: Option<String>,
+        after: Option<String>,
     }
-    let moved = status != ticket.status || after != before;
+    let project = patch.project_id.as_ref().unwrap_or(&ticket.project_id);
+    let mut status = ticket.status;
+    let mut status_write: Option<StatusWrite> = None;
+    let moved = if let Some(asked) = asked {
+        let (mut stored, before) = if patch.project_id.is_some() {
+            statuses::of_ticket(scope, &ticket.id)?
+        } else {
+            match initial_status {
+                Some(pair) => pair,
+                None => statuses::of_ticket(scope, &ticket.id)?,
+            }
+        };
+        let mut after = before.clone();
+        if asked.id.is_some() || asked.kind != ticket.status {
+            stored = match asked.id {
+                Some(id) => Some(id),
+                None => statuses::default_of(scope, project.as_deref(), asked.kind)?,
+            };
+            after = stored.clone();
+            status = asked.kind;
+        }
+        let moved = status != ticket.status || after != before;
+        status_write = Some(StatusWrite {
+            stored,
+            before,
+            after,
+        });
+        moved
+    } else {
+        false
+    };
     // In the Project the ticket is in after this change.
     let values_changed = fields::change(
         scope,
@@ -450,14 +474,22 @@ fn edit_returning_id(
     let review_notification = (status != ticket.status && status == Status::InReview)
         .then(|| inbox::ReviewNotificationBoundary::capture(scope))
         .transpose()?;
-    statuses::write(
-        scope,
-        &ticket.id,
-        status,
-        stored.as_deref(),
-        title,
-        patch.body.as_deref(),
-    )?;
+    if let Some(write) = &status_write {
+        statuses::write(
+            scope,
+            &ticket.id,
+            status,
+            write.stored.as_deref(),
+            title,
+            patch.body.as_deref(),
+        )?;
+    } else if title.is_some() || patch.body.is_some() {
+        scope
+            .prepare_cached(
+                "UPDATE tickets SET title = COALESCE(?1, title), body = COALESCE(?2, body) WHERE id = ?3",
+            )?
+            .execute(params![title, patch.body.as_deref(), ticket.id])?;
+    }
     if let Some(body) = patch.body.as_deref() {
         document_links::index_body(scope, &ticket.id, body)?;
     }
@@ -478,8 +510,13 @@ fn edit_returning_id(
             patch.editing_agent.as_deref(),
         )?;
     }
-    if moved {
-        history::set_status_ids(scope, &ticket.id, before.as_deref(), after.as_deref())?;
+    if moved && let Some(write) = status_write {
+        history::set_status_ids(
+            scope,
+            &ticket.id,
+            write.before.as_deref(),
+            write.after.as_deref(),
+        )?;
     }
     Ok((ticket.id, delta))
 }
@@ -525,12 +562,11 @@ fn asked_status(
         && let Some(number) = patch.expected_status_history_number
     {
         let left: Option<String> = scope
-            .query_row(
+            .prepare_cached(
                 "SELECT from_status_id FROM ticket_history
                   WHERE number = ?1 AND ticket_id = ?2 AND from_value = 'In review'",
-                params![number, ticket.id],
-                |row| row.get(0),
-            )
+            )?
+            .query_row(params![number, ticket.id], |row| row.get(0))
             .optional()?
             .flatten();
         if let Some(left) = left
@@ -562,10 +598,9 @@ fn set_plan(
         }
     }
     if plan_id != previous {
-        scope.execute(
-            "UPDATE tickets SET plan_id = ?1 WHERE id = ?2",
-            params![plan_id, ticket.id],
-        )?;
+        scope
+            .prepare_cached("UPDATE tickets SET plan_id = ?1 WHERE id = ?2")?
+            .execute(params![plan_id, ticket.id])?;
         history::record(
             scope,
             &ticket.id,
@@ -700,8 +735,18 @@ pub(crate) fn post_update(
     agent: Option<&str>,
 ) -> Result<Activity, Error> {
     let ticket_id = scope.editable(reference)?;
-    let activity = activities::add(scope, &ticket_id, content, agent)?;
-    inbox::record(scope, &ticket_id, "activity", &activity.id, content, agent)?;
+    post_update_by_id(scope, &ticket_id, content, agent)
+}
+
+/// Post an update on a ticket whose editability was already verified.
+pub(crate) fn post_update_by_id(
+    scope: &WriteScope<'_>,
+    ticket_id: &str,
+    content: &str,
+    agent: Option<&str>,
+) -> Result<Activity, Error> {
+    let activity = activities::add(scope, ticket_id, content, agent)?;
+    inbox::record(scope, ticket_id, "activity", &activity.id, content, agent)?;
     Ok(activity)
 }
 
@@ -714,11 +759,11 @@ pub struct SendBackOutcome {
 }
 
 fn last_status_change(scope: &WriteScope<'_>, id: &str) -> Result<Option<i64>, Error> {
-    Ok(scope.query_row(
-        "SELECT MAX(number) FROM ticket_history WHERE ticket_id = ?1 AND kind = 'status'",
-        [id],
-        |row| row.get(0),
-    )?)
+    Ok(scope
+        .prepare_cached(
+            "SELECT MAX(number) FROM ticket_history WHERE ticket_id = ?1 AND kind = 'status'",
+        )?
+        .query_row([id], |row| row.get(0))?)
 }
 
 pub(crate) fn send_back(
@@ -824,15 +869,15 @@ pub(crate) fn apply_edits(
     let (id, delta) = edit_returning_id(scope, reference, &change.patch, Mode::Bulk)?;
     for note in &change.activities {
         deadline.check()?;
-        post_update(scope, reference, note, agent)?;
+        post_update_by_id(scope, &id, note, agent)?;
     }
     for tag in &change.add_tags {
         deadline.check()?;
-        tags::add(scope, reference, tag, agent)?;
+        tags::add_by_id(scope, &id, tag, agent)?;
     }
     for tag in &change.remove_tags {
         deadline.check()?;
-        tags::remove(scope, reference, tag, agent)?;
+        tags::remove_by_id(scope, &id, tag, agent)?;
     }
     if let Some(selection) = &change.set_tag_group {
         deadline.check()?;

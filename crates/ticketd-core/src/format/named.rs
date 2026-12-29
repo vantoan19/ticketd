@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use rusqlite::{Connection, Transaction};
 
@@ -57,10 +57,16 @@ pub(super) fn validate_applied(
     ordered: &[&Migration],
     applied: &BTreeSet<String>,
 ) -> Result<(), Error> {
-    if let Some(id) = applied
-        .iter()
-        .find(|id| !ordered.iter().any(|step| step.id == **id))
-    {
+    let known: HashSet<&str> = ordered.iter().map(|step| step.id).collect();
+    validate_applied_with_known(ordered, &known, applied)
+}
+
+pub(super) fn validate_applied_with_known(
+    ordered: &[&Migration],
+    known: &HashSet<&str>,
+    applied: &BTreeSet<String>,
+) -> Result<(), Error> {
+    if let Some(id) = applied.iter().find(|id| !known.contains(id.as_str())) {
         return Err(Error::UnknownWorkspaceMigration(id.clone()));
     }
     for migration in ordered.iter().filter(|step| applied.contains(step.id)) {

@@ -260,22 +260,54 @@ impl Workspace {
                 .collect::<Result<_, _>>()?;
             let tags = connection
                 .prepare_cached(
-                    "SELECT id, tag_name, group_id, color, description, icon,
-                            (SELECT count(*) FROM ticket_tags AS assignment
-                             WHERE assignment.tag_name = definition.tag_name),
-                            (SELECT count(*) FROM document_tags AS assignment
-                             WHERE assignment.tag_name = definition.tag_name),
-                            (SELECT count(*) FROM attachment_tags AS assignment
-                             WHERE assignment.tag_name = definition.tag_name),
-                            (SELECT count(*) FROM artifact_tags AS assignment
-                             WHERE assignment.tag_name = definition.tag_name),
-                            (SELECT count(*) FROM note_tags AS assignment
-                             JOIN notes ON notes.id = assignment.note_id
-                             JOIN boards ON boards.id = notes.board_id
-                             WHERE assignment.tag_name = definition.tag_name
-                               AND NOT notes.withdrawn AND notes.trashed_at IS NULL
-                               AND NOT boards.trashed)
-                     FROM ticket_tag_definitions AS definition ORDER BY tag_name",
+                    "WITH
+                         ticket_counts AS (
+                             SELECT tag_name, COUNT(*) AS cnt
+                               FROM ticket_tags
+                              GROUP BY tag_name
+                         ),
+                         doc_counts AS (
+                             SELECT tag_name, COUNT(*) AS cnt
+                               FROM document_tags
+                              GROUP BY tag_name
+                         ),
+                         att_counts AS (
+                             SELECT tag_name, COUNT(*) AS cnt
+                               FROM attachment_tags
+                              GROUP BY tag_name
+                         ),
+                         art_counts AS (
+                             SELECT tag_name, COUNT(*) AS cnt
+                               FROM artifact_tags
+                              GROUP BY tag_name
+                         ),
+                         note_counts AS (
+                             SELECT assignment.tag_name, COUNT(*) AS cnt
+                               FROM note_tags AS assignment
+                               JOIN notes ON notes.id = assignment.note_id
+                               JOIN boards ON boards.id = notes.board_id
+                              WHERE NOT notes.withdrawn AND notes.trashed_at IS NULL
+                                AND NOT boards.trashed
+                              GROUP BY assignment.tag_name
+                         )
+                     SELECT definition.id,
+                            definition.tag_name,
+                            definition.group_id,
+                            definition.color,
+                            definition.description,
+                            definition.icon,
+                            COALESCE(ticket_counts.cnt, 0),
+                            COALESCE(doc_counts.cnt, 0),
+                            COALESCE(att_counts.cnt, 0),
+                            COALESCE(art_counts.cnt, 0),
+                            COALESCE(note_counts.cnt, 0)
+                       FROM ticket_tag_definitions AS definition
+                       LEFT JOIN ticket_counts ON ticket_counts.tag_name = definition.tag_name
+                       LEFT JOIN doc_counts ON doc_counts.tag_name = definition.tag_name
+                       LEFT JOIN att_counts ON att_counts.tag_name = definition.tag_name
+                       LEFT JOIN art_counts ON art_counts.tag_name = definition.tag_name
+                       LEFT JOIN note_counts ON note_counts.tag_name = definition.tag_name
+                      ORDER BY definition.tag_name",
                 )?
                 .query_map([], tag_from_row)?
                 .collect::<Result<_, _>>()?;
@@ -284,11 +316,10 @@ impl Workspace {
                 tags,
                 read_only: connection.is_readonly("main")?,
                 other_look: connection
-                    .query_row(
+                    .prepare_cached(
                         "SELECT other_look FROM ticket_tag_appearance WHERE singleton = 1",
-                        [],
-                        |row| row.get(0),
-                    )
+                    )?
+                    .query_row([], |row| row.get(0))
                     .optional()?
                     .unwrap_or(TicketTagLook::Dot),
             })

@@ -49,11 +49,11 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
 /// Installs the trigger for one table. Reuse this from the numbered migrations
 /// that shipped before named steps acquired their own tracking policy.
 pub(crate) fn track(connection: &Connection, table: &str) -> Result<(), Error> {
-    for event in ["INSERT", "UPDATE", "DELETE"] {
-        connection.execute_batch(&format!(
-            "CREATE TRIGGER IF NOT EXISTS workspace_change_{table}_{event} AFTER {event} ON \"{table}\" BEGIN UPDATE workspace_changes SET token = token + 1 WHERE id = 1; END;"
-        ))?;
-    }
+    connection.execute_batch(&format!(
+        "CREATE TRIGGER IF NOT EXISTS workspace_change_{table}_INSERT AFTER INSERT ON \"{table}\" BEGIN UPDATE workspace_changes SET token = token + 1 WHERE id = 1; END;\n\
+         CREATE TRIGGER IF NOT EXISTS workspace_change_{table}_UPDATE AFTER UPDATE ON \"{table}\" BEGIN UPDATE workspace_changes SET token = token + 1 WHERE id = 1; END;\n\
+         CREATE TRIGGER IF NOT EXISTS workspace_change_{table}_DELETE AFTER DELETE ON \"{table}\" BEGIN UPDATE workspace_changes SET token = token + 1 WHERE id = 1; END;"
+    ))?;
     Ok(())
 }
 
@@ -61,12 +61,12 @@ pub(crate) fn set_tracking(connection: &Connection, table: &Table) -> Result<(),
     if table.change_token == ChangeToken::Moves {
         return track(connection, table.name);
     }
-    for event in ["INSERT", "UPDATE", "DELETE"] {
-        connection.execute_batch(&format!(
-            "DROP TRIGGER IF EXISTS workspace_change_{}_{event}",
-            table.name
-        ))?;
-    }
+    let name = table.name;
+    connection.execute_batch(&format!(
+        "DROP TRIGGER IF EXISTS workspace_change_{name}_INSERT;\n\
+         DROP TRIGGER IF EXISTS workspace_change_{name}_UPDATE;\n\
+         DROP TRIGGER IF EXISTS workspace_change_{name}_DELETE;"
+    ))?;
     Ok(())
 }
 

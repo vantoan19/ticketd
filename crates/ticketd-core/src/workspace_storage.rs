@@ -114,11 +114,11 @@ const RECORDS: &[Storage] = &[
     crate::versions::STORAGE,
 ];
 
-pub(crate) static SCHEMA: Schema = Schema {
-    steps: &legacy::LADDER,
-    storage: RECORDS,
-    register_migration_functions: crate::document_links::register_heading_function,
-};
+pub(crate) static SCHEMA: Schema = Schema::new(
+    &legacy::LADDER,
+    RECORDS,
+    crate::document_links::register_heading_function,
+);
 
 pub(crate) fn clone_empty_workspace(
     path: &std::path::Path,

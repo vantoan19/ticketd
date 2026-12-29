@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Error, GithubPullRequestCheckStatus, GithubPullRequestProblem, GithubPullRequestReviewDecision,
     GithubPullRequestRevision, GithubPullRequestState, GithubPullRequestWatch, Status, Workspace,
-    relationships, source::github::GithubConnector, ticket_from_row,
+    source::github::GithubConnector, ticket_from_row,
 };
 
 const PAGE: usize = 20;
@@ -314,7 +314,7 @@ fn related(
         &format!("t.trashed, {} FROM", crate::statuses::ref_sql("t")),
         1,
     );
-    let mut stmt = conn.prepare(&sql)?;
+    let mut stmt = conn.prepare_cached(&sql)?;
     let items = stmt
         .query_map(params![id, PAGE as u32 + 1, offset], |r| {
             let status: Status = r.get::<_, String>(2)?.parse().map_err(|e| {
@@ -343,11 +343,26 @@ impl Workspace {
         options: ContextOptions,
     ) -> Result<TicketContext, Error> {
         let (mut context, pull_request_scope) = crate::read_scope::run(&self.connection, |tx| {
-            let id = relationships::id(tx, reference)?;
-            let ticket = tx.query_row("SELECT id, reference, title, status, body, project_id, plan_id, trashed, number AS local_number FROM tickets WHERE id = ?1", [&id], ticket_from_row)?;
-            let availability = crate::readiness::indicator(tx, &id)?;
+            let (ticket, availability, project_status) = tx
+                .prepare_cached(&format!(
+                    "SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, \
+                            {}, {}, t.number AS local_number \
+                       FROM tickets t WHERE t.reference = ?1",
+                    crate::readiness::indicator_sql("t"),
+                    crate::statuses::ref_sql("t"),
+                ))?
+                .query_row([reference], |row| {
+                    Ok((
+                        ticket_from_row(row)?,
+                        row.get::<_, Option<String>>(8)?,
+                        row.get::<_, Option<crate::ProjectStatusRef>>(9)?,
+                    ))
+                })
+                .optional()?
+                .ok_or_else(|| Error::NotFound(reference.to_owned()))?;
+            let id = ticket.id.clone();
             let tags = {
-                let mut stmt = tx.prepare("SELECT tag_name FROM ticket_tags WHERE ticket_id = ?1 ORDER BY tag_name LIMIT ?2 OFFSET ?3")?;
+                let mut stmt = tx.prepare_cached("SELECT tag_name FROM ticket_tags WHERE ticket_id = ?1 ORDER BY tag_name LIMIT ?2 OFFSET ?3")?;
                 let rows = stmt
                     .query_map(params![id, PAGE as u32 + 1, options.offset], |r| {
                         Ok(text(r.get(0)?, LABEL))
@@ -358,15 +373,16 @@ impl Workspace {
             let project = if options.project {
                 Some(match ticket.project_id {
                     Some(id) => Some(
-                        tx.query_row("SELECT id, name FROM projects WHERE id = ?1", [&id], |r| {
-                            Ok(ContextLink {
-                                id: r.get(0)?,
-                                name: text(r.get(1)?, LABEL),
-                                archived: None,
+                        tx.prepare_cached("SELECT id, name FROM projects WHERE id = ?1")?
+                            .query_row([&id], |r| {
+                                Ok(ContextLink {
+                                    id: r.get(0)?,
+                                    name: text(r.get(1)?, LABEL),
+                                    archived: None,
+                                })
                             })
-                        })
-                        .optional()?
-                        .ok_or(Error::ProjectNotFound(id))?,
+                            .optional()?
+                            .ok_or(Error::ProjectNotFound(id))?,
                     ),
                     None => None,
                 })
@@ -376,19 +392,16 @@ impl Workspace {
             let plan = if options.plan {
                 Some(match ticket.plan_id {
                     Some(id) => Some(
-                        tx.query_row(
-                            "SELECT id, name, archived FROM plans WHERE id = ?1",
-                            [&id],
-                            |r| {
+                        tx.prepare_cached("SELECT id, name, archived FROM plans WHERE id = ?1")?
+                            .query_row([&id], |r| {
                                 Ok(ContextLink {
                                     id: r.get(0)?,
                                     name: text(r.get(1)?, LABEL),
                                     archived: Some(r.get(2)?),
                                 })
-                            },
-                        )
-                        .optional()?
-                        .ok_or(Error::PlanNotFound(id))?,
+                            })
+                            .optional()?
+                            .ok_or(Error::PlanNotFound(id))?,
                     ),
                     None => None,
                 })
@@ -396,33 +409,54 @@ impl Workspace {
                 None
             };
             let relationships = if options.relationships {
-                let missing: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM ticket_parents p LEFT JOIN tickets t ON t.id = CASE WHEN p.child_id = ?1 THEN p.parent_id ELSE p.child_id END WHERE (p.child_id = ?1 OR p.parent_id = ?1) AND t.id IS NULL UNION ALL SELECT 1 FROM dependencies d LEFT JOIN tickets t ON t.id = CASE WHEN d.blocker_id = ?1 THEN d.dependent_id ELSE d.blocker_id END WHERE (d.blocker_id = ?1 OR d.dependent_id = ?1) AND t.id IS NULL)", [&id], |r| r.get(0))?;
+                let missing: bool = tx
+                    .prepare_cached(
+                        "SELECT EXISTS(
+                             SELECT 1 FROM ticket_parents p LEFT JOIN tickets t ON t.id = p.parent_id WHERE p.child_id = ?1 AND t.id IS NULL
+                             UNION ALL
+                             SELECT 1 FROM ticket_parents p LEFT JOIN tickets t ON t.id = p.child_id WHERE p.parent_id = ?1 AND t.id IS NULL
+                             UNION ALL
+                             SELECT 1 FROM dependencies d LEFT JOIN tickets t ON t.id = d.dependent_id WHERE d.blocker_id = ?1 AND t.id IS NULL
+                             UNION ALL
+                             SELECT 1 FROM dependencies d LEFT JOIN tickets t ON t.id = d.blocker_id WHERE d.dependent_id = ?1 AND t.id IS NULL
+                         )",
+                    )?
+                    .query_row([&id], |r| r.get(0))?;
                 if missing {
                     return Err(Error::MissingRelatedTicket);
                 }
                 let parent = related(tx, "SELECT t.reference,t.title,t.status,t.trashed FROM ticket_parents p JOIN tickets t ON t.id=p.parent_id WHERE p.child_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3", &id, 0)?.items.into_iter().next();
+                let children_progress = {
+                    let (total, done) = tx
+                        .prepare_cached(
+                            "SELECT COUNT(*), COALESCE(SUM(t.status = 'Done'), 0) FROM ticket_parents p JOIN tickets t ON t.id = p.child_id WHERE p.parent_id = ?1",
+                        )?
+                        .query_row([&id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+                    ContextProgress { total, done }
+                };
+                let children = if children_progress.total == 0 {
+                    ContextPage {
+                        items: Vec::new(),
+                        next_offset: None,
+                    }
+                } else {
+                    related(
+                        tx,
+                        "SELECT t.reference,t.title,t.status,t.trashed FROM ticket_parents p JOIN tickets t ON t.id=p.child_id WHERE p.parent_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3",
+                        &id,
+                        options.offset,
+                    )?
+                };
                 Some(ContextRelationships {
                 parent,
-                related: related(tx, "SELECT t.reference,t.title,t.status,t.trashed FROM contextual_relationships r JOIN tickets t ON t.id=CASE WHEN r.source_id=?1 THEN r.target_id ELSE r.source_id END WHERE r.kind='related' AND (r.source_id=?1 OR r.target_id=?1) ORDER BY t.number LIMIT ?2 OFFSET ?3", &id, options.offset)?,
+                related: related(tx, "SELECT t.reference,t.title,t.status,t.trashed FROM (SELECT r.target_id AS other_id FROM contextual_relationships r WHERE r.kind='related' AND r.source_id=?1 UNION ALL SELECT r.source_id AS other_id FROM contextual_relationships r WHERE r.kind='related' AND r.target_id=?1 AND r.source_id<>?1) r JOIN tickets t ON t.id=r.other_id ORDER BY t.number LIMIT ?2 OFFSET ?3", &id, options.offset)?,
                 discovered_while: related(tx, "SELECT t.reference,t.title,t.status,t.trashed FROM contextual_relationships r JOIN tickets t ON t.id=r.source_id WHERE r.kind='discovered' AND r.target_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3", &id, options.offset)?,
                 discoveries: related(tx, "SELECT t.reference,t.title,t.status,t.trashed FROM contextual_relationships r JOIN tickets t ON t.id=r.target_id WHERE r.kind='discovered' AND r.source_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3", &id, options.offset)?,
                 duplicate_of: related(tx, "SELECT t.reference,t.title,t.status,t.trashed FROM duplicate_tickets d JOIN tickets t ON t.id=d.canonical_id WHERE d.source_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3", &id, 0)?.items.into_iter().next(),
                 external_duplicate_of: crate::source::duplicate_target(tx, &id)?,
                 duplicates: related(tx, "SELECT t.reference,t.title,t.status,t.trashed FROM duplicate_tickets d JOIN tickets t ON t.id=d.source_id WHERE d.canonical_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3", &id, options.offset)?,
-                children_progress: {
-                    let (total, done) = tx.query_row(
-                        "SELECT COUNT(*), COALESCE(SUM(t.status = 'Done'), 0) FROM ticket_parents p JOIN tickets t ON t.id = p.child_id WHERE p.parent_id = ?1",
-                        [&id],
-                        |row| Ok((row.get(0)?, row.get(1)?)),
-                    )?;
-                    ContextProgress { total, done }
-                },
-                children: related(
-                    tx,
-                    "SELECT t.reference,t.title,t.status,t.trashed FROM ticket_parents p JOIN tickets t ON t.id=p.child_id WHERE p.parent_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3",
-                    &id,
-                    options.offset,
-                )?,
+                children_progress,
+                children,
                 prerequisites: related(
                     tx,
                     "SELECT t.reference,t.title,t.status,t.trashed FROM dependencies d JOIN tickets t ON t.id=d.blocker_id WHERE d.dependent_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3",
@@ -440,7 +474,7 @@ impl Workspace {
                 None
             };
             let activities = if options.activities {
-                let mut stmt = tx.prepare("SELECT id,brief,reported_at,updated_at,editing_agent,supporting_document_id FROM activities WHERE ticket_id=?1 ORDER BY number DESC LIMIT ?2 OFFSET ?3")?;
+                let mut stmt = tx.prepare_cached("SELECT id,brief,reported_at,updated_at,editing_agent,supporting_document_id FROM activities WHERE ticket_id=?1 ORDER BY number DESC LIMIT ?2 OFFSET ?3")?;
                 let rows = stmt
                     .query_map(params![id, PAGE as u32 + 1, options.offset], |r| {
                         let supporting_document_id: Option<String> = r.get(5)?;
@@ -467,7 +501,7 @@ impl Workspace {
                 None
             };
             let evidence = if options.evidence {
-                let mut stmt = tx.prepare("SELECT id,kind,name,value,created_at,updated_at,editing_agent FROM evidence WHERE ticket_id=?1 ORDER BY number LIMIT ?2 OFFSET ?3")?;
+                let mut stmt = tx.prepare_cached("SELECT id,kind,name,value,created_at,updated_at,editing_agent FROM evidence WHERE ticket_id=?1 ORDER BY number LIMIT ?2 OFFSET ?3")?;
                 let rows = stmt
                     .query_map(params![id, PAGE as u32 + 1, options.offset], |r| {
                         Ok(ContextEvidence {
@@ -500,7 +534,7 @@ impl Workspace {
             let documents = if options.documents {
                 // One row per Document, by the strongest source: attached, then
                 // mentioned in the description, then mentioned in an update.
-                let mut stmt = tx.prepare(&format!("SELECT d.id, {}, d.trashed, x.source, x.activity_id FROM (SELECT document_id AS did, 'explicit' AS source, NULL AS activity_id, 0 AS rank, rowid AS position FROM ticket_documents WHERE ticket_id = ?1 UNION ALL SELECT target_id, 'description', NULL, 1, rowid FROM context_mentions WHERE source_id = ?1 UNION ALL SELECT m.target_id, 'update', m.activity_id, 2, m.rowid FROM activity_mentions m JOIN activities a ON a.id = m.activity_id WHERE a.ticket_id = ?1) x JOIN documents d ON d.id = x.did ORDER BY x.rank, x.position", crate::documents::HEADING))?;
+                let mut stmt = tx.prepare_cached(&format!("SELECT d.id, {}, d.trashed, x.source, x.activity_id FROM (SELECT document_id AS did, 'explicit' AS source, NULL AS activity_id, 0 AS rank, rowid AS position FROM ticket_documents WHERE ticket_id = ?1 UNION ALL SELECT target_id, 'description', NULL, 1, rowid FROM context_mentions WHERE source_id = ?1 UNION ALL SELECT m.target_id, 'update', m.activity_id, 2, m.rowid FROM activity_mentions m JOIN activities a ON a.id = m.activity_id WHERE a.ticket_id = ?1) x JOIN documents d ON d.id = x.did ORDER BY x.rank, x.position", crate::documents::HEADING))?;
                 let mut seen = std::collections::HashSet::new();
                 let mut rows = Vec::new();
                 for row in stmt.query_map(params![id], |r| {
@@ -582,14 +616,7 @@ impl Workspace {
                     title: text(ticket.title, LABEL),
                     body: text(ticket.body, TEXT),
                     status: ticket.status,
-                    project_status: tx.query_row(
-                        &format!(
-                            "SELECT {} FROM tickets t WHERE t.id = ?1",
-                            crate::statuses::ref_sql("t")
-                        ),
-                        [&id],
-                        |row| row.get(0),
-                    )?,
+                    project_status,
                     trashed: ticket.trashed,
                     availability,
                     tags,

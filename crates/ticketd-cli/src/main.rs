@@ -2849,6 +2849,69 @@ fn conformance_skip(raw: &str) -> Result<(String, String), String> {
 }
 
 impl Command {
+    /// Whether this command may write to the Workspace (or consult CLI/Chat/Automation
+    /// write-attribution markers). Conservative: defaults to `true` and returns `false`
+    /// only for clearly read-only commands so they skip TEMP table setup on open.
+    fn may_write(&self) -> bool {
+        !matches!(
+            self,
+            Self::List { .. }
+                | Self::Show { .. }
+                | Self::Search { .. }
+                | Self::Context { .. }
+                | Self::Graph { .. }
+                | Self::TrashList
+                | Self::History { .. }
+                | Self::TagGroups
+                | Self::Backlinks { .. }
+                | Self::Project {
+                    command: ProjectCommand::List { .. }
+                        | ProjectCommand::Show { .. }
+                        | ProjectCommand::Statuses { .. }
+                        | ProjectCommand::Fields { .. },
+                }
+                | Self::Plan {
+                    command: PlanCommand::List { .. }
+                        | PlanCommand::Show { .. }
+                        | PlanCommand::Context { .. },
+                }
+                | Self::Document {
+                    command: DocumentCommand::Show { .. }
+                        | DocumentCommand::Recent { .. }
+                        | DocumentCommand::Search { .. }
+                        | DocumentCommand::Pins { .. }
+                        | DocumentCommand::Tags { .. }
+                        | DocumentCommand::Read { .. }
+                        | DocumentCommand::TrashList { .. }
+                        | DocumentCommand::References { .. }
+                        | DocumentCommand::Incoming { .. }
+                        | DocumentCommand::Link { .. }
+                        | DocumentCommand::Backlinks { .. },
+                }
+                | Self::Attachment {
+                    command: AttachmentCommand::Search { .. }
+                        | AttachmentCommand::List { .. }
+                        | AttachmentCommand::Inspect { .. }
+                        | AttachmentCommand::Tags { .. }
+                        | AttachmentCommand::Uri { .. }
+                        | AttachmentCommand::DriveInfo { .. }
+                        | AttachmentCommand::DriveUploads,
+                }
+                | Self::Reminder {
+                    command: ReminderCommand::Show { .. },
+                }
+                | Self::Activity {
+                    command: ActivityCommand::List { .. } | ActivityCommand::Show { .. },
+                }
+                | Self::Evidence {
+                    command: EvidenceCommand::List { .. },
+                }
+                | Self::Agent {
+                    command: AgentCommand::List | AgentCommand::Show { .. },
+                }
+        )
+    }
+
     fn replayable_request_id(&self) -> Option<&str> {
         match self {
             Self::Discussion { command } => match command.as_ref() {
@@ -2912,8 +2975,11 @@ fn evidence_result(result: WriteResult) -> Result<String, Box<dyn std::error::Er
 
 fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::error::Error>> {
     use clap::{CommandFactory, FromArgMatches};
-    let args = Arguments::from_arg_matches(&describe(Arguments::command(), &[]).get_matches())
-        .unwrap_or_else(|error| error.exit());
+    let matches = match Arguments::command().try_get_matches() {
+        Ok(matches) => matches,
+        Err(_) => describe(Arguments::command(), &[]).get_matches(),
+    };
+    let args = Arguments::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
     let command = match args.command {
         CliCommand::Skills { command } => return skills::run(command, output),
         CliCommand::Chat { command } => return chat_command(output, origin, command),
@@ -3026,15 +3092,18 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         )?;
         return Ok(());
     }
+    let may_write = command.may_write();
     let mut workspace = retry::on_workspace_lock(command.replayable_request_id(), "open", || {
         let mut workspace = open_workspace()?;
-        workspace.act_from_command_line()?;
-        // Each attempt preserves the original Chat and Automation attribution.
-        if let Some(chat) = &origin.chat_id {
-            workspace.act_for_chat_call(chat, origin.call_id.as_deref())?;
-        }
-        if origin.automation_run_id.is_some() {
-            workspace.act_for_automation()?;
+        if may_write {
+            workspace.act_from_command_line()?;
+            // Each attempt preserves the original Chat and Automation attribution.
+            if let Some(chat) = &origin.chat_id {
+                workspace.act_for_chat_call(chat, origin.call_id.as_deref())?;
+            }
+            if origin.automation_run_id.is_some() {
+                workspace.act_for_automation()?;
+            }
         }
         Ok(workspace)
     })?;

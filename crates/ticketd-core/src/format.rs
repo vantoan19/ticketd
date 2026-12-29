@@ -11,7 +11,7 @@
 //! the code that shipped it stops validating. `format-ledger.txt` and the fixtures in
 //! `tests/fixtures/format` exist to make such an edit show up in review.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 
@@ -39,13 +39,42 @@ pub const FORMAT_VERSION: i64 = 136;
 /// the run started from, `0` for a new Workspace.
 pub(crate) type Step = fn(&Transaction<'_>, i64) -> Result<(), Error>;
 
+struct OrderedMigrations {
+    ordered: Vec<&'static named::Migration>,
+    known: HashSet<&'static str>,
+}
+
 pub(crate) struct Schema {
     pub(crate) steps: &'static [(i64, Step)],
     pub(crate) storage: &'static [Storage],
     pub(crate) register_migration_functions: fn(&Connection) -> Result<(), Error>,
+    ordered_migrations: OnceLock<OrderedMigrations>,
 }
 
 impl Schema {
+    pub(crate) const fn new(
+        steps: &'static [(i64, Step)],
+        storage: &'static [Storage],
+        register_migration_functions: fn(&Connection) -> Result<(), Error>,
+    ) -> Self {
+        Self {
+            steps,
+            storage,
+            register_migration_functions,
+            ordered_migrations: OnceLock::new(),
+        }
+    }
+
+    fn ordered_migrations(&self) -> Result<&OrderedMigrations, Error> {
+        if let Some(cached) = self.ordered_migrations.get() {
+            return Ok(cached);
+        }
+        let ordered = named::ordered(table::migrations(self.storage))?;
+        let known = ordered.iter().map(|step| step.id).collect();
+        let cached = OrderedMigrations { ordered, known };
+        Ok(self.ordered_migrations.get_or_init(|| cached))
+    }
+
     pub(crate) fn exported_tables(&self) -> Result<Vec<(&'static str, &'static str)>, Error> {
         table::exported_tables(self.storage)
     }
@@ -104,16 +133,19 @@ impl Schema {
         if version < FORMAT_VERSION {
             return Ok(true);
         }
-        let applied = self.recorded_migrations(connection)?;
-        Ok(applied.len() < table::migrations(self.storage).count())
+        let cached = self.ordered_migrations()?;
+        let applied = named::applied(connection)?;
+        named::validate_applied_with_known(&cached.ordered, &cached.known, &applied)?;
+        Ok(applied.len() < cached.ordered.len())
     }
 
     pub(crate) fn recorded_migrations(
         &self,
         connection: &Connection,
     ) -> Result<BTreeSet<String>, Error> {
+        let cached = self.ordered_migrations()?;
         let applied = named::applied(connection)?;
-        named::validate_applied(&named::ordered(table::migrations(self.storage))?, &applied)?;
+        named::validate_applied_with_known(&cached.ordered, &cached.known, &applied)?;
         Ok(applied)
     }
 
@@ -141,7 +173,7 @@ impl Schema {
             ladder,
             connection,
             (from, target),
-            &named::ordered(table::migrations(self.storage))?,
+            &self.ordered_migrations()?.ordered,
             None,
             after_step,
         )
@@ -160,18 +192,19 @@ fn run_migrations(
     // reference/retention rows. Validate all foreign keys before committing.
     connection.pragma_update(None, "foreign_keys", "OFF")?;
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut expected = from;
     for (version, step) in ladder
         .iter()
         .filter(|(version, _)| (from + 1..=target).contains(version))
     {
-        let before = user_version(&transaction)?;
         step(&transaction, from)?;
-        if user_version(&transaction)? != before {
+        if user_version(&transaction)? != expected {
             return Err(Error::Backup(format!(
                 "format step {version} changed user_version itself; only the migration ladder writes it"
             )));
         }
         transaction.pragma_update(None, "user_version", version)?;
+        expected = *version;
         after_step(*version, &transaction)?;
     }
     if target == FORMAT_VERSION {
@@ -214,13 +247,14 @@ impl Schema {
         selected: Option<&BTreeSet<String>>,
     ) -> Result<Connection, Error> {
         let mut connection = Connection::open_in_memory()?;
+        connection.execute_batch("PRAGMA temp_store = MEMORY;")?;
         (self.register_migration_functions)(&connection)?;
-        let ordered = named::ordered(table::migrations(self.storage))?;
+        let ordered = &self.ordered_migrations()?.ordered;
         run_migrations(
             self.steps,
             &mut connection,
             (0, version),
-            &ordered,
+            ordered,
             selected,
             |_, _| Ok(()),
         )?;
@@ -285,8 +319,7 @@ impl Schema {
             let backup = rusqlite::backup::Backup::new(&source, &mut destination)?;
             backup.step(-1)?;
             drop(backup);
-            destination
-                .execute_batch("PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL;")?;
+            destination.execute_batch("PRAGMA journal_mode = DELETE;")?;
         }
         Ok(std::fs::read(&path)?)
     }
@@ -532,7 +565,7 @@ impl Schema {
         applied: Option<&BTreeSet<String>>,
     ) -> Result<Objects, Error> {
         if let Some(applied) = applied
-            && applied.len() < table::migrations(self.storage).count()
+            && applied.len() < self.ordered_migrations()?.ordered.len()
         {
             return Objects::read(&self.scratch_with_migrations(version, Some(applied))?);
         }

@@ -58,18 +58,14 @@ pub(crate) fn create_details_document(
     agent: Option<&str>,
 ) -> Result<String, Error> {
     let id = Uuid::new_v4().to_string();
-    tx.execute(
-        "INSERT INTO entities (id, kind) VALUES (?1, 'document')",
-        [&id],
-    )?;
-    let created_at: String = tx.query_row(
-        &format!(
+    tx.prepare_cached("INSERT INTO entities (id, kind) VALUES (?1, 'document')")?
+        .execute([&id])?;
+    let created_at: String = tx
+        .prepare_cached(&format!(
             "INSERT INTO documents (id, body, {}) VALUES (?1, ?2, ?3) RETURNING created_at",
             owner.origin_column()
-        ),
-        params![id, body, update_id],
-        |row| row.get(0),
-    )?;
+        ))?
+        .query_row(params![id, body, update_id], |row| row.get(0))?;
     if owner == RecordOwner::Ticket {
         let origin = RecordOrigin::capture(tx, created_at, agent, Some("Activity"))?;
         provenance::save(tx, Kind::Document, &id, None, &origin, None)?;
@@ -81,9 +77,8 @@ pub(crate) fn create_details_document(
 /// An existing Document an update may link: it must exist and not be in Trash.
 pub(crate) fn linkable_document(tx: &Connection, id: &str) -> Result<(), Error> {
     let trashed: Option<bool> = tx
-        .query_row("SELECT trashed FROM documents WHERE id = ?1", [id], |r| {
-            r.get(0)
-        })
+        .prepare_cached("SELECT trashed FROM documents WHERE id = ?1")?
+        .query_row([id], |r| r.get(0))
         .optional()?;
     match trashed {
         None => Err(Error::DocumentNotFound(id.to_owned())),
@@ -184,12 +179,12 @@ pub(crate) fn add_with_work_action(
     }
     let agent = crate::history::clean_agent(agent);
     let id = Uuid::new_v4().to_string();
-    let reported_at = conn.query_row(
-        "INSERT INTO activities (id, ticket_id, brief, editing_agent)
-         VALUES (?1, ?2, ?3, ?4) RETURNING reported_at",
-        params![id, ticket, brief, agent],
-        |row| row.get(0),
-    )?;
+    let reported_at = conn
+        .prepare_cached(
+            "INSERT INTO activities (id, ticket_id, brief, editing_agent)
+             VALUES (?1, ?2, ?3, ?4) RETURNING reported_at",
+        )?
+        .query_row(params![id, ticket, brief, agent], |row| row.get(0))?;
     let mut origin = RecordOrigin::capture(conn, reported_at, agent, None)?;
     origin.work_action = work_action;
     provenance::save(conn, Kind::Activity, &id, Some(ticket), &origin, None)?;
@@ -221,7 +216,9 @@ pub(crate) fn edit(
     {
         return Ok((current, false));
     }
-    let changed = conn.execute("UPDATE activities SET brief = COALESCE(?1, brief), editing_agent = COALESCE(?2, editing_agent), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE ticket_id = ?3 AND id = ?4", params![patch.brief,editing_agent,ticket,id])?;
+    let changed = conn
+        .prepare_cached("UPDATE activities SET brief = COALESCE(?1, brief), editing_agent = COALESCE(?2, editing_agent), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE ticket_id = ?3 AND id = ?4")?
+        .execute(params![patch.brief, editing_agent, ticket, id])?;
     if changed == 0 {
         return Err(Error::ActivityNotFound(id.to_owned()));
     }
@@ -230,10 +227,10 @@ pub(crate) fn edit(
     Ok((activity, brief_changed))
 }
 pub(crate) fn delete(conn: &Connection, ticket: &str, id: &str) -> Result<(), Error> {
-    if conn.execute(
-        "DELETE FROM activities WHERE ticket_id = ?1 AND id = ?2",
-        params![ticket, id],
-    )? == 0
+    if conn
+        .prepare_cached("DELETE FROM activities WHERE ticket_id = ?1 AND id = ?2")?
+        .execute(params![ticket, id])?
+        == 0
     {
         return Err(Error::ActivityNotFound(id.to_owned()));
     }
@@ -700,16 +697,15 @@ pub struct AgentUpdate {
 /// agent's write differs from a person's. It stops at the first match.
 pub(crate) fn first_by_agent(conn: &Connection) -> Result<Option<AgentUpdate>, Error> {
     Ok(conn
-        .query_row(
+        .prepare_cached(
             "SELECT t.reference, a.editing_agent, a.reported_at FROM activities a JOIN tickets t ON t.id = a.ticket_id WHERE a.editing_agent IS NOT NULL AND a.editing_agent != '' ORDER BY a.number LIMIT 1",
-            [],
-            |row| {
-                Ok(AgentUpdate {
-                    reference: row.get(0)?,
-                    editing_agent: row.get(1)?,
-                    reported_at: row.get(2)?,
-                })
-            },
-        )
+        )?
+        .query_row([], |row| {
+            Ok(AgentUpdate {
+                reference: row.get(0)?,
+                editing_agent: row.get(1)?,
+                reported_at: row.get(2)?,
+            })
+        })
         .optional()?)
 }

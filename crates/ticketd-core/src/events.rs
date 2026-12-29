@@ -195,18 +195,17 @@ impl Acting {
 
 /// The actor set on this connection, if any.
 pub(crate) fn actor(connection: &Connection) -> Result<Option<Acting>, Error> {
-    let marked: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'workspace_event_actor')",
-        [],
-        |row| row.get(0),
-    )?;
+    let marked: bool = connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'workspace_event_actor')",
+        )?
+        .query_row([], |row| row.get(0))?;
     if !marked {
         return Ok(None);
     }
     let kind: Option<String> = connection
-        .query_row("SELECT kind FROM workspace_event_actor", [], |row| {
-            row.get(0)
-        })
+        .prepare_cached("SELECT kind FROM workspace_event_actor")?
+        .query_row([], |row| row.get(0))
         .optional()?;
     Ok(kind.map(|kind| match kind.as_str() {
         "automation" => Acting::Automation,
@@ -264,13 +263,16 @@ pub(crate) fn head(connection: &Connection) -> Result<i64, Error> {
 /// The created event takes the values the ticket ended up with. Call it at the end of
 /// such a write, inside its transaction, with the head read at its start.
 pub(crate) fn fold_into_creation(connection: &Connection, since: i64) -> Result<(), Error> {
-    let created = created_values("tickets");
-    connection
+    let deleted = connection
         .prepare_cached(
             "DELETE FROM workspace_events WHERE id > ?1 AND type IN ('ticket.updated', 'ticket.status_changed', 'ticket.assigned')
              AND ticket_id IN (SELECT ticket_id FROM workspace_events WHERE id > ?1 AND type = 'ticket.created')",
         )?
         .execute([since])?;
+    if deleted == 0 {
+        return Ok(());
+    }
+    let created = created_values("tickets");
     connection
         .prepare_cached(&format!(
             "UPDATE workspace_events SET current = (SELECT {created} FROM tickets WHERE tickets.id = ticket_id)

@@ -359,7 +359,9 @@ pub(crate) fn record(
     let agent = crate::history::clean_agent(agent);
     // A connection acting as the local person never notifies them of their own
     // unattributed changes; changes attributed to an agent or a source still do.
-    connection.execute("INSERT INTO inbox_entries (person, ticket_id, kind, from_value, to_value, editing_agent) SELECT person, ticket_id, ?2, ?3, ?4, ?5 FROM ticket_follows WHERE ticket_id = ?1 AND (?5 IS NOT NULL OR NOT EXISTS (SELECT 1 FROM sqlite_temp_master WHERE name = 'acting_person'))", params![ticket_id, kind, from, to, agent])?;
+    connection
+        .prepare_cached("INSERT INTO inbox_entries (person, ticket_id, kind, from_value, to_value, editing_agent) SELECT person, ticket_id, ?2, ?3, ?4, ?5 FROM ticket_follows WHERE ticket_id = ?1 AND (?5 IS NOT NULL OR NOT EXISTS (SELECT 1 FROM sqlite_temp_master WHERE name = 'acting_person'))")?
+        .execute(params![ticket_id, kind, from, to, agent])?;
     Ok(())
 }
 
@@ -424,19 +426,19 @@ pub(crate) fn remove_activity_entries(
     ticket_id: &str,
     activity_id: &str,
 ) -> Result<(), Error> {
-    connection.execute(
-        "DELETE FROM inbox_entries WHERE ticket_id = ?1 AND kind = 'activity' AND from_value = ?2",
-        params![ticket_id, activity_id],
-    )?;
+    connection
+        .prepare_cached(
+            "DELETE FROM inbox_entries WHERE ticket_id = ?1 AND kind = 'activity' AND from_value = ?2",
+        )?
+        .execute(params![ticket_id, activity_id])?;
     Ok(())
 }
 
 /// Makes the local person follow a ticket; following twice changes nothing.
 pub(crate) fn follow(connection: &rusqlite::Connection, ticket_id: &str) -> Result<(), Error> {
-    connection.execute(
-        "INSERT OR IGNORE INTO ticket_follows (person, ticket_id) VALUES (?1, ?2)",
-        params![LOCAL_PERSON, ticket_id],
-    )?;
+    connection
+        .prepare_cached("INSERT OR IGNORE INTO ticket_follows (person, ticket_id) VALUES (?1, ?2)")?
+        .execute(params![LOCAL_PERSON, ticket_id])?;
     Ok(())
 }
 
@@ -478,24 +480,26 @@ fn store_reminder(
     ticket_id: &str,
     due_at: Option<&str>,
 ) -> Result<bool, Error> {
-    let existed: bool = scope.query_row(
-        "SELECT EXISTS(SELECT 1 FROM ticket_reminders WHERE person = ?1 AND ticket_id = ?2)",
-        params![LOCAL_PERSON, ticket_id],
-        |row| row.get(0),
-    )?;
+    let existed: bool = scope
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM ticket_reminders WHERE person = ?1 AND ticket_id = ?2)",
+        )?
+        .query_row(params![LOCAL_PERSON, ticket_id], |row| row.get(0))?;
     // Snoozing or dismissing answers the reminder already delivered, so it
     // must not keep claiming to be due in the inbox.
-    scope.execute(
-        "UPDATE inbox_entries SET read = 1 WHERE person = ?1 AND ticket_id = ?2 AND kind = 'reminder' AND read = 0",
-        params![LOCAL_PERSON, ticket_id],
-    )?;
+    scope
+        .prepare_cached(
+            "UPDATE inbox_entries SET read = 1 WHERE person = ?1 AND ticket_id = ?2 AND kind = 'reminder' AND read = 0",
+        )?
+        .execute(params![LOCAL_PERSON, ticket_id])?;
     if let Some(due_at) = due_at {
-        scope.execute("INSERT INTO ticket_reminders (person, ticket_id, due_at, delivered) VALUES (?1, ?2, ?3, 0) ON CONFLICT(person, ticket_id) DO UPDATE SET due_at = excluded.due_at, delivered = 0", params![LOCAL_PERSON, ticket_id, due_at])?;
+        scope
+            .prepare_cached("INSERT INTO ticket_reminders (person, ticket_id, due_at, delivered) VALUES (?1, ?2, ?3, 0) ON CONFLICT(person, ticket_id) DO UPDATE SET due_at = excluded.due_at, delivered = 0")?
+            .execute(params![LOCAL_PERSON, ticket_id, due_at])?;
     } else {
-        scope.execute(
-            "DELETE FROM ticket_reminders WHERE person = ?1 AND ticket_id = ?2",
-            params![LOCAL_PERSON, ticket_id],
-        )?;
+        scope
+            .prepare_cached("DELETE FROM ticket_reminders WHERE person = ?1 AND ticket_id = ?2")?
+            .execute(params![LOCAL_PERSON, ticket_id])?;
     }
     Ok(existed)
 }
@@ -596,10 +600,11 @@ impl Workspace {
             if following {
                 follow(scope, &id)?;
             } else {
-                scope.execute(
-                    "DELETE FROM ticket_follows WHERE person = ?1 AND ticket_id = ?2",
-                    params![LOCAL_PERSON, id],
-                )?;
+                scope
+                    .prepare_cached(
+                        "DELETE FROM ticket_follows WHERE person = ?1 AND ticket_id = ?2",
+                    )?
+                    .execute(params![LOCAL_PERSON, id])?;
             }
             Ok(())
         })
@@ -794,10 +799,11 @@ impl Workspace {
     /// The person who wrote an update is not told about it: drop the inbox
     /// entries that update produced for them.
     pub fn discard_inbox_for_own_update(&mut self, activity_id: &str) -> Result<(), Error> {
-        self.connection.execute(
-            "DELETE FROM inbox_entries WHERE person = ?1 AND kind = 'activity' AND from_value = ?2",
-            params![LOCAL_PERSON, activity_id],
-        )?;
+        self.connection
+            .prepare_cached(
+                "DELETE FROM inbox_entries WHERE person = ?1 AND kind = 'activity' AND from_value = ?2",
+            )?
+            .execute(params![LOCAL_PERSON, activity_id])?;
         Ok(())
     }
     pub fn set_inbox_read(&mut self, ids: &[i64], read: bool) -> Result<(), Error> {

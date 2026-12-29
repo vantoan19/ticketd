@@ -152,15 +152,17 @@ pub(crate) fn short_folder(path: &Path) -> Option<String> {
 
 /// Whether this connection is a command line's.
 pub(crate) fn from_command_line(connection: &Connection) -> Result<bool, Error> {
-    Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'origin_command_line')",
-        [],
-        |row| row.get(0),
-    )?)
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'origin_command_line')",
+        )?
+        .query_row([], |row| row.get(0))?)
 }
 
 pub(crate) fn now(connection: &Connection) -> Result<String, Error> {
-    Ok(connection.query_row(&format!("SELECT {NOW}"), [], |row| row.get(0))?)
+    Ok(connection
+        .prepare_cached(&format!("SELECT {NOW}"))?
+        .query_row([], |row| row.get(0))?)
 }
 
 impl RecordOrigin {
@@ -178,12 +180,12 @@ impl RecordOrigin {
         source: Option<&str>,
     ) -> Result<Self, Error> {
         let chat = crate::chats::origin_chat(connection)?;
-        let markers: (bool, bool) = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'origin_command_line'),
-                    EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'acting_person')",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
+        let markers: (bool, bool) = connection
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'origin_command_line'),
+                        EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'acting_person')",
+            )?
+            .query_row([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         let channel = if markers.0 || chat.is_some() {
             Some(OriginChannel::CommandLine)
         } else if crate::events::actor(connection)? == Some(crate::events::Acting::Automation) {

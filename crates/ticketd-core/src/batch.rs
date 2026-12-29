@@ -243,27 +243,36 @@ impl Workspace {
                 }
             }
             let results: Vec<Ticket> = results.into_iter().flatten().collect();
-            for id in &created {
-                if let Some(ticket) = results.iter().rev().find(|ticket| ticket.id == *id) {
-                    crate::chats::auto_link::record_write(
+            if crate::chats::writer_chat(scope)?.is_some() {
+                if !created.is_empty() {
+                    let mut latest_by_id: std::collections::HashMap<&str, &Ticket> =
+                        std::collections::HashMap::with_capacity(results.len());
+                    for ticket in &results {
+                        latest_by_id.insert(ticket.id.as_str(), ticket);
+                    }
+                    for id in &created {
+                        if let Some(ticket) = latest_by_id.get(id.as_str()) {
+                            crate::chats::auto_link::record_write(
+                                scope,
+                                ChatLinkKind::Ticket,
+                                &ticket.id,
+                                Some(&ticket.reference),
+                                crate::chats::auto_link::AutoWriteOp::Any,
+                                ticket.plan_id.is_some(),
+                                ticket.plan_id.as_deref(),
+                            )?;
+                        }
+                    }
+                }
+                for (slot, delta, has_status_flag, has_activities) in &existing_changes {
+                    ticket_change::record_patch_auto_link(
                         scope,
-                        ChatLinkKind::Ticket,
-                        &ticket.id,
-                        Some(&ticket.reference),
-                        crate::chats::auto_link::AutoWriteOp::Any,
-                        ticket.plan_id.is_some(),
-                        ticket.plan_id.as_deref(),
+                        &results[*slot],
+                        delta,
+                        *has_status_flag,
+                        *has_activities,
                     )?;
                 }
-            }
-            for (slot, delta, has_status_flag, has_activities) in &existing_changes {
-                ticket_change::record_patch_auto_link(
-                    scope,
-                    &results[*slot],
-                    delta,
-                    *has_status_flag,
-                    *has_activities,
-                )?;
             }
             if follow_created {
                 for id in created {

@@ -70,9 +70,9 @@ pub(crate) fn ensure_name(connection: &Connection, name: &str) -> Result<bool, E
 impl Workspace {
     /// Search the workspace tag vocabulary, including tags without current members.
     pub fn search_tags(&self, query: &str, limit: u32) -> Result<Vec<String>, Error> {
-        let mut statement = self
-            .connection
-            .prepare("SELECT name FROM tags WHERE instr(name, ?1) > 0 ORDER BY name LIMIT ?2")?;
+        let mut statement = self.connection.prepare_cached(
+            "SELECT name FROM tags WHERE instr(name, ?1) > 0 ORDER BY name LIMIT ?2",
+        )?;
         Ok(statement
             .query_map(params![query.trim().to_lowercase(), limit.min(50)], |row| {
                 row.get(0)
@@ -128,31 +128,50 @@ pub(crate) fn add(
 ) -> Result<(), Error> {
     let name = normalize_new(name)?;
     let ticket_id = scope.editable(reference)?;
-    ensure_name(scope, &name)?;
-    if let Some(group_id) = ticket_tag_groups::group_of(scope, &name)? {
-        let previous = ticket_tag_groups::selected(scope, &ticket_id, &group_id)?;
+    add_normalized_by_id(scope, &ticket_id, &name, agent)
+}
+
+/// [`add`] for a ticket whose editability was already verified.
+pub(crate) fn add_by_id(
+    scope: &WriteScope<'_>,
+    ticket_id: &str,
+    name: &str,
+    agent: Option<&str>,
+) -> Result<(), Error> {
+    let name = normalize_new(name)?;
+    add_normalized_by_id(scope, ticket_id, &name, agent)
+}
+
+fn add_normalized_by_id(
+    scope: &WriteScope<'_>,
+    ticket_id: &str,
+    name: &str,
+    agent: Option<&str>,
+) -> Result<(), Error> {
+    ensure_name(scope, name)?;
+    if let Some(group_id) = ticket_tag_groups::group_of(scope, name)? {
+        let previous = ticket_tag_groups::selected(scope, ticket_id, &group_id)?;
         crate::sync::ticket_tags::supersede_waiting_choice(
             scope,
             crate::TagCollection::Tickets,
-            &ticket_id,
+            ticket_id,
             &group_id,
-            Some(&name),
+            Some(name),
             None,
         )?;
         return replace_group_value(
             scope,
-            &ticket_id,
+            ticket_id,
             previous.as_ref().map(|tag| tag.name.as_str()),
-            Some(&name),
+            Some(name),
             agent,
         );
     }
-    let changed = scope.execute(
-        "INSERT OR IGNORE INTO ticket_tags (ticket_id, tag_name) VALUES (?1, ?2)",
-        params![ticket_id, name],
-    )?;
+    let changed = scope
+        .prepare_cached("INSERT OR IGNORE INTO ticket_tags (ticket_id, tag_name) VALUES (?1, ?2)")?
+        .execute(params![ticket_id, name])?;
     if changed != 0 {
-        history::record(scope, &ticket_id, "tag", "", &name, agent)?;
+        history::record(scope, ticket_id, "tag", "", name, agent)?;
     }
     Ok(())
 }
@@ -168,16 +187,14 @@ pub(crate) fn replace_group_value(
         return Ok(());
     }
     if let Some(previous) = previous {
-        scope.execute(
-            "DELETE FROM ticket_tags WHERE ticket_id = ?1 AND tag_name = ?2",
-            params![ticket_id, previous],
-        )?;
+        scope
+            .prepare_cached("DELETE FROM ticket_tags WHERE ticket_id = ?1 AND tag_name = ?2")?
+            .execute(params![ticket_id, previous])?;
     }
     if let Some(next) = next {
-        scope.execute(
-            "INSERT INTO ticket_tags (ticket_id, tag_name) VALUES (?1, ?2)",
-            params![ticket_id, next],
-        )?;
+        scope
+            .prepare_cached("INSERT INTO ticket_tags (ticket_id, tag_name) VALUES (?1, ?2)")?
+            .execute(params![ticket_id, next])?;
     }
     history::record(
         scope,
@@ -197,29 +214,48 @@ pub(crate) fn remove(
 ) -> Result<(), Error> {
     let name = normalize(name)?;
     let ticket_id = scope.editable(reference)?;
-    if let Some(group_id) = ticket_tag_groups::group_of(scope, &name)? {
-        let selected = ticket_tag_groups::selected(scope, &ticket_id, &group_id)?;
+    remove_normalized_by_id(scope, &ticket_id, &name, agent)
+}
+
+/// [`remove`] for a ticket whose editability was already verified.
+pub(crate) fn remove_by_id(
+    scope: &WriteScope<'_>,
+    ticket_id: &str,
+    name: &str,
+    agent: Option<&str>,
+) -> Result<(), Error> {
+    let name = normalize(name)?;
+    remove_normalized_by_id(scope, ticket_id, &name, agent)
+}
+
+fn remove_normalized_by_id(
+    scope: &WriteScope<'_>,
+    ticket_id: &str,
+    name: &str,
+    agent: Option<&str>,
+) -> Result<(), Error> {
+    if let Some(group_id) = ticket_tag_groups::group_of(scope, name)? {
+        let selected = ticket_tag_groups::selected(scope, ticket_id, &group_id)?;
         let previous = selected.as_ref().map(|tag| tag.name.as_str());
-        let is_selected = previous == Some(name.as_str());
+        let is_selected = previous == Some(name);
         crate::sync::ticket_tags::supersede_waiting_choice(
             scope,
             crate::TagCollection::Tickets,
-            &ticket_id,
+            ticket_id,
             &group_id,
             if is_selected { None } else { previous },
-            (!is_selected).then_some(name.as_str()),
+            (!is_selected).then_some(name),
         )?;
         if is_selected {
-            replace_group_value(scope, &ticket_id, previous, None, agent)?;
+            replace_group_value(scope, ticket_id, previous, None, agent)?;
         }
         return Ok(());
     }
-    let changed = scope.execute(
-        "DELETE FROM ticket_tags WHERE ticket_id = ?1 AND tag_name = ?2",
-        params![ticket_id, name],
-    )?;
+    let changed = scope
+        .prepare_cached("DELETE FROM ticket_tags WHERE ticket_id = ?1 AND tag_name = ?2")?
+        .execute(params![ticket_id, name])?;
     if changed != 0 {
-        history::record(scope, &ticket_id, "tag", &name, "", agent)?;
+        history::record(scope, ticket_id, "tag", name, "", agent)?;
     }
     Ok(())
 }
