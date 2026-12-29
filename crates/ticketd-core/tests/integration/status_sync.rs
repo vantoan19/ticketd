@@ -563,39 +563,57 @@ fn a_wrong_status_file_is_skipped_and_the_rest_still_syncs() {
 }
 
 #[test]
-fn a_status_origin_says_format_20_only_when_it_names_project_statuses() {
+fn status_origins_use_format_1_for_base_statuses_20_for_project_statuses_and_22_for_today_days() {
     let mut two = two();
     let plain = two.ticket(0, "Write the story");
-    two.change(
-        0,
-        &plain,
-        TicketPatch {
-            status: Some(Status::Done),
-            ..Default::default()
-        },
-    );
+    for status in [Status::InProgress, Status::Done] {
+        two.change(
+            0,
+            &plain,
+            TicketPatch {
+                status: Some(status),
+                ..Default::default()
+            },
+        );
+    }
     two.add(0, "Drafting", Status::InProgress);
+    two.add(0, "Published", Status::Done);
     let ticket = two.ticket(0, "Film the reel");
     two.change(0, &ticket, named("Drafting"));
+    two.change(0, &ticket, named("Published"));
+
     let workspace = &two.devices.workspaces[0];
-    let origins: Vec<String> = workspace
-        .sync_record_ids(SyncKind::RecordOrigin)
-        .unwrap()
-        .into_iter()
-        .map(|id| {
-            workspace
-                .export_sync_record(SyncKind::RecordOrigin, &id)
-                .unwrap()
-                .to_markdown()
-        })
-        .filter(|text| text.contains("record_kind: \"status\""))
-        .collect();
-    assert_eq!(origins.len(), 2);
-    for text in origins {
-        let format = if text.contains("to_status_id") { 20 } else { 1 };
-        assert!(text.contains(&format!("\nformat: {format}\n")), "{text}");
-        assert_eq!(text.contains("to_status: \"Done\""), format == 1, "{text}");
+    let mut origins = Vec::new();
+    for id in workspace.sync_record_ids(SyncKind::RecordOrigin).unwrap() {
+        let record = workspace
+            .export_sync_record(SyncKind::RecordOrigin, &id)
+            .unwrap();
+        let Some(SyncValue::Text(status)) = record.fields.get("to_status") else {
+            continue;
+        };
+        let text = record.to_markdown();
+        let format = text
+            .lines()
+            .find_map(|line| line.strip_prefix("format: "))
+            .unwrap();
+        assert_eq!(ticketd_core::SyncRecord::parse(&text).unwrap(), record);
+        origins.push((
+            format.to_owned(),
+            status.clone(),
+            record.fields.contains_key("to_status_id"),
+            record.fields.contains_key("today_day"),
+        ));
     }
+    origins.sort_unstable();
+    assert_eq!(
+        origins,
+        [
+            ("1".to_owned(), "In progress".to_owned(), false, false),
+            ("20".to_owned(), "In progress".to_owned(), true, false),
+            ("22".to_owned(), "Done".to_owned(), false, true),
+            ("22".to_owned(), "Done".to_owned(), true, true),
+        ],
+    );
 }
 
 /// A Project whose one ticket is in a red Drafting status listed first.

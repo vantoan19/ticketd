@@ -368,8 +368,11 @@ The item and the fact can arrive in either order.
 | `from_status`    | Previous status, required for a status origin                                                     |
 | `to_status`      | New status, required for a status origin                                                          |
 | `work_action`    | `start`, `progress`, or `finish` for an Activity recorded by a work command                       |
-| `from_status_id` | Format 20. GUID of the Project status the ticket left                                             |
-| `to_status_id`   | Format 20. GUID of the Project status it moved to                                                 |
+| `from_status_id` | GUID of the Project status the ticket left                                                        |
+| `to_status_id`   | GUID of the Project status it moved to                                                            |
+| `today_day`      | Effective Today calendar date on the originating device for a transition into or out of Done      |
+
+A status origin without either Project status ID or `today_day` uses format 1. Project status IDs raise the format to 20, and `today_day` raises it to 22 even when the origin also names Project statuses. Earlier readers leave a format 22 origin alone.
 
 A status origin with a Project status uses format 20, so an older ticketd leaves it alone. A move between two statuses of one kind has equal `from_status` and `to_status`. An origin without the two IDs stays format 1.
 

@@ -11349,6 +11349,7 @@ async fn one_start_on_a_ticket_is_one_chat_of_the_agents() {
     let first = first.unwrap();
     assert_eq!(first.send_error, None);
     assert_eq!(again.unwrap().chat_id, first.chat_id);
+    f.wait_for_turn(&first.chat_id, ChatTurnState::Active).await;
     let later = f
         .chats
         .start_on_ticket(start_input(&ticket, &agent))
@@ -11369,6 +11370,10 @@ async fn one_start_on_a_ticket_is_one_chat_of_the_agents() {
         )),
         "{sent:?}"
     );
+    wait_until("the first Turn appears on the ticket", || {
+        !f.chats.ticket_agents(&ticket.id).unwrap().is_empty()
+    })
+    .await;
     let working = f.chats.ticket_agents(&ticket.id).unwrap();
     assert_eq!(working[0].started_agent_id.as_deref(), Some(agent.as_str()));
 
@@ -11378,7 +11383,11 @@ async fn one_start_on_a_ticket_is_one_chat_of_the_agents() {
         .send(&first.chat_id, "Shorter", SendMode::Auto)
         .await
         .unwrap();
-    settle().await;
+    wait_until("the follow-up reaches the agent", || {
+        f.submitted().len() >= 2
+    })
+    .await;
+    assert_eq!(f.submitted().len(), 2);
     assert_eq!(
         f.core()
             .chat_agents(&first.chat_id)
