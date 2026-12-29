@@ -213,7 +213,7 @@ test("a reviewed run from a ticket replays its save even when checking saved run
     ended_at: new Date().toISOString(),
     definition: {
       name: FAILED.automation_name,
-      trigger: { kind: "manual" },
+      trigger: { kind: "by_hand" },
       conditions: [],
       steps: [],
     },
@@ -221,6 +221,7 @@ test("a reviewed run from a ticket replays its save even when checking saved run
   };
   let requestId: unknown;
   let readFailed = false;
+  let workspaceLocked = true;
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     switch (command) {
       case "automation_run_list_for_ticket":
@@ -228,6 +229,13 @@ test("a reviewed run from a ticket replays its save even when checking saved run
         return runs;
       case "automation_run_again":
         if (!args?.reviewed) return { connector_effects: [receipt] };
+        if (workspaceLocked) {
+          workspaceLocked = false;
+          throw {
+            code: "workspace_locked",
+            message: "synthetic bridge diagnostic",
+          };
+        }
         if (requestId === args.requestId) {
           readFailed = false;
           return again;
@@ -235,10 +243,7 @@ test("a reviewed run from a ticket replays its save even when checking saved run
         runs = [again, ...runs.map((item) => ({ ...item, needs_you: false }))];
         requestId = args.requestId;
         readFailed = true;
-        throw {
-          code: "workspace_locked",
-          message: "synthetic bridge diagnostic",
-        };
+        throw { code: "failed", message: "synthetic lost reply" };
       default:
         throw new Error(`unexpected command ${command}`);
     }
@@ -252,6 +257,10 @@ test("a reviewed run from a ticket replays its save even when checking saved run
   fireEvent.click(confirm);
 
   await within(review).findByText(/another ticketd operation/i);
+  await waitFor(() => expect(confirm.hasAttribute("aria-busy")).toBe(false));
+  expect(runs).toHaveLength(1);
+  fireEvent.click(confirm);
+  await within(review).findByText(/result couldn't be confirmed/i);
   await waitFor(() => expect(confirm.hasAttribute("aria-busy")).toBe(false));
   expect(runs[0]?.status).toBe("completed");
   fireEvent.click(confirm);

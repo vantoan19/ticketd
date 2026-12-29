@@ -532,6 +532,15 @@ mod tests {
             always_allow: true,
             ..ask()
         };
+        let stale = ConnectorApproval {
+            call_id: uuid::Uuid::new_v4(),
+            tool_review: Some(ticketd_core::connector_calls::ConnectorToolKey {
+                revision: "obsolete revision".into(),
+                ..review.key.clone()
+            }),
+            ..first.clone()
+        };
+        let stale_id = stale.interaction_id();
         let stopped = ask();
         let one = first.interaction_id();
         let two = stopped.interaction_id();
@@ -547,6 +556,12 @@ mod tests {
             let admission = admission.clone();
             async move { host.ask_connector_approval(admission, stopped).await }
         });
+        let stale_wait = tokio::spawn({
+            let host = host.clone();
+            let admission = admission.clone();
+            async move { host.ask_connector_approval(admission, stale).await }
+        });
+        shown(&host, &chat.id, &stale_id).await;
         shown(&host, &chat.id, &one).await;
         shown(&host, &chat.id, &two).await;
         let live = host.live();
@@ -598,7 +613,7 @@ mod tests {
         .unwrap();
         let workspace = Workspace::open(&path).unwrap();
         let pending = workspace.chat_pending_interactions(&chat.id).unwrap();
-        assert_eq!(pending.len(), 2);
+        assert_eq!(pending.len(), 3);
         assert!(
             pending
                 .iter()
@@ -606,6 +621,17 @@ mod tests {
             if ConnectorApproval::stored(item).as_ref() == Some(&first)))
         );
         drop(workspace);
+
+        let rejected = host
+            .respond(
+                &chat.id,
+                &stale_id,
+                InteractionAnswer::NativeApproval("always_allow".into()),
+            )
+            .await
+            .unwrap_err();
+        assert!(rejected.to_string().contains("tool settings changed"));
+        assert!(!stale_wait.is_finished());
 
         host.respond(
             &chat.id,
@@ -627,6 +653,7 @@ mod tests {
         );
         host.stop(&chat.id).await.unwrap();
         assert!(stopped_wait.await.unwrap().is_err());
+        assert!(stale_wait.await.unwrap().is_err());
         assert!(admission.with_original_stops(|| ()).is_err());
         assert!(
             host.respond(
