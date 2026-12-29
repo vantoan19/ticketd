@@ -1738,6 +1738,35 @@ fn install_fixture(registry: &ExtensionRegistry, package: &Path) {
 }
 
 #[test]
+fn a_damaged_approval_does_not_hide_other_registrations() {
+    let scratch = tempfile::tempdir().unwrap();
+    let folder = scratch.path().join("extensions");
+    let registry = ExtensionRegistry::new(folder.clone());
+    let healthy = scratch.path().join("healthy");
+    package_for(&healthy, "healthy");
+    install_fixture(&registry, &healthy);
+    let damaged = scratch.path().join("damaged");
+    package_for(&damaged, "damaged");
+    registry.link(&damaged).unwrap();
+    let damaged_record = folder.join("damaged.json");
+    let saved_record = std::fs::read(&damaged_record).unwrap();
+    std::fs::write(&damaged_record, b"invalid record").unwrap();
+
+    let visible = registry.list().unwrap();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].id, "healthy");
+    let states = registry.states().unwrap();
+    assert_eq!(states.len(), 1);
+    assert_eq!(states[0].extension.id, "healthy");
+    assert!(!states[0].stopped);
+    assert!(registry.remove("damaged").is_err());
+
+    std::fs::write(damaged_record, saved_record).unwrap();
+    assert_eq!(registry.list().unwrap().len(), 2);
+    assert_eq!(registry.states().unwrap().len(), 2);
+}
+
+#[test]
 fn conditional_removal_preserves_a_same_version_replacement_from_another_process() {
     let scratch = tempfile::tempdir().unwrap();
     let folder = scratch.path().join("extensions");
