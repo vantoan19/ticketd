@@ -1770,6 +1770,20 @@ impl Workspace {
                 restore::recover(path)?;
                 continue;
             }
+            let brand_new = create
+                && matches!(
+                    path.symlink_metadata(),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound
+                )
+                && path
+                    .parent()
+                    .is_none_or(|parent| parent.as_os_str().is_empty() || parent.is_dir());
+            if brand_new {
+                trace.initialized = true;
+                session::remove_wal_files(path)?;
+                crate::workspace_storage::clone_empty_workspace(path, flags)?;
+                continue;
+            }
             let mut connection = Connection::open_with_flags(path, flags)?;
             crate::workspace_storage::configure(&connection)?;
             let probe = probe_open_state(&connection)?;

@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    path::{Path, PathBuf},
+};
 
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
@@ -225,15 +228,16 @@ pub(crate) enum Ladder {
 /// another format is `NotTicketd`, and a cut-short, corrupted or unreadable schema
 /// (for example a damaged full-text index) is `Damaged`.
 pub(crate) fn check_backup(connection: &Connection, ladder: Ladder) -> Result<BackupCheck, Error> {
-    check_backup_metered(connection, ladder, None)
+    check_backup_metered(connection, ladder, None, false)
 }
 
 pub(crate) fn check_backup_metered(
     connection: &Connection,
     ladder: Ladder,
     meter: Option<&crate::backup_archive::Meter<'_>>,
+    writable_staging: bool,
 ) -> Result<BackupCheck, Error> {
-    check_backup_into(connection, ladder, None, meter)
+    check_backup_into(connection, ladder, None, meter, writable_staging)
 }
 
 pub(crate) fn check_backup_into(
@@ -241,12 +245,13 @@ pub(crate) fn check_backup_into(
     ladder: Ladder,
     destination: Option<&Path>,
     meter: Option<&crate::backup_archive::Meter<'_>>,
+    writable_staging: bool,
 ) -> Result<BackupCheck, Error> {
     use rusqlite::ErrorCode::{
         DatabaseBusy, DatabaseCorrupt, DatabaseLocked, DiskFull, NotADatabase,
         OperationInterrupted, OutOfMemory, PermissionDenied, ReadOnly, SystemIoFailure,
     };
-    match check_backup_file(connection, ladder, destination, meter) {
+    match check_backup_file(connection, ladder, destination, meter, writable_staging) {
         Err(Error::Database(rusqlite::Error::SqliteFailure(failure, message))) => {
             match failure.code {
                 NotADatabase => Ok(BackupCheck::NotTicketd),
@@ -422,9 +427,242 @@ fn fts_content_mode(create_sql: &str) -> FtsContentMode {
     FtsContentMode::Internal
 }
 
+struct FtsIndexSpec {
+    name: String,
+    create_sql: String,
+    mode: FtsContentMode,
+}
+
+fn fts_integrity_check_sql(fts_name: &str, mode: &FtsContentMode) -> String {
+    match mode {
+        // External-content and normal FTS5 tables require rank=1 so SQLite
+        // verifies _docsize alongside _data and _idx.
+        FtsContentMode::External(_) | FtsContentMode::Internal => format!(
+            "INSERT INTO {}({}, rank) VALUES('integrity-check', 1)",
+            quote_ident(fts_name),
+            quote_ident(fts_name)
+        ),
+        FtsContentMode::Contentless => format!(
+            "INSERT INTO {}({}) VALUES('integrity-check')",
+            quote_ident(fts_name),
+            quote_ident(fts_name)
+        ),
+    }
+}
+
+fn split_leading_sql_token(input: &str) -> Option<(String, &str)> {
+    let trimmed = input.trim_start();
+    let first = trimmed.chars().next()?;
+    let close = match first {
+        '\'' | '"' | '`' => first,
+        '[' => ']',
+        _ => {
+            let end = trimmed
+                .find(|ch: char| ch.is_ascii_whitespace() || matches!(ch, '=' | ',' | ')'))
+                .unwrap_or(trimmed.len());
+            return (end > 0).then(|| (trimmed[..end].to_owned(), &trimmed[end..]));
+        }
+    };
+    let mut value = String::new();
+    let after_open = &trimmed[first.len_utf8()..];
+    let mut indices = after_open.char_indices().peekable();
+    while let Some((idx, ch)) = indices.next() {
+        if ch == close {
+            if close != ']'
+                && let Some(&(_, next_ch)) = indices.peek()
+                && next_ch == close
+            {
+                value.push(ch);
+                indices.next();
+            } else {
+                let rest = &after_open[idx + ch.len_utf8()..];
+                return Some((value, rest));
+            }
+        } else {
+            value.push(ch);
+        }
+    }
+    None
+}
+
+fn split_fts5_args(create_sql: &str) -> Option<Vec<&str>> {
+    let lower = create_sql.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut search_from = 0;
+    let mut args_start = None;
+    while let Some(rel) = lower[search_from..].find("fts5") {
+        let start = search_from + rel;
+        let before_ok =
+            start == 0 || (!bytes[start - 1].is_ascii_alphanumeric() && bytes[start - 1] != b'_');
+        let mut idx = start + "fts5".len();
+        let after_ok =
+            idx >= bytes.len() || (!bytes[idx].is_ascii_alphanumeric() && bytes[idx] != b'_');
+        if before_ok && after_ok {
+            while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
+                idx += 1;
+            }
+            if idx < bytes.len() && bytes[idx] == b'(' {
+                args_start = Some(idx + 1);
+                break;
+            }
+        }
+        search_from = start + "fts5".len();
+    }
+    let start = args_start?;
+    let rest = &create_sql[start..];
+    let mut args = Vec::new();
+    let mut arg_start = 0;
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    let mut indices = rest.char_indices().peekable();
+    while let Some((idx, ch)) = indices.next() {
+        if let Some(close) = quote {
+            if ch == close {
+                if close != ']'
+                    && let Some(&(_, next_ch)) = indices.peek()
+                    && next_ch == close
+                {
+                    indices.next();
+                } else {
+                    quote = None;
+                }
+            }
+            continue;
+        }
+        match ch {
+            '\'' | '"' | '`' => quote = Some(ch),
+            '[' => quote = Some(']'),
+            '(' => depth += 1,
+            ')' => {
+                if depth == 0 {
+                    args.push(&rest[arg_start..idx]);
+                    return Some(args);
+                }
+                depth -= 1;
+            }
+            ',' if depth == 0 => {
+                args.push(&rest[arg_start..idx]);
+                arg_start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn fts_required_columns(create_sql: &str) -> Option<Vec<String>> {
+    let args = split_fts5_args(create_sql)?;
+    let mut required = Vec::new();
+    for raw in args {
+        let arg = raw.trim();
+        if arg.is_empty() {
+            return None;
+        }
+        let (token, rest) = split_leading_sql_token(arg)?;
+        let rest = rest.trim_start();
+        if let Some(after_eq) = rest.strip_prefix('=') {
+            if token.eq_ignore_ascii_case("content_rowid") {
+                let col = unquote_sql_token(after_eq);
+                if col.is_empty() {
+                    return None;
+                }
+                if !matches!(
+                    col.to_ascii_lowercase().as_str(),
+                    "rowid" | "_rowid_" | "oid"
+                ) {
+                    required.push(col.to_ascii_lowercase());
+                }
+            }
+        } else {
+            if token.is_empty() {
+                return None;
+            }
+            required.push(token.to_ascii_lowercase());
+        }
+    }
+    Some(required)
+}
+
+fn project_external_content_columns(
+    col_info: Vec<(String, bool)>,
+    indexes: &[FtsIndexSpec],
+) -> Vec<(String, bool)> {
+    let mut needed = HashSet::new();
+    for spec in indexes {
+        let Some(cols) = fts_required_columns(&spec.create_sql) else {
+            return col_info;
+        };
+        needed.extend(cols);
+    }
+    if needed.is_empty()
+        || !needed.iter().all(|req| {
+            col_info
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case(req))
+        })
+    {
+        return col_info;
+    }
+    let projected: Vec<(String, bool)> = col_info
+        .iter()
+        .filter(|(name, is_pk)| *is_pk || needed.contains(&name.to_ascii_lowercase()))
+        .cloned()
+        .collect();
+    if projected.is_empty() {
+        col_info
+    } else {
+        projected
+    }
+}
+
+fn sqlite_readonly_file_uri(path: &str) -> String {
+    let normalized = if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+        format!("//{}", unc.replace('\\', "/"))
+    } else if let Some(disk) = path.strip_prefix(r"\\?\") {
+        disk.replace('\\', "/")
+    } else {
+        path.replace('\\', "/")
+    };
+    let mut uri = String::with_capacity("file:".len() + normalized.len() + "?mode=ro".len() + 6);
+    uri.push_str("file:");
+    #[cfg(windows)]
+    if normalized.starts_with("//") {
+        uri.push_str("//");
+    }
+    let bytes = normalized.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        uri.push('/');
+    }
+    for ch in normalized.chars() {
+        match ch {
+            '%' => uri.push_str("%25"),
+            '?' => uri.push_str("%3F"),
+            '#' => uri.push_str("%23"),
+            other => uri.push(other),
+        }
+    }
+    uri.push_str("?mode=ro");
+    uri
+}
+
 fn table_columns(connection: &Connection, table: &str) -> Result<Vec<(String, bool)>, Error> {
-    let mut statement =
-        connection.prepare(&format!("PRAGMA table_info({})", quote_ident(table)))?;
+    table_columns_in_schema(connection, None, table)
+}
+
+fn table_columns_in_schema(
+    connection: &Connection,
+    schema: Option<&str>,
+    table: &str,
+) -> Result<Vec<(String, bool)>, Error> {
+    let sql = match schema {
+        Some(schema) => format!(
+            "PRAGMA {}.table_info({})",
+            quote_ident(schema),
+            quote_ident(table)
+        ),
+        None => format!("PRAGMA table_info({})", quote_ident(table)),
+    };
+    let mut statement = connection.prepare(&sql)?;
     let raw: Vec<(String, String, i64)> = statement
         .query_map([], |row| Ok((row.get(1)?, row.get(2)?, row.get(5)?)))?
         .collect::<Result<_, _>>()?;
@@ -436,6 +674,30 @@ fn table_columns(connection: &Connection, table: &str) -> Result<Vec<(String, bo
             (name, is_integer_pk)
         })
         .collect())
+}
+
+fn copy_table_attached(
+    mem: &Connection,
+    src_table: &str,
+    dst_table: &str,
+    columns: &[String],
+    include_rowid: bool,
+) -> Result<(), rusqlite::Error> {
+    let mut select_cols = Vec::with_capacity(columns.len() + usize::from(include_rowid));
+    if include_rowid {
+        select_cols.push("rowid".to_owned());
+    }
+    for col in columns {
+        select_cols.push(quote_ident(col));
+    }
+    let col_list = select_cols.join(", ");
+    let sql = format!(
+        "INSERT INTO main.{}({col_list}) SELECT {col_list} FROM src.{}",
+        quote_ident(dst_table),
+        quote_ident(src_table)
+    );
+    mem.execute(&sql, [])?;
+    Ok(())
 }
 
 fn copy_table_rows(
@@ -520,9 +782,10 @@ fn map_fts_step<T>(
 fn populate_external_content(
     src: &Connection,
     mem: &Connection,
-    fts_name: &str,
+    indexes: &[FtsIndexSpec],
     src_table: &str,
 ) -> Result<Option<String>, Error> {
+    let fts_name = &indexes[0].name;
     let col_info = table_columns(src, src_table)?;
     if col_info.is_empty() {
         return Ok(Some(fts_damaged(
@@ -530,6 +793,7 @@ fn populate_external_content(
             format!("content table {src_table} has no columns"),
         )));
     }
+    let col_info = project_external_content_columns(col_info, indexes);
     let has_integer_pk = col_info.iter().any(|(_, is_pk)| *is_pk);
     let col_defs: Vec<String> = col_info
         .iter()
@@ -559,20 +823,62 @@ fn populate_external_content(
     Ok(None)
 }
 
+fn populate_external_content_attached(
+    mem: &Connection,
+    indexes: &[FtsIndexSpec],
+    src_table: &str,
+) -> Result<Option<String>, Error> {
+    let fts_name = &indexes[0].name;
+    let col_info = table_columns_in_schema(mem, Some("src"), src_table)?;
+    if col_info.is_empty() {
+        return Ok(Some(fts_damaged(
+            fts_name,
+            format!("content table {src_table} has no columns"),
+        )));
+    }
+    let col_info = project_external_content_columns(col_info, indexes);
+    let has_integer_pk = col_info.iter().any(|(_, is_pk)| *is_pk);
+    let col_defs: Vec<String> = col_info
+        .iter()
+        .map(|(name, is_pk)| {
+            if *is_pk {
+                format!("{} INTEGER PRIMARY KEY", quote_ident(name))
+            } else {
+                quote_ident(name)
+            }
+        })
+        .collect();
+    let col_names: Vec<String> = col_info.into_iter().map(|(name, _)| name).collect();
+    let ddl = format!(
+        "CREATE TABLE main.{}({})",
+        quote_ident(src_table),
+        col_defs.join(", ")
+    );
+    if let Err(reason) = map_fts_step(fts_name, mem.execute(&ddl, []))? {
+        return Ok(Some(reason));
+    }
+    if let Err(reason) = map_fts_step(
+        fts_name,
+        copy_table_attached(mem, src_table, src_table, &col_names, !has_integer_pk),
+    )? {
+        return Ok(Some(reason));
+    }
+    Ok(None)
+}
+
 fn check_single_fts_index(
     src: &Connection,
     mem: &Connection,
-    existing: &std::collections::HashMap<String, String>,
-    fts_name: &str,
-    create_sql: &str,
-    mode: &FtsContentMode,
+    existing: &HashMap<String, String>,
+    spec: &FtsIndexSpec,
 ) -> Result<Option<String>, Error> {
+    let fts_name = &spec.name;
     // Reject multi-statement tampering by executing only a single SQL statement.
-    if let Err(reason) = map_fts_step(fts_name, mem.execute(create_sql, []))? {
+    if let Err(reason) = map_fts_step(fts_name, mem.execute(&spec.create_sql, []))? {
         return Ok(Some(reason));
     }
     let prefix = format!("{}_", fts_name.to_ascii_lowercase());
-    let mut mem_tables = mem.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")?;
+    let mut mem_tables = mem.prepare("SELECT name FROM main.sqlite_master WHERE type = 'table'")?;
     let expected_shadows: Vec<String> = mem_tables
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?
@@ -617,31 +923,153 @@ fn check_single_fts_index(
         return Ok(Some(reason));
     }
 
-    let check_sql = match mode {
-        // External-content and normal FTS5 tables require rank=1 so SQLite
-        // verifies _docsize alongside _data and _idx.
-        FtsContentMode::External(_) | FtsContentMode::Internal => format!(
-            "INSERT INTO {}({}, rank) VALUES('integrity-check', 1)",
-            quote_ident(fts_name),
-            quote_ident(fts_name)
-        ),
-        FtsContentMode::Contentless => format!(
-            "INSERT INTO {}({}) VALUES('integrity-check')",
-            quote_ident(fts_name),
-            quote_ident(fts_name)
-        ),
-    };
+    let check_sql = fts_integrity_check_sql(fts_name, &spec.mode);
     if let Err(reason) = map_fts_step(fts_name, mem.execute(&check_sql, []))? {
         return Ok(Some(reason));
     }
     Ok(None)
 }
 
-/// Inspects every FTS5 virtual table inside an in-memory copy of its content and
-/// shadow tables, because backup connections are opened read-only and SQLite's
-/// `INSERT INTO <fts>(<fts>, rank) VALUES('integrity-check', 1)` requires write
-/// capability to run its shadow-table verification.
+fn check_single_fts_index_attached(
+    mem: &Connection,
+    existing: &HashMap<String, String>,
+    spec: &FtsIndexSpec,
+) -> Result<Option<String>, Error> {
+    let fts_name = &spec.name;
+    // Reject multi-statement tampering by executing only a single SQL statement.
+    if let Err(reason) = map_fts_step(fts_name, mem.execute(&spec.create_sql, []))? {
+        return Ok(Some(reason));
+    }
+    let prefix = format!("{}_", fts_name.to_ascii_lowercase());
+    let mut mem_tables = mem.prepare("SELECT name FROM main.sqlite_master WHERE type = 'table'")?;
+    let expected_shadows: Vec<String> = mem_tables
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .filter(|name| name.to_ascii_lowercase().starts_with(&prefix))
+        .collect();
+
+    for mem_shadow in &expected_shadows {
+        let Some(src_shadow) = existing.get(&mem_shadow.to_ascii_lowercase()) else {
+            return Ok(Some(fts_damaged(
+                fts_name,
+                format!("missing shadow table {mem_shadow}"),
+            )));
+        };
+        let cols: Vec<String> = table_columns_in_schema(mem, Some("src"), src_shadow)?
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        if cols.is_empty() {
+            return Ok(Some(fts_damaged(
+                fts_name,
+                format!("shadow table {src_shadow} has no columns"),
+            )));
+        }
+        if let Err(reason) = map_fts_step(
+            fts_name,
+            mem.execute(&format!("DELETE FROM main.{}", quote_ident(mem_shadow)), []),
+        )? {
+            return Ok(Some(reason));
+        }
+        if let Err(reason) = map_fts_step(
+            fts_name,
+            copy_table_attached(mem, src_shadow, mem_shadow, &cols, false),
+        )? {
+            return Ok(Some(reason));
+        }
+    }
+
+    // Reconnect the virtual table so copied `_config` values take effect before `integrity-check`.
+    if let Err(reason) = map_fts_step(fts_name, mem.execute("PRAGMA writable_schema = RESET", []))?
+    {
+        return Ok(Some(reason));
+    }
+
+    let check_sql = fts_integrity_check_sql(fts_name, &spec.mode);
+    if let Err(reason) = map_fts_step(fts_name, mem.execute(&check_sql, []))? {
+        return Ok(Some(reason));
+    }
+    Ok(None)
+}
+
+enum AttachedGroupOutcome {
+    Ok,
+    Damaged(String),
+    AttachFailed,
+}
+
+fn check_fts_group_attached(
+    uri: &str,
+    existing: &HashMap<String, String>,
+    content_key: Option<&str>,
+    indexes: &[FtsIndexSpec],
+) -> Result<AttachedGroupOutcome, Error> {
+    let mem = Connection::open_in_memory_with_flags(
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_CREATE
+            | OpenFlags::SQLITE_OPEN_URI
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    mem.busy_timeout(crate::session::WORKSPACE_BUSY_TIMEOUT)?;
+    mem.execute_batch(
+        "PRAGMA synchronous = OFF;
+         PRAGMA journal_mode = OFF;
+         PRAGMA temp_store = MEMORY;",
+    )?;
+    if mem.execute("ATTACH DATABASE ?1 AS src", [uri]).is_err() {
+        return Ok(AttachedGroupOutcome::AttachFailed);
+    }
+    mem.execute("BEGIN", [])?;
+    if let Some(key) = content_key
+        && let Some(src_table) = existing.get(key)
+        && let Some(reason) = populate_external_content_attached(&mem, indexes, src_table)?
+    {
+        return Ok(AttachedGroupOutcome::Damaged(reason));
+    }
+    for spec in indexes {
+        if let Some(reason) = check_single_fts_index_attached(&mem, existing, spec)? {
+            return Ok(AttachedGroupOutcome::Damaged(reason));
+        }
+    }
+    Ok(AttachedGroupOutcome::Ok)
+}
+
+fn check_fts_group_via_connection(
+    connection: &Connection,
+    existing: &HashMap<String, String>,
+    content_key: Option<&str>,
+    indexes: &[FtsIndexSpec],
+) -> Result<Option<String>, Error> {
+    let mem = Connection::open_in_memory()?;
+    mem.execute("BEGIN", [])?;
+    if let Some(key) = content_key
+        && let Some(src_table) = existing.get(key)
+        && let Some(reason) = populate_external_content(connection, &mem, indexes, src_table)?
+    {
+        return Ok(Some(reason));
+    }
+    for spec in indexes {
+        if let Some(reason) = check_single_fts_index(connection, &mem, existing, spec)? {
+            return Ok(Some(reason));
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
 fn check_fts_indexes(connection: &Connection) -> Result<Option<String>, Error> {
+    check_fts_indexes_with(connection, false)
+}
+
+/// Inspects every FTS5 virtual table. On a private writable staging database (`writable_staging`),
+/// runs SQLite's `'integrity-check'` directly in place with zero table copies. On read-only
+/// backup connections, copies content and shadow tables into per-group in-memory databases (in
+/// parallel via read-only `ATTACH` when backed by a file path, falling back to row copies).
+fn check_fts_indexes_with(
+    connection: &Connection,
+    writable_staging: bool,
+) -> Result<Option<String>, Error> {
     let mut table_stmt = connection.prepare(
         "SELECT name, sql FROM sqlite_master
          WHERE type = 'table' AND lower(sql) LIKE 'create virtual table%using fts5%'
@@ -655,17 +1083,33 @@ fn check_fts_indexes(connection: &Connection) -> Result<Option<String>, Error> {
     }
 
     let mut all_stmt = connection.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")?;
-    let existing: std::collections::HashMap<String, String> = all_stmt
+    let existing: HashMap<String, String> = all_stmt
         .query_map([], |row| {
             let name: String = row.get(0)?;
             Ok((name.to_ascii_lowercase(), name))
         })?
         .collect::<Result<_, _>>()?;
 
-    let mut grouped: std::collections::BTreeMap<
-        Option<String>,
-        Vec<(String, String, FtsContentMode)>,
-    > = std::collections::BTreeMap::new();
+    if writable_staging {
+        for (fts_name, create_sql) in &fts_tables {
+            let mode = fts_content_mode(create_sql);
+            if let FtsContentMode::External(content_table) = &mode
+                && !existing.contains_key(&content_table.to_ascii_lowercase())
+            {
+                return Ok(Some(fts_damaged(
+                    fts_name,
+                    format!("missing content table {content_table}"),
+                )));
+            }
+            let check_sql = fts_integrity_check_sql(fts_name, &mode);
+            if let Err(reason) = map_fts_step(fts_name, connection.execute(&check_sql, []))? {
+                return Ok(Some(reason));
+            }
+        }
+        return Ok(None);
+    }
+
+    let mut grouped: BTreeMap<Option<String>, Vec<FtsIndexSpec>> = BTreeMap::new();
     for (fts_name, create_sql) in fts_tables {
         let mode = fts_content_mode(&create_sql);
         let group_key = match &mode {
@@ -681,29 +1125,70 @@ fn check_fts_indexes(connection: &Connection) -> Result<Option<String>, Error> {
             }
             FtsContentMode::Internal | FtsContentMode::Contentless => None,
         };
-        grouped
-            .entry(group_key)
-            .or_default()
-            .push((fts_name, create_sql, mode));
+        grouped.entry(group_key).or_default().push(FtsIndexSpec {
+            name: fts_name,
+            create_sql,
+            mode,
+        });
+    }
+
+    if let Some(path) = connection.path().filter(|path| !path.is_empty()) {
+        let uri = sqlite_readonly_file_uri(path);
+        let groups: Vec<(Option<String>, Vec<FtsIndexSpec>)> = grouped.into_iter().collect();
+        let outcomes: Vec<Result<AttachedGroupOutcome, Error>> = if groups.len() == 1 {
+            vec![check_fts_group_attached(
+                &uri,
+                &existing,
+                groups[0].0.as_deref(),
+                &groups[0].1,
+            )]
+        } else {
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = groups
+                    .iter()
+                    .map(|(content_key, indexes)| {
+                        let uri = &uri;
+                        let existing = &existing;
+                        scope.spawn(move || {
+                            check_fts_group_attached(uri, existing, content_key.as_deref(), indexes)
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|handle| {
+                        handle.join().unwrap_or_else(|_| {
+                            Err(Error::Backup("FTS5 integrity worker panicked".into()))
+                        })
+                    })
+                    .collect()
+            })
+        };
+        for (outcome, (content_key, indexes)) in outcomes.into_iter().zip(groups.iter()) {
+            match outcome? {
+                AttachedGroupOutcome::Ok => {}
+                AttachedGroupOutcome::Damaged(reason) => return Ok(Some(reason)),
+                AttachedGroupOutcome::AttachFailed => {
+                    if let Some(reason) = check_fts_group_via_connection(
+                        connection,
+                        &existing,
+                        content_key.as_deref(),
+                        indexes,
+                    )? {
+                        return Ok(Some(reason));
+                    }
+                }
+            }
+        }
+        return Ok(None);
     }
 
     // Group by external content table so shared tables like `tickets` are copied once.
     for (content_key, indexes) in grouped {
-        let mem = Connection::open_in_memory()?;
-        mem.execute("BEGIN", [])?;
-        if let Some(key) = &content_key
-            && let Some(src_table) = existing.get(key)
-            && let Some(reason) =
-                populate_external_content(connection, &mem, &indexes[0].0, src_table)?
+        if let Some(reason) =
+            check_fts_group_via_connection(connection, &existing, content_key.as_deref(), &indexes)?
         {
             return Ok(Some(reason));
-        }
-        for (fts_name, create_sql, mode) in &indexes {
-            if let Some(reason) =
-                check_single_fts_index(connection, &mem, &existing, fts_name, create_sql, mode)?
-            {
-                return Ok(Some(reason));
-            }
         }
     }
 
@@ -715,6 +1200,7 @@ fn check_backup_file(
     ladder: Ladder,
     destination: Option<&Path>,
     meter: Option<&crate::backup_archive::Meter<'_>>,
+    writable_staging: bool,
 ) -> Result<BackupCheck, Error> {
     if !table_exists(connection, "tickets")? {
         return Ok(BackupCheck::NotTicketd);
@@ -773,7 +1259,7 @@ fn check_backup_file(
             reason: "foreign key check failed".into(),
         });
     }
-    if let Some(reason) = check_fts_indexes(connection)? {
+    if let Some(reason) = check_fts_indexes_with(connection, writable_staging)? {
         return Ok(BackupCheck::Damaged { reason });
     }
     if let Err(error) = crate::backup_archive::validate_into(connection, destination, meter) {

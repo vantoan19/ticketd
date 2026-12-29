@@ -1034,19 +1034,44 @@ pub(crate) fn validate_into(
     Ok(())
 }
 
-/// Whether a packaged backup's file inventory is the one its container header vouches for.
-/// A restore point whose record is lost is read through this: an inventory that lost rows
+/// Verifies a packaged backup's file inventory against its container header and returns its
+/// distinct file hashes in a single scan, or `None` when the container header is missing or
+/// the inventory digest does not match.
+///
+/// Restore point pruning reads retained points through this: an inventory that lost rows
 /// would otherwise name fewer files than the point needs.
-pub(crate) fn inventory_is_intact(connection: &Connection) -> Result<bool, Error> {
+pub(crate) fn verified_inventory_hashes(
+    connection: &Connection,
+) -> Result<Option<HashSet<String>>, Error> {
     if container_version(connection)?.is_none() {
-        return Ok(false);
+        return Ok(None);
     }
     let expected: String = connection.query_row(
         "SELECT inventory_sha256 FROM ticketd_backup_container",
         [],
         |r| r.get(0),
     )?;
-    Ok(inventory_digest(connection)? == expected)
+    let mut hash = Sha256::new();
+    let mut buffer = Vec::new();
+    let mut hashes = HashSet::new();
+    let mut query = connection
+        .prepare("SELECT path, size_bytes, sha256 FROM ticketd_backup_files ORDER BY path")?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        let path = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+        let size: u64 = row.get(1)?;
+        let digest = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
+        buffer.clear();
+        serde_json::to_writer(&mut buffer, &(path, size, digest))?;
+        hash.update(&buffer);
+        if !hashes.contains(digest) {
+            hashes.insert(digest.to_owned());
+        }
+    }
+    if format!("{:x}", hash.finalize()) != expected {
+        return Ok(None);
+    }
+    Ok(Some(hashes))
 }
 
 fn inventory_digest(connection: &Connection) -> Result<String, Error> {

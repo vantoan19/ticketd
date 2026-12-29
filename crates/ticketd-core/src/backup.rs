@@ -124,7 +124,7 @@ pub(crate) fn validate_and_extract(
     if table_exists(connection, "efforts").unwrap_or(false) {
         return Err(Error::LegacyEffortWorkspace);
     }
-    let check = check_backup_into(connection, Ladder::Required, Some(destination), None)?;
+    let check = check_backup_into(connection, Ladder::Required, Some(destination), None, false)?;
     map_backup_check(&check)
 }
 
@@ -150,7 +150,7 @@ fn validate_against_metered(
     if table_exists(connection, "efforts").unwrap_or(false) {
         return Err(Error::LegacyEffortWorkspace);
     }
-    let check = check_backup_metered(connection, ladder, meter)?;
+    let check = check_backup_metered(connection, ladder, meter, true)?;
     map_backup_check(&check)
 }
 
@@ -307,6 +307,7 @@ impl Workspace {
             &Packing::Linked(&stage),
             Some(&meter),
             Some(inventory),
+            true,
         );
         match snapshot_result {
             Ok(()) => {
@@ -415,6 +416,26 @@ pub(crate) fn save_snapshot(
     save_snapshot_packed(source, root, path, check_schema, &Packing::Embedded, None)
 }
 
+/// [`save_snapshot`] when the caller already holds the Workspace's exclusive lock, so no
+/// concurrent writer exists and neither a writer barrier nor metered pauses are needed.
+pub(crate) fn save_snapshot_exclusive(
+    source: &Connection,
+    root: &Path,
+    path: &Path,
+    check_schema: bool,
+) -> Result<(), Error> {
+    save_snapshot_with_inventory(
+        source,
+        root,
+        path,
+        check_schema,
+        &Packing::Embedded,
+        None,
+        None,
+        true,
+    )
+}
+
 pub(crate) fn save_snapshot_packed(
     source: &Connection,
     root: &Path,
@@ -423,9 +444,19 @@ pub(crate) fn save_snapshot_packed(
     packing: &Packing<'_>,
     meter: Option<&Meter<'_>>,
 ) -> Result<(), Error> {
-    save_snapshot_with_inventory(source, root, path, check_schema, packing, meter, None)
+    save_snapshot_with_inventory(
+        source,
+        root,
+        path,
+        check_schema,
+        packing,
+        meter,
+        None,
+        matches!(packing, Packing::Linked(_)),
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn save_snapshot_with_inventory(
     source: &Connection,
     root: &Path,
@@ -434,6 +465,7 @@ fn save_snapshot_with_inventory(
     packing: &Packing<'_>,
     meter: Option<&Meter<'_>>,
     inventory: Option<Vec<(String, PathBuf)>>,
+    exclusive: bool,
 ) -> Result<(), Error> {
     let started = Instant::now();
     let packing_kind = match packing {
@@ -441,8 +473,16 @@ fn save_snapshot_with_inventory(
         Packing::Shared(_) => "shared",
         Packing::Linked(_) => "linked",
     };
-    let stats =
-        save_snapshot_packed_inner(source, root, path, check_schema, packing, meter, inventory);
+    let stats = save_snapshot_packed_inner(
+        source,
+        root,
+        path,
+        check_schema,
+        packing,
+        meter,
+        inventory,
+        exclusive,
+    );
     match &stats {
         Ok(stats) => tracing::info!(
             packing = packing_kind,
@@ -472,6 +512,7 @@ struct SnapshotStats {
     publish_ms: u64,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn save_snapshot_packed_inner(
     source: &Connection,
     root: &Path,
@@ -480,6 +521,7 @@ fn save_snapshot_packed_inner(
     packing: &Packing<'_>,
     meter: Option<&Meter<'_>>,
     inventory: Option<Vec<(String, PathBuf)>>,
+    exclusive: bool,
 ) -> Result<SnapshotStats, Error> {
     if path.exists() {
         return Err(Error::FileExists(path.to_path_buf()));
@@ -505,6 +547,14 @@ fn save_snapshot_packed_inner(
     }
     .map_err(|e| crate::path_error("destination folder", parent, e))?;
     let mut destination = Connection::open(staged.path())?;
+    // `staged` is a private temp file nobody else reads until publish; disable journaling
+    // during copy and packing, then restore durable defaults before the final sync_all below.
+    destination.execute_batch(
+        "PRAGMA synchronous = OFF;
+         PRAGMA journal_mode = OFF;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA cache_size = -65536;",
+    )?;
     // Walking thousands of folders takes seconds, so it comes before writers are held.
     let mut files = match inventory {
         Some(files) => files,
@@ -515,7 +565,7 @@ fn save_snapshot_packed_inner(
     // Byte-restoring reference writes take only the SQLite writer lock. Freeze them
     // while pinning the database snapshot and matching the file inventory to it.
     let barrier_started = Instant::now();
-    let barrier = if let Some(path) = source.path().filter(|path| !path.is_empty()) {
+    let barrier = if !exclusive && let Some(path) = source.path().filter(|path| !path.is_empty()) {
         let barrier = Connection::open(path)?;
         crate::workspace_storage::configure(&barrier)?;
         barrier.execute_batch("BEGIN IMMEDIATE")?;
@@ -533,29 +583,17 @@ fn save_snapshot_packed_inner(
         // Undo can make both entries point at the same file. Sort after releasing writers.
         files.sort_unstable();
         files.dedup_by(|a, b| a.0 == b.0);
-        // The copy saved before a migration is made while the migration holds the Workspace
-        // exclusively (see `Workspace::open_within`).
         let copy_started = Instant::now();
-        copy_metered(
-            snapshot,
-            &mut destination,
-            meter,
-            matches!(packing, Packing::Linked(_)),
-        )?;
+        copy_metered(snapshot, &mut destination, meter, exclusive)?;
         let copy_ms = crate::elapsed_ms(copy_started);
         Ok((barrier_ms, copy_ms))
     })?;
+    // `copy_metered` resets `journal_mode` to `DELETE` to clear any WAL header copied from
+    // `source`; re-assert `OFF` for staging updates and attachment packing below.
+    destination.execute_batch("PRAGMA journal_mode = OFF;")?;
     if check_schema {
         crate::source::forget_connections(&destination)?;
     }
-    // `staged` is a private temp file nobody else reads until publish; disable journaling
-    // while packing and restore durable defaults before the final sync_all below.
-    destination.execute_batch(
-        "PRAGMA synchronous = OFF;
-         PRAGMA journal_mode = OFF;
-         PRAGMA temp_store = MEMORY;
-         PRAGMA cache_size = -65536;",
-    )?;
     // Links are made beside the staged file, and move to the final name before the file does.
     let staged_store = linked_store(staged.path());
     let file_count = files.len() as u64;

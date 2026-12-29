@@ -124,8 +124,13 @@ pub(crate) fn clone_empty_workspace(
     path: &std::path::Path,
     flags: rusqlite::OpenFlags,
 ) -> Result<(), Error> {
-    SCHEMA.clone_empty_workspace(path)?;
-    refresh_cloned_workspace_identity(path, flags)
+    if matches!(
+        SCHEMA.clone_empty_workspace(path)?,
+        crate::format::EmptyWorkspaceInit::Cloned
+    ) {
+        refresh_cloned_workspace_identity(path, flags)?;
+    }
+    Ok(())
 }
 
 #[cfg(feature = "test-schema")]

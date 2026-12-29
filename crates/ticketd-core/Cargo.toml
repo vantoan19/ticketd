@@ -22,7 +22,7 @@ percent-encoding = "2.3"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
 directories = "6"
 fs2 = "0.4"
-rusqlite = { version = "0.37", features = ["bundled", "backup", "blob", "functions"] }
+rusqlite = { version = "0.37", features = ["bundled", "backup", "blob", "functions", "serialize"] }
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }

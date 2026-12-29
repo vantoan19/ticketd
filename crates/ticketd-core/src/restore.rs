@@ -178,6 +178,15 @@ fn clear_restored_chat_continuations(staged: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+fn finish_committed_restore(workspace: &Path, retired: &Path, marker: &Path) -> Result<(), Error> {
+    crate::attachment_previews::authorization::clear_after_restore(workspace);
+    if retired.exists() {
+        fs::remove_dir_all(retired)?;
+    }
+    fs::remove_file(marker)?;
+    Ok(())
+}
+
 /// Called under the exclusive workspace lock, before opening any connection.
 pub(crate) fn recover(workspace: &Path) -> Result<(), Error> {
     let marker = sibling(workspace, ".restore.json");
@@ -345,15 +354,18 @@ impl Workspace {
         backup::validate_and_extract(&source, staged_files.path())?;
         let staged = tempfile::NamedTempFile::new_in(parent)?;
         let mut restored = Connection::open(staged.path())?;
-        backup::copy_exclusive(&source, &mut restored)?;
         // `staged` is a private temp file nobody else reads until publish; turn off journaling
-        // for VACUUM and staging updates, then restore durable defaults before sync_all.
+        // for copy, VACUUM, and staging updates, then restore durable defaults before sync_all.
         restored.execute_batch(
             "PRAGMA synchronous = OFF;
              PRAGMA journal_mode = OFF;
              PRAGMA temp_store = MEMORY;
              PRAGMA cache_size = -65536;",
         )?;
+        backup::copy_exclusive(&source, &mut restored)?;
+        // `copy_exclusive` resets `journal_mode` to `DELETE` to clear any WAL header copied from
+        // `source`; re-assert `OFF` for `VACUUM` and staging updates below.
+        restored.execute_batch("PRAGMA journal_mode = OFF;")?;
         backup_archive::unpack_database(&restored)?;
         // The backup may be older than references this device has since issued, or come from
         // another device: a fresh code keeps the restored counter from issuing one twice.
@@ -452,7 +464,7 @@ impl Workspace {
                 &reported_workspace,
                 &format!("{}{}.sqlite3", backup::SAFETY_MARKER, Uuid::new_v4()),
             );
-            backup::save_snapshot(&current, &root, &safety, false).map_err(|source| {
+            backup::save_snapshot_exclusive(&current, &root, &safety, false).map_err(|source| {
                 Error::SafetyCopy {
                     source: Box::new(source),
                 }
@@ -514,8 +526,10 @@ impl Workspace {
                 source: Box::new(source),
             });
         }
-        // A cleanup failure leaves a valid journal for the next exclusive open.
-        let _ = recover(&workspace);
+        // The installed database and directory are synced; finish cleanup directly without
+        // re-hashing the installed database. A cleanup failure leaves a valid journal for the
+        // next exclusive open.
+        let _ = finish_committed_restore(&workspace, &retired, &marker);
         Ok(safety)
     }
 }

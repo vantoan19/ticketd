@@ -15,9 +15,10 @@
 //! beside the Workspace as they always have; the list shows them with the points and the
 //! retention below never touches them.
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashSet},
     fs::{self, File},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 use chrono::{DateTime, FixedOffset, Local, SecondsFormat, Utc};
@@ -508,8 +509,8 @@ fn missing_shared_files(folder: &Path, record: &Record) -> bool {
     record.files.iter().any(|hash| !shared.join(hash).is_file())
 }
 
-fn scan_shared_files(folder: &Path) -> (std::collections::HashSet<String>, u64) {
-    let mut present = std::collections::HashSet::new();
+fn scan_shared_files(folder: &Path) -> (HashSet<String>, u64) {
+    let mut present = HashSet::new();
     let mut bytes = 0_u64;
     let Ok(entries) = fs::read_dir(folder) else {
         return (present, bytes);
@@ -573,22 +574,70 @@ fn prune(folder: &Path) -> Result<(), Error> {
         fs::remove_file(record_file(folder, stem)).map_err(io)?;
         let _ = fs::remove_file(point_file(folder, stem));
     }
-    let mut needed: BTreeSet<String> = all
+    let mut needed: HashSet<String> = all
         .iter()
         .take(RESTORE_POINTS_KEPT)
         .flat_map(|(_, record)| record.files.iter().cloned())
         .collect();
     // A record can parse and still name the wrong files, so every retained point's own
     // verified inventory counts too.
-    let retained = all
+    let retained: Vec<PathBuf> = all
         .iter()
         .take(RESTORE_POINTS_KEPT)
-        .map(|(stem, _)| stem)
-        .chain(&unreadable);
-    for stem in retained {
-        match trusted_shared_hashes(&point_file(folder, stem)) {
-            Ok(hashes) => needed.extend(hashes),
-            Err(_) => return Ok(()),
+        .map(|(stem, _)| point_file(folder, stem))
+        .chain(unreadable.iter().map(|stem| point_file(folder, stem)))
+        .collect();
+    if retained.len() <= 1 {
+        for path in &retained {
+            match trusted_shared_hashes(path) {
+                Ok(hashes) => needed.extend(hashes),
+                Err(_) => return Ok(()),
+            }
+        }
+    } else {
+        let workers = std::thread::available_parallelism()
+            .map_or(4, |count| count.get().clamp(2, 8))
+            .min(retained.len());
+        let next = AtomicUsize::new(0);
+        let failed = AtomicBool::new(false);
+        let results: Vec<Result<HashSet<String>, ()>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    let retained = &retained;
+                    let next = &next;
+                    let failed = &failed;
+                    scope.spawn(move || {
+                        let mut local = HashSet::new();
+                        while !failed.load(Ordering::Acquire) {
+                            let index = next.fetch_add(1, Ordering::Relaxed);
+                            let Some(path) = retained.get(index) else {
+                                break;
+                            };
+                            match trusted_shared_hashes(path) {
+                                Ok(hashes) => local.extend(hashes),
+                                Err(_) => {
+                                    failed.store(true, Ordering::Release);
+                                    return Err(());
+                                }
+                            }
+                        }
+                        Ok(local)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap_or(Err(())))
+                .collect()
+        });
+        if failed.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        for result in results {
+            match result {
+                Ok(hashes) => needed.extend(hashes),
+                Err(()) => return Ok(()),
+            }
         }
     }
     let Ok(entries) = fs::read_dir(folder.join(SHARED_FILES_FOLDER)) else {
@@ -655,13 +704,10 @@ fn is_directory(path: &Path) -> Result<bool, Error> {
     }
 }
 
-/// [`shared_hashes`] for a point whose record is lost: its inventory is believed only when it
-/// is the one the container's header vouches for, as a restore checks it.
-fn trusted_shared_hashes(path: &Path) -> Result<Vec<String>, Error> {
-    read_shared_hashes(path, true)
-}
-
-fn read_shared_hashes(path: &Path, verify: bool) -> Result<Vec<String>, Error> {
+/// Reads and verifies the shared attachment file hashes needed by a restore point: its
+/// inventory is believed only when it is the one the container's header vouches for, as a
+/// restore checks it.
+fn trusted_shared_hashes(path: &Path) -> Result<HashSet<String>, Error> {
     let connection = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -669,30 +715,23 @@ fn read_shared_hashes(path: &Path, verify: bool) -> Result<Vec<String>, Error> {
     if !crate::backup::table_exists(&connection, "ticketd_backup_files")? {
         // A packaged point (it has a container header) that lost its inventory is damaged,
         // not empty. One with neither table never held attachment files.
-        if verify && crate::backup::table_exists(&connection, "ticketd_backup_container")? {
+        if crate::backup::table_exists(&connection, "ticketd_backup_container")? {
             return Err(Error::Backup(
                 "the file inventory of a restore point is missing".into(),
             ));
         }
         // The point's own attachment rows are the independent evidence: one that lists an
         // attachment a backup keeps lost its inventory, and may need files nothing else names.
-        if verify && crate::backup_archive::keeps_attachment_files(&connection)? {
+        if crate::backup_archive::keeps_attachment_files(&connection)? {
             return Err(Error::Backup(
                 "a restore point lists attachments but has no file inventory".into(),
             ));
         }
-        return Ok(Vec::new());
+        return Ok(HashSet::new());
     }
-    if verify && !crate::backup_archive::inventory_is_intact(&connection)? {
-        return Err(Error::Backup(
-            "the file inventory of a restore point is incomplete or damaged".into(),
-        ));
-    }
-    let mut query = connection.prepare("SELECT DISTINCT sha256 FROM ticketd_backup_files")?;
-    let hashes = query
-        .query_map([], |row| row.get(0))?
-        .collect::<Result<_, _>>()?;
-    Ok(hashes)
+    crate::backup_archive::verified_inventory_hashes(&connection)?.ok_or_else(|| {
+        Error::Backup("the file inventory of a restore point is incomplete or damaged".into())
+    })
 }
 
 #[cfg(test)]

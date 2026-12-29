@@ -271,19 +271,99 @@ pub(crate) fn is_empty_database(connection: &Connection) -> Result<bool, Error> 
     )?)
 }
 
+/// Whether initializing an empty Workspace built a fresh database for this caller or copied
+/// a cached template whose per-workspace identity rows must be refreshed.
+pub(crate) enum EmptyWorkspaceInit {
+    Fresh,
+    Cloned,
+}
+
+static TEMPLATE: OnceLock<Vec<u8>> = OnceLock::new();
+static BUILT_OBJECTS: OnceLock<Mutex<HashMap<i64, Objects>>> = OnceLock::new();
+
+fn write_bytes_in_place(path: &std::path::Path, bytes: &[u8], sync: bool) -> Result<(), Error> {
+    use std::io::Write as _;
+    // Write in place instead of replacing the file so callers that captured `FileIdentity`
+    // before opening keep the same inode.
+    let mut destination = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)?;
+    destination.write_all(bytes)?;
+    if sync {
+        destination.sync_all()?;
+    }
+    Ok(())
+}
+
+fn serialize_connection(source: &Connection) -> Result<Vec<u8>, Error> {
+    if let Ok(data) = source.serialize(rusqlite::MAIN_DB) {
+        return Ok(data.to_vec());
+    }
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("template.sqlite3");
+    {
+        let mut destination = Connection::open(&path)?;
+        destination.execute_batch(
+            "PRAGMA synchronous = OFF;
+             PRAGMA journal_mode = OFF;
+             PRAGMA temp_store = MEMORY;",
+        )?;
+        let backup = rusqlite::backup::Backup::new(source, &mut destination)?;
+        backup.step(-1)?;
+        drop(backup);
+        destination.execute_batch("PRAGMA journal_mode = DELETE;")?;
+    }
+    Ok(std::fs::read(&path)?)
+}
+
+fn cache_current_objects(source: &Connection) {
+    let built = BUILT_OBJECTS.get_or_init(Default::default);
+    if built
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains_key(&FORMAT_VERSION)
+    {
+        return;
+    }
+    if let Ok(objects) = Objects::read(source) {
+        built
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(FORMAT_VERSION)
+            .or_insert(objects);
+    }
+}
+
 impl Schema {
-    /// Initializes a brand-new empty Workspace at `path` by cloning the ladder-built empty template
-    /// before the caller initializes its identity.
+    /// Initializes a brand-new empty Workspace at `path` from the ladder-built empty template.
+    ///
+    /// On the first empty Workspace in a process (when the in-process template cache is cold and
+    /// no shared test template is configured), `scratch(FORMAT_VERSION)` already has fresh random
+    /// identity rows (`device.code`, `attachment_workspace.id`, `chat_workspace_generation`) and
+    /// `workspace_changes.token == 0`, so its serialized image is written and synced directly and
+    /// cached for subsequent clones. Subsequent clones return [`EmptyWorkspaceInit::Cloned`] so
+    /// the caller refreshes per-workspace identity rows.
     ///
     /// The template comes from the numbered and named migrations (ADRs 0014 and 0051).
-    pub(crate) fn clone_empty_workspace(&self, path: &std::path::Path) -> Result<(), Error> {
+    pub(crate) fn clone_empty_workspace(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<EmptyWorkspaceInit, Error> {
         #[cfg(any(test, feature = "test-template-db"))]
         if let Some(template_path) = self.shared_template_path()? {
-            return Self::clone_empty_workspace_from_file(template_path, path);
+            Self::clone_empty_workspace_from_file(template_path, path)?;
+            return Ok(EmptyWorkspaceInit::Cloned);
         }
-        let bytes = self.in_process_template_bytes()?;
-        std::fs::write(path, bytes)?;
-        Ok(())
+        if let Some(bytes) = TEMPLATE.get() {
+            write_bytes_in_place(path, bytes, false)?;
+            return Ok(EmptyWorkspaceInit::Cloned);
+        }
+        let bytes = self.template_bytes_from_migrations()?;
+        write_bytes_in_place(path, &bytes, true)?;
+        let _ = TEMPLATE.set(bytes);
+        Ok(EmptyWorkspaceInit::Fresh)
     }
 
     #[cfg(any(test, feature = "test-template-db"))]
@@ -304,33 +384,12 @@ impl Schema {
         Ok(())
     }
 
-    /// Builds a single-file SQLite image of an empty Workspace at the current format.
+    /// Builds a single-file SQLite image of an empty Workspace at the current format,
+    /// populating the cached current-version schema objects from the same scratch database.
     fn template_bytes_from_migrations(&self) -> Result<Vec<u8>, Error> {
         let source = self.scratch(FORMAT_VERSION)?;
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("template.sqlite3");
-        {
-            let mut destination = Connection::open(&path)?;
-            destination.execute_batch(
-                "PRAGMA synchronous = OFF;
-                 PRAGMA journal_mode = OFF;
-                 PRAGMA temp_store = MEMORY;",
-            )?;
-            let backup = rusqlite::backup::Backup::new(&source, &mut destination)?;
-            backup.step(-1)?;
-            drop(backup);
-            destination.execute_batch("PRAGMA journal_mode = DELETE;")?;
-        }
-        Ok(std::fs::read(&path)?)
-    }
-
-    fn in_process_template_bytes(&self) -> Result<&'static [u8], Error> {
-        static TEMPLATE: OnceLock<Vec<u8>> = OnceLock::new();
-        if let Some(bytes) = TEMPLATE.get() {
-            return Ok(bytes.as_slice());
-        }
-        let bytes = self.template_bytes_from_migrations()?;
-        Ok(TEMPLATE.get_or_init(|| bytes).as_slice())
+        cache_current_objects(&source);
+        serialize_connection(&source)
     }
 }
 
@@ -540,8 +599,7 @@ impl Schema {
     /// The ladder is fixed for the life of the process, so each version is built once and kept:
     /// every backup check asks, and building one takes dozens of migration steps.
     pub(crate) fn objects_at(&self, version: i64) -> Result<Objects, Error> {
-        static BUILT: OnceLock<Mutex<HashMap<i64, Objects>>> = OnceLock::new();
-        let built = BUILT.get_or_init(Default::default);
+        let built = BUILT_OBJECTS.get_or_init(Default::default);
         // A cache entry is written whole, so a panic elsewhere cannot leave one half-built.
         if let Some(objects) = built
             .lock()
@@ -583,16 +641,22 @@ impl Schema {
             )?;
             return Objects::read(&connection);
         }
-        Objects::read(&self.scratch(version)?)
+        let source = self.scratch(version)?;
+        let objects = Objects::read(&source)?;
+        if version == FORMAT_VERSION
+            && TEMPLATE.get().is_none()
+            && let Ok(bytes) = serialize_connection(&source)
+        {
+            let _ = TEMPLATE.set(bytes);
+        }
+        Ok(objects)
     }
 }
 
 fn has_column(tx: &Connection, table: &str, column: &str) -> Result<bool, Error> {
-    Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
-        [table, column],
-        |row| row.get(0),
-    )?)
+    Ok(tx
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)")?
+        .query_row([table, column], |row| row.get(0))?)
 }
 
 pub(crate) fn add_column_if_missing(

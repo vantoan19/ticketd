@@ -2864,6 +2864,8 @@ impl Command {
                 | Self::History { .. }
                 | Self::TagGroups
                 | Self::Backlinks { .. }
+                | Self::InspectBackup { .. }
+                | Self::Export { .. }
                 | Self::Project {
                     command: ProjectCommand::List { .. }
                         | ProjectCommand::Show { .. }
@@ -3520,7 +3522,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 writeln!(output, "{}", ok())?;
                 return Ok(());
             }
-            serde_json::to_string_pretty(&workspace.export()?)?
+            workspace.export_to(&mut *output)?;
+            return Ok(());
         }
         Command::Write { file, request_id } => {
             let input = read_content(None, Some(file))?.ok_or("missing request")?;
