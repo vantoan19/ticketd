@@ -1089,12 +1089,9 @@ export function ChatsView({
           ),
           onDiscussion: () => discussionReturn.back(discussionSource),
           discussionId: discussionSource.discussion_id,
-          quote: (
+          quote: (place) => (
             <>
-              <AgentSourceQuote
-                discussionId={discussionSource.discussion_id}
-                openTicket={openInShell}
-              />
+              <AgentSourceQuote place={place} openTicket={openInShell} />
               {discussionReturn.viewer}
             </>
           ),

@@ -192,6 +192,7 @@ import {
   useReading,
 } from "@/features/chats/use-transcript-scroll";
 import { useNow } from "@/features/chats/use-now";
+import { stretchWords } from "@/features/chats/stretch";
 import {
   ChatSearchContext,
   useChatSearchMarks,
@@ -812,12 +813,7 @@ function ReplyActions({
   }
   return (
     <div className="turn-actions-bar" data-quiet={latest ? undefined : ""}>
-      <CopyButton
-        text={item.text}
-        label="Copy response"
-        caption="Copy"
-        icon={<DesktopIcon name="Copy" size={12} />}
-      />
+      <CopyButton text={item.text} label="Copy response" />
       {beside && (
         <Button
           variant="ghost"
@@ -828,21 +824,17 @@ function ReplyActions({
         </Button>
       )}
       {!readOnly && (
-        <Button
-          variant="ghost"
-          size="compact-caption"
-          aria-label="Save as Document"
+        <IconButton
+          label="Save as Document"
           onClick={() => actions.saveAsDocument(item)}
         >
           <FilePlus2 aria-hidden />
-          <span className="chat-turn-save-label">Save as Document</span>
-          <span className="chat-turn-save-compact">Save Document</span>
-        </Button>
+        </IconButton>
       )}
       {quote && (
-        <Button variant="ghost" size="compact-caption" onClick={quote}>
-          <MessageSquare aria-hidden /> Quote
-        </Button>
+        <IconButton label="Quote" onClick={quote}>
+          <MessageSquare aria-hidden />
+        </IconButton>
       )}
     </div>
   );
@@ -1733,6 +1725,7 @@ function StretchView({
   hideAuthor = false,
   revealed,
   found,
+  beforeCurrent,
 }: {
   stretch: Stretch;
   chatId: string;
@@ -1747,10 +1740,20 @@ function StretchView({
   /** Counts the times the turn's records row asked for its changes to be shown. */
   revealed: number;
   found?: boolean | undefined;
+  beforeCurrent?: ReactNode;
 }) {
   const prefix = `${chatId}:stretch:`;
   const stretchKey = prefix + stretch.key;
-  const members = stretch.rows.flatMap((row) =>
+  const current = stretch.ongoing
+    ? stretch.rows.findIndex(
+        (row) => row.kind === "step" && row.step.state === "running",
+      )
+    : -1;
+  const foldingLive = current > 1 && !always;
+  const previous = foldingLive ? stretch.rows.slice(0, current) : stretch.rows;
+  const label = foldingLive ? stretchWords(previous) : stretch.label;
+  const [summary, failures] = label.split(/ · (?=\d+ failed$)/);
+  const members = previous.flatMap((row) =>
     row.kind === "step" ? (row.step.sourceKeys ?? [row.key]) : [row.key],
   );
   const [toggled, setToggled] = useState(() => savedToggle(prefix, members));
@@ -1769,7 +1772,7 @@ function StretchView({
   const kept = useKeptOpen(!stretch.ongoing, part, inView);
   // Shown bare (steps only) while it is the work going on, or kept after it ends in
   // view, so the row does not appear above steps someone is reading.
-  const bare = always || (toggled === undefined && kept);
+  const bare = always || (!foldingLive && toggled === undefined && kept);
   const open = bare || (toggled ?? defaultOpen) || found;
   const toggle = () => {
     toggles.set(stretchKey, !open);
@@ -1784,7 +1787,7 @@ function StretchView({
   const only = stretch.rows.length === 1 ? stretch.rows[0] : undefined;
   const explored =
     only?.kind === "step" && only.step.explored ? only.step : undefined;
-  const rows = stretch.rows.map((row) => (
+  const renderRow = (row: TurnRow) => (
     <Row
       key={row.key}
       row={row}
@@ -1794,6 +1797,12 @@ function StretchView({
       live={live}
       hideAuthor={hideAuthor}
     />
+  );
+  const rows = previous.map((row, index) => (
+    <Fragment key={row.key}>
+      {!foldingLive && index === current && beforeCurrent}
+      {renderRow(row)}
+    </Fragment>
   ));
   return (
     <div ref={part} className="chat-stretch">
@@ -1806,9 +1815,11 @@ function StretchView({
           {...anchorGroup("stretch", members)}
           aria-expanded={open}
           aria-controls={open ? bodyId : undefined}
+          aria-label={label}
           onClick={toggle}
         >
-          <span>{stretch.label}</span>
+          <span>{summary}</span>
+          {failures && <span className="chat-turn-failed"> · {failures}</span>}
           {open ? (
             <ChevronDown size={14} aria-hidden />
           ) : (
@@ -1837,6 +1848,12 @@ function StretchView({
             )}
           </div>
         ))}
+      {foldingLive && (
+        <div className="chat-turn-rows chat-current-steps">
+          {beforeCurrent}
+          {stretch.rows.slice(current).map(renderRow)}
+        </div>
+      )}
     </div>
   );
 }
@@ -2024,9 +2041,15 @@ const TurnView = memo(function TurnView({
   const showFoldButton = !alwaysOpen && !summaryOnly && !turn.live && folds;
   const useMainSummary = !inSubAgent && !turn.live;
   const showSummaryStatic =
-    !showFoldButton && useMainSummary && (summaryOnly || Boolean(turn.started));
-  const summaryLineShowsAuthor =
-    useMainSummary && (showFoldButton || showSummaryStatic);
+    !showFoldButton &&
+    useMainSummary &&
+    (summaryOnly || turn.unconfirmed || Boolean(turn.marker));
+  const summaryLineShowsAuthor = !inSubAgent;
+  const replyTime =
+    useMainSummary &&
+    !showFoldButton &&
+    !showSummaryStatic &&
+    Boolean(turn.started);
   const open =
     !showFoldButton ||
     Boolean(searched) ||
@@ -2053,6 +2076,49 @@ const TurnView = memo(function TurnView({
       hideAuthor={summaryLineShowsAuthor}
     />
   );
+  const openCommitDiff = useCallback(
+    (target: { path: string; title: string; toolId?: string }) => {
+      if (!actions.openPreview) return;
+      const title = target.title.split(/[/\\]/).at(-1) || target.title;
+      actions.openPreview({
+        kind: "diff",
+        path: target.path,
+        title,
+        ...(target.toolId !== undefined ? { toolId: target.toolId } : {}),
+      });
+    },
+    [actions],
+  );
+  const commitCards = (
+    <ChatGitCommitCards
+      chat={chat}
+      turn={turn}
+      {...(actions.openPreview !== undefined && {
+        onOpenDiff: openCommitDiff,
+      })}
+    />
+  );
+  const artifactCards = (
+    <TurnArtifactCards
+      chatId={chatId}
+      saves={turn.saves}
+      response={turn.final?.text}
+    />
+  );
+  const activeStretch = turn.blocks.at(-1);
+  const liveResultsBeforeWork =
+    turn.live &&
+    activeStretch?.kind === "stretch" &&
+    activeStretch.ongoing &&
+    activeStretch.rows.some(
+      (row) => row.kind === "step" && row.step.state === "running",
+    );
+  const liveResults = liveResultsBeforeWork ? (
+    <>
+      {artifactCards}
+      {commitCards}
+    </>
+  ) : null;
   const blockView = (block: (typeof turn.blocks)[number]) =>
     block.kind === "stretch" ? (
       block.rows.some(rowVisible) ? (
@@ -2071,6 +2137,7 @@ const TurnView = memo(function TurnView({
           hideAuthor={summaryLineShowsAuthor}
           revealed={revealed}
           found={searched?.stretch === block.key}
+          beforeCurrent={block === activeStretch ? liveResults : undefined}
         />
       ) : null
     ) : rowVisible(block) ? (
@@ -2138,22 +2205,8 @@ const TurnView = memo(function TurnView({
     }
     return { subAgentCount: states.size, failedSubAgentCount: failed };
   }, [turn.rows]);
-  const openCommitDiff = useCallback(
-    (target: { path: string; title: string; toolId?: string }) => {
-      if (!actions.openPreview) return;
-      const title = target.title.split(/[/\\]/).at(-1) || target.title;
-      actions.openPreview({
-        kind: "diff",
-        path: target.path,
-        title,
-        ...(target.toolId !== undefined ? { toolId: target.toolId } : {}),
-      });
-    },
-    [actions],
-  );
   const keptRows = visibleRows.filter(keeps);
   const hasKeptWork = keptRows.length > 0;
-  // A turn that shows nothing of its work (only its answer) still shows the main summary line when timed.
   const work =
     showFoldButton ||
     showSummaryStatic ||
@@ -2212,6 +2265,27 @@ const TurnView = memo(function TurnView({
       )}
     </span>
   );
+  const workLabel =
+    showFoldButton && useMainSummary && !turn.marker
+      ? stretchWords(visibleRows.filter((row) => !keeps(row)))
+      : "";
+  const [summaryDescription, failedSteps] =
+    workLabel.split(/ · (?=\d+ failed$)/);
+  const failedCount =
+    (failedSteps ? Number.parseInt(failedSteps, 10) : 0) + failedSubAgentCount;
+  const showsDescription = Boolean(
+    summaryDescription && summaryDescription !== "Worked",
+  );
+  const failedLabel = failedCount > 0 ? ` · ${failedCount} failed` : "";
+  const workDetails = [
+    harness,
+    mainSummaryBase,
+    stepCount > 0 && `${stepCount} ${stepCount === 1 ? "step" : "steps"}`,
+    subAgentCount > 0 &&
+      `${subAgentCount} ${subAgentCount === 1 ? "sub-agent" : "sub-agents"}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     // One unit includes work, the response, changes, and its action row.
     <div
@@ -2252,9 +2326,26 @@ const TurnView = memo(function TurnView({
                   aria-describedby={
                     !useMainSummary && stepCount > 0 ? stepCountId : undefined
                   }
+                  aria-label={
+                    showsDescription
+                      ? `${summaryDescription}${failedLabel}`
+                      : undefined
+                  }
+                  aria-description={
+                    showsDescription && !open ? workDetails : undefined
+                  }
                   onClick={toggle}
                 >
-                  {summaryWords}
+                  {showsDescription && !open ? (
+                    <>
+                      <span>{summaryDescription}</span>
+                      {failedLabel && (
+                        <span className="chat-turn-failed">{failedLabel}</span>
+                      )}
+                    </>
+                  ) : (
+                    summaryWords
+                  )}
                   {open ? (
                     <ChevronDown size={13} aria-hidden />
                   ) : (
@@ -2336,11 +2427,7 @@ const TurnView = memo(function TurnView({
       {discussion && turn.final && turn.marker?.reason === "failed" && (
         <p className="agent-cut-line">The answer stops here.</p>
       )}
-      <TurnArtifactCards
-        chatId={chatId}
-        saves={turn.saves}
-        response={turn.final?.text}
-      />
+      {!liveResultsBeforeWork && artifactCards}
       {/* Below the response, in order: the stop marker, then #367's changed
           files row, then #364's records row. */}
       {turn.marker && (
@@ -2382,20 +2469,28 @@ const TurnView = memo(function TurnView({
           />
         </div>
       )}
-      <ChatGitCommitCards
-        chat={chat}
-        turn={turn}
-        {...(actions.openPreview !== undefined && {
-          onOpenDiff: openCommitDiff,
-        })}
-      />
-      {turn.final && (
-        <ReplyActions
-          item={turn.final}
-          readOnly={readOnly}
-          actions={actions}
-          latest={isLatestAnswer}
-        />
+      {!liveResultsBeforeWork && commitCards}
+      {replyTime && !answering ? (
+        <div className="chat-turn-end">
+          {turn.final && (
+            <ReplyActions
+              item={turn.final}
+              readOnly={readOnly}
+              actions={actions}
+              latest={isLatestAnswer}
+            />
+          )}
+          <TurnTime turn={turn} />
+        </div>
+      ) : (
+        turn.final && (
+          <ReplyActions
+            item={turn.final}
+            readOnly={readOnly}
+            actions={actions}
+            latest={isLatestAnswer}
+          />
+        )
       )}
     </div>
   );

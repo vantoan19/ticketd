@@ -14,7 +14,7 @@ const meta = {
       description: {
         component: [
           "**Required** — Keep the message draft, transcript and pending decision when the panel changes size. The transcript scrolls independently between a fixed header and the current action.",
-          "**Default** — Keep the reading column at 640px. The 248px list folds to a 48px rail below 1200px and stacks below 780px. Use Back to Chats to revisit the list, then press Enter to reopen the selected conversation.",
+          "**Default** — The conversation and dock share a 736px column with 32px gutters. Prose measures up to 684px. At pane widths of 580px or less, the gutters are 16px. The 272px list folds to a 48px rail below 1200px and stacks below 780px. Use Back to Chats to revisit the list, then press Enter to reopen the conversation.",
           "**Flexible** — Force the stacked view with the control. Expand the list to read the full title while there is room.",
           "[Native Chat layout](https://github.com/vantoan19/ticketd/blob/main/docs/design/layout-and-motion.md#native-chat-and-first-run) · [Try agent review](./?path=/story/scenario-patterns-human-and-ai-agent-work--review)",
         ].join("\n\n"),

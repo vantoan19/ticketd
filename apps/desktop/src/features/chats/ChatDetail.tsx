@@ -1,3 +1,6 @@
+import { useAskedPlace } from "@/features/chats/use-agent-records";
+import type { AgentWork } from "@/lib/api/agent-work";
+import { AgentSourceComments } from "@/features/chats/AgentSourceQuote";
 import type { ArtifactTabRequest } from "@/features/artifacts/chat/artifact-open";
 import { ArtifactTabLinks } from "@/features/artifacts/chat/ArtifactTabLinks";
 import { openArtifactTab } from "@/features/artifacts/chat/open-artifact-tab";
@@ -873,7 +876,7 @@ function Conversation({
 }: {
   chatAgents: ChatAgents | undefined;
   homeAgentId: string | undefined;
-  quote: ReactNode;
+  quote: ((place: AgentWork) => ReactNode) | undefined;
   onDiscussion: (() => void) | undefined;
   discussionId: string | undefined;
   openResultTicket: (reference: string) => void;
@@ -1265,6 +1268,7 @@ function Conversation({
     requestTarget?.id,
   );
   const discussion = Boolean(quote);
+  const sourcePlace = useAskedPlace(discussionId);
   const [contextSlot, setContextSlot] = useState<HTMLElement | null>(null);
   const issue: AgentIssue = discussion
     ? agentIssue({
@@ -2204,9 +2208,9 @@ function Conversation({
   );
   const continued = chat.continued_from;
   const transcriptLead =
-    quote || historyControl || continued ? (
+    sourcePlace || historyControl || continued ? (
       <>
-        {quote}
+        {sourcePlace && <AgentSourceComments place={sourcePlace} />}
         {historyControl}
         {continued &&
           (continued.available ? (
@@ -2252,6 +2256,9 @@ function Conversation({
                   scrolled={scrolled}
                   onFailure={setFailure}
                 />
+              )}
+              {quote && sourcePlace && (
+                <div className="chat-pinned-quote">{quote(sourcePlace)}</div>
               )}
               <div className="chat-reading" ref={readingPane}>
                 <ReadingContext value={reading}>
@@ -3161,8 +3168,8 @@ export const ChatDetail = memo(function ChatDetail({
   headerActions?: ReactNode;
   /** The Agent whose Home Chat this is. */
   homeAgentId?: string | undefined;
-  /** What the Chat was asked about, over its first message. */
-  quote?: ReactNode;
+  /** Draws the quoted source above the scrolling transcript. */
+  quote?: (place: AgentWork) => ReactNode;
   /** Back to the discussion this Chat answers. */
   onDiscussion?: (() => void) | undefined;
   /** The discussion this Chat answers. */

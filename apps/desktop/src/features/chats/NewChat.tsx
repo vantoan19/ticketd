@@ -1083,7 +1083,7 @@ export function NewChat({
       <OverlayBoundary element={body}>
         <div
           ref={setBody}
-          className="chat-new"
+          className="chat-new q-scroll"
           data-in-tab={inTab ? "" : undefined}
           data-home={home ? "" : undefined}
         >
