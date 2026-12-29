@@ -182,7 +182,7 @@ test.each(["All tickets", "No project"])(
     expect(lastFilter().fields).toEqual([
       {
         field: "workspace-date",
-        conditions: [{ is: "this_week", value: String(weekStart()) }],
+        conditions: [{ is: "this_week", value: String(fields.weekStart()) }],
       },
     ]);
     await chooseSort("Shared due date");
@@ -207,7 +207,7 @@ test.each(["Project tickets", "All tickets"])(
     expect(lastFilter().fields).toEqual([
       {
         field: "publish",
-        conditions: [{ is: "this_week", value: String(weekStart()) }],
+        conditions: [{ is: "this_week", value: String(fields.weekStart()) }],
       },
     ]);
     await chooseSort("PUBLISH DATE · Workspace");
