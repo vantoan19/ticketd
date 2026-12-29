@@ -924,7 +924,9 @@ test("connector approval shows the exact input and a quick second choice cannot 
       before: null,
       preview: {
         kind: "comparison",
-        passages: [{ before: "Prior note", after: "New note\nWith line breaks" }],
+        passages: [
+          { before: "Prior note", after: "New note\nWith line breaks" },
+        ],
       },
       exact: JSON.stringify(
         { id: "launch", text: "New note\nWith line breaks" },
