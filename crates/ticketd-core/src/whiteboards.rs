@@ -555,17 +555,16 @@ pub(crate) fn touch(c: &Connection, id: &str) -> Result<(), Error> {
 }
 
 pub(crate) fn read_note(c: &Connection, id: &str) -> Result<Note, Error> {
-    c.query_row(
-        &note_select("WHERE id = ?1 AND NOT withdrawn AND trashed_at IS NULL"),
-        [id],
-        note_from_row,
-    )
+    c.prepare_cached(&note_select(
+        "WHERE id = ?1 AND NOT withdrawn AND trashed_at IS NULL",
+    ))?
+    .query_row([id], note_from_row)
     .optional()?
     .ok_or_else(|| Error::NoteNotFound(id.to_owned()))
 }
 
 fn read_notes(c: &Connection, board_id: &str) -> Result<Vec<Note>, Error> {
-    let mut statement = c.prepare(&note_select(
+    let mut statement = c.prepare_cached(&note_select(
         "WHERE board_id = ?1 AND NOT withdrawn AND trashed_at IS NULL ORDER BY created_at, rowid",
     ))?;
     Ok(statement
@@ -720,7 +719,7 @@ fn on_top(taken: &[Bounds], height: i64) -> (i64, i64) {
 impl Workspace {
     /// Every board, Scratchpad first, then by age.
     pub fn boards(&self) -> Result<Vec<Board>, Error> {
-        let mut statement = self.connection.prepare(
+        let mut statement = self.connection.prepare_cached(
             // A board taken back shows again if a note reached it meanwhile.
             "SELECT id, name, created_at FROM boards
              WHERE NOT trashed AND (NOT withdrawn OR EXISTS(
@@ -933,56 +932,102 @@ impl Workspace {
 
     /// Every named board with what its card shows, without the notes' full text.
     pub fn board_previews(&self) -> Result<Vec<BoardPreview>, Error> {
-        let named = self
+        let named: Vec<Board> = self
             .boards()?
             .into_iter()
-            .filter(|board| board.id != SCRATCHPAD_BOARD_ID);
-        let mut totals = self.connection.prepare(
-            "SELECT COUNT(*), COALESCE(MIN(x), 0), COALESCE(MIN(y), 0),
-                    COALESCE(MAX(x + width), 0), MAX(COALESCE(changed_at, created_at))
-             FROM notes WHERE board_id = ?1 AND NOT withdrawn AND trashed_at IS NULL",
+            .filter(|board| board.id != SCRATCHPAD_BOARD_ID)
+            .collect();
+        if named.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids_json = serde_json::to_string(
+            &named
+                .iter()
+                .map(|board| board.id.as_str())
+                .collect::<Vec<_>>(),
         )?;
-        let mut shown = self.connection.prepare(&format!(
-            // Text enough for the card even after a picture's line.
-            "SELECT id, x, y, width, color, substr(body, 1, 1000), {}, {} FROM notes
-                 WHERE board_id = ?1 AND NOT withdrawn AND trashed_at IS NULL AND x < ?2 AND y < ?3
-                 ORDER BY created_at, rowid",
-            arranged::COLUMNS,
-            note_tags::COLUMN
-        ))?;
-        named
+        let mut totals_by_board: std::collections::HashMap<
+            String,
+            (i64, i64, i64, i64, Option<String>),
+        > = std::collections::HashMap::with_capacity(named.len());
+        let mut totals_stmt = self.connection.prepare_cached(
+            "SELECT board_id, COUNT(*), COALESCE(MIN(x), 0), COALESCE(MIN(y), 0),
+                    COALESCE(MAX(x + width), 0), MAX(COALESCE(changed_at, created_at))
+               FROM notes
+              WHERE board_id IN (SELECT value FROM json_each(?1))
+                AND NOT withdrawn AND trashed_at IS NULL
+              GROUP BY board_id",
+        )?;
+        let mut total_rows = totals_stmt.query([&ids_json])?;
+        while let Some(row) = total_rows.next()? {
+            totals_by_board.insert(
+                row.get(0)?,
+                (
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ),
+            );
+        }
+        drop(total_rows);
+        drop(totals_stmt);
+
+        let bounds_payload: Vec<(&str, i64, i64)> = named
+            .iter()
+            .filter_map(|board| {
+                let (count, left, top, _, _) = totals_by_board.get(&board.id)?;
+                (*count > 0).then_some((board.id.as_str(), left + CARD_SPAN.0, top + CARD_SPAN.1))
+            })
+            .collect();
+        let mut notes_by_board: std::collections::HashMap<String, Vec<PreviewNote>> =
+            std::collections::HashMap::with_capacity(bounds_payload.len());
+        if !bounds_payload.is_empty() {
+            let bounds_json = serde_json::to_string(&bounds_payload)?;
+            // Keep `notes` unaliased: `arranged::COLUMNS` and `note_tags::COLUMN` reference `notes.*`.
+            let mut shown_stmt = self.connection.prepare_cached(&format!(
+                "SELECT notes.board_id, notes.id, notes.x, notes.y, notes.width, notes.color,
+                        substr(notes.body, 1, 1000), {}, {}
+                   FROM json_each(?1) j
+                   JOIN notes
+                     ON notes.board_id = json_extract(j.value, '$[0]')
+                    AND NOT notes.withdrawn AND notes.trashed_at IS NULL
+                    AND notes.x < json_extract(j.value, '$[1]')
+                    AND notes.y < json_extract(j.value, '$[2]')
+                  ORDER BY notes.board_id, notes.created_at, notes.rowid",
+                arranged::COLUMNS,
+                note_tags::COLUMN
+            ))?;
+            let mut note_rows = shown_stmt.query([bounds_json])?;
+            while let Some(row) = note_rows.next()? {
+                let board_id: String = row.get(0)?;
+                let (picture, text) = excerpt(&row.get::<_, String>(6)?);
+                notes_by_board
+                    .entry(board_id)
+                    .or_default()
+                    .push(PreviewNote {
+                        id: row.get(1)?,
+                        x: row.get(2)?,
+                        y: row.get(3)?,
+                        width: row.get(4)?,
+                        color: row.get(5)?,
+                        text,
+                        picture,
+                        group: row.get(7)?,
+                        connects: connects(row, 8)?,
+                        tags: note_tags::from_column(row.get(9)?),
+                    });
+            }
+        }
+        Ok(named
+            .into_iter()
             .map(|board| {
-                let (count, left, top, right, changed): (i64, i64, i64, i64, Option<String>) =
-                    totals.query_row([&board.id], |row| {
-                        Ok((
-                            row.get(0)?,
-                            row.get(1)?,
-                            row.get(2)?,
-                            row.get(3)?,
-                            row.get(4)?,
-                        ))
-                    })?;
-                let notes = shown
-                    .query_map(
-                        params![board.id, left + CARD_SPAN.0, top + CARD_SPAN.1],
-                        |row| {
-                            let (picture, text) = excerpt(&row.get::<_, String>(5)?);
-                            Ok(PreviewNote {
-                                id: row.get(0)?,
-                                x: row.get(1)?,
-                                y: row.get(2)?,
-                                width: row.get(3)?,
-                                color: row.get(4)?,
-                                text,
-                                picture,
-                                group: row.get(6)?,
-                                connects: connects(row, 7)?,
-                                tags: note_tags::from_column(row.get(8)?),
-                            })
-                        },
-                    )?
-                    .collect::<Result<_, _>>()?;
-                Ok(BoardPreview {
+                let (count, left, top, right, changed) = totals_by_board
+                    .remove(&board.id)
+                    .unwrap_or((0, 0, 0, 0, None));
+                let notes = notes_by_board.remove(&board.id).unwrap_or_default();
+                BoardPreview {
                     count,
                     changed_at: changed.unwrap_or_else(|| board.created_at.clone()),
                     left,
@@ -990,9 +1035,9 @@ impl Workspace {
                     width: right - left,
                     notes,
                     board,
-                })
+                }
             })
-            .collect()
+            .collect())
     }
 
     /// How many notes a board has, and when one was last written or arranged
@@ -1063,14 +1108,25 @@ pub(crate) fn free_spots(
     arriving: &[Note],
 ) -> Result<Vec<(i64, i64)>, Error> {
     let mut taken = taken_on(c, board_id, &read_notes(c, board_id)?)?;
-    let mut spots = Vec::new();
+    let mut linked_by_board: std::collections::HashMap<&str, std::collections::HashSet<String>> =
+        std::collections::HashMap::new();
+    let mut spots = Vec::with_capacity(arriving.len());
     for note in arriving {
         let mut bounds = Bounds::of(note);
-        if note.tags.is_empty()
-            && note.author.is_none()
-            && crate::note_links::linked_notes(c, &note.board_id)?.contains(&note.id)
-        {
-            bounds.height += LINKS_HEIGHT;
+        if note.tags.is_empty() && note.author.is_none() {
+            if !linked_by_board.contains_key(note.board_id.as_str()) {
+                let loaded: std::collections::HashSet<String> =
+                    crate::note_links::linked_notes(c, &note.board_id)?
+                        .into_iter()
+                        .collect();
+                linked_by_board.insert(note.board_id.as_str(), loaded);
+            }
+            if linked_by_board
+                .get(note.board_id.as_str())
+                .is_some_and(|linked| linked.contains(&note.id))
+            {
+                bounds.height += LINKS_HEIGHT;
+            }
         }
         let (x, y) = spot(&taken, (note.width, bounds.height), None, None);
         taken.push(Bounds { x, y, ..bounds });

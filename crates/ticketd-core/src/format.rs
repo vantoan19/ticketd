@@ -277,8 +277,16 @@ impl Schema {
         let path = dir.path().join("template.sqlite3");
         {
             let mut destination = Connection::open(&path)?;
+            destination.execute_batch(
+                "PRAGMA synchronous = OFF;
+                 PRAGMA journal_mode = OFF;
+                 PRAGMA temp_store = MEMORY;",
+            )?;
             let backup = rusqlite::backup::Backup::new(&source, &mut destination)?;
             backup.step(-1)?;
+            drop(backup);
+            destination
+                .execute_batch("PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL;")?;
         }
         Ok(std::fs::read(&path)?)
     }

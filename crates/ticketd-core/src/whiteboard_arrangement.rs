@@ -28,13 +28,16 @@ pub struct Group {
 /// The note columns a board reads for its arrangement: the group, when the board
 /// has it, and each connector whose other end is on the same board.
 pub(crate) const COLUMNS: &str = "
-    CASE WHEN EXISTS(SELECT 1 FROM boards b, json_each(b.groups) g
-                     WHERE b.id = notes.board_id
-                       AND substr(g.value, 1, length(notes.group_id) + 1) = notes.group_id || ' ')
+    CASE WHEN notes.group_id IS NOT NULL
+              AND EXISTS(SELECT 1 FROM boards b, json_each(b.groups) g
+                          WHERE b.id = notes.board_id
+                            AND substr(g.value, 1, length(notes.group_id) + 1) = notes.group_id || ' ')
          THEN group_id END,
-    (SELECT json_group_array(t.id) FROM json_each(notes.connects) c
-       JOIN notes t ON t.id = c.value
-      WHERE t.board_id = notes.board_id AND NOT t.withdrawn AND t.trashed_at IS NULL)";
+    CASE WHEN notes.connects = '[]' THEN '[]'
+         ELSE (SELECT json_group_array(t.id) FROM json_each(notes.connects) c
+                 JOIN notes t ON t.id = c.value
+                WHERE t.board_id = notes.board_id AND NOT t.withdrawn AND t.trashed_at IS NULL)
+    END";
 
 /// A board's groups as stored: `<id> <name>` items.
 fn items(c: &Connection, board_id: &str) -> Result<Vec<String>, Error> {

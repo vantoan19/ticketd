@@ -317,9 +317,50 @@ fn read(connection: &Connection, filter: &str, value: &str) -> Result<Vec<Automa
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    let mut steps = connection.prepare(
-        "SELECT step_id, status, reason, chat_id, started_at, ended_at, EXISTS(SELECT 1 FROM chats WHERE chats.id = chat_id AND automation_run_id IS NOT NULL) FROM automation_run_steps WHERE run_id = ?1 ORDER BY position",
-    )?;
+    let mut steps_by_run: std::collections::HashMap<String, Vec<AutomationRunStep>> =
+        std::collections::HashMap::with_capacity(rows.len());
+    if !rows.is_empty() {
+        let run_ids_json =
+            serde_json::to_string(&rows.iter().map(|row| row.0.as_str()).collect::<Vec<_>>())?;
+        let mut steps_stmt = connection.prepare_cached(
+            "SELECT s.run_id, s.step_id, s.status, s.reason, s.chat_id, s.started_at, s.ended_at,
+                    c.id IS NOT NULL
+               FROM automation_run_steps s
+               LEFT JOIN chats c ON c.id = s.chat_id AND c.automation_run_id IS NOT NULL
+              WHERE s.run_id IN (SELECT value FROM json_each(?1))
+              ORDER BY s.run_id, s.position",
+        )?;
+        let step_rows = steps_stmt
+            .query_map([run_ids_json], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, Option<String>>(6)?,
+                    row.get::<_, bool>(7)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        for (run_id, step_id, status, reason, chat_id, started_at, ended_at, chat_owned) in
+            step_rows
+        {
+            steps_by_run
+                .entry(run_id)
+                .or_default()
+                .push(AutomationRunStep {
+                    step_id,
+                    status: named(status)?,
+                    reason,
+                    chat_id,
+                    chat_owned,
+                    started_at,
+                    ended_at,
+                });
+        }
+    }
     rows.into_iter()
         .map(
             |(
@@ -338,44 +379,9 @@ fn read(connection: &Connection, filter: &str, value: &str) -> Result<Vec<Automa
                 answer,
                 automation_deleted,
             )| {
-                let reached = steps
-                    .query_map([&id], |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, String>(1)?,
-                            row.get::<_, Option<String>>(2)?,
-                            row.get::<_, Option<String>>(3)?,
-                            row.get::<_, String>(4)?,
-                            row.get::<_, Option<String>>(5)?,
-                            row.get::<_, bool>(6)?,
-                        ))
-                    })?
-                    .collect::<Result<Vec<_>, _>>()?;
+                let steps = steps_by_run.remove(&id).unwrap_or_default();
                 Ok(AutomationRun {
-                    steps: reached
-                        .into_iter()
-                        .map(
-                            |(
-                                step_id,
-                                status,
-                                reason,
-                                chat_id,
-                                started_at,
-                                ended_at,
-                                chat_owned,
-                            )| {
-                                Ok(AutomationRunStep {
-                                    step_id,
-                                    status: named(status)?,
-                                    reason,
-                                    chat_id,
-                                    chat_owned,
-                                    started_at,
-                                    ended_at,
-                                })
-                            },
-                        )
-                        .collect::<Result<_, Error>>()?,
+                    steps,
                     id,
                     automation_id,
                     automation_name,
@@ -404,27 +410,23 @@ pub(crate) fn one(connection: &Connection, id: &str) -> Result<AutomationRun, Er
 
 fn facts(connection: &Connection, ticket_id: &str) -> Result<TicketFacts, Error> {
     let project_id = connection
-        .query_row(
-            "SELECT project_id FROM tickets WHERE id = ?1",
-            [ticket_id],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT project_id FROM tickets WHERE id = ?1")?
+        .query_row([ticket_id], |row| row.get(0))
         .optional()?
         .flatten();
     let mut statement =
-        connection.prepare("SELECT tag_name FROM ticket_tags WHERE ticket_id = ?1")?;
+        connection.prepare_cached("SELECT tag_name FROM ticket_tags WHERE ticket_id = ?1")?;
     let tags = statement
         .query_map([ticket_id], |row| row.get(0))?
         .collect::<Result<_, _>>()?;
     // The same rule as the ticket list's source filter: a ticket whose ownership was
     // taken back is local.
     let source = connection
-        .query_row(
+        .prepare_cached(
             "SELECT i.provider FROM external_ownership o JOIN external_identities i ON i.ticket_id = o.ticket_id
              WHERE o.ticket_id = ?1 AND o.authority = 'external'",
-            [ticket_id],
-            |row| row.get(0),
-        )
+        )?
+        .query_row([ticket_id], |row| row.get(0))
         .optional()?
         .unwrap_or_else(|| LOCAL_SOURCE.to_owned());
     Ok(TicketFacts {
@@ -632,7 +634,7 @@ impl Workspace {
         // stays free for everyone else. One a newer ticketd wrote keeps its cursor (see
         // below), so its waiting events would otherwise take the lock on every pass.
         let waiting: Vec<String> = {
-            let mut statement = self.connection.prepare(
+            let mut statement = self.connection.prepare_cached(
                 "SELECT s.automation_id FROM automation_device_state s WHERE EXISTS (SELECT 1 FROM workspace_events e WHERE e.id > s.cursor)",
             )?;
             statement
@@ -641,7 +643,7 @@ impl Workspace {
         };
         let mut readable_waiting = false;
         for automation_id in &waiting {
-            match crate::automations::one(&self.connection, automation_id) {
+            match crate::automations::load_definition(&self.connection, automation_id) {
                 Ok(_) => {
                     readable_waiting = true;
                     break;
@@ -656,7 +658,7 @@ impl Workspace {
         crate::write_scope::run(&self.connection, |transaction| {
             let cursors = {
                 let mut statement = transaction
-                    .prepare("SELECT automation_id, cursor FROM automation_device_state")?;
+                    .prepare_cached("SELECT automation_id, cursor FROM automation_device_state")?;
                 statement
                     .query_map([], |row| {
                         Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
@@ -668,14 +670,17 @@ impl Workspace {
             // kind so later Automations can skip unrelated pages without caching bodies.
             let mut scanned_after = i64::MAX;
             let mut last_by_kind = std::collections::HashMap::new();
+            let mut facts_by_ticket: std::collections::HashMap<String, TicketFacts> =
+                std::collections::HashMap::new();
             for (automation_id, mut cursor) in cursors {
-                let definition = match crate::automations::one(transaction, &automation_id) {
-                    Ok(automation) => automation.definition,
-                    // A definition this build cannot read (made by a newer ticketd) is
-                    // left where it is, cursor and all, and the others still run.
-                    Err(Error::InvalidAutomation(_)) => continue,
-                    Err(error) => return Err(error),
-                };
+                let definition =
+                    match crate::automations::load_definition(transaction, &automation_id) {
+                        Ok(definition) => definition,
+                        // A definition this build cannot read (made by a newer ticketd) is
+                        // left where it is, cursor and all, and the others still run.
+                        Err(Error::InvalidAutomation(_)) => continue,
+                        Err(error) => return Err(error),
+                    };
                 let snapshot = serde_json::to_string(&definition)?;
                 let trigger = definition.trigger.as_ref();
                 let scan_all = cursor < scanned_after;
@@ -694,34 +699,42 @@ impl Workspace {
                         if !matches_trigger(trigger, event) {
                             continue;
                         }
-                        if !definition.conditions.is_empty()
-                            && !facts(transaction, &event.ticket_id)?
-                                .satisfies(&definition.conditions)
-                        {
-                            continue;
+                        if !definition.conditions.is_empty() {
+                            if !facts_by_ticket.contains_key(&event.ticket_id) {
+                                let loaded = facts(transaction, &event.ticket_id)?;
+                                facts_by_ticket.insert(event.ticket_id.clone(), loaded);
+                            }
+                            if !facts_by_ticket
+                                .get(&event.ticket_id)
+                                .is_some_and(|cached| cached.satisfies(&definition.conditions))
+                            {
+                                continue;
+                            }
                         }
                         // The active-run index refuses a second run for the ticket.
-                        created += transaction.execute(
-                        "INSERT OR IGNORE INTO automation_runs (id, automation_id, event_id, event, ticket_id, definition, status) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'queued')",
-                        params![
-                            Uuid::new_v4().to_string(),
-                            automation_id,
-                            event.id,
-                            serde_json::to_string(event)?,
-                            event.ticket_id,
-                            snapshot
-                        ],
-                    )?;
+                        created += transaction
+                            .prepare_cached(
+                                "INSERT OR IGNORE INTO automation_runs (id, automation_id, event_id, event, ticket_id, definition, status) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'queued')",
+                            )?
+                            .execute(params![
+                                Uuid::new_v4().to_string(),
+                                automation_id,
+                                event.id,
+                                serde_json::to_string(event)?,
+                                event.ticket_id,
+                                snapshot
+                            ])?;
                     }
                 }
                 // Folded or expired events can leave gaps after the last retained row.
                 if let Some(last) = last_by_kind.values().max() {
                     cursor = cursor.max(*last);
                 }
-                transaction.execute(
-                "UPDATE automation_device_state SET cursor = ?2 WHERE automation_id = ?1 AND cursor <> ?2",
-                params![automation_id, cursor],
-            )?;
+                transaction
+                    .prepare_cached(
+                        "UPDATE automation_device_state SET cursor = ?2 WHERE automation_id = ?1 AND cursor <> ?2",
+                    )?
+                    .execute(params![automation_id, cursor])?;
             }
             Ok(created)
         })

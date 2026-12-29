@@ -117,12 +117,6 @@ pub(crate) fn migrate(tx: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
-/// Explicit-link mentions plus plain-text Ticket reference mentions resolved when read, so a reference to a
-/// ticket created later appears, and the context graph and link lists always agree.
-/// Explicit ticket-to-Document references (the `ticket_documents` table) join them with the
-/// an empty passage (there is no text to quote) and `explicit` set.
-const DOCUMENT_MENTIONS: &str = "(SELECT source_id, target_id, passage, 0 AS explicit FROM context_mentions UNION SELECT n.source_id, t.id, n.passage, 0 FROM numeric_mentions n JOIN tickets t ON t.reference = n.reference WHERE n.activity = 0 UNION SELECT ticket_id, document_id, '', 1 FROM ticket_documents)";
-
 /// Target-first `FROM` clause for non-activity Ticket links pointing to one Document (`doc_id`),
 /// binding `tickets` under `ticket_alias`.
 ///
@@ -601,18 +595,67 @@ impl Workspace {
         } else {
             id.to_owned()
         };
-        let exists: bool = self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM entities WHERE id = ?1)",
-            [id],
-            |r| r.get(0),
-        )?;
+        let exists: bool = self
+            .connection
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM entities WHERE id = ?1)")?
+            .query_row([id], |r| r.get(0))?;
         if !exists {
             return Err(Error::NotFound(id.to_owned()));
         }
-        let column = if outgoing { "source_id" } else { "target_id" };
         let origin = crate::provenance::projection(crate::provenance::Kind::Document, "t.id", "NULL");
         let link_origin = crate::provenance::projection(crate::provenance::Kind::DocumentLink, "t.id", "s.id");
-        let mut statement = self.connection.prepare(&format!("SELECT m.source_id, m.target_id, s.kind, t.kind, m.passage, COALESCE((SELECT reference FROM tickets WHERE id = s.id), (SELECT {h} FROM documents d WHERE d.id = s.id), (SELECT name FROM plans WHERE id = s.id), s.id), COALESCE((SELECT reference FROM tickets WHERE id = t.id), (SELECT {h} FROM documents d WHERE d.id = t.id), (SELECT name FROM plans WHERE id = t.id), t.id), m.activity_id , COALESCE((SELECT trashed FROM documents WHERE id = s.id), (SELECT trashed FROM tickets WHERE id = s.id), 0), COALESCE((SELECT trashed FROM documents WHERE id = t.id), (SELECT trashed FROM tickets WHERE id = t.id), 0), m.explicit, {origin}, CASE WHEN m.explicit THEN {link_origin} END, (SELECT created_at FROM documents WHERE id = t.id) FROM (SELECT source_id, target_id, passage, NULL AS activity_id, explicit FROM {mentions} UNION ALL SELECT a.ticket_id, m.target_id, m.passage, m.activity_id, 0 FROM activity_mentions m JOIN activities a ON a.id = m.activity_id) m JOIN entities s ON s.id = m.source_id JOIN entities t ON t.id = m.target_id WHERE m.{column} = ?1 ORDER BY m.source_id, m.target_id, m.passage LIMIT ?2 OFFSET ?3", h = crate::documents::HEADING, mentions = DOCUMENT_MENTIONS))?;
+        let mentions_union = if outgoing {
+            "SELECT source_id, target_id, passage, NULL AS activity_id, 0 AS explicit \
+               FROM context_mentions WHERE source_id = ?1 \
+             UNION \
+             SELECT n.source_id, t.id, n.passage, NULL AS activity_id, 0 AS explicit \
+               FROM numeric_mentions n JOIN tickets t ON t.reference = n.reference \
+              WHERE n.activity = 0 AND n.source_id = ?1 \
+             UNION \
+             SELECT ticket_id, document_id, '', NULL AS activity_id, 1 AS explicit \
+               FROM ticket_documents WHERE ticket_id = ?1 \
+             UNION ALL \
+             SELECT a.ticket_id, m.target_id, m.passage, m.activity_id, 0 AS explicit \
+               FROM activity_mentions m JOIN activities a ON a.id = m.activity_id \
+              WHERE a.ticket_id = ?1"
+        } else {
+            "SELECT source_id, target_id, passage, NULL AS activity_id, 0 AS explicit \
+               FROM context_mentions WHERE target_id = ?1 \
+             UNION \
+             SELECT n.source_id, t.id, n.passage, NULL AS activity_id, 0 AS explicit \
+               FROM tickets t JOIN numeric_mentions n ON n.reference = t.reference \
+              WHERE n.activity = 0 AND t.id = ?1 \
+             UNION \
+             SELECT ticket_id, document_id, '', NULL AS activity_id, 1 AS explicit \
+               FROM ticket_documents WHERE document_id = ?1 \
+             UNION ALL \
+             SELECT a.ticket_id, m.target_id, m.passage, m.activity_id, 0 AS explicit \
+               FROM activity_mentions m JOIN activities a ON a.id = m.activity_id \
+              WHERE m.target_id = ?1"
+        };
+        let mut statement = self.connection.prepare_cached(&format!(
+            "WITH page AS MATERIALIZED ( \
+                 SELECT m.source_id, m.target_id, m.passage, m.activity_id, m.explicit \
+                   FROM ({mentions_union}) m \
+                   JOIN entities s ON s.id = m.source_id \
+                   JOIN entities t ON t.id = m.target_id \
+                  ORDER BY m.source_id, m.target_id, m.passage \
+                  LIMIT ?2 OFFSET ?3 \
+             ) \
+             SELECT m.source_id, m.target_id, s.kind, t.kind, m.passage, \
+                    COALESCE((SELECT reference FROM tickets WHERE id = s.id), (SELECT {h} FROM documents d WHERE d.id = s.id), (SELECT name FROM plans WHERE id = s.id), s.id), \
+                    COALESCE((SELECT reference FROM tickets WHERE id = t.id), (SELECT {h} FROM documents d WHERE d.id = t.id), (SELECT name FROM plans WHERE id = t.id), t.id), \
+                    m.activity_id, \
+                    COALESCE((SELECT trashed FROM documents WHERE id = s.id), (SELECT trashed FROM tickets WHERE id = s.id), 0), \
+                    COALESCE((SELECT trashed FROM documents WHERE id = t.id), (SELECT trashed FROM tickets WHERE id = t.id), 0), \
+                    m.explicit, {origin}, CASE WHEN m.explicit THEN {link_origin} END, \
+                    (SELECT created_at FROM documents WHERE id = t.id) \
+               FROM page m \
+               JOIN entities s ON s.id = m.source_id \
+               JOIN entities t ON t.id = m.target_id \
+              ORDER BY m.source_id, m.target_id, m.passage",
+            h = crate::documents::HEADING
+        ))?;
         let links = statement
             .query_map(params![id, limit.clamp(1, 100), offset], |r| {
                 Ok(ContextLink {

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::whiteboard_arrangement::set_connector;
 use crate::whiteboard_trash::writable;
 use crate::whiteboards::{Note, free_spots, insert_board};
-use crate::{Error, Workspace, note_tags, write_scope};
+use crate::{Error, Workspace, write_scope};
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A board whose name has the words.
@@ -164,36 +164,76 @@ impl Workspace {
             return Ok(found);
         }
         let boards = self.boards()?;
-        let mut totals = self.connection.prepare(&format!(
-            "SELECT COUNT(*), MAX({CHANGED}) FROM notes
-             WHERE board_id = ?1 AND NOT withdrawn AND trashed_at IS NULL"
-        ))?;
-        for board in &boards {
-            if !board.name.to_lowercase().contains(&words) {
-                continue;
-            }
-            let (count, changed): (i64, Option<String>) =
-                totals.query_row([&board.id], |row| Ok((row.get(0)?, row.get(1)?)))?;
-            found.boards.push(BoardMatch {
-                id: board.id.clone(),
-                name: board.name.clone(),
-                count,
-                changed_at: changed.unwrap_or_else(|| board.created_at.clone()),
-            });
+        if boards.is_empty() {
+            return Ok(found);
         }
-        let mut statement = self.connection.prepare(&format!(
-            "SELECT id, board_id, body, {CHANGED} AS changed, {} FROM notes
-             WHERE NOT withdrawn AND trashed_at IS NULL
-             ORDER BY changed DESC, created_at DESC, rowid DESC",
-            note_tags::COLUMN
+        let board_by_id: std::collections::HashMap<&str, &crate::Board> = boards
+            .iter()
+            .map(|board| (board.id.as_str(), board))
+            .collect();
+        let matching_board_ids: Vec<&str> = boards
+            .iter()
+            .filter(|board| board.name.to_lowercase().contains(&words))
+            .map(|board| board.id.as_str())
+            .collect();
+        if !matching_board_ids.is_empty() {
+            let ids_json = serde_json::to_string(&matching_board_ids)?;
+            let mut totals_by_board: std::collections::HashMap<String, (i64, Option<String>)> =
+                std::collections::HashMap::with_capacity(matching_board_ids.len());
+            let mut totals = self.connection.prepare_cached(&format!(
+                "SELECT board_id, COUNT(*), MAX({CHANGED})
+                   FROM notes
+                  WHERE board_id IN (SELECT value FROM json_each(?1))
+                    AND NOT withdrawn AND trashed_at IS NULL
+                  GROUP BY board_id"
+            ))?;
+            let mut rows = totals.query([ids_json])?;
+            while let Some(row) = rows.next()? {
+                totals_by_board.insert(row.get(0)?, (row.get(1)?, row.get(2)?));
+            }
+            for board in &boards {
+                if !board.name.to_lowercase().contains(&words) {
+                    continue;
+                }
+                let (count, changed) = totals_by_board.remove(&board.id).unwrap_or((0, None));
+                found.boards.push(BoardMatch {
+                    id: board.id.clone(),
+                    name: board.name.clone(),
+                    count,
+                    changed_at: changed.unwrap_or_else(|| board.created_at.clone()),
+                });
+            }
+        }
+        let active_board_ids_json = serde_json::to_string(
+            &boards
+                .iter()
+                .map(|board| board.id.as_str())
+                .collect::<Vec<_>>(),
+        )?;
+        let mut statement = self.connection.prepare_cached(&format!(
+            "SELECT id, board_id, body, {CHANGED} AS changed
+               FROM notes
+              WHERE board_id IN (SELECT value FROM json_each(?1))
+                AND NOT withdrawn AND trashed_at IS NULL
+              ORDER BY changed DESC, created_at DESC, rowid DESC"
         ))?;
-        let mut rows = statement.query([])?;
+        let mut rows = statement.query([active_board_ids_json])?;
         while let Some(row) = rows.next()? {
             let board_id: String = row.get(1)?;
-            let Some(board) = boards.iter().find(|board| board.id == board_id) else {
+            let Some(board) = board_by_id.get(board_id.as_str()) else {
                 continue;
             };
             let body: String = row.get(2)?;
+            // Sound plain-text pre-check: skip Markdown parsing when no inline markup chars appear
+            // and the raw lowercased text cannot contain `words`.
+            if !body
+                .as_bytes()
+                .iter()
+                .any(|&b| matches!(b, b'*' | b'_' | b'`' | b'[' | b'~' | b'\\' | b'&' | b'<'))
+                && !body.to_lowercase().contains(&words)
+            {
+                continue;
+            }
             let Some(line) = plain_lines(&body)
                 .into_iter()
                 .find(|line| line.to_lowercase().contains(&words))
@@ -206,8 +246,38 @@ impl Workspace {
                 board: board.name.clone(),
                 line: around(&line, &words),
                 changed_at: row.get(3)?,
-                tags: note_tags::from_column(row.get(4)?),
+                tags: Vec::new(),
             });
+        }
+        drop(rows);
+        drop(statement);
+        if !found.notes.is_empty() {
+            let note_ids_json = serde_json::to_string(
+                &found
+                    .notes
+                    .iter()
+                    .map(|note| note.id.as_str())
+                    .collect::<Vec<_>>(),
+            )?;
+            let mut tags_by_note: std::collections::HashMap<String, Vec<String>> =
+                std::collections::HashMap::with_capacity(found.notes.len());
+            let mut tag_stmt = self.connection.prepare_cached(
+                "SELECT note_id, tag_name FROM note_tags
+                  WHERE note_id IN (SELECT value FROM json_each(?1))
+                  ORDER BY note_id, rowid",
+            )?;
+            let mut tag_rows = tag_stmt.query([note_ids_json])?;
+            while let Some(row) = tag_rows.next()? {
+                tags_by_note
+                    .entry(row.get(0)?)
+                    .or_default()
+                    .push(row.get(1)?);
+            }
+            for note in &mut found.notes {
+                if let Some(tags) = tags_by_note.remove(&note.id) {
+                    note.tags = tags;
+                }
+            }
         }
         Ok(found)
     }

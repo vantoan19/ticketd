@@ -742,12 +742,10 @@ pub(crate) fn enabled_using_status(
     connection: &Connection,
     status: &str,
 ) -> Result<Vec<String>, Error> {
-    Ok(load(connection, None)?
+    Ok(load_definitions(connection, true, None)?
         .into_iter()
-        .filter(|automation| {
-            automation.enabled && named_statuses(&automation.definition).contains(&status)
-        })
-        .map(|automation| automation.id)
+        .filter(|(_, definition)| named_statuses(definition).contains(&status))
+        .map(|(id, _)| id)
         .collect())
 }
 
@@ -781,6 +779,49 @@ pub(crate) fn has_newer_shape(body: &str) -> bool {
         .and_then(|rest| rest.strip_suffix(FENCE))
         .and_then(|json| serde_json::from_str::<Stored>(json).ok())
         .is_some_and(|stored| stored.schema_version > FIRST_SCHEMA_VERSION)
+}
+
+/// Decoded definition of one non-trashed Automation without loading validation tables.
+pub(crate) fn load_definition(
+    connection: &Connection,
+    id: &str,
+) -> Result<AutomationDefinition, Error> {
+    let found: Option<(String, String)> = connection
+        .prepare_cached("SELECT name, definition FROM automations WHERE id = ?1 AND trashed = 0")?
+        .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    let (name, stored) = found.ok_or_else(|| Error::AutomationNotFound(id.to_owned()))?;
+    decode(name, &stored)
+}
+
+/// Decoded definitions of non-trashed Automations, newest first, without loading
+/// validation tables (`automation_agents` / `project_statuses`) or computing `problems`.
+pub(crate) fn load_definitions(
+    connection: &Connection,
+    only_enabled: bool,
+    id: Option<&str>,
+) -> Result<Vec<(String, AutomationDefinition)>, Error> {
+    let mut statement = connection.prepare_cached(
+        "SELECT a.id, a.name, a.definition
+           FROM automations a
+           LEFT JOIN automation_device_state d ON d.automation_id = a.id
+          WHERE a.trashed = 0
+            AND (?1 = 0 OR d.automation_id IS NOT NULL)
+            AND (?2 IS NULL OR a.id = ?2)
+          ORDER BY a.rowid DESC",
+    )?;
+    let rows = statement
+        .query_map(params![only_enabled, id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    rows.into_iter()
+        .map(|(id, name, stored)| Ok((id, decode(name, &stored)?)))
+        .collect()
 }
 
 /// The Automations that are not deleted, newest first, or only the one with `id`.
@@ -934,11 +975,25 @@ pub(crate) fn one(connection: &Connection, id: &str) -> Result<Automation, Error
 
 /// The names of the Automations with a step that runs this agent, newest first.
 pub(crate) fn using_agent(connection: &Connection, agent: &str) -> Result<Vec<String>, Error> {
-    Ok(load(connection, None)?
+    Ok(load_definitions(connection, false, None)?
         .into_iter()
-        .filter(|automation| uses_agent(&automation.definition.steps, agent))
-        .map(|automation| automation.definition.name)
+        .filter(|(_, definition)| uses_agent(&definition.steps, agent))
+        .map(|(_, definition)| definition.name)
         .collect())
+}
+
+fn collect_step_agents(steps: &[Step], agents: &mut HashSet<String>) {
+    for step in steps {
+        if let StepAction::RunAgent {
+            agent_id: Some(id), ..
+        } = &step.action
+        {
+            agents.insert(id.clone());
+        }
+        for path in step.action.paths() {
+            collect_step_agents(path, agents);
+        }
+    }
 }
 
 /// The Agents run by an Automation that works on the tickets of `project_id`: one
@@ -947,27 +1002,14 @@ pub(crate) fn agents_for_project(
     connection: &Connection,
     project_id: Option<&str>,
 ) -> Result<HashSet<String>, Error> {
-    fn collect(steps: &[Step], agents: &mut HashSet<String>) {
-        for step in steps {
-            if let StepAction::RunAgent {
-                agent_id: Some(id), ..
-            } = &step.action
-            {
-                agents.insert(id.clone());
-            }
-            for path in step.action.paths() {
-                collect(path, agents);
-            }
-        }
-    }
     let mut agents = HashSet::new();
-    for automation in load(connection, None)? {
-        let applies = automation.definition.conditions.iter().all(|condition| {
+    for (_, definition) in load_definitions(connection, false, None)? {
+        let applies = definition.conditions.iter().all(|condition| {
             !matches!(condition, Condition::Project { any_of }
                 if !any_of.iter().any(|id| Some(id.as_str()) == project_id))
         });
         if applies {
-            collect(&automation.definition.steps, &mut agents);
+            collect_step_agents(&definition.steps, &mut agents);
         }
     }
     Ok(agents)
@@ -1025,13 +1067,33 @@ impl Workspace {
     /// A new Automation with the same trigger, conditions and steps, named as a
     /// copy: "Triage copy", then "Triage copy 2", also when a copy is copied. Like
     /// any new Automation it is off, whatever the original is.
+    /// Names of non-trashed Automations using each agent ID, newest first.
+    pub fn automation_agent_usage(
+        &self,
+    ) -> Result<std::collections::HashMap<String, Vec<String>>, Error> {
+        let mut usage: std::collections::HashMap<String, Vec<String>> =
+            std::collections::HashMap::new();
+        for (_, definition) in load_definitions(&self.connection, false, None)? {
+            let mut agents = HashSet::new();
+            collect_step_agents(&definition.steps, &mut agents);
+            for agent_id in agents {
+                usage
+                    .entry(agent_id)
+                    .or_default()
+                    .push(definition.name.clone());
+            }
+        }
+        Ok(usage)
+    }
+
     pub fn duplicate_automation(&mut self, id: &str) -> Result<Automation, Error> {
-        let mut definition = one(&self.connection, id)?.definition;
+        let mut definition = load_definition(&self.connection, id)?;
         if !definition.name.is_empty() {
-            let taken: HashSet<String> = load(&self.connection, None)?
-                .into_iter()
-                .map(|automation| automation.definition.name)
-                .collect();
+            let taken: HashSet<String> = self
+                .connection
+                .prepare_cached("SELECT name FROM automations WHERE trashed = 0")?
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
             definition.name = copy_name(&definition.name, &taken);
         }
         // Step ids only have to be unique within one Automation, so the copy keeps them.
