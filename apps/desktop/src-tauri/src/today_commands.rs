@@ -1,6 +1,9 @@
 use super::{BridgeFailure, open_workspace};
+use crate::chat_commands::ChatBridge;
+use crate::chats::{ChatFailure, TodayGiveInput, TodayGiven, TodayStartStatus};
 use chrono::{Local, TimeZone};
 use serde::Serialize;
+use tauri::State;
 use ticketd_core::{
     WriteRequest, WriteResult,
     today::{TodayAction, TodayBucket, TodayChange, TodayChoices, TodayRow, TodayTarget},
@@ -110,7 +113,25 @@ fn today_batch(
     }
 }
 
+#[tauri::command]
+async fn today_give(
+    bridge: State<'_, ChatBridge>,
+    input: TodayGiveInput,
+) -> Result<TodayGiven, ChatFailure> {
+    bridge.chats().give_today(input).await
+}
+
+#[tauri::command]
+fn today_give_status(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+) -> Result<TodayStartStatus, ChatFailure> {
+    bridge.chats().today_start_status(&chat_id)
+}
+
 command_family![
+    today_give,
+    today_give_status: blocking,
     today_convert: blocking,
     today_add_many: blocking,
     today_undo_many: blocking,

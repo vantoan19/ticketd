@@ -933,6 +933,9 @@ pub struct Summary {
     pub model: Option<String>,
     pub turn_running: bool,
     pub tracked_main_turn: bool,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub today_todo_id: Option<String>,
     pub legacy_ticket_request: Option<ChatInteractionKind>,
     pub first_ticket: Option<String>,
     /// The Chat's Project, as the header names its folder's Project.
@@ -4061,6 +4064,7 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         model: main_agent_model(live),
         turn_running: chat.active_turn.is_some() && live.activity != Activity::Idle,
         tracked_main_turn: false,
+        today_todo_id: None,
         legacy_ticket_request: None,
         first_ticket: around.links.iter().find_map(|link| match link {
             LinkedRecord::Ticket { reference, .. } => Some(reference.clone()),

@@ -261,6 +261,7 @@ export const chatSummarySchema = z.object({
   model: z.string().nullish(),
   turn_running: z.boolean().optional(),
   tracked_main_turn: z.boolean().optional(),
+  today_todo_id: z.string().optional(),
   legacy_ticket_request: z.enum(["approval", "question"]).nullish(),
   first_ticket: z.string().nullish(),
   project: projectRefSchema.nullish(),

@@ -8,6 +8,10 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+  ChatClientContext,
+  unavailableChatClient,
+} from "@/features/chats/client";
 import { Today } from "./Today";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import {
@@ -23,6 +27,8 @@ afterEach(cleanup);
 
 const bridge = vi.hoisted(() => ({
   list: vi.fn(),
+  give: vi.fn(),
+  giveStatus: vi.fn(),
   write: vi.fn(),
   choices: vi.fn<typeof import("@/lib/api/today").todayClient.choices>(),
 }));
@@ -259,4 +265,74 @@ test("shows five choices and then ten more and leaves Choose tickets open after 
     expect.any(String),
   );
   expect(screen.getByRole("list", { name: "Available tickets" })).toBeTruthy();
+});
+test("a written to-do can be given away and undone before it reaches the Chat host", async () => {
+  bridge.list.mockResolvedValue({
+    day: "2026-12-29",
+    rows: [
+      {
+        todo: {
+          id: "print",
+          target: { type: "text", words: "Call the printer" },
+          bucket: { date: "2026-12-29" },
+          origin: { actor: null },
+          note: "Ask for Ava",
+        },
+        source: { title: "Call the printer" },
+        tick: null,
+      },
+    ],
+  });
+  renderTodayGiving();
+  const give = await screen.findByRole("button", {
+    name: "Give Call the printer to an agent",
+  });
+  fireEvent.keyDown(give, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Codex" }));
+  expect(screen.getByText("Starting Codex…")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(screen.queryByText("Starting Codex…")).toBeNull();
+  expect(bridge.give).not.toHaveBeenCalled();
+});
+
+function renderTodayGiving() {
+  const chat = new Proxy(unavailableChatClient, {
+    get(client, property, receiver) {
+      if (property === "harnesses")
+        return async () => [{ id: "codex", name: "Codex" }];
+      return Reflect.get(client, property, receiver);
+    },
+  });
+  return render(
+    <ChatClientContext.Provider value={chat}>
+      <Today />
+    </ChatClientContext.Provider>,
+    { wrapper: TestReads },
+  );
+}
+
+test("an exact mention gives away the text while an unknown name stays in the to-do", async () => {
+  const day = "2026-12-29";
+  bridge.list.mockResolvedValue({ day, rows: [] });
+  bridge.write.mockImplementation((action) =>
+    Promise.resolve({
+      todo: { id: "new", target: action.target },
+    }),
+  );
+  renderTodayGiving();
+  const field = await screen.findByRole("textbox", { name: "Add a to-do" });
+  fireEvent.change(field, { target: { value: "Print a draft @Codex" } });
+  await screen.findByRole("button", { name: "Codex" });
+  await act(async () => fireEvent.keyDown(field, { key: "Enter" }));
+  expect(bridge.write.mock.calls[0]?.[0]).toMatchObject({
+    operation: "add",
+    target: { type: "text", words: "Print a draft" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  fireEvent.change(field, { target: { value: "Email @unknown" } });
+  await act(async () => fireEvent.keyDown(field, { key: "Enter" }));
+  expect(bridge.write.mock.calls[1]?.[0]).toMatchObject({
+    target: { type: "text", words: "Email @unknown" },
+  });
+  expect(bridge.give).not.toHaveBeenCalled();
 });

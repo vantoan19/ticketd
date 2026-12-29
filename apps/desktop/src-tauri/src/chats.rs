@@ -43,6 +43,8 @@ use crate::folder_probe;
 mod advice;
 pub(crate) use advice::tend_advice;
 mod participation;
+mod today;
+pub(crate) use today::{TodayGiveInput, TodayGiven, TodayStartStatus};
 mod readiness;
 use crate::ticket_agents::{self, TicketAgentView};
 pub use participation::{
@@ -1082,6 +1084,17 @@ fn folder_users(workspace: &Workspace) -> Result<Vec<Chat>, ticketd_core::Error>
     let mut chats = workspace.list_chats(ChatListFilter::Active)?;
     chats.extend(workspace.list_chats(ChatListFilter::Archived)?);
     Ok(chats)
+}
+
+fn visible_today_chat(
+    chat: &Chat,
+    starts: &HashMap<String, (String, bool)>,
+    live: &HashMap<String, ChatLive>,
+) -> bool {
+    starts.get(&chat.id).is_none_or(|(_, spoke)| *spoke)
+        || live
+            .get(&chat.id)
+            .is_some_and(|state| state.activity == Activity::WaitingForYou)
 }
 
 fn first_line_if_cut(
@@ -2245,11 +2258,15 @@ impl Chats {
 
     fn summaries(&self, filter: ChatListFilter) -> Outcome<Vec<Summary>> {
         let workspace = self.workspace()?;
-        let chats = workspace.list_chats(filter)?;
+        let mut chats = workspace.list_chats(filter)?;
         if chats.is_empty() {
             return Ok(Vec::new());
         }
         let live = self.live_states();
+        if filter != ChatListFilter::Trashed {
+            let starts = workspace.today_chat_rows()?;
+            chats.retain(|chat| visible_today_chat(chat, &starts, &live));
+        }
         let projects = workspace.list_projects()?;
         self.summaries_for(&workspace, &chats, &projects, &live)
     }
@@ -2268,9 +2285,12 @@ impl Chats {
         // workspace holds enough Chats for the list to feel slow.
         let mut summaries = Vec::with_capacity(chats.len());
         let tickets = workspace.chat_list_tickets(chats)?;
+        let today = workspace.today_chat_rows()?;
         for (chat, tickets) in chats.iter().zip(tickets) {
             let live = live.get(&chat.id).cloned().unwrap_or_else(ChatLive::idle);
-            summaries.push(self.summary(workspace, chat, projects, &live, Some(tickets))?);
+            let mut summary = self.summary(workspace, chat, projects, &live, Some(tickets))?;
+            summary.today_todo_id = today.get(&chat.id).map(|(row, _)| row.clone());
+            summaries.push(summary);
         }
         Ok(summaries)
     }
@@ -2392,12 +2412,13 @@ impl Chats {
             changed.into_iter().map(|(chat_id, _)| chat_id).collect()
         };
         let users = folder_users(&workspace)?;
+        let today = workspace.today_chat_rows()?;
         let trashed = workspace.list_chats(ChatListFilter::Trashed)?;
         let mut kept = HashMap::new();
         let mut row = |chat: &Chat| -> Outcome<Summary> {
             let live = live.get(&chat.id).cloned().unwrap_or_else(ChatLive::idle);
             let checked = self.checked(&chat.id);
-            let summary = match built.rows.remove(&chat.id) {
+            let mut summary = match built.rows.remove(&chat.id) {
                 Some(mut row)
                     if !changed.contains(&chat.id)
                         && row.live == live
@@ -2410,6 +2431,7 @@ impl Chats {
                 }
                 _ => self.summary(&workspace, chat, &projects, &live, None)?,
             };
+            summary.today_todo_id = today.get(&chat.id).map(|(row, _)| row.clone());
             kept.insert(
                 chat.id.clone(),
                 BuiltRow {
@@ -2420,7 +2442,11 @@ impl Chats {
             );
             Ok(summary)
         };
-        let rows = users.iter().map(&mut row).collect::<Outcome<Vec<_>>>()?;
+        let rows = users
+            .iter()
+            .filter(|chat| visible_today_chat(chat, &today, &live))
+            .map(&mut row)
+            .collect::<Outcome<Vec<_>>>()?;
         let trashed = trashed.iter().map(&mut row).collect::<Outcome<Vec<_>>>()?;
         *built = BuiltRows {
             workspace: generation,
@@ -2474,16 +2500,23 @@ impl Chats {
     pub fn list_attention(&self) -> Outcome<AttentionChats> {
         self.host()?;
         let workspace = self.workspace()?;
+        let live = self.live_states();
+        let today = workspace.today_chat_rows()?;
         let mut chats = workspace.list_chats(ChatListFilter::Active)?;
+        chats.retain(|chat| visible_today_chat(chat, &today, &live));
         let active_count = chats.len();
-        chats.extend(workspace.list_chats(ChatListFilter::Archived)?);
+        chats.extend(
+            workspace
+                .list_chats(ChatListFilter::Archived)?
+                .into_iter()
+                .filter(|chat| visible_today_chat(chat, &today, &live)),
+        );
         if chats.is_empty() {
             return Ok(AttentionChats {
                 active: Vec::new(),
                 archived: Vec::new(),
             });
         }
-        let live = self.live_states();
         let projects = workspace.list_projects()?;
         let mut active = self.summaries_for(&workspace, &chats, &projects, &live)?;
         let archived = active.split_off(active_count);
@@ -2662,7 +2695,7 @@ impl Chats {
     /// Creates a Chat and sends its first message. Repeating `command_id` finds the Chat
     /// and the message an earlier try saved instead of making them again.
     pub async fn create(self: &Arc<Self>, input: NewChatInput) -> Outcome<Created> {
-        self.create_following(input, None).await
+        self.create_following(input, None, None).await
     }
 
     /// [`Chats::create`] for a Chat that may continue another with an Agent.
@@ -2670,6 +2703,7 @@ impl Chats {
         self: &Arc<Self>,
         input: NewChatInput,
         follows: Option<participation::Follows>,
+        today: Option<(uuid::Uuid, Option<String>)>,
     ) -> Outcome<Created> {
         let generation = lock(&self.restore_state).generation;
         let host = self.host()?;
@@ -2986,6 +3020,15 @@ impl Chats {
         if let Some(board) = &input.board {
             self.workspace()?.set_chat_board(&chat.id, board)?;
         }
+        if let Some((request, agent)) = &today {
+            let mut workspace = self.workspace()?;
+            workspace.bind_today_chat_start(*request, &chat.id)?;
+            if follows.is_none()
+                && let Some(agent) = agent
+            {
+                workspace.prepare_chat_input(&first, &chat.id, Some(agent), &[])?;
+            }
+        }
         match follows {
             Some(participation::Follows::Chat {
                 chat_id,
@@ -3026,7 +3069,7 @@ impl Chats {
                     failed(format!("The agent couldn’t start. {error}"))
                         .with_worktree(id, &chat.execution_folder)
                 })?;
-        } else if on_ticket {
+        } else if on_ticket || today.is_some() {
             // A start says why the Agent couldn't start, so its app opens first.
             host.prepare_first_send(&chat.id, picks)
                 .await
@@ -4382,6 +4425,11 @@ impl Chats {
             .map(|host| host.live())
             .unwrap_or_default();
         let projects = workspace.list_projects()?;
+        let today = workspace.today_chat_rows()?;
+        let relevant_chats: Vec<_> = relevant_chats
+            .into_iter()
+            .filter(|chat| visible_today_chat(chat, &today, &live_map))
+            .collect();
         let summaries = self.summaries_for(&workspace, &relevant_chats, &projects, &live_map)?;
         let by_id: HashMap<String, Summary> = summaries
             .iter()

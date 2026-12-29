@@ -7,6 +7,7 @@ import {
   type DragEventHandler,
   type KeyboardEventHandler,
   type RefCallback,
+  type ReactNode,
 } from "react";
 import { Button } from "@/components/ui/button";
 import { ContextMenuItem } from "@/components/ui/context-menu";
@@ -25,6 +26,8 @@ export function TodayTodo({
   disabled,
   busy,
   error,
+  give,
+  giveStatus,
   titleRef,
   onToggle,
   onClose,
@@ -47,6 +50,8 @@ export function TodayTodo({
   disabled: boolean;
   busy: boolean;
   error: string | undefined;
+  give?: ReactNode;
+  giveStatus?: ReactNode;
   titleRef: RefCallback<HTMLButtonElement>;
   onToggle: () => void;
   onClose: () => void;
@@ -247,6 +252,11 @@ export function TodayTodo({
             )}
           </button>
           <div className="flex items-center gap-2">
+            {give && (
+              <div className={expanded ? undefined : "hidden sm:block"}>
+                {give}
+              </div>
+            )}
             {link && (
               <Button
                 type="button"
@@ -358,6 +368,9 @@ export function TodayTodo({
               )}
             </div>
           </div>
+        )}
+        {giveStatus && (
+          <div className="today-row-details pb-2">{giveStatus}</div>
         )}
         {(error || linkError) && (
           <p
