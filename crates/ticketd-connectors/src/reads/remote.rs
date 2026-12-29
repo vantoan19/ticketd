@@ -163,7 +163,7 @@ use std::{
 
 use reqwest::Client;
 use rmcp::{
-    RoleClient, ServiceError, ServiceExt,
+    RoleClient, ServiceError,
     model::{CallToolRequestParams, CallToolResponse, Tool},
     service::RunningService,
     transport::{
@@ -181,7 +181,7 @@ use ticketd_core::{
 };
 
 use super::{OpenWorkspace, ReadPermit, ReadServer, changed_tool};
-use crate::linear::RESPONSE_LIMIT;
+use crate::{linear::RESPONSE_LIMIT, setup_mcp::serve_hosted};
 use ticketd_core::plugins::ReadFault;
 
 use mcp::{
@@ -243,23 +243,24 @@ pub(super) async fn open_line(
         .build()
         .map_err(|_| unavailable())?;
     tokio::time::timeout(DISCOVERY_TIMEOUT, async {
-        let transport = StreamableHttpClientTransport::with_client(
-            GuardedClient {
-                client,
-                tool_connector: platform_connector().map_err(|_| unavailable())?,
-                default_headers,
-                permit: permit.clone(),
-                credentials,
-                inventory_changed: inventory_changed.clone(),
-                write,
-                adapter: adapter.clone(),
-            },
-            config,
-        );
-        let line = InventoryClient(inventory_changed.clone())
-            .serve(transport)
-            .await
-            .map_err(initialize_fault)?;
+        let guarded = GuardedClient {
+            client,
+            tool_connector: platform_connector().map_err(|_| unavailable())?,
+            default_headers,
+            permit: permit.clone(),
+            credentials,
+            inventory_changed: inventory_changed.clone(),
+            write,
+            adapter: adapter.clone(),
+        };
+        let line = serve_hosted(|| {
+            (
+                InventoryClient(inventory_changed.clone()),
+                StreamableHttpClientTransport::with_client(guarded.clone(), config.clone()),
+            )
+        })
+        .await
+        .map_err(initialize_fault)?;
         let tools = inventory(&line).await?;
         if inventory_changed.load(Ordering::Acquire) {
             return Err(changed_tool().into());

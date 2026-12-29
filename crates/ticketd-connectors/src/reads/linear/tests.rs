@@ -45,6 +45,7 @@ const REFRESH: &str = "planted_fixture_refresh";
 struct Service {
     mode: AtomicUsize,
     requested: AtomicUsize,
+    discovered: AtomicUsize,
     called: AtomicUsize,
     refreshed: AtomicUsize,
     writes: AtomicUsize,
@@ -74,6 +75,8 @@ const WRITE_PAUSE_BEFORE_SEND: usize = 17;
 const LINEAR_SAVES: usize = 18;
 const WRITE_SWITCHED_TASK: usize = 19;
 const INITIALIZE_AUTH: usize = 20;
+const INITIALIZE_UNSUPPORTED: usize = 21;
+const INITIALIZE_WRONG_ID: usize = 22;
 
 struct Fixture {
     _directory: tempfile::TempDir,
@@ -583,6 +586,34 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
     let mode = service.mode.load(Ordering::SeqCst);
     let (status, extra, response) = match request["method"].as_str().unwrap() {
         "initialize" if mode == INITIALIZE_AUTH => ("401 Unauthorized", "", KEY.into()),
+        "initialize" if matches!(mode, INITIALIZE_UNSUPPORTED | INITIALIZE_WRONG_ID) => (
+            "200 OK",
+            "",
+            json!({
+                "jsonrpc": "2.0",
+                "id": if mode == INITIALIZE_WRONG_ID { json!("unknown") } else { id.clone() },
+                "error": {"code": -32601, "message": "Method not found"}
+            })
+            .to_string(),
+        ),
+        "server/discover" => {
+            service.discovered.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(
+                request["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"],
+                "2026-07-28"
+            );
+            (
+                "200 OK",
+                "",
+                rpc(serde_json::to_value(rmcp::model::DiscoverResult::new(
+                    vec![rmcp::model::ProtocolVersion::V_2026_07_28],
+                    rmcp::model::ServerCapabilities::builder()
+                        .enable_tools()
+                        .build(),
+                ))
+                .unwrap()),
+            )
+        }
         "initialize" => (
             "200 OK",
             if mode == WRITE_SESSION {
@@ -621,7 +652,7 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
                 {"name": "save_issue", "inputSchema": linear_save_shape().input},
             ]})),
         ),
-        "tools/list" if mode >= WRITE_AUTH => {
+        "tools/list" if (WRITE_AUTH..INITIALIZE_AUTH).contains(&mode) => {
             if mode == WRITE_PAUSE_BEFORE_SEND {
                 service.entered.notify_one();
                 service.release.notified().await;
@@ -1068,6 +1099,38 @@ async fn a_change_without_a_connection_has_a_durable_connect_step() {
 }
 
 #[tokio::test]
+async fn hosted_mcp_discovers_only_after_a_verified_initialize_refusal() {
+    let fixture = Fixture::new().await;
+    let client = crate::setup_mcp::setup_client().unwrap();
+    fixture
+        .service
+        .mode
+        .store(INITIALIZE_WRONG_ID, Ordering::SeqCst);
+    let inspect = async |_: &rmcp::Peer<rmcp::RoleClient>, tools: Vec<rmcp::model::Tool>| Ok(tools);
+    assert!(
+        crate::setup_mcp::inspect(&client, fixture.address, KEY, inspect)
+            .await
+            .is_err()
+    );
+    assert_eq!(fixture.service.discovered.load(Ordering::SeqCst), 0);
+
+    fixture
+        .service
+        .mode
+        .store(INITIALIZE_UNSUPPORTED, Ordering::SeqCst);
+    let tools = crate::setup_mcp::inspect(&client, fixture.address, KEY, inspect)
+        .await
+        .unwrap();
+    assert!(tools.iter().any(|tool| tool.name == "get_issue"));
+    assert_eq!(fixture.service.discovered.load(Ordering::SeqCst), 1);
+
+    fixture.connect_key().await;
+    let result = fixture.tools().await;
+    assert!(result.to_string().contains("get_issue"), "{result}");
+    assert_eq!(fixture.service.discovered.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
 async fn a_401_at_change_start_updates_the_keeper_without_sending_the_change() {
     let mut fixture = Fixture::new().await;
     fixture.register_remote_fixture();
@@ -1079,6 +1142,7 @@ async fn a_401_at_change_start_updates_the_keeper_without_sending_the_change() {
     assert_eq!(result["state"], "not_made", "{result}");
     assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 0);
     assert_eq!(fixture.service.refreshed.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.service.discovered.load(Ordering::SeqCst), 0);
     assert!(
         result["why"]
             .as_str()

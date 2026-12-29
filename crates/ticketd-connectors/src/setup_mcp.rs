@@ -2,10 +2,11 @@ use std::{collections::HashSet, future::Future, sync::Arc, time::Duration};
 
 use reqwest::{Client, StatusCode};
 use rmcp::{
-    ClientHandler, RoleClient, ServiceExt,
-    model::{ClientConfig, PaginatedRequestParams, ProtocolVersion, Tool},
-    service::{ClientInitializeError, Peer},
+    ClientHandler, ClientLifecycleMode, ClientServiceExt, RoleClient, Service, ServiceExt,
+    model::{ClientConfig, ErrorCode, PaginatedRequestParams, ProtocolVersion, Tool},
+    service::{ClientInitializeError, Peer, RunningService},
     transport::{
+        Transport,
         common::client_side_sse::NeverRetry,
         streamable_http_client::{
             StreamableHttpClientTransport, StreamableHttpClientTransportConfig, StreamableHttpError,
@@ -28,6 +29,33 @@ struct SignInClient;
 impl ClientHandler for SignInClient {
     fn get_info(&self) -> ClientConfig {
         ClientConfig::default().with_protocol_version(ProtocolVersion::V_2025_11_25)
+    }
+}
+
+/// Retry negotiation on a fresh transport only if initialize is unsupported.
+pub(crate) async fn serve_hosted<S, T>(
+    new_line: impl Fn() -> (S, T),
+) -> Result<RunningService<RoleClient, S>, ClientInitializeError>
+where
+    S: Service<RoleClient>,
+    T: Transport<RoleClient> + 'static,
+{
+    let (client, transport) = new_line();
+    match client.serve(transport).await {
+        Err(ClientInitializeError::JsonRpcError(error))
+            if error.code == ErrorCode::METHOD_NOT_FOUND =>
+        {
+            let (client, transport) = new_line();
+            client
+                .serve_with_lifecycle(
+                    transport,
+                    ClientLifecycleMode::Discover {
+                        preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+                    },
+                )
+                .await
+        }
+        other => other,
     }
 }
 
@@ -102,13 +130,14 @@ async fn inspect_inner<T>(
         config = config.auth_header(key);
     }
     config.retry_config = Arc::new(NeverRetry::default());
-    let line = SignInClient
-        .serve(StreamableHttpClientTransport::with_client(
-            client.clone(),
-            config,
-        ))
-        .await
-        .map_err(initialize_error)?;
+    let line = serve_hosted(|| {
+        (
+            SignInClient,
+            StreamableHttpClientTransport::with_client(client.clone(), config.clone()),
+        )
+    })
+    .await
+    .map_err(initialize_error)?;
     let result = async {
         let tools = list_tools(&line, key).await?;
         verify(&line, tools).await
