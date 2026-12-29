@@ -33,7 +33,7 @@ use crate::{
 #[serde(untagged)]
 enum ConnectorView {
     BuiltIn(PluginConnector),
-    Folder(Box<FolderConnectorView>),
+    Folder(Box<plugin_folder_commands::FolderConnectorStatus>),
 }
 
 #[tauri::command]
@@ -280,33 +280,20 @@ async fn retry_program_connector(
     let id = connector_id.clone();
     let (plugin, entry) =
         blocking(move || plugin_folder_commands::find_connector(&find, &id)).await??;
-    if entry.program().is_none() {
-        return Err(BridgeFailure::rejected(
-            "Choose a connector that runs a program.",
-        ));
+    if entry.program().is_some() {
+        registry
+            .end(&plugin.folder.name, &entry.name, Purpose::Tools)
+            .await;
     }
-    registry
-        .end(&plugin.folder.name, &entry.name, Purpose::Tools)
-        .await;
-    let result = plugin_folder_commands::refresh_connector(&registry, &plugin, &entry).await;
-    match result {
-        Ok(()) => {
-            operations.resume_failures.lock()?.remove(&connector_id);
-            let broker = broker.inner().clone();
-            let recovered = changes.0;
-            blocking(move || {
-                plugin_folder_commands::register(&broker, &registry, plugin, entry, recovered)
-            })
-            .await?
-        }
-        Err(error) => {
-            operations
-                .resume_failures
-                .lock()?
-                .insert(connector_id, error.message.clone());
-            Err(error)
-        }
-    }
+    plugin_folder_commands::refresh_resumed_connector(
+        &registry,
+        &plugin,
+        &entry,
+        &operations,
+        broker.inner(),
+        changes.0,
+    )
+    .await
 }
 
 #[tauri::command]

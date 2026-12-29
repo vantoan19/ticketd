@@ -70,10 +70,10 @@ export function PluginFolderContents({
       <SettingsSection title="On this computer">
         <SettingsList>
           {folder.servers.map((server) => (
-            <ServerFacts key={server.name} server={server} origin={origin} />
+            <ServerFacts key={server.name} server={server} review={review} />
           ))}
           <SettingsRow
-            title="Folder"
+            title="Source folder"
             description={<CodeText>{origin}</CodeText>}
           />
         </SettingsList>
@@ -150,10 +150,10 @@ function ServerContents({
 
 function ServerFacts({
   server,
-  origin,
+  review,
 }: {
   server: PluginFolderServer;
-  origin: string;
+  review: boolean;
 }) {
   const { address, hosts, program } = server;
   const destinations = [address, ...hosts].filter((host): host is string =>
@@ -165,17 +165,22 @@ function ServerFacts({
         <>
           <SettingsRow
             title={`Runs · ${server.name}`}
-            description={
-              <CodeText>
-                {[program.command, ...program.args]
-                  .map((argument) => JSON.stringify(argument))
-                  .join(" ")}
-              </CodeText>
-            }
+            description={<CodeText>{programCommand(program)}</CodeText>}
           />
           <SettingsRow
             title="Working folder"
-            description={<CodeText>{program.cwd ?? origin}</CodeText>}
+            description={
+              <div className="grid gap-1">
+                {review && (
+                  <span>
+                    {program.cwd?.startsWith("${PLUGIN_DATA}")
+                      ? "In the plugin’s data folder"
+                      : "In ticketd’s approved copy"}
+                  </span>
+                )}
+                <CodeText>{program.cwd ?? "./"}</CodeText>
+              </div>
+            }
           />
           {program.downloads_code && (
             <SettingsRow
@@ -201,6 +206,12 @@ function ServerFacts({
       )}
     </>
   );
+}
+
+export function programCommand(program: PluginProgram) {
+  return [program.command, ...program.args]
+    .map((argument) => JSON.stringify(argument))
+    .join(" ");
 }
 
 function CodeText({ children }: { children: string }) {

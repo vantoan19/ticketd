@@ -108,7 +108,7 @@ pub(super) fn terminal_path() -> OsString {
     std::env::join_paths(directories).unwrap_or_default()
 }
 
-fn expand(text: &str, root: &str, data: &str) -> String {
+pub(super) fn expand(text: &str, root: &str, data: &str) -> String {
     let mut remaining = text;
     let mut expanded = String::new();
     while let Some((prefix, suffix)) = remaining.split_once("${") {
@@ -216,10 +216,13 @@ impl Launch {
     }
 }
 
+pub(super) fn data_path(registry: &Path, id: &str) -> PathBuf {
+    registry.join("plugin-data").join(id)
+}
+
 pub(super) fn data_folder(registry: &Path, id: &str) -> io::Result<PathBuf> {
-    let parent = registry.join("plugin-data");
-    create_plain_directory(&parent)?;
-    let data = parent.join(id);
+    create_plain_directory(&registry.join("plugin-data"))?;
+    let data = data_path(registry, id);
     create_plain_directory(&data)?;
     Ok(data)
 }

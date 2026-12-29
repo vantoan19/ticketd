@@ -84,6 +84,7 @@ export function PluginFolderDialog({
   const [preview, setPreview] = useState<PluginFolderPreview | null>(null);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [busy, setBusy] = useState(false);
+  const [reviewAgain, setReviewAgain] = useState(false);
   const busyRef = useRef(false);
   const mounted = useRef(false);
   const staged = useRef<PluginFolderPreview | null>(null);
@@ -138,6 +139,7 @@ export function PluginFolderDialog({
       }
       staged.current = prepared;
       setPreview(prepared);
+      setReviewAgain(false);
     });
   }
 
@@ -151,10 +153,26 @@ export function PluginFolderDialog({
 
   async function approve() {
     await run("add the plugin", async () => {
-      if (!staged.current) return;
-      const installed = await pluginFoldersClient.approve(staged.current.id);
+      const pending = staged.current;
+      if (!pending) return;
       staged.current = null;
-      approved.current = installed;
+      try {
+        approved.current = await pluginFoldersClient.approve(pending.id);
+      } catch (reason) {
+        const installed = await pluginFoldersClient.list().catch(() => []);
+        approved.current =
+          installed.find(
+            (plugin) =>
+              plugin.folder.name === pending.folder.name &&
+              plugin.origin === pending.origin &&
+              plugin.revision === pending.revision,
+          ) ?? null;
+        if (!approved.current) {
+          void pluginFoldersClient.cancel(pending.id).catch(() => undefined);
+          if (mounted.current) setReviewAgain(true);
+          throw reason;
+        }
+      }
       if (mounted.current) setOpen(false);
     });
   }
@@ -181,7 +199,9 @@ export function PluginFolderDialog({
           ? `${command ? "A command asked to add this plugin. " : ""}ticketd can’t check who made a plugin. Add it only if you trust the folder. Nothing starts before you connect it.`
           : "A plugin is a folder. It can bring connectors and a ticket source."
       }
-      primaryLabel={folder ? "Add plugin" : null}
+      primaryLabel={
+        folder ? (reviewAgain ? "Review again" : "Add plugin") : null
+      }
       blockedReason={null}
       footerLeading={
         folder && (
@@ -196,7 +216,10 @@ export function PluginFolderDialog({
           </Button>
         )
       }
-      onSubmit={() => void approve()}
+      onSubmit={() => {
+        if (reviewAgain && preview) void prepare({ folder: preview.origin });
+        else void approve();
+      }}
       error={failure && <FailureAlert size="compact" failure={failure} />}
       busy={busy}
     >

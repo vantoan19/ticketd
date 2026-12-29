@@ -15,7 +15,8 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
-import type { PluginConnector } from "@/lib/api/plugins";
+import { pluginsClient, type PluginConnector } from "@/lib/api/plugins";
+import { folderConnectorRecovery } from "./folder-connector-recovery";
 import { ConnectorMark } from "./PluginsPicture";
 import { ConnectorPermissions } from "./ConnectorPermissions";
 
@@ -55,6 +56,7 @@ export function ConnectorDetails({
   onShareLinear?: (button: HTMLButtonElement) => void;
 }) {
   const { status } = connector;
+  const recovery = folderConnectorRecovery(connector);
   const [refreshing, setRefreshing] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const examples =
@@ -92,6 +94,7 @@ export function ConnectorDetails({
     setRefreshing(true);
     setFailure(null);
     try {
+      if (recovery) await pluginsClient.retryFolderConnector(connector.id);
       await onRefresh();
     } catch (reason) {
       setFailure(
@@ -102,6 +105,7 @@ export function ConnectorDetails({
     }
   }
 
+  const shownFailure = failure ?? recovery?.failure;
   return (
     <SettingsDrillIn
       parent="plugins"
@@ -109,27 +113,28 @@ export function ConnectorDetails({
       icon={Plug}
       iconContent={<ConnectorMark id={connector.id} />}
       lede={
-        disconnected && onShareLinear
+        recovery?.message ??
+        (disconnected && onShareLinear
           ? "You’re signed in to Linear for tickets. Agents can use the same sign-in."
-          : connector.description
+          : connector.description)
       }
       titleAccessory={
         <StatusLabel
-          tone={status === "connected" ? "positive" : "attention"}
+          tone={!recovery && status === "connected" ? "positive" : "attention"}
           size="caption"
         >
-          {statusLabel}
+          {recovery?.status ?? statusLabel}
         </StatusLabel>
       }
       headerAction={
-        canRefresh ? (
+        recovery || canRefresh ? (
           <Button
             type="button"
             size="sm"
             disabled={refreshing}
             onClick={() => void refresh()}
           >
-            Check again
+            {recovery ? "Try again" : "Check again"}
           </Button>
         ) : (
           (reconnect || disconnected) && (
@@ -152,7 +157,7 @@ export function ConnectorDetails({
       onBack={onBack}
       scrollTitleIntoView
     >
-      {failure && <FailureAlert size="compact" failure={failure} />}
+      {shownFailure && <FailureAlert size="compact" failure={shownFailure} />}
       {onShareLinear && (disconnected || reconnect) && (
         <Button
           type="button"
@@ -163,7 +168,7 @@ export function ConnectorDetails({
           Use another sign-in
         </Button>
       )}
-      <ConnectorPermissions connectorId={connector.id} />
+      {!recovery && <ConnectorPermissions connectorId={connector.id} />}
       {connector.uses_browser &&
         examples.length > 0 &&
         (status === "connected" || status === "session_only") && (
@@ -245,7 +250,9 @@ export function ConnectorDetails({
                   </Button>
                 }
               >
-                {connector.sign_in !== "none_required" && storageNote}
+                {!recovery &&
+                  connector.sign_in !== "none_required" &&
+                  storageNote}
               </SettingsListFooter>
             )}
         </SettingsList>

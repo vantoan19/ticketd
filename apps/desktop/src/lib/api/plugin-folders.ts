@@ -63,12 +63,18 @@ const installedSchema = lazySchema(() =>
   }),
 );
 const previewSchema = lazySchema(() =>
-  z.object({ folder: folderSchema, origin: z.string(), id: z.string() }),
+  z.object({
+    folder: folderSchema,
+    origin: z.string(),
+    id: z.string(),
+    revision: z.string().optional(),
+  }),
 );
 
 const updateSchema = lazySchema(() =>
   z.object({
     id: z.string(),
+    revision: z.string().optional(),
     changes: z.object({
       changed_files: z.int().nonnegative(),
       servers: z.array(

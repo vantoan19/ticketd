@@ -567,7 +567,7 @@ mod tests {
         drop(workspace);
         let entry = approved.folder.servers[0].clone();
 
-        let session = WorkspaceSession::for_file_with_memory_keys(db).unwrap();
+        let session = WorkspaceSession::for_file_with_memory_keys(db.clone()).unwrap();
         assert_eq!(
             session
                 .read(|workspace| workspace.folder_connector_view(&approved, &entry))
@@ -708,6 +708,80 @@ mod tests {
                 .iter()
                 .any(|choice| choice["id"] == id)
         );
+        // Approval keeps the existing online sign-in and choices even if
+        // the server fails to return the new tool list.
+        network.await.unwrap();
+        let manifest = folder.join("plugin.json");
+        let contents = fs::read_to_string(&manifest).unwrap();
+        fs::write(&manifest, contents.replace("Acme Docs", "Acme Documents")).unwrap();
+        let (prepared, _) = registry.prepare_update(&approved.folder.name).unwrap();
+        let workspace = session.workspace().unwrap();
+        let updated = registry.add(prepared, &workspace).unwrap();
+        drop(workspace);
+        let entry = updated.folder.servers[0].clone();
+        assert!(
+            session
+                .write(|workspace| {
+                    workspace.resume_plugin_connector(&registry, &approved, &updated, &entry)
+                })
+                .unwrap()
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut refreshed =
+            FolderRemote::new(registry.clone(), updated.clone(), entry.clone(), Vec::new())
+                .unwrap();
+        refreshed.endpoint = Some(format!("http://{}/mcp", listener.local_addr().unwrap()));
+        let offline = tokio::spawn(async move {
+            // Accept the connection, then close it before it returns metadata.
+            let _ = listener.accept().await.unwrap();
+        });
+        let pending = session
+            .read(|workspace| workspace.resumed_folder_sign_in(updated.clone(), &entry))
+            .unwrap();
+        assert!(refreshed.check_sign_in(pending).await.is_err());
+        offline.await.unwrap();
+
+        let reopened = WorkspaceSession::for_file_with_memory_keys(db).unwrap();
+        let view = reopened
+            .read(|workspace| workspace.folder_connector_view(&updated, &entry))
+            .unwrap();
+        assert!(view.refresh_pending);
+        assert_eq!(view.status, PluginConnectorStatus::Unavailable);
+        assert!(
+            reopened.read(|workspace| workspace.folder_connector_tools(&refreshed.id, &updated.revision))
+                .unwrap().is_empty()
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        refreshed.endpoint = Some(format!("http://{}/mcp", listener.local_addr().unwrap()));
+        let online = tokio::spawn(serve_fixture(listener, false));
+        let pending = reopened
+            .read(|workspace| workspace.resumed_folder_sign_in(updated.clone(), &entry))
+            .unwrap();
+        let checked = refreshed.check_sign_in(pending).await.unwrap();
+        reopened
+            .write(|workspace| workspace.refresh_resumed_folder_tools(&registry, checked))
+            .unwrap();
+        online.await.unwrap();
+        let view = reopened
+            .read(|workspace| workspace.folder_connector_view(&updated, &entry))
+            .unwrap();
+        assert!(!view.refresh_pending);
+        assert_eq!(view.status, PluginConnectorStatus::Connected);
+        refreshed.tools = reopened
+            .read(|workspace| workspace.folder_connector_tools(&refreshed.id, &updated.revision))
+            .unwrap();
+        broker.register_remote_connector(Arc::new(refreshed), true);
+        let recovered = broker.tool_settings(&id).unwrap();
+        let recovered = recovered
+            .iter()
+            .find(|setting| setting.key.tool == "service_send")
+            .unwrap();
+        assert_eq!(
+            recovered.choice,
+            ticketd_core::connector_calls::ToolChoice::Block
+        );
+
         let confirmation = session
             .write(|workspace| {
                 let confirmation =
@@ -726,7 +800,6 @@ mod tests {
                 && choice["status"] == "unavailable"
                 && choice["selected"] == true
         }));
-        network.await.unwrap();
     }
 
     #[tokio::test]

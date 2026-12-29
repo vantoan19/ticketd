@@ -38,6 +38,7 @@ pub struct FolderConnectorView {
     pub name: String,
     pub description: String,
     pub plugin_name: String,
+    pub server_name: String,
     pub plugin_display_name: String,
     pub host: Option<String>,
     pub opens: &'static str,
@@ -47,7 +48,7 @@ pub struct FolderConnectorView {
     pub sign_in_fields: Vec<SignInField>,
     pub program: Option<ProgramPreview>,
     pub program_stopped: bool,
-    pub program_error: Option<String>,
+    pub refresh_pending: bool,
     pub plugin_changes_pending: bool,
     pub uses_browser: bool,
     pub status: PluginConnectorStatus,
@@ -107,6 +108,7 @@ impl Workspace {
             ))
         })?;
         let mut status = PluginConnectorStatus::Disconnected;
+        let mut refresh_pending = false;
         if saved.address.as_deref() == Some(plugin.revision.as_str())
             && let Some(binding) = &saved.binding
             && let Some(tools) = &binding.folder
@@ -116,6 +118,7 @@ impl Workspace {
             } else if tools.is_empty() && saved.program.is_none() {
                 // A hosted connection survives an update while its new tool
                 // listing is pending. A successful hosted check has tools.
+                refresh_pending = true;
                 PluginConnectorStatus::Unavailable
             } else if saved.reference.is_none() {
                 PluginConnectorStatus::Connected
@@ -147,16 +150,13 @@ impl Workspace {
             }
         }
         let host = server.hosts.first().cloned();
-        let name = if plugin.folder.servers.len() == 1 {
-            plugin.folder.display_name.clone()
-        } else {
-            server.name.clone()
-        };
+        let name = plugin.folder.service_name(server).to_owned();
         Ok(FolderConnectorView {
             id: id.as_str().into(),
             name,
             description: format!("From {}", plugin.folder.display_name),
             plugin_name: plugin.folder.name.clone(),
+            server_name: server.name.clone(),
             plugin_display_name: plugin.folder.display_name.clone(),
             host: host.clone(),
             opens: "The service and data available to this connector.",
@@ -170,7 +170,7 @@ impl Workspace {
             sign_in_fields: server.sign_in_fields.clone(),
             program: server.program.clone(),
             program_stopped: false,
-            program_error: None,
+            refresh_pending,
             plugin_changes_pending: false,
             uses_browser: false,
             status,

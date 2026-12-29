@@ -69,6 +69,7 @@ const connector = {
   sign_in_fields: [],
   status: "disconnected",
   plugin_name: "harbor",
+  server_name: "crm",
   plugin_display_name: "Harbor",
   host: "mcp.harbor.test",
   opens: "",
@@ -657,7 +658,7 @@ test("removal starts on Cancel, lists impacts, and removes only after confirmati
     expect.anything(),
   );
 
-  remove.focus();
+  await waitFor(() => expect(document.activeElement).toBe(remove));
   await user.keyboard("{Enter}");
   const reopened = within(
     await screen.findByRole("dialog", { name: "Remove Harbor?" }),
@@ -680,4 +681,228 @@ test("removal starts on Cancel, lists impacts, and removes only after confirmati
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: "Open Harbor" })).toBeNull(),
   );
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Choose folder…" }),
+    ),
+  );
+});
+
+test("an update that changes only the working folder shows both folders", async () => {
+  const before = {
+    command: "node",
+    args: ["server.mjs"],
+    cwd: "./a",
+    downloads_code: false,
+  };
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "list_plugin_connectors":
+        return [];
+      case "list_plugin_folders":
+        return [{ ...directory, changes_pending: true }];
+      case "plugin_folder_prepare_update":
+        return {
+          id: "working-folder-review",
+          changes: {
+            changed_files: 1,
+            servers: [
+              {
+                name: "crm",
+                new_tools: [],
+                changed_tools: [],
+                removed_tools: [],
+                added_hosts: [],
+                removed_hosts: [],
+                command: { before, after: { ...before, cwd: "./b" } },
+              },
+            ],
+          },
+        };
+      default:
+        throw new Error(command);
+    }
+  });
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open Harbor" }));
+  fireEvent.click(screen.getByRole("button", { name: "Review changes…" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByText("Previous working folder")).toBeTruthy();
+  expect(dialog.getByText("./a")).toBeTruthy();
+  expect(dialog.getByText("New working folder")).toBeTruthy();
+  expect(dialog.getByText("./b")).toBeTruthy();
+  expect(dialog.queryByText("Previous command")).toBeNull();
+  expect(dialog.queryByText("New command")).toBeNull();
+});
+
+test.each(["add", "update"])(
+  "a failed %s approval requires a fresh review",
+  async (mode) => {
+    const adding = mode === "add";
+    let reviewCount = 0;
+    let available: string | null = null;
+    let installed = !adding;
+    let changed = !adding;
+    const result = { ...directory, revision: "new-revision" };
+    vi.mocked(open).mockResolvedValue(origin);
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      switch (command) {
+        case "list_plugin_connectors":
+          return [];
+        case "list_plugin_folders":
+          return installed ? [{ ...result, changes_pending: changed }] : [];
+        case "plugin_folder_prepare_update":
+        case "plugin_folder_prepare":
+          available = `fresh-review-${++reviewCount}`;
+          return {
+            ...result,
+            id: available,
+            changes: { changed_files: reviewCount, servers: [] },
+          };
+        case "plugin_folder_approve": {
+          if (args?.id !== available)
+            throw new Error("Review the folder again");
+          available = null;
+          if (reviewCount === 1)
+            throw { code: "disk_full", message: "The disk is full." };
+          installed = true;
+          changed = false;
+          return result;
+        }
+        case "plugin_folder_cancel":
+          return;
+        default:
+          throw new Error(command);
+      }
+    });
+    render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+    if (adding) {
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Choose folder…" }),
+      );
+    } else {
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Open Harbor" }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Review changes…" }));
+    }
+    const title = adding ? "Add Harbor?" : "Approve changes to Harbor?";
+    const label = adding ? "Add plugin" : "Approve changes";
+    const dialog = await screen.findByRole("dialog", { name: title });
+    fireEvent.click(within(dialog).getByRole("button", { name: label }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Review again" }),
+    );
+    const fresh = await screen.findByRole("button", { name: label });
+    expect(invoke).not.toHaveBeenCalledWith("plugin_folder_approve", {
+      id: "fresh-review-2",
+    });
+    fireEvent.click(fresh);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(invoke).toHaveBeenCalledWith("plugin_folder_approve", {
+      id: "fresh-review-2",
+    });
+  },
+);
+
+test("a saved hosted connector can retry an incomplete refresh after relaunch", async () => {
+  let pending = true;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "list_plugin_connectors":
+        return [
+          {
+            ...connector,
+            refresh_pending: pending,
+            status: pending ? "unavailable" : "connected",
+            account: pending ? null : { name: "Harbor account", details: null },
+          },
+        ];
+      case "list_plugin_folders":
+        return [directory];
+      case "retry_program_connector":
+        pending = false;
+        return;
+      case "list_connector_tool_settings":
+      case "list_recent_connector_calls":
+        return [];
+      default:
+        throw new Error(command);
+    }
+  });
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  expect(await screen.findByText("Needs a check · From Harbor")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Harbor CRM" }));
+  expect(screen.getByText(/couldn’t check the plugin’s tools/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("Connected")).toBeTruthy();
+  expect(screen.getByText("Harbor account")).toBeTruthy();
+  expect(invoke).toHaveBeenCalledWith("retry_program_connector", {
+    connectorId,
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("a paused program labels its own connector and the installed plugin", async () => {
+  const tool = {
+    command: "node",
+    args: ["server.js"],
+    cwd: origin,
+    downloads_code: false,
+  };
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "list_plugin_connectors":
+        return [
+          {
+            ...connector,
+            name: "Paused program",
+            program: tool,
+            status: "connected",
+            program_stopped: true,
+          },
+          {
+            ...connector,
+            id: "plugin:harbor:healthy",
+            name: "Healthy program",
+            server_name: "healthy",
+            program: tool,
+            status: "connected",
+            program_stopped: false,
+          },
+        ];
+      case "list_plugin_folders":
+        return [
+          {
+            ...directory,
+            folder: {
+              ...directory.folder,
+              servers: [
+                { ...directory.folder.servers[0], program: tool },
+                {
+                  ...directory.folder.servers[0],
+                  name: "healthy",
+                  program: tool,
+                },
+              ],
+            },
+          },
+        ];
+      case "list_recent_connector_calls":
+        return [];
+      default:
+        throw new Error(command);
+    }
+  });
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  expect(await screen.findByText("Paused · From Harbor")).toBeTruthy();
+  expect(screen.getByText("Look up customers · From Harbor")).toBeTruthy();
+  expect(
+    within(screen.getByRole("button", { name: "Open Harbor" })).getByText(
+      "Paused",
+    ),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Paused program" }));
+  expect(screen.getByText(/program stopped repeatedly/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
 });

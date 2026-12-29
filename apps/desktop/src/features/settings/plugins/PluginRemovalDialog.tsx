@@ -33,6 +33,8 @@ export function PluginRemovalDialog({
   const [preview, setPreview] = useState<PluginRemoval | null>(initial);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(true);
+  const [removed, setRemoved] = useState(false);
 
   async function submit() {
     setBusy(true);
@@ -40,7 +42,8 @@ export function PluginRemovalDialog({
     try {
       if (preview) {
         await pluginFoldersClient.remove(preview);
-        onRemoved();
+        setRemoved(true);
+        setOpen(false);
       } else {
         setPreview(
           await pluginFoldersClient.previewRemoval(plugin.folder.name),
@@ -63,9 +66,13 @@ export function PluginRemovalDialog({
   const ticketSource = plugin.folder.servers.some((entry) => entry.tickets);
   return (
     <DialogShell
-      open
-      onOpenChange={(open) => {
-        if (!open && !busy) onClose();
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && !busy) setOpen(false);
+      }}
+      onExitComplete={() => {
+        onClose();
+        if (removed) onRemoved();
       }}
       returnFocus={returnFocus}
       initialFocus="cancel"
