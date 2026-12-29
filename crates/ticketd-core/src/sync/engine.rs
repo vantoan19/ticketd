@@ -531,7 +531,10 @@ fn stored(connection: &Connection, kind: SyncKind, id: &str) -> Result<Stored, E
         file,
         file_created,
         version,
-        status_origin: base.as_deref().and_then(status_origin_of).map(str::to_owned),
+        status_origin: base
+            .as_deref()
+            .and_then(status_origin_of)
+            .map(str::to_owned),
         paged_evidence: base.as_deref().is_some_and(was_paged),
         named: base.as_deref().is_some_and(was_named),
         base: parse(base),
@@ -3694,7 +3697,8 @@ impl Workspace {
             }
             _ => None,
         };
-        let new_review_origin = crate::sync_files::text(&local.fields, "status") == Some("In review")
+        let new_review_origin = crate::sync_files::text(&local.fields, "status")
+            == Some("In review")
             && status_origin != stored.status_origin;
         if stored.version.is_some() && same_contents && !stored.named && !new_review_origin {
             withdraw_oversized(&self.connection, kind, &dirty.id)?;
