@@ -2,12 +2,14 @@
 import {
   cleanup,
   fireEvent,
-  render,
+  render as renderChat,
   screen,
   within,
 } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
+import type { ReactElement } from "react";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { ChatConnectorRecovery } from "./ChatConnectorRecovery";
 import { ChatClientContext, type TranscriptItem } from "./client";
 import { chatState, createMockChatClient } from "./mock-client";
@@ -21,6 +23,10 @@ afterEach(() => {
   cleanup();
   vi.resetAllMocks();
 });
+
+function render(chat: ReactElement) {
+  return renderChat(chat, { wrapper: TestReads });
+}
 
 const linear = {
   id: "linear",

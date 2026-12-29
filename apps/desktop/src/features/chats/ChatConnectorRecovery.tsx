@@ -2,6 +2,7 @@ import { useContext, useRef, useState } from "react";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { ConnectorDialog } from "@/features/settings/plugins/ConnectorDialog";
 import { ShareLinearSignInDialog } from "@/features/settings/plugins/ShareLinearSignInDialog";
+import { updateConnectorDirectory } from "@/features/settings/plugins/connector-reads";
 import { ConnectorRecoveryCard } from "@/features/settings/plugins/ConnectorRecoveryCard";
 import {
   describeFailure,
@@ -10,6 +11,7 @@ import {
 import type { ConnectorRecovery } from "@/lib/api/bindings/ConnectorRecovery";
 import { connectorName } from "@/lib/api/connector-call";
 import { pluginsClient, type PluginConnector } from "@/lib/api/plugins";
+import { useWrote } from "@/lib/workspace-reads";
 import { ConnectorNamesContext } from "./connector-names";
 
 export function ChatConnectorRecovery({
@@ -19,6 +21,7 @@ export function ChatConnectorRecovery({
   connectorId: PluginConnector["id"];
   recovery: ConnectorRecovery;
 }) {
+  const wrote = useWrote();
   const opener = useRef<HTMLButtonElement>(null);
   const loading = useRef(false);
   const connectedMessage = useRef<HTMLParagraphElement>(null);
@@ -75,6 +78,7 @@ export function ChatConnectorRecovery({
   }
 
   function saved(updated: PluginConnector) {
+    void wrote({ fills: [updateConnectorDirectory(updated)] });
     setConnected(updated);
     close();
   }
