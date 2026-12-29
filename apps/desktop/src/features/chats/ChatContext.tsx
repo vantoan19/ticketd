@@ -772,7 +772,11 @@ export function ChatContext({
             ) : primary ? (
               <>
                 {primary.kind === "ticket" ? (
-                  <StatusIcon status={primary.status} decorative />
+                  <StatusIcon
+                    status={primary.status}
+                    own={primary.project_status}
+                    decorative
+                  />
                 ) : primary.kind === "project" ? (
                   <ProjectIcon
                     project={{ id: primary.id, title: primary.title }}

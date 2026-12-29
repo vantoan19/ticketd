@@ -76,6 +76,20 @@
   gap: 6px;
   min-width: 0;
 }
+/* With several Projects, the ticket's own status follows its title. */
+.ticket-title-lane:has(> .ticket-row-own) > .ticket-title {
+  flex: 0 1 auto;
+}
+.ticket-row-own {
+  flex: none;
+  max-width: 40%;
+  margin-inline-start: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
 /* The type icon takes the status glyph's lane. */
 .ticket-list-primary-icon {
   position: absolute;
@@ -173,6 +187,9 @@
 .ticket-row-time {
   grid-column: 7;
   margin-left: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ticket-row-update {
   grid-column: 3 / -1;

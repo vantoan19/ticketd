@@ -15,6 +15,7 @@ pub(crate) fn configure(connection: &Connection) -> Result<(), Error> {
     crate::document_links::register_heading_function(connection)?;
     crate::attachment_browse::register_attachment_type(connection)?;
     crate::chats::register_receipt_timestamp(connection)?;
+    crate::field_views::register_fold(connection)?;
     session::configure(connection)
 }
 
@@ -34,6 +35,7 @@ const RECORDS: &[Storage] = &[
     crate::artifact_library::STORAGE,
     crate::advice::STORAGE,
     crate::agent_memory::STORAGE,
+    crate::fields::STORAGE,
     crate::agent_home::STORAGE,
     crate::attachment_current_work::STORAGE,
     crate::attachment_retention::STORAGE,
@@ -63,6 +65,7 @@ const RECORDS: &[Storage] = &[
     crate::participation::STORAGE,
     crate::participation::chat::STORAGE,
     crate::participation::follow_up::STORAGE,
+    crate::participation::ticket_start::STORAGE,
     crate::change_requests::STORAGE,
     crate::document_links::STORAGE,
     crate::documents::STORAGE,
@@ -89,6 +92,8 @@ const RECORDS: &[Storage] = &[
     crate::retry::STORAGE,
     crate::scoped_tags::STORAGE,
     crate::search::STORAGE,
+    crate::statuses::STORAGE,
+    crate::assigned_agent::STORAGE,
     crate::source::conversation::STORAGE,
     crate::source::credentials::STORAGE,
     crate::source::freshness::STORAGE,

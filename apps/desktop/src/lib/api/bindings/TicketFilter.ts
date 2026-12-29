@@ -2,10 +2,16 @@
 import type { Availability } from "./Availability";
 import type { SourceFilter } from "./SourceFilter";
 import type { Status } from "./Status";
+import type { TicketFieldFilter } from "./TicketFieldFilter";
 import type { TicketOrder } from "./TicketOrder";
+import type { TicketSort } from "./TicketSort";
 import type { TicketTagGroupFilter } from "./TicketTagGroupFilter";
 
-export type TicketFilter = { query: string, project: string | null, unlinked: boolean, plan: string | null, status: Status | null, tags: Array<string>,
+export type TicketFilter = { query: string, project: string | null, unlinked: boolean, plan: string | null, status: Status | null,
+/**
+ * Project statuses by ID; a ticket passes with the kind above or one of these.
+ */
+project_statuses: Array<string>, tags: Array<string>,
 /**
  * Individual tag identities remain valid across membership and appearance changes.
  */
@@ -13,4 +19,12 @@ tag_ids: Array<string>, tag_groups: Array<TicketTagGroupFilter>, availability: A
 /**
  * Only externally owned tickets of one provider, or only local ones.
  */
-source: SourceFilter | null, order: TicketOrder, limit: number, offset: number, };
+source: SourceFilter | null,
+/**
+ * What fields and the assigned Agent must hold; a ticket passes each entry.
+ */
+fields: Array<TicketFieldFilter>,
+/**
+ * The order within `order`: within each status for Workflow. None is newest first.
+ */
+sort: TicketSort | null, order: TicketOrder, limit: number, offset: number, };

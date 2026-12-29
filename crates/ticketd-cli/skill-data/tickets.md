@@ -19,6 +19,20 @@ Normal results exclude trash. Use `--limit` from 1 to 100 (default 50). Values
 outside that range fail argument validation. For the next page, advance
 `--offset` by the number returned. Stop when a page is empty.
 
+`--field NAME=VALUE` filters by a Project's field and `--no-field-value NAME`
+includes tickets without a value; `--assigned-agent AGENT` and
+`--no-assigned-agent` do the same for the Agent. Repeating a field finds any of
+the values, and different fields must all match. A date also takes `this week`,
+`next week`, `this month`, `before YYYY-MM-DD` and `after YYYY-MM-DD` (weeks
+start on Sunday); a number `at least N` and `at most N`; text `contains TEXT`;
+a checkbox `yes` or `no`. `--sort NAME` orders by `updated`, `created` or a
+field, latest times and first values first, tickets without a value last;
+`--reverse` turns it round.
+
+```sh
+ticketd list --project PROJECT_ID --field "Publish date=this week" --sort Budget
+```
+
 Repeat `--tag NAME` to require every named tag. Use `--tag-group GROUP TAG` to
 match a value in a group and `--no-tag-in-group GROUP` to include tickets with
 no value in that group. Choices within one group match any selected value.
@@ -60,7 +74,7 @@ field. Use full reads and the optional guards described in `skills get writes`
 when editing shared text. `--clear-project` unlinks the project. A request ID is
 not supported on direct `create`/`change`; use `write` for retry protection.
 
-Statuses are `Todo`, `In progress`, `In review`, `Done`, `Canceled`, and
+Status kinds are `Todo`, `In progress`, `In review`, `Done`, `Canceled`, and
 `Duplicate`. Only Done satisfies a blocking dependency. Ready means a non-trashed
 Todo ticket with all prerequisites Done; Blocked means Todo with unresolved
 prerequisites. Other statuses have neither indicator. These indicators do not
@@ -109,6 +123,82 @@ are independent between parent and child. Detach with `set-parent T-KQ2` (no
 Evidence kinds include `branch`, `worktree`, `pull-request`, `commit`, and
 `verification`; values are recorded text, not execution or verification by ticketd.
 Use evidence IDs returned by `evidence list` for edit/delete operations.
+
+## Assigned Agent
+
+`ticketd change T-KQ1 --assigned-agent Folio` assigns a saved Agent by name,
+handle or ID, and `--clear-assigned-agent` removes it. JSON writes take
+`assigned_agent`, where `null` clears it. Ticket output adds `assigned_agent`
+with the Agent's name and whether it is still available. Assigning starts no
+work by itself: `--agent` still names who makes the change.
+
+## Project statuses
+
+A Project can have its own statuses, each with one of the kinds above except
+Duplicate. Ticket output keeps `status` as the kind and adds
+`project_status` when the Project has its own.
+
+```sh
+ticketd project statuses PROJECT_ID
+ticketd project status add PROJECT_ID Drafting --kind "In progress" --color teal
+ticketd project status edit PROJECT_ID Drafting --name Writing --default
+ticketd project status move PROJECT_ID Writing --before "In review"
+ticketd project status delete PROJECT_ID Writing --to "In progress"
+ticketd change T-KQ1 --status Writing
+```
+
+Wherever a status is accepted by `change`, `write` and `batch`, an exact name
+in the ticket's Project wins, then a kind. An unknown name lists the choices.
+Naming only a kind leaves a ticket of that kind unchanged. A new ticket gets the
+default Todo status. Changing a status's kind moves its tickets with it.
+`list --status` and `search --status` take a name too: a kind covers all its statuses, and any other name finds the tickets that
+show it, in the `--project` or in every project.
+
+Deleting a status that has tickets needs `--to`, except the last Canceled status,
+whose tickets then show Canceled. They all move in one step,
+those in Trash too, and the command prints which. A Project keeps at least one
+Todo and one Done status. A ticket that changes Project keeps a status with the
+same name and kind, else it takes the kind's default.
+
+## Fields
+
+A Project can define fields of type `text`, `number`, `date`, `link`,
+`checkbox`, `single` or `multiple` choice. An `agent` field only shows the
+assigned Agent: set that with `--assigned-agent`. Ticket output adds `fields`
+when a ticket has values.
+
+```sh
+ticketd project fields PROJECT_ID
+ticketd project field add PROJECT_ID "Publish date" --type date --on-cards
+ticketd project field add PROJECT_ID Budget --type number --types feature
+ticketd project field edit PROJECT_ID Budget --name "Ad budget" --all-types
+ticketd project field move PROJECT_ID "Ad budget" --before "Publish date"
+ticketd project field delete PROJECT_ID "Ad budget"
+ticketd project field restore PROJECT_ID "Ad budget"
+ticketd project field add PROJECT_ID Channel --type single
+ticketd project field option add PROJECT_ID Channel Newsletter --color teal
+ticketd project field option edit PROJECT_ID Channel Newsletter --name Digest
+ticketd project field option move PROJECT_ID Channel Digest --before Blog
+ticketd project field option delete PROJECT_ID Channel Digest
+ticketd project field option restore PROJECT_ID Channel Digest
+ticketd project field add OTHER_PROJECT_ID Channel
+ticketd create "Film the reel" --project PROJECT_ID --field "Publish date=2026-12-04"
+ticketd change T-KQ1 --field "Ad budget=1200" --clear-field "Publish date"
+```
+
+In `write` and `batch` JSON, `"fields": {"Budget": 1200, "Publish date": null}`
+sets and empties values by field name or ID, and `expected_fields` of the same
+shape refuses a change based on older values. A date is a calendar day as
+`YYYY-MM-DD`, a link is `http`, `https` or `ticketd://`, a number has at most 15
+significant digits, and a checkbox takes `true` or `false`. `--types` names tags
+of the Type group; it says where the app offers the field and never blocks a
+value. A value stays when the ticket's type or Project changes. `delete` prints
+how many tickets use the field, keeps their values and `restore` brings them back.
+A choice takes an option's name or ID. Repeat `--field` once per option of a
+multiple choice; in JSON give a list. Output has `{id, name, color}`. Projects
+that use one field share its options: add it to another project by leaving out
+`--type`. Deleting an option prints how many tickets use it and keeps their
+values. Fields of tickets from GitHub or Linear stay in ticketd.
 
 ## Projects and trash
 

@@ -70,6 +70,7 @@ beforeEach(() => {
           label: "T-CK64",
           title: "Gift box",
           status: "Todo",
+          project_status: { id: "idea", name: "Idea", color: "teal" },
           trashed: true,
         },
       ];
@@ -162,9 +163,10 @@ it("starts a Document from a note, saves it and links the note", async () => {
   });
 });
 
-it("shows a trashed ticket on its note", async () => {
+it("shows a trashed ticket on its note, in its Project's status color", async () => {
   renderWithReads(<Page />);
-  expect(await screen.findByText("T-CK64 · In Trash")).toBeTruthy();
+  const link = await screen.findByText("T-CK64 · In Trash");
+  expect(link.parentElement!.querySelector("[data-color=teal]")).toBeTruthy();
 });
 
 it("does not offer linked work for several notes", async () => {

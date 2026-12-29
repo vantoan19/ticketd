@@ -363,6 +363,35 @@ test("a ticket from a note starts filled in; Cancel creates nothing and Create l
   ]);
 });
 
+test("a ticket from a note starts in the own status of the Project picked for it", async () => {
+  const linked = recordLinks();
+  const create = vi.fn().mockResolvedValue("T-CK79");
+  const idea = { id: "idea", name: "Idea", kind: "Todo", color: "teal" };
+  render(
+    <Harness
+      create={create}
+      projects={[
+        {
+          id: "p",
+          name: "Press kit",
+          path: "/w",
+          paths: ["/w"],
+          statuses: [{ ...idea, kind: "Todo", color: "teal", default: true }],
+        },
+      ]}
+      seed={{ key: 1, title: "Note a", body: "", project: null, note: "a" }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Project: No project" }));
+  fireEvent.click(await screen.findByRole("option", { name: /Press kit/ }));
+  expect(screen.getByRole("button", { name: "Status: Idea" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Create ticket" }));
+  await waitFor(() => expect(linked).toMatchObject([{ noteId: "a" }]));
+  const [sent] = create.mock.calls;
+  expect(sent).toContain("p");
+  expect(sent?.at(-1)).toBe("idea");
+});
+
 test("another note replaces an untouched draft and joins an edited one, with its link", async () => {
   const seeds = ["a", "b", "c"].map((id, key) => ({
     key: key + 1,

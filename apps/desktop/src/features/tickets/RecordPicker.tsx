@@ -1,3 +1,4 @@
+import type { BrowseTicket } from "@/lib/api/client";
 import { failureText } from "@/lib/api/describe-failure";
 import { useWaitingDelay } from "@/lib/waiting";
 import {
@@ -20,6 +21,7 @@ export type PickRecord =
       reference: string;
       title: string;
       status: string;
+      project_status?: BrowseTicket["project_status"];
       caption?: string;
     }
   | {
@@ -134,7 +136,11 @@ export function RecordPicker<Record extends PickRecord>({
         ...(record.kind === "ticket" && { reference: record.reference }),
         icon:
           record.kind === "ticket" ? (
-            <StatusIcon status={record.status} decorative />
+            <StatusIcon
+              status={record.status}
+              own={record.project_status}
+              decorative
+            />
           ) : record.kind === "document" ? (
             <DesktopIcon name="FileText" size="inherit" />
           ) : record.kind === "plan" ? (

@@ -1,3 +1,4 @@
+import { projectStatusRefSchema } from "@/lib/api/project-status-ref";
 import { recordOriginSchema } from "@/lib/api/provenance";
 import type { LibraryTagFilter } from "@/lib/api/library-tag-filter";
 import { invoke } from "@/lib/api/bridge-failure";
@@ -117,6 +118,7 @@ export const documentSummarySchema = z.object({
         reference: z.string(),
         title: z.string(),
         status: z.string(),
+        project_status: projectStatusRefSchema.optional(),
         /** The core's rule: Todo, In progress or In review. */
         open: z.boolean().optional(),
       }),

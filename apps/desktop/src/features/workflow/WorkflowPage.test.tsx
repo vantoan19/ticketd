@@ -1,0 +1,592 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { StatusLineRegion } from "@/components/ui/status-line";
+import {
+  SidebarContext,
+  type SidebarContextProps,
+} from "@/components/ui/use-sidebar";
+import { ProjectSidebarMenu } from "@/features/projects/ProjectSidebarMenu";
+import { DisplayMenu } from "@/features/tickets/DisplayMenu";
+import type { Project } from "@/lib/api/client";
+import type { ProjectStatus } from "@/lib/api/project-statuses";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { TestReads } from "@/lib/workspace-reads/testing";
+import { WorkflowNavigation } from "./navigation";
+import { WorkflowPage } from "./WorkflowPage";
+
+const bridge = vi.hoisted(() => ({
+  calls: [] as [string, Record<string, unknown>][],
+  answer: (() => undefined) as (
+    command: string,
+    args: Record<string, unknown>,
+  ) => unknown,
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: async (command: string, args: Record<string, unknown>) => {
+    if (command === "workspace_change_token") return 1;
+    if (command === "find_ticket_rows") return { rows: [], next_offset: null };
+    // Read for what starts at a status; starts.test.tsx is about them.
+    if (command === "automation_list" || command === "agent_list") return [];
+    bridge.calls.push([command, args]);
+    return bridge.answer(command, args);
+  },
+}));
+
+window.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
+const status = (
+  name: string,
+  kind: ProjectStatus["kind"],
+  more: Partial<ProjectStatus> = {},
+): ProjectStatus => ({
+  id: name.toLowerCase(),
+  name,
+  kind,
+  color: "neutral",
+  default: true,
+  tickets: 0,
+  ...more,
+});
+const builtIn = (
+  [
+    ["Todo", "Todo"],
+    ["In progress", "In progress"],
+    ["In review", "In review"],
+    ["Done", "Done"],
+    ["Canceled", "Canceled"],
+  ] as const
+).map(([name, kind]) => status(name, kind, { id: null }));
+const marketing = [
+  status("Idea", "Todo"),
+  status("Drafting", "In progress"),
+  status("Scheduled", "In progress", { default: false, tickets: 3 }),
+  status("Published", "Done"),
+];
+
+let statuses = { own: true, statuses: marketing };
+const writes = () =>
+  bridge.calls.filter(([command]) => command !== "project_statuses");
+
+beforeEach(() => {
+  statuses = { own: true, statuses: marketing };
+  bridge.calls = [];
+  bridge.answer = () => statuses;
+});
+afterEach(cleanup);
+
+const project: Project = { id: "p1", name: "Marketing", path: "", paths: [] };
+function open(of: Project = project, signal = fakeChangeSignal()) {
+  render(
+    <TestReads signal={signal}>
+      <StatusLineRegion>
+        <WorkflowPage
+          projects={[of]}
+          known
+          projectId={of.id}
+          onTickets={() => {}}
+        />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  return signal;
+}
+const card = (name: string) =>
+  screen.findByRole("button", { name: new RegExp(`^${name}, `) });
+const plusBetween = (left: string, right: string) =>
+  screen.getByRole("button", {
+    name: `Add a status between ${left} and ${right}`,
+  });
+
+test("a Project nobody changed shows four built-in steps and opening it changes nothing", async () => {
+  statuses = { own: false, statuses: builtIn };
+  open({ ...project, name: "Mori" });
+
+  await card("Todo");
+  expect(
+    screen.getAllByRole("button", { name: /, step \d of 4$/ }),
+  ).toHaveLength(4);
+  expect(
+    screen.getByText(/Mori uses the standard statuses\. Change one/),
+  ).toBeTruthy();
+  expect(writes()).toEqual([]);
+});
+
+test("Enter adds the step after its neighbor; a refused name says why and keeps the text", async () => {
+  open();
+  await card("Drafting");
+  bridge.answer = (command) => {
+    if (command === "add_project_status")
+      throw new Error("this Project already has a status named 'idea'");
+    return statuses;
+  };
+  fireEvent.click(plusBetween("Drafting", "Scheduled"));
+  const field = () => screen.getByRole("textbox", { name: "Status name" });
+  fireEvent.change(field(), { target: { value: "idea" } });
+  fireEvent.keyDown(field(), { key: "Enter" });
+
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "this Project already has a status named 'idea'",
+  );
+  expect((field() as HTMLInputElement).value).toBe("idea");
+
+  const editing = status("Editing", "In progress", { default: false });
+  bridge.answer = (command) =>
+    command === "add_project_status"
+      ? (statuses = {
+          own: true,
+          statuses: [...marketing.slice(0, 2), editing, ...marketing.slice(2)],
+        })
+      : statuses;
+  fireEvent.change(field(), { target: { value: " Editing " } });
+  fireEvent.keyDown(field(), { key: "Enter" });
+
+  await card("Editing");
+  expect(writes().at(-1)).toEqual([
+    "add_project_status",
+    {
+      projectId: "p1",
+      name: "Editing",
+      kind: "In progress",
+      color: "teal",
+      after: "drafting",
+    },
+  ]);
+  await waitFor(() =>
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(
+      "Add a status between Editing and Scheduled",
+    ),
+  );
+});
+
+test("Esc and an empty name take a new step away without saving", async () => {
+  open();
+  await card("Drafting");
+  for (const key of ["Escape", "Enter"]) {
+    fireEvent.click(plusBetween("Idea", "Drafting"));
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Status name" }), {
+      key,
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole("textbox", { name: "Status name" })).toBeNull(),
+    );
+  }
+  expect(
+    screen.getAllByRole("button", { name: /, step \d of 4$/ }),
+  ).toHaveLength(4);
+  expect(writes()).toEqual([]);
+});
+
+test("a change from elsewhere arrives without losing the name being typed", async () => {
+  const signal = open();
+  await card("Drafting");
+  fireEvent.keyDown(await card("Drafting"), { key: "F2" });
+  const field = screen.getByRole("textbox", { name: "Status name" });
+  fireEvent.change(field, { target: { value: "Writ" } });
+
+  statuses = {
+    own: true,
+    statuses: [...marketing, status("Archived", "Done", { default: false })],
+  };
+  await act(async () => signal.change());
+
+  await card("Archived");
+  expect(
+    (screen.getByRole("textbox", { name: "Status name" }) as HTMLInputElement)
+      .value,
+  ).toBe("Writ");
+});
+
+test("Alt and an arrow move a step, keep focus on it and announce it", async () => {
+  open();
+  const scheduled = await card("Scheduled");
+  bridge.answer = (command) =>
+    command === "move_project_status"
+      ? (statuses = {
+          own: true,
+          statuses: [
+            marketing[0]!,
+            marketing[2]!,
+            marketing[1]!,
+            marketing[3]!,
+          ],
+        })
+      : statuses;
+  scheduled.focus();
+  fireEvent.keyDown(scheduled, { key: "ArrowLeft", altKey: true });
+
+  await waitFor(() =>
+    expect(writes()).toEqual([
+      [
+        "move_project_status",
+        { projectId: "p1", status: "scheduled", before: "drafting" },
+      ],
+    ]),
+  );
+  expect(document.activeElement?.getAttribute("aria-label")).toMatch(
+    /^Scheduled, .*step 2 of 4$/,
+  );
+  expect(screen.getByText("Moved Scheduled to step 2 of 4.")).toBeTruthy();
+});
+
+test("two quick moves never show an older order", async () => {
+  open();
+  const answers: (() => void)[] = [];
+  bridge.answer = (command) => {
+    if (command !== "move_project_status") return statuses;
+    const order = answers.length
+      ? [marketing[2]!, marketing[0]!, marketing[1]!, marketing[3]!]
+      : [marketing[0]!, marketing[2]!, marketing[1]!, marketing[3]!];
+    return new Promise((done) =>
+      answers.push(() => done((statuses = { own: true, statuses: order }))),
+    );
+  };
+  const press = async () =>
+    fireEvent.keyDown(await card("Scheduled"), {
+      key: "ArrowLeft",
+      altKey: true,
+    });
+  const step = async () =>
+    (await card("Scheduled")).getAttribute("aria-label")!.match(/step \d/)![0];
+  await card("Scheduled");
+  await press();
+  await press();
+  expect(await step()).toBe("step 1");
+
+  await act(async () => answers[0]!());
+  await waitFor(() => expect(answers).toHaveLength(2));
+  expect(await step()).toBe("step 1");
+  await act(async () => answers[1]!());
+  expect(await step()).toBe("step 1");
+});
+
+test("deleting a used status asks where its tickets go, and Undo says what stayed", async () => {
+  const removal = {
+    project_id: "p1",
+    status: { id: "scheduled", name: "Scheduled", color: "neutral" },
+    target: { id: "drafting", name: "Drafting", color: "neutral" },
+    tickets: ["T-1", "T-2", "T-3"].map((reference) => ({
+      reference,
+      history_number: 7,
+    })),
+    previous_order: ["idea", "drafting", "scheduled", "published"],
+  };
+  open();
+  await card("Scheduled");
+  bridge.answer = (command) => {
+    if (command === "project_status_removal")
+      return { tickets: 3, suggested: removal.target };
+    if (command === "delete_project_status") {
+      statuses = {
+        own: true,
+        statuses: marketing.filter((one) => one.id !== "scheduled"),
+      };
+      return removal;
+    }
+    if (command === "undo_project_status_removal") {
+      statuses = { own: true, statuses: marketing };
+      return ["T-2"];
+    }
+    return statuses;
+  };
+  fireEvent.click(await card("Scheduled"));
+  fireEvent.click(screen.getByRole("button", { name: "Delete status…" }));
+
+  const confirm = await screen.findByRole("button", {
+    name: "Move 3 and delete",
+  });
+  expect((await card("Drafting")).textContent).toContain("0 + 3");
+  fireEvent.click(confirm);
+  await waitFor(() =>
+    expect(document.activeElement?.getAttribute("aria-label")).toMatch(
+      /^Published, /,
+    ),
+  );
+
+  expect(
+    await screen.findByText("Deleted Scheduled. 3 tickets moved to Drafting."),
+  ).toBeTruthy();
+  expect(writes()).toContainEqual([
+    "delete_project_status",
+    { projectId: "p1", status: "scheduled", to: "drafting" },
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+
+  expect(
+    await screen.findByText(
+      "Restored Scheduled. 1 ticket moved since and stayed.",
+    ),
+  ).toBeTruthy();
+  expect(writes()).toContainEqual(["undo_project_status_removal", { removal }]);
+});
+
+test("the last Done status stays, and the panel says why", async () => {
+  open();
+  fireEvent.click(await card("Published"));
+
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: /^Delete status/ })
+      .disabled,
+  ).toBe(true);
+  expect(screen.getByText("Marketing needs one Done status.")).toBeTruthy();
+});
+
+test("an archived Project offers no edit", async () => {
+  open({ ...project, archived: true });
+  fireEvent.click(await card("Idea"));
+  fireEvent.keyDown(await card("Idea"), { key: "F2" });
+
+  expect(screen.getByText(/Marketing is archived/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Add a status/ })).toBeNull();
+  expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+test("the Display menu of one Project opens its workflow", async () => {
+  const openWorkflow = vi.fn();
+  render(
+    <WorkflowNavigation value={openWorkflow}>
+      <DisplayMenu onError={() => {}} project="p1" />
+    </WorkflowNavigation>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /^Display/ }));
+  fireEvent.click(await screen.findByText("Edit workflow…"));
+
+  expect(openWorkflow).toHaveBeenCalledWith("p1");
+});
+
+test("Workflow… in the narrow navigation closes it", async () => {
+  const openWorkflow = vi.fn();
+  const setOpenMobile = vi.fn();
+  render(
+    <SidebarContext value={{ setOpenMobile } as unknown as SidebarContextProps}>
+      <WorkflowNavigation value={openWorkflow}>
+        <ProjectSidebarMenu
+          project={project}
+          active={false}
+          onOpen={() => {}}
+          onChange={async () => {}}
+        >
+          <button type="button">Marketing</button>
+        </ProjectSidebarMenu>
+      </WorkflowNavigation>
+    </SidebarContext>,
+  );
+  fireEvent.contextMenu(screen.getByRole("button", { name: "Marketing" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Workflow…" }));
+
+  expect(openWorkflow).toHaveBeenCalledWith("p1");
+  expect(setOpenMobile).toHaveBeenCalledWith(false);
+});
+
+test("Esc in the panel's Name box takes back a new status or a rename", async () => {
+  open();
+  await card("Drafting");
+  const box = () =>
+    screen.getByRole<HTMLInputElement>("textbox", { name: "Name" });
+
+  fireEvent.click(await card("Drafting"));
+  fireEvent.change(box(), { target: { value: "Writing" } });
+  fireEvent.keyDown(box(), { key: "Escape" });
+  expect(box().value).toBe("Drafting");
+  fireEvent.blur(box());
+
+  fireEvent.click(plusBetween("Idea", "Drafting"));
+  fireEvent.change(box(), { target: { value: "Review" } });
+  fireEvent.keyDown(box(), { key: "Escape" });
+  expect(screen.queryByRole("textbox", { name: "Status name" })).toBeNull();
+  expect(
+    screen.getAllByRole("button", { name: /, step \d of 4$/ }),
+  ).toHaveLength(4);
+  expect(writes()).toEqual([]);
+});
+
+test("arrow keys move between kinds and colors, and only a choice saves", async () => {
+  const user = userEvent.setup();
+  open();
+  await user.click(await card("Drafting"));
+  for (const group of ["Kind", "Color"]) {
+    const radios = within(
+      screen.getByRole("radiogroup", { name: group }),
+    ).getAllByRole("radio");
+    const checked = radios.findIndex(
+      (radio) => radio.getAttribute("aria-checked") === "true",
+    );
+    radios[checked]!.focus();
+    const before = writes().length;
+    await user.keyboard("{ArrowRight>2/}");
+    // Radix chooses a moment after the focus moves.
+    await act(() => new Promise((done) => setTimeout(done, 10)));
+    expect(writes()).toHaveLength(before);
+    expect(document.activeElement).not.toBe(radios[checked]);
+    await user.keyboard(" ");
+    await waitFor(() => expect(writes()).toHaveLength(before + 1));
+  }
+});
+
+test("the last Canceled status is deleted at once, and its tickets show Canceled", async () => {
+  const rejected = status("Rejected", "Canceled", { tickets: 3 });
+  statuses = { own: true, statuses: [...marketing, rejected] };
+  bridge.answer = (command) => {
+    if (command === "project_status_removal")
+      return { tickets: 3, suggested: null };
+    if (command !== "delete_project_status") return statuses;
+    statuses = { own: true, statuses: marketing };
+    return {
+      project_id: "p1",
+      status: { id: "rejected", name: "Rejected", color: "neutral" },
+      target: null,
+      tickets: ["T-1", "T-2", "T-3"].map((reference) => ({
+        reference,
+        history_number: 1,
+      })),
+      previous_order: [],
+      switched_off: ["a1"],
+    };
+  };
+  open();
+  fireEvent.click(await card("Rejected"));
+  fireEvent.click(screen.getByRole("button", { name: "Delete status…" }));
+  expect(
+    await screen.findByText("Deleted Rejected. 1 Automation paused."),
+  ).toBeTruthy();
+  expect(writes()).toContainEqual([
+    "delete_project_status",
+    { projectId: "p1", status: "rejected", to: null },
+  ]);
+});
+
+test("closing a panel by keyboard puts the focus back on the step", async () => {
+  const user = userEvent.setup();
+  open();
+  (await card("Drafting")).focus();
+  await user.keyboard("{Enter}{Escape}");
+  expect(document.activeElement).toBe(await card("Drafting"));
+});
+
+test("a new status that goes without a name gives its + the focus back", async () => {
+  open();
+  await card("Drafting");
+  const plus = () => plusBetween("Idea", "Drafting");
+  const box = () => screen.queryByRole("textbox", { name: "Status name" });
+
+  fireEvent.click(plus());
+  // An input method's Escape only drops the word being composed.
+  for (const name of ["Status name", "Name"]) {
+    fireEvent.keyDown(screen.getByRole("textbox", { name }), {
+      key: "Escape",
+      isComposing: true,
+    });
+    expect(box()).toBeTruthy();
+  }
+  fireEvent.keyDown(box()!, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(plus()));
+
+  plus().blur();
+  fireEvent.click(plus());
+  fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
+  await waitFor(() => expect(document.activeElement).toBe(plus()));
+  expect(box()).toBeNull();
+});
+
+test("a name typed while its save runs is saved when the person has left", async () => {
+  let land!: () => void;
+  const renamed = (name: string) => ({
+    own: true,
+    statuses: marketing.map((one) =>
+      one.name === "Drafting" ? { ...one, name } : one,
+    ),
+  });
+  bridge.answer = (command) => {
+    if (command !== "edit_project_status") return statuses;
+    if (statuses.statuses.some((one) => one.name === "Drafting"))
+      return new Promise((done) => {
+        land = () => done((statuses = renamed("Writing")));
+      });
+    return (statuses = renamed("Writing copy"));
+  };
+  open();
+  fireEvent.keyDown(await card("Drafting"), { key: "F2" });
+  const box = screen.getByRole<HTMLInputElement>("textbox", {
+    name: "Status name",
+  });
+  box.focus();
+  fireEvent.change(box, { target: { value: "Writing" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  await waitFor(() => expect(writes()).toHaveLength(1));
+  fireEvent.change(box, { target: { value: "Writing copy" } });
+  act(() => box.blur());
+  await act(async () => land());
+  await waitFor(() => expect(writes()).toHaveLength(2));
+  expect(writes()[1]).toMatchObject([
+    "edit_project_status",
+    { name: "Writing copy" },
+  ]);
+});
+
+test("Escape on a card drops the typed name, though the box still loses the focus", async () => {
+  open();
+  await card("Drafting");
+  const plus = () => plusBetween("Idea", "Drafting");
+  const typeOnCard = (name: string) => {
+    const box = screen.getByRole("textbox", { name: "Status name" });
+    box.focus();
+    fireEvent.change(box, { target: { value: name } });
+    fireEvent.keyDown(box, { key: "Escape" });
+    return box;
+  };
+
+  fireEvent.click(plus());
+  const fresh = typeOnCard("Printing");
+  await waitFor(() => expect(fresh.isConnected).toBe(false));
+  await waitFor(() => expect(document.activeElement).toBe(plus()));
+  expect(
+    screen.getAllByRole("button", { name: /, step \d of 4$/ }),
+  ).toHaveLength(4);
+  expect(writes()).toEqual([]);
+
+  fireEvent.keyDown(await card("Drafting"), { key: "F2" });
+  typeOnCard("Writing");
+  const drafting = await card("Drafting");
+  await waitFor(() => expect(document.activeElement).toBe(drafting));
+  expect(writes()).toEqual([]);
+});
+
+test("with no Automation to pause, a deletion says where its tickets went", async () => {
+  statuses = {
+    own: true,
+    statuses: [...marketing, status("Rejected", "Canceled", { tickets: 1 })],
+  };
+  bridge.answer = (command) => {
+    if (command === "project_status_removal")
+      return { tickets: 1, suggested: null };
+    if (command !== "delete_project_status") return statuses;
+    statuses = { own: true, statuses: marketing };
+    return {
+      project_id: "p1",
+      status: { id: "rejected", name: "Rejected", color: "neutral" },
+      target: null,
+      tickets: [{ reference: "T-1", history_number: 1 }],
+      previous_order: [],
+    };
+  };
+  open();
+  fireEvent.click(await card("Rejected"));
+  fireEvent.click(screen.getByRole("button", { name: "Delete status…" }));
+  expect(
+    await screen.findByText("Deleted Rejected. 1 ticket now shows Canceled."),
+  ).toBeTruthy();
+});

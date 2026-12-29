@@ -19,6 +19,9 @@ ticketd show T-RL12
 
 ## Status
 
+Every status has one of six **kinds**. Without statuses of its own, a Project
+shows the kinds themselves:
+
 | Status      | Meaning                                           |
 | ----------- | ------------------------------------------------- |
 | Todo        | Not started.                                      |
@@ -33,6 +36,40 @@ ticketd change T-RL12 --status "In review" --agent coding-agent
 ```
 
 Changing one ticket's status never changes another ticket's status.
+
+### A Project's own statuses
+
+A Project can name and color its own statuses, such as _Drafting_ and
+_Scheduled_, both of the kind In progress. Readiness and the rest of ticketd read
+the kind. Each status has one kind other than Duplicate, and one status of a kind
+is its **default**, which a ticket gets when only the kind is named. A Project
+keeps at least one Todo and one Done status. Canceled and Duplicate are always
+available.
+
+Deleting a status moves its tickets to a status you pick, and Undo moves back
+those nobody has changed since. The last Canceled status needs no pick: its
+tickets show Canceled. Changing a status's kind moves its tickets with it. Neither a
+deletion nor a kind change starts an Automation.
+
+## Fields
+
+A Project can add **fields** to its tickets: text, number, date, link, checkbox,
+single choice or multiple choice. Choice fields have named, colored options.
+Projects that use one field share its options. A ticket keeps its values when its
+type or Project changes, and when a field is removed from a Project, so restoring
+the field brings them back.
+
+## Assigned Agent
+
+A ticket can name one saved Agent. Assigning starts no work by itself. **Start**, or
+**Assign and start**, opens a Chat for that Agent. A removed Agent stays on its
+tickets, shown as unavailable.
+
+## Workflow page
+
+In the desktop app, open a Project's menu in the sidebar and choose
+**Workflow**. **Statuses** adds, orders, renames and deletes statuses and sets
+what starts at each. **Fields** does the same for fields and their options.
 
 ## Parent tickets and subtickets
 

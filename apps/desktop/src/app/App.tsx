@@ -127,6 +127,11 @@ import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import { matchesShortcut } from "@/lib/shortcuts";
 import { WorkspaceReads, useReplaced } from "@/lib/workspace-reads";
 import { useTicket, useTicketChanged } from "@/features/tickets/open-ticket";
+import {
+  openAgentPicker,
+  ticketProperties,
+} from "@/features/tickets/agent-picking";
+import { AgentPickerHost } from "@/features/tickets/AgentPicker";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
   SourceActivityContext,
@@ -182,7 +187,11 @@ import {
   type AgentRoute,
 } from "@/features/agents/route";
 import { ChatFeatureWhileShown } from "@/features/chats/ChatFeatureWhileShown";
-import { RunNavigation } from "@/features/automations/navigation";
+import {
+  AutomationNavigation,
+  RunNavigation,
+} from "@/features/automations/navigation";
+import { WorkflowNavigation } from "@/features/workflow/navigation";
 import { useAutomationNotifications } from "@/features/automations/useAutomationNotifications";
 import { useChatRequests } from "@/features/chats/use-chats";
 import { lazyView, type PreloadableView } from "./lazy-view";
@@ -268,6 +277,11 @@ const ConnectProjectSource = lazyView(() =>
 const AgentsView = lazyView(() =>
   import("@/features/agents/AgentsView").then((module) => module.AgentsView),
 );
+const WorkflowPage = lazyView(() =>
+  import("@/features/workflow/WorkflowPage").then(
+    (module) => module.WorkflowPage,
+  ),
+);
 const AutomationsView = lazyView(() =>
   import("@/features/automations/AutomationsView").then(
     (module) => module.AutomationsView,
@@ -322,6 +336,8 @@ function viewsForDestination(
       return [AgentsView];
     case "automations":
       return [AutomationsView];
+    case "workflow":
+      return [WorkflowPage];
     case "inbox":
       return [Inbox];
     case "tickets":
@@ -643,6 +659,15 @@ function AppContent() {
     // The sidebar lists the Agents opened here most recently first.
     if ("agentId" in route && route.agentId) rememberOpened(route.agentId);
     nav.openRecord("agents", { key: agentRouteKey(route) });
+  };
+  /** The status a Board column asked the workflow page to show open. */
+  const [workflowStep, setWorkflowStep] = useState<{
+    projectId: string;
+    step: string;
+  } | null>(null);
+  const openWorkflow = (projectId: string, step?: string) => {
+    setWorkflowStep(step ? { projectId, step } : null);
+    nav.openRecord("workflow", { key: projectId });
   };
   function reviewProjectSource(projectId: string, connection?: string) {
     setProjectSource({
@@ -1106,6 +1131,19 @@ function AppContent() {
         openPalette(action.scope);
         return true;
       }
+      if (
+        matchesShortcut(event, "ticket-assign") &&
+        editingBlockedReason(workspaceProblem) === null
+      ) {
+        // On a card or a row the picker opens there; on a ticket, in Properties.
+        const row = document.activeElement?.closest<HTMLElement>(
+          "[data-ticket-reference], [data-board-reference], [data-overview-reference]",
+        );
+        const anchor = row ?? ticketProperties(reference);
+        if (!anchor) return false;
+        openAgentPicker(reference, anchor);
+        return true;
+      }
       if (matchesShortcut(event, "ticket-copy-reference")) {
         void navigator.clipboard.writeText(reference);
         return true;
@@ -1324,6 +1362,15 @@ function AppContent() {
     nav.goTo("automations");
   };
   useAutomationNotifications(openNotifiedTicket, openRun);
+  /** The Automation a status asked to see, opened by the Automations page. */
+  const [automationTarget, setAutomationTarget] = useState<{
+    id: string;
+    key: number;
+  } | null>(null);
+  const openAutomation = (id: string) => {
+    setAutomationTarget({ id, key: Date.now() });
+    nav.goTo("automations");
+  };
   const hasWorkspaceBand = Boolean(workspaceProblem || recoveryNotices);
   const bandReserved = useBandContinuity(
     hasWorkspaceBand,
@@ -1498,7 +1545,11 @@ function AppContent() {
       registry={mainObjectTabs.registry}
       extensions={recordTabExtensions}
     >
-      <SteadyProvider context={RunNavigation} value={openRun}>
+      <PageNavigation
+        run={openRun}
+        automation={openAutomation}
+        workflow={openWorkflow}
+      >
         <SaveAsArtifactProvider
           onSaved={(saved, overtaken) => {
             nav.places.remember("artifacts", ARTIFACTS_PLACE_KEY, {
@@ -1923,6 +1974,10 @@ function AppContent() {
                                       }}
                                     />
                                   )}
+                                  <AgentPickerHost
+                                    newAgent={() => openAgents({ page: "new" })}
+                                    refresh={reportChange}
+                                  />
                                 </StatusLineRegion>
                                 <div
                                   ref={workspaceRoot}
@@ -1968,6 +2023,11 @@ function AppContent() {
                                         (counts?.total ?? 0) > 0
                                       }
                                       view={view}
+                                      workflowProject={
+                                        view === "workflow"
+                                          ? nav.place.key
+                                          : null
+                                      }
                                       agentRoute={
                                         view === "agents"
                                           ? agentRouteOf(nav.place.key)
@@ -2748,6 +2808,25 @@ function AppContent() {
                                                 </ChatPresentationVisible>
                                               </div>
                                             )}
+                                            {shownView === "workflow" &&
+                                              shownGraphOrigin === null && (
+                                                <WorkflowPage
+                                                  projects={projects}
+                                                  known={
+                                                    workspace.projectsKnown
+                                                  }
+                                                  projectId={preparedPlace.key}
+                                                  opened={
+                                                    workflowStep?.projectId ===
+                                                    preparedPlace.key
+                                                      ? workflowStep.step
+                                                      : undefined
+                                                  }
+                                                  onTickets={(id) =>
+                                                    scope("all", id)
+                                                  }
+                                                />
+                                              )}
                                             {shownView === "automations" && (
                                               <div
                                                 className="context-view-wrapper"
@@ -2761,6 +2840,12 @@ function AppContent() {
                                                   }
                                                 >
                                                   <AutomationsView
+                                                    openAutomation={
+                                                      automationTarget
+                                                    }
+                                                    onAutomationOpened={() =>
+                                                      setAutomationTarget(null)
+                                                    }
                                                     openRun={runTarget}
                                                     onRunOpened={() =>
                                                       setRunTarget(null)
@@ -2991,7 +3076,7 @@ function AppContent() {
             </SteadyProvider>
           </ShellNavigation>
         </SaveAsArtifactProvider>
-      </SteadyProvider>
+      </PageNavigation>
     </MainObjectTabsProvider>
   );
 }
@@ -3022,6 +3107,29 @@ function PreferenceFailure({
     return () => line.dismiss();
   }, [line, message]);
   return null;
+}
+
+/** The pages a view can jump to: an Automation, its run and a Project's workflow. */
+function PageNavigation({
+  run,
+  automation,
+  workflow,
+  children,
+}: {
+  run: (runId: string) => void;
+  automation: (automationId: string) => void;
+  workflow: (projectId: string, step?: string) => void;
+  children: ReactNode;
+}) {
+  return (
+    <SteadyProvider context={RunNavigation} value={run}>
+      <SteadyProvider context={AutomationNavigation} value={automation}>
+        <SteadyProvider context={WorkflowNavigation} value={workflow}>
+          {children}
+        </SteadyProvider>
+      </SteadyProvider>
+    </SteadyProvider>
+  );
 }
 
 /** The shell's two ways out of a view: a context graph, and one Settings page. */

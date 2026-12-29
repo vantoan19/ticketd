@@ -207,7 +207,9 @@ function HomeCrumb({
   return (
     <>
       <span className="attachment-preview-home">
-        {home.kind === "ticket" && <StatusIcon status={home.status} />}
+        {home.kind === "ticket" && (
+          <StatusIcon status={home.status} own={home.project_status} />
+        )}
         <Tooltip
           content={home.title}
           overflowOnly={!onOpenHome && home.kind === "document"}

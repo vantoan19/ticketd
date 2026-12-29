@@ -575,6 +575,7 @@ pub struct ChatListTicket {
     pub reference: String,
     pub title: String,
     pub status: crate::Status,
+    pub project_status: Option<crate::ProjectStatusRef>,
 }
 
 /// Which agent scope an explicit `ticketd chat link`, `unlink`, or `links` call targets.
@@ -646,6 +647,9 @@ pub struct SubAgentLinkedTicket {
     pub reference: String,
     pub title: String,
     pub status: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<crate::ProjectStatusRef>,
     pub trashed: bool,
 }
 
@@ -1273,6 +1277,13 @@ pub enum ChatAgentChange {
         title: String,
         from: String,
         to: String,
+        /// The Project's own words for them; absent for a built-in status.
+        #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from_project_status: Option<crate::ProjectStatusRef>,
+        #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to_project_status: Option<crate::ProjectStatusRef>,
     },
     /// An Activity posted on a ticket.
     Update { reference: String, excerpt: String },
@@ -3851,10 +3862,11 @@ fn load_linked_ticket_details(
         return Ok(HashMap::new());
     }
     let ids = serde_json::to_string(ticket_ids)?;
-    let mut statement = connection.prepare(
-        "SELECT id, reference, substr(title, 1, 200), status, trashed
-         FROM tickets WHERE id IN (SELECT value FROM json_each(?1))",
-    )?;
+    let mut statement = connection.prepare(&format!(
+        "SELECT id, reference, substr(title, 1, 200), status, trashed, {}
+         FROM tickets t WHERE id IN (SELECT value FROM json_each(?1))",
+        crate::statuses::ref_sql("t")
+    ))?;
     let rows = statement
         .query_map([&ids], |row| {
             let ticket = SubAgentLinkedTicket {
@@ -3863,6 +3875,7 @@ fn load_linked_ticket_details(
                 title: row.get(2)?,
                 status: row.get(3)?,
                 trashed: row.get(4)?,
+                project_status: row.get(5)?,
             };
             Ok((ticket.id.clone(), ticket))
         })?
@@ -4376,6 +4389,7 @@ impl Workspace {
                             reference: ticket.reference.clone(),
                             title: ticket.title.clone(),
                             status: ticket.status.parse()?,
+                            project_status: ticket.project_status.clone(),
                         });
                     }
                 }

@@ -11,6 +11,7 @@ import { spring } from "@/lib/motion-tokens";
 
 type Columns = readonly {
   status: string;
+  id?: string;
   tickets: readonly { reference: string }[];
 }[];
 type Corner = { left: number; top: number };
@@ -44,7 +45,7 @@ function placed(columns: Columns): Map<string, string> {
   return new Map(
     columns.flatMap((column) =>
       column.tickets.map(
-        (ticket) => [ticket.reference, column.status] as const,
+        (ticket) => [ticket.reference, column.id ?? column.status] as const,
       ),
     ),
   );

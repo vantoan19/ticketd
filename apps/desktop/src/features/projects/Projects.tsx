@@ -38,6 +38,7 @@ import {
 import { useProjectLifecycle } from "./useProjectLifecycle";
 import { useChatRequests } from "@/features/chats/use-chats";
 import { requestNewTicket } from "@/features/tickets/new-ticket-request";
+import { WorkflowNavigation } from "@/features/workflow/navigation";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { useCopy } from "@/components/ui/use-copy";
 import {
@@ -249,6 +250,7 @@ export function Projects({
 }) {
   const { requestChat } = useChatRequests();
   const openSettings = useContext(SettingsNavigation);
+  const openWorkflow = useContext(WorkflowNavigation);
   const statusLine = useStatusLine();
   const { copy } = useCopy();
   const { value: summaries } = useProjectInstructionsSummaries(archived);
@@ -537,6 +539,7 @@ export function Projects({
           instructions: () =>
             openSettings("instructions", { projectId: item.id }),
         }),
+        ...(openWorkflow && { workflow: () => openWorkflow(item.id) }),
       }),
       copyId: () => void copyId(item),
       archive: { archived, run: () => changeArchiveState(item) },

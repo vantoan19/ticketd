@@ -24,7 +24,7 @@ import {
 } from "./capture-text-recovery";
 import { attachments as workspaceAttachments } from "@/lib/api/attachments";
 import { writeClipboard } from "@/lib/clipboard";
-import { client } from "@/lib/api/client";
+import { client, type Ticket } from "@/lib/api/client";
 import { Alert, AlertActions, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -2992,7 +2992,10 @@ function groupConnections(links: Awaited<ReturnType<typeof documents.links>>) {
   return [...rows.values()];
 }
 /** Looked-up ticket summaries by reference, so reopening a Document does not refetch them. */
-const ticketSummaries = new Map<string, { title: string; status: string }>();
+const ticketSummaries = new Map<
+  string,
+  { title: string; status: string; project_status?: Ticket["project_status"] }
+>();
 /** Tickets show their status and title beside the reference; Plans using this Document read "Spec of …". */
 function ConnectedLabel({ item }: { item: Connection }) {
   const [, refresh] = useState(0);
@@ -3009,6 +3012,7 @@ function ConnectedLabel({ item }: { item: Connection }) {
         ticketSummaries.set(item.label, {
           title: found.title,
           status: found.status,
+          project_status: found.project_status,
         });
         if (current) refresh((n) => n + 1);
       },
@@ -3031,7 +3035,12 @@ function ConnectedLabel({ item }: { item: Connection }) {
     <>
       {item.kind === "ticket" ? (
         ticket ? (
-          <StatusIcon status={ticket.status} size={14} decorative />
+          <StatusIcon
+            status={ticket.status}
+            own={ticket.project_status}
+            size={14}
+            decorative
+          />
         ) : loading ? (
           <Skeleton
             aria-hidden="true"

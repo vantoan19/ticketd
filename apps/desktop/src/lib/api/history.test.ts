@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, test, vi } from "vitest";
+import { client } from "@/lib/api/client";
 import {
   historyClient,
   historyEntrySchema,
@@ -159,4 +160,28 @@ test("keeps exactOptionalPropertyTypes compatibility with historyEntrySchema", (
     timestamp: "2026-12-01T09:00:00Z",
     editing_agent: null,
   });
+});
+
+test("a ticket's Activity keeps the names its history has", async () => {
+  const change = {
+    kind: "status",
+    from_value: "In progress",
+    to_value: "In progress",
+    timestamp: "2026-12-28T09:00:00Z",
+    editing_agent: null,
+  };
+  const history = [
+    {
+      ...change,
+      from_project_status: { id: "drafting", name: "Drafting", color: "teal" },
+      to_project_status: { id: "scheduled", name: "Scheduled", color: "blue" },
+    },
+    { ...change, kind: "assigned_agent", from_agent: "Folio", to_agent: "Ada" },
+    { ...change, kind: "field:f1", field: { id: "f1", name: "Channel" } },
+  ];
+  const feed = history.map((event, id) => ({ type: "automatic", id, event }));
+  bridge.invoke.mockResolvedValueOnce(history).mockResolvedValueOnce(feed);
+
+  expect(await historyClient.list("T-KQ1")).toEqual(history);
+  expect(await client.activityFeed("T-KQ1", 0)).toEqual(feed);
 });

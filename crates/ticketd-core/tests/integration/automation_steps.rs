@@ -131,6 +131,7 @@ fn setting_the_status_is_attributed_to_the_automation_by_name() {
             "done",
             StepChange::SetStatus {
                 status: Status::Done,
+                project_status: None,
             },
         )],
     );
@@ -413,6 +414,7 @@ fn an_if_tests_the_ticket_as_it_is_when_reached_and_passes_when_every_check_does
                     },
                     Check::Status {
                         status: Some(Status::Done),
+                        project_status: None,
                         is: true,
                     },
                 ],
@@ -466,6 +468,7 @@ fn an_if_checks_for_a_project_no_project_and_what_the_ticket_is_not() {
         vec![
             Check::Status {
                 status: Some(Status::Done),
+                project_status: None,
                 is: false,
             },
             Check::Tag {

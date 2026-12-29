@@ -8,12 +8,14 @@ use tauri::State;
 use ticketd_core::{
     AgentRequest, AgentWork, ChangeRequest, ChangeTarget, ChatAgents, ChatLink, ContextSection,
     DiscussionHistory, DiscussionOutcome, DiscussionSource, MessageReferences, NewSelection,
+    Ticket,
 };
 
 use super::{BridgeFailure, open_workspace};
 use crate::chat_commands::ChatBridge;
 use crate::chats::{
-    AgentSend, ArtifactAsk, ChatFailure, ContinueChatInput, Created, FileAsk, LinkRef, asked_on,
+    AgentSend, ArtifactAsk, ChatFailure, ContinueChatInput, Created, FileAsk, LinkRef,
+    StartTicketInput, asked_on,
 };
 
 /// Enough recent questions to fill every list; older ones are found in their discussion.
@@ -203,6 +205,27 @@ async fn agent_request_send(
     bridge.chats().request_agent(send).await
 }
 
+/// Starts the Agent assigned to a ticket in a Chat of its own.
+#[tauri::command]
+async fn chat_start_on_ticket(
+    bridge: State<'_, ChatBridge>,
+    input: StartTicketInput,
+) -> Result<Created, ChatFailure> {
+    bridge.chats().start_on_ticket(input).await
+}
+
+/// The assignment of "Assign and start", which starts no Automation.
+#[tauri::command]
+fn chat_assign_to_start(
+    reference: String,
+    agent_id: String,
+    expected: Option<String>,
+) -> Result<Ticket, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut workspace| workspace.assign_agent_to_start(&reference, &agent_id, expected))
+        .map_err(BridgeFailure::from)
+}
+
 /// Sends a message to an Agent on another Chat app by continuing the Chat in a new one.
 #[tauri::command]
 async fn chat_continue(
@@ -256,12 +279,14 @@ command_family![
     chat_source: blocking,
     agent_work: blocking,
     chat_message_references: blocking,
+    chat_assign_to_start: blocking,
     discussion_change_requests: blocking,
     discussion_record_change: blocking,
     chat_agents: blocking,
     chat_context_preview: blocking,
     agent_request_send,
     chat_continue,
+    chat_start_on_ticket,
     agent_request_stop,
     discussions_seen,
 ];

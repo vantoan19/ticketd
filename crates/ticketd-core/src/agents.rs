@@ -201,7 +201,7 @@ fn suffixed(base: &str, id: &str, taken: &BTreeSet<String>) -> String {
 /// Every live Agent's handle: the saved one, or for an Agent whose profile was never saved
 /// the one derived from its name. Desktops with the same Agents derive the same handles,
 /// and nothing is rewritten until the person saves a profile.
-fn handles(connection: &Connection) -> Result<BTreeMap<String, String>, Error> {
+pub(crate) fn handles(connection: &Connection) -> Result<BTreeMap<String, String>, Error> {
     let mut statement = connection.prepare_cached(
         "SELECT id, name, handle FROM automation_agents WHERE trashed = 0 ORDER BY id",
     )?;
@@ -285,7 +285,7 @@ fn valid_handle(handle: &str) -> Result<String, Error> {
     Ok(handle)
 }
 
-fn read_agents(connection: &Connection) -> Result<Vec<Agent>, Error> {
+pub(crate) fn read_agents(connection: &Connection) -> Result<Vec<Agent>, Error> {
     let handles = handles(connection)?;
     let mut uses = BTreeMap::<&str, usize>::new();
     for handle in handles.values() {

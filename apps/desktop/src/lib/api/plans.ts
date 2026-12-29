@@ -1,3 +1,4 @@
+import { projectStatusRefSchema } from "@/lib/api/project-status-ref";
 import { invoke, toFailure } from "@/lib/api/bridge-failure";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { z } from "zod";
@@ -84,6 +85,7 @@ const flowSchema = lazySchema(() =>
         reference: z.string(),
         title: z.string(),
         status: z.enum(ticketStatuses),
+        project_status: projectStatusRefSchema.optional(),
         availability: z.enum(["Ready", "Blocked"]).nullable(),
       }),
     ),
@@ -154,6 +156,7 @@ const viewSchema = lazySchema(() =>
         reference: z.string(),
         title: z.string(),
         status: z.string(),
+        project_status: projectStatusRefSchema.optional(),
         project_id: z.string().nullable(),
         availability: z.string().nullable().default(null),
         prerequisites: ticketSchema.shape.prerequisites.default([]),
@@ -181,6 +184,8 @@ const activitySchema = lazySchema(() => {
         kind: z.literal("status"),
         from: status,
         to: status,
+        from_project_status: projectStatusRefSchema.optional(),
+        to_project_status: projectStatusRefSchema.optional(),
       }),
       z.object({ ...common, kind: z.literal("joined") }),
       z.object({ ...common, kind: z.literal("update"), brief: z.string() }),
@@ -194,6 +199,7 @@ const filesSchema = lazySchema(() =>
       reference: z.string(),
       title: z.string(),
       status: z.enum(ticketStatuses),
+      project_status: projectStatusRefSchema.optional(),
       files: z.array(attachmentSchema).min(1),
     }),
   ),

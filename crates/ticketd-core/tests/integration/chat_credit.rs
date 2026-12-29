@@ -599,6 +599,8 @@ fn a_sub_agent_keeps_the_records_it_changed_when_its_run_ends() {
             title: "Reset email".into(),
             from: "Todo".into(),
             to: "In progress".into(),
+            from_project_status: None,
+            to_project_status: None,
         },
     ] {
         assert!(kept[0].contains(&change), "{change:?} in {:?}", kept[0]);

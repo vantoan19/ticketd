@@ -103,6 +103,7 @@ const NEW_TRIGGERS: Record<TriggerChoice, AutomationTrigger> = {
   tag_added: { kind: "tag_added", tag: "" },
   tag_removed: { kind: "tag_removed", tag: "" },
   activity_created: { kind: "activity_created" },
+  agent_assigned: { kind: "agent_assigned" },
   schedule: {
     kind: "schedule",
     schedule: { kind: "weekly", time: "09:00", weekdays: ["mon"] },
@@ -576,6 +577,8 @@ export function AutomationEditor({
       >
         <TriggerFields
           trigger={trigger}
+          projects={projects}
+          conditions={draft.conditions}
           onChange={(next) => change({ trigger: next })}
         />
         {automation.has_ticket && (
@@ -637,6 +640,8 @@ export function AutomationEditor({
         <ChangeTicketFields
           change={step.change ?? { action: "add_tag", tag: "" }}
           automationName={title}
+          projects={projects}
+          conditions={draft.conditions}
           onChange={(next) => changeStep(step.id, { change: next })}
         />
       </StepPanel>
@@ -674,6 +679,7 @@ export function AutomationEditor({
         <IfFields
           checks={step.checks}
           projects={projects}
+          conditions={draft.conditions}
           onChange={(checks) => changeStep(step.id, { checks })}
         />
       </StepPanel>
@@ -718,6 +724,7 @@ export function AutomationEditor({
             names={{
               agent: (id) =>
                 agents.find((agent) => agent.id === id)?.name ?? id,
+              projects,
             }}
           />
           {left > 0 && (

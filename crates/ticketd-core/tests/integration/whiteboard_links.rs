@@ -1,7 +1,9 @@
 //! Tickets and Documents made from a note, through the shared-core interface.
 #![allow(clippy::unwrap_used)] // Setup that fails must fail the test.
 
-use ticketd_core::{Error, NoteLinkKind, SCRATCHPAD_BOARD_ID, Workspace};
+use ticketd_core::{
+    Error, NoteLinkKind, SCRATCHPAD_BOARD_ID, Status, TicketPatch, TicketTagColor, Workspace,
+};
 
 use crate::support::sync_desks::Devices;
 
@@ -89,6 +91,48 @@ fn links_follow_the_note_and_show_what_is_in_trash() {
         .duplicate_notes(std::slice::from_ref(&note))
         .unwrap();
     assert_eq!(shown(&workspace, &board.id).len(), 2);
+}
+
+#[test]
+fn a_linked_ticket_shows_its_projects_own_status() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("workspace.sqlite")).unwrap();
+    let (_, reference, _) = linked(&mut workspace);
+    let own = |workspace: &Workspace| {
+        let links = workspace.board_note_links(SCRATCHPAD_BOARD_ID).unwrap();
+        links
+            .into_iter()
+            .map(|link| (link.status, link.project_status.map(|own| own.name)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(own(&workspace), [(Some("Todo".into()), None), (None, None)]);
+
+    let project = workspace
+        .create_project("Press kit", directory.path().to_str().unwrap())
+        .unwrap()
+        .id;
+    workspace
+        .add_project_status(
+            &project,
+            "Drafting",
+            Status::InProgress,
+            TicketTagColor::Teal,
+            None,
+        )
+        .unwrap();
+    let patch = TicketPatch {
+        project_id: Some(Some(project)),
+        project_status: Some("Drafting".into()),
+        ..TicketPatch::default()
+    };
+    workspace.change_ticket(&reference, patch).unwrap();
+    assert_eq!(
+        own(&workspace),
+        [
+            (Some("In progress".into()), Some("Drafting".into())),
+            (None, None)
+        ]
+    );
 }
 
 #[test]

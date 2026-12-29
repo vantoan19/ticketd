@@ -300,3 +300,13 @@ test("opening a record in the place you are in names no way back", () => {
   );
   expect(result.current.wayBack).toBeNull();
 });
+
+test("a replaced Workspace shows the tickets in place of a workflow page", () => {
+  const { result } = setup();
+  act(() => result.current.openRecord("workflow", { key: "project-1" }));
+  act(() => result.current.reset());
+  expect(result.current.place).toMatchObject({
+    view: "tickets",
+    key: ALL_TICKETS,
+  });
+});

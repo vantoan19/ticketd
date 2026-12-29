@@ -8,13 +8,17 @@ import type { RecordChange } from "@/features/chats/client";
 import { goneWords } from "@/features/chats/model";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { NoteSentence, RestoreNotes } from "./note-receipt";
-import { WorkspaceEntityCard } from "./WorkspaceEntityCard";
+import {
+  WorkspaceEntityCard,
+  type WorkspaceEntityCardProps,
+} from "./WorkspaceEntityCard";
 import "./rich-blocks.css";
 
 type TicketCardEntry = {
   reference: string;
   title?: string | undefined;
   status?: string | undefined;
+  projectStatus?: WorkspaceEntityCardProps["projectStatus"];
   summary?: string | undefined;
 };
 
@@ -25,13 +29,14 @@ function ticketCardsFromChanges(changes: RecordChange[]): TicketCardEntry[] {
     if (change.gone) continue;
     const existing = byRef.get(change.reference);
     if (change.kind === "status") {
-      const transition = change.from
-        ? `${change.from} \u2192 ${change.to}`
-        : change.to;
+      const to = change.to_project_status?.name ?? change.to;
+      const from = change.from_project_status?.name ?? change.from;
+      const transition = from ? `${from} \u2192 ${to}` : to;
       byRef.set(change.reference, {
         reference: change.reference,
         title: change.title,
         status: change.to,
+        projectStatus: change.to_project_status,
         summary: existing?.summary ?? transition,
       });
     } else {
@@ -39,6 +44,7 @@ function ticketCardsFromChanges(changes: RecordChange[]): TicketCardEntry[] {
         reference: change.reference,
         ...(existing?.title !== undefined && { title: existing.title }),
         ...(existing?.status !== undefined && { status: existing.status }),
+        projectStatus: existing?.projectStatus,
         summary: change.excerpt,
       });
     }
@@ -52,7 +58,14 @@ const SHOWN = 2;
 /** A status change shows its new status's icon, as ticket history does. */
 function ChangeIcon({ change }: { change: RecordChange }) {
   if (change.kind === "status")
-    return <StatusIcon status={change.to} size={16} decorative />;
+    return (
+      <StatusIcon
+        status={change.to}
+        own={change.to_project_status}
+        size={16}
+        decorative
+      />
+    );
   if (change.kind === "update")
     return <MessageSquareText size={16} aria-hidden />;
   if (change.kind === "notes_added" || change.kind === "notes_rewritten")
@@ -96,7 +109,7 @@ function Sentence({ change }: { change: RecordChange }) {
   );
   return change.kind === "status" ? (
     <>
-      Moved {reference} to {change.to}
+      Moved {reference} to {change.to_project_status?.name ?? change.to}
     </>
   ) : (
     <>Posted an update on {reference}</>
@@ -180,6 +193,7 @@ export function ReceiptRow({
               reference={card.reference}
               {...(card.title !== undefined && { title: card.title })}
               {...(card.status !== undefined && { status: card.status })}
+              projectStatus={card.projectStatus}
               {...(card.summary !== undefined && { summary: card.summary })}
             />
           ))}

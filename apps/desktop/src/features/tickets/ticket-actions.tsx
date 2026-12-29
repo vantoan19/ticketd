@@ -12,6 +12,7 @@ import {
 } from "@/lib/ticket-command-actions";
 import { shortcutLabel } from "@/lib/shortcuts";
 import { StatusIcon } from "./StatusIcon";
+import type { BoardColumnSpec } from "./board-columns";
 import { TagChoiceIcon } from "./TagChoiceIcon";
 import { useTicketChanged } from "./open-ticket";
 import { reminderPresets } from "./reminder-presets";
@@ -156,7 +157,7 @@ export type TicketActionsProps = {
    * Changes the status the host's own way (the Board moves the card at once and
    * runs its duplicate review). Without it the palette's controller does.
    */
-  onChooseStatus?: ((status: string) => void) | undefined;
+  onChooseStatus?: ((status: BoardColumnSpec) => void) | undefined;
   /** The publish dialog outlives the menu, so the host draws it. */
   onPublish: (provider: string) => void;
   /** Optional trash handler owned by the host so any confirmation dialog outlives the menu. */
@@ -328,22 +329,32 @@ function useChoices(scope: TicketCommandScope, props: ChoiceProps) {
   });
 }
 
+const duplicateStatus: BoardColumnSpec = {
+  id: "Duplicate",
+  kind: "Duplicate",
+  name: "Duplicate",
+};
+
 function StatusChoices(props: ChoiceProps) {
   const { RadioGroup, RadioItem, Separator, Item } = useMenuParts();
   const openCommand = useContext(TicketCommandContext);
   const commands = useChoices("Status", props);
   const { ticket } = props;
   const leavingDuplicate = ticket.status === "Duplicate" && ticket.duplicate_of;
+  const selected = ticket.project_status?.id ?? ticket.status;
   return (
     <>
       <RadioGroup
-        value={ticket.status}
-        onValueChange={(status) => {
-          if (props.onChooseStatus) props.onChooseStatus(status);
+        value={selected}
+        onValueChange={(value) => {
+          const status = commands.options.find(
+            (option) => option.value === value,
+          )?.status;
+          if (status && props.onChooseStatus) props.onChooseStatus(status);
           // Leaving Duplicate asks first; the picker owns that confirmation.
-          else if (leavingDuplicate && status !== ticket.status)
+          else if (leavingDuplicate && value !== selected)
             openCommand?.("Status", ticket.reference);
-          else void commands.apply(status);
+          else void commands.apply(value);
         }}
       >
         {commands.options
@@ -357,8 +368,8 @@ function StatusChoices(props: ChoiceProps) {
               value={option.value}
               disabled={commands.blocked}
             >
-              <StatusIcon status={option.value} decorative />
-              {option.value}
+              <StatusIcon status={option.status!.kind} decorative />
+              {option.label}
             </RadioItem>
           ))}
       </RadioGroup>
@@ -369,7 +380,7 @@ function StatusChoices(props: ChoiceProps) {
             disabled={commands.blocked}
             onSelect={() =>
               props.onChooseStatus
-                ? props.onChooseStatus("Duplicate")
+                ? props.onChooseStatus(duplicateStatus)
                 : props.onDuplicate()
             }
           >
