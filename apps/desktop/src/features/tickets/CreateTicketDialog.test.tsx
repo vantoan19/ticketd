@@ -770,37 +770,51 @@ test.each([false, true])(
   },
 );
 
-test("a recovered ticket keeps its named status while Workspace columns are unavailable", async () => {
-  const recovery = recoveryBridge({ failFirstRelease: false });
-  recovery.records.set("new-ticket", {
-    owner: "new-ticket",
-    kind: "draft",
-    revision: 1,
-    markdown: [],
-    payload: {
-      title: "Film the reel",
-      body: "",
-      status: "In progress",
-      projectStatus: "scheduled",
-      project: "",
-      plan: "",
-      tags: [],
-      restored: true,
-    },
-  });
-  const create = vi.fn().mockResolvedValue("T-AX1");
-  render(
-    <WorkspaceStatusColumns value={undefined}>
-      <DraftRecoveryProvider>
-        <Harness create={create} />
-      </DraftRecoveryProvider>
-    </WorkspaceStatusColumns>,
-  );
-  await screen.findByDisplayValue("Film the reel");
-  fireEvent.click(screen.getByRole("button", { name: "Create ticket" }));
-  await waitFor(() => expect(create).toHaveBeenCalledOnce());
-  expect(create.mock.calls[0]?.[10]).toBe("scheduled");
-});
+test.each(["", "p"])(
+  "a recovered ticket in %s keeps its named status while Workspace columns are unavailable",
+  async (project) => {
+    const recovery = recoveryBridge({ failFirstRelease: false });
+    recovery.records.set("new-ticket", {
+      owner: "new-ticket",
+      kind: "draft",
+      revision: 1,
+      markdown: [],
+      payload: {
+        title: "Film the reel",
+        body: "",
+        status: "In progress",
+        projectStatus: "scheduled",
+        project,
+        plan: "",
+        tags: [],
+        restored: true,
+      },
+    });
+    const create = vi.fn().mockResolvedValue("T-AX1");
+    render(
+      <WorkspaceStatusColumns value={undefined}>
+        <DraftRecoveryProvider>
+          <Harness
+            create={create}
+            projects={[
+              {
+                id: "p",
+                name: "Studio",
+                path: "",
+                paths: [],
+                status_source: "workspace",
+              },
+            ]}
+          />
+        </DraftRecoveryProvider>
+      </WorkspaceStatusColumns>,
+    );
+    await screen.findByDisplayValue("Film the reel");
+    fireEvent.click(screen.getByRole("button", { name: "Create ticket" }));
+    await waitFor(() => expect(create).toHaveBeenCalledOnce());
+    expect(create.mock.calls[0]?.[10]).toBe("scheduled");
+  },
+);
 
 test("closing an empty recovered submission preserves its request identity", async () => {
   const recovery = recoveryBridge({ failFirstRelease: false });

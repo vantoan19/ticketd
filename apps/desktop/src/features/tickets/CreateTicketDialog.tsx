@@ -349,6 +349,14 @@ function RecoveredCreateTicketDialog({
     let creationAttempted = false;
     try {
       if (!submittedCreation) {
+        const waitingForStatuses =
+          !workspaceStatuses &&
+          (!currentDraft.project ||
+            projects.some(
+              (project) =>
+                project.id === currentDraft.project &&
+                project.status_source === "workspace",
+            ));
         submission = {
           ...currentDraft,
           requestId: currentDraft.requestId ?? crypto.randomUUID(),
@@ -358,8 +366,7 @@ function RecoveredCreateTicketDialog({
           // A kept draft may name a status its Project never had or lost. Decided with
           // the request ID, so a retry sends exactly what the first try sent.
           projectStatus:
-            currentDraft.requestId ||
-            (!currentDraft.project && !workspaceStatuses)
+            currentDraft.requestId || waitingForStatuses
               ? currentDraft.projectStatus
               : ownStatus?.id,
         };
