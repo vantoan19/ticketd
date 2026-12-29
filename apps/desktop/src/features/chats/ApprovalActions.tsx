@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -12,6 +12,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
 import { ChevronDown } from "@/lib/icons";
 import type { PendingRequest } from "@/features/chats/model";
+
+type PickOption = (id: string, origin?: Element | null) => void;
 
 export type IndexedOption = {
   option: PendingRequest["options"][number];
@@ -31,7 +33,7 @@ function ApprovalButton({
   item: IndexedOption;
   primary?: boolean;
   selected: string | null;
-  onPick: (id: string) => void;
+  onPick: PickOption;
 }) {
   const key = shortcut(index);
   return (
@@ -60,12 +62,12 @@ function MoreGrants({
 }: {
   options: readonly IndexedOption[];
   selected: string | null;
-  onPick: (id: string) => void;
+  onPick: PickOption;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
-  const decision = useRef<string | null>(null);
+  const [open, setOpen] = useState(false);
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open && selected === null} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         <IconButton
           ref={trigger}
@@ -86,15 +88,23 @@ function MoreGrants({
       <DropdownMenuContent
         aria-label="More approval options"
         align="end"
-        onCloseAutoFocus={(event) => {
-          const id = decision.current;
-          if (!id) return;
-          decision.current = null;
-          // Answer from the opener so the request's focus-return logic also
-          // works when a choice came from a portaled menu.
+        onKeyDown={(event) => {
+          if (
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.nativeEvent.isComposing ||
+            event.repeat ||
+            !/^[1-9]$/.test(event.key)
+          )
+            return;
+          const matching = options.find(
+            ({ index }) => shortcut(index) === event.key,
+          );
+          if (!matching) return;
           event.preventDefault();
-          trigger.current?.focus({ preventScroll: true });
-          onPick(id);
+          setOpen(false);
+          onPick(matching.option.id, trigger.current);
         }}
       >
         {options.map(({ option, index }) => {
@@ -104,9 +114,7 @@ function MoreGrants({
               key={option.id}
               aria-keyshortcuts={key}
               disabled={selected !== null}
-              onSelect={() => {
-                decision.current = option.id;
-              }}
+              onSelect={() => onPick(option.id, trigger.current)}
             >
               <span className="min-w-0 wrap-anywhere">{option.label}</span>
               {key && (
@@ -129,7 +137,7 @@ export function ApprovalActions({
   deny: IndexedOption | undefined;
   grants: readonly IndexedOption[];
   selected: string | null;
-  onPick: (id: string) => void;
+  onPick: PickOption;
 }) {
   const [primary, ...more] = grants;
   const denyButton = deny ? (

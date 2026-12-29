@@ -6,7 +6,6 @@ import {
   useCanSendQueued,
   useAskedAgent,
 } from "@/features/chats/recipient-context";
-import { cn } from "cn";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import {
   Fragment,
@@ -185,7 +184,7 @@ function CommandWell({
           type="button"
           variant="ghost"
           size="quiet"
-          className="chat-command-more"
+          data-command-more=""
           aria-expanded={open}
           aria-controls={regionId}
           onClick={() => setOpen(!open)}
@@ -311,7 +310,8 @@ function Request({
           sentence: `${refused.failure.sentence} Pick again to retry.`,
         }
       : (refused?.failure ?? null);
-  const pick = (option_id: string) => submit({ option_id });
+  const pick = (option_id: string, origin?: Element | null) =>
+    submit({ option_id }, origin);
   const selected = sending && "option_id" in sending ? sending.option_id : null;
   const commandDisclosure = exact ? (
     <div className="chat-request-command">

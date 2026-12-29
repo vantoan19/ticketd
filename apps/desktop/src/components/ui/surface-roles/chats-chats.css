@@ -1048,7 +1048,7 @@ button.chat-steps:hover .chat-step-command {
   border: 0;
   box-shadow: none;
 }
-.chat-command-more.ui-button {
+.ui-button[data-command-more] {
   min-height: 24px;
   margin: 4px 0 -4px -8px;
   padding-inline: 8px;

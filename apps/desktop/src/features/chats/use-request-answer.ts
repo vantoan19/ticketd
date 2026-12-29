@@ -41,9 +41,8 @@ export function useRequestAnswer(
   const sending =
     useSyncExternalStore(drafts.subscribe, drafts.snapshot).get(requestId)
       ?.pending ?? null;
-  const submit = (answer: RequestAnswer) => {
+  const submit = (answer: RequestAnswer, origin = document.activeElement) => {
     if (!drafts.begin(requestId, answer, answerInComposer)) return;
-    const origin = document.activeElement;
     setError(null);
     onAnswer(answer).then(
       (result) => {

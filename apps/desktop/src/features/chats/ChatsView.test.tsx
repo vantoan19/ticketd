@@ -2220,6 +2220,7 @@ test.each(["once", "session", "deny"] as const)(
         },
       ]),
     );
+    const box = composer("Queue for Codex");
     const user = userEvent.setup();
     const answer = vi.spyOn(client, "answer");
     if (choice === "session") {
@@ -2239,9 +2240,6 @@ test.each(["once", "session", "deny"] as const)(
       expect(answer.mock.calls).toEqual([
         ["c1", "req-1", { option_id: choice }],
       ]),
-    );
-    const box = composer(
-      choice === "deny" ? "Tell Codex what to do instead" : "Message Codex",
     );
     await waitFor(() => expect(document.activeElement).toBe(box));
   },
