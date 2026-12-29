@@ -61,6 +61,11 @@
   outline: none;
 }
 
+[data-slot="compact-popover-row"]:has(> [data-size="icon-row-action"])
+  > [data-slot="compact-popover-primary"] {
+  padding-inline-end: 4px;
+}
+
 [data-slot="compact-popover-row"]:has(
   > [data-slot="compact-popover-primary"]:focus-visible
 ) {
@@ -101,6 +106,7 @@
 [data-slot="compact-popover-meta"] {
   flex: none;
   margin-inline-start: auto;
+  padding-inline-start: 12px;
   font-variant-numeric: tabular-nums;
 }
 
