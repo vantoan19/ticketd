@@ -14,6 +14,26 @@ pub struct Folder {
     pub warnings: Vec<String>,
 }
 
+impl Folder {
+    pub fn service_name<'a>(&'a self, server: &'a ServerEntry) -> &'a str {
+        if self.servers.len() == 1 {
+            &self.display_name
+        } else {
+            &server.name
+        }
+    }
+
+    /// All changes to this service share the same uncertainty checks, including
+    /// issue creation through its ticket source.
+    pub fn change_place(&self, server: &ServerEntry) -> String {
+        server
+            .hosts
+            .first()
+            .cloned()
+            .unwrap_or_else(|| self.service_name(server).to_owned())
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ServerEntry {
     pub name: String,

@@ -635,6 +635,22 @@ fi
     #[test]
     fn removal_can_resume_after_plugin_data_could_not_be_deleted() {
         let fixture = Fixture::new();
+        let store = &fixture.registry.approved;
+        let id = "local-program";
+        let mut record: serde_json::Value =
+            serde_json::from_slice(&store.read_record(id).unwrap()).unwrap();
+        record["warnings"] = serde_json::json!([""]);
+        let size = serde_json::to_vec(&record).unwrap().len();
+        let limit = super::super::store::RECORD_LIMIT as usize;
+        record["warnings"] = serde_json::json!(["x".repeat(limit - size)]);
+        let bytes = serde_json::to_vec(&record).unwrap();
+        assert_eq!(bytes.len(), limit);
+        store.stage_record(id, &bytes).unwrap().commit().unwrap();
+        let mut oversized = bytes.clone();
+        oversized.push(b' ');
+        assert!(store.stage_record(id, &oversized).is_err());
+        assert_eq!(store.read_record(id).unwrap(), bytes);
+
         let workspace_path = fixture._registry_root.path().join("removal.sqlite3");
         let workspace =
             crate::Workspace::open_with_keys(&workspace_path, crate::keys::Keys::memory()).unwrap();
@@ -649,7 +665,9 @@ fi
                 .remove_plugin(&fixture.registry, &preview)
                 .is_err()
         );
-        assert!(fixture.registry.list().unwrap()[0].removal_pending);
+        let reopened =
+            ExtensionRegistry::new(fixture._registry_root.path().join("extensions")).plugins();
+        assert!(reopened.list().unwrap()[0].removal_pending);
         assert_eq!(
             fixture
                 .registry
@@ -660,10 +678,8 @@ fi
         assert!(fixture.registry.prepare(&fixture.approved.origin).is_err());
 
         fs::remove_file(&fixture.data).unwrap();
-        workspace
-            .remove_plugin(&fixture.registry, &preview)
-            .unwrap();
-        assert!(fixture.registry.list().unwrap().is_empty());
+        workspace.remove_plugin(&reopened, &preview).unwrap();
+        assert!(reopened.list().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -783,7 +799,8 @@ fi
     #[tokio::test]
     async fn five_crashes_quarantine_only_their_purpose_and_try_again_resets_it() {
         let fixture = Fixture::new();
-        let tickets = fixture.start(Purpose::Tickets, "", "").await.unwrap();
+        let source = Purpose::TicketSource("fixture-source".into());
+        let tickets = fixture.start(source.clone(), "", "").await.unwrap();
         for _ in 0..5 {
             let tools = fixture.start(Purpose::Tools, "crash", "").await.unwrap();
             assert!(matches!(
@@ -803,6 +820,17 @@ fi
                 .await,
             Ok(Answer::Result(_))
         ));
+        fixture.registry.end_plugin("local.program").await;
+        assert!(
+            fixture
+                .registry
+                .program_stopped("local.program", "server", Purpose::Tools)
+        );
+        assert!(
+            !fixture
+                .registry
+                .program_stopped("local.program", "server", source)
+        );
         fixture
             .registry
             .end("local.program", "server", Purpose::Tools)

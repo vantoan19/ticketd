@@ -7,6 +7,7 @@ use ticketd_core::connector_calls::{
     ChangeEnd, ChangeOwner, ChangeRecord, ChangeStart, ConnectorApproval, ConnectorApprovalPreview,
     ConnectorChangePassage, NewChange,
 };
+use ticketd_core::connector_setup::ConnectorId;
 
 use super::*;
 use remote::{CredentialPin, Delivery, RemoteConnector, RemoteRead};
@@ -333,6 +334,35 @@ impl ReadBroker {
             directory.aliases.insert(alias, id.clone());
         }
         directory.servers.insert(id, server);
+    }
+
+    /// Forget the removed installation without affecting a newer approval of
+    /// the same plugin or the lanes of other connectors.
+    pub fn unregister_plugin_connectors(&self, plugin: &str, approval: &str) {
+        let prefix = ConnectorId::plugin_prefix(plugin);
+        let mut directory = self
+            .directory
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let removed: Vec<_> = directory
+            .servers
+            .iter()
+            .filter(|(id, server)| {
+                id.starts_with(&prefix) && server.approval().as_deref() == Some(approval)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut changes = self
+            .changes
+            .lanes
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        for id in removed {
+            directory.servers.remove(&id);
+            directory.lanes.remove(&id);
+            directory.aliases.retain(|_, canonical| canonical != &id);
+            changes.remove(&id);
+        }
     }
 
     pub(super) async fn change(

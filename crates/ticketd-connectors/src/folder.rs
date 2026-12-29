@@ -32,6 +32,10 @@ pub struct FolderRemote {
 }
 
 impl FolderRemote {
+    pub(crate) fn approval_lease(&self) -> Option<ticketd_core::plugins::ApprovalLease> {
+        self.registry.approval_lease(&self.plugin).ok().flatten()
+    }
+
     pub fn new(
         registry: PluginRegistry,
         plugin: ApprovedPlugin,
@@ -225,18 +229,14 @@ impl RemoteConnector for FolderRemote {
     }
 
     fn service(&self) -> &str {
-        if self.plugin.folder.servers.len() == 1 {
-            &self.plugin.folder.display_name
-        } else {
-            &self.entry.name
-        }
+        self.plugin.folder.service_name(&self.entry)
     }
 
     fn setup_status(
         &self,
         workspace: &ticketd_core::Workspace,
     ) -> Result<Option<ticketd_core::connector_setup::PluginConnectorStatus>, Error> {
-        if !self.while_approved(&mut || {}) {
+        if self.approval_lease().is_none() {
             return Ok(Some(
                 ticketd_core::connector_setup::PluginConnectorStatus::Unavailable,
             ));
@@ -254,14 +254,6 @@ impl RemoteConnector for FolderRemote {
 
     fn headers(&self, secret: &ConnectorCredential) -> Result<HeaderMap, ReadError> {
         self.request_headers(|key| secret.folder_value(key))
-    }
-
-    fn while_approved(&self, effect: &mut dyn FnMut()) -> bool {
-        self.registry
-            .with_current(&self.plugin, effect)
-            .ok()
-            .flatten()
-            .is_some()
     }
 
     fn classify_live(&self, tool: &Tool) -> Option<ToolKind> {
@@ -333,12 +325,7 @@ impl RemoteConnector for FolderRemote {
         let comparison = self.comparison(tool, &input);
         let action = tool.replace('_', " ");
         let target = self.service().to_owned();
-        let place = self
-            .entry
-            .hosts
-            .first()
-            .cloned()
-            .unwrap_or_else(|| target.clone());
+        let place = self.plugin.folder.change_place(&self.entry);
         Ok(PreparedChange {
             action,
             place,
@@ -575,14 +562,50 @@ mod tests {
                 ("service_send", ToolKind::Send),
             ])
         );
+        let broker_session = Arc::clone(&session);
         let broker = crate::reads::ReadBroker::new(
-            Arc::new(move || session.workspace()),
+            Arc::new(move || broker_session.workspace()),
             Default::default(),
         );
         adapter.tools = tools;
         let id = adapter.id().as_str().to_owned();
         broker.register_remote_connector(Arc::new(adapter), true);
         assert_eq!(broker.tool_settings(&id).unwrap().len(), 5);
+        let agent = session
+            .write(|workspace| {
+                let agent = workspace.create_new_automation_agent()?;
+                workspace.set_automation_connector(&agent.id, &id, true)?;
+                workspace.set_automation_connector(&agent.id, "other-computer", true)?;
+                Ok(agent.id)
+            })
+            .unwrap();
+        let inventory =
+            || serde_json::to_value(broker.automation_connectors(&agent).unwrap()).unwrap();
+        assert!(
+            inventory()
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|choice| choice["id"] == id)
+        );
+        let confirmation = session
+            .write(|workspace| {
+                let confirmation =
+                    workspace.preview_plugin_removal(&registry, &approved.folder.name)?;
+                workspace.remove_plugin(&registry, &confirmation)?;
+                Ok(confirmation)
+            })
+            .unwrap();
+        broker.unregister_plugin_connectors(&confirmation.name, &confirmation.approval);
+        assert!(broker.tool_settings(&id).unwrap().is_empty());
+        let choices = inventory();
+        let choices = choices.as_array().unwrap();
+        assert!(choices.iter().all(|choice| choice["id"] != id));
+        assert!(choices.iter().any(|choice| {
+            choice["id"] == "other-computer"
+                && choice["status"] == "unavailable"
+                && choice["selected"] == true
+        }));
         network.await.unwrap();
     }
 

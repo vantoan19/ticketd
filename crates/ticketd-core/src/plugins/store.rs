@@ -83,6 +83,11 @@ impl Store {
     }
 
     pub(crate) fn stage_record(&self, id: &str, bytes: &[u8]) -> io::Result<StagedRecord> {
+        if bytes.len() as u64 > RECORD_LIMIT {
+            return Err(io::Error::other(format!(
+                "folder approval record exceeds the size limit of {RECORD_LIMIT} bytes"
+            )));
+        }
         fs::create_dir_all(&self.folder)?;
         let mut file = tempfile::NamedTempFile::new_in(&self.folder)?;
         file.write_all(bytes)?;

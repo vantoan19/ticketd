@@ -1456,7 +1456,7 @@ export const StepRow = memo(function StepRow({
       <Tooltip content={decision} side="right">
         {row}
       </Tooltip>
-      {call?.connector === "linear" && !call.recovery && step.result && (
+      {call?.connector && !call.recovery && step.result && (
         <p className="chat-fine chat-step-alert">{step.result}</p>
       )}
       {failure && (
@@ -1464,8 +1464,12 @@ export const StepRow = memo(function StepRow({
           {failure}
         </p>
       )}
-      {call?.connector === "linear" && call.recovery && (
-        <ChatConnectorRecovery recovery={call.recovery} />
+      {call?.connector && call.recovery && (
+        <ChatConnectorRecovery
+          key={call.connector}
+          connectorId={call.connector}
+          recovery={call.recovery}
+        />
       )}
       {open &&
         (detail || diffExpandable) &&
