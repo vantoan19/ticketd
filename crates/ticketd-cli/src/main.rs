@@ -2044,54 +2044,33 @@ enum OptionCommand {
     /// Add an option, at the end unless placed
     Add {
         project: String,
-        /// The field's name or ID
-        field: String,
-        name: String,
-        #[arg(long, value_parser = parse_color, default_value = "neutral")]
-        color: TicketTagColor,
-        /// Put it before this option
-        #[arg(long, conflicts_with = "after")]
-        before: Option<String>,
-        /// Put it after this option
-        #[arg(long)]
-        after: Option<String>,
+        #[command(flatten)]
+        args: FieldOptionAdd,
     },
     /// Rename or color an option. No ticket changes
     Edit {
         project: String,
-        field: String,
-        /// The option's name or ID
-        option: String,
-        #[arg(long)]
-        name: Option<String>,
-        #[arg(long, value_parser = parse_color)]
-        color: Option<TicketTagColor>,
+        #[command(flatten)]
+        args: FieldOptionEdit,
     },
     /// Put an option before or after another one
     #[command(group(clap::ArgGroup::new("place").required(true).args(["before", "after"])))]
     Move {
         project: String,
-        field: String,
-        /// The option's name or ID
-        option: String,
-        #[arg(long)]
-        before: Option<String>,
-        #[arg(long)]
-        after: Option<String>,
+        #[command(flatten)]
+        args: FieldOptionMove,
     },
     /// Delete an option and print how many tickets use it. Their values stay
     Delete {
         project: String,
-        field: String,
-        /// The option's name or ID
-        option: String,
+        #[command(flatten)]
+        args: FieldOptionDelete,
     },
     /// Bring a deleted option back, on the tickets that had it
     Restore {
         project: String,
-        field: String,
-        /// The option's name or ID
-        option: String,
+        #[command(flatten)]
+        args: FieldOptionRestore,
     },
 }
 
@@ -2107,56 +2086,187 @@ enum FieldCommand {
     /// type never changes
     Add {
         project: String,
-        name: String,
-        /// text, number, date, link, checkbox, single, multiple or agent, which shows the
-        /// assigned Agent. Leave it out to add a field another project already uses
+        /// Omit the type to reuse a field another Project already uses
         #[arg(long = "type", value_parser = parse_field_type)]
         kind: Option<FieldType>,
-        /// Show it on the project's cards. A new agent field always starts shown
-        #[arg(long)]
-        on_cards: bool,
-        /// Limit it to these ticket types, tags of the Type group
-        #[arg(long, value_delimiter = ',')]
-        types: Vec<String>,
-        /// Put it before this field
-        #[arg(long, conflicts_with = "after")]
-        before: Option<String>,
-        /// Put it after this field
-        #[arg(long)]
-        after: Option<String>,
+        #[command(flatten)]
+        args: FieldAdd,
     },
     /// Rename a field, or change where it shows
     Edit {
         project: String,
-        /// The field's name or ID
-        field: String,
-        #[arg(long)]
-        name: Option<String>,
-        /// Whether cards show it
-        #[arg(long)]
-        on_cards: Option<bool>,
-        /// Limit it to these ticket types
-        #[arg(long, value_delimiter = ',', conflicts_with = "all_types")]
-        types: Vec<String>,
-        /// Show it on tickets of every type
-        #[arg(long)]
-        all_types: bool,
+        #[command(flatten)]
+        args: FieldEdit,
     },
     /// Put a field before or after another one
     #[command(group(clap::ArgGroup::new("place").required(true).args(["before", "after"])))]
     Move {
         project: String,
-        /// The field's name or ID
-        field: String,
-        #[arg(long)]
-        before: Option<String>,
-        #[arg(long)]
-        after: Option<String>,
+        #[command(flatten)]
+        args: FieldMove,
     },
     /// Remove a field from a project and print how many tickets use it. Values are kept
     Delete { project: String, field: String },
     /// Undo a delete: the field returns with its values
     Restore { project: String, field: String },
+}
+#[derive(Subcommand)]
+enum WorkspaceOptionCommand {
+    /// Add an option, at the end unless placed
+    Add(FieldOptionAdd),
+    /// Rename or color an option. No ticket changes
+    Edit(FieldOptionEdit),
+    /// Put an option before or after another one
+    #[command(group(clap::ArgGroup::new("place").required(true).args(["before", "after"])))]
+    Move(FieldOptionMove),
+    /// Delete an option and print how many tickets use it. Their values stay
+    Delete(FieldOptionDelete),
+    /// Bring a deleted option back, on the tickets that had it
+    Restore(FieldOptionRestore),
+}
+
+#[derive(Args)]
+struct FieldOptionAdd {
+    /// The field's name or ID
+    field: String,
+    name: String,
+    #[arg(long, value_parser = parse_color, default_value = "neutral")]
+    color: TicketTagColor,
+    /// Put it before this option
+    #[arg(long, conflicts_with = "after")]
+    before: Option<String>,
+    /// Put it after this option
+    #[arg(long)]
+    after: Option<String>,
+}
+
+#[derive(Args)]
+struct FieldOptionEdit {
+    field: String,
+    /// The option's name or ID
+    option: String,
+    #[arg(long)]
+    name: Option<String>,
+    #[arg(long, value_parser = parse_color)]
+    color: Option<TicketTagColor>,
+}
+
+#[derive(Args)]
+struct FieldOptionMove {
+    field: String,
+    /// The option's name or ID
+    option: String,
+    #[arg(long)]
+    before: Option<String>,
+    #[arg(long)]
+    after: Option<String>,
+}
+
+#[derive(Args)]
+struct FieldOptionDelete {
+    field: String,
+    /// The option's name or ID
+    option: String,
+}
+
+#[derive(Args)]
+struct FieldOptionRestore {
+    field: String,
+    /// The option's name or ID
+    option: String,
+}
+
+#[derive(Subcommand)]
+enum WorkspaceFieldCommand {
+    /// Add or change a choice field's options
+    Option {
+        #[command(subcommand)]
+        command: WorkspaceOptionCommand,
+    },
+    /// Add a new Workspace field
+    Add {
+        /// The type of the field to create
+        #[arg(long = "type", value_parser = parse_field_type)]
+        kind: FieldType,
+        #[command(flatten)]
+        args: FieldAdd,
+    },
+    /// Rename a field, or change where it shows
+    Edit {
+        #[command(flatten)]
+        args: FieldEdit,
+    },
+    /// Put a field before or after another one
+    #[command(group(clap::ArgGroup::new("place").required(true).args(["before", "after"])))]
+    Move {
+        #[command(flatten)]
+        args: FieldMove,
+    },
+    /// Remove a field and report how many tickets hold a value
+    Delete {
+        field: String,
+        #[arg(long)]
+        preview: bool,
+    },
+    /// Restore a deleted field and its values
+    Restore { field: String },
+}
+
+#[derive(Args)]
+struct FieldAdd {
+    name: String,
+    /// Show it on the project's cards. A new agent field always starts shown
+    #[arg(long)]
+    on_cards: bool,
+    /// Limit it to these ticket types, tags of the Type group
+    #[arg(long, value_delimiter = ',')]
+    types: Vec<String>,
+    /// Put it before this field
+    #[arg(long, conflicts_with = "after")]
+    before: Option<String>,
+    /// Put it after this field
+    #[arg(long)]
+    after: Option<String>,
+}
+
+#[derive(Args)]
+struct FieldEdit {
+    /// The field's name or ID
+    field: String,
+    #[arg(long)]
+    name: Option<String>,
+    /// Whether cards show it
+    #[arg(long)]
+    on_cards: Option<bool>,
+    /// Limit it to these ticket types
+    #[arg(long, value_delimiter = ',', conflicts_with = "all_types")]
+    types: Vec<String>,
+    /// Show it on tickets of every type
+    #[arg(long)]
+    all_types: bool,
+}
+
+impl FieldEdit {
+    fn into_edit(self) -> (String, ProjectFieldEdit) {
+        (
+            self.field,
+            ProjectFieldEdit {
+                name: self.name,
+                on_cards: self.on_cards,
+                types: (self.all_types || !self.types.is_empty()).then_some(self.types),
+            },
+        )
+    }
+}
+
+#[derive(Args)]
+struct FieldMove {
+    /// The field's name or ID
+    field: String,
+    #[arg(long)]
+    before: Option<String>,
+    #[arg(long)]
+    after: Option<String>,
 }
 
 /// Each change prints the statuses of the project as they are afterwards. A project's
@@ -2192,6 +2302,13 @@ enum StatusCommand {
 
 #[derive(Subcommand)]
 enum WorkspaceCommand {
+    /// List the Workspace's fields in order
+    Fields,
+    /// Configure shared fields and their options
+    Field {
+        #[command(subcommand)]
+        command: WorkspaceFieldCommand,
+    },
     /// List the statuses tickets without a Project use, in order
     Statuses,
     /// Add or change the Workspace's own statuses
@@ -3670,12 +3787,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             ProjectCommand::Field { command } => match command {
                 FieldCommand::Add {
                     project,
-                    name,
                     kind,
-                    on_cards,
-                    types,
-                    before,
-                    after,
+                    args: FieldAdd { name, on_cards, types, before, after },
                 } => {
                     let place = status_place(&before, &after);
                     serde_json::to_string(&match kind {
@@ -3689,11 +3802,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 FieldCommand::Option { command } => match command {
                     OptionCommand::Add {
                         project,
-                        field,
-                        name,
-                        color,
-                        before,
-                        after,
+                        args: FieldOptionAdd { field, name, color, before, after },
                     } => serde_json::to_string(&workspace.add_field_option(
                         &project,
                         &field,
@@ -3703,10 +3812,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     )?)?,
                     OptionCommand::Edit {
                         project,
-                        field,
-                        option,
-                        name,
-                        color,
+                        args: FieldOptionEdit { field, option, name, color },
                     } => serde_json::to_string(&workspace.edit_field_option(
                         &project,
                         &field,
@@ -3716,10 +3822,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     )?)?,
                     OptionCommand::Move {
                         project,
-                        field,
-                        option,
-                        before,
-                        after,
+                        args: FieldOptionMove { field, option, before, after },
                     } => {
                         let place = status_place(&before, &after).ok_or("name a place")?;
                         serde_json::to_string(
@@ -3728,40 +3831,27 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     }
                     OptionCommand::Delete {
                         project,
-                        field,
-                        option,
+                        args: FieldOptionDelete { field, option },
                     } => serde_json::to_string(
                         &workspace.delete_field_option(&project, &field, &option)?,
                     )?,
                     OptionCommand::Restore {
                         project,
-                        field,
-                        option,
+                        args: FieldOptionRestore { field, option },
                     } => serde_json::to_string(
                         &workspace.restore_field_option(&project, &field, &option)?,
                     )?,
                 },
                 FieldCommand::Edit {
                     project,
-                    field,
-                    name,
-                    on_cards,
-                    types,
-                    all_types,
-                } => serde_json::to_string(&workspace.edit_project_field(
-                    &project,
-                    &field,
-                    ProjectFieldEdit {
-                        name,
-                        on_cards,
-                        types: (all_types || !types.is_empty()).then_some(types),
-                    },
-                )?)?,
+                    args,
+                } => {
+                    let (field, edit) = args.into_edit();
+                    serde_json::to_string(&workspace.edit_project_field(&project, &field, edit)?)?
+                }
                 FieldCommand::Move {
                     project,
-                    field,
-                    before,
-                    after,
+                    args: FieldMove { field, before, after },
                 } => {
                     let place = status_place(&before, &after).ok_or("name a place")?;
                     serde_json::to_string(&workspace.move_project_field(&project, &field, place)?)?
@@ -4470,6 +4560,43 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             }
         }
         Command::Workspace { command } => match command {
+            Some(WorkspaceCommand::Fields) => serde_json::to_string(&workspace.workspace_fields()?)?,
+            Some(WorkspaceCommand::Field { command }) => match command {
+                WorkspaceFieldCommand::Add { kind, args: FieldAdd { name, on_cards, types, before, after } } => serde_json::to_string(
+                    &workspace.add_workspace_field(&name, kind, on_cards, &types, status_place(&before, &after))?,
+                )?,
+                WorkspaceFieldCommand::Edit { args } => {
+                    let (field, edit) = args.into_edit();
+                    serde_json::to_string(&workspace.edit_workspace_field(&field, edit)?)?
+                }
+                WorkspaceFieldCommand::Move { args: FieldMove { field, before, after } } => {
+                    let place = status_place(&before, &after).ok_or("name a place")?;
+                    serde_json::to_string(&workspace.move_workspace_field(&field, place)?)?
+                }
+                WorkspaceFieldCommand::Delete { field, preview } => {
+                    let removal = if preview { workspace.preview_workspace_field_delete(&field)? } else { workspace.delete_workspace_field(&field)? };
+                    serde_json::to_string(&removal)?
+                }
+                WorkspaceFieldCommand::Restore { field } => serde_json::to_string(&workspace.restore_workspace_field(&field)?)?,
+                WorkspaceFieldCommand::Option { command } => match command {
+                    WorkspaceOptionCommand::Add(FieldOptionAdd { field, name, color, before, after }) => serde_json::to_string(
+                        &workspace.add_workspace_field_option(&field, &name, color, status_place(&before, &after))?,
+                    )?,
+                    WorkspaceOptionCommand::Edit(FieldOptionEdit { field, option, name, color }) => serde_json::to_string(
+                        &workspace.edit_workspace_field_option(&field, &option, name.as_deref(), color)?,
+                    )?,
+                    WorkspaceOptionCommand::Move(FieldOptionMove { field, option, before, after }) => {
+                        let place = status_place(&before, &after).ok_or("name a place")?;
+                        serde_json::to_string(&workspace.move_workspace_field_option(&field, &option, place)?)?
+                    }
+                    WorkspaceOptionCommand::Delete(FieldOptionDelete { field, option }) => serde_json::to_string(
+                        &workspace.delete_workspace_field_option(&field, &option)?,
+                    )?,
+                    WorkspaceOptionCommand::Restore(FieldOptionRestore { field, option }) => serde_json::to_string(
+                        &workspace.restore_workspace_field_option(&field, &option)?,
+                    )?,
+                },
+            },
             Some(WorkspaceCommand::Statuses) => workspace_status_json(workspace.workspace_statuses()?)?,
             Some(WorkspaceCommand::Status { command }) => match command {
                 WorkspaceStatusCommand::Add(StatusAdd { name, kind, color, before, after }) => {

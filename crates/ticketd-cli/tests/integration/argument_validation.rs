@@ -402,6 +402,52 @@ fn workspace_status_commands_preview_and_update_unlinked_tickets() {
 }
 
 #[test]
+fn workspace_fields_are_managed_and_named_from_the_command_line_without_a_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("w.sqlite3");
+    let json = |args: &[&str]| -> serde_json::Value {
+        let output = run(&workspace, args, "");
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    json(&["workspace", "field", "add", "Area", "--type", "single"]);
+    json(&["workspace", "field", "option", "add", "Area", "Studio"]);
+    assert_eq!(
+        json(&["workspace", "fields"])[0]["options"][0]["name"],
+        "Studio"
+    );
+    let ticket = json(&["create", "Book a space", "--field", "Area=Studio"]);
+    let reference = ticket["reference"].as_str().unwrap();
+    assert_eq!(ticket["fields"][0]["value"]["name"], "Studio");
+    assert_eq!(
+        json(&[
+            "list",
+            "--unlinked",
+            "--field",
+            "Area=Studio",
+            "--sort",
+            "Area"
+        ])[0]["reference"],
+        reference
+    );
+    assert_eq!(
+        json(&["workspace", "field", "delete", "Area", "--preview"])["tickets"],
+        1
+    );
+    assert_eq!(
+        json(&["show", reference])["fields"][0]["value"]["name"],
+        "Studio"
+    );
+    json(&["workspace", "field", "delete", "Area"]);
+    assert!(json(&["show", reference]).get("fields").is_none());
+    json(&["workspace", "field", "restore", "Area"]);
+    assert_eq!(
+        json(&["show", reference])["fields"][0]["value"]["name"],
+        "Studio"
+    );
+}
+
+#[test]
 fn an_agent_is_assigned_and_cleared_from_the_command_line() {
     let dir = tempfile::tempdir().unwrap();
     let workspace = dir.path().join("w.sqlite3");

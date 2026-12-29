@@ -113,7 +113,7 @@ fn target(
         .prepare_cached(&format!(
             "SELECT f.type FROM ticket_fields f WHERE f.id = ?1 AND {}
                 AND (?2 IS NULL OR EXISTS (SELECT 1 FROM project_fields p
-                      WHERE p.project_id = ?2 AND p.field_id = f.id AND p.trashed = 0))",
+                      WHERE (p.project_id = ?2 OR p.workspace = 1) AND p.field_id = f.id AND p.trashed = 0))",
             fields::used_sql("f.id")
         ))?
         .query_row(params![field, project], |row| row.get(0))
@@ -393,18 +393,18 @@ pub(crate) fn sorted(connection: &Connection, filter: &TicketFilter) -> Result<S
 
 /// The field a person names, by ID or name, among those in use: the filter's Project's,
 /// or every Project's.
-fn named(connection: &Connection, project: Option<&str>, name: &str) -> Result<Def, Error> {
+fn named(connection: &Connection, filter: &TicketFilter, name: &str) -> Result<Def, Error> {
     let mut used = fields::defs(
         connection,
         &format!(
             "SELECT f.id, f.name, f.type, {} FROM ticket_fields f
-              WHERE {} AND (?1 IS NULL OR EXISTS (SELECT 1 FROM project_fields p
-                    WHERE p.field_id = f.id AND p.trashed = 0 AND p.project_id = ?1))
+              WHERE {} AND ((?1 IS NULL AND NOT ?2) OR (?2 AND f.id = ?3) OR EXISTS (SELECT 1 FROM project_fields p
+                    WHERE p.field_id = f.id AND p.trashed = 0 AND (p.project_id = ?1 OR p.workspace = 1)))
               ORDER BY f.name, f.id",
             fields::options_sql("f.id"),
             fields::used_sql("f.id")
         ),
-        [project],
+        params![filter.project, filter.unlinked, name],
     )?;
     if let Some(at) = used.iter().position(|def| def.id == name) {
         return Ok(used.swap_remove(at));
@@ -521,7 +521,7 @@ impl Workspace {
         name: &str,
         text: &str,
     ) -> Result<(), Error> {
-        let def = named(&self.connection, filter.project.as_deref(), name)?;
+        let def = named(&self.connection, filter, name)?;
         let condition = asked(&self.connection, &def, text)?;
         require(filter, filtered_as(&def), condition);
         Ok(())
@@ -529,7 +529,7 @@ impl Workspace {
 
     /// Narrow a filter to the tickets without a value for the field `name`.
     pub fn filter_empty_field(&self, filter: &mut TicketFilter, name: &str) -> Result<(), Error> {
-        let def = named(&self.connection, filter.project.as_deref(), name)?;
+        let def = named(&self.connection, filter, name)?;
         let empty = TicketFieldCondition {
             is: FieldTest::Empty,
             value: String::new(),
@@ -574,7 +574,7 @@ impl Workspace {
         };
         let by = match time {
             Some(time) => time.to_owned(),
-            None => match named(&self.connection, filter.project.as_deref(), name) {
+            None => match named(&self.connection, filter, name) {
                 Ok(def) if def.kind == FieldType::Link => {
                     return Err(Error::TicketField(format!(
                         "'{}' is a link field; lists aren't sorted by links",

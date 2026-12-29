@@ -57,6 +57,68 @@ fn every_workspace_table_declares_its_export_and_change_token_policy() {
     }
 }
 
+#[test]
+fn the_workspace_field_migration_keeps_old_placements_and_values_dormant_or_private() {
+    let mut workspace = SCHEMA.scratch(LAST_NUMBERED_VERSION).unwrap();
+    let migrations = named::ordered(table::migrations(SCHEMA.storage)).unwrap();
+    let previous = migrations
+        .iter()
+        .filter(|step| step.id != "fields.workspace-placement")
+        .map(|step| step.id.to_owned())
+        .collect();
+    run_migrations(
+        SCHEMA.steps,
+        &mut workspace,
+        (LAST_NUMBERED_VERSION, FORMAT_VERSION),
+        &migrations,
+        Some(&previous),
+        |_, _| Ok(()),
+    )
+    .unwrap();
+    workspace
+        .execute_batch(
+            "INSERT INTO ticket_fields VALUES ('field-a', 'Area', 'text');
+         INSERT INTO project_fields (id, project_id, field_id, on_cards) VALUES
+           ('private', 'project-a', 'field-a', 1), ('ownerless', NULL, 'field-a', 0);
+         INSERT INTO ticket_field_values VALUES ('ticket-a', 'field-a', '\"Shop\"');",
+        )
+        .unwrap();
+
+    run_migrations(
+        SCHEMA.steps,
+        &mut workspace,
+        (FORMAT_VERSION, FORMAT_VERSION),
+        &migrations,
+        None,
+        |_, _| Ok(()),
+    )
+    .unwrap();
+    let placements: Vec<(String, Option<String>, bool, bool)> = workspace
+        .prepare("SELECT id, project_id, on_cards, workspace FROM project_fields ORDER BY id")
+        .unwrap()
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        placements,
+        [
+            ("ownerless".into(), None, false, false),
+            ("private".into(), Some("project-a".into()), true, false),
+        ]
+    );
+    let value: String = workspace
+        .query_row(
+            "SELECT value FROM ticket_field_values WHERE ticket_id = 'ticket-a'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(value, "\"Shop\"");
+}
+
 const CREATE_A: named::Migration = named::Migration {
     id: "a.create",
     requires: &[],

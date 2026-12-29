@@ -180,6 +180,11 @@ assigned Agent: set that with `--assigned-agent`. Ticket output adds `fields`
 when a ticket has values.
 
 ```sh
+ticketd workspace fields
+ticketd workspace field add Area --type single --on-cards
+ticketd workspace field option add Area Studio --color teal
+ticketd workspace field delete Area --preview
+ticketd create "Book the studio" --field Area=Studio
 ticketd project fields PROJECT_ID
 ticketd project field add PROJECT_ID "Publish date" --type date --on-cards
 ticketd project field add PROJECT_ID Budget --type number --types feature

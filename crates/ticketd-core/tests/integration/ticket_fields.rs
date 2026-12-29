@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use ticketd_core::{
     AgentChanges, Error, FieldType, MarkdownExportSource, ProjectFieldEdit, StatusPlace, SyncKind,
-    SyncRecord, SyncValue, Ticket, TicketPatch, TicketTagColor, Workspace,
+    SyncRecord, SyncValue, Ticket, TicketPatch, TicketTagColor, Workspace, WorkspaceFieldDelete,
     sync::{
         SyncChoice, SyncNoticeKind, SyncResolution,
         remote::{RemoteKey, RemoteKind, RemoteStorage},
@@ -72,6 +72,231 @@ fn is(expected: &[(&str, Value)]) -> Vec<(String, Value)> {
         .iter()
         .map(|(name, value)| ((*name).to_owned(), value.clone()))
         .collect()
+}
+
+#[test]
+fn workspace_fields_apply_with_or_without_a_project_and_keep_values_through_undo() {
+    let mut world = world();
+    let (workspace, project) = (&mut world.workspace, &world.project);
+    add(workspace, project, "Budget", FieldType::Number);
+    let shared = workspace
+        .add_workspace_field("Brief", FieldType::Text, true, &[], None)
+        .unwrap();
+    assert!(shared[0].workspace);
+    let project_fields = workspace.project_fields(project).unwrap();
+    assert_eq!(
+        project_fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Brief", "Budget"]
+    );
+    let mut tickets = Vec::new();
+    let initial = workspace.preview_workspace_field_delete("Brief").unwrap();
+    for project in [None, Some(project.as_str())] {
+        let ticket = workspace
+            .create_ticket_in_project("Campaign", project)
+            .unwrap();
+        let ticket = workspace
+            .change_ticket(&ticket.reference, set(&[("brief", json!("Shoot early"))]))
+            .unwrap();
+        assert_eq!(shown(&ticket), is(&[("Brief", json!("Shoot early"))]));
+        tickets.push(ticket.reference);
+    }
+    assert_eq!(
+        workspace
+            .preview_workspace_field_delete("Brief")
+            .unwrap()
+            .tickets,
+        2
+    );
+    let current = workspace.preview_workspace_field_delete("Brief").unwrap();
+    assert_eq!(
+        workspace
+            .delete_workspace_field_if_unchanged("Brief", &initial)
+            .unwrap(),
+        WorkspaceFieldDelete::Changed(current.clone())
+    );
+    assert_eq!(current.tickets, 2);
+    assert_eq!(workspace.workspace_fields().unwrap().len(), 1);
+    assert_eq!(
+        workspace
+            .delete_workspace_field_if_unchanged("Brief", &current)
+            .unwrap(),
+        WorkspaceFieldDelete::Deleted(current)
+    );
+    assert!(
+        workspace
+            .show_ticket(&tickets[0])
+            .unwrap()
+            .fields
+            .is_empty()
+    );
+    workspace.restore_workspace_field("Brief").unwrap();
+    for ticket in tickets {
+        assert_eq!(
+            shown(&workspace.show_ticket(&ticket).unwrap()),
+            is(&[("Brief", json!("Shoot early"))])
+        );
+    }
+    let error = workspace
+        .add_workspace_field("budget", FieldType::Text, false, &[], None)
+        .unwrap_err();
+    assert!(error.to_string().contains("Press kit"), "{error}");
+}
+
+#[test]
+fn workspace_fields_sync_with_options_and_handwritten_names_and_survive_restore() {
+    let mut devices = Devices::new(&["desk", "laptop"]);
+    let desk = &mut devices.workspaces[0];
+    desk.add_workspace_field("Area", FieldType::Single, true, &[], None)
+        .unwrap();
+    desk.add_workspace_field_option("Area", "Studio", TicketTagColor::Teal, None)
+        .unwrap();
+    desk.add_workspace_field_option("Area", "Shop", TicketTagColor::Neutral, None)
+        .unwrap();
+    let ticket = desk
+        .create_ticket_with_fields(
+            "Book a space",
+            None,
+            None,
+            values(&[("Area", json!("Studio"))]),
+        )
+        .unwrap();
+    let export = desk.export().unwrap();
+    let placement_id = export["project_fields"][0]["id"].as_str().unwrap();
+    settle(&mut devices);
+    let placement_key = RemoteKey::new(RemoteKind::ProjectField, placement_id);
+    let placement = String::from_utf8(devices.desks.file(&placement_key).1).unwrap();
+    assert!(placement.contains("\nformat: 21\n"), "{placement}");
+    assert!(placement.contains("\nworkspace: true\n"), "{placement}");
+    let key = RemoteKey::new(RemoteKind::Ticket, &ticket.id);
+    let file = String::from_utf8(devices.desks.file(&key).1).unwrap();
+    assert!(file.contains("\nformat: 20\n"), "{file}");
+    let (body, tail) = file.rsplit_once("---\n").unwrap();
+    let (header, _) = body.split_once("fields:\n").unwrap();
+    let edited = format!("{header}fields:\n  Area: Shop\n---\n{tail}");
+    edit_stored(&devices, &key, &edited);
+    settle(&mut devices);
+
+    let laptop = &mut devices.workspaces[1];
+    let fields = laptop.workspace_fields().unwrap();
+    assert_eq!(fields[0].name, "Area");
+    assert_eq!(fields[0].options.len(), 2);
+    let markdown = laptop.ticket_export_markdown(&ticket.reference).unwrap();
+    assert!(markdown.contains("\"Area\": \"Shop\""), "{markdown}");
+    let copy = tempfile::tempdir().unwrap();
+    let backup = copy.path().join("backup.sqlite3");
+    let restored = copy.path().join("restored.sqlite3");
+    laptop.backup(&backup).unwrap();
+    Workspace::restore(&restored, &backup).unwrap();
+    let restored = Workspace::open(&restored).unwrap();
+    assert_eq!(restored.workspace_fields().unwrap(), fields);
+    assert_eq!(
+        restored.ticket_export_markdown(&ticket.reference).unwrap(),
+        markdown
+    );
+}
+
+#[test]
+fn offline_workspace_and_project_field_collisions_keep_both_ids_and_values() {
+    let mut devices = Devices::new(&["desk", "laptop"]);
+    let checkout = tempfile::tempdir().unwrap();
+    let project = devices.workspaces[0]
+        .create_project("Press kit", checkout.path().to_str().unwrap())
+        .unwrap()
+        .id;
+    settle(&mut devices);
+    let shared = devices.workspaces[0]
+        .add_workspace_field("Area", FieldType::Text, true, &[], None)
+        .unwrap()[0]
+        .id
+        .clone();
+    let local = add(
+        &mut devices.workspaces[1],
+        &project,
+        "area",
+        FieldType::Text,
+    );
+    settle(&mut devices);
+    let desk = &mut devices.workspaces[0];
+    let ticket = desk
+        .create_ticket_in_project("Book a space", Some(&project))
+        .unwrap();
+    let error = desk
+        .change_ticket(&ticket.reference, set(&[("Area", json!("Studio"))]))
+        .unwrap_err();
+    let error = error.to_string();
+    assert!(error.contains(&shared) && error.contains(&local), "{error}");
+    desk.change_ticket(
+        &ticket.reference,
+        set(&[(&shared, json!("Studio")), (&local, json!("Shop"))]),
+    )
+    .unwrap();
+    let markdown = desk.ticket_export_markdown(&ticket.reference).unwrap();
+    assert!(
+        markdown.contains(&format!("\"{shared}\": \"Studio\"")),
+        "{markdown}"
+    );
+    assert!(
+        markdown.contains(&format!("\"{local}\": \"Shop\"")),
+        "{markdown}"
+    );
+}
+
+#[test]
+fn a_local_agent_field_takes_presentation_precedence_without_changing_the_assignment() {
+    let mut world = world();
+    let (workspace, project) = (&mut world.workspace, &world.project);
+    let local = add(workspace, project, "Project Agent", FieldType::Agent);
+    let shared = workspace
+        .add_workspace_field("Workspace Agent", FieldType::Agent, false, &[], None)
+        .unwrap()[0]
+        .id
+        .clone();
+    assert!(
+        workspace
+            .add_workspace_field("Another Agent", FieldType::Agent, false, &[], None)
+            .is_err()
+    );
+    assert_eq!(workspace.workspace_field_columns().unwrap()[0].id, shared);
+    let effective = workspace.project_fields(project).unwrap();
+    assert_eq!(effective.len(), 1);
+    assert_eq!(effective[0].id, local);
+
+    let agent = workspace
+        .create_agent(AgentChanges {
+            name: Some("Folio".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent
+        .id;
+    let ticket = workspace
+        .create_ticket_in_project("Book a space", Some(project))
+        .unwrap();
+    let assigned = workspace
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                assigned_agent: Some(Some(agent)),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .assigned_agent;
+    assert!(assigned.is_some());
+    workspace.delete_workspace_field("Workspace Agent").unwrap();
+    workspace
+        .restore_workspace_field("Workspace Agent")
+        .unwrap();
+    assert_eq!(
+        workspace
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .assigned_agent,
+        assigned
+    );
 }
 
 #[test]

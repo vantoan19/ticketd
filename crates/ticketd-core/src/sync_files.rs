@@ -725,7 +725,7 @@ const TICKET_FIELD_OPTION: &[Field] = &[
     ("position", Type::Text, false),
     ("trashed", Type::Flag, false),
 ];
-/// A Project's row for a field. A file without a Project is kept and shown nowhere.
+/// A field placement. Legacy files without either owner stay dormant.
 const PROJECT_FIELD: &[Field] = &[
     ("project", Type::Id, false),
     ("field", Type::Id, true),
@@ -950,6 +950,9 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
     let versioned_fields: &[Field] = match block {
         Block::Record(SyncKind::ProjectStatus) if format >= FILE_FORMAT_WITH_WORKSPACE_STATUS => {
             &[(WORKSPACE_STATUS_OWNER, Type::Flag, false)]
+        }
+        Block::Record(SyncKind::ProjectField) if format >= FILE_FORMAT_WITH_WORKSPACE_STATUS => {
+            &[(WORKSPACE_FIELD_OWNER, Type::Flag, false)]
         }
         Block::Record(SyncKind::Ticket) if format < FILE_FORMAT_WITH_TYPED_SOURCE => {
             SOURCE_STATE_V1
@@ -1441,6 +1444,11 @@ fn quote(text: &str) -> String {
 type Labels = BTreeMap<String, String>;
 
 pub(crate) const WORKSPACE_STATUS_OWNER: &str = "workspace";
+const WORKSPACE_FIELD_OWNER: &str = "workspace";
+
+fn workspace_field(fields: &Fields) -> bool {
+    fields.get(WORKSPACE_FIELD_OWNER) == Some(&SyncValue::Flag(true))
+}
 
 fn workspace_status_fence(kind: SyncKind, fields: &Fields) -> bool {
     match kind {
@@ -1475,6 +1483,9 @@ fn write_block(
             .keys()
             .any(|field| ticket_tags::group_id(field).is_some());
     let format = match block {
+        Block::Record(SyncKind::ProjectField) if workspace_field(fields) => {
+            FILE_FORMAT_WITH_WORKSPACE_STATUS
+        }
         Block::Record(kind) if workspace_status_fence(kind, fields) => {
             FILE_FORMAT_WITH_WORKSPACE_STATUS
         }
@@ -2211,6 +2222,11 @@ impl SyncRecord {
                     {
                         fields.remove(WORKSPACE_STATUS_OWNER);
                     }
+                    if kind == SyncKind::ProjectField
+                        && fields.get(WORKSPACE_FIELD_OWNER) == Some(&SyncValue::Flag(false))
+                    {
+                        fields.remove(WORKSPACE_FIELD_OWNER);
+                    }
                     if kind == SyncKind::Project && format < FILE_FORMAT_WITH_PROJECT_ARCHIVE {
                         // The merge base must agree with the Active value stored in the Workspace.
                         fields.insert("archived".into(), SyncValue::Flag(false));
@@ -2342,6 +2358,20 @@ impl SyncRecord {
 
     /// Check a record built or merged in code the way a parsed file is checked.
     pub fn validate(&self) -> Result<(), Error> {
+        if self.kind == SyncKind::ProjectField && workspace_field(&self.fields) {
+            if self.fields.contains_key("project") {
+                return Err(bad(
+                    "a Workspace field placement cannot also name a Project",
+                ));
+            }
+            if !text(&self.fields, "field")
+                .is_some_and(|id| crate::fields::workspace_placement_id(id) == self.id)
+            {
+                return Err(bad(
+                    "a Workspace field placement must use its Workspace placement GUID",
+                ));
+            }
+        }
         if self.kind == SyncKind::ProjectStatus
             && workspace_status_fence(self.kind, &self.fields)
             && self.fields.contains_key("project")
@@ -3040,8 +3070,8 @@ fn read_record_before_source_presentation(
             &["field", "name", "color", "position", "trashed"],
         )],
         SyncKind::ProjectField => &[(
-            "SELECT project_id, field_id, CAST(position AS TEXT), on_cards, trashed FROM project_fields WHERE id = ?1",
-            &["project", "field", "position", "on_cards", "trashed"],
+            "SELECT project_id, field_id, CAST(position AS TEXT), on_cards, trashed, CASE WHEN workspace = 1 THEN 1 END FROM project_fields WHERE id = ?1",
+            &["project", "field", "position", "on_cards", "trashed", WORKSPACE_FIELD_OWNER],
         )],
         SyncKind::AgentMemory => &[(
             "SELECT agent_id, project_id, all_projects, source, created_at, forgotten, text FROM agent_memories WHERE id = ?1",
@@ -3624,8 +3654,8 @@ impl Apply<'_> {
             }
             SyncKind::ProjectField => {
                 c.execute(
-                    "INSERT INTO project_fields (id, field_id) VALUES (?1, ?2)",
-                    params![id, text(fields, "field")],
+                    "INSERT INTO project_fields (id, field_id, project_id, workspace) VALUES (?1, ?2, ?3, ?4)",
+                    params![id, text(fields, "field"), text(fields, "project"), workspace_field(fields)],
                 )?;
             }
             SyncKind::AgentMemory => {
@@ -3753,7 +3783,12 @@ impl Apply<'_> {
             (SyncKind::TicketField, "name" | "type")
             | (SyncKind::TicketFieldOption, "name" | "color") => put(c, table, field, id, &value)?,
             (SyncKind::TicketFieldOption, "field") => put(c, table, "field_id", id, &value)?,
-            (SyncKind::ProjectField, "project") => put(c, table, "project_id", id, &value)?,
+            (SyncKind::ProjectField, "project" | WORKSPACE_FIELD_OWNER) => {
+                c.execute(
+                    "UPDATE project_fields SET project_id = ?2, workspace = ?3 WHERE id = ?1",
+                    params![id, text(fields, "project"), workspace_field(fields)],
+                )?;
+            }
             (SyncKind::ProjectField, "field") => put(c, table, "field_id", id, &value)?,
             (
                 SyncKind::ProjectStatus | SyncKind::TicketFieldOption | SyncKind::ProjectField,
@@ -4187,6 +4222,14 @@ impl Apply<'_> {
             if owner != Some("") && owner != status_owner(&record.fields) {
                 return Err(bad("a status cannot change its owner"));
             }
+        }
+        if record.kind == SyncKind::ProjectField
+            && workspace_field(&current.fields)
+            && !workspace_field(&record.fields)
+        {
+            return Err(bad(
+                "a Workspace field placement must remain in the Workspace",
+            ));
         }
         if record.kind == SyncKind::Ticket
             && current.fields.contains_key("source_provider")
@@ -4878,6 +4921,9 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
         let format_21 = format_20.replace(
             "project_status: project name status_kind color position default trashed\n",
             "project_status: project name status_kind color position default trashed workspace\n",
+        ).replace(
+            "project_field: project field position on_cards types trashed\n",
+            "project_field: project field position on_cards types trashed workspace\n",
         );
         assert_eq!(LATEST_FILE_FORMAT, 21);
         for (format, expected) in [
