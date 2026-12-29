@@ -263,6 +263,15 @@ pub(crate) fn head(connection: &Connection) -> Result<i64, Error> {
 /// The created event takes the values the ticket ended up with. Call it at the end of
 /// such a write, inside its transaction, with the head read at its start.
 pub(crate) fn fold_into_creation(connection: &Connection, since: i64) -> Result<(), Error> {
+    let can_fold: bool = connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM workspace_events WHERE id > ?1 AND type = 'ticket.created')
+                AND EXISTS(SELECT 1 FROM workspace_events WHERE id > ?1 AND type IN ('ticket.updated', 'ticket.status_changed', 'ticket.assigned'))",
+        )?
+        .query_row([since], |row| row.get(0))?;
+    if !can_fold {
+        return Ok(());
+    }
     let deleted = connection
         .prepare_cached(
             "DELETE FROM workspace_events WHERE id > ?1 AND type IN ('ticket.updated', 'ticket.status_changed', 'ticket.assigned')

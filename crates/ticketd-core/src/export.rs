@@ -72,14 +72,21 @@ impl Workspace {
     /// newline without materializing an intermediate `serde_json::Value` tree.
     pub fn export_to(&self, writer: impl io::Write) -> Result<(), Error> {
         crate::read_scope::run(&self.connection, |tx| {
+            let preserves_order = serde_json_map_preserves_order();
             let mut tables = crate::workspace_storage::SCHEMA.exported_tables()?;
-            tables.sort_unstable_by_key(|(name, _)| *name);
+            if !preserves_order {
+                tables.sort_unstable_by_key(|(name, _)| *name);
+            }
             let mut writer = BufWriter::with_capacity(64 * 1024, writer);
             let error = Cell::new(None);
             let serialize_result = (|| -> Result<(), serde_json::Error> {
                 let mut serializer = serde_json::Serializer::pretty(&mut writer);
                 let mut map = serializer.serialize_map(Some(tables.len() + 1))?;
                 let mut emitted_format_version = false;
+                if preserves_order {
+                    map.serialize_entry("format_version", &3_i64)?;
+                    emitted_format_version = true;
+                }
                 for (table, columns) in tables {
                     if !emitted_format_version && table > "format_version" {
                         map.serialize_entry("format_version", &3_i64)?;
@@ -91,6 +98,7 @@ impl Workspace {
                             tx,
                             table,
                             columns,
+                            preserves_order,
                             error: &error,
                         },
                     )?;
@@ -160,10 +168,18 @@ impl Workspace {
     }
 }
 
+fn serde_json_map_preserves_order() -> bool {
+    let mut probe = Map::new();
+    probe.insert("b".into(), Value::Null);
+    probe.insert("a".into(), Value::Null);
+    probe.keys().next().map(String::as_str) == Some("b")
+}
+
 struct TableRows<'a> {
     tx: &'a rusqlite::Connection,
     table: &'static str,
     columns: &'static str,
+    preserves_order: bool,
     error: &'a Cell<Option<Error>>,
 }
 
@@ -199,7 +215,9 @@ impl Serialize for TableRows<'_> {
             .enumerate()
             .map(|(index, name)| (index, (*name).to_owned()))
             .collect();
-        ordered_columns.sort_by(|a, b| a.1.cmp(&b.1));
+        if !self.preserves_order {
+            ordered_columns.sort_by(|a, b| a.1.cmp(&b.1));
+        }
         let execution_folder_index = (self.table == "chats")
             .then(|| {
                 ordered_columns

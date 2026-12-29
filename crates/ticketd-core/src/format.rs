@@ -127,16 +127,30 @@ impl Schema {
         connection: &Connection,
         version: i64,
     ) -> Result<bool, Error> {
+        self.needs_upgrade_with_applied(connection, version, None)
+    }
+
+    pub(crate) fn needs_upgrade_with_applied(
+        &self,
+        connection: &Connection,
+        version: i64,
+        applied: Option<&[String]>,
+    ) -> Result<bool, Error> {
         if version > FORMAT_VERSION {
             return Err(Error::NewerSchema(version));
         }
         if version < FORMAT_VERSION {
             return Ok(true);
         }
-        let cached = self.ordered_migrations()?;
-        let applied = named::applied(connection)?;
-        named::validate_applied_with_known(&cached.ordered, &cached.known, &applied)?;
-        Ok(applied.len() < cached.ordered.len())
+        let fetched;
+        let applied_ids: &[String] = match applied {
+            Some(ids) => ids,
+            None => {
+                fetched = named::applied_vec(connection)?;
+                &fetched
+            }
+        };
+        named::validate_applied_ids(table::migrations(self.storage), applied_ids)
     }
 
     pub(crate) fn recorded_migrations(
@@ -377,13 +391,15 @@ impl Schema {
         &self,
         path: &std::path::Path,
     ) -> Result<EmptyWorkspaceInit, Error> {
-        #[cfg(any(test, feature = "test-template-db"))]
-        if let Some(template_path) = self.shared_template_path()? {
-            Self::clone_empty_workspace_from_file(template_path, path)?;
-            return Ok(EmptyWorkspaceInit::Cloned);
-        }
         if let Some(bytes) = TEMPLATE.get() {
             write_bytes_in_place(path, bytes, false)?;
+            return Ok(EmptyWorkspaceInit::Cloned);
+        }
+        #[cfg(any(test, feature = "test-template-db"))]
+        if let Some(template_path) = self.shared_template_path()? {
+            let bytes = std::fs::read(template_path)?;
+            write_bytes_in_place(path, &bytes, false)?;
+            let _ = TEMPLATE.set(bytes);
             return Ok(EmptyWorkspaceInit::Cloned);
         }
         let bytes = self.template_bytes_from_migrations()?;
@@ -392,7 +408,7 @@ impl Schema {
         Ok(EmptyWorkspaceInit::Fresh)
     }
 
-    #[cfg(any(test, feature = "test-template-db"))]
+    #[cfg(test)]
     fn clone_empty_workspace_from_file(
         template_path: &std::path::Path,
         path: &std::path::Path,

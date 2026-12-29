@@ -96,7 +96,9 @@ impl Workspace {
         write_scope::run(&self.connection, |scope| {
             let deadline = Deadline::from_now();
             let mut names = Names::new();
+            let _origin_cache = crate::provenance::OriginContextGuard::enter(scope);
             let mut batch_ctx = BatchContext::default();
+            let mut presence: Option<crate::hydrate::TablePresence> = None;
             let create_count = operations
                 .iter()
                 .filter(|op| matches!(op, BatchOperation::Create { .. }))
@@ -170,17 +172,23 @@ impl Workspace {
                     let linked: HashSet<String> = if raw_refs.is_empty() {
                         HashSet::new()
                     } else {
-                        let refs_json = serde_json::to_string(&raw_refs)?;
-                        scope
-                            .prepare_cached(
-                                "SELECT t.reference FROM json_each(?1) j
-                                   JOIN tickets t ON t.reference = j.value
-                                  WHERE EXISTS (SELECT 1 FROM dependencies d WHERE d.dependent_id = t.id)
-                                     OR EXISTS (SELECT 1 FROM ticket_parents p WHERE p.parent_id = t.id OR p.child_id = t.id)
-                                     OR EXISTS (SELECT 1 FROM duplicate_tickets q WHERE q.source_id = t.id OR q.canonical_id = t.id)",
-                            )?
-                            .query_map([refs_json], |row| row.get(0))?
-                            .collect::<Result<_, _>>()?
+                        let p = crate::hydrate::TablePresence::probe(scope)?;
+                        presence = Some(p);
+                        if p.dependencies || p.ticket_parents || p.duplicate_tickets {
+                            let refs_json = serde_json::to_string(&raw_refs)?;
+                            scope
+                                .prepare_cached(
+                                    "SELECT t.reference FROM json_each(?1) j
+                                       JOIN tickets t ON t.reference = j.value
+                                      WHERE EXISTS (SELECT 1 FROM dependencies d WHERE d.dependent_id = t.id)
+                                         OR EXISTS (SELECT 1 FROM ticket_parents p WHERE p.parent_id = t.id OR p.child_id = t.id)
+                                         OR EXISTS (SELECT 1 FROM duplicate_tickets q WHERE q.source_id = t.id OR q.canonical_id = t.id)",
+                                )?
+                                .query_map([refs_json], |row| row.get(0))?
+                                .collect::<Result<_, _>>()?
+                        } else {
+                            HashSet::new()
+                        }
                     };
                     for (i, op) in operations.iter().enumerate() {
                         if let BatchOperation::Change { ticket, .. } = op
@@ -198,6 +206,11 @@ impl Workspace {
             let mut created = Vec::new();
             let mut created_set = HashSet::new();
             let mut existing_changes = Vec::new();
+            let mut wrote_tags = false;
+            let mut wrote_fields = false;
+            let mut wrote_activities = false;
+            let mut wrote_parents = false;
+            let mut wrote_deps = false;
             for (index, operation) in operations.into_iter().enumerate() {
                 let can_defer = defer_safe[index];
                 let can_defer_create = defer_create_meta[index];
@@ -239,6 +252,15 @@ impl Workspace {
                             let has_activities = !change.activities.is_empty();
                             let has_status_flag = change.patch.status.is_some()
                                 || change.patch.project_status.is_some();
+                            wrote_tags |= !change.add_tags.is_empty()
+                                || change
+                                    .set_tag_group
+                                    .as_ref()
+                                    .is_some_and(|selection| selection.tag_id.is_some());
+                            wrote_fields |= !change.patch.fields.is_empty();
+                            wrote_activities |= has_activities;
+                            wrote_parents |= matches!(change.parent, Some(Some(_)));
+                            wrote_deps |= !change.add_blockers.is_empty();
                             if can_defer {
                                 let (id, delta) = ticket_change::apply_edits(
                                     scope,
@@ -311,31 +333,59 @@ impl Workspace {
                 }
             }
             if !deferred.is_empty() {
+                let presence = match presence {
+                    Some(mut p) => {
+                        p.ticket_tags |= wrote_tags;
+                        p.ticket_field_values |= wrote_fields;
+                        p.activities |= wrote_activities;
+                        p.ticket_parents |= wrote_parents;
+                        p.dependencies |= wrote_deps;
+                        p
+                    }
+                    None => crate::hydrate::TablePresence::probe(scope)?,
+                };
                 let ids_json = serde_json::to_string(
                     &deferred
                         .iter()
                         .map(|(_, id)| id.as_str())
                         .collect::<Vec<_>>(),
                 )?;
+                let held_sql = if presence.external_ownership {
+                    crate::source::held_sql("t.id")
+                } else {
+                    "0".to_owned()
+                };
+                let (meta_cols, activity_join) = crate::hydrate::inlined_meta_sql("t", presence);
                 let mut stmt = scope.prepare_cached(&format!(
-                    "SELECT id, reference, title, status, body, project_id, plan_id, trashed, {}, number AS local_number
-                       FROM tickets WHERE id IN (SELECT value FROM json_each(?1))",
-                    crate::source::held_sql("tickets.id")
+                    "SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, \
+                            {held_sql}, t.number AS local_number, {meta_cols} \
+                       FROM tickets t {activity_join} \
+                      WHERE t.id IN (SELECT value FROM json_each(?1))"
                 ))?;
                 let found = stmt
                     .query_map([ids_json], |row| {
-                        Ok((crate::ticket_from_row(row)?, row.get::<_, bool>(8)?))
+                        let mut ticket = crate::ticket_from_row(row)?;
+                        let held: bool = row.get(8)?;
+                        let flags = crate::hydrate::apply_inlined_meta(&mut ticket, row, 10)?;
+                        Ok((ticket, held, flags))
                     })?
                     .collect::<Result<Vec<_>, _>>()?;
                 drop(stmt);
                 let mut tickets = Vec::with_capacity(found.len());
-                let mut held_by_id = std::collections::HashMap::with_capacity(found.len());
-                for (ticket, held) in found {
+                let mut flags = Vec::with_capacity(found.len());
+                let mut held_by_id = HashMap::with_capacity(found.len());
+                for (ticket, held, meta_flags) in found {
                     held_by_id.insert(ticket.id.clone(), held);
                     tickets.push(ticket);
+                    flags.push(meta_flags);
                 }
-                crate::hydrate::hydrate(scope, &mut tickets)?;
-                let mut hydrated: std::collections::HashMap<String, Ticket> = tickets
+                crate::hydrate::hydrate_inlined_with_presence(
+                    scope,
+                    &mut tickets,
+                    &flags,
+                    presence,
+                )?;
+                let mut hydrated: HashMap<String, Ticket> = tickets
                     .into_iter()
                     .map(|mut ticket| {
                         let held = held_by_id.get(&ticket.id).copied().unwrap_or(false);

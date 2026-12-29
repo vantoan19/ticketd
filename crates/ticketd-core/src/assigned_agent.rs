@@ -82,11 +82,11 @@ impl FromSql for AssignedAgent {
 /// was read to [`derive_handles`].
 pub(crate) fn ref_sql(row: &str) -> String {
     format!(
-        "(SELECT json_object('id', {row}.assigned_agent_id, 'name', COALESCE(aa.name, ''), \
+        "CASE WHEN {row}.assigned_agent_id IS NOT NULL THEN \
+         (SELECT json_object('id', {row}.assigned_agent_id, 'name', COALESCE(aa.name, ''), \
          'handle', COALESCE(aa.handle, ''), 'avatar', COALESCE(aa.avatar, ''), \
          'available', json(iif(aa.trashed = 0, 'true', 'false'))) \
-         FROM (SELECT 1) LEFT JOIN automation_agents aa ON aa.id = {row}.assigned_agent_id \
-         WHERE {row}.assigned_agent_id IS NOT NULL)"
+         FROM (SELECT 1) LEFT JOIN automation_agents aa ON aa.id = {row}.assigned_agent_id) END"
     )
 }
 

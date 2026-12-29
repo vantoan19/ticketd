@@ -9,6 +9,8 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
     Moves,
 ).legacy_export_order(33)]);
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::Path;
 
 use rusqlite::{Connection, Row, params};
@@ -165,20 +167,16 @@ pub(crate) fn now(connection: &Connection) -> Result<String, Error> {
         .query_row([], |row| row.get(0))?)
 }
 
-impl RecordOrigin {
-    /// Who the Artifact screens name: the Agent, or nobody for the person using ticketd.
-    pub(crate) fn agent(&self) -> Option<String> {
-        self.actor
-            .clone()
-            .filter(|actor| self.channel != Some(OriginChannel::Desktop) || actor != PERSON)
-    }
+#[derive(Clone)]
+struct OriginContext {
+    chat_harness: Option<String>,
+    checkout_label: Option<String>,
+    channel: Option<OriginChannel>,
+    device_label: Option<String>,
+}
 
-    pub(crate) fn capture(
-        connection: &Connection,
-        created_at: String,
-        agent: Option<&str>,
-        source: Option<&str>,
-    ) -> Result<Self, Error> {
+impl OriginContext {
+    fn load(connection: &Connection) -> Result<Self, Error> {
         let chat = crate::chats::origin_chat(connection)?;
         let markers: (bool, bool) = connection
             .prepare_cached(
@@ -195,33 +193,129 @@ impl RecordOrigin {
         } else {
             None
         };
+        let (chat_harness, checkout_label) = match chat {
+            Some((harness, folder, managed)) => {
+                let checkout = if managed {
+                    Some("Scratch".into())
+                } else {
+                    short_folder(Path::new(&folder))
+                };
+                (Some(harness), checkout)
+            }
+            None => (None, None),
+        };
+        let device_label = crate::sync::known_desktop_name(connection)?
+            .as_deref()
+            .and_then(label);
+        Ok(Self {
+            chat_harness,
+            checkout_label,
+            channel,
+            device_label,
+        })
+    }
+
+    fn build(&self, created_at: String, agent: Option<&str>, source: Option<&str>) -> RecordOrigin {
         let actor = history::clean_agent(agent)
-            .or(chat.as_ref().map(|(harness, _, _)| harness.as_str()))
-            .or(match channel {
+            .or(self.chat_harness.as_deref())
+            .or(match self.channel {
                 Some(OriginChannel::Desktop) => Some(PERSON),
                 Some(OriginChannel::Automation) => Some("Automation"),
                 _ => None,
             })
             .and_then(label);
-        let checkout_label = chat.and_then(|(_, folder, managed)| {
-            if managed {
-                Some("Scratch".into())
-            } else {
-                short_folder(Path::new(&folder))
-            }
-        });
-        Ok(Self {
+        RecordOrigin {
             id: Uuid::new_v4().to_string(),
             created_at,
             actor,
-            device_label: crate::sync::known_desktop_name(connection)?
-                .as_deref()
-                .and_then(label),
-            checkout_label,
-            channel,
+            device_label: self.device_label.clone(),
+            checkout_label: self.checkout_label.clone(),
+            channel: self.channel,
             source_label: source.and_then(label),
             work_action: None,
-        })
+        }
+    }
+}
+
+thread_local! {
+    static ORIGIN_CONTEXT_CACHE: RefCell<HashMap<usize, Vec<Option<OriginContext>>>> =
+        RefCell::new(HashMap::new());
+}
+
+fn conn_key(connection: &Connection) -> usize {
+    std::ptr::from_ref(connection) as usize
+}
+
+/// Lazily caches connection-level creation facts across `RecordOrigin::capture`
+/// calls within one batch transaction.
+pub(crate) struct OriginContextGuard {
+    key: usize,
+}
+
+impl OriginContextGuard {
+    pub(crate) fn enter(connection: &Connection) -> Self {
+        let key = conn_key(connection);
+        ORIGIN_CONTEXT_CACHE.with(|cell| {
+            cell.borrow_mut().entry(key).or_default().push(None);
+        });
+        Self { key }
+    }
+}
+
+impl Drop for OriginContextGuard {
+    fn drop(&mut self) {
+        ORIGIN_CONTEXT_CACHE.with(|cell| {
+            if let Ok(mut map) = cell.try_borrow_mut()
+                && let Some(frames) = map.get_mut(&self.key)
+            {
+                frames.pop();
+                if frames.is_empty() {
+                    map.remove(&self.key);
+                }
+            }
+        });
+    }
+}
+
+impl RecordOrigin {
+    /// Who the Artifact screens name: the Agent, or nobody for the person using ticketd.
+    pub(crate) fn agent(&self) -> Option<String> {
+        self.actor
+            .clone()
+            .filter(|actor| self.channel != Some(OriginChannel::Desktop) || actor != PERSON)
+    }
+
+    pub(crate) fn capture(
+        connection: &Connection,
+        created_at: String,
+        agent: Option<&str>,
+        source: Option<&str>,
+    ) -> Result<Self, Error> {
+        let key = conn_key(connection);
+        let cached = ORIGIN_CONTEXT_CACHE.with(|cell| {
+            cell.borrow()
+                .get(&key)
+                .and_then(|frames| frames.last())
+                .cloned()
+        });
+        match cached {
+            Some(Some(ctx)) => Ok(ctx.build(created_at, agent, source)),
+            Some(None) => {
+                let ctx = OriginContext::load(connection)?;
+                let origin = ctx.build(created_at, agent, source);
+                ORIGIN_CONTEXT_CACHE.with(|cell| {
+                    if let Some(slot) = cell
+                        .borrow_mut()
+                        .get_mut(&key)
+                        .and_then(|frames| frames.last_mut())
+                    {
+                        *slot = Some(ctx);
+                    }
+                });
+                Ok(origin)
+            }
+            None => Ok(OriginContext::load(connection)?.build(created_at, agent, source)),
+        }
     }
 }
 

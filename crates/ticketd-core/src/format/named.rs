@@ -22,6 +22,47 @@ pub(super) fn applied(connection: &Connection) -> Result<BTreeSet<String>, Error
         .collect::<Result<_, _>>()?)
 }
 
+pub(super) fn applied_vec(connection: &Connection) -> Result<Vec<String>, Error> {
+    let mut statement = connection.prepare_cached("SELECT id FROM workspace_migrations")?;
+    Ok(statement
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<_, _>>()?)
+}
+
+/// Validate recorded migration IDs directly against the registered migrations
+/// without topological sorting, returning `true` when at least one known
+/// migration has not been applied yet.
+pub(super) fn validate_applied_ids<'a>(
+    migrations: impl IntoIterator<Item = &'a Migration>,
+    applied: &[String],
+) -> Result<bool, Error> {
+    let all: Vec<&'a Migration> = migrations.into_iter().collect();
+    let applied_set: HashSet<&str> = applied.iter().map(String::as_str).collect();
+    let mut unknown: Option<&str> = None;
+    for id in &applied_set {
+        if !all.iter().any(|step| step.id == *id) && unknown.is_none_or(|prev| *id < prev) {
+            unknown = Some(*id);
+        }
+    }
+    if let Some(id) = unknown {
+        return Err(Error::UnknownWorkspaceMigration(id.to_owned()));
+    }
+    for migration in &all {
+        if applied_set.contains(migration.id)
+            && let Some(dependency) = migration
+                .requires
+                .iter()
+                .find(|id| !applied_set.contains(**id))
+        {
+            return Err(Error::Backup(format!(
+                "workspace migration {} is recorded without its prerequisite {dependency}",
+                migration.id
+            )));
+        }
+    }
+    Ok(applied_set.len() < all.len())
+}
+
 pub(super) fn ordered<'a>(
     migrations: impl IntoIterator<Item = &'a Migration>,
 ) -> Result<Vec<&'a Migration>, Error> {

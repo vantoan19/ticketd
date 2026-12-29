@@ -5,6 +5,7 @@
 //! stays in the connection's statement cache however long the page is.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
 use rusqlite::{Connection, OptionalExtension};
 
@@ -74,6 +75,14 @@ impl TablePresence {
             || self.ticket_attachments
             || self.publication_attempts
             || (self.external_identities && self.external_ownership)
+    }
+
+    fn any_ticket_relations(self) -> bool {
+        self.ticket_tags
+            || self.ticket_field_values
+            || self.dependencies
+            || self.ticket_parents
+            || self.duplicate_tickets
     }
 }
 
@@ -327,6 +336,87 @@ fn all<T>(map: &mut HashMap<String, Vec<T>>, id: &str) -> Vec<T> {
     map.remove(id).unwrap_or_default()
 }
 
+/// Flags read alongside a ticket row so [`hydrate_inlined_with_presence`] can skip
+/// the second `tickets` join and fetch source/publication details only when present.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct RowMetaFlags {
+    pub(crate) sourced: bool,
+    pub(crate) publishing: bool,
+}
+
+/// Additional `SELECT` columns and optional `LEFT JOIN` clause that project `LatestMeta`
+/// directly on a ticket query for table alias `alias` (9 columns starting at `start_col`).
+pub(crate) fn inlined_meta_sql(alias: &str, presence: TablePresence) -> (String, String) {
+    let (activity_cols, activity_join) = if presence.activities {
+        (
+            "a.id, a.reported_at, a.editing_agent",
+            format!(
+                "LEFT JOIN activities a ON a.number = (SELECT number FROM activities WHERE ticket_id = {alias}.id ORDER BY number DESC LIMIT 1)"
+            ),
+        )
+    } else {
+        ("NULL, NULL, NULL", String::new())
+    };
+    let status_ref = if presence.project_statuses {
+        crate::statuses::ref_sql(alias)
+    } else {
+        "NULL".to_owned()
+    };
+    let sourced_sql = if presence.external_identities {
+        format!("EXISTS (SELECT 1 FROM external_identities ei WHERE ei.ticket_id = {alias}.id)")
+    } else {
+        "0".to_owned()
+    };
+    let publishing_sql = if presence.publication_attempts {
+        format!(
+            "EXISTS (SELECT 1 FROM publication_attempts pa WHERE pa.ticket_id = {alias}.id AND pa.status IN ('in_flight', 'unresolved'))"
+        )
+    } else {
+        "0".to_owned()
+    };
+    let cols = format!(
+        "{alias}.updated_at, {activity_cols}, \
+         (SELECT MAX(h.number) FROM ticket_history h WHERE h.ticket_id = {alias}.id AND h.kind = 'status'), \
+         {status_ref}, {}, {sourced_sql}, {publishing_sql}",
+        crate::assigned_agent::ref_sql(alias),
+    );
+    (cols, activity_join)
+}
+
+/// Decodes the 9 columns produced by [`inlined_meta_sql`] starting at `start_col`.
+pub(crate) fn apply_inlined_meta(
+    ticket: &mut Ticket,
+    row: &rusqlite::Row<'_>,
+    start_col: usize,
+) -> rusqlite::Result<RowMetaFlags> {
+    ticket.updated_at = row.get(start_col)?;
+    ticket.latest_update = match row.get::<_, Option<String>>(start_col + 1)? {
+        Some(activity_id) => Some(ReportedUpdate {
+            activity_id,
+            reported_at: row.get(start_col + 2)?,
+            editing_agent: row.get(start_col + 3)?,
+        }),
+        None => None,
+    };
+    ticket.status_history_number = row.get(start_col + 4)?;
+    ticket.project_status = row.get(start_col + 5)?;
+    ticket.assigned_agent = row.get(start_col + 6)?;
+    Ok(RowMetaFlags {
+        sourced: row.get(start_col + 7)?,
+        publishing: row.get(start_col + 8)?,
+    })
+}
+
+/// Reads a listed ticket row whose columns 0..=9 match [`crate::listed_ticket_from_row`]
+/// followed by the 9 columns of [`inlined_meta_sql`].
+pub(crate) fn listed_ticket_with_meta_from_row(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<(Ticket, RowMetaFlags)> {
+    let mut ticket = crate::listed_ticket_from_row(row)?;
+    let flags = apply_inlined_meta(&mut ticket, row, 10)?;
+    Ok((ticket, flags))
+}
+
 #[derive(Default)]
 struct LatestMeta {
     updated_at: Option<String>,
@@ -338,27 +428,14 @@ struct LatestMeta {
     publishing: bool,
 }
 
-/// Fills in everything shown about `tickets` beyond their own rows and availability.
-pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result<(), Error> {
-    if tickets.is_empty() {
-        return Ok(());
-    }
-    let presence = TablePresence::probe(connection)?;
-    hydrate_with_presence(connection, tickets, presence)
-}
-
-/// Like [`hydrate`], reusing a [`TablePresence`] already probed in the same read scope.
-pub(crate) fn hydrate_with_presence(
+fn hydrate_relations_with_ids(
     connection: &Connection,
     tickets: &mut [Ticket],
+    ids: &Ids,
     presence: TablePresence,
 ) -> Result<(), Error> {
-    if tickets.is_empty() {
-        return Ok(());
-    }
-    let ids = Ids::of(tickets.iter().map(|ticket| ticket.id.as_str()))?;
     let mut tags = if presence.ticket_tags {
-        tags(connection, &ids)?
+        tags(connection, ids)?
     } else {
         HashMap::new()
     };
@@ -368,17 +445,17 @@ pub(crate) fn hydrate_with_presence(
         HashMap::new()
     };
     let mut prerequisites = if presence.dependencies {
-        prerequisites(connection, &ids, presence.project_statuses)?
+        prerequisites(connection, ids, presence.project_statuses)?
     } else {
         HashMap::new()
     };
     let (mut parents, mut children) = if presence.ticket_parents {
-        parents_and_children(connection, &ids)?
+        parents_and_children(connection, ids)?
     } else {
         (HashMap::new(), HashMap::new())
     };
     let (mut duplicate_of, mut duplicates) = if presence.duplicate_tickets {
-        duplicate_links(connection, &ids)?
+        duplicate_links(connection, ids)?
     } else {
         (HashMap::new(), HashMap::new())
     };
@@ -391,38 +468,116 @@ pub(crate) fn hydrate_with_presence(
             .collect();
         crate::duplicates::redirects_batch(connection, &canonical_ids)?
     };
-    let (activity_cols, activity_join) = if presence.activities {
-        (
-            "a.id, a.reported_at, a.editing_agent",
-            "LEFT JOIN activities a ON a.number = (SELECT number FROM activities WHERE ticket_id = j.value ORDER BY number DESC LIMIT 1)",
-        )
+    for ticket in tickets.iter_mut() {
+        let id = ticket.id.as_str();
+        ticket.tags = all(&mut tags, id);
+        ticket.fields = all(&mut fields, id);
+        ticket.prerequisites = all(&mut prerequisites, id);
+        ticket.parent = parents.remove(id);
+        ticket.children = all(&mut children, id);
+        ticket.duplicates = all(&mut duplicates, id);
+        let direct = duplicate_of.remove(id);
+        ticket.duplicate_redirect = direct
+            .as_ref()
+            .and_then(|(canonical_id, _)| redirects.get(canonical_id).cloned().flatten());
+        ticket.duplicate_of = direct.map(|(_, reference)| reference);
+    }
+    Ok(())
+}
+
+/// Fills in everything shown about `tickets` beyond their own rows and availability.
+pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result<(), Error> {
+    if tickets.is_empty() {
+        return Ok(());
+    }
+    let presence = TablePresence::probe(connection)?;
+    hydrate_with_presence(connection, tickets, presence)
+}
+
+/// Hydrates relation tables, source/publication details, and derived Agent handles for
+/// tickets whose `LatestMeta` columns were already projected by [`inlined_meta_sql`].
+pub(crate) fn hydrate_inlined_with_presence(
+    connection: &Connection,
+    tickets: &mut [Ticket],
+    flags: &[RowMetaFlags],
+    presence: TablePresence,
+) -> Result<(), Error> {
+    if tickets.is_empty() {
+        return Ok(());
+    }
+    if presence.any_ticket_relations() {
+        let ids = Ids::of(tickets.iter().map(|ticket| ticket.id.as_str()))?;
+        hydrate_relations_with_ids(connection, tickets, &ids, presence)?;
     } else {
-        ("NULL, NULL, NULL", "")
-    };
-    let status_ref = if presence.project_statuses {
-        crate::statuses::ref_sql("t")
+        for ticket in tickets.iter_mut() {
+            ticket.tags.clear();
+            ticket.fields.clear();
+            ticket.prerequisites.clear();
+            ticket.parent = None;
+            ticket.children.clear();
+            ticket.duplicates.clear();
+            ticket.duplicate_of = None;
+            ticket.duplicate_redirect = None;
+        }
+    }
+    let mut sourced_indices = Vec::new();
+    let mut publishing_indices = Vec::new();
+    for (index, (ticket, flag)) in tickets.iter_mut().zip(flags).enumerate() {
+        ticket.source = None;
+        if flag.sourced {
+            sourced_indices.push(index);
+        }
+        ticket.publication = None;
+        if flag.publishing {
+            publishing_indices.push(index);
+        }
+    }
+    // Few tickets have a source or a publication under way: only those read theirs.
+    if !sourced_indices.is_empty() {
+        crate::source::populate_tracking_batch(connection, tickets, &sourced_indices)?;
+    }
+    if !publishing_indices.is_empty() {
+        crate::source::populate_publication_batch(connection, tickets, &publishing_indices)?;
+    }
+    crate::assigned_agent::derive_handles(
+        connection,
+        tickets
+            .iter_mut()
+            .filter_map(|ticket| ticket.assigned_agent.as_mut()),
+    )
+}
+
+/// Like [`hydrate`], reusing a [`TablePresence`] already probed in the same read scope.
+pub(crate) fn hydrate_with_presence(
+    connection: &Connection,
+    tickets: &mut [Ticket],
+    presence: TablePresence,
+) -> Result<(), Error> {
+    if tickets.is_empty() {
+        return Ok(());
+    }
+    let ids = Ids::of(tickets.iter().map(|ticket| ticket.id.as_str()))?;
+    if presence.any_ticket_relations() {
+        hydrate_relations_with_ids(connection, tickets, &ids, presence)?;
     } else {
-        "NULL".to_owned()
-    };
-    let sourced_sql = if presence.external_identities {
-        "EXISTS (SELECT 1 FROM external_identities ei WHERE ei.ticket_id = t.id)"
-    } else {
-        "0"
-    };
-    let publishing_sql = if presence.publication_attempts {
-        "EXISTS (SELECT 1 FROM publication_attempts pa WHERE pa.ticket_id = t.id AND pa.status IN ('in_flight', 'unresolved'))"
-    } else {
-        "0"
-    };
+        for ticket in tickets.iter_mut() {
+            ticket.tags.clear();
+            ticket.fields.clear();
+            ticket.prerequisites.clear();
+            ticket.parent = None;
+            ticket.children.clear();
+            ticket.duplicates.clear();
+            ticket.duplicate_of = None;
+            ticket.duplicate_redirect = None;
+        }
+    }
+    let (meta_cols, activity_join) = inlined_meta_sql("t", presence);
     let mut latest = grouped(
         connection,
         &format!(
-            "SELECT j.value, t.updated_at, {activity_cols},
-                    (SELECT MAX(h.number) FROM ticket_history h WHERE h.ticket_id = t.id AND h.kind = 'status'),
-                    {status_ref}, {}, {sourced_sql}, {publishing_sql}
+            "SELECT j.value, {meta_cols}
                FROM json_each(?1) j JOIN tickets t ON t.id = j.value
-               {activity_join}",
-            crate::assigned_agent::ref_sql("t"),
+               {activity_join}"
         ),
         &ids,
         |row| {
@@ -449,17 +604,6 @@ pub(crate) fn hydrate_with_presence(
     let mut publishing_indices = Vec::new();
     for (index, ticket) in tickets.iter_mut().enumerate() {
         let id = ticket.id.as_str();
-        ticket.tags = all(&mut tags, id);
-        ticket.fields = all(&mut fields, id);
-        ticket.prerequisites = all(&mut prerequisites, id);
-        ticket.parent = parents.remove(id);
-        ticket.children = all(&mut children, id);
-        ticket.duplicates = all(&mut duplicates, id);
-        let direct = duplicate_of.remove(id);
-        ticket.duplicate_redirect = direct
-            .as_ref()
-            .and_then(|(canonical_id, _)| redirects.get(canonical_id).cloned().flatten());
-        ticket.duplicate_of = direct.map(|(_, reference)| reference);
         let meta = first(&mut latest, id).unwrap_or_default();
         ticket.updated_at = meta.updated_at;
         ticket.latest_update = meta.latest_update;
@@ -715,53 +859,45 @@ pub(crate) fn rows_with_presence(
     )
 }
 
+struct OneFlags {
+    held: bool,
+    sourced: bool,
+    publishing: bool,
+    has_tags: bool,
+    has_prerequisites: bool,
+    has_parents_or_children: bool,
+    has_duplicates: bool,
+}
+
 /// The one ticket `reference`, with everything shown about it.
 pub(crate) fn one(connection: &Connection, reference: &str) -> Result<Ticket, Error> {
-    let presence = TablePresence::probe(connection)?;
-    let held_sql = if presence.external_ownership {
-        crate::source::held_sql("t.id")
-    } else {
-        "0".to_owned()
-    };
-    let (activity_cols, activity_join) = if presence.activities {
-        (
-            "a.id, a.reported_at, a.editing_agent",
-            "LEFT JOIN activities a ON a.number = (SELECT number FROM activities WHERE ticket_id = t.id ORDER BY number DESC LIMIT 1)",
-        )
-    } else {
-        ("NULL, NULL, NULL", "")
-    };
-    let status_ref = if presence.project_statuses {
-        crate::statuses::ref_sql("t")
-    } else {
-        "NULL".to_owned()
-    };
-    let fields_sql = if presence.ticket_field_values {
-        crate::fields::row_sql("t")
-    } else {
-        "'[]'".to_owned()
-    };
-    let sourced_sql = if presence.external_identities {
-        "EXISTS (SELECT 1 FROM external_identities ei WHERE ei.ticket_id = t.id)"
-    } else {
-        "0"
-    };
-    let publishing_sql = if presence.publication_attempts {
-        "EXISTS (SELECT 1 FROM publication_attempts pa WHERE pa.ticket_id = t.id AND pa.status IN ('in_flight', 'unresolved'))"
-    } else {
-        "0"
-    };
-    let found = connection
-        .prepare_cached(&format!(
-            "SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed,
-                    t.number AS local_number, {held_sql}, t.updated_at, {activity_cols},
-                    (SELECT MAX(h.number) FROM ticket_history h WHERE h.ticket_id = t.id AND h.kind = 'status'),
-                    {status_ref}, {}, {fields_sql}, {sourced_sql}, {publishing_sql}
-               FROM tickets t
-               {activity_join}
+    static ONE_SQL: OnceLock<String> = OnceLock::new();
+    let sql = ONE_SQL.get_or_init(|| {
+        format!(
+            "SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, \
+                    t.number AS local_number, {}, t.updated_at, a.id, a.reported_at, a.editing_agent, \
+                    (SELECT MAX(h.number) FROM ticket_history h WHERE h.ticket_id = t.id AND h.kind = 'status'), \
+                    {}, {}, \
+                    CASE WHEN EXISTS (SELECT 1 FROM ticket_field_values WHERE ticket_id = t.id) THEN {} END, \
+                    EXISTS (SELECT 1 FROM external_identities ei WHERE ei.ticket_id = t.id), \
+                    EXISTS (SELECT 1 FROM publication_attempts pa WHERE pa.ticket_id = t.id AND pa.status IN ('in_flight', 'unresolved')), \
+                    EXISTS (SELECT 1 FROM ticket_tags WHERE ticket_id = t.id), \
+                    EXISTS (SELECT 1 FROM dependencies WHERE dependent_id = t.id), \
+                    (EXISTS (SELECT 1 FROM ticket_parents WHERE child_id = t.id) \
+                     OR EXISTS (SELECT 1 FROM ticket_parents WHERE parent_id = t.id)), \
+                    (EXISTS (SELECT 1 FROM duplicate_tickets WHERE source_id = t.id) \
+                     OR EXISTS (SELECT 1 FROM duplicate_tickets WHERE canonical_id = t.id)) \
+               FROM tickets t \
+               LEFT JOIN activities a ON a.number = (SELECT number FROM activities WHERE ticket_id = t.id ORDER BY number DESC LIMIT 1) \
               WHERE t.reference = ?1",
+            crate::source::held_sql("t.id"),
+            crate::statuses::ref_sql("t"),
             crate::assigned_agent::ref_sql("t"),
-        ))?
+            crate::fields::row_sql("t"),
+        )
+    });
+    let found = connection
+        .prepare_cached(sql)?
         .query_row([reference], |row| {
             let mut ticket = crate::ticket_from_row(row)?;
             let held: bool = row.get(9)?;
@@ -777,15 +913,24 @@ pub(crate) fn one(connection: &Connection, reference: &str) -> Result<Ticket, Er
             ticket.status_history_number = row.get(14)?;
             ticket.project_status = row.get(15)?;
             ticket.assigned_agent = row.get(16)?;
-            ticket.fields = row.get::<_, crate::fields::RowFields>(17)?.0;
-            let sourced: bool = row.get(18)?;
-            let publishing: bool = row.get(19)?;
-            Ok((ticket, held, sourced, publishing))
+            ticket.fields = row
+                .get::<_, Option<crate::fields::RowFields>>(17)?
+                .map(|fields| fields.0)
+                .unwrap_or_default();
+            let flags = OneFlags {
+                held,
+                sourced: row.get(18)?,
+                publishing: row.get(19)?,
+                has_tags: row.get(20)?,
+                has_prerequisites: row.get(21)?,
+                has_parents_or_children: row.get(22)?,
+                has_duplicates: row.get(23)?,
+            };
+            Ok((ticket, flags))
         })
         .optional()?;
-    let (mut ticket, held, sourced, publishing) =
-        found.ok_or_else(|| Error::NotFound(reference.to_owned()))?;
-    if presence.ticket_tags {
+    let (mut ticket, flags) = found.ok_or_else(|| Error::NotFound(reference.to_owned()))?;
+    if flags.has_tags {
         let mut stmt = connection.prepare_cached(
             "SELECT tag_name FROM ticket_tags WHERE ticket_id = ?1 ORDER BY tag_name",
         )?;
@@ -793,12 +938,17 @@ pub(crate) fn one(connection: &Connection, reference: &str) -> Result<Ticket, Er
             .query_map([&ticket.id], |row| row.get(0))?
             .collect::<Result<Vec<_>, _>>()?;
     }
-    if presence.dependencies {
-        let mut stmt = connection.prepare_cached(&format!(
-            "SELECT t.reference, t.title, t.status, t.trashed, {status_ref}
-               FROM dependencies d JOIN tickets t ON t.id = d.blocker_id
-              WHERE d.dependent_id = ?1 ORDER BY t.number",
-        ))?;
+    if flags.has_prerequisites {
+        static PREREQ_SQL: OnceLock<String> = OnceLock::new();
+        let prereq_sql = PREREQ_SQL.get_or_init(|| {
+            format!(
+                "SELECT t.reference, t.title, t.status, t.trashed, {} \
+                   FROM dependencies d JOIN tickets t ON t.id = d.blocker_id \
+                  WHERE d.dependent_id = ?1 ORDER BY t.number",
+                crate::statuses::ref_sql("t"),
+            )
+        });
+        let mut stmt = connection.prepare_cached(prereq_sql)?;
         ticket.prerequisites = stmt
             .query_map([&ticket.id], |row| {
                 let status = status_at(row, 2)?;
@@ -813,7 +963,7 @@ pub(crate) fn one(connection: &Connection, reference: &str) -> Result<Ticket, Er
             })?
             .collect::<Result<Vec<_>, _>>()?;
     }
-    if presence.ticket_parents {
+    if flags.has_parents_or_children {
         let mut stmt = connection.prepare_cached(
             "SELECT 0 AS is_child, t.reference, t.title, t.trashed, t.number
                FROM ticket_parents p JOIN tickets t ON t.id = p.parent_id
@@ -839,7 +989,7 @@ pub(crate) fn one(connection: &Connection, reference: &str) -> Result<Ticket, Er
             }
         }
     }
-    if presence.duplicate_tickets {
+    if flags.has_duplicates {
         let mut stmt = connection.prepare_cached(
             "SELECT 0 AS is_dup, d.canonical_id, t.reference, t.number
                FROM duplicate_tickets d JOIN tickets t ON t.id = d.canonical_id
@@ -872,12 +1022,12 @@ pub(crate) fn one(connection: &Connection, reference: &str) -> Result<Ticket, Er
             ticket.duplicate_redirect = redirects.remove(&canonical_id).flatten();
         }
     }
-    if sourced || publishing {
+    if flags.sourced || flags.publishing {
         let mut tickets = [ticket];
-        if sourced {
+        if flags.sourced {
             crate::source::populate_tracking_batch(connection, &mut tickets, &[0])?;
         }
-        if publishing {
+        if flags.publishing {
             crate::source::populate_publication_batch(connection, &mut tickets, &[0])?;
         }
         let [hydrated] = tickets;
@@ -888,7 +1038,7 @@ pub(crate) fn one(connection: &Connection, reference: &str) -> Result<Ticket, Er
     ticket.availability = crate::readiness::judge(
         ticket.status,
         ticket.trashed,
-        held,
+        flags.held,
         ticket.prerequisites.iter().map(|blocker| blocker.status),
     )
     .indicator();

@@ -311,12 +311,21 @@ pub(crate) fn create(
 
 /// Per-batch memoization for facts that stay constant while one batch transaction runs:
 /// verified active projects and their default Todo status, whether any externally owned
-/// tickets exist, and whether this connection is a command-line connection.
+/// tickets exist, whether this connection is a command-line connection, whether all
+/// body-link derived tables are empty, ensured tag-name group memberships, and whether
+/// any `ticket_follows` rows exist.
 #[derive(Default)]
 pub(crate) struct BatchContext {
     active_projects: HashMap<Option<String>, Option<crate::ProjectStatusRef>>,
     has_external_tickets: Option<bool>,
     from_command_line: Option<bool>,
+    body_links_empty: Option<bool>,
+    tag_groups: HashMap<String, Option<String>>,
+    has_ticket_follows: Option<bool>,
+}
+
+fn body_has_link_triggers(body: &str) -> bool {
+    body.contains("T-") || body.contains("ticketd://") || body.contains('&') || body.contains('\\')
 }
 
 impl BatchContext {
@@ -357,6 +366,34 @@ impl BatchContext {
         let cli = provenance::from_command_line(scope)?;
         self.from_command_line = Some(cli);
         Ok(cli)
+    }
+
+    fn body_links_empty(&mut self, scope: &WriteScope<'_>) -> Result<bool, Error> {
+        if let Some(empty) = self.body_links_empty {
+            return Ok(empty);
+        }
+        let empty: bool = scope
+            .prepare_cached(
+                "SELECT NOT EXISTS(SELECT 1 FROM embedded_attachments)
+                    AND NOT EXISTS(SELECT 1 FROM artifact_references WHERE via = 'text')
+                    AND NOT EXISTS(SELECT 1 FROM numeric_mentions)
+                    AND NOT EXISTS(SELECT 1 FROM backlink_passages)
+                    AND NOT EXISTS(SELECT 1 FROM context_mentions)",
+            )?
+            .query_row([], |row| row.get(0))?;
+        self.body_links_empty = Some(empty);
+        Ok(empty)
+    }
+
+    fn has_ticket_follows(&mut self, scope: &WriteScope<'_>) -> Result<bool, Error> {
+        if let Some(has) = self.has_ticket_follows {
+            return Ok(has);
+        }
+        let has: bool = scope
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM ticket_follows)")?
+            .query_row([], |row| row.get(0))?;
+        self.has_ticket_follows = Some(has);
+        Ok(has)
     }
 }
 
@@ -498,7 +535,7 @@ fn edit_returning_id(
     {
         return Err(Error::TicketChanged(reference.to_owned()));
     }
-    let check_source = match ctx {
+    let check_source = match ctx.as_deref_mut() {
         Some(ctx) => ctx.has_external_tickets(scope)?,
         None => true,
     };
@@ -620,8 +657,24 @@ fn edit_returning_id(
             )?
             .execute(params![title, patch.body.as_deref(), ticket.id])?;
     }
-    if let Some(body) = patch.body.as_deref() {
-        document_links::index_body(scope, &ticket.id, body)?;
+    if let Some(body) = patch.body.as_deref()
+        && body != ticket.body
+    {
+        let has_triggers = body_has_link_triggers(body);
+        let skip_index = if has_triggers {
+            if let Some(ctx) = ctx.as_mut() {
+                ctx.body_links_empty = Some(false);
+            }
+            false
+        } else {
+            match ctx.as_mut() {
+                Some(ctx) => ctx.body_links_empty(scope)?,
+                None => false,
+            }
+        };
+        if !skip_index {
+            document_links::index_body(scope, &ticket.id, body)?;
+        }
     }
     if let Some(notification) = review_notification {
         notification.record(
@@ -882,8 +935,20 @@ pub(crate) fn post_update_by_id(
     content: &str,
     agent: Option<&str>,
 ) -> Result<Activity, Error> {
+    post_update_by_id_with_inbox(scope, ticket_id, content, agent, true)
+}
+
+fn post_update_by_id_with_inbox(
+    scope: &WriteScope<'_>,
+    ticket_id: &str,
+    content: &str,
+    agent: Option<&str>,
+    record_inbox: bool,
+) -> Result<Activity, Error> {
     let activity = activities::add(scope, ticket_id, content, agent)?;
-    inbox::record(scope, ticket_id, "activity", &activity.id, content, agent)?;
+    if record_inbox {
+        inbox::record(scope, ticket_id, "activity", &activity.id, content, agent)?;
+    }
     Ok(activity)
 }
 
@@ -1005,17 +1070,20 @@ pub(crate) fn apply_edits(
 ) -> Result<(String, PatchAutoLinkDelta), Error> {
     let agent = change.patch.editing_agent.as_deref();
     let (id, delta) = edit_returning_id(scope, reference, &change.patch, Mode::Bulk, Some(ctx))?;
-    for note in &change.activities {
-        deadline.check()?;
-        post_update_by_id(scope, &id, note, agent)?;
+    if !change.activities.is_empty() {
+        let record_inbox = ctx.has_ticket_follows(scope)?;
+        for note in &change.activities {
+            deadline.check()?;
+            post_update_by_id_with_inbox(scope, &id, note, agent, record_inbox)?;
+        }
     }
     for tag in &change.add_tags {
         deadline.check()?;
-        tags::add_by_id(scope, &id, tag, agent)?;
+        tags::add_by_id_cached(scope, &id, tag, agent, &mut ctx.tag_groups)?;
     }
     for tag in &change.remove_tags {
         deadline.check()?;
-        tags::remove_by_id(scope, &id, tag, agent)?;
+        tags::remove_by_id_cached(scope, &id, tag, agent, &ctx.tag_groups)?;
     }
     if let Some(selection) = &change.set_tag_group {
         deadline.check()?;
@@ -1028,13 +1096,29 @@ pub(crate) fn apply_edits(
             .transpose()?;
         hierarchy::set_parent(scope, reference, parent.as_deref(), agent)?;
     }
-    for blocker in &change.remove_blockers {
-        deadline.check()?;
-        relationships::remove_dependency(scope, &resolve(names, blocker)?, reference, agent)?;
+    if !change.remove_blockers.is_empty() {
+        let record_inbox = ctx.has_ticket_follows(scope)?;
+        relationships::remove_dependencies_for(
+            scope,
+            (reference, &id),
+            &change.remove_blockers,
+            names,
+            agent,
+            deadline,
+            record_inbox,
+        )?;
     }
-    for blocker in &change.add_blockers {
-        deadline.check()?;
-        relationships::add_dependency(scope, &resolve(names, blocker)?, reference, agent)?;
+    if !change.add_blockers.is_empty() {
+        let record_inbox = ctx.has_ticket_follows(scope)?;
+        relationships::add_dependencies_for(
+            scope,
+            (reference, &id),
+            &change.add_blockers,
+            names,
+            agent,
+            deadline,
+            record_inbox,
+        )?;
     }
     Ok((id, delta))
 }

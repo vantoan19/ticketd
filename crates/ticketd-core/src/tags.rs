@@ -5,6 +5,8 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[
     Table::exported("ticket_tags", "ticket_id, tag_name", Moves).legacy_export_order(41),
 ]);
 
+use std::collections::HashMap;
+
 use rusqlite::{Connection, params};
 
 use crate::write_scope::WriteScope;
@@ -131,15 +133,25 @@ pub(crate) fn add(
     add_normalized_by_id(scope, &ticket_id, &name, agent)
 }
 
-/// [`add`] for a ticket whose editability was already verified.
-pub(crate) fn add_by_id(
+/// [`add`] for a ticket whose editability was already verified, memoizing ensured
+/// tag names and their group membership across a batch transaction.
+pub(crate) fn add_by_id_cached(
     scope: &WriteScope<'_>,
     ticket_id: &str,
     name: &str,
     agent: Option<&str>,
+    tag_groups: &mut HashMap<String, Option<String>>,
 ) -> Result<(), Error> {
     let name = normalize_new(name)?;
-    add_normalized_by_id(scope, ticket_id, &name, agent)
+    let group_id = if let Some(cached) = tag_groups.get(&name) {
+        cached.clone()
+    } else {
+        ensure_name(scope, &name)?;
+        let group_id = ticket_tag_groups::group_of(scope, &name)?;
+        tag_groups.insert(name.clone(), group_id.clone());
+        group_id
+    };
+    add_normalized_by_id_with_group(scope, ticket_id, &name, agent, group_id.as_deref())
 }
 
 fn add_normalized_by_id(
@@ -149,13 +161,24 @@ fn add_normalized_by_id(
     agent: Option<&str>,
 ) -> Result<(), Error> {
     ensure_name(scope, name)?;
-    if let Some(group_id) = ticket_tag_groups::group_of(scope, name)? {
-        let previous = ticket_tag_groups::selected(scope, ticket_id, &group_id)?;
+    let group_id = ticket_tag_groups::group_of(scope, name)?;
+    add_normalized_by_id_with_group(scope, ticket_id, name, agent, group_id.as_deref())
+}
+
+fn add_normalized_by_id_with_group(
+    scope: &WriteScope<'_>,
+    ticket_id: &str,
+    name: &str,
+    agent: Option<&str>,
+    group_id: Option<&str>,
+) -> Result<(), Error> {
+    if let Some(group_id) = group_id {
+        let previous = ticket_tag_groups::selected(scope, ticket_id, group_id)?;
         crate::sync::ticket_tags::supersede_waiting_choice(
             scope,
             crate::TagCollection::Tickets,
             ticket_id,
-            &group_id,
+            group_id,
             Some(name),
             None,
         )?;
@@ -217,15 +240,21 @@ pub(crate) fn remove(
     remove_normalized_by_id(scope, &ticket_id, &name, agent)
 }
 
-/// [`remove`] for a ticket whose editability was already verified.
-pub(crate) fn remove_by_id(
+/// [`remove`] for a ticket whose editability was already verified, consulting
+/// any group membership already cached in a batch transaction.
+pub(crate) fn remove_by_id_cached(
     scope: &WriteScope<'_>,
     ticket_id: &str,
     name: &str,
     agent: Option<&str>,
+    tag_groups: &HashMap<String, Option<String>>,
 ) -> Result<(), Error> {
     let name = normalize(name)?;
-    remove_normalized_by_id(scope, ticket_id, &name, agent)
+    let group_id = match tag_groups.get(&name) {
+        Some(cached) => cached.clone(),
+        None => ticket_tag_groups::group_of(scope, &name)?,
+    };
+    remove_normalized_by_id_with_group(scope, ticket_id, &name, agent, group_id.as_deref())
 }
 
 fn remove_normalized_by_id(
@@ -234,15 +263,26 @@ fn remove_normalized_by_id(
     name: &str,
     agent: Option<&str>,
 ) -> Result<(), Error> {
-    if let Some(group_id) = ticket_tag_groups::group_of(scope, name)? {
-        let selected = ticket_tag_groups::selected(scope, ticket_id, &group_id)?;
+    let group_id = ticket_tag_groups::group_of(scope, name)?;
+    remove_normalized_by_id_with_group(scope, ticket_id, name, agent, group_id.as_deref())
+}
+
+fn remove_normalized_by_id_with_group(
+    scope: &WriteScope<'_>,
+    ticket_id: &str,
+    name: &str,
+    agent: Option<&str>,
+    group_id: Option<&str>,
+) -> Result<(), Error> {
+    if let Some(group_id) = group_id {
+        let selected = ticket_tag_groups::selected(scope, ticket_id, group_id)?;
         let previous = selected.as_ref().map(|tag| tag.name.as_str());
         let is_selected = previous == Some(name);
         crate::sync::ticket_tags::supersede_waiting_choice(
             scope,
             crate::TagCollection::Tickets,
             ticket_id,
-            &group_id,
+            group_id,
             if is_selected { None } else { previous },
             (!is_selected).then_some(name),
         )?;

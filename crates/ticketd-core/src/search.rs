@@ -35,7 +35,7 @@ pub struct TicketRowPage {
     pub next_offset: Option<u32>,
 }
 
-use crate::{Error, Ticket, Workspace, listed_ticket_from_row, read_scope, relationships};
+use crate::{Error, Ticket, Workspace, read_scope, relationships};
 use crate::{Status, StatusCounts};
 use rusqlite::{Connection, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
@@ -369,11 +369,15 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
 /// The ticket numbers (`rowid`s) whose title, reference, body or an Activity brief the
 /// trigram indexes say may hold the phrase bound to the parameter `phrase` names, which
 /// is read twice. Every one of them is then checked with the comparison search has always made.
-fn trigram_hits(phrase: &str) -> String {
-    format!(
-        "SELECT rowid FROM ticket_search_fts WHERE ticket_search_fts MATCH {phrase}
-         UNION SELECT ht.number FROM activity_search_fts JOIN activities ha ON ha.rowid = activity_search_fts.rowid JOIN tickets ht ON ht.id = ha.ticket_id WHERE activity_search_fts MATCH {phrase}"
-    )
+fn trigram_hits(phrase: &str, include_activities: bool) -> String {
+    if include_activities {
+        format!(
+            "SELECT rowid FROM ticket_search_fts WHERE ticket_search_fts MATCH {phrase}
+             UNION SELECT ht.number FROM activity_search_fts JOIN activities ha ON ha.rowid = activity_search_fts.rowid JOIN tickets ht ON ht.id = ha.ticket_id WHERE activity_search_fts MATCH {phrase}"
+        )
+    } else {
+        format!("SELECT rowid FROM ticket_search_fts WHERE ticket_search_fts MATCH {phrase}")
+    }
 }
 
 /// The `trashed` term of a page query. Newest first, a page reads tickets in number order
@@ -442,6 +446,65 @@ fn order_clauses(
             &sorted.outer_order,
         )?,
     })
+}
+
+fn workflow_bucketed_inlined_sql(outer_columns: &str, activity_join: &str) -> String {
+    let arms: Vec<String> = Status::WORKFLOW_ORDER
+        .iter()
+        .enumerate()
+        .map(|(index, status)| {
+            let prior_sum = if index == 0 {
+                "0".to_owned()
+            } else {
+                let prior: Vec<String> = Status::WORKFLOW_ORDER[..index]
+                    .iter()
+                    .map(|prev| format!("'{prev}'"))
+                    .collect();
+                format!(
+                    "COALESCE((SELECT SUM(n) FROM c WHERE status IN ({})), 0)",
+                    prior.join(", ")
+                )
+            };
+            let cur_cnt = format!("COALESCE((SELECT n FROM c WHERE status = '{status}'), 0)");
+            format!(
+                "SELECT * FROM (
+                    SELECT t.rowid AS _rowid, {index} AS _bucket, t.number FROM tickets t
+                    WHERE +t.trashed = 0 AND t.status = '{status}'
+                    ORDER BY t.number DESC
+                    LIMIT CASE WHEN {cur_cnt} > 0 AND {prior_sum} < (?1 + ?2) AND ({prior_sum} + {cur_cnt}) > ?2
+                               THEN (?1 + ?2 - MAX(?2, {prior_sum})) ELSE 0 END
+                    OFFSET MAX(0, ?2 - {prior_sum})
+                )"
+            )
+        })
+        .collect();
+    format!(
+        "WITH c(status, n) AS MATERIALIZED (SELECT status, COUNT(*) FROM tickets WHERE trashed = 0 GROUP BY status), \
+         page AS MATERIALIZED ({}) \
+         SELECT {outer_columns} \
+           FROM page p \
+           JOIN tickets t ON t.rowid = p._rowid \
+           {activity_join} \
+          ORDER BY p._bucket, p.number DESC",
+        arms.join(" UNION ALL ")
+    )
+}
+
+fn fixed_status_inlined_sql(outer_columns: &str, activity_join: &str) -> String {
+    format!(
+        "WITH page AS MATERIALIZED ( \
+             SELECT t.rowid AS _rowid, t.number FROM tickets t \
+              WHERE +t.trashed = 0 AND t.status = ?1 \
+              ORDER BY t.number DESC \
+              LIMIT CASE WHEN EXISTS (SELECT 1 FROM tickets e WHERE e.trashed = 0 AND e.status = ?1) THEN ?2 ELSE 0 END \
+              OFFSET ?3 \
+         ) \
+         SELECT {outer_columns} \
+           FROM page p \
+           JOIN tickets t ON t.rowid = p._rowid \
+           {activity_join} \
+          ORDER BY p.number DESC"
+    )
 }
 
 fn workflow_bucketed_sql(columns: &str) -> String {
@@ -724,15 +787,26 @@ impl Workspace {
             }
             SearchQuery::Long { text, phrase } => {
                 let lower = text.to_ascii_lowercase();
-                sql.push_str(&format!(
-                    " AND t.number IN ({}) AND (instr(lower(t.title), ?) > 0 OR instr(lower(t.body), ?) > 0 OR EXISTS (SELECT 1 FROM activities n WHERE n.ticket_id = t.id AND instr(lower(n.brief), ?) > 0))",
-                    trigram_hits("?")
-                ));
-                values.push(phrase.clone().into());
-                values.push(phrase.into());
-                values.push(lower.clone().into());
-                values.push(lower.clone().into());
-                values.push(lower.into());
+                let include_activities = presence.is_none_or(|p| p.activities);
+                if include_activities {
+                    sql.push_str(&format!(
+                        " AND t.number IN ({}) AND (instr(lower(t.title), ?) > 0 OR instr(lower(t.body), ?) > 0 OR EXISTS (SELECT 1 FROM activities n WHERE n.ticket_id = t.id AND instr(lower(n.brief), ?) > 0))",
+                        trigram_hits("?", true)
+                    ));
+                    values.push(phrase.clone().into());
+                    values.push(phrase.into());
+                    values.push(lower.clone().into());
+                    values.push(lower.clone().into());
+                    values.push(lower.into());
+                } else {
+                    sql.push_str(&format!(
+                        " AND t.number IN ({}) AND (instr(lower(t.title), ?) > 0 OR instr(lower(t.body), ?) > 0)",
+                        trigram_hits("?", false)
+                    ));
+                    values.push(phrase.into());
+                    values.push(lower.clone().into());
+                    values.push(lower.into());
+                }
             }
         }
         if let Some(project) = &filter.project {
@@ -853,8 +927,10 @@ impl Workspace {
             presence.external_ownership,
             presence.dependencies,
         );
-        let columns = format!(
-            "t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, {indicator}, t.number AS local_number",
+        let (meta_cols, activity_join) = crate::hydrate::inlined_meta_sql("t", presence);
+        let outer_columns = format!(
+            "t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, \
+             {indicator}, t.number AS local_number, {meta_cols}"
         );
         let limit = i64::from(filter.limit.clamp(1, 100));
         let offset = i64::from(filter.offset);
@@ -863,14 +939,14 @@ impl Workspace {
             && !has_non_status_filters(filter)
         {
             (
-                workflow_bucketed_sql(&columns),
+                workflow_bucketed_inlined_sql(&outer_columns, &activity_join),
                 vec![limit.into(), offset.into()],
             )
         } else if let Some(status) = filter.status
             && !has_non_status_filters(filter)
         {
             (
-                fixed_status_sql(&columns),
+                fixed_status_inlined_sql(&outer_columns, &activity_join),
                 vec![status.to_string().into(), limit.into(), offset.into()],
             )
         } else {
@@ -880,16 +956,21 @@ impl Workspace {
             let sorted = crate::field_views::sorted(connection, filter)?;
             let (order_join, order_sql, order_keys, outer_order) =
                 order_clauses(connection, filter, &sorted)?;
+            let outer_order = outer_order
+                .replace("t._sk0", "p._sk0")
+                .replace("t._sk1", "p._sk1")
+                .replace("t._wp", "p._wp")
+                .replace("t._wi", "p._wi");
             let sql = format!(
                 "WITH page AS MATERIALIZED ( \
-                     SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, \
-                            t.plan_id, t.trashed, t.updated_at, t.number{}{order_keys} \
+                     SELECT t.rowid AS _rowid{}{order_keys} \
                        FROM tickets t{order_join}{} \
                       WHERE {trashed} = 0{conditions}{order_sql} LIMIT ? OFFSET ? \
                  ) \
-                 SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, \
-                        t.plan_id, t.trashed, {indicator}, t.number AS local_number \
-                   FROM page t{outer_order}",
+                 SELECT {outer_columns} \
+                   FROM page p \
+                   JOIN tickets t ON t.rowid = p._rowid \
+                   {activity_join}{outer_order}",
                 sorted.key_columns, sorted.join,
             );
             values.splice(0..0, sorted.join_values);
@@ -898,11 +979,20 @@ impl Workspace {
             (sql, values)
         };
         let mut statement = connection.prepare_cached(&sql)?;
-        let mut tickets = statement
-            .query_map(params_from_iter(values), listed_ticket_from_row)?
+        let pairs = statement
+            .query_map(
+                params_from_iter(values),
+                crate::hydrate::listed_ticket_with_meta_from_row,
+            )?
             .collect::<Result<Vec<_>, _>>()?;
         drop(statement);
-        crate::hydrate::hydrate_with_presence(connection, &mut tickets, presence)?;
+        let mut tickets = Vec::with_capacity(pairs.len());
+        let mut flags = Vec::with_capacity(pairs.len());
+        for (ticket, meta_flags) in pairs {
+            tickets.push(ticket);
+            flags.push(meta_flags);
+        }
+        crate::hydrate::hydrate_inlined_with_presence(connection, &mut tickets, &flags, presence)?;
         Ok(tickets)
     }
 
@@ -1191,19 +1281,11 @@ impl Workspace {
         limit: u32,
         offset: u32,
     ) -> Result<Vec<Ticket>, Error> {
-        let (matched, phrase) = match SearchQuery::of(query) {
+        let search = SearchQuery::of(query);
+        let phrase = match search {
             SearchQuery::Empty => return Ok(Vec::new()),
-            SearchQuery::Short(_) => (
-                "(instr(lower(t.reference), ?1) > 0 OR instr(lower(t.title), ?1) > 0)".to_owned(),
-                None,
-            ),
-            SearchQuery::Long { phrase, .. } => (
-                format!(
-                    "t.number IN ({}) AND (instr(lower(t.reference), ?1) > 0 OR instr(lower(t.title), ?1) > 0 OR instr(lower(t.body), ?1) > 0 OR EXISTS (SELECT 1 FROM activities n WHERE n.ticket_id = t.id AND instr(lower(n.brief), ?1) > 0))",
-                    trigram_hits("?6")
-                ),
-                Some(phrase),
-            ),
+            SearchQuery::Short(_) => None,
+            SearchQuery::Long { phrase, .. } => Some(phrase),
         };
         let lower_query = query.to_ascii_lowercase();
         read_scope::run(&self.connection, |connection| {
@@ -1211,6 +1293,20 @@ impl Workspace {
                 crate::projects::exists(connection, id)?;
             }
             let presence = crate::hydrate::TablePresence::probe(connection)?;
+            let matched = if phrase.is_none() {
+                "(instr(lower(t.reference), ?1) > 0 OR instr(lower(t.title), ?1) > 0)".to_owned()
+            } else if presence.activities {
+                format!(
+                    "t.number IN ({}) AND (instr(lower(t.reference), ?1) > 0 OR instr(lower(t.title), ?1) > 0 OR instr(lower(t.body), ?1) > 0 OR EXISTS (SELECT 1 FROM activities n WHERE n.ticket_id = t.id AND instr(lower(n.brief), ?1) > 0))",
+                    trigram_hits("?6", true)
+                )
+            } else {
+                format!(
+                    "t.number IN ({}) AND (instr(lower(t.reference), ?1) > 0 OR instr(lower(t.title), ?1) > 0 OR instr(lower(t.body), ?1) > 0)",
+                    trigram_hits("?6", false)
+                )
+            };
+            let (meta_cols, activity_join) = crate::hydrate::inlined_meta_sql("t", presence);
             let mut statement = connection.prepare_cached(&format!(
                 "WITH page AS MATERIALIZED ( \
                      SELECT t.rowid AS _rowid, t.number, \
@@ -1222,9 +1318,10 @@ impl Workspace {
                       ORDER BY _rank, t.number DESC \
                       LIMIT ?4 OFFSET ?5 \
                  ) \
-                 SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, {}, t.number AS local_number \
+                 SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, {}, t.number AS local_number, {meta_cols} \
                    FROM page p \
                    JOIN tickets t ON t.rowid = p._rowid \
+                   {activity_join} \
                   ORDER BY p._rank, p.number DESC",
                 crate::readiness::indicator_sql_with(
                     "t",
@@ -1236,16 +1333,27 @@ impl Workspace {
             let rows = match &phrase {
                 Some(phrase) => statement.query_map(
                     params![lower_query, project, unlinked, limit, offset, phrase],
-                    listed_ticket_from_row,
+                    crate::hydrate::listed_ticket_with_meta_from_row,
                 )?,
                 None => statement.query_map(
                     params![lower_query, project, unlinked, limit, offset],
-                    listed_ticket_from_row,
+                    crate::hydrate::listed_ticket_with_meta_from_row,
                 )?,
             };
-            let mut tickets = rows.collect::<Result<Vec<_>, _>>()?;
+            let pairs = rows.collect::<Result<Vec<_>, _>>()?;
             drop(statement);
-            crate::hydrate::hydrate_with_presence(connection, &mut tickets, presence)?;
+            let mut tickets = Vec::with_capacity(pairs.len());
+            let mut flags = Vec::with_capacity(pairs.len());
+            for (ticket, meta_flags) in pairs {
+                tickets.push(ticket);
+                flags.push(meta_flags);
+            }
+            crate::hydrate::hydrate_inlined_with_presence(
+                connection,
+                &mut tickets,
+                &flags,
+                presence,
+            )?;
             Ok(tickets)
         })
     }

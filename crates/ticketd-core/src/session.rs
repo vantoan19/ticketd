@@ -37,6 +37,7 @@ pub(crate) const WORKSPACE_BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 /// opens, and the raw ones that read or write backups and snapshots.
 pub(crate) fn configure(connection: &Connection) -> Result<(), Error> {
     connection.busy_timeout(WORKSPACE_BUSY_TIMEOUT)?;
+    connection.pragma_update(None, "temp_store", "MEMORY")?;
     // Room for all prepared_cached statements across views (190+ call sites),
     // so switching views or hydrating a list does not evict and re-prepare them.
     connection.set_prepared_statement_cache_capacity(256);
@@ -395,10 +396,10 @@ impl WorkspaceSession {
         // Durability stays as in rollback mode: every commit is synced.
         connection.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(()))?;
         connection.pragma_update(None, "synchronous", "FULL")?;
-        // Larger pager cache and in-memory temp B-trees for long-lived desktop connections
-        // (16 MiB per warm connection, keeping CLI one-shot opens lean).
+        // Larger pager cache for long-lived desktop connections (16 MiB per warm
+        // connection, keeping CLI one-shot opens lean). `temp_store = MEMORY` is already
+        // set by `session::configure`.
         connection.pragma_update(None, "cache_size", -16384)?;
-        connection.pragma_update(None, "temp_store", "MEMORY")?;
         let schema = schema(connection)?;
         Ok(Warm {
             workspace,

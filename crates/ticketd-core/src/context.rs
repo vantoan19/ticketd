@@ -354,6 +354,50 @@ fn related(
         .collect::<Result<Vec<_>, _>>()?;
     Ok(page(items, offset))
 }
+fn related_checked(
+    conn: &Connection,
+    sql: &str,
+    id: &str,
+    offset: u32,
+    has_project_statuses: bool,
+) -> Result<ContextPage<ContextRelated>, Error> {
+    let sql = if has_project_statuses {
+        let inner = sql.replacen(
+            "t.trashed FROM",
+            "t.trashed, t.project_status_id, t.project_id, t.number, (t.id IS NULL) AS _missing FROM",
+            1,
+        );
+        format!(
+            "WITH page AS MATERIALIZED ({inner}) \
+             SELECT t.reference, t.title, t.status, t.trashed, {} \
+               FROM page t ORDER BY t._missing DESC, t.number",
+            crate::statuses::ref_sql("t"),
+        )
+    } else {
+        sql.replacen("t.trashed FROM", "t.trashed, NULL FROM", 1)
+    };
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let mut rows = stmt.query(params![id, PAGE as u32 + 1, offset])?;
+    let mut items = Vec::new();
+    while let Some(r) = rows.next()? {
+        let Some(reference) = r.get::<_, Option<String>>(0)? else {
+            return Err(Error::MissingRelatedTicket);
+        };
+        let status: Status = r.get::<_, String>(2)?.parse().map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(e))
+        })?;
+        items.push(ContextRelated {
+            reference,
+            title: text(r.get(1)?, LABEL),
+            status,
+            project_status: r.get(4)?,
+            trashed: r.get(3)?,
+            unresolved: crate::readiness::unresolved(status),
+        });
+    }
+    Ok(page(items, offset))
+}
+
 impl Workspace {
     pub fn ticket_context(
         &self,
@@ -361,25 +405,68 @@ impl Workspace {
         options: ContextOptions,
     ) -> Result<TicketContext, Error> {
         let (mut context, pull_request_scope) = crate::read_scope::run(&self.connection, |tx| {
-            let (ticket, availability, project_status) = tx
+            struct InitialTicket {
+                ticket: crate::Ticket,
+                availability: Option<String>,
+                project_status: Option<crate::ProjectStatusRef>,
+                has_tags: bool,
+                project_link: Option<ContextLink>,
+                plan_link: Option<ContextLink>,
+            }
+            let initial = tx
                 .prepare_cached(&format!(
                     "SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, \
-                            {}, {}, t.number AS local_number \
-                       FROM tickets t WHERE t.reference = ?1",
+                            {}, {}, t.number AS local_number, \
+                            EXISTS(SELECT 1 FROM ticket_tags WHERE ticket_id = t.id), \
+                            pr.id, pr.name, \
+                            pl.id, pl.name, pl.archived \
+                       FROM tickets t \
+                       LEFT JOIN projects pr ON ?2 AND pr.id = t.project_id \
+                       LEFT JOIN plans pl ON ?3 AND pl.id = t.plan_id \
+                      WHERE t.reference = ?1",
                     crate::readiness::indicator_sql("t"),
                     crate::statuses::ref_sql("t"),
                 ))?
-                .query_row([reference], |row| {
-                    Ok((
-                        ticket_from_row(row)?,
-                        row.get::<_, Option<String>>(8)?,
-                        row.get::<_, Option<crate::ProjectStatusRef>>(9)?,
-                    ))
+                .query_row(params![reference, options.project, options.plan], |row| {
+                    let project_link = match (
+                        row.get::<_, Option<String>>(12)?,
+                        row.get::<_, Option<String>>(13)?,
+                    ) {
+                        (Some(id), Some(name)) => Some(ContextLink {
+                            id,
+                            name: text(name, LABEL),
+                            archived: None,
+                        }),
+                        _ => None,
+                    };
+                    let plan_link = match (
+                        row.get::<_, Option<String>>(14)?,
+                        row.get::<_, Option<String>>(15)?,
+                        row.get::<_, Option<bool>>(16)?,
+                    ) {
+                        (Some(id), Some(name), Some(archived)) => Some(ContextLink {
+                            id,
+                            name: text(name, LABEL),
+                            archived: Some(archived),
+                        }),
+                        _ => None,
+                    };
+                    Ok(InitialTicket {
+                        ticket: ticket_from_row(row)?,
+                        availability: row.get(8)?,
+                        project_status: row.get(9)?,
+                        has_tags: row.get(11)?,
+                        project_link,
+                        plan_link,
+                    })
                 })
                 .optional()?
                 .ok_or_else(|| Error::NotFound(reference.to_owned()))?;
+            let ticket = initial.ticket;
+            let availability = initial.availability;
+            let project_status = initial.project_status;
             let id = ticket.id.clone();
-            let tags = {
+            let tags = if initial.has_tags {
                 let mut stmt = tx.prepare_cached("SELECT tag_name FROM ticket_tags WHERE ticket_id = ?1 ORDER BY tag_name LIMIT ?2 OFFSET ?3")?;
                 let rows = stmt
                     .query_map(params![id, PAGE as u32 + 1, options.offset], |r| {
@@ -387,21 +474,12 @@ impl Workspace {
                     })?
                     .collect::<Result<Vec<_>, _>>()?;
                 page(rows, options.offset)
+            } else {
+                empty_page()
             };
             let project = if options.project {
                 Some(match ticket.project_id {
-                    Some(id) => Some(
-                        tx.prepare_cached("SELECT id, name FROM projects WHERE id = ?1")?
-                            .query_row([&id], |r| {
-                                Ok(ContextLink {
-                                    id: r.get(0)?,
-                                    name: text(r.get(1)?, LABEL),
-                                    archived: None,
-                                })
-                            })
-                            .optional()?
-                            .ok_or(Error::ProjectNotFound(id))?,
-                    ),
+                    Some(pid) => Some(initial.project_link.ok_or(Error::ProjectNotFound(pid))?),
                     None => None,
                 })
             } else {
@@ -409,18 +487,7 @@ impl Workspace {
             };
             let plan = if options.plan {
                 Some(match ticket.plan_id {
-                    Some(id) => Some(
-                        tx.prepare_cached("SELECT id, name, archived FROM plans WHERE id = ?1")?
-                            .query_row([&id], |r| {
-                                Ok(ContextLink {
-                                    id: r.get(0)?,
-                                    name: text(r.get(1)?, LABEL),
-                                    archived: Some(r.get(2)?),
-                                })
-                            })
-                            .optional()?
-                            .ok_or(Error::PlanNotFound(id))?,
-                    ),
+                    Some(plid) => Some(initial.plan_link.ok_or(Error::PlanNotFound(plid))?),
                     None => None,
                 })
             } else {
@@ -442,9 +509,32 @@ impl Workspace {
                     has_prerequisites: bool,
                     has_blocking: bool,
                 }
-                let probe = tx
-                    .prepare_cached(
-                        "SELECT EXISTS(
+                let check_missing_inline = options.offset == 0;
+                let probe_sql = if check_missing_inline {
+                    "SELECT (cp.raw_total <> cp.total),
+                         cp.total,
+                         cp.done,
+                         EXISTS(SELECT 1 FROM project_statuses),
+                         EXISTS(SELECT 1 FROM ticket_parents WHERE child_id = ?1),
+                         EXISTS(
+                             SELECT 1 FROM contextual_relationships WHERE kind = 'related' AND source_id = ?1
+                             UNION ALL
+                             SELECT 1 FROM contextual_relationships WHERE kind = 'related' AND target_id = ?1 AND source_id <> ?1
+                         ),
+                         EXISTS(SELECT 1 FROM contextual_relationships WHERE kind = 'discovered' AND target_id = ?1),
+                         EXISTS(SELECT 1 FROM contextual_relationships WHERE kind = 'discovered' AND source_id = ?1),
+                         EXISTS(SELECT 1 FROM duplicate_tickets WHERE source_id = ?1),
+                         EXISTS(SELECT 1 FROM duplicate_tickets WHERE canonical_id = ?1),
+                         EXISTS(SELECT 1 FROM external_duplicate_targets WHERE ticket_id = ?1),
+                         EXISTS(SELECT 1 FROM dependencies WHERE dependent_id = ?1),
+                         EXISTS(SELECT 1 FROM dependencies WHERE blocker_id = ?1)
+                         FROM (
+                             SELECT COUNT(*) AS raw_total, COUNT(t.id) AS total, COALESCE(SUM(t.status = 'Done'), 0) AS done
+                               FROM ticket_parents p LEFT JOIN tickets t ON t.id = p.child_id
+                              WHERE p.parent_id = ?1
+                         ) cp"
+                } else {
+                    "SELECT EXISTS(
                              SELECT 1 FROM ticket_parents p LEFT JOIN tickets t ON t.id = p.parent_id WHERE p.child_id = ?1 AND t.id IS NULL
                              UNION ALL
                              SELECT 1 FROM ticket_parents p LEFT JOIN tickets t ON t.id = p.child_id WHERE p.parent_id = ?1 AND t.id IS NULL
@@ -473,31 +563,35 @@ impl Workspace {
                              SELECT COUNT(*) AS total, COALESCE(SUM(t.status = 'Done'), 0) AS done
                                FROM ticket_parents p JOIN tickets t ON t.id = p.child_id
                               WHERE p.parent_id = ?1
-                         ) cp",
-                    )?
-                    .query_row([&id], |r| {
-                        Ok(RelationshipProbe {
-                            missing: r.get(0)?,
-                            children_total: r.get(1)?,
-                            children_done: r.get(2)?,
-                            has_project_statuses: r.get(3)?,
-                            has_parent: r.get(4)?,
-                            has_related: r.get(5)?,
-                            has_discovered_while: r.get(6)?,
-                            has_discoveries: r.get(7)?,
-                            has_duplicate_of: r.get(8)?,
-                            has_duplicates: r.get(9)?,
-                            has_external_duplicate_target: r.get(10)?,
-                            has_prerequisites: r.get(11)?,
-                            has_blocking: r.get(12)?,
-                        })
-                    })?;
+                         ) cp"
+                };
+                let probe = tx.prepare_cached(probe_sql)?.query_row([&id], |r| {
+                    Ok(RelationshipProbe {
+                        missing: r.get(0)?,
+                        children_total: r.get(1)?,
+                        children_done: r.get(2)?,
+                        has_project_statuses: r.get(3)?,
+                        has_parent: r.get(4)?,
+                        has_related: r.get(5)?,
+                        has_discovered_while: r.get(6)?,
+                        has_discoveries: r.get(7)?,
+                        has_duplicate_of: r.get(8)?,
+                        has_duplicates: r.get(9)?,
+                        has_external_duplicate_target: r.get(10)?,
+                        has_prerequisites: r.get(11)?,
+                        has_blocking: r.get(12)?,
+                    })
+                })?;
                 if probe.missing {
                     return Err(Error::MissingRelatedTicket);
                 }
                 let ps = probe.has_project_statuses;
                 let parent = if probe.has_parent {
-                    related(tx, "SELECT t.reference,t.title,t.status,t.trashed FROM ticket_parents p JOIN tickets t ON t.id=p.parent_id WHERE p.child_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3", &id, 0, ps)?.items.into_iter().next()
+                    if check_missing_inline {
+                        related_checked(tx, "SELECT t.reference,t.title,t.status,t.trashed FROM ticket_parents p LEFT JOIN tickets t ON t.id=p.parent_id WHERE p.child_id=?1 ORDER BY (t.id IS NULL) DESC, t.number LIMIT ?2 OFFSET ?3", &id, 0, ps)?.items.into_iter().next()
+                    } else {
+                        related(tx, "SELECT t.reference,t.title,t.status,t.trashed FROM ticket_parents p JOIN tickets t ON t.id=p.parent_id WHERE p.child_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3", &id, 0, ps)?.items.into_iter().next()
+                    }
                 } else {
                     None
                 };
@@ -575,24 +669,44 @@ impl Workspace {
                     children_progress,
                     children,
                     prerequisites: if probe.has_prerequisites {
-                        related(
-                            tx,
-                            "SELECT t.reference,t.title,t.status,t.trashed FROM dependencies d JOIN tickets t ON t.id=d.blocker_id WHERE d.dependent_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3",
-                            &id,
-                            options.offset,
-                            ps,
-                        )?
+                        if check_missing_inline {
+                            related_checked(
+                                tx,
+                                "SELECT t.reference,t.title,t.status,t.trashed FROM dependencies d LEFT JOIN tickets t ON t.id=d.blocker_id WHERE d.dependent_id=?1 ORDER BY (t.id IS NULL) DESC, t.number LIMIT ?2 OFFSET ?3",
+                                &id,
+                                0,
+                                ps,
+                            )?
+                        } else {
+                            related(
+                                tx,
+                                "SELECT t.reference,t.title,t.status,t.trashed FROM dependencies d JOIN tickets t ON t.id=d.blocker_id WHERE d.dependent_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3",
+                                &id,
+                                options.offset,
+                                ps,
+                            )?
+                        }
                     } else {
                         empty_page()
                     },
                     blocking: if probe.has_blocking {
-                        related(
-                            tx,
-                            "SELECT t.reference,t.title,t.status,t.trashed FROM dependencies d JOIN tickets t ON t.id=d.dependent_id WHERE d.blocker_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3",
-                            &id,
-                            options.offset,
-                            ps,
-                        )?
+                        if check_missing_inline {
+                            related_checked(
+                                tx,
+                                "SELECT t.reference,t.title,t.status,t.trashed FROM dependencies d LEFT JOIN tickets t ON t.id=d.dependent_id WHERE d.blocker_id=?1 ORDER BY (t.id IS NULL) DESC, t.number LIMIT ?2 OFFSET ?3",
+                                &id,
+                                0,
+                                ps,
+                            )?
+                        } else {
+                            related(
+                                tx,
+                                "SELECT t.reference,t.title,t.status,t.trashed FROM dependencies d JOIN tickets t ON t.id=d.dependent_id WHERE d.blocker_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3",
+                                &id,
+                                options.offset,
+                                ps,
+                            )?
+                        }
                     } else {
                         empty_page()
                     },

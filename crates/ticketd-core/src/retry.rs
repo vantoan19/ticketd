@@ -1141,11 +1141,13 @@ impl Workspace {
         } else {
             None
         };
-        let canonical = serde_json::to_string(&request)?;
+        let canonical = request_id
+            .map(|_| serde_json::to_string(&request))
+            .transpose()?;
         self.in_immediate_write(|workspace| {
-            if let Some(id) = request_id
+            if let (Some(id), Some(canonical)) = (request_id, canonical.as_deref())
                 && let Some(result) =
-                    write_scope::replay_outcome(&workspace.connection, id, &canonical)?
+                    write_scope::replay_outcome(&workspace.connection, id, canonical)?
             {
                 return match result {
                     WriteResult::Attachment(file) => {
@@ -1168,8 +1170,8 @@ impl Workspace {
                 workspace.check_cli_document_edit(&request)?;
             }
             let outcome = workspace.execute_write(request)?;
-            if let Some(id) = request_id {
-                write_scope::save_outcome(&workspace.connection, id, &canonical, &outcome)?;
+            if let (Some(id), Some(canonical)) = (request_id, canonical.as_deref()) {
+                write_scope::save_outcome(&workspace.connection, id, canonical, &outcome)?;
             }
             Ok(outcome)
         })

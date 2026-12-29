@@ -1325,14 +1325,17 @@ impl OpenTrace {
     }
 }
 
-fn wait_for_migration_lock(deadline: Instant) -> Result<(), Error> {
-    if Instant::now() >= deadline {
+fn wait_for_migration_lock(deadline: Instant, backoff_ms: &mut u64) -> Result<(), Error> {
+    let now = Instant::now();
+    if now >= deadline {
         return Err(Error::Backup(
             "workspace is in use and cannot be migrated; close other ticketd operations and retry"
                 .into(),
         ));
     }
-    std::thread::sleep(Duration::from_millis(25));
+    let sleep = Duration::from_millis(*backoff_ms).min(deadline.saturating_duration_since(now));
+    std::thread::sleep(sleep);
+    *backoff_ms = (*backoff_ms * 2).min(25);
     Ok(())
 }
 
@@ -1425,10 +1428,13 @@ impl Workspace {
         path: &Path,
         guard: &MigrationGuard,
     ) -> WorkspaceUpgradeCheck {
-        if !path.exists() {
-            return WorkspaceUpgradeCheck::None;
-        }
-        let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let resolved = match std::fs::canonicalize(path) {
+            Ok(resolved) => resolved,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return WorkspaceUpgradeCheck::None;
+            }
+            Err(_) => path.to_path_buf(),
+        };
         let lock_path = workspace_lock::lock_path(&resolved);
         if lock_path.exists()
             && let Ok(lock) = std::fs::OpenOptions::new()
@@ -1652,10 +1658,10 @@ impl Workspace {
             flags.remove(OpenFlags::SQLITE_OPEN_CREATE);
         }
         use fs2::FileExt;
-        let resolved = if path.exists() {
-            Some(path.canonicalize()?)
-        } else {
-            None
+        let resolved = match path.canonicalize() {
+            Ok(resolved) => Some(resolved),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
         };
         let path = resolved.as_deref().unwrap_or(path);
         let open_lock = || match resolved.as_deref() {
@@ -1663,6 +1669,8 @@ impl Workspace {
             None => workspace_lock::lock_file(path),
         };
         let migrating = Instant::now() + migration_wait;
+        let mut migration_backoff_ms = 2u64;
+        let mut exclusive_backoff_ms = 2u64;
         // Starts when exclusive use is first refused, and anew after each
         // wait for a migration: that one was not an open Workspace.
         let mut open_elsewhere: Option<Instant> = None;
@@ -1682,17 +1690,19 @@ impl Workspace {
                     }
                     // Only a migration or a restore holds the lock exclusively.
                     open_elsewhere = None;
+                    exclusive_backoff_ms = 2;
                     trace.begin_migration_wait();
                     tell(UpgradeState::Waiting);
-                    wait_for_migration_lock(migrating)?;
+                    wait_for_migration_lock(migrating, &mut migration_backoff_ms)?;
                     continue;
                 }
                 trace.finish_migration_wait();
+                migration_backoff_ms = 2;
                 // Another process waits for warm sessions to let go; opening now would
                 // hold it off.
                 if release.is_none() && session::release_requested(path) {
                     drop(lock);
-                    wait_for_migration_lock(migrating)?;
+                    wait_for_migration_lock(migrating, &mut migration_backoff_ms)?;
                     continue;
                 }
                 if restore::pending(path) {
@@ -1709,10 +1719,12 @@ impl Workspace {
                         wait_for_migration_lock(
                             *open_elsewhere
                                 .get_or_insert_with(|| Instant::now() + open_workspaces_wait),
+                            &mut exclusive_backoff_ms,
                         )?;
                         continue;
                     }
                     trace.finish_exclusive_wait();
+                    exclusive_backoff_ms = 2;
                     release = None;
                     restore::recover(path)?;
                     continue;
@@ -1727,8 +1739,11 @@ impl Workspace {
                     return Err(Error::LegacyEffortWorkspace);
                 }
                 let version = probe.version;
-                let needs_upgrade =
-                    crate::workspace_storage::SCHEMA.needs_upgrade(&connection, version)?;
+                let needs_upgrade = crate::workspace_storage::SCHEMA.needs_upgrade_with_applied(
+                    &connection,
+                    version,
+                    probe.applied_migrations.as_deref(),
+                )?;
                 if version > 0 && needs_upgrade {
                     migration_guard.check(path, version)?;
                     trace.note_upgrade_needed(version);
@@ -1765,10 +1780,12 @@ impl Workspace {
                 trace.begin_exclusive_wait();
                 wait_for_migration_lock(
                     *open_elsewhere.get_or_insert_with(|| Instant::now() + open_workspaces_wait),
+                    &mut exclusive_backoff_ms,
                 )?;
                 continue;
             }
             trace.finish_exclusive_wait();
+            exclusive_backoff_ms = 2;
             release = None;
             if restore::pending(path) {
                 restore::recover(path)?;
@@ -1798,8 +1815,11 @@ impl Workspace {
                 return Err(Error::LegacyEffortWorkspace);
             }
             let version = probe.version;
-            let needs_upgrade =
-                crate::workspace_storage::SCHEMA.needs_upgrade(&connection, version)?;
+            let needs_upgrade = crate::workspace_storage::SCHEMA.needs_upgrade_with_applied(
+                &connection,
+                version,
+                probe.applied_migrations.as_deref(),
+            )?;
             if version == 0 && format::is_empty_database(&connection)? {
                 trace.initialized = true;
                 drop(connection);
@@ -2077,19 +2097,27 @@ impl Workspace {
     fn list_by_trash(&self, trashed: bool) -> Result<Vec<Ticket>, Error> {
         read_scope::run(&self.connection, |connection| {
             let presence = hydrate::TablePresence::probe(connection)?;
+            let (meta_cols, activity_join) = hydrate::inlined_meta_sql("t", presence);
             let mut statement = connection.prepare_cached(&format!(
-                "SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, {}, t.number AS local_number FROM tickets t WHERE +t.trashed = ?1 ORDER BY t.number DESC",
+                "SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, {}, t.number AS local_number, {meta_cols} \
+                   FROM tickets t {activity_join} WHERE +t.trashed = ?1 ORDER BY t.number DESC",
                 readiness::indicator_sql_with(
                     "t",
                     presence.external_ownership,
                     presence.dependencies,
                 )
             ))?;
-            let mut tickets = statement
-                .query_map([trashed], listed_ticket_from_row)?
+            let pairs = statement
+                .query_map([trashed], hydrate::listed_ticket_with_meta_from_row)?
                 .collect::<Result<Vec<_>, _>>()?;
             drop(statement);
-            hydrate::hydrate_with_presence(connection, &mut tickets, presence)?;
+            let mut tickets = Vec::with_capacity(pairs.len());
+            let mut flags = Vec::with_capacity(pairs.len());
+            for (ticket, meta_flags) in pairs {
+                tickets.push(ticket);
+                flags.push(meta_flags);
+            }
+            hydrate::hydrate_inlined_with_presence(connection, &mut tickets, &flags, presence)?;
             Ok(tickets)
         })
     }
@@ -2142,24 +2170,62 @@ struct OpenProbe {
     version: i64,
     is_backup_container: bool,
     is_legacy_effort: bool,
+    applied_migrations: Option<Vec<String>>,
 }
 
 fn probe_open_state(connection: &Connection) -> Result<OpenProbe, Error> {
-    let (version, is_backup_container, is_legacy_effort) = connection
-        .prepare_cached(
-            "SELECT (SELECT user_version FROM pragma_user_version),
-                    COALESCE(MAX(CASE WHEN name IN ('ticketd_backup_container', 'ticketd_backup_files') THEN 1 ELSE 0 END), 0),
-                    COALESCE(MAX(CASE WHEN name = 'efforts' THEN 1 ELSE 0 END), 0)
-               FROM sqlite_master
-              WHERE type = 'table'
-                AND name IN ('ticketd_backup_container', 'ticketd_backup_files', 'efforts')",
-        )?
-        .query_row([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
-    Ok(OpenProbe {
-        version,
-        is_backup_container,
-        is_legacy_effort,
-    })
+    let fast = connection.prepare_cached(
+        "SELECT (SELECT user_version FROM pragma_user_version),
+                COALESCE(MAX(CASE WHEN name IN ('ticketd_backup_container', 'ticketd_backup_files') THEN 1 ELSE 0 END), 0),
+                COALESCE(MAX(CASE WHEN name = 'efforts' THEN 1 ELSE 0 END), 0),
+                (SELECT json_group_array(id) FROM workspace_migrations)
+           FROM sqlite_master
+          WHERE type = 'table'
+            AND name IN ('ticketd_backup_container', 'ticketd_backup_files', 'efforts')",
+    );
+    match fast {
+        Ok(mut stmt) => {
+            let (version, is_backup_container, is_legacy_effort, applied_json): (
+                i64,
+                bool,
+                bool,
+                String,
+            ) = stmt.query_row([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })?;
+            let applied_migrations: Vec<String> = serde_json::from_str(&applied_json)?;
+            Ok(OpenProbe {
+                version,
+                is_backup_container,
+                is_legacy_effort,
+                applied_migrations: Some(applied_migrations),
+            })
+        }
+        Err(
+            rusqlite::Error::SqlInputError {
+                msg: ref message, ..
+            }
+            | rusqlite::Error::SqliteFailure(_, Some(ref message)),
+        ) if message.contains("no such table") || message.contains("no such column") => {
+            let (version, is_backup_container, is_legacy_effort) = connection
+                .prepare_cached(
+                    "SELECT (SELECT user_version FROM pragma_user_version),
+                            COALESCE(MAX(CASE WHEN name IN ('ticketd_backup_container', 'ticketd_backup_files') THEN 1 ELSE 0 END), 0),
+                            COALESCE(MAX(CASE WHEN name = 'efforts' THEN 1 ELSE 0 END), 0)
+                       FROM sqlite_master
+                      WHERE type = 'table'
+                        AND name IN ('ticketd_backup_container', 'ticketd_backup_files', 'efforts')",
+                )?
+                .query_row([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+            Ok(OpenProbe {
+                version,
+                is_backup_container,
+                is_legacy_effort,
+                applied_migrations: None,
+            })
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// A ticket with everything shown about it. A write calls this at the end of its scope, so
