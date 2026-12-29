@@ -46,12 +46,21 @@ function Reading({
   columnKey?: string;
 }) {
   const [id] = useState(() => chatId ?? `c${++chatCount}`);
-  const { root, content, following, onScroll, reading } =
+  const { root, content, following, onScroll, reading, follow } =
     useTranscriptScroll(id);
   return (
     <>
       <div ref={root} data-testid="box" onScroll={onScroll}>
-        <div key={columnKey} ref={content} />
+        <div key={columnKey} ref={content}>
+          <button
+            data-anchor="step"
+            type="button"
+            onClick={(event) => reading.keep(event.currentTarget, "step-body")}
+          >
+            Expand Step
+          </button>
+          <div id="step-body" />
+        </div>
       </div>
       <button
         type="button"
@@ -63,6 +72,9 @@ function Reading({
         Jump to match
       </button>
       <p data-testid="state">{following ? "following" : "stopped"}</p>
+      <button type="button" onClick={follow}>
+        Jump to latest
+      </button>
     </>
   );
 }
@@ -101,6 +113,36 @@ function wheelUp(box: HTMLElement, to: number) {
   box.scrollTop = to;
   fireEvent.scroll(box);
 }
+
+test.each([60, 270])(
+  "opening with %ipx available pauses following and reveals only what is needed",
+  (room) => {
+    const { box, column, state, view } = setup();
+    size(box, 400, 1000);
+    resized(column);
+    const trigger = view.getByRole("button", { name: "Expand Step" });
+    const detail = document.getElementById("step-body")!;
+    const rect = (top: number, height: number) =>
+      ({ top, height, bottom: top + height }) as DOMRect;
+    trigger.getBoundingClientRect = () => rect(980 - room - box.scrollTop, 20);
+    detail.getBoundingClientRect = () => rect(1000 - room - box.scrollTop, 500);
+
+    fireEvent.click(trigger);
+    expect(state()).toBe("stopped");
+    size(box, 400, 1500);
+    resized(column);
+    const readingOffset = room === 60 ? 780 : 600;
+    expect(box.scrollTop).toBe(readingOffset);
+
+    size(box, 460, 1750);
+    resized(box);
+    expect(box.scrollTop).toBe(readingOffset);
+    expect(state()).toBe("stopped");
+    fireEvent.click(view.getByRole("button", { name: "Jump to latest" }));
+    expect(box.scrollTop).toBe(1290);
+    expect(state()).toBe("following");
+  },
+);
 
 test.each([
   { height: 200, content: 100, expected: "following" },
@@ -165,6 +207,7 @@ test("scrolling up still stops following, and the bottom resumes it", () => {
   size(box, 200, 1400);
   resized(column);
   expect(box.scrollTop).toBe(500);
+  fireEvent.wheel(box, { deltaY: 700 });
   box.scrollTop = 1200;
   fireEvent.scroll(box);
   expect(state()).toBe("following");

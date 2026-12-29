@@ -535,9 +535,9 @@
 /* Changes read at the diff size beside a Chat, ticket or Plan. */
 .tabs-panel
   .chat-file-stage[data-surface]
-  :is(.diff-line-code, .diff-line-number, .diff-stage-path, .diff-stage-stats) {
-  font-size: var(--text-diff);
-  line-height: var(--text-diff-line);
+  :is(.diff-line-code, .diff-line-number) {
+  font-size: var(--text-code);
+  line-height: var(--text-code-line);
 }
 
 .tabs-panel .chat-file-stage[data-surface] .diff-hunk-header {

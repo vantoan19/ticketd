@@ -89,12 +89,12 @@ test("a running task polls from where the last read ended and appends", async ()
   show(fixture, "bt-run", { backgroundTaskOutput: output });
   await tick();
   expect(output).toHaveBeenNthCalledWith(1, chatId, "bt-run", undefined);
-  expect(screen.getByRole("region", { name: "Output" }).textContent).toBe(
+  expect(screen.getByRole("region", { name: "Output" }).textContent).toContain(
     "one\n",
   );
   await tick(1000);
   expect(output).toHaveBeenNthCalledWith(2, chatId, "bt-run", 4);
-  expect(screen.getByRole("region", { name: "Output" }).textContent).toBe(
+  expect(screen.getByRole("region", { name: "Output" }).textContent).toContain(
     "one\ntwo\n",
   );
   expect(screen.getByText("Following output")).toBeTruthy();

@@ -237,6 +237,7 @@ export function InlineDiffView({
   chatId,
   canReview = true,
   showFileHeaders = true,
+  variant,
   targetLine,
   jumpId,
 }: {
@@ -244,6 +245,7 @@ export function InlineDiffView({
   chatId?: string | undefined;
   canReview?: boolean | undefined;
   showFileHeaders?: boolean;
+  variant?: "chat";
   targetLine?: number | undefined;
   jumpId?: number | undefined;
 }) {
@@ -461,6 +463,7 @@ export function InlineDiffView({
         ref={attachScroller}
         className="diff-review-scroller q-scroll min-h-0 min-w-0 flex-1 overflow-auto"
         data-reviewable={reviewEnabled ? "" : undefined}
+        data-variant={variant}
         role="region"
         aria-label={`Unified diff for ${diff.path}`}
         tabIndex={0}
@@ -549,11 +552,12 @@ export function InlineDiffView({
                       <Plus size={12} aria-hidden />
                     </button>
                   )}
-                  {chatId && displayLine !== undefined && (
-                    <span className="diff-line-number" aria-hidden="true">
-                      {displayLine}
-                    </span>
-                  )}
+                  {(chatId || variant === "chat") &&
+                    displayLine !== undefined && (
+                      <span className="diff-line-number" aria-hidden="true">
+                        {displayLine}
+                      </span>
+                    )}
                   <span
                     data-kind={line.kind}
                     data-line={displayLine}

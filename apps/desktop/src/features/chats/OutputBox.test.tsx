@@ -1,13 +1,43 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen } from "@testing-library/react";
-import { expect, test, vi } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
 import { OutputBox } from "./OutputBox";
 
-test("long command output can wrap inline and open the same retained output in a file tab", () => {
-  const output = Array.from({ length: 20 }, (_, line) => `line ${line}`).join(
-    "\n",
+let layout: () => void;
+class OutputResizeObserver {
+  constructor(callback: () => void) {
+    layout = callback;
+  }
+  observe() {}
+  disconnect() {}
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+test("output actions react to width and height independently as the pane is resized", () => {
+  let width = 400;
+  let height = 160;
+  vi.stubGlobal("ResizeObserver", OutputResizeObserver);
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(
+    () => width,
   );
+  vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(140);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(
+    () => height,
+  );
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(80);
+  const output = "A short line";
   const open = vi.fn();
   render(
     <OutputBox
@@ -17,14 +47,29 @@ test("long command output can wrap inline and open the same retained output in a
       onOpen={open}
     />,
   );
-  const wrap = screen.getByRole("button", { name: "Wrap" });
-  expect(wrap.getAttribute("aria-pressed")).toBe("false");
-  fireEvent.click(wrap);
-  expect(wrap.getAttribute("aria-pressed")).toBe("true");
-  fireEvent.click(screen.getByRole("button", { name: "Open in tab" }));
+
+  const wrap = () => screen.queryByRole("button", { name: "Wrap" });
+  const openTab = () => screen.queryByRole("button", { name: "Open in tab" });
+  expect(wrap()).toBeNull();
+  expect(openTab()).toBeNull();
+  expect(screen.getByRole("button", { name: "Copy output" })).toBeTruthy();
+
+  width = 100;
+  act(() => layout());
+  expect(wrap()?.getAttribute("aria-pressed")).toBe("false");
+  expect(openTab()).toBeTruthy();
+
+  width = 400;
+  height = 60;
+  act(() => layout());
+  expect(wrap()).toBeNull();
+  fireEvent.click(openTab()!);
   expect(open).toHaveBeenCalledWith(
-    { command: "npm run build", text: output, wrap: true },
+    { command: "npm run build", text: output, wrap: false },
     expect.any(HTMLElement),
   );
-  expect(document.querySelector(".chat-output")).not.toBeNull();
+
+  height = 160;
+  act(() => layout());
+  expect(openTab()).toBeNull();
 });

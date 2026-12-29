@@ -449,10 +449,9 @@ button.chat-fold:hover {
 .chat-turn-failed {
   color: var(--error-foreground);
 }
-.chat-output {
+.chat-output-block {
   border-radius: var(--radius);
-  background: var(--recessed);
-  box-shadow: var(--shadow-border-base);
+  background: var(--well);
 }
 .chat-output-view:focus-visible {
   outline: 2px solid var(--ring);
@@ -466,8 +465,17 @@ button.chat-fold:hover {
   line-height: var(--text-code-line);
   white-space: pre;
 }
+.chat-output-details,
+.chat-output-empty {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
 .chat-output-prompt {
-  color: var(--disabled-foreground);
+  color: var(--muted-foreground);
+}
+.chat-output-caret {
+  background: var(--muted-foreground);
 }
 .chat-steplist {
   list-style: none;
@@ -2679,4 +2687,49 @@ button.chat-steps:hover .chat-step-command {
 }
 .chat-menu-option > :is(.status-icon, .status-glyph) {
   color: var(--icon-foreground);
+}
+
+.chat-pane [data-step-group] {
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-border-base);
+}
+.chat-pane [data-step-group] > :is([data-step-row], .chat-report-row) {
+  border-radius: var(--radius-card);
+  color: var(--muted-foreground);
+  font-size: var(--text-conversation);
+  line-height: var(--text-conversation-line);
+}
+.chat-pane
+  [data-step-group]
+  > :is([data-step-row], .chat-report-row):not(:first-child) {
+  border-block-start: 1px solid var(--group-hairline);
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+.chat-pane
+  [data-step-group]
+  > :is([data-step-row], .chat-report-row):not(:last-child) {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+.chat-pane
+  [data-step-group]
+  > :is([data-step-row], .chat-report-row):focus-visible {
+  outline-offset: -2px;
+}
+.chat-pane [data-step-failed] [data-outcome] {
+  color: var(--error-foreground);
+  font-weight: inherit;
+}
+.chat-pane
+  :is([data-step-row], [data-step-detail])
+  :is(.chat-file-name, .chat-path) {
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+.chat-pane [data-step-detail] ul {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
 }

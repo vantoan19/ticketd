@@ -33,6 +33,7 @@ import { fileTabTitle, type OpenChatFile } from "./chat-file-tabs";
 import type { ChangedFile, PlanStep, ItemOf } from "@/features/chats/client";
 import { duration } from "@/features/chats/model";
 import { useTranscriptDetail } from "@/features/chats/transcript-detail";
+import { useReading } from "@/features/chats/use-transcript-scroll";
 import { PathText } from "@/features/chats/FileName";
 import {
   currentStep,
@@ -73,6 +74,7 @@ function useNow(running: boolean) {
 
 export function ReasoningRow({ item }: { item: ItemOf<"reasoning"> }) {
   const detail = useTranscriptDetail();
+  const reading = useReading();
   const [toggled, setToggled] = useState<boolean>();
   const open = toggled ?? detail === "verbose";
   const id = useId();
@@ -112,7 +114,10 @@ export function ReasoningRow({ item }: { item: ItemOf<"reasoning"> }) {
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         aria-label={words.label}
-        onClick={() => setToggled(!open)}
+        onClick={(event) => {
+          reading.keep(event.currentTarget, open ? undefined : id);
+          setToggled(!open);
+        }}
       >
         {line}
         <Chevron open={open} />

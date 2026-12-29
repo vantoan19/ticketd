@@ -54,7 +54,7 @@ function ToolResult({ evidence = false }: { evidence?: boolean }) {
           output={
             evidence
               ? "Title ✓\nDates ✓\nSummary ✓\n3 passed, 0 failed"
-              : "# Weekly review\n2 of 3 checks passed."
+              : "# Weekly review\n2 of 3 checks passed.\n\nPending review: compare the completion dates with the entries under planning/weekly/reports/operations/2026/november/final/weekly-status.md."
           }
         />
       )}
@@ -109,6 +109,8 @@ function ReviewDialog({
       <div className="grid min-w-0 gap-4">
         <InlineDiffView
           canReview={false}
+          showFileHeaders={false}
+          variant="chat"
           diff={{
             path: "report.md",
             binary: false,

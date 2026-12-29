@@ -12,6 +12,7 @@ import { useSteady } from "@/lib/steady";
 
 /** Within this many pixels of the end counts as being at the bottom. */
 const BOTTOM = 8;
+const DISCLOSURE_PREVIEW = 240;
 
 /** Where a Chat was left this session: following, or at a scroll offset. */
 const positions = new Map<string, number | "end">();
@@ -22,7 +23,7 @@ const positions = new Map<string, number | "end">();
  */
 export type Reading = {
   follows: () => boolean;
-  keep: (element: Element) => void;
+  keep: (element: Element, openedId?: string) => void;
   jump?: (element: HTMLElement, rect?: DOMRect) => void;
 };
 export const ReadingContext = createContext<Reading>({
@@ -111,8 +112,8 @@ const INPUT_MS = 500;
 /**
  * Holds the reading position of the transcript: `root` goes on the scrolling
  * element, `content` on the column inside it, `marker` on the New marker.
- * Following is an intent: it stops only when the reader scrolls up (wheel, touch,
- * keys or the scrollbar) and resumes at the bottom, from `follow()` (Jump to
+ * Following is an intent: opening a disclosure or scrolling up pauses it. It
+ * resumes when the reader scrolls back to the bottom or from `follow()` (Jump to
  * latest, sending, answering), or with End. A smaller offset alone is not the
  * reader: content that shrinks (a dock card leaving, a turn folding) clamps the
  * offset, and its scroll event lands a frame later, often after more content
@@ -144,6 +145,7 @@ export function useTranscriptScroll(
   const [following, setFollowing] = useState(true);
   const follows = useRef(true);
   const anchor = useRef<Anchor>(null);
+  const disclosure = useRef<{ id: string; height: number } | null>(null);
   const awaitingHistoryLayout = useRef(false);
   // The offset after the last scroll, ours or the reader's.
   const lastTop = useRef(0);
@@ -183,6 +185,7 @@ export function useTranscriptScroll(
     if (!box || opened.current === chatId) return;
     opened.current = chatId;
     awaitingHistoryLayout.current = false;
+    disclosure.current = null;
     const saved = positions.get(chatId);
     const line = marker.current;
     if (line) {
@@ -195,7 +198,8 @@ export function useTranscriptScroll(
       else box.scrollTop = box.scrollHeight;
     } else if (typeof saved === "number") box.scrollTop = saved;
     else box.scrollTop = box.scrollHeight;
-    follows.current = atBottom(box);
+    follows.current =
+      (line !== null || typeof saved !== "number") && atBottom(box);
     lastTop.current = box.scrollTop;
     lastHeight.current = box.clientHeight;
     remember(chatId, follows.current, box);
@@ -224,6 +228,7 @@ export function useTranscriptScroll(
     const mark = () => {
       input.current = performance.now();
       awaitingHistoryLayout.current = false;
+      disclosure.current = null;
     };
     const wheel = (event: WheelEvent) => {
       mark();
@@ -236,6 +241,7 @@ export function useTranscriptScroll(
     const press = () => {
       pressed.current = true;
       awaitingHistoryLayout.current = false;
+      disclosure.current = null;
     };
     const release = () => {
       if (!pressed.current) return;
@@ -271,6 +277,20 @@ export function useTranscriptScroll(
       } else if (anchor.current) {
         const restored = restoreAnchor(box, anchor.current);
         if (restored) awaitingHistoryLayout.current = false;
+        const opened = disclosure.current;
+        const detail = opened && document.getElementById(opened.id);
+        if (opened && detail && box.contains(detail)) {
+          const rect = detail.getBoundingClientRect();
+          // Loading a diff can append content after the first disclosure resize.
+          // A viewport resize alone should never ask to reveal it again.
+          if (rect.height > opened.height) {
+            const bottom = box.getBoundingClientRect().top + box.clientHeight;
+            const reveal = Math.min(rect.height, DISCLOSURE_PREVIEW);
+            box.scrollTop += Math.max(0, rect.top + reveal - bottom);
+            opened.height = rect.height;
+            if (rect.height >= DISCLOSURE_PREVIEW) disclosure.current = null;
+          }
+        }
         lastTop.current = box.scrollTop;
       }
       // The scroller's new height is seen here, whether or not a scroll event
@@ -297,11 +317,12 @@ export function useTranscriptScroll(
     const grew = box.clientHeight > lastHeight.current;
     lastHeight.current = box.clientHeight;
     const up = top < lastTop.current - 1 && !grew;
+    const down = top > lastTop.current + 1;
     lastTop.current = top;
     // Following stops only when the reader moves up; it resumes at the bottom.
     if (follows.current) {
       if (up && theirs()) setFollows(false);
-    } else if (!up && atBottom(box)) setFollows(true);
+    } else if (down && theirs() && atBottom(box)) setFollows(true);
     if (follows.current && !atBottom(box)) {
       box.scrollTop = box.scrollHeight;
       lastTop.current = box.scrollTop;
@@ -313,6 +334,7 @@ export function useTranscriptScroll(
   const follow = () => {
     const box = root.current;
     awaitingHistoryLayout.current = false;
+    disclosure.current = null;
     setFollows(true);
     if (box) {
       box.scrollTop = box.scrollHeight;
@@ -326,6 +348,7 @@ export function useTranscriptScroll(
     const box = root.current;
     if (!box?.contains(element)) return;
     awaitingHistoryLayout.current = false;
+    disclosure.current = null;
     const target = rect?.height ? rect : element.getBoundingClientRect();
     box.scrollTop +=
       target.top - box.getBoundingClientRect().top - box.clientHeight / 4;
@@ -337,13 +360,15 @@ export function useTranscriptScroll(
   });
 
   /**
-   * The reader opened or closed `element`: while they read further up it stays
-   * where it is, so what they clicked does not move away from them. At the
-   * bottom the transcript keeps following; only scrolling up stops that.
+   * Keep the trigger in place while reading. When it opens, stop following and
+   * make enough of its body visible to begin reading without losing the trigger.
    */
-  const keep = useSteady((element: Element) => {
+  const keep = useSteady((element: Element, openedId?: string) => {
     const box = root.current;
-    if (!box || follows.current) return;
+    if (!box?.contains(element)) return;
+    disclosure.current = openedId ? { id: openedId, height: 0 } : null;
+    if (openedId) setFollows(false);
+    if (follows.current) return;
     const offset =
       element.getBoundingClientRect().top - box.getBoundingClientRect().top;
     anchor.current = {
@@ -351,6 +376,7 @@ export function useTranscriptScroll(
       offset,
       key: element.getAttribute("data-anchor") ?? "",
     };
+    remember(chatId, false, box);
   });
   // Every row reads this: one value for good, so a change to the Chat redraws only its own rows.
   const reading = useMemo<Reading>(

@@ -604,6 +604,7 @@ function DiffStage({
         <InlineDiffView
           diff={result.value}
           showFileHeaders={false}
+          variant="chat"
           chatId={chatId}
           canReview={canReview}
           targetLine={tab.line}
@@ -664,7 +665,7 @@ function OutputStage({
   }, [client, chatId, tab.toolId, tab.output.text]);
   const { result, retry } = useStageRead(read, "read the full command output");
   return (
-    <InsetStage>
+    <div className="chat-file-stage chat-output-stage flex min-h-0 min-w-0 flex-1 flex-col bg-(--surface)">
       {tab.toolId && !result ? (
         <PreviewLoading />
       ) : result && "failure" in result ? (
@@ -678,7 +679,7 @@ function OutputStage({
           initialWrap={tab.output.wrap}
         />
       )}
-    </InsetStage>
+    </div>
   );
 }
 

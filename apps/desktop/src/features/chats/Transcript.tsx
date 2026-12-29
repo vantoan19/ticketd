@@ -909,7 +909,6 @@ function StepDetail({
   const client = useChatClient();
   const webLink = useWebLinkNavigation();
   const targets = step.targets ?? [];
-  const words = stepWords(step);
   // Opened, a command shows exactly what ran.
   const command = step.kind === "run" ? step.command : undefined;
   const {
@@ -918,6 +917,7 @@ function StepDetail({
     output: readOutput,
     preview,
   } = useContext(ChatFilesContext);
+  const { detail } = stepWords(step, undefined, folder);
   const [failure, setFailure] = useState("");
   const files = opensFiles(step) || (step.explored?.files.length ?? 0) > 0;
   const diff = step.kind === "edit" || step.kind === "create";
@@ -978,20 +978,14 @@ function StepDetail({
       ? targets.filter((target) => target.text !== primaryDiffPath)
       : targets;
   const output = whole && whole.toolId === toolId ? whole.text : step.output;
-  // A command says where it ran: its own folder, or the Chat's.
-  const detail =
-    command && !step.folder && folder
-      ? [words.detail, `in ${folder}`].filter(Boolean).join(" · ")
-      : words.detail;
   return (
-    <div className="chat-steplist" id={command ? undefined : id}>
+    <div className="chat-steplist" data-step-detail="" id={id}>
       {command ? (
-        // Remounted when the whole output arrives, so it opens at its last line again.
         <OutputBox
-          key={output === step.output ? "end" : "whole"}
-          id={id}
+          id={`${id}-output`}
           command={command}
           output={output}
+          details={detail}
           onOpen={
             preview &&
             ((content, opener) =>
@@ -1050,7 +1044,11 @@ function StepDetail({
           {loadedDiff && primaryDiffPath && preview && (
             <div className="step-detail-box">
               <div className="step-detail-head">
-                <span className="step-detail-path">{primaryDiffPath}</span>
+                <Tooltip content={primaryDiffPath}>
+                  <bdo className="step-detail-path" dir="ltr" tabIndex={0}>
+                    {primaryDiffPath}
+                  </bdo>
+                </Tooltip>
                 <Button
                   type="button"
                   variant="ghost"
@@ -1073,7 +1071,11 @@ function StepDetail({
                 </Button>
               </div>
               <div className="step-inline-diff">
-                <InlineDiffView diff={loadedDiff} />
+                <InlineDiffView
+                  diff={loadedDiff}
+                  showFileHeaders={false}
+                  variant="chat"
+                />
               </div>
             </div>
           )}
@@ -1161,7 +1163,7 @@ function StepDetail({
           {failure}
         </p>
       )}
-      {detail && <p className="chat-fine">{detail}</p>}
+      {!command && detail && <p className="chat-fine">{detail}</p>}
       {step.result && <p className="chat-fine">{step.result}</p>}
       {step.truncated && (
         <p className="chat-fine">
@@ -1218,7 +1220,8 @@ export const StepRow = memo(function StepRow({
   const reading = useReading();
   const id = useId();
   const described = useId();
-  const words = stepWords(step, useRecordName());
+  const { chatId, folder, preview: openFile } = useContext(ChatFilesContext);
+  const words = stepWords(step, useRecordName(), folder);
   const running = live && step.state === "running";
   // MOTION-8: a step that finishes in view starts at its running verb's width,
   // then eases to its own, so the name after it neither jumps nor leaves a gap.
@@ -1246,7 +1249,6 @@ export const StepRow = memo(function StepRow({
   const task = useStepTask(
     step.sourceKeys?.[0]?.endsWith(":0") ? step.toolId : undefined,
   );
-  const { chatId, preview: openFile } = useContext(ChatFilesContext);
   const detail =
     !task &&
     (Boolean(step.explored) ||
@@ -1373,6 +1375,8 @@ export const StepRow = memo(function StepRow({
     <button
       type="button"
       className="chat-steps"
+      data-step-row=""
+      data-step-failed={step.state === "failed" ? "" : undefined}
       {...anchor}
       data-chat-search={step.sourceKeys?.[0]}
       data-running={running ? "" : undefined}
@@ -1381,7 +1385,7 @@ export const StepRow = memo(function StepRow({
       aria-label={words.label}
       aria-describedby={decision ? described : undefined}
       onClick={(event) => {
-        reading.keep(event.currentTarget);
+        reading.keep(event.currentTarget, open ? undefined : id);
         setOpen(!open);
       }}
     >
@@ -1395,6 +1399,8 @@ export const StepRow = memo(function StepRow({
   ) : (
     <div
       className="chat-steps"
+      data-step-row=""
+      data-step-failed={step.state === "failed" ? "" : undefined}
       {...anchor}
       data-chat-search={step.sourceKeys?.[0]}
       data-running={running ? "" : undefined}
@@ -1411,7 +1417,7 @@ export const StepRow = memo(function StepRow({
           aria-controls={open ? id : undefined}
           aria-label={`Preview ${words.label}`}
           onClick={(event) => {
-            reading.keep(event.currentTarget);
+            reading.keep(event.currentTarget, open ? undefined : id);
             setOpen(!open);
           }}
         >
@@ -1606,7 +1612,7 @@ function Warnings({
         aria-expanded={shown}
         aria-controls={shown ? id : undefined}
         onClick={(event) => {
-          reading.keep(event.currentTarget);
+          reading.keep(event.currentTarget, shown ? undefined : id);
           setOpen(!open);
         }}
       >
@@ -1778,7 +1784,8 @@ function StretchView({
     toggles.set(stretchKey, !open);
     setToggled(!open);
     // The row stays where the reader clicked it.
-    if (rowButton.current) reading.keep(rowButton.current);
+    if (rowButton.current)
+      reading.keep(rowButton.current, open ? undefined : bodyId);
     // Collapsing with focus inside leaves focus on the row.
     if (open) rowButton.current?.focus();
   };
@@ -1829,11 +1836,17 @@ function StretchView({
       )}
       {open &&
         (bare ? (
-          <div className="chat-turn-rows">{rows}</div>
+          <div
+            className="chat-turn-rows"
+            data-step-group={always && !stretch.ongoing ? "" : undefined}
+          >
+            {rows}
+          </div>
         ) : (
           <div
             id={bodyId}
             className="chat-turn-rows chat-stretch-steps"
+            data-step-group=""
             role="group"
             aria-labelledby={rowId}
           >
@@ -2059,7 +2072,8 @@ const TurnView = memo(function TurnView({
     toggles.set(key, next);
     setToggled(next);
     // The row stays where the reader clicked it.
-    if (rowButton.current) reading.keep(rowButton.current);
+    if (rowButton.current)
+      reading.keep(rowButton.current, next ? bodyId : undefined);
     // Collapsing with focus inside leaves focus on the row.
     if (!next) rowButton.current?.focus();
   };
