@@ -2923,11 +2923,15 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
     } else {
         None
     };
-    if planning.is_some() && !matches!(
-        &args.command,
-        CliCommand::Workspace(Command::Today(args)) if args.is_planning_output()
-    ) {
-        return Err("A suggestion turn can only run ticketd today suggest or ticketd today ask.".into());
+    if planning.is_some()
+        && !matches!(
+            &args.command,
+            CliCommand::Workspace(Command::Today(args)) if args.is_planning_output()
+        )
+    {
+        return Err(
+            "A suggestion turn can only run ticketd today suggest or ticketd today ask.".into(),
+        );
     }
     let command = match args.command {
         CliCommand::Skills { command } => return skills::run(command, output),

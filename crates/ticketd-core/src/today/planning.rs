@@ -297,13 +297,13 @@ impl Workspace {
             self.chat_write_budget,
             |connection| {
                 let changed = connection.execute(
-                "UPDATE today_planning_turns SET state = ?2
+                    "UPDATE today_planning_turns SET state = ?2
                  WHERE id = ?1 AND (
                     (state = 'working' AND ?2 <> 'dismissed')
                     OR (?2 = 'dismissed' AND state <> 'working')
                  )",
-                params![id, state],
-            )?;
+                    params![id, state],
+                )?;
                 if changed > 0 && state == "finished" {
                     connection.execute(
                     "UPDATE today_suggestions SET state = CASE WHEN turn_id = ?1 THEN 'visible' ELSE 'replaced' END
@@ -381,12 +381,14 @@ impl Workspace {
             ));
         }
         let target = self.today_words_target(words)?;
-        let recipient = recipient.map(|value| {
-            if crate::harnesses::descriptor(value).is_some() {
-                return Ok(value.to_owned());
-            }
-            self.find_agent(value).map(|agent| agent.id)
-        }).transpose()?;
+        let recipient = recipient
+            .map(|value| {
+                if crate::harnesses::descriptor(value).is_some() {
+                    return Ok(value.to_owned());
+                }
+                self.find_agent(value).map(|agent| agent.id)
+            })
+            .transpose()?;
         write_scope::run_chat(
             &self.connection,
             true,

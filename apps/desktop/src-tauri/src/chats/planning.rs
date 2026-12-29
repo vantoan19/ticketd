@@ -151,7 +151,8 @@ impl Chats {
             }
             let claim = workspace.begin_planning_turn(&chat.id)?;
             if let Some(agent) = &agent
-                && let Err(error) = workspace.prepare_chat_input(&claim, &chat.id, Some(&agent.id), &[])
+                && let Err(error) =
+                    workspace.prepare_chat_input(&claim, &chat.id, Some(&agent.id), &[])
             {
                 workspace.finish_planning_turn(&claim, "failed")?;
                 return Err(error.into());
@@ -188,6 +189,8 @@ impl Chats {
             };
             let state = match result {
                 Ok(TurnEnd::Finished) => "finished",
+                Ok(TurnEnd::Stopped(Some(ticketd_chat_host::StopReason::Quit)))
+                | Err(HostError::Quitting) => "interrupted",
                 Ok(TurnEnd::TakenOver | TurnEnd::Stopped(_)) => "stopped",
                 Err(HostError::Harness(problem)) if problem.kind == ProblemKind::QuotaExhausted => {
                     "limit"
