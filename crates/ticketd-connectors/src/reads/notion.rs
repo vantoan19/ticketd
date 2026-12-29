@@ -250,6 +250,17 @@ impl RemoteConnector for Notion {
         })
     }
 
+    fn change_status_matches(&self, original: &Input, response: &Value) -> bool {
+        let Some(expected) = original.get("task_id").and_then(Value::as_str) else {
+            return false;
+        };
+        payload(response)
+            .as_ref()
+            .and_then(async_task)
+            .and_then(async_id)
+            == Some(expected)
+    }
+
     fn project_read(&self, call: &PreparedRead, result: Value) -> Result<ReadAnswer, ReadError> {
         if let Some(error) = self.read_error(&result) {
             return Err(error);

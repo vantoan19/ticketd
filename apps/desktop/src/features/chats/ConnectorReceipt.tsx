@@ -1,5 +1,6 @@
 import { ExternalLink, Plug } from "lucide-react";
 import { m } from "motion/react";
+import { useContext } from "react";
 import { arrival, rowTokens, type RowTokens } from "@/components/ui/row-motion";
 import { Button } from "@/components/ui/button";
 import type { ConnectorChangeReceipt } from "@/features/chats/client";
@@ -17,6 +18,7 @@ import {
   type ConnectorCallSummary,
 } from "@/lib/api/connector-call";
 import { formatDateTime, plural } from "@/lib/format";
+import { ConnectorNamesContext } from "./connector-names";
 
 function OpenConnectorItem({
   change,
@@ -26,9 +28,10 @@ function OpenConnectorItem({
   compact?: boolean;
 }) {
   const { openWebLink } = useWebLinkNavigation();
+  const connectorNames = useContext(ConnectorNamesContext);
   const link = change.link;
   if (change.outcome !== "made" || !link || !isHttpWebUrl(link)) return null;
-  const service = connectorName(change.connector);
+  const service = connectorName(change.connector, connectorNames);
   return (
     <Button asChild variant="link" size="inline">
       <a
@@ -72,6 +75,7 @@ function ConnectorReceiptRow({
   tokens: RowTokens;
 }) {
   const isNew = useArrived(row.id);
+  const connectorNames = useContext(ConnectorNamesContext);
   const { change } = row;
   return (
     <m.li
@@ -83,7 +87,9 @@ function ConnectorReceiptRow({
       <ConnectorMark id={change.connector} />
       <div className="chat-connector-receipt-target">
         <div>{change.target}</div>
-        <div className="chat-fine">{connectorName(change.connector)}</div>
+        <div className="chat-fine">
+          {connectorName(change.connector, connectorNames)}
+        </div>
       </div>
       {change.outcome === "made" ? (
         <OpenConnectorItem change={change} compact />

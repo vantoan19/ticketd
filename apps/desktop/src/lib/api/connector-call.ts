@@ -10,7 +10,10 @@ export const connectorCallSummarySchema = z.object({
 
 export type ConnectorCallSummary = z.infer<typeof connectorCallSummarySchema>;
 
-export function connectorName(connector: string) {
+export function connectorName(
+  connector: string,
+  installed?: ReadonlyMap<string, string>,
+) {
   switch (connector) {
     case "linear":
       return "Linear";
@@ -23,7 +26,7 @@ export function connectorName(connector: string) {
     case "development":
       return "Development";
     default:
-      return connector;
+      return installed?.get(connector) ?? connector;
   }
 }
 

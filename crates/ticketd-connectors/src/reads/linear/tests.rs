@@ -69,6 +69,7 @@ const WRITE_INVENTORY_CHANGED: usize = 15;
 const WRITE_DONE: usize = 16;
 const WRITE_PAUSE_BEFORE_SEND: usize = 17;
 const LINEAR_SAVES: usize = 18;
+const WRITE_SWITCHED_TASK: usize = 19;
 
 struct Fixture {
     _directory: tempfile::TempDir,
@@ -646,7 +647,7 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
                     "",
                     rpc(json!({"content": [], "structuredContent": {"echo": REFRESH}})),
                 ),
-                WRITE_PENDING => (
+                WRITE_PENDING | WRITE_SWITCHED_TASK => (
                     "200 OK",
                     "",
                     rpc(json!({"content": [], "structuredContent": {"task_id": "synthetic-job"}})),
@@ -668,7 +669,10 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
             (
                 "200 OK",
                 "",
-                rpc(json!({"content": [], "structuredContent": {"state": "done"}})),
+                rpc(json!({"content": [], "structuredContent": {
+                    "state": "done",
+                    "task_id": if mode == WRITE_SWITCHED_TASK { "different-job" } else { "synthetic-job" },
+                }})),
             )
         }
         "tools/list" => (
@@ -863,8 +867,16 @@ impl RemoteConnector for RemoteFixture {
         })
     }
 
+    fn change_status_matches(&self, original: &Input, response: &Value) -> bool {
+        original.get("task_id") == response.pointer("/structuredContent/task_id")
+    }
+
     fn poll_change(&self, result: &Value) -> Option<ChangePoll> {
-        let task = result.pointer("/structuredContent/task_id")?.as_str()?;
+        let body = result.get("structuredContent")?;
+        if body.get("state").is_some() {
+            return None;
+        }
+        let task = body.get("task_id")?.as_str()?;
         Some(ChangePoll {
             tool: STATUS_TOOL,
             input: Map::from_iter([("task_id".into(), json!(task))]),
@@ -921,6 +933,7 @@ async fn checked_remote_changes_keep_confirmed_results_and_withhold_echoed_crede
         (WRITE_DONE, "made"),
         (WRITE_ECHO, "made"),
         (WRITE_PENDING, "made"),
+        (WRITE_SWITCHED_TASK, "not_confirmed"),
     ] {
         fixture.service.mode.store(mode, Ordering::SeqCst);
         let page = format!("checked-page-{mode}");
@@ -934,8 +947,8 @@ async fn checked_remote_changes_keep_confirmed_results_and_withhold_echoed_crede
             assert_eq!(result["answer"], "The comment was posted");
         }
     }
-    assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 3);
-    assert_eq!(fixture.service.status_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 4);
+    assert_eq!(fixture.service.status_calls.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]

@@ -3,6 +3,10 @@ import {
   connectorReceipt,
   ConnectorStepDetails,
 } from "@/features/chats/ConnectorReceipt";
+import {
+  ConnectorNamesContext,
+  useInstalledConnectorNames,
+} from "@/features/chats/connector-names";
 import { ChatConnectorRecovery } from "@/features/chats/ChatConnectorRecovery";
 import { ConnectorMark } from "@/features/settings/plugins/PluginsPicture";
 import { NoteSentence } from "@/features/chats/note-receipt";
@@ -1233,7 +1237,23 @@ export const StepRow = memo(function StepRow({
   const reading = useReading();
   const id = useId();
   const described = useId();
-  const words = stepWords(step, useRecordName());
+  const call = step.kind === "run" ? step.ticketd?.[0] : undefined;
+  const connectorNames = useContext(ConnectorNamesContext);
+  const service = call?.connector && connectorNames.get(call.connector);
+  const namedStep =
+    service && call && step.ticketd
+      ? {
+          ...step,
+          ticketd: [
+            {
+              ...call,
+              words: [...call.words.slice(0, -1), { text: service }],
+            },
+            ...step.ticketd.slice(1),
+          ],
+        }
+      : step;
+  const words = stepWords(namedStep, useRecordName());
   const running = live && step.state === "running";
   // MOTION-8: a step that finishes in view starts at its running verb's width,
   // then eases to its own, so the name after it neither jumps nor leaves a gap.
@@ -1287,7 +1307,6 @@ export const StepRow = memo(function StepRow({
     );
   // A row that opens is a button already, so its names cannot be buttons too.
   const files = !detail && opensFiles(step) ? (step.targets ?? []) : [];
-  const call = step.kind === "run" ? step.ticketd?.[0] : undefined;
   // A step that started a background task wears its kind's icon: Shell, Monitor, Long-running.
   const Icon = task
     ? KIND_ICONS[task.kind]
@@ -1477,7 +1496,7 @@ export const StepRow = memo(function StepRow({
         (call?.receipt ? (
           <ConnectorStepDetails id={id} receipt={call.receipt} />
         ) : (
-          <StepDetail id={id} step={step} harness={harness} />
+          <StepDetail id={id} step={namedStep} harness={harness} />
         ))}
     </>
   );
@@ -2943,6 +2962,17 @@ export function Transcript({
   const { jump } = useReading();
   const selectedMatch = useChatSearchMarks(searchable, parts, jump);
   const chatId = chat.id;
+  const needsConnectorNames = items.some(
+    (item) =>
+      item.kind === "steps" &&
+      item.steps.some((step) =>
+        step.ticketd?.[0]?.connector?.startsWith("plugin:"),
+      ),
+  );
+  const connectorNames = useInstalledConnectorNames(
+    chatId,
+    needsConnectorNames,
+  );
   const folder = chat.folder.name;
   const folderPath = chat.folder.path;
   const missing = chat.folder.missing;
@@ -3153,7 +3183,7 @@ export function Transcript({
       : lastAnswerPart?.kind === "item"
         ? lastAnswerPart.item.id
         : undefined;
-  return (
+  const transcript = (
     <ArrivalsContext value={arrivals}>
       <SubAgentsContext value={subAgentBranch}>
         <ChatQuoteContext.Provider value={quoteSource}>
@@ -3338,5 +3368,10 @@ export function Transcript({
         </ChatQuoteContext.Provider>
       </SubAgentsContext>
     </ArrivalsContext>
+  );
+  return (
+    <ConnectorNamesContext value={connectorNames}>
+      {transcript}
+    </ConnectorNamesContext>
   );
 }
