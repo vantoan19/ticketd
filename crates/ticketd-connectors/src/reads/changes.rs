@@ -41,6 +41,9 @@ pub trait DevelopmentChanges: Send + Sync {
         ToolKind::Change
     }
     fn prepare(&self, tool: &str, input: Input) -> Result<PreparedChange, ReadError>;
+    fn can_read_back(&self, _tool: &str) -> bool {
+        false
+    }
 
     /// Map the fresh read to affected values in the normalized request's order.
     /// A missing passage, ambiguous anchor, or incomplete read is an error.
@@ -126,6 +129,14 @@ impl Changes {
             .flat_map(|lane| lane.server.tools())
             .filter(|tool| tool.connector == ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR)
             .collect()
+    }
+
+    pub(super) fn can_read_back(&self, connector: &str, tool: &str) -> bool {
+        connector == ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR
+            && self
+                .lane
+                .as_ref()
+                .is_some_and(|lane| lane.server.can_read_back(tool))
     }
 
     pub(super) fn reviewed_tools(&self) -> Vec<ReviewedConnectorTool> {
@@ -303,7 +314,10 @@ impl ReadBroker {
             let reused = match start {
                 ChangeStart::Unavailable => return Err(unavailable()),
                 ChangeStart::Reused => true,
-                ChangeStart::Blocked => false,
+                ChangeStart::Blocked { why } => {
+                    worker_admission.refuse(shape.connector, shape.tool, why);
+                    false
+                }
                 ChangeStart::Opened {
                     prior_uncertain,
                     choice,
@@ -364,6 +378,8 @@ impl ReadBroker {
         (mut approval, asked_person): (ConnectorApproval, bool),
     ) {
         let id = call.id;
+        let automation = admission.clone();
+        let (connector, tool) = (shape.connector, shape.tool);
         let owner = call.owner.clone();
         let store = self.open_workspace.clone();
         let shutdown = self.shutdown.clone();
@@ -450,7 +466,17 @@ impl ReadBroker {
                             asked_person,
                             || permit.check().is_ok(),
                         )? {
-                            return Ok(Err(ReadError::stopped()));
+                            let refusal = workspace
+                                .connector_change_result(&call.owner, call.id)?
+                                .filter(|record| record.state == CallState::Blocked)
+                                .and_then(|record| record.why);
+                            return Ok(Err(refusal.map_or_else(ReadError::stopped, |why| {
+                                ReadError {
+                                    code: "blocked",
+                                    why: why.into(),
+                                    next: "Review the Automation agent’s connector choices.",
+                                }
+                            })));
                         }
                         // Keep the Workspace guard through the first effect so restore cannot
                         // replace its generation between claim and dispatch.
@@ -465,7 +491,16 @@ impl ReadBroker {
                                         .and_then(|result| result)
                                 },
                             )?
-                            .unwrap_or_else(|| Err(blocked_tool()));
+                            .unwrap_or_else(|| {
+                                Err(ReadError {
+                                    code: "dispatch_access_revoked",
+                                    ..if call.owner.run_id.is_some() {
+                                        automation_blocked()
+                                    } else {
+                                        blocked_tool()
+                                    }
+                                })
+                            });
                         drop(workspace);
                         Ok::<_, ticketd_core::Error>(sent)
                     })
@@ -482,6 +517,10 @@ impl ReadBroker {
             }
         };
 
+        let refusal = match &result {
+            Ok(Ok(Err(error))) if error.denies_automation() => Some(error.why.to_string()),
+            _ => None,
+        };
         let end = match result {
             Ok(Ok(Ok(reply))) => self.reply_outcome(id, &owner, reply).await,
             Ok(Ok(Err(error))) if error.code == "blocked" => ChangeEnd::Blocked {
@@ -535,6 +574,9 @@ impl ReadBroker {
         }
         if !matches!(save, Ok(Ok(()))) {
             self.cache_change_reply(id, owner, Err(()));
+        }
+        if let Some(why) = refusal {
+            automation.refuse(connector, tool, &why);
         }
         drop(lane_permit);
         self.changes.completed.send_replace(());

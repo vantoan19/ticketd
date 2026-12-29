@@ -54,6 +54,15 @@ pub(crate) fn part(broker: Arc<ReadBroker>, chats: Arc<crate::chats::Chats>) -> 
             let chats = chats.clone();
             let asking = admission.clone();
             let stopped = admission.clone();
+            let refused = admission.clone();
+            let unattended_refusal = caller.run_id.is_some().then(|| {
+                let chats = chats.clone();
+                Arc::new(move |why| {
+                    if let Some(host) = chats.started_host() {
+                        host.refuse_unattended_connector(&refused, why);
+                    }
+                }) as Arc<dyn Fn(String) + Send + Sync>
+            });
             let broker = broker.clone();
             async move {
                 let (reply, receipt) = broker
@@ -61,6 +70,7 @@ pub(crate) fn part(broker: Arc<ReadBroker>, chats: Arc<crate::chats::Chats>) -> 
                     .answers_with_receipt(
                         ReadAdmission {
                             caller,
+                            unattended_refusal,
                             change_approval: Some(ChangeApproval {
                                 ask: Arc::new(move |approval| {
                                     let asking = asking.clone();
