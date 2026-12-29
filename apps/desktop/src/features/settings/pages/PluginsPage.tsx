@@ -285,7 +285,7 @@ function ConnectorActions({
   openLabel: string;
   openIcon: "ArrowUpRight" | "Plus";
   onOpen: () => void;
-  onDisconnect?: () => void;
+  onDisconnect: (() => void) | undefined;
 }) {
   const { Item, Separator } = useMenuParts();
   return (

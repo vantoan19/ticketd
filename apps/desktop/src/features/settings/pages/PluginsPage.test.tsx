@@ -287,7 +287,7 @@ test("browser sign-in discloses the discovered host, can open again, and ends in
   const success = within(
     await screen.findByRole("dialog", { name: "Connected to Linear" }),
   );
-  fireEvent.click(success.getByRole("button", { name: "Close", exact: true }));
+  fireEvent.click(success.getByRole("button", { name: "Close" }));
   expect(await screen.findByText("Browser", { exact: true })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Disconnect…" }));
   const confirm = within(
