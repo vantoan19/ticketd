@@ -50,6 +50,13 @@ fn split_day(day: Option<Day>) -> (Option<TodayBucket>, bool) {
 
 #[derive(Subcommand)]
 enum Command {
+    /// List the tickets shown by Choose tickets, in the same order
+    Ready {
+        #[arg(long, default_value_t = 0)]
+        offset: u32,
+        #[arg(long, default_value_t = 100)]
+        limit: u32,
+    },
     /// Add your words or a ticket reference
     Add {
         words_or_reference: String,
@@ -84,6 +91,11 @@ pub fn run(
 ) -> Result<String, Box<dyn std::error::Error>> {
     let (day, tomorrow) = split_day(args.day);
     let action = match args.command {
+        Some(Command::Ready { offset, limit }) => {
+            return Ok(serde_json::to_string(
+                &workspace.today_ready(offset, limit)?,
+            )?);
+        }
         Some(Command::Add {
             words_or_reference,
             note,

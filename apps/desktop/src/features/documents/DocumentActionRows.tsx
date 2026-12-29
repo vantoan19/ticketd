@@ -1,3 +1,4 @@
+import { TodayMenuItem } from "@/features/today/TodayMenuItem";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { menuGroupSeparators, useMenuParts } from "@/components/ui/menu-parts";
 import { shortcutLabel } from "@/lib/shortcuts";
@@ -8,6 +9,7 @@ import { shortcutLabel } from "@/lib/shortcuts";
  * Open, so one set of rows serves the ⋯ menu and the right-click menu.
  */
 export type DocumentActions = {
+  todayId?: string;
   onOpen?: () => void;
   onOpenGraph?: () => void;
   onHistory?: () => void;
@@ -78,6 +80,9 @@ export function DocumentActionRows({ actions }: { actions: DocumentActions }) {
         </Item>
       )}
       {sep[2] && <Separator />}
+      {actions.todayId && !actions.trash?.trashed && (
+        <TodayMenuItem kind="document" id={actions.todayId} />
+      )}
       {actions.onCopyLink && (
         <Item onSelect={actions.onCopyLink}>
           <DesktopIcon name="Link2" />

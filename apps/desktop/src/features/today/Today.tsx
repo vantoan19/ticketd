@@ -1,15 +1,17 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type FormEvent,
-  type KeyboardEvent,
-} from "react";
+import { client } from "@/lib/api/client";
+import { historyClient } from "@/lib/api/history";
+import { documents } from "@/features/documents/api";
+import { whiteboardApi } from "@/features/whiteboards/api";
+import { useChatClient } from "@/features/chats/client";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { PaneHeader } from "@/components/ui/list-header";
 import { StatusLineRegion } from "@/components/ui/status-line";
-import { useStatusLine } from "@/components/ui/use-status-line";
+import {
+  useStatusLine,
+  type StatusLineAction,
+} from "@/components/ui/use-status-line";
 import { WaitingGate } from "@/components/ui/waiting";
 import { describeFailure } from "@/lib/api/describe-failure";
 import {
@@ -17,21 +19,22 @@ import {
   type TodayAction,
   type TodayList,
   type TodayRow,
+  type TodayRecordTarget,
+  type TodayTarget,
 } from "@/lib/api/today";
 import { useWaitingDelay } from "@/lib/waiting";
-import { read, useRead, useWrote } from "@/lib/workspace-reads";
+import { useRead, useWrote } from "@/lib/workspace-reads";
+import { TodayComposer } from "./TodayComposer";
 import { TodayTodo } from "./TodayTodo";
+import { TodayPlaces, todayRead, type TodayPlace } from "./today-context";
 import "./today.css";
-
-const todayRead = read<null, TodayList>({
-  key: "today",
-  call: () => todayClient.list(),
-  failure: "read Today",
-});
 
 type TodayProps = {
   disabledReason?: string | null;
+  projects?: readonly TodayPlace[];
+  plans?: readonly TodayPlace[];
   onOpenTicket?: (reference: string) => void;
+  onOpenRecord?: (target: TodayRecordTarget) => void;
 };
 
 export function Today(props: TodayProps) {
@@ -67,7 +70,11 @@ export function Today(props: TodayProps) {
               </div>
             )}
             {result.value ? (
-              <TodayListContent {...props} list={result.value} />
+              <TodayPlaces.Provider
+                value={{ projects: props.projects, plans: props.plans }}
+              >
+                <TodayListContent {...props} list={result.value} />
+              </TodayPlaces.Provider>
             ) : (
               <WaitingGate when={waiting} label="Reading Today">
                 <p className="text-sm text-muted-foreground">Reading Today…</p>
@@ -84,6 +91,7 @@ function TodayListContent({
   list,
   disabledReason,
   onOpenTicket,
+  onOpenRecord,
 }: TodayProps & { list: TodayList }) {
   const { day, rows } = list;
   const open = rows.filter((row) => !row.tick?.done);
@@ -94,19 +102,19 @@ function TodayListContent({
   );
   const [doneOpen, setDoneOpen] = useState(false);
   const [expanded, setExpanded] = useState<string>();
-  const [input, setInput] = useState("");
   const [problem, setProblem] = useState<{
     row: string | undefined;
     message: string;
   }>();
   const [busy, setBusy] = useState(false);
-  const form = useRef<HTMLInputElement>(null);
+  const form = useRef<HTMLTextAreaElement>(null);
   const rowButtons = useRef(new Map<string, HTMLButtonElement>());
   const dragSource = useRef<string>(null);
   const lastAdd = useRef<{ words: string; requestId: string }>(null);
   const writing = useRef(false);
   const wrote = useWrote();
   const status = useStatusLine();
+  const chat = useChatClient();
   const visible = open.filter(({ todo }) => !hidden.has(todo.id));
   const labelDate = new Date(`${day}T12:00:00Z`);
   const total = rows.length;
@@ -160,7 +168,13 @@ function TodayListContent({
   async function save(
     action: TodayAction,
     notice: string,
-    options: { row?: string; requestId?: string; leaves?: boolean } = {},
+    options: {
+      row?: string;
+      requestId?: string;
+      leaves?: boolean;
+      batch?: TodayTarget[];
+      secondaryAction?: StatusLineAction;
+    } = {},
   ) {
     if (writing.current || disabledReason) return false;
     const requestId = options.requestId ?? crypto.randomUUID();
@@ -169,7 +183,23 @@ function TodayListContent({
     setBusy(true);
     setProblem(undefined);
     try {
-      await todayClient.write(action, requestId);
+      const changes = options.batch
+        ? await todayClient.addMany(options.batch, { date: day }, requestId)
+        : [await todayClient.write(action, requestId)];
+      const duplicate =
+        action.operation === "add" &&
+        changes.length === 1 &&
+        changes[0]?.previous_todo?.revision === changes[0]?.todo.revision &&
+        changes[0]?.todo.id;
+      if (duplicate) {
+        setHidden((current) => {
+          const next = new Set(current);
+          next.delete(duplicate);
+          return next;
+        });
+        if (rows.some(({ todo, tick }) => todo.id === duplicate && tick?.done))
+          setDoneOpen(true);
+      }
       if (options.leaves && id) {
         const index = visible.findIndex(({ todo }) => todo.id === id);
         if (
@@ -182,12 +212,31 @@ function TodayListContent({
         setExpanded(undefined);
       }
       await wrote();
+      if (duplicate)
+        requestAnimationFrame(() => {
+          focusRow(duplicate);
+          rowButtons.current
+            .get(duplicate)
+            ?.scrollIntoView?.({ block: "nearest" });
+        });
       const undoId = crypto.randomUUID();
-      status.show({
-        message: notice,
-        undo: () => undo(requestId, undoId),
-        keyboardUndo: true,
-      });
+      status.show(
+        duplicate
+          ? { message: "It’s on your list already" }
+          : {
+              message: notice,
+              undo: options.batch
+                ? async () => {
+                    await todayClient.undoMany(requestId, undoId);
+                    await wrote();
+                  }
+                : () => undo(requestId, undoId),
+              keyboardUndo: true,
+              ...(options.secondaryAction && {
+                secondaryAction: options.secondaryAction,
+              }),
+            },
+      );
       return true;
     } catch (reason) {
       const failure = describeFailure(reason, "save the to-do");
@@ -199,39 +248,132 @@ function TodayListContent({
     }
   }
 
-  async function add(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const words = input.trim();
-    if (!words) return;
+  async function add(targets: TodayTarget[], remaining = 0) {
+    const [target] = targets;
+    if (!target) return false;
+    const key = JSON.stringify(targets);
     const attempt =
-      lastAdd.current?.words === words
+      lastAdd.current?.words === key
         ? lastAdd.current
-        : { words, requestId: crypto.randomUUID() };
+        : { words: key, requestId: crypto.randomUUID() };
     lastAdd.current = attempt;
-    if (
-      await save(
-        {
-          operation: "add",
-          target: { type: "text", words },
-          day: { date: day },
-        },
-        `Added to your to-dos. ${words}`,
-        { requestId: attempt.requestId },
-      )
-    ) {
-      lastAdd.current = null;
-      setInput((draft) => (draft.trim() === words ? "" : draft));
-    }
+    const saved = await save(
+      { operation: "add", target, day: { date: day } },
+      targets.length > 1
+        ? `${targets.length} to-dos added${remaining ? `. ${remaining} lines left in the field` : ""}`
+        : target.type === "text"
+          ? `Added to your to-dos. ${target.words}`
+          : "Added to your to-dos",
+      {
+        requestId: attempt.requestId,
+        ...(targets.length > 1 && { batch: targets }),
+      },
+    );
+    if (saved) lastAdd.current = null;
+    return saved;
   }
 
-  function tick(row: TodayRow) {
+  async function tick(row: TodayRow) {
     const undo = Boolean(row.tick?.done);
     const id = row.todo.id;
-    void save(
+    const { reference, externally_owned, trashed, status: kind } = row.source;
+    if (
+      disabledReason ||
+      writing.current ||
+      (externally_owned && kind === "Done")
+    )
+      return;
+    const ticket =
+      reference && !externally_owned && !trashed ? reference : null;
+    if (undo && ticket && kind === "Done") {
+      try {
+        const [saved, history] = await Promise.all([
+          client.showTicket(ticket),
+          historyClient.list(ticket),
+        ]);
+        const last = history.findLast(
+          ({ kind, to_value, from_value }) =>
+            kind === "status" && to_value === "Done" && from_value !== "Done",
+        );
+        await client.changeTicket(ticket, {
+          status: last?.from_value || "Todo",
+          expected_status: "Done",
+          expected_status_history_number: saved.status_history_number ?? 0,
+          ...(last?.from_project_status && {
+            project_status: last.from_project_status.id,
+          }),
+        });
+      } catch (reason) {
+        const failure = describeFailure(reason, "reopen the ticket");
+        setProblem({
+          row: id,
+          message: `${failure.title}. ${failure.sentence}`,
+        });
+        return;
+      }
+    }
+    await save(
       { operation: "done", row: id, undo, day: { date: day } },
       undo ? "Back on your to-dos" : "Done",
-      { row: id, leaves: !undo },
+      {
+        row: id,
+        leaves: !undo,
+        ...(ticket &&
+          !undo &&
+          kind !== "Done" &&
+          kind !== "Canceled" &&
+          kind !== "Duplicate" && {
+            secondaryAction: {
+              label: "Move ticket to Done",
+              run: async () => {
+                await client.changeTicket(ticket, {
+                  status: "Done",
+                  ...(kind && { expected_status: kind }),
+                });
+                await wrote();
+              },
+            },
+          }),
+      },
     );
+  }
+
+  async function restoreSource(row: TodayRow) {
+    const { target } = row.todo;
+    if (target.type !== "record" || writing.current || disabledReason) return;
+    const requestId = crypto.randomUUID();
+    writing.current = true;
+    setBusy(true);
+    try {
+      switch (target.kind) {
+        case "ticket":
+          if (row.source.reference)
+            await client.setTrashed(row.source.reference, false);
+          break;
+        case "document":
+          await documents.setTrashed(target.id, false, requestId);
+          break;
+        case "whiteboard":
+          await whiteboardApi.setBoardTrashed(target.id, false);
+          break;
+        case "chat":
+          await chat.restore(target.id);
+          break;
+        default:
+          return;
+      }
+      await wrote();
+      status.show({ message: "Restored from Trash" });
+    } catch (reason) {
+      const failure = describeFailure(reason, "restore the record");
+      setProblem({
+        row: row.todo.id,
+        message: `${failure.title}. ${failure.sentence}`,
+      });
+    } finally {
+      writing.current = false;
+      setBusy(false);
+    }
   }
 
   function move(source: string, target: string) {
@@ -259,7 +401,7 @@ function TodayListContent({
       !event.metaKey
     ) {
       event.preventDefault();
-      tick(row);
+      void tick(row);
     }
     if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       if (event.ctrlKey || event.metaKey) return;
@@ -298,7 +440,8 @@ function TodayListContent({
           focusRow(id);
         }}
         onKeyDown={(event) => rowKey(event, row)}
-        onTick={() => tick(row)}
+        onTick={() => void tick(row)}
+        onRestore={source.trashed ? () => void restoreSource(row) : undefined}
         onEdit={(fields) =>
           save({ operation: "change", row: id, ...fields }, "Updated to-do", {
             row: id,
@@ -327,9 +470,20 @@ function TodayListContent({
             { row: id, leaves: true },
           )
         }
-        onOpenTicket={
-          reference && !source.missing && onOpenTicket
-            ? () => onOpenTicket(reference)
+        onOpenRecord={
+          row.todo.target.type === "record" &&
+          !source.missing &&
+          !source.trashed
+            ? row.todo.target.kind === "ticket"
+              ? reference && onOpenTicket
+                ? () => onOpenTicket(reference)
+                : undefined
+              : onOpenRecord
+                ? () => {
+                    if (row.todo.target.type === "record")
+                      onOpenRecord(row.todo.target);
+                  }
+                : undefined
             : undefined
         }
         onDragStart={(event) => {
@@ -359,7 +513,7 @@ function TodayListContent({
     <>
       <header className="mb-6 flex items-center gap-4">
         <span
-          className="today-date relative shrink-0 text-5xl leading-none tabular-nums"
+          className="today-date relative shrink-0 leading-none tabular-nums"
           aria-hidden="true"
         >
           {dateNumber}
@@ -400,30 +554,13 @@ function TodayListContent({
           Show {open.length - visible.length} more to-dos
         </Button>
       )}
-      <form
-        className="flex min-h-11 items-center gap-3"
-        onSubmit={(event) => void add(event)}
-      >
-        <Button
-          type="submit"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Add to-dos"
-          disabled={busy || !input.trim() || Boolean(disabledReason)}
-        >
-          <DesktopIcon name="Plus" size={14} />
-        </Button>
-        <input
-          ref={form}
-          className="min-w-0 flex-1 rounded-sm bg-transparent py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          aria-label="Add a to-do"
-          placeholder="Add a to-do"
-          value={input}
-          disabled={Boolean(disabledReason)}
-          maxLength={2000}
-          onChange={(event) => setInput(event.target.value)}
-        />
-      </form>
+      <TodayComposer
+        inputRef={form}
+        initialOpen={open.length === 0}
+        busy={busy}
+        disabled={Boolean(disabledReason)}
+        onAdd={add}
+      />
       {problem && !problem.row && (
         <p role="alert" className="text-sm text-destructive">
           {problem.message}

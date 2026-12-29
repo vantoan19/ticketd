@@ -1,3 +1,4 @@
+import { TodayMenuItem } from "@/features/today/TodayMenuItem";
 import { Fragment, useContext } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useMenuParts } from "@/components/ui/menu-parts";
@@ -267,6 +268,7 @@ export function TicketActions({
           <Separator />
         </>
       )}
+      {!trashed && <TodayMenuItem kind="ticket" id={reference} />}
       {!trashed && (
         <Item disabled={follow.blocked} onSelect={() => void follow.toggle()}>
           {follow.following ? (

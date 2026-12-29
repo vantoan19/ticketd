@@ -617,3 +617,148 @@ fn today_appends_after_carried_work_and_reorders_it_without_changing_its_day() {
     );
     assert_order(&workspace, ["Carried", "Today"]);
 }
+
+#[test]
+fn today_choose_excludes_scheduled_blocked_and_trashed_and_puts_unstaffed_work_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let progress = workspace.create_ticket("Already started").unwrap();
+    let ready = workspace.create_ticket("Can start").unwrap();
+    let scheduled = workspace.create_ticket("Tomorrow").unwrap();
+    let blocked = workspace
+        .create_ticket("Waiting for the first ticket")
+        .unwrap();
+    let trashed = workspace.create_ticket("Trashed").unwrap();
+    workspace
+        .change_ticket(
+            &progress.reference,
+            ticketd_core::TicketPatch {
+                status: Some(ticketd_core::Status::InProgress),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    workspace
+        .add_dependency(&ready.reference, &blocked.reference, None)
+        .unwrap();
+    workspace
+        .set_trashed(&trashed.reference, true, None)
+        .unwrap();
+    change(
+        &mut workspace,
+        "schedule",
+        TodayAction::Add {
+            target: TodayTarget::ticket(scheduled.reference),
+            day: Some(date("2099-07-01")),
+            note: None,
+            tomorrow: false,
+        },
+    );
+    let page = workspace.today_ready(0, 5).unwrap();
+    assert_eq!(
+        page.items
+            .iter()
+            .map(|choice| choice.reference.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        [&progress.reference, &ready.reference]
+    );
+    assert!(!page.has_more);
+}
+
+#[test]
+fn today_paste_links_exact_references_and_undo_leaves_an_existing_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let existing = workspace.create_ticket("Already on Today").unwrap();
+    let linked = workspace.create_ticket("Link from pasted text").unwrap();
+    let bucket = date("2027-01-01");
+    let first = change(
+        &mut workspace,
+        "existing",
+        TodayAction::Add {
+            target: TodayTarget::ticket(&existing.reference),
+            day: Some(bucket),
+            note: None,
+            tomorrow: false,
+        },
+    );
+    let request = WriteRequest::TodayAddMany {
+        targets: vec![
+            TodayTarget::Text {
+                words: existing.reference.clone(),
+            },
+            TodayTarget::Text {
+                words: format!("ticketd://ticket/{}", linked.reference),
+            },
+            TodayTarget::Text {
+                words: "Call the printer".into(),
+            },
+        ],
+        day: Some(bucket),
+    };
+    let result = workspace.write(Some("paste"), request.clone()).unwrap();
+    assert!(matches!(result, WriteResult::TodayBatch(changes) if changes.len() == 3));
+    workspace.write(Some("paste"), request).unwrap();
+    let rows = workspace.today_list(bucket).unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(
+        rows[1].source.reference.as_deref(),
+        Some(linked.reference.as_str())
+    );
+    workspace
+        .write(
+            Some("undo-paste"),
+            WriteRequest::TodayUndoMany {
+                request_id: "paste".into(),
+            },
+        )
+        .unwrap();
+    let rows = workspace.today_list(bucket).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].todo, first.todo);
+}
+
+#[test]
+fn a_ticket_ticks_its_todo_until_reopened_on_the_same_day() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let day =
+        ticketd_core::today::TodayBucket::Date(workspace.today_day(chrono::Local::now()).unwrap());
+    let ticket = workspace.create_ticket("Prepare proof").unwrap();
+    change(
+        &mut workspace,
+        "proof",
+        TodayAction::Add {
+            target: TodayTarget::ticket(&ticket.reference),
+            day: Some(day),
+            note: None,
+            tomorrow: false,
+        },
+    );
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            ticketd_core::TicketPatch {
+                status: Some(ticketd_core::Status::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(
+        workspace.today_list(day).unwrap()[0]
+            .tick
+            .as_ref()
+            .unwrap()
+            .automatic
+    );
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            ticketd_core::TicketPatch {
+                status: Some(ticketd_core::Status::Todo),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(workspace.today_list(day).unwrap()[0].tick.is_none());
+}

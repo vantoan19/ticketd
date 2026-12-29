@@ -734,6 +734,10 @@ pub enum ChatCreationReplay {
     Legacy(Chat),
 }
 
+fn no_dismissed_turn(position: &i64) -> bool {
+    *position == 0
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Chat {
     pub id: String,
@@ -762,7 +766,7 @@ pub struct Chat {
     /// later position is unseen.
     pub seen_through: i64,
     /// The latest turn whose attention the person explicitly dismissed.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "no_dismissed_turn")]
     pub attention_dismissed_through: i64,
     /// The last record of the transcript that was in view in a focused window: the
     /// New marker goes after it. `None` until the person has read any.

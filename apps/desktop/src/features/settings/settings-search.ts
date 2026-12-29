@@ -55,7 +55,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   {
     title: "Follow tickets I create",
     description:
-      "Changes to them reach your Inbox. Tickets agents create aren’t followed.",
+      "Their updates reach your Inbox. Reviews arrive for every ticket.",
     keywords: "follow following inbox",
     section: "attention",
   },

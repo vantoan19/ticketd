@@ -173,6 +173,7 @@ export function PlanRowMenu({
         menu={() => (
           <PlanActionRows
             actions={{
+              ...(!plan.archived && { todayId: plan.id }),
               onOpen,
               ...(openGraph && { onOpenGraph: () => openGraph(plan.id) }),
               ...(!plan.archived && {

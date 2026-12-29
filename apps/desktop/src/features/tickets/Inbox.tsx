@@ -1057,8 +1057,10 @@ function InboxContent({
     grouped.get(group)?.push(entry);
   }
   grouped.get("Needs you")?.sort((a, b) => {
-    const priority = (entry: Entry | SyncEntry) =>
-      "kind" in entry && entry.kind === "status" ? 1 : 0;
+    const priority = (entry: Entry | SyncEntry) => {
+      if ("kind" in entry && entry.kind === "reminder") return 2;
+      return "kind" in entry && entry.kind === "status" ? 1 : 0;
+    };
     return (
       priority(a) - priority(b) ||
       (priority(a) === 0 ? a.timestamp.localeCompare(b.timestamp) : 0)

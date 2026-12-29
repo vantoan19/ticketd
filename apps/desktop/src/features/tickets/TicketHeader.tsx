@@ -1,3 +1,4 @@
+import { TodayMenuItem } from "@/features/today/TodayMenuItem";
 import { useFollow } from "./use-follow";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { TicketAgentHeader } from "./TicketAgent";
@@ -487,6 +488,9 @@ export function TicketHeader({
                       </DropdownMenuLabel>
                     )}
                     <DropdownMenuGroup>
+                      {!ticket.trashed && (
+                        <TodayMenuItem kind="ticket" id={ticket.reference} />
+                      )}
                       <CopyReferenceRow
                         onSelect={() =>
                           void copyFromMenu("Reference", ticket.reference)
