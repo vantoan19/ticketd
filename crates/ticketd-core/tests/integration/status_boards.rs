@@ -75,6 +75,117 @@ fn kind(status: Status) -> TicketPatch {
 }
 
 #[test]
+fn workspace_editor_samples_omit_private_projects_even_before_the_first_edit() {
+    let mut world = world();
+    let unlinked = world.create("Still shared", false);
+    world.create("The Project's ticket", true);
+    let filter = TicketFilter {
+        workspace_status_scope: true,
+        status: Some(Status::Todo),
+        ..Default::default()
+    };
+    assert_eq!(world.workspace.find_ticket_rows(&filter).unwrap().len(), 2);
+    world.add("Local", Status::InProgress);
+    let rows = world.workspace.find_ticket_rows(&filter).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].reference, unlinked);
+}
+
+#[test]
+#[allow(clippy::panic)] // Report an unexpected preview outcome.
+fn the_workspace_editor_rechecks_impact_before_changing_or_removing_a_status() {
+    use ticketd_core::StatusChange;
+    let mut world = world();
+    world
+        .workspace
+        .add_workspace_status("Drafting", Status::InProgress, TicketTagColor::Teal, None)
+        .unwrap();
+    let change = || ProjectStatusEdit {
+        kind: Some(Status::InReview),
+        ..Default::default()
+    };
+    let before = world
+        .workspace
+        .preview_workspace_status_edit("Drafting", &change())
+        .unwrap();
+    let ticket = world.create("A shared draft", true);
+    let drafting = || TicketPatch {
+        project_status: Some("Drafting".into()),
+        ..Default::default()
+    };
+    world.set(&ticket, drafting());
+    let edited = world
+        .workspace
+        .edit_workspace_status_if_unchanged("Drafting", change(), Some(&before))
+        .unwrap();
+    let StatusChange::Changed(now) = edited else {
+        panic!("a changed preview must not write")
+    };
+    assert_eq!(now.tickets, 1);
+    assert_eq!(now.projects[0].id, world.project);
+    assert_eq!(
+        world.workspace.show_ticket(&ticket).unwrap().status,
+        Status::InProgress
+    );
+    assert!(matches!(
+        world
+            .workspace
+            .edit_workspace_status_if_unchanged("Drafting", change(), Some(&now))
+            .unwrap(),
+        StatusChange::Applied(_)
+    ));
+    assert_eq!(
+        world.workspace.show_ticket(&ticket).unwrap().status,
+        Status::InReview
+    );
+    let preview = world
+        .workspace
+        .preview_workspace_status_delete("Drafting", Some("Done"))
+        .unwrap();
+    let other = world.create("Another draft", false);
+    world.set(&other, drafting());
+    let removed = world
+        .workspace
+        .delete_workspace_status_if_unchanged("Drafting", Some("Done"), &preview)
+        .unwrap();
+    let StatusChange::Changed(updated) = removed else {
+        panic!("an unconfirmed deletion moved tickets")
+    };
+    assert_eq!(updated.tickets, 2);
+    assert_eq!(
+        world.workspace.show_ticket(&other).unwrap().status,
+        Status::InReview
+    );
+    let removed = world
+        .workspace
+        .delete_workspace_status_if_unchanged("Drafting", Some("Done"), &updated)
+        .unwrap();
+    let StatusChange::Applied(receipt) = removed else {
+        panic!("a fresh confirmation should apply")
+    };
+    assert_eq!(
+        world.workspace.show_ticket(&ticket).unwrap().status,
+        Status::Done
+    );
+    world
+        .workspace
+        .undo_workspace_status_removal(&receipt)
+        .unwrap();
+    for reference in [ticket, other] {
+        assert_eq!(
+            world
+                .workspace
+                .show_ticket(&reference)
+                .unwrap()
+                .project_status
+                .unwrap()
+                .name,
+            "Drafting"
+        );
+    }
+}
+
+#[test]
 fn an_unconfigured_project_uses_the_workspace_status_ids_and_filters() {
     let mut world = world();
     let ticket = world.create("Film the reel", true);

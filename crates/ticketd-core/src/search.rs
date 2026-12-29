@@ -75,6 +75,9 @@ pub struct TicketFilter {
     pub query: String,
     pub project: Option<String>,
     pub unlinked: bool,
+    /// Limit Workflow samples to tickets using the Workspace statuses.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub workspace_status_scope: bool,
     pub plan: Option<String>,
     pub status: Option<Status>,
     /// Project statuses by ID; a ticket passes with the kind above or one of these.
@@ -101,6 +104,7 @@ impl Default for TicketFilter {
             query: String::new(),
             project: None,
             unlinked: false,
+            workspace_status_scope: false,
             plan: None,
             status: None,
             project_statuses: vec![],
@@ -471,6 +475,12 @@ impl Workspace {
         }
         if filter.unlinked {
             sql.push_str(" AND t.project_id IS NULL");
+        }
+        if filter.workspace_status_scope {
+            sql.push_str(&format!(
+                " AND {} IS NULL",
+                crate::statuses::owner_sql("t.project_id")
+            ));
         }
         if let Some(plan) = &filter.plan {
             sql.push_str(" AND t.plan_id = ?");

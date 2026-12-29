@@ -383,8 +383,17 @@ pub struct ProjectStatusRemovalPreview {
     pub suggested: Option<ProjectStatusRef>,
 }
 
-/// Tickets and Automations affected by an edit or deletion of a named status.
+/// A changed impact needs a new confirmation. Only an applied change writes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "result", content = "value", rename_all = "snake_case")]
+pub enum StatusChange<T> {
+    Applied(T),
+    Changed(StatusChangePreview),
+}
+
+/// Tickets and Automations affected by an edit or deletion of a named status.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StatusChangePreview {
     /// All affected tickets, including those in Trash.
     pub tickets: u64,
@@ -395,7 +404,8 @@ pub struct StatusChangePreview {
 }
 
 /// The tickets within a Project that a status change would move.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StatusImpactProject {
     pub id: String,
     pub name: String,
@@ -1309,7 +1319,7 @@ impl Workspace {
         })
     }
 
-    /// The statuses tickets without a Project use, in order.
+    /// The shared statuses, with counts across all tickets that use them.
     pub fn workspace_statuses(&self) -> Result<ProjectStatuses, Error> {
         crate::read_scope::run(&self.connection, |connection| list(connection, None))
     }
@@ -1388,6 +1398,26 @@ impl Workspace {
         edit: ProjectStatusEdit,
     ) -> Result<ProjectStatuses, Error> {
         self.edit_status(None, status, edit)
+    }
+
+    /// Recheck a kind change against the preview while holding the write lock.
+    pub fn edit_workspace_status_if_unchanged(
+        &mut self,
+        status: &str,
+        edit: ProjectStatusEdit,
+        expected: Option<&StatusChangePreview>,
+    ) -> Result<StatusChange<ProjectStatuses>, Error> {
+        self.in_immediate_write(|workspace| {
+            if edit.kind.is_some() {
+                let current = workspace.preview_workspace_status_edit(status, &edit)?;
+                if Some(&current) != expected {
+                    return Ok(StatusChange::Changed(current));
+                }
+            }
+            workspace
+                .edit_workspace_status(status, edit)
+                .map(StatusChange::Applied)
+        })
     }
 
     fn edit_status(
@@ -1528,6 +1558,24 @@ impl Workspace {
         agent: Option<&str>,
     ) -> Result<RemovedProjectStatus, Error> {
         self.delete_status(None, status, to, agent)
+    }
+
+    /// Confirm the target and all affected Projects again before moving tickets.
+    pub fn delete_workspace_status_if_unchanged(
+        &mut self,
+        status: &str,
+        to: Option<&str>,
+        expected: &StatusChangePreview,
+    ) -> Result<StatusChange<RemovedProjectStatus>, Error> {
+        self.in_immediate_write(|workspace| {
+            let current = workspace.preview_workspace_status_delete(status, to)?;
+            if &current != expected {
+                return Ok(StatusChange::Changed(current));
+            }
+            workspace
+                .delete_workspace_status(status, to, None)
+                .map(StatusChange::Applied)
+        })
     }
 
     fn delete_status(
