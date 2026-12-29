@@ -48,6 +48,7 @@ vi.mock("@tauri-apps/api/core", () => {
             description: "",
             instructions: "",
             preferences: "",
+            advisers: [],
             runs_with: { harness: "claude-code", model: null },
             ...(args as { changes: object }).changes,
           },
@@ -218,4 +219,33 @@ test("typed words and the drafting Chat stay until the Agent is created or disca
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(screen.queryByLabelText("Name")).toBeNull();
   expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
+});
+
+test("saving a new planning Agent returns its profile to Today", async () => {
+  const onPlanningAgent = vi.fn(async () => {});
+  render(
+    <TestReads>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <AgentsView
+            route={{ page: "new", planning: true }}
+            onPlanningAgent={onPlanningAgent}
+          />
+        </ChatProvider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+  fireEvent.click(await screen.findByRole("radio", { name: "Template" }));
+  await screen.findByRole("radio", { name: /Reviewer/ });
+  review();
+  fireEvent.click(screen.getByRole("button", { name: "Save profile" }));
+  await waitFor(() =>
+    expect(onPlanningAgent).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        id: "new",
+        name: "Reviewer",
+        runs_with: { harness: "claude-code", model: null },
+      }),
+    ),
+  );
 });
