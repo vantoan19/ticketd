@@ -9,7 +9,8 @@ import {
   within,
 } from "@testing-library/react";
 import { useEffect, useState } from "react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import type { PlaceStore } from "@/app/navigation";
 import { writeDetailsPreference } from "@/features/tabs/record-tab-navigation";
 import { mainObjectKey } from "@/features/tabs/tabs-storage";
@@ -28,6 +29,9 @@ import { useTicketWorkspace } from "./useTicketWorkspace";
 // (to the narrow layout) or is left and shown again.
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
+beforeAll(async () => {
+  await preloadAllLazyViews();
+});
 vi.mock("@tauri-apps/api/core", async () => ({
   invoke: (await import("@/test/ticket-row-fixtures")).withTicketRowFixtures(
     bridge.invoke,

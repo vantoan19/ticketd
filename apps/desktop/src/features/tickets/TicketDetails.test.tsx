@@ -6,12 +6,16 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import { TicketDetails } from "./TicketDetails";
 import type { Ticket } from "@/lib/api/client";
 import { TestReads } from "@/lib/workspace-reads/testing";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => []) }));
+beforeAll(async () => {
+  await preloadAllLazyViews();
+});
 afterEach(() => {
   vi.useRealTimers();
   cleanup();

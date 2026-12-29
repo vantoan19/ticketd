@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import { syncReview, type ConflictSummary } from "@/lib/sync-review-api";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { TicketList } from "@/features/tickets/TicketList";
@@ -26,6 +27,10 @@ const conflict: ConflictSummary = {
   detected_at: "2026-11-11T18:41:00Z",
   read: false,
 };
+
+beforeAll(async () => {
+  await preloadAllLazyViews();
+});
 
 afterEach(() => {
   cleanup();

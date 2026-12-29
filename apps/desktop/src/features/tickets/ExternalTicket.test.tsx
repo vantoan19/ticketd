@@ -9,7 +9,8 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import {
   type ConversationEntry,
   type Ticket,
@@ -25,6 +26,10 @@ import { SourcePill, TicketList } from "./TicketList";
 import { TicketProperties } from "./TicketProperties";
 import { freshness, sourceLocation, sourceState } from "./ticket-source";
 import { rowContextItem } from "./ticket-row";
+
+beforeAll(async () => {
+  await preloadAllLazyViews();
+});
 
 window.ResizeObserver = class {
   observe() {}
