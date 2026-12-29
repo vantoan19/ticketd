@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useState } from "react";
 import userEvent from "@testing-library/user-event";
 import {
   cleanup,
@@ -15,6 +16,7 @@ import {
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
 import { QuestionParts } from "@/features/chats/QuestionParts";
+import type { PartsDraft } from "@/features/chats/question-drafts";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
@@ -121,7 +123,10 @@ test("three parts are answered, one is changed, and all go once", async () => {
   await user.keyboard(" {ArrowDown} ");
   const other = screen.getByRole("textbox", { name: "Something else" });
   // Digits written in an answer must not choose or toggle an option.
-  await user.type(other, "The date is 12/9");
+  // jsdom gives the textarea and surrounding pane resize handle the same box.
+  other.focus();
+  await user.keyboard("The date is 12/9");
+  expect(other).toHaveProperty("value", "The date is 12/9");
   await user.keyboard("{Escape}");
   expect(document.activeElement).toBe(
     screen.getByRole("textbox", { name: "Queue for Codex" }),
@@ -196,5 +201,43 @@ test("Enter on an answered part takes the choice that has the focus", async () =
   await user.keyboard("{Enter}");
   expect(onDraft).toHaveBeenLastCalledWith([
     { question_id: "Where?", values: ["There"] },
+  ]);
+});
+
+test("all nine shortcuts choose multiple answers in the supplied order", async () => {
+  const user = userEvent.setup();
+  const onSend = vi.fn();
+  const labels = [
+    "Planning",
+    "Build",
+    "Review",
+    "Sync",
+    "Documentation",
+    "Accessibility",
+    "Search",
+    "Notifications",
+    "Settings",
+  ];
+  function Editor() {
+    const [draft, setDraft] = useState<PartsDraft>();
+    return (
+      <QuestionParts
+        parts={[part("What changed?", labels, true)]}
+        draft={draft}
+        sending={false}
+        onDraft={setDraft}
+        onSend={onSend}
+        onLeave={() => {}}
+      />
+    );
+  }
+  render(<Editor />);
+  screen.getByRole("button", { name: "Planning" }).focus();
+  await user.keyboard("987654321");
+  expect(screen.getByRole("status").textContent).toBe("9 chosen");
+  expect(onSend).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Send answers" }));
+  expect(onSend.mock.calls).toEqual([
+    [[{ question_id: "What changed?", values: labels }]],
   ]);
 });
