@@ -445,6 +445,28 @@
   padding-top: 12px;
   border-top: 1px solid var(--hairline);
 }
+.agent-issue[data-presentation="advice"] {
+  padding: 14px 16px 16px;
+  border-radius: var(--radius-panel);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.agent-issue[data-presentation="advice"] .agent-issue-title {
+  font-size: var(--text-conversation);
+  line-height: var(--text-conversation-line);
+}
+.agent-issue[data-presentation="advice"] > p {
+  margin-block: 2px 0;
+}
+.agent-issue[data-presentation="advice"] .agent-issue-actions {
+  justify-content: space-between;
+  margin-top: 14px;
+  padding: 0;
+  border: 0;
+}
+.agent-issue[data-presentation="advice"] .agent-issue-actions > :only-child {
+  margin-inline-start: auto;
+}
 .agent-discard {
   margin-block: 8px 12px;
   font-size: var(--text-ui);
