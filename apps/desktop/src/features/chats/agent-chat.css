@@ -710,9 +710,6 @@
 .chat-pane.chat-pane > .detail-header.detail-header:has(.agent-home-head) {
   padding-inline-start: 16px;
 }
-.chat-pane .chat-body[data-home] .chat-turn-unit[data-agent] {
-  gap: 6px;
-}
 
 /* A group that is open keeps its mark pointing down. */
 .agent-exchange[data-many][open] > summary > svg:last-child {
