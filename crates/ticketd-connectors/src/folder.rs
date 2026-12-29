@@ -10,7 +10,7 @@ use ticketd_core::{
         CheckedFolderSignIn, ConnectorCredential, ConnectorFailure, ConnectorId, FolderTool,
         PendingFolderSignIn, ToolKind, ToolShape,
     },
-    plugins::{ApprovedPlugin, PluginRegistry, ServerEntry},
+    plugins::{ApprovedPlugin, Given, PluginRegistry, Program, Purpose, ServerEntry, StartError},
 };
 
 use crate::{
@@ -27,7 +27,7 @@ pub struct FolderRemote {
     id: ConnectorId,
     entry: ServerEntry,
     tools: Vec<FolderTool>,
-    endpoint: String,
+    endpoint: Option<String>,
     alias: String,
 }
 
@@ -38,7 +38,7 @@ impl FolderRemote {
         entry: ServerEntry,
         tools: Vec<FolderTool>,
     ) -> Option<Self> {
-        let endpoint = entry.remote()?.endpoint().to_string();
+        let endpoint = entry.remote().map(|remote| remote.endpoint().to_string());
         let id = ConnectorId::from_plugin(&plugin.folder, &entry.name)?;
         let alias = if plugin.folder.servers.len() == 1 {
             plugin.folder.name.clone()
@@ -79,28 +79,51 @@ impl FolderRemote {
         let inventory = crate::setup_mcp::inspect_folder(&client, self.address())
             .await
             .map_err(ConnectorFailure::Service)?;
+        self.review_inventory(&inventory)
+            .and_then(|tools| pending.check(tools))
+    }
+
+    pub fn review_inventory(&self, inventory: &[Tool]) -> Result<Vec<FolderTool>, Error> {
+        if self.entry.program().is_some() {
+            verify_program_listing(&self.entry, inventory)?;
+        }
         let mut tools = Vec::with_capacity(inventory.len());
         for tool in inventory {
-            let projection = serde_json::to_value(&tool)?;
+            let projection = serde_json::to_value(tool)?;
             if !self.safe_projection(&projection) {
                 return Err(ConnectorFailure::Service(SignInError::UnexpectedReply).into());
             }
-            let kind = classify(&self.entry, &tool);
+            let kind = classify(&self.entry, tool);
             tools.push(FolderTool {
-                description: tool
-                    .description
-                    .map_or_else(String::new, |text| text.into_owned()),
+                description: tool.description.as_deref().unwrap_or_default().to_owned(),
                 shape: ToolShape {
-                    name: tool.name.into_owned(),
+                    name: tool.name.to_string(),
                     kind,
                     input: Value::Object((*tool.input_schema).clone()),
                     output: tool
                         .output_schema
-                        .map(|schema| Value::Object((*schema).clone())),
+                        .as_deref()
+                        .map(|schema| Value::Object(schema.clone())),
                 },
             });
         }
-        pending.check(tools)
+        Ok(tools)
+    }
+
+    pub(crate) fn approved_program(&self) -> (&ApprovedPlugin, &ServerEntry) {
+        (&self.plugin, &self.entry)
+    }
+
+    pub(crate) async fn open_program(&self, given: Given<'_>) -> Result<Program, StartError> {
+        self.registry
+            .program(
+                &self.plugin.folder.name,
+                &self.entry.name,
+                &self.plugin.revision,
+                Purpose::Tools,
+                given,
+            )
+            .await
     }
 
     fn request_headers<'a>(
@@ -145,10 +168,10 @@ impl FolderRemote {
             .tools
             .iter()
             .find(|tool| tool.shape.name == *source && tool.shape.kind == ToolKind::Read)?;
-        let properties = read.shape.input["properties"].as_object()?;
+        let properties = read.shape.input["properties"].as_object();
         let args: Input = input
             .iter()
-            .filter(|(key, _)| properties.contains_key(*key))
+            .filter(|(key, _)| properties.is_some_and(|properties| properties.contains_key(*key)))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
         let validator = jsonschema::validator_for(&read.shape.input).ok()?;
@@ -167,7 +190,11 @@ impl RemoteConnector for FolderRemote {
     }
 
     fn address(&self) -> &str {
-        &self.endpoint
+        self.endpoint.as_deref().unwrap_or_default()
+    }
+
+    fn program(&self) -> Option<&FolderRemote> {
+        self.entry.program().map(|_| self)
     }
 
     fn binding_address(&self) -> &str {
@@ -224,7 +251,7 @@ impl RemoteConnector for FolderRemote {
 
     fn safe_projection(&self, value: &Value) -> bool {
         let Some(remote) = self.entry.remote() else {
-            return false;
+            return true;
         };
         let text = value.to_string();
         let headers = remote
@@ -317,6 +344,47 @@ impl RemoteConnector for FolderRemote {
     fn project_change(&self, _: &PreparedChange, result: Value) -> Result<ReadAnswer, ReadError> {
         Ok(project(result))
     }
+}
+
+fn verify_program_listing(entry: &ServerEntry, inventory: &[Tool]) -> Result<(), Error> {
+    let invalid = || ConnectorFailure::Service(SignInError::UnexpectedReply);
+    for (name, declared) in &entry.tools {
+        let action = inventory
+            .iter()
+            .find(|tool| tool.name == name.as_str())
+            .ok_or_else(invalid)?;
+        if declared.kind.as_deref() == Some("read") && classify(entry, action) != ToolKind::Read {
+            return Err(invalid().into());
+        }
+        if let Some(preview) = &declared.now {
+            let preview = inventory
+                .iter()
+                .find(|tool| tool.name == preview.as_str())
+                .ok_or_else(invalid)?;
+            if classify(entry, preview) != ToolKind::Read {
+                return Err(invalid().into());
+            }
+            let action_fields = action
+                .input_schema
+                .get("properties")
+                .and_then(Value::as_object);
+            let preview_fields = preview
+                .input_schema
+                .get("properties")
+                .and_then(Value::as_object);
+            let known = |key: &str| action_fields.is_some_and(|fields| fields.contains_key(key));
+            if preview_fields.is_some_and(|fields| fields.keys().any(|key| !known(key)))
+                || preview
+                    .input_schema
+                    .get("required")
+                    .and_then(Value::as_array)
+                    .is_some_and(|fields| fields.iter().any(|key| !key.as_str().is_some_and(known)))
+            {
+                return Err(invalid().into());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn invalid_header() -> ReadError {

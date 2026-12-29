@@ -320,6 +320,18 @@ impl PluginRegistry {
         }
     }
 
+    /// Remember the complete list observed during a verified sign-in.
+    pub fn remember_program_tools(
+        &self,
+        plugin: &ApprovedPlugin,
+        server: &str,
+        tools: &[rmcp::model::Tool],
+    ) {
+        let _ = self.with_current(plugin, || {
+            self.save_program_tools(plugin.generation, server, tools)
+        });
+    }
+
     pub(super) fn save_program_tools(
         &self,
         generation: Uuid,
