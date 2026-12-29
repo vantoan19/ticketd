@@ -494,8 +494,8 @@ impl PluginRegistry {
         let _approval = self.approved.lock_approvals(false)?;
         let registry = self.approved.registry_dir()?;
         Ok(files
-            .into_iter()
-            .filter_map(|(path, _)| {
+            .into_keys()
+            .filter_map(|path| {
                 let id = path.file_stem()?.to_str()?;
                 match self.read(&registry, id) {
                     Ok(plugin) => Some(plugin),

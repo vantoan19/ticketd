@@ -194,7 +194,7 @@ impl Workspace {
             raw,
             Some(origin),
         )?;
-        self.persist_source(Some(&name), None, prepared)
+        self.persist_source(Some(name), None, prepared)
     }
 
     fn plugin_source_share(

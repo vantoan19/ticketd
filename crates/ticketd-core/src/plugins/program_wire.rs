@@ -313,7 +313,7 @@ impl Transport<RoleClient> for CheckedPipes {
                         result = Some(write.as_mut().poll(cx));
                     })
                 });
-                result.unwrap_or_else(|| Poll::Ready(authorized))
+                result.unwrap_or(Poll::Ready(authorized))
             })
             .await
         }
@@ -355,7 +355,7 @@ pub(super) async fn connect(
     stdout: ChildStdout,
     stdin: ChildStdin,
     gate: Arc<Wire>,
-) -> Result<Line, ClientInitializeError> {
+) -> Result<Line, Box<ClientInitializeError>> {
     let client = ClientConfig::new(
         ClientCapabilities::default(),
         Implementation::new("ticketd", env!("CARGO_PKG_VERSION")),
@@ -377,6 +377,7 @@ pub(super) async fn connect(
             lifecycle,
         )
         .await
+        .map_err(Box::new)
 }
 
 pub(super) fn protocol_refusal(error: &ClientInitializeError) -> bool {

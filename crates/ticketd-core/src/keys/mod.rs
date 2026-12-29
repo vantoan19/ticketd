@@ -324,10 +324,10 @@ impl Keys {
                 tracing::warn!("could not lock a pending keychain entry");
                 continue;
             };
-            if !rows::is_referenced(db, reference)? {
-                if !matches!(self.delete(reference), Ok(()) | Err(KeychainError::Missing)) {
-                    continue;
-                }
+            if !rows::is_referenced(db, reference)?
+                && !matches!(self.delete(reference), Ok(()) | Err(KeychainError::Missing))
+            {
+                continue;
             }
             crate::write_scope::run(db, |tx| rows::clear(tx, [reference]))?;
         }

@@ -1166,10 +1166,9 @@ async fn monitor(session: Arc<Session>, line: Line, run: ApprovedRun, done: watc
                 refresh = Some(tokio::spawn(async move {
                     if let Ok(Ok(tools)) = tokio::time::timeout(START_LIMIT, program_wire::list_tools(&session.peer)).await
                         && serde_json::to_value(&tools).is_ok_and(|value| !session.redactions.contains_secret(&value))
+                        && session.wire.publish_tools(generation, tools.clone())
                     {
-                        if session.wire.publish_tools(generation, tools.clone()) {
-                            run.cache_tools(&tools);
-                        }
+                        run.cache_tools(&tools);
                     }
                 }));
             }
