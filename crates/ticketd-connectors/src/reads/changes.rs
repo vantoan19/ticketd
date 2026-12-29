@@ -42,6 +42,9 @@ pub trait DevelopmentChanges: Send + Sync {
         ToolKind::Change
     }
     fn prepare(&self, tool: &str, input: Input) -> Result<PreparedChange, ReadError>;
+    fn can_read_back(&self, _tool: &str) -> bool {
+        false
+    }
 
     /// Map the fresh read to affected values in the normalized request's order.
     /// A missing passage, ambiguous anchor, or incomplete read is an error.
@@ -64,6 +67,7 @@ struct Lane {
     dispatch: Arc<Semaphore>,
 }
 
+#[derive(Clone)]
 pub(super) struct Changes {
     lanes: HashMap<String, Lane>,
     completed: watch::Sender<()>,
@@ -134,6 +138,14 @@ impl Changes {
             .get(ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR)
             .map(|lane| lane.server.tools())
             .unwrap_or_default()
+    }
+
+    pub(super) fn can_read_back(&self, connector: &str, tool: &str) -> bool {
+        match self.lanes.get(connector).map(|lane| &lane.server) {
+            Some(ChangeServer::Development(adapter)) => adapter.can_read_back(tool),
+            Some(ChangeServer::Remote(adapter)) => adapter.adapter.can_read_back(tool),
+            None => false,
+        }
     }
 
     pub(super) fn reviewed_tools(
@@ -337,7 +349,12 @@ impl ReadBroker {
                     adapter
                         .pin_change(shape.tool, &prepared)
                         .await
-                        .map_err(app_error)?,
+                        .map_err(|error| {
+                            if error.denies_automation() {
+                                worker_admission.refuse(&shape.connector, shape.tool, &error.why);
+                            }
+                            app_error(error)
+                        })?,
                 ),
             };
             let place = prepared.place.clone();
@@ -411,7 +428,10 @@ impl ReadBroker {
             let reused = match start {
                 ChangeStart::Unavailable => return Err(unavailable()),
                 ChangeStart::Reused => true,
-                ChangeStart::Blocked => false,
+                ChangeStart::Blocked { why } => {
+                    worker_admission.refuse(&shape.connector, shape.tool, why);
+                    false
+                }
                 ChangeStart::Opened {
                     prior_uncertain,
                     choice,
@@ -472,6 +492,8 @@ impl ReadBroker {
         (mut approval, asked_person, pin): (ConnectorApproval, bool, Option<CredentialPin>),
     ) {
         let id = call.id;
+        let automation = admission.clone();
+        let (connector, tool) = (shape.connector.clone(), shape.tool);
         let owner = call.owner.clone();
         let store = self.open_workspace.clone();
         let shutdown = self.shutdown.clone();
@@ -502,6 +524,13 @@ impl ReadBroker {
             }
         } else {
             None
+        };
+        let mut refusal = None;
+        let mut unsent = |error: ReadError| {
+            if error.denies_automation() {
+                refusal = Some(error.why.to_string());
+            }
+            unsent(error)
         };
         let end = match (comparison, &lane_permit) {
             (Err(error), _) => unsent(error),
@@ -536,7 +565,15 @@ impl ReadBroker {
                                 })
                                 .map_err(|_| claim_error())?
                             {
-                                return Err(blocked_tool());
+                                let refusal = workspace.connector_change_result(&call.owner, call.id)
+                                    .map_err(|_| claim_error())?
+                                    .filter(|record| record.state == CallState::Blocked)
+                                    .and_then(|record| record.why);
+                                return Err(refusal.map_or_else(ReadError::stopped, |why| ReadError {
+                                    code: "blocked",
+                                    why: why.into(),
+                                    next: "Review the Automation agent’s connector choices.",
+                                }));
                             }
                             let approval = asked_person.then_some(&approval);
                             let comparison = comparison_key.as_ref();
@@ -548,22 +585,19 @@ impl ReadBroker {
                                 None => workspace
                                     .dispatch_connector_change(&call, approval, comparison, effect),
                             };
-                            sent.map_err(|_| claim_error())?.ok_or_else(blocked_tool)?
+                            sent.map_err(|_| claim_error())?.ok_or_else(|| ReadError {
+                                code: "dispatch_access_revoked",
+                                ..if call.owner.run_id.is_some() { automation_blocked() } else { blocked_tool() }
+                            })?
                         };
                         match (lane.server, pin) {
-                            (ChangeServer::Remote(adapter), Some(pin)) => self.finish_delivery(
-                                id,
-                                &owner,
-                                adapter
-                                    .write(
-                                        shape.tool,
-                                        prepared,
-                                        permit,
-                                        pin,
-                                        Box::new(first_effect),
-                                    )
-                                    .await,
-                            ),
+                            (ChangeServer::Remote(adapter), Some(pin)) => {
+                                let delivery = adapter.write(shape.tool, prepared, permit, pin, Box::new(first_effect)).await;
+                                match delivery {
+                                    Delivery::Unsent(error) => unsent(error),
+                                    confirmed => self.finish_delivery(id, &owner, confirmed),
+                                }
+                            }
                             (ChangeServer::Development(adapter), None) => {
                                 let sent = tokio::task::spawn_blocking(move || {
                                     let reviewed = adapter.tools().iter().any(|current| {
@@ -636,6 +670,9 @@ impl ReadBroker {
         }
         if !matches!(save, Ok(Ok(()))) {
             self.cache_change_reply(id, owner, Err(()));
+        }
+        if let Some(why) = refusal {
+            automation.refuse(&connector, tool, &why);
         }
         drop(lane_permit);
         self.changes.completed.send_replace(());

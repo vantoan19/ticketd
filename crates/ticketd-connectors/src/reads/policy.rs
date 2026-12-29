@@ -103,7 +103,7 @@ pub(super) struct ReadPolicy {
 }
 
 impl ReadPolicy {
-    pub(super) fn check(&self, chat: &str) -> Result<WorkspaceGuard, ReadError> {
+    pub(super) fn check(&self, caller: &ReadCaller) -> Result<WorkspaceGuard, ReadError> {
         let workspace = (self.store)().map_err(|_| ReadError::stopped())?;
         if workspace
             .chat_change_cursor()
@@ -116,8 +116,15 @@ impl ReadPolicy {
         if !self.server.policy_tools(&workspace).contains(&self.shape) {
             return Err(changed_tool());
         }
-        if !workspace
-            .connector_read_allowed(&self.key, chat, self.approval.as_ref())
+        if caller.run_id.is_some() {
+            if !caller
+                .automation_allowed(&workspace, &self.key)
+                .map_err(|_| ReadError::stopped())?
+            {
+                return Err(automation_blocked());
+            }
+        } else if !workspace
+            .connector_read_allowed(&self.key, &caller.chat_id, self.approval.as_ref())
             .map_err(|_| ReadError::stopped())?
         {
             return Err(blocked_tool());
@@ -131,6 +138,14 @@ pub(super) fn blocked_tool() -> ReadError {
         code: "blocked",
         why: "This call is blocked by the connector’s tool settings.".into(),
         next: "The person can review the tool in Settings → Plugins.",
+    }
+}
+
+pub(super) fn automation_blocked() -> ReadError {
+    ReadError {
+        code: "blocked",
+        why: "This tool is not allowed for this Automation agent.".into(),
+        next: "Review the agent’s connector choices in Automations.",
     }
 }
 

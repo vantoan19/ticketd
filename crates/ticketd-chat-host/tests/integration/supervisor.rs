@@ -30,12 +30,11 @@ use ticketd_chat_host::{
     SettingOption, SettingOutcome, StartSettings,
 };
 use ticketd_core::{
-    AgentChanges, AgentHarness, AutomationAgentSettings, AutomationAgentTools,
-    AutomationDefinition, CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAttachmentContent, ChatDelivery,
-    ChatDeliveryDecision, ChatInteractionState, ChatItem, ChatLink, ChatLinkKind, ChatMessage,
-    ChatQueueEdit, ChatRecord, ChatRole, ChatSessionOrigin, ChatSubmissionIntent, ChatToolState,
-    ChatTurn, ChatTurnState, Error, NewChat, RunAction, Step, StepAction, Trigger, Workspace,
-    WorkspaceSession,
+    AgentChanges, AutomationAgentSettings, AutomationAgentTools, AutomationDefinition,
+    CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAttachmentContent, ChatDelivery, ChatDeliveryDecision,
+    ChatInteractionState, ChatItem, ChatLink, ChatLinkKind, ChatMessage, ChatQueueEdit, ChatRecord,
+    ChatRole, ChatSessionOrigin, ChatSubmissionIntent, ChatToolState, ChatTurn, ChatTurnState,
+    Error, NewChat, RunAction, Step, StepAction, Trigger, Workspace, WorkspaceSession,
 };
 use ticketd_test_support::chat::{
     FakeAdapter, SubmitReply, Written, chat_host_before_journal_cleanup,
@@ -113,7 +112,7 @@ impl Fixture {
             .create_automation_agent(AutomationAgentSettings {
                 name: "Triage".into(),
                 tools: tools.clone(),
-                harness: AgentHarness::Codex,
+                harness: self.fake.harness().key.clone(),
                 model: None,
                 instructions: "Triage the ticket.".into(),
                 turn_limit: 2,
@@ -3185,6 +3184,55 @@ async fn an_automation_command_identifies_the_saved_agent_and_run() {
         .await;
     assert!(matches!(run.await.unwrap(), Ok(TurnEnd::Finished)));
     assert_eq!(caller.check(), Err(CallerError::Inactive));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_connector_refusal_ends_a_claude_or_codex_automation_without_asking() {
+    use ticketd_core::app_channel::CallerClaims;
+
+    for adapter in [FakeAdapter::claude(), FakeAdapter::codex()] {
+        let fixture = Fixture::new(adapter);
+        let (chat, unattended) = fixture.automation_chat();
+        let run = tokio::spawn({
+            let host = fixture.host.clone();
+            let chat = chat.clone();
+            async move {
+                host.run_unattended(&chat, "Use a tool", unattended, Duration::from_secs(60))
+                    .await
+            }
+        });
+        settle(&fixture.host).await;
+        let caller = fixture
+            .host
+            .admit_caller(
+                fixture.fake.opens()[0].secret,
+                &CallerClaims {
+                    chat_id: Some(chat.clone()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let detail = "Linear · read issue. The sign-in ended.";
+        fixture
+            .host
+            .refuse_unattended_connector(&caller, detail.into());
+        settle(&fixture.host).await;
+        assert_eq!(
+            run.await.unwrap().unwrap(),
+            TurnEnd::ToolDenied {
+                detail: detail.into()
+            }
+        );
+        assert!(
+            fixture
+                .core()
+                .chat_history(&chat, i64::MAX, 50)
+                .unwrap()
+                .items
+                .iter()
+                .all(|item| !matches!(item, ChatItem::Interaction(_)))
+        );
+    }
 }
 
 #[tokio::test(start_paused = true)]

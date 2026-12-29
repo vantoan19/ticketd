@@ -214,6 +214,10 @@ impl DevelopmentChanges for Development {
         }]
     }
 
+    fn can_read_back(&self, tool: &str) -> bool {
+        tool == CHANGE_TOOL
+    }
+
     fn prepare(&self, tool: &str, input: Input) -> Result<PreparedChange, ReadError> {
         let bad =
             || ReadError::invalid("Give the synthetic note ID and 1 to 4096 characters of text.");
@@ -296,6 +300,7 @@ mod tests {
                 true
             }),
             change_approval: None,
+            unattended_refusal: None,
         };
         let permit = ReadPermit {
             admission,

@@ -2049,7 +2049,7 @@ impl ChatHost {
     }
 
     /// The registration for a run that can still work in this Chat.
-    fn settings(&self, chat_id: &str) -> Option<Arc<UnattendedChat>> {
+    pub(crate) fn settings(&self, chat_id: &str) -> Option<Arc<UnattendedChat>> {
         self.unattended()
             .get(chat_id)
             .filter(|unattended| {

@@ -12,6 +12,7 @@ import {
   reported,
   type ReportRead,
   type AutomationAgent,
+  type AutomationConnectorEffect,
   type AutomationRunDetail,
 } from "@/features/automations/client";
 import {
@@ -19,6 +20,7 @@ import {
   focusCard,
   stepCard,
 } from "@/features/automations/flow-cards";
+import { RunAgainReview } from "@/features/automations/RunAgainReview";
 import { RunCanvas } from "@/features/automations/RunCanvas";
 import { RunMark } from "@/features/automations/RunsList";
 import {
@@ -133,6 +135,10 @@ export function RunView({
   /** The Chat of an agent step, open in place of the run. */
   const [chat, setChat] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState<AutomationConnectorEffect[] | null>(
+    null,
+  );
+  const runAgainButton = useRef<HTMLButtonElement>(null);
   /** What Stop or Run again last failed with, shown here until one works. */
   const [failure, setFailure] = useState("");
   /** The step that last finished or failed while this was open, for a screen reader. */
@@ -320,6 +326,19 @@ export function RunView({
       )
       .finally(() => setBusy(false));
   };
+  const runAgain = (reviewed?: AutomationConnectorEffect[]) =>
+    act(
+      "It could not be run again.",
+      automationsClient.runAgain(id, reviewed),
+      (again) => {
+        if ("connector_effects" in again) {
+          setReview(again.connector_effects);
+        } else {
+          setReview(null);
+          onOpenRun(again.id);
+        }
+      },
+    );
   const closeTimeline = () => {
     setTimeline(false);
     timelineToggle.current?.focus();
@@ -414,16 +433,11 @@ export function RunView({
                 </Button>
               ) : run.automation_deleted ? null : (
                 <Button
+                  ref={runAgainButton}
                   variant={run.needs_you ? "default" : "outline"}
                   size="sm"
                   disabled={busy}
-                  onClick={() =>
-                    act(
-                      "It could not be run again.",
-                      automationsClient.runAgain(id),
-                      (again) => onOpenRun(again.id),
-                    )
-                  }
+                  onClick={() => runAgain()}
                 >
                   <DesktopIcon name="RotateCcw" />
                   Run again
@@ -505,6 +519,14 @@ export function RunView({
           )}
         </div>
       )}
+      <RunAgainReview
+        effects={review}
+        busy={busy}
+        onClose={() => setReview(null)}
+        onRunAgain={() => review && runAgain(review)}
+        returnFocus={runAgainButton}
+        error={failure || undefined}
+      />
     </section>
   );
 }

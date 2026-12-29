@@ -1,6 +1,6 @@
 # Use connector tools in a ticketd Chat
 
-Run these commands by the name `ticketd` in a live Chat while ticketd desktop
+Run these commands by the name `ticketd` in a live Chat or Automation agent step while ticketd desktop
 is open. The development connector provides synthetic notes in development
 builds. Use discovery to see which tools this app supports.
 
@@ -50,3 +50,10 @@ If Linear needs a connection or a new sign-in, ticketd shows an action in
 the Chat. Tell the person what you couldn't read and continue with the rest
 of the task. After the person connects it, discover the tools and use
 `--again` if you still need the read.
+
+
+An Automation agent uses only the connector choices saved for it on this
+computer. Use discovery to see the tools it can use. The run fails the step
+if it calls a blocked tool or the sign-in has ended. The run never asks for
+approval. It cannot make another change at a place where the result of an
+earlier change is unclear.

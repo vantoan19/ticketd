@@ -22,6 +22,10 @@ pub trait RemoteConnector: Send + Sync {
     fn change_tools(&self) -> Vec<ReadTool>;
     fn kind(&self, tool: &str) -> ToolKind;
 
+    fn can_read_back(&self, _tool: &str) -> bool {
+        false
+    }
+
     /// Require provider-specific fields in the reviewed and live wire schema.
     fn supports(&self, _tool: &str, _input_schema: &Value) -> bool {
         true
