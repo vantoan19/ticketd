@@ -1,10 +1,10 @@
 use std::{fs, path::Path};
 
 use crate::source::ExtensionRegistry;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Folder {
     pub name: String,
     pub display_name: String,
@@ -14,7 +14,7 @@ pub struct Folder {
     pub warnings: Vec<String>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ServerEntry {
     pub name: String,
     #[serde(rename = "type")]
@@ -27,10 +27,10 @@ pub struct ServerEntry {
     pub address: Option<String>,
     pub program: Option<ProgramPreview>,
     #[serde(skip)]
-    pub(super) descriptor: super::ServerDescriptor,
+    pub(super) descriptor: Option<super::ServerDescriptor>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProgramPreview {
     pub command: String,
     pub args: Vec<String>,
@@ -38,14 +38,14 @@ pub struct ProgramPreview {
     pub downloads_code: bool,
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Transport {
     Stdio,
     StreamableHttp,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tool {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
@@ -53,7 +53,7 @@ pub struct Tool {
     pub now: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Tickets {
     pub id: String,
     pub place: String,

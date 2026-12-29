@@ -17,7 +17,7 @@ fn link(meta: &fs::Metadata) -> bool {
     }
 }
 
-fn inside(root: &Path, relative: &Path) -> io::Result<PathBuf> {
+pub(super) fn inside(root: &Path, relative: &Path) -> io::Result<PathBuf> {
     let path = root.join(relative);
     #[cfg(windows)]
     {
@@ -108,6 +108,14 @@ pub(super) fn cwd(root: &Path, dir: &str) -> bool {
         })
 }
 
+pub(super) fn ignored_addition(path: &Path) -> bool {
+    path == Path::new("skills") || path == Path::new("hooks.json")
+        || path.file_name().is_some_and(|name| {
+            name.as_encoded_bytes().starts_with(b".")
+                || name == "node_modules" || name == "__pycache__"
+        })
+}
+
 pub(super) fn copy_plugin(
     root: &Path,
     destination: &Path,
@@ -144,6 +152,9 @@ pub(super) fn copy_plugin(
             for entry in fs::read_dir(source)? {
                 let entry = entry?;
                 let child = relative.join(entry.file_name());
+                if child == Path::new(".git") {
+                    continue;
+                }
                 if child == Path::new("skills") || child == Path::new("hooks.json") {
                     warnings.push(format!("Skipped {child:?}. ticketd does not use it."));
                     continue;

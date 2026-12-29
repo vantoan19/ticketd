@@ -94,14 +94,14 @@ impl fmt::Debug for SignInField {
 
 impl ServerEntry {
     pub fn remote(&self) -> Option<&RemoteDescriptor> {
-        match &self.descriptor {
+        match self.descriptor.as_ref()? {
             ServerDescriptor::Remote(remote) => Some(remote),
             ServerDescriptor::Program(_) => None,
         }
     }
 
     pub fn program(&self) -> Option<&ProgramDescriptor> {
-        match &self.descriptor {
+        match self.descriptor.as_ref()? {
             ServerDescriptor::Program(program) => Some(program),
             ServerDescriptor::Remote(_) => None,
         }
@@ -293,7 +293,7 @@ pub(super) fn entry(
             }),
             ServerDescriptor::Remote(_) => None,
         },
-        descriptor,
+        descriptor: Some(descriptor),
         tools: Default::default(),
         tickets: None,
     };
