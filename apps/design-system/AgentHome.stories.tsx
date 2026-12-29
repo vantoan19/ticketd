@@ -7,6 +7,7 @@ import { createMockChatClient } from "@/features/chats/mock-client";
 import { NewChat } from "@/features/chats/NewChat";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import "@/features/chats/chats.css";
+import "@/features/chats/ticket-chats.css";
 
 function AgentHome({ name }: { name: string }) {
   const [client] = useState(() => createMockChatClient());
