@@ -11,7 +11,11 @@ import {
   RunNavigation,
 } from "@/features/automations/navigation";
 import { HarnessMark } from "@/features/chats/HarnessMark";
-import { useChatClient, type ChatSummary } from "@/features/chats/client";
+import {
+  ChatError,
+  useChatClient,
+  type ChatSummary,
+} from "@/features/chats/client";
 import { useChatRequests } from "@/features/chats/use-chats";
 import { ConflictReview } from "@/features/sync-review/ConflictReview";
 import { describeFailure } from "@/lib/api/describe-failure";
@@ -38,6 +42,7 @@ import type { useTodayAttention } from "./use-today-attention";
 export type TodayOperation = {
   message?: string;
   delayed?: boolean;
+  failureAction?: string;
   send: () => Promise<unknown>;
   outcome?: () => string;
   undo?: () => Promise<void>;
@@ -146,7 +151,16 @@ export function TodayAttention({
     setProblem(undefined);
     function failed(reason: unknown) {
       setResolvedHere(undefined);
-      const description = describeFailure(reason, "save the action");
+      const description = describeFailure(
+        reason,
+        operation.failureAction ?? "save the action",
+        {
+          readable:
+            operation.failureAction === "retry the message" &&
+            reason instanceof ChatError &&
+            reason.code === "gone",
+        },
+      );
       if (!section.current)
         line.show({
           tone: "error",

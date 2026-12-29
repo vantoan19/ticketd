@@ -517,6 +517,13 @@ export function createHostChatClient(
         ...(excluded?.length && { excluded }),
         ...(notes?.length && { notes }),
       }),
+    retryMessage: (id, turnId, messageId, attachmentIds) =>
+      run("chat_retry_message", {
+        chatId: id,
+        turnId,
+        messageId,
+        attachmentIds,
+      }),
     agents: async (chatId) =>
       chatAgentsSchema.parse(await call("chat_agents", { chatId })),
     continueChat: async (input) =>

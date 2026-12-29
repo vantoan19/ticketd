@@ -1819,6 +1819,13 @@ export interface ChatClient {
     /** Whiteboard notes that go with it, as they are now. */
     notes?: string[],
   ): Promise<void>;
+  /** Reuse the exact saved input and its attachments for the failed turn. */
+  retryMessage?(
+    id: string,
+    turnId: string,
+    messageId: string,
+    attachmentIds: readonly string[],
+  ): Promise<void>;
   /** The notes each message shared. Refetch on `revision`. */
   sharedNotes?(id: string): Promise<ChatSharedNotes[]>;
   /** Who this Chat can address and which of its inputs were addressed. */

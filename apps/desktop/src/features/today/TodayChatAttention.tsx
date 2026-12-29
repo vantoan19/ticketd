@@ -2,6 +2,7 @@ import { use, useState, type KeyboardEvent } from "react";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import {
+  ChatError,
   useChatClient,
   type ChatSummary,
   type RequestAnswer,
@@ -120,6 +121,23 @@ export function TodayChatAttention({
       }
     };
   }
+  async function retryMessage(message: ItemOf<"user">) {
+    const ids = message.attachments?.map(({ id }) => id) ?? [];
+    const images = message.images ?? [];
+    // An older Chat view may have preview images without attachment IDs.
+    if (
+      (images.length && images.some(({ id }) => !ids.includes(id))) ||
+      (ids.length && (!currentTurn || !chats.retryMessage))
+    ) {
+      throw new ChatError(
+        "gone",
+        "An original attachment is unavailable. Open Chat and attach the file before sending again.",
+      );
+    }
+    if (currentTurn && chats.retryMessage)
+      await chats.retryMessage(chat.id, currentTurn.id, message.id, ids);
+    else await sendForTurn(message.text)();
+  }
   return (
     <>
       {(problem?.message || problem?.title) && (
@@ -174,7 +192,8 @@ export function TodayChatAttention({
               perform({
                 message: `${chat.title} goes on`,
                 delayed: true,
-                send: sendForTurn(recentMessage.text),
+                failureAction: "retry the message",
+                send: () => retryMessage(recentMessage),
               })
             }
           >
