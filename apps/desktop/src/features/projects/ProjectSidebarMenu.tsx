@@ -5,7 +5,7 @@ import {
   focusableRecordTarget,
   openRecordTarget,
 } from "@/lib/context-menu-policy";
-import { useChatRequests } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/chat-contexts";
 import { requestNewTicket } from "@/features/tickets/new-ticket-request";
 import { allowRemoval } from "@/lib/removal-guard";
 import { useCopy } from "@/components/ui/use-copy";

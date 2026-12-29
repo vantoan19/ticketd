@@ -26,7 +26,7 @@ import {
 import {
   ChatSummaryListContext,
   useChatFeature,
-} from "@/features/chats/use-chats";
+} from "@/features/chats/chat-contexts";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { keepUnchanged, useVisible } from "@/lib/workspace-reads";
 import { useNowSelector } from "@/lib/use-now";

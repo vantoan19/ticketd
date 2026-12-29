@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { readKey, type ReadSpec } from "./catalog";
@@ -24,10 +25,14 @@ export function useReadMany<V>(
 ) {
   const reads = useReads("useReadMany");
   const shown = useVisible() && active;
-  const unique = [...new Set(ids)];
-  const queries = useQueries(
-    {
-      queries: unique.map((id) => ({
+  const idsKey = ids.length === 0 ? "" : `\x01${ids.join("\0")}`;
+  const unique = useMemo(
+    () => (idsKey === "" ? [] : [...new Set(idsKey.slice(1).split("\0"))]),
+    [idsKey],
+  );
+  const queryOptions = useMemo(
+    () =>
+      unique.map((id) => ({
         queryKey: readKey(spec, id),
         queryFn: ({ signal }: { signal: AbortSignal }) =>
           reads.gate(
@@ -42,6 +47,11 @@ export function useReadMany<V>(
           ...("pollWhile" in spec && { pollWhile: spec.pollWhile }),
         },
       })),
+    [unique, spec, reads, shown],
+  );
+  const queries = useQueries(
+    {
+      queries: queryOptions,
     },
     reads.client,
   );

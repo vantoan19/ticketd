@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { BrowseTicket, Ticket } from "@/lib/api/client";
 import { mergeTicketPreservingSummary } from "./ticket-workspace-reads";
 
@@ -108,52 +108,52 @@ export function useStickyRows(
   }
   // A picker temporarily owns focus. It is part of the row's interaction,
   // whereas moving to another row or clicking elsewhere ends that interaction.
+  const interact = useEffectEvent((event: Event) => {
+    const target = event.target;
+    // Disabled or unmounted controls can send focus to body without the
+    // person leaving the interaction. Only an actual destination releases it.
+    if (
+      !(target instanceof Element) ||
+      (event.type === "focusin" &&
+        (target === document.body || target === document.documentElement))
+    )
+      return;
+    const row =
+      target.closest<HTMLElement>("[data-ticket-reference]") ??
+      target
+        .closest(".ticket-rows > li")
+        ?.querySelector<HTMLElement>("[data-ticket-reference]");
+    if (row) {
+      if (!allowMissing) setAllowMissing(true);
+      const reference = row.dataset.ticketReference ?? null;
+      if (reference !== focused.current) release();
+      focused.current = reference;
+    } else if (
+      target.closest(".bulk-controls") &&
+      !target.closest('[aria-label="Clear selection"]')
+    ) {
+      // The bulk bar and its pickers still act on the held selection.
+      if (!allowMissing) setAllowMissing(true);
+    } else if (target.closest(".ticket-detail")) {
+      if (!allowMissing) setAllowMissing(true);
+    } else if (
+      !target.closest(
+        '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot="popover-content"]',
+      ) &&
+      !target.closest(".ticket-detail")
+    ) {
+      focused.current = null;
+      release();
+    }
+  });
   useEffect(() => {
-    const interact = (event: Event) => {
-      const target = event.target;
-      // Disabled or unmounted controls can send focus to body without the
-      // person leaving the interaction. Only an actual destination releases it.
-      if (
-        !(target instanceof Element) ||
-        (event.type === "focusin" &&
-          (target === document.body || target === document.documentElement))
-      )
-        return;
-      const row =
-        target.closest<HTMLElement>("[data-ticket-reference]") ??
-        target
-          .closest(".ticket-rows > li")
-          ?.querySelector<HTMLElement>("[data-ticket-reference]");
-      if (row) {
-        if (!allowMissing) setAllowMissing(true);
-        const reference = row.dataset.ticketReference ?? null;
-        if (reference !== focused.current) release();
-        focused.current = reference;
-      } else if (
-        target.closest(".bulk-controls") &&
-        !target.closest('[aria-label="Clear selection"]')
-      ) {
-        // The bulk bar and its pickers still act on the held selection.
-        if (!allowMissing) setAllowMissing(true);
-      } else if (target.closest(".ticket-detail")) {
-        if (!allowMissing) setAllowMissing(true);
-      } else if (
-        !target.closest(
-          '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot="popover-content"]',
-        ) &&
-        !target.closest(".ticket-detail")
-      ) {
-        focused.current = null;
-        release();
-      }
-    };
     document.addEventListener("focusin", interact);
     document.addEventListener("click", interact);
     return () => {
       document.removeEventListener("focusin", interact);
       document.removeEventListener("click", interact);
     };
-  });
+  }, []);
   const pending = [...held.keys()].join(",");
   useEffect(() => {
     if (!pending) return;

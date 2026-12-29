@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { ChatSummary } from "@/features/chats/client";
 import type { TicketAgent } from "@/features/chats/ticket-agents";
 import type { ChatRequest } from "@/features/chats/ticket-chat";
-import { useChatRequests } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/chat-contexts";
 import { matchesShortcut } from "@/lib/shortcuts";
 
 type ChatTarget = {

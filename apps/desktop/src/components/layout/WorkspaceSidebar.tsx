@@ -61,7 +61,10 @@ import { ContextGraphNavigation } from "@/features/documents/navigation";
 import { setPreference, useSidebarFolded } from "@/lib/preferences";
 import { SidebarSettingsButton } from "@/components/layout/SidebarSettingsButton";
 import { SidebarSyncStatus } from "@/features/sync-status/SidebarSyncStatus";
-import { useChatOverview, useChatRequests } from "@/features/chats/use-chats";
+import {
+  useChatOverview,
+  useChatRequests,
+} from "@/features/chats/chat-contexts";
 import { SidebarAgents } from "@/features/agents/SidebarAgents";
 import type { AgentRoute } from "@/features/agents/route";
 import { Button, ButtonKeyHint } from "@/components/ui/button";

@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState } from "react";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { useChatClient } from "@/features/chats/client";
-import { useChatRequests } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/chat-contexts";
 import { PlanNavigation } from "@/features/documents/navigation";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import { RecordPicker, type PickRecord } from "@/features/tickets/RecordPicker";
@@ -13,7 +13,7 @@ import {
 import { searchMatch } from "@/lib/search-match";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { useOptionalMainObjectTabs } from "../main-object-tabs-context";
-import { openBrowserTab } from "../owner-tabs-runtime";
+import { openBrowserTab } from "../open-browser-tab";
 import "./scratch-move.css";
 
 type Target =

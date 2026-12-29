@@ -1,6 +1,5 @@
 import { MainObjectOpeners } from "@/features/artifacts/chat/MainObjectOpeners";
 import { useInboxTriage } from "./inbox-triage-context";
-import { InboxTriageCard } from "./InboxTriageCard";
 import { TicketAgentSession } from "./TicketAgent";
 import {
   DiscussionColumn,
@@ -27,13 +26,13 @@ import {
   useActiveTabDocumentId,
   type MainObjectDocumentOpener,
 } from "@/features/tabs/document-tab-opener";
-import { MainObjectTabsPanel } from "@/features/tabs/MainObjectTabsPanel";
+import { LazyMainObjectTabsPanel } from "@/features/tabs/LazyMainObjectTabsPanel";
 import {
   useMainObjectPanelState,
   useMainObjectTabs,
   type MainObjectAttachmentOpener,
 } from "@/features/tabs/main-object-tabs-context";
-import { openBrowserTab } from "@/features/tabs/owner-tabs-runtime";
+import { openBrowserTab } from "@/features/tabs/open-browser-tab";
 import {
   MainObjectOwnerKeyContext,
   type RecordClickOptions,
@@ -67,9 +66,12 @@ import type {
 } from "@/features/tickets/useTicketWorkspace";
 import type { Plan } from "@/lib/api/plans";
 import { lazyView } from "@/app/lazy-view";
+import { LazyTicketPage } from "./LazyTicketPage";
 
-export const LazyTicketPage = lazyView(() =>
-  import("@/features/tickets/TicketPage").then((module) => module.TicketPage),
+export { LazyTicketPage };
+
+const LazyInboxTriageCard = lazyView(() =>
+  import("./InboxTriageCard").then((module) => module.InboxTriageCard),
 );
 import type { ReadReviewQueue } from "./use-ticket-review-decision";
 import { usePageSwap } from "./use-page-swap";
@@ -532,7 +534,9 @@ export function TicketDetails({
                           Loading agent context.
                         </span>
                       )}
-                      <InboxTriageCard />
+                      {triage?.selection?.kind === "entry" && (
+                        <LazyInboxTriageCard />
+                      )}
                       {selected === null && !triage?.selection && (
                         <EmptyState
                           size="hint"
@@ -607,7 +611,7 @@ export function TicketDetails({
           />
         )}
         {ticketMainActive && selected && ticketTabStore && (
-          <MainObjectTabsPanel
+          <LazyMainObjectTabsPanel
             owner={{
               kind: "ticket",
               id: selected,

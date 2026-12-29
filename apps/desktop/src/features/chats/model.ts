@@ -18,7 +18,7 @@ import type {
   ViewResponse,
 } from "@/features/chats/client";
 import { changeHeld, changePending } from "@/features/chats/composer-settings";
-import { scopeIsPath } from "@/features/chats/files";
+import { scopeIsPath } from "@/features/chats/scope-path";
 import {
   count,
   exploredCounts,
@@ -2110,18 +2110,7 @@ export const chatCount = (n: number) => count(n, "Chat");
 export const sentence = (text: string) =>
   /[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`;
 
-/**
- * What quitting stops, as the subject of a sentence:
- * "1 Chat and 2 runs are", "1 run is". `one` is whether "it" or "them" follows.
- */
-export function stoppingText(chats: number, runs: number) {
-  const parts = [
-    chats > 0 ? chatCount(chats) : "",
-    runs > 0 ? count(runs, "run") : "",
-  ].filter(Boolean);
-  const one = chats + runs === 1;
-  return { subject: `${parts.join(" and ")} ${one ? "is" : "are"}`, one };
-}
+export { stoppingText } from "@/features/chats/stopping-text";
 
 const ESC = String.fromCharCode(27);
 const BEL = String.fromCharCode(7);

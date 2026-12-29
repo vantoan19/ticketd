@@ -1,7 +1,9 @@
 import { useInboxTriage } from "./inbox-triage-context";
 import { useHeld } from "./use-pane-motion";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Kbd } from "@/components/ui/kbd";
 import { StatusLineRegion } from "@/components/ui/status-line";
-import { TicketDetails } from "@/features/tickets/TicketDetails";
+import { LazyTicketDetails } from "@/features/tickets/LazyTicketDetails";
 import type { MentionTarget } from "@/features/tickets/Backlinks";
 import type { TicketWorkspace } from "@/features/tickets/useTicketWorkspace";
 
@@ -87,9 +89,34 @@ export function TicketDetailPane({
     workspace.layout === "board"
       ? workspace.board.columns.some((column) => column.loading)
       : loading;
+  if (selected === null && opened.length === 0 && !triage?.selection) {
+    return (
+      <StatusLineRegion>
+        <section
+          className="ticket-detail main-object-main"
+          data-empty=""
+          aria-label="Ticket details"
+          inert={leaving || undefined}
+        >
+          <div className="detail-scroll q-scroll">
+            <EmptyState
+              size="hint"
+              title="Select a ticket to read it here"
+              footnote={
+                <>
+                  <Kbd>↑</Kbd>
+                  <Kbd>↓</Kbd> move <Kbd>Enter</Kbd> open
+                </>
+              }
+            />
+          </div>
+        </section>
+      </StatusLineRegion>
+    );
+  }
   return (
     <StatusLineRegion>
-      <TicketDetails
+      <LazyTicketDetails
         hidden={hidden}
         outsideResults={Boolean(
           !beside &&

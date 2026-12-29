@@ -2,7 +2,7 @@
  * The Chat list's filter to one saved Agent. It narrows the same rows as the other
  * filters, so a Chat shared by several Agents keeps one row and one unread state.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown } from "@/lib/icons";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -91,10 +91,19 @@ export function useAgentFilter(chats: readonly { id: string }[] | undefined) {
     </>
   );
 
+  const agentChatIds = useMemo(
+    () => (agent ? new Set(agent.chat_ids) : null),
+    [agent],
+  );
+  const matches = useCallback(
+    (chat: { id: string }) => !agentChatIds || agentChatIds.has(chat.id),
+    [agentChatIds],
+  );
+  const reset = useCallback(() => setChosen(ALL), []);
+
   return {
     control,
-    matches: (chat: { id: string }) =>
-      !agent || agent.chat_ids.includes(chat.id),
-    reset: () => setChosen(ALL),
+    matches,
+    reset,
   };
 }

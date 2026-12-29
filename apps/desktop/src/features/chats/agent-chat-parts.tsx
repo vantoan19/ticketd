@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { AdviceCard, AdviceFold } from "@/features/chats/AdviceFold";
 import type { AgentChat } from "@/features/chats/agent-chat-context";
 import type { ChatState, TranscriptItem } from "@/features/chats/client";
-import { turnRuns } from "@/features/chats/model";
+import { lastOf, turnRuns } from "@/features/chats/model";
 import type { ChatAgents } from "@/features/chats/recipient";
 import {
   useAdvice,
@@ -90,12 +90,10 @@ export function useAgentChatParts(
     setPlaced(stablePlaced);
   }
   // Cut off by something other than the person's own Stop.
-  const stopped = [...items]
-    .reverse()
-    .find((item) => item.kind === "marker")?.reason;
+  const stopped = lastOf(items, (item) => item.kind === "marker")?.reason;
   const cutOff = chat.activity === "interrupted" && stopped !== "stopped";
   // Who the running turn answers, by name.
-  const lastInput = [...items].reverse().find((item) => item.kind === "user");
+  const lastInput = lastOf(items, (item) => item.kind === "user");
   const running = involved
     ? (chatAgents?.inputs.find((input) => input.message_id === lastInput?.id)
         ?.agent_name ?? chatAgents?.answering?.name)

@@ -24,7 +24,10 @@ import {
   workspaceGraphCommand,
   ContextGraphNavigation,
 } from "@/features/documents/navigation";
-import { useLinkedChats, useChatRequests } from "@/features/chats/use-chats";
+import {
+  useLinkedChats,
+  useChatRequests,
+} from "@/features/chats/chat-contexts";
 import { statusLabel } from "@/features/chats/model";
 import { statusWord } from "@/lib/statuses";
 import { ReminderDateTime } from "@/features/tickets/ReminderDateTime";

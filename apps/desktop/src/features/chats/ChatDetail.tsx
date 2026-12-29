@@ -225,6 +225,7 @@ import { useNow } from "@/features/chats/use-now";
 import { PlanPill } from "@/features/chats/TurnReports";
 import { LinkPicker, RecordChip } from "@/features/chats/LinkPicker";
 import {
+  asStarting,
   canPickHistoryMessage,
   composerControls,
   lastOf,
@@ -233,7 +234,6 @@ import {
   firstNew,
   mainItems,
   unseenFrom,
-  effectiveChat,
   requestAskerTitle,
   isDenyOption,
   isLive,
@@ -324,6 +324,36 @@ function NoticeText({ text, path }: { text: string; path?: string }) {
     }
   }
   return nodes;
+}
+
+const EMPTY_REQUESTS: TranscriptItem[] = [];
+const EMPTY_ADDRESSED = new Map<string, { id: string; name: string }>();
+
+function sameRequests(
+  a: readonly TranscriptItem[],
+  b: readonly TranscriptItem[],
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function sameAddressed(
+  a: ReadonlyMap<string, { id: string; name: string }>,
+  b: ReadonlyMap<string, { id: string; name: string }>,
+): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const [key, value] of a) {
+    const other = b.get(key);
+    if (!other || other.id !== value.id || other.name !== value.name) {
+      return false;
+    }
+  }
+  return true;
 }
 
 type ButtonAction = Exclude<NoticeAction, "help" | "pick-folder">;
@@ -1112,14 +1142,21 @@ function Conversation({
   const dock = useRef<HTMLDivElement>(null);
   // The transcript's items leave sub-agents' own out, so their requests are
   // read from everything the Chat holds.
-  const agentRequests = useMemo(
-    () =>
-      all.filter(
-        (item) =>
-          item.kind === "request" && item.state === "pending" && !!item.owner,
-      ),
-    [all],
-  );
+  const rawAgentRequests = useMemo(() => {
+    const filtered = all.filter(
+      (item) =>
+        item.kind === "request" && item.state === "pending" && !!item.owner,
+    );
+    return filtered.length === 0 ? EMPTY_REQUESTS : filtered;
+  }, [all]);
+  const [stableAgentRequests, setStableAgentRequests] =
+    useState<TranscriptItem[]>(EMPTY_REQUESTS);
+  const agentRequests = sameRequests(stableAgentRequests, rawAgentRequests)
+    ? stableAgentRequests
+    : rawAgentRequests;
+  if (agentRequests !== stableAgentRequests) {
+    setStableAgentRequests(agentRequests);
+  }
   const waitingAgents = useMemo(() => {
     const waits = new Map<string, string>();
     for (const item of agentRequests)
@@ -1196,10 +1233,17 @@ function Conversation({
   );
   const { links, commands: reportedCommands } = chat;
   const agentParts = useAgentChatParts(chat, all, chatAgents, homeAgentId);
-  const addressed = useMemo(
-    () => addressedItems(all, recipientsByMessage(chatAgents)),
-    [all, chatAgents],
-  );
+  const rawAddressed = useMemo(() => {
+    const next = addressedItems(all, recipientsByMessage(chatAgents));
+    return next.size === 0 ? EMPTY_ADDRESSED : next;
+  }, [all, chatAgents]);
+  const [stableAddressed, setStableAddressed] = useState(EMPTY_ADDRESSED);
+  const addressed = sameAddressed(stableAddressed, rawAddressed)
+    ? stableAddressed
+    : rawAddressed;
+  if (addressed !== stableAddressed) {
+    setStableAddressed(addressed);
+  }
   // The running Turn answers whoever its latest input was for.
   const lastInput = lastOf(all, (item) => item.kind === "user");
   const turnRecipient = turnRuns(chat)
@@ -1370,7 +1414,7 @@ function Conversation({
     /** Settles once the draft holds the notes the message shared. */
     holdNotes: () => Promise<void>;
   } | null>(null);
-  const startBranchEdit = (item: ItemOf<"user">) => {
+  const startBranchEdit = useSteady((item: ItemOf<"user">) => {
     const branchDraft = new ComposerDraft(
       new ComposerAttachments(client.captureAttachment),
       item.text,
@@ -1403,7 +1447,7 @@ function Conversation({
       box?.focus();
       box?.setSelectionRange(box.value.length, box.value.length);
     });
-  };
+  });
   const cancelBranchEdit = () => {
     setEditingBranch(null);
     requestAnimationFrame(() => {
@@ -3307,9 +3351,27 @@ export const ChatDetail = memo(function ChatDetail({
     }),
     [backgroundTasks, harnessName, agents],
   );
+  const rawPendingRequests = useMemo(() => {
+    if (!items) return EMPTY_REQUESTS;
+    const filtered = items.filter(
+      (item) => item.kind === "request" && item.state === "pending",
+    );
+    return filtered.length === 0 ? EMPTY_REQUESTS : filtered;
+  }, [items]);
+  const [stablePendingRequests, setStablePendingRequests] =
+    useState<TranscriptItem[]>(EMPTY_REQUESTS);
+  const pendingRequests = sameRequests(
+    stablePendingRequests,
+    rawPendingRequests,
+  )
+    ? stablePendingRequests
+    : rawPendingRequests;
+  if (pendingRequests !== stablePendingRequests) {
+    setStablePendingRequests(pendingRequests);
+  }
   const { branches, approvalCount, pathTo } = useMemo(
-    () => agentBranches(agents ?? [], items ?? []),
-    [agents, items],
+    () => agentBranches(agents ?? [], pendingRequests),
+    [agents, pendingRequests],
   );
   const sidebarId = useId();
   const layout = useRef<HTMLDivElement>(null);
@@ -3846,9 +3908,7 @@ export const ChatDetail = memo(function ChatDetail({
     (approvalCount > 0 ||
       chat.activity === "waiting" ||
       chat.problem?.kind === "uncertain_delivery" ||
-      items?.some(
-        (item) => item.kind === "request" && item.state === "pending",
-      )),
+      pendingRequests.length > 0),
   );
   function closeSidebar() {
     if (detailsDocked) setDockedPreference(false);
@@ -3925,7 +3985,7 @@ export const ChatDetail = memo(function ChatDetail({
     // The transcript and Find share the active Main Chat's loaded turns.
     const loaded = mainItems(items);
     // A message just sent shows its turn starting at once (LIVE-6).
-    const display = effectiveChat(chat, items);
+    const display = asStarting(chat, loaded);
     return { items: loaded, parts: turns(loaded, display), chat: display };
   }, [chat, items]);
   const canFind = visible && !drawerOpen && !maximized && Boolean(snapshot);

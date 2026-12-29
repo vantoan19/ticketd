@@ -91,7 +91,7 @@ import type { Entry } from "@/lib/api/history";
 import { historyIcon } from "./history-icon";
 import { attribution } from "./ticket-source";
 import type { CreditedSubAgent } from "@/lib/api/credit";
-import { useChatRequests } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/chat-contexts";
 import { formatDateTime, plural } from "@/lib/format";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { revealFocusedInDetail, revealInDetail } from "./detail-scroll";

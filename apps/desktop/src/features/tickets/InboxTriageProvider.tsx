@@ -1,7 +1,9 @@
 import { useStatusLine } from "@/components/ui/use-status-line";
+import { useSteady } from "@/lib/steady";
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -29,11 +31,12 @@ export function InboxTriageProvider({
   const [wasInInboxVisit, setWasInInboxVisit] = useState(inInboxVisit);
   const [selection, setSelection] = useState<TriageSelection | null>(null);
   const selectionVersion = useRef(0);
-  const choose = (next: TriageSelection | null) => {
+  const getSelectionVersion = useCallback(() => selectionVersion.current, []);
+  const choose = useSteady((next: TriageSelection | null) => {
     selectionVersion.current += 1;
     if (next === null) onDismiss?.();
     setSelection(next);
-  };
+  });
   const [position, storePosition] = useState<{
     index: number;
     total: number;
@@ -64,21 +67,32 @@ export function InboxTriageProvider({
     setSelection(null);
     setPosition(null);
   }
-  return (
-    <InboxTriageContext
-      value={{
-        selection: active ? selection : null,
-        getSelectionVersion: () => selectionVersion.current,
-        line,
-        choose,
-        chatId: active && selection?.kind === "chat" ? selection.chat.id : null,
-        position,
-        setPosition,
-        adjacent,
-        registerWalk,
-      }}
-    >
-      {children}
-    </InboxTriageContext>
+  const activeSelection = active ? selection : null;
+  const chatId =
+    active && selection?.kind === "chat" ? selection.chat.id : null;
+  const value = useMemo(
+    () => ({
+      selection: activeSelection,
+      getSelectionVersion,
+      line,
+      choose,
+      chatId,
+      position,
+      setPosition,
+      adjacent,
+      registerWalk,
+    }),
+    [
+      activeSelection,
+      getSelectionVersion,
+      line,
+      choose,
+      chatId,
+      position,
+      setPosition,
+      adjacent,
+      registerWalk,
+    ],
   );
+  return <InboxTriageContext value={value}>{children}</InboxTriageContext>;
 }

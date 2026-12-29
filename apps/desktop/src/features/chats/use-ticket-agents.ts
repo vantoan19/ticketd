@@ -1,26 +1,13 @@
-import { use, useEffect, useEffectEvent, useMemo, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { useChatClient } from "@/features/chats/client";
-import { keepUnchanged } from "@/features/chats/model";
 import {
-  ChatFeatureContext,
-  TicketAgentDigestContext,
   useChatFeature,
-} from "@/features/chats/use-chats";
+  useTicketAgentDigest,
+} from "@/features/chats/chat-contexts";
 import type { TicketAgent } from "@/features/chats/ticket-agents";
+import { keepUnchanged } from "@/lib/workspace-reads";
 
-/** One host projection for the ticket-scanning views. Null until the host supplies one. */
-export function useTicketAgentDigest(): ReadonlyMap<
-  string,
-  TicketAgent[]
-> | null {
-  const shared = use(TicketAgentDigestContext);
-  // Reads the whole Chat context only where nothing gives the digest alone.
-  const agents =
-    shared === undefined
-      ? use(ChatFeatureContext).overview.ticket_agents
-      : shared;
-  return useMemo(() => (agents ? new Map(agents) : null), [agents]);
-}
+export { useTicketAgentDigest };
 
 /**
  * The agents at work on one ticket, kept current: refetched whenever the host

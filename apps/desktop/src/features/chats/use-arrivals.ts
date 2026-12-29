@@ -14,7 +14,7 @@ type Arrivals = {
 
 const NONE: Arrivals = { fresh: new Set(), drawn: new Set() };
 export const ArrivalsContext = createContext<Arrivals>(NONE);
-export const ChatPresentationVisible = createContext(true);
+export { ChatPresentationVisible } from "@/features/chats/chat-presentation-visible";
 
 type Tracker = {
   known: Set<string>;

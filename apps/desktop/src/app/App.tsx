@@ -59,7 +59,8 @@ import { SettingsStateProvider } from "@/features/settings/settings-state";
 import { client, type ContextGraph as GraphData } from "@/lib/api/client";
 import { countsClient, type SidebarCounts } from "@/lib/api/counts";
 import { InboxAttentionProvider } from "@/features/tickets/inbox-attention";
-import { LazyTicketPage } from "@/features/tickets/TicketDetails";
+import { LazyTicketPage } from "@/features/tickets/LazyTicketPage";
+import { LazyTicketDetails } from "@/features/tickets/LazyTicketDetails";
 import {
   setNewTicketHandler,
   type NewTicketSeed,
@@ -176,14 +177,15 @@ import {
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { MainObjectTabsProvider } from "@/features/tabs/MainObjectTabsProvider";
 import { createRecordTabExtension } from "@/features/tabs/record-tab-extension";
-import { useRunningTerminalOwners } from "@/features/tabs/owner-tabs-runtime";
+import { LazyMainObjectTabsPanel } from "@/features/tabs/LazyMainObjectTabsPanel";
+import { useRunningTerminalOwners } from "@/features/tabs/use-running-terminal-owners";
 import {
   useMainObjectTabs,
   type MainObjectTabsExtensions,
 } from "@/features/tabs/main-object-tabs-context";
 import type { RecordTabTarget } from "@/features/tabs/record-tab-navigation";
 import { useNativeTabsShortcut } from "@/features/tabs/use-tabs-shortcuts";
-import { ChatPresentationVisible } from "@/features/chats/use-arrivals";
+import { ChatPresentationVisible } from "@/features/chats/chat-presentation-visible";
 import {
   agentRouteKey,
   agentRouteOf,
@@ -196,7 +198,7 @@ import {
 } from "@/features/automations/navigation";
 import { WorkflowNavigation } from "@/features/workflow/navigation";
 import { useAutomationNotifications } from "@/features/automations/useAutomationNotifications";
-import { useChatRequests } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/chat-contexts";
 import { lazyView, type PreloadableView } from "./lazy-view";
 import { usePreparedView } from "./use-prepared-view";
 
@@ -304,7 +306,9 @@ const ChatsView = lazyView(() =>
   import("@/features/chats/ChatsView").then((module) => module.ChatsView),
 );
 const PREFETCHED = [
+  LazyTicketDetails,
   LazyTicketPage,
+  LazyMainObjectTabsPanel,
   CreateTicketDialog,
   CommandPalette,
   Inbox,
@@ -537,6 +541,10 @@ function AppContent() {
   const [newChatRequest, setNewChatRequest] = useState(0);
   // Menus and popovers opened in the content panel stay inside it (P3).
   const [contentPanel, setContentPanel] = useState<HTMLElement | null>(null);
+  const contentPanelHost = useMemo(
+    () => ({ current: contentPanel }),
+    [contentPanel],
+  );
   const [settingsSection, setSettingsPage] =
     useState<SettingsPageId>("appearance");
   const [syncSetupProvider, setSyncSetupProvider] = useState<SyncProvider>();
@@ -1732,9 +1740,7 @@ function AppContent() {
                                 >
                                   Skip to content
                                 </a>
-                                <StatusLineRegion
-                                  host={{ current: contentPanel }}
-                                >
+                                <StatusLineRegion host={contentPanelHost}>
                                   <UpdatePrompt
                                     // About already shows the update inline. While nothing
                                     // can be saved, the card waits for the Retry.

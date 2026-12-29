@@ -234,6 +234,7 @@ export type TranscriptActions = {
 };
 
 const noop = () => {};
+const EMPTY_TRANSCRIPT_REQUESTS: readonly TranscriptItem[] = [];
 
 const DELIVERY_CAPTION = {
   // Saved here is not the same as received there.
@@ -3011,7 +3012,9 @@ export function Transcript({
     ],
   );
   const subAgentBranch = useMemo(
-    () => agentBranches(chat.sub_agents, requests ?? []).branchOf,
+    () =>
+      agentBranches(chat.sub_agents, requests ?? EMPTY_TRANSCRIPT_REQUESTS)
+        .branchOf,
     [chat.sub_agents, requests],
   );
   const besideBoard = useContext(BoardChatContext);

@@ -55,7 +55,7 @@ import { StatusIcon } from "./StatusIcon";
 import { TicketCommandPicker } from "./TicketCommandPicker";
 import { statusWord } from "@/lib/statuses";
 import { LinkedChats } from "@/features/chats/LinkedChats";
-import { useLinkedChats } from "@/features/chats/use-chats";
+import { useLinkedChats } from "@/features/chats/chat-contexts";
 import type { AddableKind } from "./linked-work";
 import { useOpenTicket } from "./open-ticket";
 import { reminderSummary } from "./reminder-summary";

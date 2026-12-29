@@ -117,20 +117,34 @@ function boardLimitsOf(
   return any ? limits : undefined;
 }
 
+const READ_PAGES_CONCURRENCY = 4;
+
 /**
  * Reads the first `pages` pages of a result, PAGE_SIZE at a time (the core
  * caps one read at 100), stopping at a short page.
  */
 async function readPages(filter: FindFilter, pages: number) {
   const tickets: BrowseTicket[] = [];
-  for (let page = 0; page < pages; page++) {
-    const chunk = await client.findTicketRows({
-      ...filter,
-      offset: page * PAGE_SIZE,
-      limit: PAGE_SIZE,
-    });
-    tickets.push(...chunk);
-    if (chunk.length < PAGE_SIZE) break;
+  for (let start = 0; start < pages; start += READ_PAGES_CONCURRENCY) {
+    const end = Math.min(pages, start + READ_PAGES_CONCURRENCY);
+    const wave = await Promise.all(
+      Array.from({ length: end - start }, (_, index) =>
+        client.findTicketRows({
+          ...filter,
+          offset: (start + index) * PAGE_SIZE,
+          limit: PAGE_SIZE,
+        }),
+      ),
+    );
+    let short = false;
+    for (const chunk of wave) {
+      tickets.push(...chunk);
+      if (chunk.length < PAGE_SIZE) {
+        short = true;
+        break;
+      }
+    }
+    if (short) break;
   }
   // A ticket that moved between reads is listed once.
   return [...new Map(tickets.map((ticket) => [ticket.id, ticket])).values()];

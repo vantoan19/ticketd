@@ -8,7 +8,7 @@ import {
 import { useBackLayer } from "@/lib/back-layers";
 import { useSteady } from "@/lib/steady";
 import { StatusLineRegion } from "@/components/ui/status-line";
-import { TicketDetails } from "@/features/tickets/TicketDetails";
+import { LazyTicketDetails } from "@/features/tickets/LazyTicketDetails";
 import {
   Suspense,
   lazy,
@@ -71,7 +71,7 @@ import {
   mainObjectKey,
 } from "@/features/tabs/tabs-storage";
 import { MainObjectDetailsPopover } from "@/features/tabs/MainObjectWorkspace";
-import { MainObjectTabsPanel } from "@/features/tabs/MainObjectTabsPanel";
+import { LazyMainObjectTabsPanel } from "@/features/tabs/LazyMainObjectTabsPanel";
 import {
   MainObjectDocumentNavigationProvider,
   openDocumentInMainObjectTab,
@@ -82,7 +82,7 @@ import {
   MainObjectOwnerKeyContext,
   type RecordClickOptions,
 } from "@/features/tabs/record-tab-navigation";
-import { openBrowserTab } from "@/features/tabs/owner-tabs-runtime";
+import { openBrowserTab } from "@/features/tabs/open-browser-tab";
 import { useContainerWidth } from "@/features/tabs/use-container-width";
 import { useMainObjectDetailsState } from "@/features/tabs/use-main-object-details-state";
 import {
@@ -1554,7 +1554,7 @@ export function TicketWorkspaceView({
                         style={DETAIL_PANEL_STYLE}
                       >
                         <StatusLineRegion>
-                          <TicketDetails
+                          <LazyTicketDetails
                             key={besideTicket}
                             besidePane
                             selected={besideTicket}
@@ -1646,7 +1646,7 @@ export function TicketWorkspaceView({
           </aside>
         )}
       {planMainObjectActive && scopedPlan && planTabStore && (
-        <MainObjectTabsPanel
+        <LazyMainObjectTabsPanel
           owner={{
             kind: "plan",
             id: scopedPlan.id,

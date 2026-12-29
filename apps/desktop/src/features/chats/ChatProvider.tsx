@@ -7,14 +7,15 @@ import {
   type OpenRequest,
   type Stopping,
 } from "@/features/chats/client";
-import { keepUnchanged, stoppingText } from "@/features/chats/model";
+import { keepUnchanged } from "@/lib/workspace-reads";
+import { stoppingText } from "@/features/chats/stopping-text";
 import {
   ChatFeatureContext,
   ChatOverviewContext,
   ChatRequestsContext,
   NO_CHAT_OVERVIEW,
   TicketAgentDigestContext,
-} from "@/features/chats/use-chats";
+} from "@/features/chats/chat-contexts";
 import { discardChatDrafts } from "@/features/chats/drafts";
 import { SelectionAddToChat } from "@/features/chats/SelectionAddToChat";
 import { SelectionContextMenu } from "@/features/chats/SelectionContextMenu";

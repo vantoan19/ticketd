@@ -11,7 +11,7 @@ import { agentActivity } from "@/features/agents/activity";
 import { AgentFace } from "@/features/agents/AgentFace";
 import type { AgentRoute } from "@/features/agents/route";
 import { useAgentReads } from "@/features/agents/use-activity";
-import { useChatList } from "@/features/chats/use-chats";
+import { useChatList } from "@/features/chats/chat-contexts";
 import "@/features/agents/agents.css";
 
 const SHOWN = 3;

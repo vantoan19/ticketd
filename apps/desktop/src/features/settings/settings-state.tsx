@@ -86,6 +86,11 @@ export function SettingsStateProvider({
     (section?: SettingsRead, options?: { refreshPath?: boolean }) => {
       const set = (key: IndicatorSection, value: boolean | undefined) =>
         setNeedsSetup((current) => {
+          if (
+            current[key] === value &&
+            (value !== undefined || !(key in current))
+          )
+            return current;
           const next = { ...current };
           if (value === undefined) delete next[key];
           else next[key] = value;
@@ -142,12 +147,18 @@ export function SettingsStateProvider({
     const follow = () => {
       const checks = store.getChecks();
       setNeedsSetup((current) => {
-        const next = { ...current };
-        if (checks.phase === "idle" || checks.phase === "failed")
+        if (checks.phase === "idle" || checks.phase === "failed") {
+          if (!("agents" in current)) return current;
+          const next = { ...current };
           delete next.agents;
-        else if (checks.harnesses.length)
-          next.agents = chatNeedsSetup([...checks.harnesses]);
-        return next;
+          return next;
+        }
+        if (checks.harnesses.length) {
+          const nextValue = chatNeedsSetup([...checks.harnesses]);
+          if (current.agents === nextValue) return current;
+          return { ...current, agents: nextValue };
+        }
+        return current;
       });
     };
     follow();

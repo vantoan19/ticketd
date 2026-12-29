@@ -17,7 +17,7 @@ import { ChatStatus } from "@/features/chats/ChatStatus";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { statusLabel } from "@/features/chats/model";
 import { addQuote, NEW_CHAT } from "@/features/chats/quotes";
-import { useChatRequests } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/chat-contexts";
 import { BAR_HEIGHT } from "@/features/chats/selection-bar";
 import {
   ADD_TO_CHAT_REQUEST,

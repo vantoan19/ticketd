@@ -28,7 +28,7 @@ import {
   type SyncSettingsChange,
   type SyncStatus,
 } from "@/lib/sync-api";
-import { useNow } from "@/lib/use-now";
+import { useNowSelector } from "@/lib/use-now";
 import { SyncFailure as Failure } from "./SyncFailure";
 import { RailStep } from "./SyncRail";
 import { storageName } from "./storage-name";
@@ -115,11 +115,19 @@ export function SyncConnected({
 
 /** The one place a person looks for "is it working", and the fix when it is not. */
 function StatusRow({ status }: { status: SyncStatus }) {
-  const now = useNow();
+  const rowKey = useNowSelector((now) => {
+    const next = statusRow(status, now);
+    return `${next.tone}\0${next.label}\0${next.description}`;
+  });
+  const [tone, label, description] = rowKey.split("\0") as [
+    "positive" | "neutral" | "attention",
+    string,
+    string,
+  ];
+  const row = { tone, label, description };
   const { openReview } = useSyncStatus();
   const { busy, failure, run } = useCommand();
   const [disconnecting, setDisconnecting] = useState(false);
-  const row = statusRow(status, now);
   const copy = recoveryCopy(status);
   // Retrying cannot help until the profile is changed back, so the way out the message
   // names comes first, and Retry is for a person who did that.

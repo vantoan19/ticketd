@@ -103,7 +103,7 @@ import { syncReview, type ConflictSummary } from "@/lib/sync-review-api";
 import { InboxAttentionProvider } from "./inbox-attention";
 import { useInboxAttention } from "./use-inbox-attention";
 import { useChatClient, type ChatSummary } from "@/features/chats/client";
-import { useChatRequests } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/chat-contexts";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
 import { Count } from "@/components/ui/count";

@@ -21,7 +21,7 @@ import {
   type TicketAgent,
   type TicketAgentRequest,
 } from "@/features/chats/ticket-agents";
-import { useChatRequests } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/chat-contexts";
 import { agentTarget, openAgentChat } from "./ticket-agent-state";
 import "./ticket-agent-signal.css";
 
