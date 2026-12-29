@@ -1181,7 +1181,10 @@ impl Workspace {
             let outcome = workspace.execute_write(request)?;
             if let Some(id) = request_id {
                 write_scope::save_outcome(&workspace.connection, id, &canonical, &outcome)?;
-                if matches!(outcome, WriteResult::Today(_)) {
+                if let WriteResult::Today(ref change) = outcome
+                    && (change.previous_todo.as_ref() != Some(&change.todo)
+                        || change.previous_tick != change.tick)
+                {
                     workspace.remember_today_write(id)?;
                 }
             }
