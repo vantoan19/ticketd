@@ -97,7 +97,7 @@ use crate::linear::RESPONSE_LIMIT;
 use mcp::{
     Fault, InventoryClient, connection_changed, credential_error, discovery_timeout,
     initialize_fault, inventory, load_credential, safe_value, service_fault, unavailable,
-    unexpected, withheld,
+    unexpected, watch_binding, withheld,
 };
 use transport::{FirstEffect, GuardedClient, WriteDispatch};
 
@@ -416,16 +416,23 @@ impl RemoteRead {
         tokio::task::spawn_blocking(move || validate_input(&schema.input, &input))
             .await
             .map_err(|_| unavailable())??;
-        let response = line
-            .call_tool_once(
-                CallToolRequestParams::new(call.tool).with_arguments(call.input.clone()),
-            )
+        let request = line.call_tool_once(
+            CallToolRequestParams::new(call.tool).with_arguments(call.input.clone()),
+        );
+        let response = tokio::select! {
+            biased;
+            error = watch_binding(&pin.binding, permit) => return Err(error.into()),
+            response = request => response.map_err(service_fault)?,
+        };
+        if line.service().0.load(Ordering::Acquire) {
+            return Err(changed_tool().into());
+        }
+        let binding = pin.binding.clone();
+        tokio::task::spawn_blocking(move || binding.check_current())
             .await
-            .map_err(service_fault)?;
-        permit.check()?;
-        pin.binding
-            .check_current()
+            .map_err(|_| unavailable())?
             .map_err(|_| connection_changed())?;
+        permit.check()?;
         let CallToolResponse::Complete(response) = response else {
             return Err(unexpected().into());
         };

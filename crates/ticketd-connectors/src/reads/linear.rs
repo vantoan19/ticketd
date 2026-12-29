@@ -3,7 +3,6 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
 
 use rmcp::{
     RoleClient,
@@ -18,7 +17,7 @@ use ticketd_core::connector_setup::{
 use super::remote::{
     mcp::{
         Fault, InventoryClient, changed, connection_changed, credential_error, load_credential,
-        safe_value, service_fault, unavailable, unexpected, withheld,
+        safe_value, service_fault, unavailable, unexpected, watch_binding, withheld,
     },
     open_line,
 };
@@ -305,27 +304,6 @@ impl ReadServer for LinearRead {
                 Outcome::Tools(_) => Err(unavailable()),
             }
         })
-    }
-}
-
-async fn watch_binding(credentials: &Arc<LinearCredentials>, permit: &ReadPermit) -> ReadError {
-    // Renewal preserves the binding revision, so it does not end a line already
-    // in use. Disconnect and replacement end it even while waiting for a reply.
-    loop {
-        tokio::time::sleep(Duration::from_millis(400)).await;
-        if let Err(error) = permit.check() {
-            return error;
-        }
-        let credentials = credentials.clone();
-        match tokio::task::spawn_blocking(move || credentials.check_current()).await {
-            Ok(Err(
-                ConnectorCredentialError::SignInAgain | ConnectorCredentialError::Disconnected,
-            )) => {
-                return connection_changed();
-            }
-            Ok(_) => {}
-            Err(_) => return unavailable(),
-        }
     }
 }
 

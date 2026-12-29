@@ -4,7 +4,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use rmcp::{
     ClientHandler, RoleClient, ServiceError,
@@ -17,7 +17,7 @@ use ticketd_core::connector_setup::{
     ConnectorCredential, ConnectorCredentialError, ConnectorCredentials,
 };
 
-use super::super::ReadError;
+use super::super::{ReadError, ReadPermit};
 use crate::linear::{RESPONSE_LIMIT, TOOL_COUNT_LIMIT, TOOL_PAGE_LIMIT};
 
 pub(in crate::reads) fn connection_changed() -> ReadError {
@@ -291,5 +291,29 @@ pub(in crate::reads) fn discovery_timeout() -> ReadError {
         code: "timeout",
         why: "The service did not list its tools within 30 seconds.".into(),
         next: "Check the service and use --again to request another read.",
+    }
+}
+
+pub(in crate::reads) async fn watch_binding(
+    credentials: &Arc<ConnectorCredentials>,
+    permit: &ReadPermit,
+) -> ReadError {
+    // Renewal preserves the binding revision, so it does not end a line already
+    // in use. Disconnect and replacement end it even while waiting for a reply.
+    loop {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let credentials = credentials.clone();
+        match tokio::task::spawn_blocking(move || credentials.check_current()).await {
+            Ok(Err(
+                ConnectorCredentialError::SignInAgain | ConnectorCredentialError::Disconnected,
+            )) => {
+                return connection_changed();
+            }
+            Ok(_) => {}
+            Err(_) => return unavailable(),
+        }
+        if let Err(error) = permit.check() {
+            return error;
+        }
     }
 }
