@@ -3549,36 +3549,32 @@ const demoTicket = {
   status: "In progress",
 };
 
-test("a linked ticket whose title is the Chat's title shows its reference alone", async () => {
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: query === "(max-width: 560px)",
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-  }));
+test("the Chat header keeps the linked ticket reference compact and exposes its Project status", async () => {
   await open(
     one({
       id: "c1",
-      title: "Design the attachment review",
-      links: [demoTicket],
+      title: "Limiter",
+      links: [
+        {
+          ...demoTicket,
+          project_status: {
+            id: "status",
+            name: "Ready to verify",
+            color: "purple",
+          },
+        },
+        { ...demoTicket, id: "t15", reference: "T-15" },
+      ],
     }),
   );
-  const chip = within(
-    screen.getByRole("group", { name: "Linked records" }),
-  ).getByRole("button", { name: /^Open T-12/ });
-  expect(chip.textContent).toBe("T-12");
-});
-
-test("a linked ticket with another title keeps its title on the chip", async () => {
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: query === "(max-width: 560px)",
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-  }));
-  await open(one({ id: "c1", title: "Limiter", links: [demoTicket] }));
-  const chip = within(
-    screen.getByRole("group", { name: "Linked records" }),
-  ).getByRole("button", { name: /^Open T-12/ });
-  expect(chip.textContent).toBe("T-12Design the attachment review");
+  const chip = button("Open T-12 Design the attachment review");
+  expect(chip.textContent).toBe("T-12+1");
+  const user = userEvent.setup();
+  await user.hover(chip);
+  expect((await screen.findByRole("tooltip")).textContent).toContain(
+    "Design the attachment review · Ready to verify · 1 more in Details",
+  );
+  expect(screen.queryByRole("group", { name: "Linked records" })).toBeNull();
 });
 
 test("the header says the full title in a tooltip only while the title is cut", async () => {
@@ -8464,6 +8460,13 @@ test("searches linked ticket references and projects and filters visible Chats",
     { chat: chatState({ id: "third", title: "Storefront backlog" }) },
   ]);
   const list = within(screen.getByRole("list", { name: "Chats" }));
+  const filter = button("Filter Chats");
+  expect(filter.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByRole("radiogroup", { name: "Filter Chats" })).toBeNull();
+  const user = userEvent.setup();
+  filter.focus();
+  await user.keyboard("{Enter}");
+  expect(filter.getAttribute("aria-expanded")).toBe("true");
   fireEvent.click(button("Search Chats"));
   const search = screen.getByRole("searchbox", { name: "Search Chats" });
   fireEvent.change(search, { target: { value: " t-83 " } });
@@ -8488,6 +8491,13 @@ test("searches linked ticket references and projects and filters visible Chats",
   expect(screen.queryByRole("searchbox", { name: "Search Chats" })).toBeNull();
   expect(document.activeElement).toBe(button("Search Chats"));
   expect(list.getByRole("button", { name: /^Verify checkout/ })).toBeTruthy();
+  expect(list.queryByRole("button", { name: /^Release notes/ })).toBeNull();
+  const clear = button("Filter Chats");
+  clear.focus();
+  await user.keyboard("{Enter}");
+  expect(clear.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(clear);
+  expect(list.getByRole("button", { name: /^Release notes/ })).toBeTruthy();
 });
 
 test("pins a Chat above working Chats and removes the pin from its row menu", async () => {
@@ -8595,22 +8605,20 @@ test("keeps Find and linked records keyboard accessible in the compact header", 
   await user.keyboard("{Escape}");
   expect(document.activeElement).toBe(actions);
 
-  const strip = screen.getByRole("group", { name: "Linked records" });
-  expect(within(strip).getByRole("button", { name: /Open T-14/ })).toBeTruthy();
-  const more = within(strip).getByRole("button", {
-    name: "1 more linked record",
-  });
-  more.focus();
+  expect(button("Open T-14 Show the remaining wait time")).toBeTruthy();
+  expect(button("Tabs")).toBeTruthy();
+  const details = button(/^Details/);
+  details.focus();
   await user.keyboard("{Enter}");
-  const records = await screen.findByRole("dialog", { name: "Chat context" });
-  expect(within(records).getByRole("region", { name: "Folder" })).toBeTruthy();
+  const context = await screen.findByRole("button", { name: "Context" });
+  if (context.getAttribute("aria-expanded") !== "true") {
+    await user.click(context);
+  }
   expect(
-    within(records).getByRole("button", {
+    await screen.findByRole("button", {
       name: /Open the Document Login hardening spec/,
     }),
   ).toBeTruthy();
-  await user.keyboard("{Escape}");
-  expect(document.activeElement).toBe(more);
 });
 
 test("finds folded Steps and messages, wraps with Enter and restores focus on Escape", async () => {
@@ -8956,6 +8964,7 @@ test("filters Chats by All, Needs you, Active, and Unread via segmented control"
       </ChatClientContext>
     </TestReads>,
   );
+  fireEvent.click(button("Filter Chats"));
   const filters = within(
     screen.getByRole("radiogroup", { name: "Filter Chats" }),
   );
@@ -8999,7 +9008,7 @@ test("filters Chats by All, Needs you, Active, and Unread via segmented control"
   expect(visibleTitles()).toHaveLength(7);
 });
 
-test("T-UB709: groups Pinned, Needs you & Active (including Monitoring), and Settled while excluding child sub-agents", async () => {
+test("groups Pinned, Needs you, Working (including Monitoring), and Settled while excluding child sub-agents", async () => {
   const baseClient = createMockChatClient({
     chats: [
       {
@@ -9120,9 +9129,10 @@ test("T-UB709: groups Pinned, Needs you & Active (including Monitoring), and Set
   expect(entries()).toEqual([
     "Pinned (1)",
     "Pinned Chat",
-    "Needs you & Active (4)",
+    "Needs you (2)",
     "Approval Chat",
     "Failed Chat",
+    "Working (2)",
     "Working Chat",
     "Monitoring Chat",
     "Settled (1)",
@@ -9132,26 +9142,24 @@ test("T-UB709: groups Pinned, Needs you & Active (including Monitoring), and Set
   expect(list.queryByText("Not working")).toBeNull();
   expect(list.queryByText("Pinned Chats")).toBeNull();
 
-  // T-UB709: Active filter keeps Monitoring under "Needs you & Active", never "Not working" or "Settled".
+  // Active includes Monitoring in Working, together with live Chats.
+  fireEvent.click(button("Filter Chats"));
   fireEvent.click(screen.getByRole("radio", { name: "Active" }));
   expect(entries()).toEqual([
     "Pinned (1)",
     "Pinned Chat",
-    "Needs you & Active (3)",
+    "Needs you (1)",
     "Approval Chat",
+    "Working (2)",
     "Working Chat",
     "Monitoring Chat",
   ]);
   expect(list.queryByText("Not working")).toBeNull();
   expect(list.queryByText("Settled")).toBeNull();
 
-  // Needs you filter shows only attention-needed rows (approval/question/failed) under Needs you & Active.
+  // Needs you includes Chats with pending requests or unseen failures.
   fireEvent.click(screen.getByRole("radio", { name: "Needs you" }));
-  expect(entries()).toEqual([
-    "Needs you & Active (2)",
-    "Approval Chat",
-    "Failed Chat",
-  ]);
+  expect(entries()).toEqual(["Needs you (2)", "Approval Chat", "Failed Chat"]);
 });
 
 test("row titles keep one weight; only rows that need the reader are marked for attention", async () => {
@@ -9434,6 +9442,7 @@ test("filters requests to one Agent, together with the status filters, from the 
   await open(requestChats());
   const user = userEvent.setup();
 
+  await user.click(button("Filter Chats"));
   const picker = await screen.findByRole("button", { name: "Agent: All" });
   picker.focus();
   await user.keyboard("{Enter}");
@@ -9472,6 +9481,7 @@ test("says when the chosen Agent's Chat app cannot run on this computer", async 
   });
   const user = userEvent.setup();
 
+  await user.click(button("Filter Chats"));
   (await screen.findByRole("button", { name: "Agent: All" })).focus();
   await user.keyboard("{Enter}");
   await user.click(
@@ -9489,6 +9499,7 @@ test("the Chat you answered keeps its row under Needs you until another is opene
   await open(
     one({ id: "c1", title: "Limiter", activity: "waiting" }, [question]),
   );
+  fireEvent.click(button("Filter Chats"));
   fireEvent.click(screen.getByRole("radio", { name: "Needs you" }));
 
   fireEvent.click(await screen.findByRole("button", { name: /^Fail open/ }));
@@ -9506,28 +9517,30 @@ test.each([
     activity: "failed" as const,
     filter: null,
     expectedWhileOpen: [
-      "Needs you & Active",
+      "Needs you",
       "First failed",
       "Second failed",
+      "Working",
       "Working Chat",
       "Settled",
       "Settled Chat",
     ],
     expectedAfterFilterSwitch: {
       filter: "Needs you",
-      rows: ["Needs you & Active", "Second failed"],
+      rows: ["Needs you", "Second failed"],
     },
   },
   {
     name: "a failed Chat under Needs you",
     activity: "failed" as const,
     filter: "Needs you",
-    expectedWhileOpen: ["Needs you & Active", "First failed", "Second failed"],
+    expectedWhileOpen: ["Needs you", "First failed", "Second failed"],
     expectedAfterFilterSwitch: {
       filter: "All",
       rows: [
-        "Needs you & Active",
+        "Needs you",
         "Second failed",
+        "Working",
         "Working Chat",
         "Settled",
         "First failed",
@@ -9539,12 +9552,13 @@ test.each([
     name: "a failed Chat under Unread",
     activity: "failed" as const,
     filter: "Unread",
-    expectedWhileOpen: ["Needs you & Active", "First failed", "Second failed"],
+    expectedWhileOpen: ["Needs you", "First failed", "Second failed"],
     expectedAfterFilterSwitch: {
       filter: "All",
       rows: [
-        "Needs you & Active",
+        "Needs you",
         "Second failed",
+        "Working",
         "Working Chat",
         "Settled",
         "First failed",
@@ -9557,16 +9571,17 @@ test.each([
     activity: "interrupted" as const,
     filter: null,
     expectedWhileOpen: [
-      "Needs you & Active",
+      "Needs you",
       "First failed",
       "Second failed",
+      "Working",
       "Working Chat",
       "Settled",
       "Settled Chat",
     ],
     expectedAfterFilterSwitch: {
       filter: "Needs you",
-      rows: ["Needs you & Active", "Second failed"],
+      rows: ["Needs you", "Second failed"],
     },
   },
 ])(
@@ -9641,6 +9656,7 @@ test.each([
           item.textContent,
       );
     const openAndWaitSeen = async (client: ChatClient) => {
+      fireEvent.click(button("Filter Chats"));
       if (filter) fireEvent.click(screen.getByRole("radio", { name: filter }));
       const firstFailed = await screen.findByRole("button", {
         name: /^First failed/,
@@ -9675,10 +9691,11 @@ test.each([
     await waitFor(() =>
       expect(placement()).toEqual(
         filter
-          ? ["Needs you & Active", "Second failed"]
+          ? ["Needs you", "Second failed"]
           : [
-              "Needs you & Active",
+              "Needs you",
               "Second failed",
+              "Working",
               "Working Chat",
               "Settled",
               "First failed",
@@ -9753,7 +9770,7 @@ test("T-UB952: opening another Chat releases the held failed Chat into Settled",
     expect(row?.status.rank).toBe("idle");
   });
   expect(placement()).toEqual([
-    "Needs you & Active",
+    "Needs you",
     "First failed",
     "Second failed",
     "Settled",
@@ -9764,7 +9781,7 @@ test("T-UB952: opening another Chat releases the held failed Chat into Settled",
   await screen.findByRole("heading", { name: "Settled Chat" });
   await waitFor(() =>
     expect(placement()).toEqual([
-      "Needs you & Active",
+      "Needs you",
       "Second failed",
       "Settled",
       "First failed",
