@@ -1,18 +1,20 @@
 use std::collections::HashMap;
 use std::future::{Future, poll_fn};
+use std::io;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::task::Poll;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::task::{Context, Poll, ready};
 
 use futures::stream::{BoxStream, StreamExt};
 use reqwest::{
     Client,
-    header::{HeaderName, HeaderValue},
+    header::{HeaderMap, HeaderName, HeaderValue},
 };
 use rmcp::{
     model::{
-        ClientJsonRpcMessage, ClientRequest, ServerJsonRpcMessage, ServerNotification,
-        ServerRequest,
+        CallToolRequestParams, ClientJsonRpcMessage, ClientRequest, ServerJsonRpcMessage,
+        ServerNotification, ServerRequest,
     },
     transport::streamable_http_client::{
         SseError, StreamableHttpClient, StreamableHttpError, StreamableHttpPostResponse,
@@ -20,9 +22,14 @@ use rmcp::{
     },
 };
 use sse_stream::Sse;
-use ticketd_core::connector_setup::ConnectorCredentials;
+use ticketd_core::{connector_setup::ConnectorCredentials, plugins::ApprovalLease};
+use tokio::{task::JoinHandle, time::Instant};
 
-use super::super::{Input, ReadError, ReadPermit, changed_tool, remote::mcp::credential_error};
+mod http;
+use http::ToolPost;
+pub(super) use http::{ToolConnector, platform_connector};
+
+use super::super::{Input, ReadError, ReadPermit, changed_tool};
 
 type Headers = HashMap<HeaderName, HeaderValue>;
 type HttpError = StreamableHttpError<reqwest::Error>;
@@ -30,6 +37,8 @@ type HttpError = StreamableHttpError<reqwest::Error>;
 #[derive(Clone)]
 pub(in crate::reads) struct GuardedClient {
     pub client: Client,
+    pub tool_connector: ToolConnector,
+    pub default_headers: HeaderMap,
     pub permit: ReadPermit,
     pub credentials: Arc<ConnectorCredentials>,
     pub inventory_changed: Arc<AtomicBool>,
@@ -68,61 +77,63 @@ impl GuardedClient {
 
     async fn send<T>(
         &self,
-        call: Option<&rmcp::model::CallToolRequestParams>,
         request: impl Future<Output = Result<T, HttpError>> + Send,
     ) -> Result<T, HttpError> {
-        // Verify the approved copy before entering the Stop and Workspace
-        // guards. Keep the lease only through the request's first poll.
-        let mut approval = if self.adapter.folder().is_some() {
-            let adapter = self.adapter.clone();
-            let lease = tokio::task::spawn_blocking(move || {
-                adapter
-                    .folder()
-                    .and_then(crate::FolderRemote::approval_lease)
-            })
-            .await
-            .map_err(std::io::Error::other)?
-            .ok_or_else(|| std::io::Error::other(changed_tool()))?;
-            Some(lease)
-        } else {
-            None
+        // Lifecycle traffic uses reqwest. Tool POSTs have a separate fence at
+        // the accepted write because polling reqwest can still be connecting.
+        let mut approval = match self.approval() {
+            Some(approval) => Some(
+                approval
+                    .await?
+                    .ok_or_else(|| io::Error::other(changed_tool()))?,
+            ),
+            None => None,
         };
         let mut request = std::pin::pin!(request);
         let mut first_poll = true;
         poll_fn(|cx| {
-            if !first_poll {
+            if !std::mem::take(&mut first_poll) {
                 return request.as_mut().poll(cx);
             }
-            first_poll = false;
             let _approval = approval.take();
-            if let Some(call) = call
-                && let Some(write) = &self.write
+            match self
+                .permit
+                .while_connected(&self.credentials, || request.as_mut().poll(cx))
             {
-                if call.name == write.tool {
-                    return write.start(call, &self.inventory_changed, || {
-                        Some(request.as_mut().poll(cx))
-                    });
-                }
-                if !write.consume_status(call) {
-                    return Poll::Ready(Err(std::io::Error::other(changed_tool()).into()));
-                }
-            }
-            // A queued request must carry the original authorization to its
-            // first HTTP poll, even if Stop or Disconnect arrived meanwhile.
-            match self.permit.while_current(|| {
-                if call.is_some() && self.inventory_changed.load(Ordering::Acquire) {
-                    return Err(changed_tool());
-                }
-                self.credentials.check_current().map_err(credential_error)?;
-                Ok(request.as_mut().poll(cx))
-            }) {
-                Ok(Ok(result)) => result,
-                Ok(Err(error)) | Err(error) => {
-                    Poll::Ready(Err(std::io::Error::other(error).into()))
-                }
+                Ok(result) => result,
+                Err(error) => Poll::Ready(Err(io::Error::other(error).into())),
             }
         })
         .await
+    }
+
+    fn approval(&self) -> Option<JoinHandle<Option<ApprovalLease>>> {
+        self.adapter.folder()?;
+        let adapter = self.adapter.clone();
+        Some(tokio::task::spawn_blocking(move || {
+            adapter
+                .folder()
+                .and_then(crate::FolderRemote::approval_lease)
+        }))
+    }
+
+    fn tool_fence(&self, call: CallToolRequestParams) -> Result<ToolFence, HttpError> {
+        let dispatch = match &self.write {
+            Some(write) if call.name == write.tool => ToolDispatch::Change(write.clone()),
+            Some(write) => ToolDispatch::Status(
+                write.clone(),
+                write
+                    .consume_status(&call)
+                    .ok_or_else(|| io::Error::other(changed_tool()))?,
+            ),
+            None => ToolDispatch::Read,
+        };
+        Ok(ToolFence {
+            client: self.clone(),
+            call,
+            dispatch,
+            approval: None,
+        })
     }
 }
 
@@ -164,19 +175,32 @@ impl StreamableHttpClient for GuardedClient {
             },
             _ => None,
         };
-        let response = self
+        let response = if let Some(call) = call {
+            ToolPost {
+                uri,
+                message,
+                session: session_id,
+                auth: auth_header,
+                headers,
+                limits,
+            }
             .send(
-                call.as_ref(),
-                self.client.post_message_with_response_limits(
-                    uri,
-                    message,
-                    session_id,
-                    auth_header,
-                    headers,
-                    limits,
-                ),
+                self.tool_connector.clone(),
+                &self.default_headers,
+                self.tool_fence(call)?,
             )
-            .await?;
+            .await?
+        } else {
+            self.send(self.client.post_message_with_response_limits(
+                uri,
+                message,
+                session_id,
+                auth_header,
+                headers,
+                limits,
+            ))
+            .await?
+        };
         match response {
             StreamableHttpPostResponse::Sse(stream, session) => Ok(
                 StreamableHttpPostResponse::Sse(self.observe_stream(stream), session),
@@ -213,7 +237,6 @@ impl StreamableHttpClient for GuardedClient {
         headers: Headers,
     ) -> Result<(), HttpError> {
         self.send(
-            None,
             self.client
                 .delete_session(uri, session_id, auth_header, headers),
         )
@@ -233,7 +256,6 @@ impl StreamableHttpClient for GuardedClient {
         }
         let stream = self
             .send(
-                None,
                 self.client
                     .get_stream(uri, session_id, last_event_id, auth_header, headers),
             )
@@ -254,32 +276,85 @@ impl StreamableHttpClient for GuardedClient {
             return Err(std::io::Error::other(changed_tool()).into());
         }
         let stream = self
-            .send(
-                None,
-                self.client.get_stream_with_max_sse_event_size(
-                    uri,
-                    session_id,
-                    last_event_id,
-                    auth_header,
-                    headers,
-                    max_sse_event_size,
-                ),
-            )
+            .send(self.client.get_stream_with_max_sse_event_size(
+                uri,
+                session_id,
+                last_event_id,
+                auth_header,
+                headers,
+                max_sse_event_size,
+            ))
             .await?;
         Ok(self.observe_stream(stream))
     }
 }
 
-/// The only capability for one approved tool POST. The workspace fence
-/// encloses the first poll and is dropped before returning Pending.
+enum ToolDispatch {
+    Read,
+    Change(Arc<WriteDispatch>),
+    Status(Arc<WriteDispatch>, StatusPermit),
+}
+
+struct ToolFence {
+    client: GuardedClient,
+    call: CallToolRequestParams,
+    dispatch: ToolDispatch,
+    approval: Option<JoinHandle<Option<ApprovalLease>>>,
+}
+
+impl ToolFence {
+    fn poll_write(
+        &mut self,
+        cx: &mut Context<'_>,
+        send: impl FnOnce(&mut Context<'_>) -> Poll<io::Result<usize>>,
+    ) -> Poll<io::Result<usize>> {
+        if self.approval.is_none() {
+            self.approval = self.client.approval();
+        }
+        let _approval = if let Some(approval) = &mut self.approval {
+            let lease = ready!(Pin::new(approval).poll(cx)).map_err(io::Error::other)?;
+            self.approval = None;
+            Some(lease.ok_or_else(|| io::Error::other(changed_tool()))?)
+        } else {
+            None
+        };
+        let check_and_send = |deadline: Option<Instant>| {
+            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
+            }
+            if self.client.inventory_changed.load(Ordering::Acquire) {
+                return Poll::Ready(Err(io::Error::other(changed_tool())));
+            }
+            send(cx)
+        };
+        if let ToolDispatch::Change(write) = &self.dispatch {
+            return write.poll_write(&self.call, check_and_send);
+        }
+        let send_read = |deadline| {
+            self.client
+                .permit
+                .while_connected(&self.client.credentials, || check_and_send(deadline))
+                .unwrap_or_else(|error| Poll::Ready(Err(io::Error::other(error))))
+        };
+        if let ToolDispatch::Status(write, permit) = &self.dispatch {
+            write.with_status(permit, send_read)
+        } else {
+            send_read(None)
+        }
+    }
+}
+
+/// The final check runs on each attempt to write until the transport accepts
+/// bytes. An exact change is claimed only once by the owner of this capability.
 pub(in crate::reads) type FirstEffect =
-    Box<dyn FnOnce(&mut dyn FnMut()) -> Result<(), ReadError> + Send>;
+    Box<dyn FnMut(&mut dyn FnMut()) -> Result<(), ReadError> + Send>;
 
 pub(in crate::reads) struct WriteDispatch {
     tool: String,
     input: Input,
     first_effect: Mutex<DispatchState>,
-    status: Mutex<Option<(&'static str, Input)>>,
+    deadline: OnceLock<Instant>,
+    status: Mutex<Option<AllowedStatus>>,
 }
 
 enum DispatchState {
@@ -288,82 +363,110 @@ enum DispatchState {
     Rejected(ReadError),
 }
 
+struct AllowedStatus {
+    request: Option<(&'static str, Input)>,
+    permit: StatusPermit,
+}
+
+#[derive(Clone)]
+struct StatusPermit {
+    marker: Arc<()>,
+    deadline: Instant,
+}
+
 impl WriteDispatch {
     pub fn new(tool: &str, input: Input, effect: FirstEffect) -> Self {
         Self {
             tool: tool.to_owned(),
             input,
             first_effect: Mutex::new(DispatchState::Waiting(effect)),
+            deadline: OnceLock::new(),
             status: Mutex::new(None),
         }
     }
 
-    fn start<T>(
+    pub fn set_deadline(&self, deadline: Instant) {
+        let _ = self.deadline.set(deadline);
+    }
+
+    fn poll_write(
         &self,
-        call: &rmcp::model::CallToolRequestParams,
-        inventory_changed: &AtomicBool,
-        poll: impl FnOnce() -> Option<Poll<Result<T, HttpError>>>,
-    ) -> Poll<Result<T, HttpError>> {
+        call: &CallToolRequestParams,
+        send: impl FnOnce(Option<Instant>) -> Poll<io::Result<usize>>,
+    ) -> Poll<io::Result<usize>> {
         let mut state = self
             .first_effect
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let effect = match std::mem::replace(&mut *state, DispatchState::Started) {
-            DispatchState::Waiting(effect) => effect,
-            previous => {
-                *state = previous;
-                return Poll::Ready(Err(std::io::Error::other(changed_tool()).into()));
-            }
+        let DispatchState::Waiting(effect) = &mut *state else {
+            return Poll::Ready(Err(io::Error::other(changed_tool())));
         };
-        // The SDK supplies envelope metadata like progressToken. Its arguments
-        // must still be byte-for-byte equivalent as structured JSON.
-        if call.name != self.tool
-            || call.arguments.as_ref() != Some(&self.input)
-            || call.input_responses.is_some()
-            || call.request_state.is_some()
-            || inventory_changed.load(Ordering::Acquire)
-        {
+        // Envelope metadata like progressToken belongs to the SDK. The names
+        // and arguments must still match the approved structured JSON.
+        if !same_call(call, &self.tool, &self.input) {
             let error = changed_tool();
             *state = DispatchState::Rejected(error.clone());
-            return Poll::Ready(Err(std::io::Error::other(error).into()));
+            return Poll::Ready(Err(io::Error::other(error)));
         }
         let mut result = None;
-        let mut poll = Some(poll);
-        let dispatched = effect(&mut || {
-            if !inventory_changed.load(Ordering::Acquire)
-                && let Some(poll) = poll.take()
-            {
-                result = poll();
+        let mut send = Some(send);
+        let checked = effect(&mut || {
+            if let Some(send) = send.take() {
+                result = Some(send(self.deadline.get().copied()));
             }
         });
         if let Some(result) = result {
+            if matches!(result, Poll::Ready(Ok(count)) if count > 0) {
+                *state = DispatchState::Started;
+            }
             return result;
         }
-        let error = dispatched.err().unwrap_or_else(changed_tool);
+        let error = checked.err().unwrap_or_else(changed_tool);
         *state = DispatchState::Rejected(error.clone());
-        Poll::Ready(Err(std::io::Error::other(error).into()))
+        Poll::Ready(Err(io::Error::other(error)))
     }
 
-    pub fn allow_status(&self, tool: &'static str, input: Input) -> Result<(), ReadError> {
+    pub fn allow_status(
+        &self,
+        tool: &'static str,
+        input: Input,
+        deadline: Instant,
+    ) -> Result<(), ReadError> {
         let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
         if tool == self.tool || status.is_some() {
             return Err(changed_tool());
         }
-        *status = Some((tool, input));
+        *status = Some(AllowedStatus {
+            request: Some((tool, input)),
+            permit: StatusPermit {
+                marker: Arc::new(()),
+                deadline,
+            },
+        });
         Ok(())
     }
 
-    fn consume_status(&self, call: &rmcp::model::CallToolRequestParams) -> bool {
-        self.status
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-            .is_some_and(|(tool, input)| {
-                call.name == tool
-                    && call.arguments.as_ref() == Some(&input)
-                    && call.input_responses.is_none()
-                    && call.request_state.is_none()
-            })
+    fn consume_status(&self, call: &CallToolRequestParams) -> Option<StatusPermit> {
+        let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
+        let status = status.as_mut()?;
+        let (tool, input) = status.request.take()?;
+        same_call(call, tool, &input).then(|| status.permit.clone())
+    }
+
+    fn with_status(
+        &self,
+        permit: &StatusPermit,
+        send: impl FnOnce(Option<Instant>) -> Poll<io::Result<usize>>,
+    ) -> Poll<io::Result<usize>> {
+        let status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
+        if status
+            .as_ref()
+            .is_some_and(|status| Arc::ptr_eq(&status.permit.marker, &permit.marker))
+        {
+            send(Some(permit.deadline))
+        } else {
+            Poll::Ready(Err(io::Error::other(changed_tool())))
+        }
     }
 
     pub fn end_status(&self) {
@@ -387,6 +490,13 @@ impl WriteDispatch {
             }
         }
     }
+}
+
+fn same_call(call: &CallToolRequestParams, tool: &str, input: &Input) -> bool {
+    call.name == tool
+        && call.arguments.as_ref() == Some(input)
+        && call.input_responses.is_none()
+        && call.request_state.is_none()
 }
 
 #[cfg(test)]

@@ -182,7 +182,7 @@ use mcp::{
     initialize_fault, inventory, load_credential, safe_value, service_fault, unavailable,
     unexpected, watch_binding, withheld,
 };
-use transport::{FirstEffect, GuardedClient, WriteDispatch};
+use transport::{FirstEffect, GuardedClient, WriteDispatch, platform_connector};
 
 type RemoteLine = RunningService<RoleClient, InventoryClient>;
 
@@ -224,9 +224,10 @@ pub(super) async fn open_line(
         config = config.auth_header(secret.access_token());
     }
     config.retry_config = Arc::new(NeverRetry::default());
+    let default_headers = adapter.headers(secret)?;
     let client = Client::builder()
         .no_proxy()
-        .default_headers(adapter.headers(secret)?)
+        .default_headers(default_headers.clone())
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .connect_timeout(Duration::from_secs(5))
@@ -236,6 +237,8 @@ pub(super) async fn open_line(
         let transport = StreamableHttpClientTransport::with_client(
             GuardedClient {
                 client,
+                tool_connector: platform_connector().map_err(|_| unavailable())?,
+                default_headers,
                 permit: permit.clone(),
                 credentials,
                 inventory_changed: inventory_changed.clone(),
@@ -407,14 +410,15 @@ impl RemoteRead {
         }
         let schema = self.hidden_schema(tool, &pin.binding, inventory)?;
         let args = Input::new();
+        let deadline = tokio::time::Instant::now() + PROBE_TIMEOUT;
         let probe = async {
             check_input(schema.input.clone(), args.clone()).await?;
             if let Some(write) = write {
-                write.allow_status(tool, args.clone())?;
+                write.allow_status(tool, args.clone(), deadline)?;
             }
             complete_call(line, tool, args).await
         };
-        let result = tokio::time::timeout(PROBE_TIMEOUT, probe).await;
+        let result = tokio::time::timeout_at(deadline, probe).await;
         if let Some(write) = write {
             write.end_status();
         }
@@ -545,12 +549,16 @@ impl RemoteRead {
             return Delivery::Unsent(error.guidance());
         }
         let deadline = tokio::time::Instant::now() + super::READ_DEADLINE;
+        write.set_deadline(deadline);
         let result =
             tokio::time::timeout_at(deadline, call_once(&line, wire_tool, call.input.clone()))
                 .await;
         let (started, rejected) = write.finish();
         if !started {
-            return Delivery::Unsent(rejected.unwrap_or_else(unavailable));
+            let error = rejected
+                .or_else(|| result.ok().and_then(Result::err))
+                .unwrap_or_else(unavailable);
+            return Delivery::Unsent(error);
         }
         let Ok(Ok(mut value)) = result else {
             return Delivery::Unconfirmed;
@@ -581,7 +589,7 @@ impl RemoteRead {
             let next = async {
                 check_input(schema.input.clone(), poll.input.clone()).await?;
                 tokio::time::sleep(poll.delay.max(Duration::from_secs(1))).await;
-                write.allow_status(poll.tool, poll.input.clone())?;
+                write.allow_status(poll.tool, poll.input.clone(), deadline)?;
                 call_once(&line, poll.tool, poll.input).await
             };
             let response = tokio::time::timeout_at(deadline, next).await;
