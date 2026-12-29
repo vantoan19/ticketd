@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use ticketd_connectors::{
     Atlassian, Notion,
-    reads::{ChangeApproval, ReadAdmission, ReadBroker, ReadCaller, ReadServer, linear},
+    reads::{ChangeApproval, ReadAdmission, ReadBroker, ReadCaller, linear::LinearTools},
 };
 
 use crate::{
@@ -13,17 +13,13 @@ use crate::{
 };
 
 pub(crate) fn broker(open_workspace: OpenWorkspaceFn, changes_recovered: bool) -> Arc<ReadBroker> {
-    let servers = [(
-        linear::CONNECTOR,
-        Arc::new(linear::LinearRead::new(open_workspace.clone())) as Arc<dyn ReadServer>,
-    )]
-    .into();
+    let servers = std::collections::HashMap::new();
     #[cfg(debug_assertions)]
     let broker = {
         use ticketd_connectors::reads::development::Development;
         use ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR;
         let service = Arc::new(Development::default());
-        let mut servers: std::collections::HashMap<_, Arc<dyn ReadServer>> = servers;
+        let mut servers: std::collections::HashMap<_, Arc<dyn ticketd_connectors::reads::ReadServer>> = servers;
         servers.insert(DEVELOPMENT_CONNECTOR, service.clone());
         let broker = ReadBroker::new(open_workspace, servers);
         if changes_recovered {
@@ -37,7 +33,8 @@ pub(crate) fn broker(open_workspace: OpenWorkspaceFn, changes_recovered: bool) -
     Arc::new(
         broker
             .with_remote_connector(Arc::new(Notion), changes_recovered)
-            .with_remote_connector(Arc::new(Atlassian), changes_recovered),
+            .with_remote_connector(Arc::new(Atlassian), changes_recovered)
+            .with_remote_connector(Arc::new(LinearTools::default()), changes_recovered),
     )
 }
 

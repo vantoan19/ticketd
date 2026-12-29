@@ -1,0 +1,70 @@
+use crate::connector_calls::ReviewedConnectorTool;
+
+use super::{PluginConnectorId, ToolKind, ToolShape};
+
+pub const LINEAR_MCP_ADDRESS: &str = "https://mcp.linear.app/mcp";
+pub const LINEAR_CREATE_ISSUE: &str = "create_issue";
+
+pub struct LinearChangeTool {
+    pub name: &'static str,
+    pub wire: &'static str,
+    pub description: &'static str,
+    pub kind: ToolKind,
+    fields: &'static [&'static str],
+}
+
+impl LinearChangeTool {
+    pub fn supports(&self, input: &serde_json::Value) -> bool {
+        let Some(properties) = input.get("properties").and_then(serde_json::Value::as_object)
+        else {
+            return false;
+        };
+        self.fields.iter().all(|field| {
+            properties
+                .get(*field)
+                .and_then(|property| property.get("type"))
+                .and_then(serde_json::Value::as_str)
+                == Some("string")
+        })
+    }
+
+    pub fn reviewed(&self, shape: &ToolShape) -> ReviewedConnectorTool {
+        ReviewedConnectorTool::new(
+            PluginConnectorId::Linear.as_str(),
+            self.name,
+            self.description,
+            self.kind,
+            &serde_json::json!({ "input": shape.input, "output": shape.output }),
+        )
+    }
+}
+
+// Linear uses one MCP tool for both operations. Keep approval to create an
+// issue independent of approval to edit an existing one.
+pub const LINEAR_CHANGES: &[LinearChangeTool] = &[
+    LinearChangeTool {
+        name: LINEAR_CREATE_ISSUE,
+        wire: "save_issue",
+        description: "Create an issue",
+        kind: ToolKind::Change,
+        fields: &["team", "title", "description"],
+    },
+    LinearChangeTool {
+        name: "update_issue",
+        wire: "save_issue",
+        description: "Change an issue",
+        kind: ToolKind::Change,
+        fields: &["id", "title", "description"],
+    },
+    LinearChangeTool {
+        name: "create_comment",
+        wire: "save_comment",
+        description: "Add a comment",
+        kind: ToolKind::Send,
+        fields: &["issueId", "body"],
+    },
+];
+
+pub fn linear_change_tool(name: &str) -> Option<&'static LinearChangeTool> {
+    LINEAR_CHANGES.iter().find(|tool| tool.name == name)
+}

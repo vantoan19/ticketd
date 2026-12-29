@@ -25,7 +25,7 @@ use super::*;
 use crate::{
     ToolShape,
     reads::{
-        PreparedChange, ReadAdmission, ReadBroker, ReadCaller,
+        OpenWorkspace, PreparedChange, ReadAdmission, ReadBroker, ReadCaller, ReadServer,
         remote::{ChangePoll, RemoteConnector},
     },
 };
@@ -118,18 +118,17 @@ impl Fixture {
             let session = session.clone();
             Arc::new(move || session.workspace())
         };
-        let linear = Arc::new(LinearRead {
-            workspace: store.clone(),
-            address: address.into(),
-        });
-        let mut servers: std::collections::HashMap<&'static str, Arc<dyn ReadServer>> =
-            [(CONNECTOR, linear as Arc<dyn ReadServer>)].into();
+        let servers: std::collections::HashMap<&'static str, Arc<dyn ReadServer>> =
+            std::collections::HashMap::new();
+        #[cfg(debug_assertions)]
+        let mut servers = servers;
         #[cfg(debug_assertions)]
         servers.insert(
             "development",
             Arc::new(crate::reads::development::Development::default()),
         );
-        let broker = Arc::new(ReadBroker::new(store, servers));
+        let broker = Arc::new(ReadBroker::new(store, servers)
+            .with_remote_connector(Arc::new(LinearTools { address }), true));
         let caller = ReadAdmission {
             change_approval: None,
             unattended_refusal: None,

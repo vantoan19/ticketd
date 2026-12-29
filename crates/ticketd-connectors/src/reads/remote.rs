@@ -23,6 +23,22 @@ pub trait RemoteConnector: Send + Sync {
     fn change_tools(&self) -> Vec<ReadTool>;
     fn kind(&self, tool: &str) -> ToolKind;
 
+    fn wire_tool(&self, tool: &'static str) -> &'static str {
+        tool
+    }
+
+    fn disconnected_reads(&self) -> Vec<ReadTool> {
+        Vec::new()
+    }
+
+    fn discovered_tool(&self, tool: ReadTool, _schema: &ToolShape) -> ReadTool {
+        tool
+    }
+
+    fn shape_for_review(&self, shape: &ToolShape) -> Value {
+        json!({"input": shape.input, "output": shape.output})
+    }
+
     fn can_read_back(&self, _tool: &str) -> bool {
         false
     }
@@ -204,9 +220,10 @@ impl RemoteRead {
                 if tool.connector != id.as_str() {
                     return None;
                 }
+                let wire = self.adapter.wire_tool(tool.tool);
                 let schema = checked
                     .iter()
-                    .find(|saved| saved.name == tool.tool && saved.kind == kind)?;
+                    .find(|saved| saved.name == wire && saved.kind == kind)?;
                 self.adapter
                     .supports(tool.tool, &schema.input)
                     .then(|| (tool, schema.clone()))
@@ -228,7 +245,7 @@ impl RemoteRead {
                     tool.tool,
                     tool.description,
                     schema.kind,
-                    &json!({"input": schema.input, "output": schema.output}),
+                    &self.adapter.shape_for_review(&schema),
                 )
             })
             .collect()
@@ -270,7 +287,7 @@ impl RemoteRead {
     ) -> Vec<(ReadTool, ToolShape)> {
         self.selected(tools, binding.tools())
             .into_iter()
-            .filter(|(tool, saved)| verified_tool(tool.tool, saved, inventory))
+            .filter(|(tool, saved)| verified_tool(self.adapter.wire_tool(tool.tool), saved, inventory))
             .collect()
     }
 
@@ -395,7 +412,8 @@ impl RemoteRead {
         pin: CredentialPin,
         effect: FirstEffect,
     ) -> Delivery {
-        let write = Arc::new(WriteDispatch::new(tool, call.input.clone(), effect));
+        let wire_tool = self.adapter.wire_tool(tool);
+        let write = Arc::new(WriteDispatch::new(wire_tool, call.input.clone(), effect));
         let (line, inventory) = match open_line(
             self.adapter.address(),
             pin.binding.clone(),
@@ -431,7 +449,7 @@ impl RemoteRead {
         }
         let deadline = tokio::time::Instant::now() + super::READ_DEADLINE;
         let result =
-            tokio::time::timeout_at(deadline, call_once(&line, tool, call.input.clone())).await;
+            tokio::time::timeout_at(deadline, call_once(&line, wire_tool, call.input.clone())).await;
         let (started, rejected) = write.finish();
         if !started {
             return Delivery::Unsent(rejected.unwrap_or_else(unavailable));
@@ -444,10 +462,11 @@ impl RemoteRead {
             && let Some(poll) = self.adapter.poll_change(&value)
         {
             if remaining_polls == 0
+                || poll.tool == wire_tool
                 || self
                     .searchable_tools()
                     .iter()
-                    .any(|entry| entry.tool == poll.tool)
+                    .any(|entry| self.adapter.wire_tool(entry.tool) == poll.tool)
             {
                 return Delivery::Unconfirmed;
             }
@@ -514,7 +533,10 @@ impl RemoteRead {
         let tools = self.live(offered, &pin.binding, &inventory);
         let Some(call) = call else {
             return Ok(ResultOfRead::Tools(
-                tools.into_iter().map(|(tool, _)| tool).collect(),
+                tools
+                    .into_iter()
+                    .map(|(tool, schema)| self.adapter.discovered_tool(tool, &schema))
+                    .collect(),
             ));
         };
         let schema = tools
@@ -529,13 +551,12 @@ impl RemoteRead {
         tokio::task::spawn_blocking(move || validate_input(&schema.input, &input))
             .await
             .map_err(|_| unavailable())??;
-        let request = line.call_tool_once(
-            CallToolRequestParams::new(call.tool).with_arguments(call.input.clone()),
-        );
+        let request = CallToolRequestParams::new(self.adapter.wire_tool(call.tool))
+            .with_arguments(call.input.clone());
         let response = tokio::select! {
             biased;
             error = watch_binding(&pin.binding, permit) => return Err(error.into()),
-            response = request => response.map_err(service_fault)?,
+            response = line.call_tool_once(request) => response.map_err(service_fault)?,
         };
         if line.service().0.load(Ordering::Acquire) {
             return Err(changed_tool().into());
@@ -596,6 +617,24 @@ impl RemoteRead {
         self.attempt_read(&retry, Some(&first.secret), permit, call)
             .await
             .map_err(Fault::guidance)
+    }
+}
+
+async fn watch_binding(binding: &Arc<ConnectorCredentials>, permit: &ReadPermit) -> ReadError {
+    loop {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        if let Err(error) = permit.check() {
+            return error;
+        }
+        let binding = binding.clone();
+        match tokio::task::spawn_blocking(move || binding.check_current()).await {
+            Ok(Err(ticketd_core::connector_setup::ConnectorCredentialError::SignInAgain
+                | ticketd_core::connector_setup::ConnectorCredentialError::Disconnected)) => {
+                return connection_changed();
+            }
+            Ok(_) => {}
+            Err(_) => return unavailable(),
+        }
     }
 }
 
@@ -718,7 +757,9 @@ impl ReadServer for RemoteRead {
         Box::pin(async move {
             match self.run_read(permit, None).await {
                 Ok(ResultOfRead::Tools(tools)) => Ok(tools),
-                Err(error) if error.code == "disconnected" => Ok(Vec::new()),
+                Err(error) if error.code == "disconnected" => {
+                    Ok(self.adapter.disconnected_reads())
+                }
                 Err(error) => Err(error),
                 Ok(ResultOfRead::Answer(_)) => Err(unexpected()),
             }

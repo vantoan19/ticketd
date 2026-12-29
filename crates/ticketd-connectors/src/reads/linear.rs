@@ -1,32 +1,25 @@
-//! Live reads on the address-bound, reviewed Linear connection.
+//! Reviewed Linear requests and projections. The broker owns all service calls.
 
-use std::future::Future;
-use std::pin::Pin;
-use std::sync::Arc;
-
-use rmcp::{
-    RoleClient,
-    model::{CallToolRequestParams, CallToolResponse, Tool},
-    service::RunningService,
-};
 use serde_json::{Value, json};
-use ticketd_core::connector_setup::{
-    ConnectorCredential, ConnectorCredentialError, LinearCredentials,
-};
-
-use super::remote::{
-    mcp::{
-        Fault, InventoryClient, changed, connection_changed, credential_error, load_credential,
-        safe_value, service_fault, unavailable, unexpected, watch_binding, withheld,
+use ticketd_core::{
+    connector_calls::{ConnectorApprovalPreview, ConnectorChangePassage},
+    connector_setup::{
+        ConnectorId, LINEAR_CHANGES, LINEAR_CREATE_ISSUE, LINEAR_MCP_ADDRESS, PluginConnectorId,
+        ToolKind, ToolShape, linear_change_tool,
     },
-    open_line,
 };
+use url::Url;
+use uuid::Uuid;
+
 use super::{
-    Input, OpenWorkspace, PreparedRead, ReadAnswer, ReadError, ReadPermit, ReadServer, ReadTool,
+    ComparisonSource, Input, PreparedChange, PreparedRead, ReadAnswer, ReadError, ReadTool,
+    remote::{RemoteConnector, mcp::{changed, unexpected}},
 };
-use crate::{Linear, Server, ToolKind};
 
 pub const CONNECTOR: &str = "linear";
+const UPDATE: &str = "update_issue";
+const COMMENT: &str = "create_comment";
+const ISSUE: &str = "get_issue";
 
 struct KnownRead {
     name: &'static str,
@@ -46,7 +39,7 @@ const READS: &[KnownRead] = &[
         target: "issues",
     },
     KnownRead {
-        name: "get_issue",
+        name: ISSUE,
         description: "Read a Linear issue",
         target: "an issue",
     },
@@ -92,199 +85,103 @@ impl KnownRead {
     }
 }
 
-pub struct LinearRead {
-    workspace: Arc<OpenWorkspace>,
-    address: String,
+pub struct LinearTools {
+    address: &'static str,
 }
 
-impl LinearRead {
-    pub fn new(workspace: Arc<OpenWorkspace>) -> Self {
-        Self {
-            workspace,
-            address: Linear.address().into(),
-        }
-    }
-
-    async fn credentials(&self) -> Result<Arc<LinearCredentials>, ReadError> {
-        let workspace = self.workspace.clone();
-        let address = self.address.clone();
-        tokio::task::spawn_blocking(move || {
-            let workspace = workspace().map_err(|_| unavailable())?;
-            workspace
-                .read(|current| Ok(current.linear_credentials(&address)))
-                .map_err(|_| unavailable())?
-                .map(Arc::new)
-                .map_err(credential_error)
-        })
-        .await
-        .map_err(|_| unavailable())?
-    }
-
-    async fn attempt(
-        &self,
-        credentials: Arc<LinearCredentials>,
-        secret: &ConnectorCredential,
-        previous: Option<&ConnectorCredential>,
-        permit: &ReadPermit,
-        call: Option<&PreparedRead>,
-    ) -> Result<Outcome, Fault> {
-        let (line, tools) = open_line(
-            &self.address,
-            credentials.clone(),
-            secret,
-            previous,
-            permit,
-            None,
-        )
-        .await?;
-        let visible = reviewed(&credentials, tools);
-        let outcome = if let Some(call) = call {
-            tokio::select! {
-                biased;
-                result = watch_binding(&credentials, permit) => Err(result.into()),
-                result = dispatch(&line, visible, call, secret, previous) => result,
-            }
-        } else {
-            Ok(Outcome::Tools(visible))
-        };
-        // Cleanup has its own SDK deadline and must never turn a successful result into a failure.
-        let _ = line.cancel().await;
-        if outcome.is_ok() {
-            permit.check()?;
-            let current = tokio::task::spawn_blocking(move || credentials.check_current())
-                .await
-                .map_err(|_| unavailable())?;
-            current.map_err(|error| match error {
-                ConnectorCredentialError::SignInAgain | ConnectorCredentialError::Disconnected => {
-                    connection_changed()
-                }
-                other => credential_error(other),
-            })?;
-        }
-        outcome
-    }
-
-    async fn run(
-        &self,
-        credentials: Arc<LinearCredentials>,
-        permit: &ReadPermit,
-        call: Option<&PreparedRead>,
-    ) -> Result<Outcome, ReadError> {
-        permit.check()?;
-        let first = load_credential(credentials.clone(), None).await?;
-        match self
-            .attempt(credentials.clone(), &first, None, permit, call)
-            .await
-        {
-            Err(Fault::Unauthorized) => {
-                permit.check()?;
-                let new = load_credential(credentials.clone(), Some(first.clone())).await?;
-                permit.check()?;
-                self.attempt(credentials, &new, Some(&first), permit, call)
-                    .await
-                    .map_err(Fault::guidance)
-            }
-            Err(Fault::SessionEnded) => {
-                permit.check()?;
-                let new = load_credential(credentials.clone(), None).await?;
-                self.attempt(credentials, &new, Some(&first), permit, call)
-                    .await
-                    .map_err(Fault::guidance)
-            }
-            other => other.map_err(Fault::guidance),
-        }
+impl Default for LinearTools {
+    fn default() -> Self {
+        Self { address: LINEAR_MCP_ADDRESS }
     }
 }
 
-impl ReadServer for LinearRead {
-    fn tools(&self) -> Vec<ReadTool> {
-        READS
-            .iter()
-            .map(|tool| {
-                tool.offered(json!({
-                    "type": "object",
-                    "properties": {
-                        "id": {"type": "string"},
-                        "issueId": {"type": "string"},
-                        "query": {"type": "string"},
-                        "team": {"type": "string"},
-                        "project": {"type": "string"},
-                        "state": {"type": "string"},
-                        "assignee": {"type": "string"},
-                        "label": {"type": "string"},
-                        "cursor": {"type": "string"}
-                    }
-                }))
-            })
-            .collect()
+impl RemoteConnector for LinearTools {
+    fn id(&self) -> ConnectorId {
+        PluginConnectorId::Linear.into()
     }
 
-    fn policy_tools(
-        &self,
-        workspace: &ticketd_core::Workspace,
-    ) -> Vec<super::ReviewedConnectorTool> {
-        let Ok(Some(tools)) = workspace.linear_tool_inventory(&self.address) else {
-            return Vec::new();
-        };
-        READS
-            .iter()
-            .filter_map(|tool| {
-                let saved = tools
-                    .iter()
-                    .find(|saved| saved.name == tool.name && saved.kind == ToolKind::Read)?;
-                Some(tool.offered(saved.input.clone()).reviewed(ToolKind::Read))
-            })
-            .collect()
+    fn address(&self) -> &str {
+        self.address
     }
 
-    fn validate_policy_input(
-        &self,
-        workspace: &ticketd_core::Workspace,
-        input: &Input,
-        name: &str,
-    ) -> Result<(), ReadError> {
-        let schema = workspace
-            .linear_tool_inventory(&self.address)
-            .map_err(|_| unavailable())?
-            .and_then(|tools| tools.into_iter().find(|tool| tool.name == name))
-            .ok_or_else(changed)?;
-        validate_input(&schema.input, &Value::Object(input.clone()))
+    fn service(&self) -> &'static str {
+        "Linear"
     }
 
-    fn unavailable_policy(&self, workspace: &ticketd_core::Workspace) -> ReadError {
-        match workspace.linear_credentials(&self.address) {
-            Err(error) => credential_error(error),
-            Ok(_) => changed(),
-        }
+    fn read_tools(&self) -> Vec<ReadTool> {
+        READS.iter().map(|tool| tool.offered(json!({
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"}, "issueId": {"type": "string"},
+                "query": {"type": "string"}, "team": {"type": "string"},
+                "project": {"type": "string"}, "state": {"type": "string"},
+                "assignee": {"type": "string"}, "label": {"type": "string"},
+                "cursor": {"type": "string"}
+            }
+        }))).collect()
     }
 
-    fn discover<'a>(
-        &'a self,
-        permit: &'a ReadPermit,
-    ) -> Pin<Box<dyn Future<Output = Result<Vec<ReadTool>, ReadError>> + Send + 'a>> {
-        Box::pin(async move {
-            let credentials = match self.credentials().await {
-                Ok(credentials) => credentials,
-                Err(error) if error.code == "disconnected" => {
-                    // Let agents find the built-in tools a person can connect in this Chat.
-                    // We have no approved input schema until the person signs in.
-                    return Ok(READS.iter().map(|tool| tool.offered(Value::Null)).collect());
-                }
-                Err(error) => return Err(error),
+    fn change_tools(&self) -> Vec<ReadTool> {
+        LINEAR_CHANGES.iter().map(|tool| {
+            let (fields, required): (&[&str], &[&str]) = match tool.name {
+                LINEAR_CREATE_ISSUE => (&["team", "title", "description"], &["team", "title"]),
+                UPDATE => (&["id", "title", "description", "state"], &["id"]),
+                COMMENT => (&["issueId", "body"], &["issueId", "body"]),
+                _ => (&[], &[]),
             };
-            match self.run(credentials, permit, None).await? {
-                Outcome::Tools(tools) => Ok(tools),
-                Outcome::Answer(_) => Err(unavailable()),
+            let properties: Input = fields.iter().map(|field| {
+                ((*field).into(), json!({"type": "string"}))
+            }).collect();
+            ReadTool {
+                connector: CONNECTOR.into(),
+                tool: tool.name,
+                description: tool.description,
+                input: json!({"type":"object", "properties": properties,
+                    "required": required, "additionalProperties": false}),
             }
-        })
+        }).collect()
     }
 
-    fn prepare(&self, tool: &str, input: Input) -> Result<PreparedRead, ReadError> {
-        let tool = READS
-            .iter()
-            .find(|entry| entry.name == tool)
-            .ok_or_else(changed)?;
-        // Chat Steps save local labels only. Both arguments and service replies may contain secrets.
+    fn kind(&self, tool: &str) -> ToolKind {
+        linear_change_tool(tool).map_or(ToolKind::Read, |tool| tool.kind)
+    }
+
+    fn wire_tool(&self, tool: &'static str) -> &'static str {
+        linear_change_tool(tool).map_or(tool, |tool| tool.wire)
+    }
+
+    fn supports(&self, tool: &str, input: &Value) -> bool {
+        linear_change_tool(tool).is_none_or(|tool| tool.supports(input))
+    }
+
+    fn disconnected_reads(&self) -> Vec<ReadTool> {
+        // The permitted reads can be found before sign-in. Their schema is
+        // withheld until the server has matched the saved tool inventory.
+        READS.iter().map(|tool| tool.offered(Value::Null)).collect()
+    }
+
+    fn discovered_tool(&self, mut tool: ReadTool, schema: &ToolShape) -> ReadTool {
+        if schema.kind == ToolKind::Read {
+            tool.input = schema.input.clone();
+        }
+        tool
+    }
+
+    fn shape_for_review(&self, shape: &ToolShape) -> Value {
+        if shape.kind == ToolKind::Read {
+            // Keep existing choices on upgrading to the remote broker.
+            shape.input.clone()
+        } else {
+            json!({"input": shape.input, "output": shape.output})
+        }
+    }
+
+    fn can_read_back(&self, tool: &str) -> bool {
+        tool == UPDATE
+    }
+
+    fn prepare_read(&self, tool: &str, input: Input) -> Result<PreparedRead, ReadError> {
+        let tool = READS.iter().find(|entry| entry.name == tool).ok_or_else(changed)?;
         Ok(PreparedRead {
             tool: tool.name,
             target: tool.target.into(),
@@ -292,153 +189,162 @@ impl ReadServer for LinearRead {
         })
     }
 
-    fn read<'a>(
-        &'a self,
-        call: &'a PreparedRead,
-        permit: &'a ReadPermit,
-    ) -> Pin<Box<dyn Future<Output = Result<ReadAnswer, ReadError>> + Send + 'a>> {
-        Box::pin(async move {
-            let credentials = self.credentials().await?;
-            match self.run(credentials, permit, Some(call)).await? {
-                Outcome::Answer(answer) => Ok(answer),
-                Outcome::Tools(_) => Err(unavailable()),
+    fn prepare_change(&self, tool: &str, input: Input) -> Result<PreparedChange, ReadError> {
+        let tool = linear_change_tool(tool).ok_or_else(changed)?;
+        let (target, place, comparison, preview) = match tool.name {
+            LINEAR_CREATE_ISSUE => {
+                allowed(&input, &["team", "title", "description"])?;
+                let team = required(&input, "team")?;
+                let title = required(&input, "title")?;
+                let description = input.get("description").and_then(Value::as_str).unwrap_or_default();
+                (team.into(), team.into(), None, Some(ConnectorApprovalPreview::Page {
+                    title: title.into(), markdown: description.into(),
+                }))
             }
+            UPDATE => {
+                allowed(&input, &["id", "title", "description", "state"])?;
+                let id = issue_id(&input, "id")?;
+                if input.len() <= 1 {
+                    return Err(ReadError::invalid("Give a new title, description, or state."));
+                }
+                if input.contains_key("title") { required(&input, "title")?; }
+                if input.contains_key("state") { required(&input, "state")?; }
+                (id.into(), "Linear issues".into(), Some(ComparisonSource {
+                    tool: ISSUE,
+                    input: Input::from_iter([("id".into(), Value::String(id.into()))]),
+                }), None)
+            }
+            COMMENT => {
+                allowed(&input, &["issueId", "body"])?;
+                let issue = issue_id(&input, "issueId")?;
+                let body = required(&input, "body")?;
+                (issue.into(), "Linear issue comments".into(), None, Some(ConnectorApprovalPreview::Comment {
+                    markdown: body.into(),
+                }))
+            }
+            _ => return Err(changed()),
+        };
+        Ok(PreparedChange {
+            action: tool.description.into(), comparison, preview, place, target, input,
         })
     }
-}
 
-fn reviewed(credentials: &LinearCredentials, mut live: Vec<Tool>) -> Vec<ReadTool> {
-    live.sort_unstable_by(|a, b| a.name.cmp(&b.name));
-    if live.windows(2).any(|pair| pair[0].name == pair[1].name) {
-        return Vec::new();
-    }
-    READS
-        .iter()
-        .filter_map(|known| {
-            let approved = credentials
-                .tools()
-                .iter()
-                .find(|tool| tool.name == known.name)?;
-            let actual = live.iter().find(|tool| tool.name == known.name)?;
-            let actual_input = Value::Object((*actual.input_schema).clone());
-            if approved.kind != ToolKind::Read
-                || actual
-                    .annotations
-                    .as_ref()
-                    .and_then(|hints| hints.read_only_hint)
-                    == Some(false)
-                || approved.input != actual_input
-            {
-                return None;
-            }
-            Some(known.offered(actual_input))
-        })
-        .collect()
-}
-
-fn validate_input(schema: &Value, input: &Value) -> Result<(), ReadError> {
-    let valid = jsonschema::validator_for(schema)
-        .map_err(|_| changed())?
-        .is_valid(input);
-    if valid {
-        Ok(())
-    } else {
-        Err(ReadError::invalid(
-            "The input does not match the reviewed Linear tool schema.",
-        ))
-    }
-}
-
-async fn dispatch(
-    line: &RunningService<RoleClient, InventoryClient>,
-    tools: Vec<ReadTool>,
-    call: &PreparedRead,
-    secret: &ConnectorCredential,
-    previous: Option<&ConnectorCredential>,
-) -> Result<Outcome, Fault> {
-    let tool = tools
-        .iter()
-        .find(|tool| tool.tool == call.tool)
-        .ok_or_else(changed)?;
-    let input = Value::Object(call.input.clone());
-    if !safe_value(&input, secret, previous) {
-        return Err(withheld().into());
-    }
-    let schema = tool.input.clone();
-    tokio::task::spawn_blocking(move || validate_input(&schema, &input))
-        .await
-        .map_err(|_| unavailable())??;
-    let response = line
-        .call_tool_once(CallToolRequestParams::new(tool.tool).with_arguments(call.input.clone()))
-        .await
-        .map_err(service_fault)?;
-    let CallToolResponse::Complete(response) = response else {
-        return Err(unexpected().into());
-    };
-    if line.service().0.load(std::sync::atomic::Ordering::Acquire) {
-        return Err(changed().into());
-    }
-    if !safe_value(&response, secret, previous) {
-        return Err(withheld().into());
-    }
-    if response.is_error == Some(true) {
-        return Err(ReadError {
-            code: "service_refused",
-            why: "Linear could not complete this read.".into(),
-            next: "Check the inputs and the signed-in account’s access to the item.",
+    fn compare(&self, change: &PreparedChange, current: ReadAnswer) -> Result<Vec<ConnectorChangePassage>, ReadError> {
+        let issue: Value = serde_json::from_str(&current.text).map_err(|_| unexpected())?;
+        let id = issue_id(&change.input, "id")?;
+        if !matches_issue(&issue, id) {
+            return Err(unexpected());
         }
-        .into());
+        ["title", "description", "state"].into_iter().filter_map(|field| {
+            let after = change.input.get(field)?.as_str()?;
+            let before = match field {
+                "description" if issue.get(field) == Some(&Value::Null) => Some(""),
+                "state" => issue.get("status").and_then(Value::as_str)
+                    .or_else(|| issue.pointer("/state/name").and_then(Value::as_str)),
+                _ => issue.get(field).and_then(Value::as_str),
+            };
+            Some(before.map(|before| ConnectorChangePassage {
+                before: before.into(), after: after.into(),
+            }).ok_or_else(unexpected))
+        }).collect()
     }
-    let mut text = response
-        .content
-        .iter()
-        .filter_map(|part| part.as_text())
-        .map(|part| part.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    if text.is_empty() {
-        text = response
-            .structured_content
-            .as_ref()
-            .map(Value::to_string)
+
+    fn project_read(&self, call: &PreparedRead, result: Value) -> Result<ReadAnswer, ReadError> {
+        let text = text_content(&result);
+        let text = if text.is_empty() {
+            result.get("structuredContent").map(Value::to_string).ok_or_else(unexpected)?
+        } else {
+            text
+        };
+        Ok(ReadAnswer { text, link: None, target: issue_reference(call) })
+    }
+
+    fn project_change(&self, call: &PreparedChange, result: Value) -> Result<ReadAnswer, ReadError> {
+        let body = result.get("structuredContent").cloned()
+            .or_else(|| serde_json::from_str(&text_content(&result)).ok())
             .ok_or_else(unexpected)?;
+        let id = body.get("id").and_then(Value::as_str)
+            .filter(|id| Uuid::parse_str(id).is_ok()).ok_or_else(unexpected)?;
+        let comment = call.input.contains_key("issueId");
+        if !comment && call.input.get("id").and_then(Value::as_str).is_some_and(|id| !matches_issue(&body, id)) {
+            return Err(unexpected());
+        }
+        let identifier = body.get("identifier").and_then(Value::as_str).filter(|id| reference(id));
+        if !comment && identifier.is_none() {
+            return Err(unexpected());
+        }
+        let link = body.get("url").and_then(Value::as_str).and_then(linear_link);
+        Ok(ReadAnswer {
+            text: json!({"id": id, "identifier": identifier, "url": link}).to_string(),
+            link,
+            target: identifier.map(str::to_owned),
+        })
     }
-    if !safe_value(&text, secret, previous) {
-        return Err(withheld().into());
-    }
-    Ok(Outcome::Answer(ReadAnswer {
-        text,
-        link: None,
-        target: issue_reference(call),
-    }))
 }
 
-// Only the credential-checked argument of a completed read becomes a label.
+fn text_content(result: &Value) -> String {
+    result.get("content").and_then(Value::as_array).into_iter().flatten()
+        .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|part| part.get("text").and_then(Value::as_str))
+        .collect::<Vec<_>>().join("\n\n")
+}
+
+fn allowed(input: &Input, fields: &[&str]) -> Result<(), ReadError> {
+    if input.iter().any(|(name, value)| !fields.contains(&name.as_str()) || !value.is_string()) {
+        return Err(ReadError::invalid("Use only the fields shown for this Linear tool."));
+    }
+    Ok(())
+}
+
+fn required<'a>(input: &'a Input, field: &str) -> Result<&'a str, ReadError> {
+    input.get(field).and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| ReadError::invalid("Fill in the required fields for this Linear tool."))
+}
+
+fn issue_id<'a>(input: &'a Input, field: &str) -> Result<&'a str, ReadError> {
+    let id = required(input, field)?;
+    if Uuid::parse_str(id).is_err() && !reference(id) {
+        return Err(ReadError::invalid("Give a Linear issue identifier or UUID."));
+    }
+    Ok(id)
+}
+
+fn matches_issue(body: &Value, target: &str) -> bool {
+    match Uuid::parse_str(target) {
+        Ok(target) => body.get("id").and_then(Value::as_str)
+            .and_then(|id| Uuid::parse_str(id).ok()) == Some(target),
+        Err(_) => body.get("identifier").and_then(Value::as_str) == Some(target),
+    }
+}
+
+fn linear_link(value: &str) -> Option<String> {
+    let url = Url::parse(value).ok()?;
+    (url.scheme() == "https" && url.host_str() == Some("linear.app")
+        && url.username().is_empty() && url.password().is_none()
+        && url.port().is_none() && url.path().contains("/issue/"))
+        .then(|| url.to_string())
+}
+
+// Only a credential-checked issue reference becomes a persisted Step label.
 fn issue_reference(call: &PreparedRead) -> Option<String> {
     let field = match call.tool {
-        "get_issue" => "id",
+        ISSUE => "id",
         "list_comments" => "issueId",
         _ => return None,
     };
-    let reference = call.input.get(field)?.as_str()?;
-    let (prefix, number) = reference.split_once('-')?;
-    if !(1..=16).contains(&prefix.len())
-        || !(1..=12).contains(&number.len())
-        || !prefix.bytes().all(|byte| byte.is_ascii_uppercase())
-        || !number.bytes().all(|byte| byte.is_ascii_digit())
-    {
-        return None;
-    }
-    Some(if call.tool == "list_comments" {
-        format!("comments on {reference}")
-    } else {
-        reference.into()
+    let id = call.input.get(field)?.as_str()?;
+    reference(id).then(|| {
+        if call.tool == "list_comments" { format!("comments on {id}") } else { id.into() }
     })
 }
 
-enum Outcome {
-    Tools(Vec<ReadTool>),
-    Answer(ReadAnswer),
+fn reference(id: &str) -> bool {
+    id.split_once('-').is_some_and(|(prefix, number)| {
+        (1..=16).contains(&prefix.len()) && (1..=12).contains(&number.len())
+            && prefix.bytes().all(|byte| byte.is_ascii_uppercase())
+            && number.bytes().all(|byte| byte.is_ascii_digit())
+    })
 }
 
 #[cfg(test)]

@@ -180,6 +180,26 @@ pub(super) fn current_choice(db: &Connection, key: &ConnectorToolKey) -> Result<
         }))
 }
 
+pub(crate) fn setting_for_review(
+    db: &Connection,
+    reviewed: &ReviewedConnectorTool,
+) -> Result<Option<ConnectorToolSetting>, Error> {
+    Ok(stored(db, &reviewed.connector, &reviewed.tool)?
+        .filter(|row| row.active && row.kind == reviewed.kind.name() && row.shape == reviewed.shape)
+        .map(|row| ConnectorToolSetting {
+            key: ConnectorToolKey {
+                connector: reviewed.connector.clone(),
+                tool: reviewed.tool.clone(),
+                kind: reviewed.kind,
+                revision: row.revision,
+            },
+            description: reviewed.description.clone(),
+            choice: choice(reviewed.kind, row.choice.as_deref(), row.review.as_deref()),
+            review: row.review,
+            always_at: row.always_at,
+        }))
+}
+
 pub(crate) fn forget(db: &Connection, connector: &str) -> Result<(), Error> {
     db.execute(
         "DELETE FROM connector_tool_settings WHERE connector = ?1",
