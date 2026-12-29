@@ -367,26 +367,25 @@ fn plugin_agents(db: &Connection, prefix: &str) -> Result<Vec<PluginAgent>, Erro
              WHERE instr(value, ?1) = 1
          ) ORDER BY name, id",
     )?;
-    Ok(query
-        .query_map([&encode_id(prefix)], |row| {
-            Ok((
-                AffectedAutomationAgent {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                },
-                row.get::<_, bool>(2)?,
-                row.get::<_, String>(3)?,
-            ))
-        })?
-        .map(|row| {
-            let (agent, trashed, requests) = row?;
-            Ok(PluginAgent {
-                agent,
-                trashed,
-                requests: serde_json::from_str(&requests)?,
-            })
+    let rows = query.query_map([&encode_id(prefix)], |row| {
+        Ok((
+            AffectedAutomationAgent {
+                id: row.get(0)?,
+                name: row.get(1)?,
+            },
+            row.get::<_, bool>(2)?,
+            row.get::<_, String>(3)?,
+        ))
+    })?;
+    rows.map(|row| {
+        let (agent, trashed, requests) = row?;
+        Ok(PluginAgent {
+            agent,
+            trashed,
+            requests: serde_json::from_str(&requests)?,
         })
-        .collect::<Result<_, Error>>()?)
+    })
+    .collect()
 }
 
 pub(crate) fn plugin_affected_agents(
@@ -425,6 +424,11 @@ fn check_requested(db: &Connection, agent: &str, id: &str) -> Result<(), Error> 
 }
 
 fn approve_connector(db: &Connection, agent: &str, connector: &str) -> Result<(), Error> {
+    if !crate::connector_setup::storage::has_plugin_binding(db, connector)? {
+        return Err(Error::Chat(
+            "Connect this service in Settings → Plugins first.".into(),
+        ));
+    }
     db.execute(
         "INSERT INTO automation_connector_choices VALUES (?1, ?2, '', '')
          ON CONFLICT DO NOTHING",

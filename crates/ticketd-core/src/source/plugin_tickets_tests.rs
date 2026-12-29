@@ -402,6 +402,33 @@ fn removal_revokes_the_installation_and_keeps_imported_tickets() {
         .imported;
     assert_eq!(imported.len(), 1);
 
+    let plugin = &fixture.approved;
+    let server = &plugin.folder.servers[0];
+    let chosen = workspace
+        .program_connector_source_choices(plugin, server)
+        .unwrap()
+        .pop()
+        .unwrap();
+    let pending = workspace
+        .begin_program_connector_source_sign_in(
+            plugin.clone(),
+            server,
+            &chosen.id,
+            &chosen.revision,
+        )
+        .unwrap();
+    workspace
+        .complete_program_connector_sign_in(
+            pending,
+            &registry,
+            vec![],
+            Some(ProgramAccount {
+                id: "casey-123".into(),
+                name: "Casey".into(),
+            }),
+        )
+        .unwrap();
+
     let name = &fixture.approved.folder.name;
     let agent = workspace.create_new_automation_agent().unwrap();
     let connector =
@@ -418,7 +445,7 @@ fn removal_revokes_the_installation_and_keeps_imported_tickets() {
     let preview = workspace.preview_plugin_removal(&registry, name).unwrap();
     assert_eq!(preview.tickets, 1);
     assert_eq!(preview.agents.len(), 1);
-    assert_eq!(preview.agents[0].name, agent.name);
+    assert_eq!(preview.agents[0].name, agent.settings.name);
     workspace.remove_plugin(&registry, &preview).unwrap();
     assert_eq!(
         workspace.automation_connector_requests(&agent.id).unwrap()[0].connector,
@@ -434,6 +461,18 @@ fn removal_revokes_the_installation_and_keeps_imported_tickets() {
     let fresh = registry
         .add(registry.prepare(&fixture.approved.origin).unwrap())
         .unwrap();
+    let view = workspace
+        .folder_connector_view(&fresh, &fresh.folder.servers[0])
+        .unwrap();
+    assert_eq!(
+        view.status,
+        crate::connector_setup::PluginConnectorStatus::Disconnected
+    );
+    assert!(
+        workspace
+            .set_automation_connector(&agent.id, connector.as_str(), true)
+            .is_err()
+    );
     assert_ne!(fresh.approval_id(), preview.approval);
     assert!(workspace.remove_plugin(&registry, &preview).is_err());
     assert_eq!(registry.list().unwrap().len(), 1);

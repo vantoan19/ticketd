@@ -401,6 +401,18 @@ impl PluginRegistry {
         // Program shutdown and key writers may need the approval lock.
         drop(approval);
         self.end_for_removal(name).map_err(removal_error)?;
+        // Launches in another ticketd process observe revocation and release
+        // this lease only after their owned program has stopped.
+        let programs = self.approved.lock_programs(&id, true).map_err(|error| {
+            if error.kind() == io::ErrorKind::TimedOut {
+                removal_error("The plugin's programs are still stopping. Try removing it again.")
+            } else {
+                removal_error(error)
+            }
+        })?;
+        drop(programs);
+        remove_if_present(fs::remove_file(self.approved.program_lock_path(&id)))
+            .map_err(removal_error)?;
         unlink(&record.ticket_providers)?;
         self.remove_program_data(name).map_err(removal_error)?;
         let _approval = self.approved.lock_approvals(true).map_err(removal_error)?;
@@ -507,7 +519,7 @@ impl PluginRegistry {
         plugin: &str,
         server: &str,
         revision: &str,
-    ) -> Result<(ApprovedPlugin, ProgramDescriptor, File, PathBuf), StartError> {
+    ) -> Result<(ApprovedPlugin, ProgramDescriptor, File, File, PathBuf), StartError> {
         let id = plugin.replace('.', "-");
         if !valid_plugin_id(&id) {
             return Err(StartError::NotApproved);
@@ -529,9 +541,13 @@ impl PluginRegistry {
             .and_then(ServerEntry::program)
             .cloned()
             .ok_or(StartError::MissingServer)?;
+        let running = self
+            .approved
+            .lock_programs(&id, false)
+            .map_err(|_| StartError::NotApproved)?;
         let data = super::program_launch::data_folder(&registry, &id)
             .map_err(|_| StartError::NotStarted("The plugin data folder is unavailable.".into()))?;
-        Ok((approved, descriptor, approval, data))
+        Ok((approved, descriptor, approval, running, data))
     }
 
     fn read_program_record(

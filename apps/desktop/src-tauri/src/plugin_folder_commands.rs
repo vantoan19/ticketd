@@ -53,7 +53,7 @@ pub(crate) fn connector_views(
     let plugins = registry.list().map_err(failure)?;
     let workspace = crate::open_workspace()?;
     let mut views = Vec::new();
-    for plugin in plugins {
+    for plugin in plugins.into_iter().filter(|plugin| !plugin.removal_pending) {
         for entry in &plugin.folder.servers {
             let mut view = workspace.folder_connector_view(&plugin, entry)?;
             view.plugin_changes_pending = plugin.changes_pending;

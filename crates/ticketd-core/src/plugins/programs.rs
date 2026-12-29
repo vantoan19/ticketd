@@ -987,13 +987,13 @@ async fn connect(
     let generation = binding.approval.generation;
     let values = binding.values.clone();
     let redactions = redactions.clone();
-    let (mut child, generation, development) = tokio::time::timeout_at(
+    let (mut child, running, generation, development) = tokio::time::timeout_at(
         deadline.into(),
         tokio::task::spawn_blocking(move || {
             // Hold the approval lock across validation and OS process creation only.
             // An unrelated install or removal must not wait for the handshake.
             let path = program_launch::terminal_path();
-            let (approved, descriptor, _approval, data) =
+            let (approved, descriptor, _approval, running, data) =
                 registry.approved_program(&plugin, &server, &revision)?;
             if generation.is_some_and(|generation| generation != approved.generation) {
                 return Err(StartError::NotApproved);
@@ -1012,6 +1012,7 @@ async fn connect(
             }
             Ok((
                 launch.spawn().map_err(start_error)?,
+                running,
                 approved.generation,
                 approved.development,
             ))
@@ -1028,15 +1029,26 @@ async fn connect(
     };
     let wire = Arc::new(Wire::new(
         child,
+        running,
         Box::new(move || {
             approval_registry.lock_current_program(&approved_plugin, &approved_revision, generation)
         }),
     ));
-    let attempt = tokio::time::timeout_at(
-        deadline.into(),
-        program_wire::connect(handshake, stdout, stdin, Arc::clone(&wire)),
-    )
-    .await;
+    let mut polling = tokio::time::interval(APPROVAL_POLL);
+    let handshake = program_wire::connect(handshake, stdout, stdin, Arc::clone(&wire));
+    let connection = tokio::time::timeout_at(deadline.into(), handshake);
+    tokio::pin!(connection);
+    let attempt = loop {
+        tokio::select! {
+            result = &mut connection => break result,
+            _ = polling.tick() => {
+                if !wire.approval_current() {
+                    program_wire::shutdown(None, &wire).await;
+                    return Err(AttemptError::Start(StartError::NotApproved));
+                }
+            }
+        }
+    };
     match attempt {
         Ok(Ok(line)) => Ok((line, wire, generation, development)),
         result => {

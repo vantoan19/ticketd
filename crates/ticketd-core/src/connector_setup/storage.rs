@@ -152,6 +152,18 @@ impl Snapshot {
     }
 }
 
+pub(crate) fn has_plugin_binding(db: &Connection, connector: &str) -> Result<bool, Error> {
+    if !connector.starts_with("plugin:") {
+        return Ok(true);
+    }
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM connector_sign_ins WHERE connector = ?1 AND field = 'binding'
+            AND json_type(plain, '$.folder') = 'array')",
+        [connector],
+        |row| row.get(0),
+    )?)
+}
+
 pub(crate) fn remove_plugin_sign_ins(db: &Connection, prefix: &str) -> Result<Vec<Uuid>, Error> {
     let mut statement = db.prepare(
         "SELECT DISTINCT reference FROM connector_sign_ins
