@@ -402,6 +402,52 @@ fn workspace_status_commands_preview_and_update_unlinked_tickets() {
 }
 
 #[test]
+fn workspace_field_promote_keeps_the_id_and_a_project_ticket_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("w.sqlite3");
+    let json = |args: &[&str]| -> serde_json::Value {
+        let output = run(&workspace, args, "");
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let project = json(&[
+        "project",
+        "create",
+        "Campaign",
+        dir.path().to_str().unwrap(),
+    ]);
+    let project = project["id"].as_str().unwrap();
+    let original = json(&[
+        "project",
+        "field",
+        "add",
+        project,
+        "Budget",
+        "--type",
+        "number",
+        "--on-cards",
+    ]);
+    let ticket = json(&[
+        "create",
+        "Budget the campaign",
+        "--project",
+        project,
+        "--field",
+        "Budget=200",
+    ]);
+    let reference = ticket["reference"].as_str().unwrap();
+    let promoted = json(&["workspace", "field", "promote", project, "Budget"]);
+    assert_eq!(promoted["id"], original[0]["id"]);
+    assert_eq!(promoted["workspace"], true);
+    assert_eq!(promoted["on_cards"], true);
+    assert_eq!(json(&["show", reference])["fields"], ticket["fields"]);
+    assert_eq!(
+        json(&["create", "Budget the next project", "--field", "Budget=300"])["fields"][0]["value"],
+        300
+    );
+}
+
+#[test]
 fn project_field_commands_exclude_and_restore_an_inherited_field_without_losing_its_value() {
     let dir = tempfile::tempdir().unwrap();
     let workspace = dir.path().join("w.sqlite3");

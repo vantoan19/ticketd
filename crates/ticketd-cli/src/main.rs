@@ -2183,6 +2183,8 @@ struct FieldOptionRestore {
 
 #[derive(Subcommand)]
 enum WorkspaceFieldCommand {
+    /// Make an existing Project field available across the Workspace and keep its values
+    Promote { project: String, field: String },
     /// Add or change a choice field's options
     Option {
         #[command(subcommand)]
@@ -4606,6 +4608,9 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     serde_json::to_string(&removal)?
                 }
                 WorkspaceFieldCommand::Restore { field } => serde_json::to_string(&workspace.restore_workspace_field(&field)?)?,
+                WorkspaceFieldCommand::Promote { project, field } => {
+                    serde_json::to_string(&workspace.promote_project_field(&project, &field)?)?
+                }
                 WorkspaceFieldCommand::Option { command } => match command {
                     WorkspaceOptionCommand::Add(FieldOptionAdd { field, name, color, before, after }) => serde_json::to_string(
                         &workspace.add_workspace_field_option(&field, &name, color, status_place(&before, &after))?,

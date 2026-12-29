@@ -2390,17 +2390,10 @@ impl SyncRecord {
                     "a Workspace placement cannot contain Project overrides",
                 ));
             }
-            let Some((project, field)) =
-                text(&self.fields, "project").zip(text(&self.fields, "field"))
-            else {
+            if text(&self.fields, "project").is_none() || text(&self.fields, "field").is_none() {
                 return Err(bad("field overrides require a Project field placement"));
-            };
-            let inherited = present(&self.fields, "inherited").is_some();
-            if inherited && crate::fields::project_placement_id(project, field) != self.id {
-                return Err(bad(
-                    "an inherited field requires the Project's placement GUID",
-                ));
             }
+            let inherited = present(&self.fields, "inherited").is_some();
             if (self.fields.contains_key("cards_override")
                 || self.fields.contains_key("types_override"))
                 && !inherited
@@ -4324,7 +4317,9 @@ impl Apply<'_> {
                     "an inherited field placement cannot become a private field",
                 ));
             }
-            if project_field_overrides(&current.fields)
+            if (project_field_overrides(&current.fields)
+                || (current.fields.contains_key("project")
+                    && project_field_overrides(&record.fields)))
                 && ["project", "field"]
                     .iter()
                     .any(|key| current.fields.get(*key) != record.fields.get(*key))
