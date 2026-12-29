@@ -687,7 +687,11 @@ impl RemoteRead {
             error = watch_binding(&pin.binding, permit) => return Err(error.into()),
             response = line.call_tool_once(request) => response.map_err(|error| match error {
                 ServiceError::McpError(error) if self.adapter.folder().is_some() => {
-                    program::service_read_fault(ReadFault::from_message(&error.message, None)).into()
+                    let delay = error.data.as_ref()
+                        .and_then(|data| data.get("retryAfter"))
+                        .and_then(Value::as_u64)
+                        .map(Duration::from_secs);
+                    program::service_read_fault(ReadFault::from_message(&error.message, delay)).into()
                 }
                 error => service_fault(error),
             })?,

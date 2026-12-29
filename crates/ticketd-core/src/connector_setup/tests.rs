@@ -162,6 +162,85 @@ async fn the_latest_connector_choice_wins_and_displaced_keys_are_cleaned_up() {
     assert!(keychain.entries.lock().unwrap().is_empty());
 }
 
+#[test]
+fn program_sign_in_distinguishes_locked_and_removed_keys() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("program");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(
+        folder.join("plugin.json"),
+        r#"{
+        "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+        "name": "program"
+    }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join("mcp.json"),
+        r#"{
+        "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+        "mcpServers": {
+            "fixture": {
+                "type": "stdio",
+                "command": "fixture",
+                "extensions": {"dev.ticketd": {
+                    "signIn": {"API_TOKEN": {"title": "API token", "secret": true}}
+                }}
+            }
+        }
+    }"#,
+    )
+    .unwrap();
+    let registry = ExtensionRegistry::new(root.path().join("extensions")).plugins();
+    let plugin = registry.add(registry.prepare(&folder).unwrap()).unwrap();
+    let server = &plugin.folder.servers[0];
+    let keychain = Arc::new(MemoryKeychain::default());
+    let mut workspace = open(&root.path().join("workspace.sqlite3"), &keychain);
+    let pending = workspace
+        .begin_program_connector_sign_in(
+            plugin.clone(),
+            server,
+            BTreeMap::from([("API_TOKEN".into(), PLANTED.into())]),
+        )
+        .unwrap();
+    let connected = workspace
+        .complete_program_connector_sign_in(pending, &registry, Vec::new(), None)
+        .unwrap();
+    assert_eq!(connected.status, PluginConnectorStatus::Connected);
+
+    *keychain.locked.lock().unwrap() = true;
+    assert!(matches!(
+        workspace.program_connector_sign_in(&plugin, server),
+        Err(Error::ConnectorSignIn(ConnectorFailure::KeychainLocked(_)))
+    ));
+    assert_eq!(
+        workspace
+            .folder_connector_view(&plugin, server)
+            .unwrap()
+            .status,
+        PluginConnectorStatus::KeychainLocked
+    );
+
+    *keychain.locked.lock().unwrap() = false;
+    let restored = workspace
+        .program_connector_sign_in(&plugin, server)
+        .unwrap();
+    assert_eq!(restored.given().secrets["API_TOKEN"], PLANTED);
+
+    keychain.entries.lock().unwrap().clear();
+    assert!(matches!(
+        workspace.program_connector_sign_in(&plugin, server),
+        Err(Error::ConnectorSignIn(ConnectorFailure::ProgramKeyMissing))
+    ));
+    assert_eq!(
+        workspace
+            .folder_connector_view(&plugin, server)
+            .unwrap()
+            .status,
+        PluginConnectorStatus::SignInAgain
+    );
+}
+
 #[tokio::test]
 async fn locked_keychain_does_not_end_the_sign_in_and_retries_deletion_on_reopen() {
     let root = tempfile::tempdir().unwrap();
