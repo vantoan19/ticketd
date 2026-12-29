@@ -1595,14 +1595,13 @@ button.chat-steps:hover .chat-step-command {
   border-bottom-right-radius: var(--radius-panel);
 }
 .chat-subagent-badge {
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--border);
   color: var(--icon-foreground);
 }
 .chat-subagent-title {
   color: var(--foreground);
-  font-weight: 500;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 400;
 }
 .chat-subagent .chat-step-suffix {
   font-variant-numeric: tabular-nums;
@@ -1612,9 +1611,6 @@ button.chat-steps:hover .chat-step-command {
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
   font-variant-numeric: tabular-nums;
-}
-.chat-subagent-right .chat-chevron {
-  opacity: 1;
 }
 .chat-subagent-right [data-outcome] {
   font-weight: 500;
@@ -1687,13 +1683,14 @@ button.chat-steps:hover .chat-step-command {
   border-left: 2px solid var(--input);
 }
 .chat-subagent-brief {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-panel);
-  background: var(--surface);
+  border: 0;
+  border-radius: var(--radius-panel) var(--radius-panel) var(--radius-segment)
+    var(--radius-panel);
+  background: var(--recessed);
 }
 .chat-subagent-brief .chat-brief-text {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
 }
 .chat-brief-source {
   color: var(--muted-foreground);
@@ -1790,11 +1787,10 @@ button.chat-steps:hover .chat-step-command {
   box-shadow: none;
   opacity: 1;
 }
-.chat-subagent-detail,
-.chat-subagent-model {
+.chat-subagent-detail {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
 }
 .chat-subagent-detail[data-tone="error"] {
   color: var(--error-foreground);
@@ -1869,17 +1865,18 @@ button.chat-steps:hover .chat-step-command {
 .chat-tray-whisper .chat-plan-pill .chat-plan-pill-now {
   color: var(--disabled-foreground);
 }
-/* The running work pills: recessed chips at the UI size. */
+/* The running work pills gain a recessed surface on interaction. */
 .chat-tray-whisper.chat-running .chat-plan-pill {
   border-radius: var(--radius);
-  background: var(--recessed);
-  color: var(--foreground);
+  background: transparent;
+  color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
 .chat-tray-whisper.chat-running .chat-plan-pill:hover,
 .chat-tray-whisper.chat-running .chat-plan-pill[aria-expanded="true"] {
-  background: var(--accent);
+  background: var(--recessed);
+  color: var(--foreground);
 }
 .chat-tray-whisper.chat-running .chat-plan-pill .chat-plan-pill-now {
   color: var(--muted-foreground);
@@ -1890,41 +1887,6 @@ button.chat-steps:hover .chat-step-command {
 .chat-tray-whisper.chat-running .chat-task-clock[data-clock] {
   font-family: inherit;
   font-size: inherit;
-}
-.chat-subagent-pill-ref {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-}
-.chat-subagent-list {
-  list-style: none;
-}
-.chat-subagent-list li {
-  border-radius: var(--radius);
-}
-.chat-subagent-list li:hover,
-.chat-subagent-list li:has(:focus-visible) {
-  background: var(--accent);
-}
-.chat-subagent-item {
-  text-align: left;
-  color: var(--foreground);
-}
-.chat-subagent-item .chat-subagent-time {
-  color: var(--muted-foreground);
-  font-variant-numeric: tabular-nums;
-}
-.chat-subagent-list li > [data-size="icon-row-action"] {
-  visibility: hidden;
-}
-.chat-subagent-list li:hover > [data-size="icon-row-action"],
-.chat-subagent-list li:focus-within > [data-size="icon-row-action"] {
-  visibility: visible;
-}
-@media (hover: none) {
-  .chat-subagent-list li > [data-size="icon-row-action"] {
-    visibility: visible;
-  }
 }
 .chat-started {
   color: var(--muted-foreground);
@@ -2332,25 +2294,10 @@ button.chat-steps:hover .chat-step-command {
 }
 
 /* Background tasks: the tray pill's list. */
-.chat-task-head,
-.chat-task-group,
 .chat-task-note {
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
-  font-variant-numeric: tabular-nums;
-}
-.chat-task-depth {
-  font-family: var(--font-mono);
-}
-.chat-task-depth {
-  background: var(--recessed);
-}
-.chat-task-group {
-  box-shadow: inset 0 1px 0 var(--group-hairline);
-}
-.chat-task-note {
-  box-shadow: inset 0 1px 0 var(--group-hairline);
 }
 .chat-task-name[data-command] {
   font-family: var(--font-mono);

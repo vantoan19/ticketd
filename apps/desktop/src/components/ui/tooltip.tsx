@@ -165,6 +165,7 @@ function Tooltip({
   openOnPress = false,
   deferKeyboardFocus = false,
   focusTarget,
+  allowPopoverFocus = false,
   fallbackSide = "top",
 }: {
   content: React.ReactNode;
@@ -172,6 +173,8 @@ function Tooltip({
   side?: Side;
   /** The side outside any TooltipSide region: top for inline items. */
   fallbackSide?: Side;
+  /** Lets a compact list row reveal overflow on keyboard focus within its popover. */
+  allowPopoverFocus?: boolean;
   align?: "start" | "center" | "end";
   children: React.ReactElement;
   /** Keeps the label closed (for example while the control is being dragged). */
@@ -228,7 +231,9 @@ function Tooltip({
     const openFromFocus = () => {
       if (
         focusFromNavigation(true) &&
-        !inDialog(target) &&
+        (!inDialog(target) ||
+          (allowPopoverFocus &&
+            target.closest('[data-slot="popover-content"]'))) &&
         !coveredByOverlay(target)
       ) {
         measure(anchor);
@@ -244,7 +249,7 @@ function Tooltip({
       target.removeEventListener("blur", close);
       target.removeEventListener("click", close);
     };
-  }, [disabled, empty, focusTarget, measure]);
+  }, [allowPopoverFocus, disabled, empty, focusTarget, measure]);
   React.useEffect(() => {
     if (!open) return;
     const observer = new MutationObserver(() => {

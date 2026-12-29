@@ -44,7 +44,7 @@ export function Disclosure({
   count?: number | string;
   /** 12 in a dense inspector. */
   iconSize?: 12 | 14;
-  variant?: "gutter" | "caption";
+  variant?: "gutter" | "caption" | "compact-list";
   defaultOpen?: boolean;
   closeOnEscape?: boolean;
   triggerRef?: RefObject<HTMLButtonElement | null>;
