@@ -202,7 +202,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 ### Today
 
-**Today** is the daily work list. Its day starts at 04:00 on the local computer.
+**Today** is the daily work list and the first Destination. Its day starts at 04:00 on the local computer. **Ready** and **In progress** are counted filters of All tickets.
 
 A **to-do** is a dated or Later item on that list. It can contain the person's own words or point to an existing record.
 

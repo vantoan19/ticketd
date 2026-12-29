@@ -72,6 +72,8 @@ pub struct PlanningSettings {
     pub weekday: bool,
     pub weekday_minute: u32,
     pub hidden: bool,
+    pub start_on_today: bool,
+    pub migration_hint_day: Option<String>,
 }
 
 impl Default for PlanningSettings {
@@ -82,6 +84,8 @@ impl Default for PlanningSettings {
             weekday: false,
             weekday_minute: 480,
             hidden: false,
+            start_on_today: true,
+            migration_hint_day: None,
         }
     }
 }

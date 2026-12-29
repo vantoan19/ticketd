@@ -1,4 +1,5 @@
-import { todayClient } from "@/lib/api/today";
+import { planningClient, todayClient } from "@/lib/api/today";
+import { TodayQueueHint } from "@/features/today/TodayQueueHint";
 import { describeFailure } from "@/lib/api/describe-failure";
 import {
   TodayMenusContext,
@@ -884,6 +885,7 @@ function AppContent() {
   }, [workspaceProblem]);
   const workspace = useTicketWorkspace(nav.goTo, setCreating, {
     places: nav.places,
+    queueCounts: counts,
     active: shownView === "tickets",
     // Opening beside the Inbox Chat is a history step tied to that Chat;
     // triage list selection itself keeps Inbox as the place.
@@ -1082,6 +1084,29 @@ function AppContent() {
     workspaceInfo.documents === 0 &&
     workspaceInfo.projects === 0 &&
     workspaceInfo.active_plans === 0;
+  const [hintDay, setHintDay] = useState<string | null>(null);
+  const { startToday } = nav;
+  const settledLaunch = useRef(false);
+  useEffect(() => {
+    if (!infoRead || settledLaunch.current) return;
+    if (looksNew) {
+      settledLaunch.current = true;
+      return;
+    }
+    let current = true;
+    void planningClient.migrationHint().then(
+      (settings) => {
+        if (!current) return;
+        settledLaunch.current = true;
+        setHintDay(settings.migration_hint_day ?? null);
+        if (settings.start_on_today !== false) startToday();
+      },
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [infoRead, looksNew, startToday]);
   const firstRunScope =
     projects.length === 0 &&
     plans.length === 0 &&
@@ -1112,7 +1137,12 @@ function AppContent() {
         )));
   const hideForFirstRunPending = firstRunPending && !coldStartTicketSkeleton;
   const goTo = (target: GoTo) => {
-    if (target === "all" || target === "ready" || target === "trash") {
+    if (
+      target === "all" ||
+      target === "ready" ||
+      target === "progress" ||
+      target === "trash"
+    ) {
       scope(target);
       nav.goTo("tickets");
     } else openView(target);
@@ -1151,6 +1181,38 @@ function AppContent() {
   function openTicketUpdate() {
     if (workspace.selected) requestTicketUpdate(workspace.selected);
   }
+  function addTicketToToday(reference: string) {
+    void todayClient
+      .list()
+      .then(
+        (list) => {
+          if (
+            workingRows(list, inboxAttention, [], Date.now()).some(
+              ({ tickets }) => tickets.has(reference),
+            )
+          ) {
+            showTodayWork(reference);
+            return;
+          }
+          return todayClient.write({
+            operation: "add",
+            target: { type: "record", kind: "ticket", id: reference },
+          });
+        },
+        () =>
+          todayClient.write({
+            operation: "add",
+            target: { type: "record", kind: "ticket", id: reference },
+          }),
+      )
+      .then(
+        () => reportChange(),
+        (reason: unknown) => {
+          const failure = describeFailure(reason, "add the ticket to Today");
+          workspace.setError(`${failure.title}. ${failure.sentence}`);
+        },
+      );
+  }
   useCommandKeys(
     () => openPalette(),
     goTo,
@@ -1158,39 +1220,7 @@ function AppContent() {
       const reference = actionReference();
       if (!reference) return false;
       if (matchesShortcut(event, "ticket-add-today") && !createDisabledReason) {
-        void todayClient
-          .list()
-          .then(
-            (list) => {
-              if (
-                workingRows(list, inboxAttention, [], Date.now()).some(
-                  ({ tickets }) => tickets.has(reference),
-                )
-              ) {
-                showTodayWork(reference);
-                return;
-              }
-              return todayClient.write({
-                operation: "add",
-                target: { type: "record", kind: "ticket", id: reference },
-              });
-            },
-            () =>
-              todayClient.write({
-                operation: "add",
-                target: { type: "record", kind: "ticket", id: reference },
-              }),
-          )
-          .then(
-            () => reportChange(),
-            (reason: unknown) => {
-              const failure = describeFailure(
-                reason,
-                "add the ticket to Today",
-              );
-              workspace.setError(`${failure.title}. ${failure.sentence}`);
-            },
-          );
+        addTicketToToday(reference);
         return true;
       }
       const action = ticketCommandActions.find((action) =>
@@ -1992,6 +2022,7 @@ function AppContent() {
                                       resolveReturnFocus={resolvePaletteFocus}
                                       onOpenChange={setPaletteOpen}
                                       go={goTo}
+                                      addTicketToToday={addTicketToToday}
                                       openAgent={(agentId) =>
                                         openAgents({ page: "home", agentId })
                                       }
@@ -2852,7 +2883,22 @@ function AppContent() {
                                               !hideForFirstRunPending && (
                                                 <Today
                                                   onNewAgent={() =>
-                                                    openAgents({ page: "new" })
+                                                    openAgents({
+                                                      page: "new",
+                                                      planning: true,
+                                                    })
+                                                  }
+                                                  migrationHint={(day) =>
+                                                    hintDay === day && (
+                                                      <TodayQueueHint
+                                                        onDismiss={() =>
+                                                          setHintDay(null)
+                                                        }
+                                                        onShow={() =>
+                                                          goTo("all")
+                                                        }
+                                                      />
+                                                    )
                                                   }
                                                   focusWork={todayWork}
                                                   projects={projects}
@@ -2933,6 +2979,29 @@ function AppContent() {
                                                       preparedPlace.key,
                                                     )}
                                                     onRoute={openAgents}
+                                                    onPlanningAgent={async (
+                                                      agent,
+                                                    ) => {
+                                                      const settings =
+                                                        await planningClient.settings();
+                                                      const harness =
+                                                        agent.runs_with.harness;
+                                                      await planningClient.settings(
+                                                        {
+                                                          ...settings,
+                                                          helper: {
+                                                            kind: "agent",
+                                                            id: agent.id,
+                                                          },
+                                                          fallback_app: harness,
+                                                          weekday:
+                                                            settings.weekday &&
+                                                            harness !==
+                                                              "antigravity",
+                                                        },
+                                                      );
+                                                      openView("today");
+                                                    }}
                                                     onOpenChats={() =>
                                                       openView("chats")
                                                     }
