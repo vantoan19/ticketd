@@ -1,5 +1,8 @@
 //! The ticket-only MCP tools of an approved program plugin.
 
+mod checks;
+pub use checks::check_ticket_reads;
+
 use std::{
     collections::{BTreeMap, HashSet},
     future::{Future, pending},

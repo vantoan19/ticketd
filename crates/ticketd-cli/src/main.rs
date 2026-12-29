@@ -25,6 +25,7 @@ mod board;
 mod connector;
 mod instructions;
 mod output;
+mod plugin;
 mod retry;
 mod skills;
 mod source_refresh;
@@ -83,11 +84,11 @@ enum PluginCommand {
         #[arg(value_name = "FOLDER")]
         folder: PathBuf,
     },
-    /// Report what an Agent Plugins folder declares without running it
+    /// Check a folder offline or test an added plugin in ticketd
     Check {
-        /// Folder containing plugin.json and mcp.json
-        #[arg(value_name = "FOLDER")]
-        folder: PathBuf,
+        /// Installed plugin name or folder containing plugin.json and mcp.json
+        #[arg(value_name = "PLUGIN_OR_FOLDER")]
+        target: OsString,
     },
 }
 
@@ -2934,12 +2935,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             return Ok(());
         }
         CliCommand::Plugin {
-            command: PluginCommand::Check { folder },
-        } => {
-            let report = ticketd_core::plugins::read(&folder, &ExtensionRegistry::device()?)?;
-            writeln!(output, "{}", serde_json::to_string(&report)?)?;
-            return Ok(());
-        }
+            command: PluginCommand::Check { target },
+        } => return plugin::check(output, origin, target),
         CliCommand::Connector { command } => return connector::run(command, output, origin),
         CliCommand::Chat { command } => return chat_command(output, origin, command),
         CliCommand::Terminal { command } => return terminal_command(output, origin, command),
@@ -5167,7 +5164,7 @@ fn main() {
     );
     let _correlation = correlation.enter();
     if let Err(error) = run(&mut std::io::stdout().lock(), &origin) {
-        if error.is::<connector::PrintedOutcome>() {
+        if error.is::<connector::PrintedOutcome>() || error.is::<plugin::FailedCheck>() {
             std::process::exit(1);
         }
         // The `error:` line below is the command's answer to the person or agent that ran

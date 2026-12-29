@@ -1,5 +1,6 @@
 //! Reviewed MCP providers behind the broker.
 
+mod checks;
 pub(super) mod mcp;
 mod program;
 mod transport;
@@ -19,6 +20,10 @@ pub trait RemoteConnector: Send + Sync {
     fn id(&self) -> ConnectorId;
     fn address(&self) -> &str;
     fn service(&self) -> &str;
+
+    fn folder(&self) -> Option<&crate::FolderRemote> {
+        None
+    }
 
     fn program(&self) -> Option<&crate::FolderRemote> {
         None
@@ -775,6 +780,12 @@ fn safe_answer(
 }
 
 impl ReadServer for RemoteRead {
+    fn approval(&self) -> Option<String> {
+        self.adapter
+            .folder()
+            .map(|folder| folder.approved_plugin().approval_id())
+    }
+
     fn display_name(&self) -> Option<&str> {
         Some(self.adapter.service())
     }
@@ -844,6 +855,13 @@ impl ReadServer for RemoteRead {
                 Ok(ResultOfRead::Answer(_)) => Err(unexpected()),
             }
         })
+    }
+
+    fn check_connection<'a>(
+        &'a self,
+        check: &'a super::ConnectionCheck<'a>,
+    ) -> Pin<Box<dyn Future<Output = Vec<ticketd_core::plugins::CheckFinding>> + Send + 'a>> {
+        Box::pin(self.check_connector(check))
     }
 
     fn prepare(&self, tool: &str, input: Input) -> Result<PreparedRead, ReadError> {

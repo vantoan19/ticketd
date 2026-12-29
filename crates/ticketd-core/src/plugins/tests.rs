@@ -684,3 +684,27 @@ done
         .unwrap();
     }
 }
+
+#[test]
+fn installed_diagnostics_refuse_changed_approved_files() {
+    use super::CheckTarget;
+
+    let folder = folder(
+        "check.changed",
+        r#""fixture":{"type":"stdio","command":"node"}"#,
+    );
+    let device = tempfile::tempdir().unwrap();
+    let registry = ExtensionRegistry::new(device.path().join("extensions")).plugins();
+    let plugin = registry
+        .add(registry.prepare(folder.path()).unwrap())
+        .unwrap();
+    let target = CheckTarget::Folder(folder.path().to_owned());
+    assert!(registry.has_approved_folder(folder.path()).unwrap());
+    assert_eq!(
+        registry.for_check(&target).unwrap().approval_id(),
+        plugin.approval_id()
+    );
+    fs::write(plugin.installed.join("mcp.json"), "{ changed }").unwrap();
+    assert!(registry.has_approved_folder(folder.path()).unwrap());
+    assert!(registry.for_check(&target).is_err());
+}

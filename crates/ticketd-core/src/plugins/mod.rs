@@ -1,5 +1,6 @@
 //! Agent Plugins folder inspection and the shared folder approval store.
 mod approved_files;
+mod check;
 mod folder;
 mod paths;
 mod program_launch;
@@ -8,6 +9,8 @@ pub(crate) mod programs;
 mod registry;
 mod server;
 pub(crate) mod store;
+pub use crate::source::plugin_tickets::check_ticket_reads;
+pub use check::{CHECK_PART, CheckFinding, CheckReport, CheckState, CheckTarget};
 pub use folder::{
     Folder, FolderError, ProgramPreview, ServerEntry, Tickets, Tool, Transport, read,
 };

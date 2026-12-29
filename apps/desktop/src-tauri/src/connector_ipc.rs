@@ -119,3 +119,128 @@ pub(crate) fn part(broker: Arc<ReadBroker>, chats: Arc<crate::chats::Chats>) -> 
         },
     )
 }
+
+pub(crate) fn plugin_check_part(
+    broker: Arc<ReadBroker>,
+    registry: ticketd_core::plugins::PluginRegistry,
+) -> AppPart {
+    use ticketd_core::plugins::CHECK_PART;
+
+    let agent_broker = broker.clone();
+    let agent_registry = registry.clone();
+    AppPart::new(CHECK_PART, move |admission, command| {
+        let identity = admission.identity();
+        let caller = ReadCaller {
+            chat_id: identity.chat_id.clone(),
+            participant_id: identity.participant_id.clone(),
+            run_id: identity.run_id.clone(),
+            agent_id: identity.agent_id.clone(),
+            advice_lead_chat_id: admission.advice_lead_chat_id().map(str::to_owned),
+        };
+        let admission = ReadAdmission {
+            caller,
+            while_current: Arc::new(move |effect| admission.with_admission(effect).is_ok()),
+            change_approval: None,
+            unattended_refusal: None,
+        };
+        check_plugin(
+            agent_broker.clone(),
+            agent_registry.clone(),
+            command,
+            Some(admission),
+        )
+    })
+    .with_person(move |command| check_plugin(broker.clone(), registry.clone(), command, None))
+}
+
+async fn check_plugin(
+    broker: Arc<ReadBroker>,
+    registry: ticketd_core::plugins::PluginRegistry,
+    command: ticketd_core::app_channel::AppCommand,
+    admission: Option<ReadAdmission>,
+) -> ticketd_core::app_channel::AppReply {
+    use ticketd_core::{
+        app_channel::AppReply,
+        connector_setup::ConnectorId,
+        plugins::{CheckReport, CheckTarget},
+    };
+
+    let Some(target) = CheckTarget::from_words(&command.words) else {
+        return AppReply::error(
+            "invalid_check_target",
+            "Give an installed plugin name or its folder path.",
+        );
+    };
+    let builtin = match &target {
+        CheckTarget::Name(name) if matches!(name.as_str(), "linear" | "notion" | "atlassian") => {
+            Some(name.clone())
+        }
+        _ => None,
+    };
+    let (plugin_name, approval, connectors) = if let Some(connector) = builtin {
+        (connector.clone(), None, vec![connector])
+    } else {
+        let plugin =
+            match crate::command_dispatch::blocking(move || registry.for_check(&target)).await {
+                Ok(Ok(plugin)) => plugin,
+                Ok(Err(error)) => return AppReply::error("plugin_unavailable", error.to_string()),
+                Err(_) => {
+                    return AppReply::error(
+                        "plugin_unavailable",
+                        "Open Settings → Plugins and check this approval.",
+                    );
+                }
+            };
+        let approval = Some(plugin.approval_id());
+        let connectors = plugin
+            .folder
+            .servers
+            .iter()
+            .filter_map(|entry| {
+                ConnectorId::from_plugin(&plugin.folder, &entry.name)
+                    .map(|id| id.as_str().to_owned())
+            })
+            .collect::<Vec<_>>();
+        (plugin.folder.name, approval, connectors)
+    };
+    let mut report = CheckReport {
+        plugin: plugin_name,
+        findings: Vec::new(),
+    };
+    let checks = async {
+        let mut jobs = tokio::task::JoinSet::new();
+        for id in connectors {
+            let broker = broker.clone();
+            let admission = admission.clone();
+            let approval = approval.clone();
+            jobs.spawn(async move {
+                broker
+                    .check_connection(&id, approval.as_deref(), admission.as_ref())
+                    .await
+            });
+        }
+        while let Some(result) = jobs.join_next().await {
+            report.findings.extend(result.map_err(|_| ())?);
+        }
+        Ok::<_, ()>(())
+    };
+    if !matches!(
+        tokio::time::timeout(std::time::Duration::from_secs(85), checks).await,
+        Ok(Ok(()))
+    ) {
+        return AppReply::error(
+            "check_unavailable",
+            "Could not finish the plugin check. Check that the service is reachable and try again.",
+        );
+    }
+    report
+        .findings
+        .sort_by(|a, b| a.connector.cmp(&b.connector));
+    match serde_json::to_value(report) {
+        Ok(output) => AppReply::Success { output },
+        Err(_) => AppReply::error(
+            "check_unavailable",
+            "Could not prepare the plugin check results.",
+        ),
+    }
+}

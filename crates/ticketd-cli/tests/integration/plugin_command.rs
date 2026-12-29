@@ -91,3 +91,57 @@ fn plugin_check_reports_usable_servers_without_opening_the_workspace() {
     );
     assert_eq!(fs::read_to_string(workspace).unwrap(), "not a database");
 }
+
+#[test]
+fn installed_plugin_check_requires_open_desktop_for_names_and_approved_paths() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("case");
+    let alternate = root.path().join("elsewhere");
+    fs::create_dir(&folder).unwrap();
+    fs::create_dir(&alternate).unwrap();
+    let manifest = |name: &str| {
+        serde_json::json!({
+            "$schema":"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+            "name":name
+        })
+        .to_string()
+    };
+    let mcp = r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+        "mcpServers":{"fixture":{"type":"stdio","command":"example"}}}"#;
+    fs::write(folder.join("plugin.json"), manifest("fixture")).unwrap();
+    fs::write(folder.join("mcp.json"), mcp).unwrap();
+    let extensions = root.path().join("extensions");
+    let registry = ticketd_core::source::ExtensionRegistry::new(extensions.clone()).plugins();
+    registry.add(registry.prepare(&folder).unwrap()).unwrap();
+    let same_name = alternate.join("fixture");
+    fs::create_dir(&same_name).unwrap();
+    fs::write(same_name.join("plugin.json"), manifest("other")).unwrap();
+    fs::write(same_name.join("mcp.json"), mcp).unwrap();
+    let workspace = root.path().join("workspace.sqlite3");
+
+    let check = |target: &std::ffi::OsStr| {
+        Command::new(env!("CARGO_BIN_EXE_ticketd"))
+            .args(["plugin", "check"])
+            .arg(target)
+            .current_dir(&alternate)
+            .env("TICKETD_TEST_WORKSPACE", &workspace)
+            .env("TICKETD_SOURCE_EXTENSIONS_DIR", &extensions)
+            .output()
+            .unwrap()
+    };
+    for target in [std::ffi::OsStr::new("fixture"), folder.as_os_str()] {
+        let result = check(target);
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("Open ticketd desktop"));
+        assert!(result.stdout.is_empty());
+    }
+    let result = check("./fixture".as_ref());
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["name"], "other");
+    assert!(!workspace.exists());
+}

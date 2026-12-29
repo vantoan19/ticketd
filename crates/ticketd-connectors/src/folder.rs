@@ -110,6 +110,17 @@ impl FolderRemote {
         Ok(tools)
     }
 
+    pub(crate) fn check_inventory(&self, inventory: &[Tool]) -> Result<(), Error> {
+        if self.entry.program().is_none() {
+            verify_program_listing(&self.entry, inventory)?;
+        }
+        self.review_inventory(inventory).map(|_| ())
+    }
+
+    pub(crate) fn approved_plugin(&self) -> &ApprovedPlugin {
+        &self.plugin
+    }
+
     pub(crate) fn approved_program(&self) -> (&ApprovedPlugin, &ServerEntry) {
         (&self.plugin, &self.entry)
     }
@@ -117,6 +128,16 @@ impl FolderRemote {
     pub(crate) async fn open_program(&self, given: Given<'_>) -> Result<Program, StartError> {
         self.registry
             .program_at_approval(&self.plugin, &self.entry.name, Purpose::Tools, given)
+            .await
+    }
+
+    pub(crate) async fn check_trial(
+        &self,
+        purpose: Purpose,
+        given: Given<'_>,
+    ) -> Result<ticketd_core::plugins::ProgramTrial, StartError> {
+        self.registry
+            .try_program_at_approval(&self.plugin, &self.entry.name, purpose, given)
             .await
     }
 
@@ -185,6 +206,10 @@ impl RemoteConnector for FolderRemote {
 
     fn address(&self) -> &str {
         self.endpoint.as_deref().unwrap_or_default()
+    }
+
+    fn folder(&self) -> Option<&FolderRemote> {
+        Some(self)
     }
 
     fn program(&self) -> Option<&FolderRemote> {

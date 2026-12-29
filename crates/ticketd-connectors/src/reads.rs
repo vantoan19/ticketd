@@ -4,6 +4,8 @@ pub(crate) mod atlassian;
 mod automation;
 pub use automation::AutomationConnector;
 mod changes;
+mod checks;
+pub use checks::ConnectionCheck;
 mod policy;
 #[cfg(debug_assertions)]
 pub use changes::{ChangeReply, DevelopmentChanges};
@@ -189,6 +191,10 @@ impl ReadTool {
 /// A reviewed read adapter supplies its visible tools and chooses safe display metadata.
 /// The adapter validates and canonicalizes the input before the broker admits it.
 pub trait ReadServer: Send + Sync {
+    fn approval(&self) -> Option<String> {
+        None
+    }
+
     fn display_name(&self) -> Option<&str> {
         None
     }
@@ -235,6 +241,13 @@ pub trait ReadServer: Send + Sync {
             permit.check()?;
             Ok(self.tools())
         })
+    }
+
+    fn check_connection<'a>(
+        &'a self,
+        check: &'a ConnectionCheck<'a>,
+    ) -> Pin<Box<dyn Future<Output = Vec<ticketd_core::plugins::CheckFinding>> + Send + 'a>> {
+        Box::pin(async move { check.check_tools(self.tools(), self).await })
     }
 
     fn prepare(&self, tool: &str, input: Input) -> Result<PreparedRead, ReadError>;
