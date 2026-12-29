@@ -1,15 +1,20 @@
 //! Local development Connector. All records are synthetic and require no sign-in.
 
-use std::{future::Future, pin::Pin, time::Duration};
+use std::{future::Future, pin::Pin, sync::Mutex, time::Duration};
 
 use serde::Deserialize;
 use serde_json::json;
 use ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR;
 
-use super::{Input, PreparedRead, ReadAnswer, ReadError, ReadPermit, ReadServer, ReadTool};
+use super::{
+    ChangeReply, DevelopmentChanges, Input, PreparedChange, PreparedRead, ReadAnswer, ReadError,
+    ReadPermit, ReadServer, ReadTool,
+};
 
 #[derive(Debug, Default)]
-pub struct Development;
+pub struct Development {
+    replacement: Mutex<Option<String>>,
+}
 
 const TITLE: &str = "Launch checklist";
 const NOTE_ID: &str = "launch";
@@ -121,7 +126,7 @@ impl ReadServer for Development {
             let text = if call.tool == "search_notes" {
                 let search: SearchNotes = serde_json::from_value(json!(call.input))
                     .map_err(|_| ReadError::invalid("Give a search query."))?;
-                if NOTE.to_ascii_lowercase().contains(&search.query) {
+                if self.note()?.to_ascii_lowercase().contains(&search.query) {
                     json!([{"id": NOTE_ID, "title": TITLE}]).to_string()
                 } else {
                     "[]".into()
@@ -131,9 +136,84 @@ impl ReadServer for Development {
                     .map_err(|_| ReadError::invalid("Give a note ID."))?;
                 tokio::time::sleep(Duration::from_millis(read.delay_ms)).await;
                 permit.check()?;
-                NOTE.repeat(read.repeat)
+                self.note()?.repeat(read.repeat)
             };
             Ok(ReadAnswer { text, link: None })
         })
+    }
+}
+
+const CHANGE_TOOL: &str = "update_note";
+
+impl Development {
+    fn note(&self) -> Result<String, ReadError> {
+        let text = self.replacement.lock().map_err(|_| unavailable())?;
+        Ok(text.as_deref().unwrap_or(NOTE).to_owned())
+    }
+}
+
+fn unavailable() -> ReadError {
+    ReadError {
+        code: "development_note_unavailable",
+        why: "The synthetic note is busy.",
+        next: "Try a new call.",
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateNote {
+    id: String,
+    text: String,
+}
+
+impl DevelopmentChanges for Development {
+    fn tools(&self) -> Vec<ReadTool> {
+        vec![ReadTool {
+            connector: DEVELOPMENT_CONNECTOR,
+            tool: CHANGE_TOOL,
+            description: "Replace the contents of a synthetic note in this development app.",
+            input: json!({
+                "type": "object", "additionalProperties": false,
+                "properties": {
+                    "id": {"type": "string", "const": NOTE_ID},
+                    "text": {"type": "string", "minLength": 1, "maxLength": 4096}
+                },
+                "required": ["id", "text"]
+            }),
+        }]
+    }
+
+    fn prepare(&self, tool: &str, input: Input) -> Result<PreparedChange, ReadError> {
+        let bad =
+            || ReadError::invalid("Give the synthetic note ID and 1 to 4096 characters of text.");
+        let update: UpdateNote = serde_json::from_value(json!(input)).map_err(|_| bad())?;
+        if tool != CHANGE_TOOL
+            || update.id != NOTE_ID
+            || !(1..=4096).contains(&update.text.chars().count())
+        {
+            return Err(bad());
+        }
+        Ok(PreparedChange {
+            place: NOTE_ID.into(),
+            target: TITLE.into(),
+            input,
+        })
+    }
+
+    fn send_once(&self, mut call: PreparedChange) -> Result<ChangeReply, ReadError> {
+        let Some(serde_json::Value::String(text)) = call.input.remove("text") else {
+            return Err(ReadError::invalid(
+                "The synthetic note needs replacement text.",
+            ));
+        };
+        let mut note = self.replacement.try_lock().map_err(|_| unavailable())?;
+        *note = Some(text);
+        Ok(Box::pin(async {
+            Ok(ReadAnswer {
+                text: "Updated the synthetic launch note.".into(),
+                link: None,
+            })
+        }))
     }
 }

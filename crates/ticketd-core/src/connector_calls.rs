@@ -1,5 +1,8 @@
 //! Connector command and call records. Service answers stay in the desktop.
 
+mod changes;
+pub use changes::{ChangeEnd, ChangeOwner, ChangeRecord, ChangeStart, NewChange};
+
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -13,17 +16,19 @@ use crate::{
 
 pub const PART: &str = "connector";
 pub const STEP_RECORD: &str = "ticketd.connector.call";
+pub const CHANGE_STEP_RECORD: &str = "ticketd.connector.change";
 pub const DEVELOPMENT_CONNECTOR: &str = "development";
 pub const MAX_INPUT_BYTES: usize = 128 * 1024;
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
-    migrations: &[Migration {
-        id: "connectors.calls",
-        requires: &[],
-        apply: |db| {
-            db.execute_batch(
-                "CREATE TABLE connector_calls (
+    migrations: &[
+        Migration {
+            id: "connectors.calls",
+            requires: &[],
+            apply: |db| {
+                db.execute_batch(
+                    "CREATE TABLE connector_calls (
                      id TEXT PRIMARY KEY NOT NULL,
                      connector TEXT NOT NULL, tool TEXT NOT NULL,
                      kind TEXT NOT NULL CHECK (kind IN ('read','send','change','delete')),
@@ -35,15 +40,17 @@ pub(crate) const STORAGE: Storage = Storage {
                      started_at TEXT NOT NULL, ended_at TEXT NOT NULL
                  );
                  CREATE INDEX connector_calls_chat ON connector_calls(chat_id, started_at);",
-            )?;
-            Ok(())
+                )?;
+                Ok(())
+            },
+            tables: &[Table::omitted(
+                "connector_calls",
+                "connector call history is kept in Workspace backups and omitted from exports",
+                Unchanged,
+            )],
         },
-        tables: &[Table::omitted(
-            "connector_calls",
-            "connector call history is kept in Workspace backups and omitted from exports",
-            Unchanged,
-        )],
-    }],
+        changes::MIGRATION,
+    ],
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,6 +92,7 @@ pub enum CallState {
     NotMade,
     Blocked,
     Waiting,
+    NotConfirmed,
 }
 
 impl CallState {
@@ -94,6 +102,7 @@ impl CallState {
             Self::NotMade => "not_made",
             Self::Blocked => "blocked",
             Self::Waiting => "waiting",
+            Self::NotConfirmed => "not_confirmed",
         }
     }
 }
@@ -135,6 +144,8 @@ pub struct CallPage {
     pub why: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reused: Option<String>,
     // Keep the answer last so harness output caps preserve metadata.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub answer: Option<String>,
@@ -150,6 +161,7 @@ impl CallPage {
             truncated: None,
             why: None,
             next: Some(format!("ticketd connector result {id}")),
+            reused: None,
             answer: None,
         }
     }
@@ -157,11 +169,7 @@ impl CallPage {
 
 impl Workspace {
     pub fn connector_call_exists(&self, id: Uuid) -> Result<bool, Error> {
-        Ok(self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM connector_calls WHERE id = ?1)",
-            [id.to_string()],
-            |row| row.get(0),
-        )?)
+        call_id_exists(&self.connection, id)
     }
 
     pub fn has_connector_call(
@@ -173,7 +181,7 @@ impl Workspace {
         Ok(self
             .connection
             .query_row(
-                "SELECT 1 FROM connector_calls WHERE id = ?1 AND chat_id = ?2 AND run_id IS ?3",
+                "SELECT 1 FROM connector_calls WHERE id = ?1 AND chat_id = ?2 AND run_id IS ?3 AND kind = 'read'",
                 params![id.to_string(), chat_id, run_id],
                 |_| Ok(()),
             )
@@ -187,6 +195,11 @@ impl Workspace {
             if crate::chats::journal::workspace_generation(db)? != call.generation {
                 return Err(Error::Chat(
                     "The Workspace changed after this connector read started.".into(),
+                ));
+            }
+            if call_id_exists(db, call.id)? {
+                return Err(Error::Chat(
+                    "The connector command ID is already in use.".into(),
                 ));
             }
             let id = call.id.to_string();
@@ -234,3 +247,14 @@ impl Workspace {
         })
     }
 }
+
+fn call_id_exists(db: &rusqlite::Connection, id: Uuid) -> Result<bool, Error> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM connector_calls WHERE id = ?1
+            UNION ALL SELECT 1 FROM connector_call_aliases WHERE id = ?1)",
+        [id.to_string()],
+        |row| row.get(0),
+    )?)
+}
+
+pub(crate) use changes::end_restored;

@@ -28,3 +28,6 @@ pub async fn check_sign_in(
 
 #[cfg(test)]
 mod read_tests;
+
+#[cfg(all(test, debug_assertions))]
+mod change_tests;
