@@ -9,6 +9,15 @@ use ticketd_core::{
 
 use super::*;
 
+pub(super) fn approval_tool_label(setting: &ConnectorToolSetting) -> Option<String> {
+    // Built-in tool descriptions come from ticketd's inventory. A folder
+    // connector can supply arbitrary descriptions, so show its tool ID instead.
+    match setting.key.connector.as_str() {
+        "notion" | "linear" | "atlassian" => Some(setting.description.clone()),
+        _ => None,
+    }
+}
+
 impl ReadBroker {
     pub(super) fn reviewed_inventory(
         &self,

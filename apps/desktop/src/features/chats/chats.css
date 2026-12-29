@@ -2573,6 +2573,21 @@ button.web-source-pill {
 .chat-request-footer .ui-footer-trailing > [data-approval-primary] {
   order: 1;
 }
+.chat-request-footer[data-connector-choices] > div {
+  min-width: 0;
+  max-width: 100%;
+}
+.chat-request-footer [data-connector-grant] {
+  max-width: 100%;
+  min-height: 28px;
+  height: auto;
+  padding-block: 4px;
+  white-space: normal;
+}
+.chat-request-footer [data-connector-grant] > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 560px) {
   .chat-request-footer[data-connector-choices] {
     flex-direction: column;

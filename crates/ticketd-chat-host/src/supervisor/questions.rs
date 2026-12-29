@@ -25,6 +25,24 @@ impl RequestSource {
     }
 }
 
+fn permanent_connector_option(approval: &ConnectorApproval) -> String {
+    let tool = approval
+        .tool_label
+        .as_deref()
+        .filter(|label| !label.trim().is_empty())
+        .or_else(|| {
+            approval
+                .tool_review
+                .as_ref()
+                .map(|review| review.tool.as_str())
+        })
+        .filter(|name| !name.trim().is_empty());
+    match tool {
+        Some(tool) => format!("Always allow “{}” in Chats", tool.escape_debug()),
+        None => "Always allow this tool in Chats".into(),
+    }
+}
+
 impl Supervisor {
     pub(super) async fn ask_connector_approval(
         &mut self,
@@ -88,17 +106,17 @@ impl Supervisor {
                 owner: ChatOwner::Main,
                 kind: if approval.always_allow {
                     InteractionKind::NativeApproval {
-                        description: approval.action,
+                        description: approval.action.clone(),
                         reason: None,
                         options: [
-                            ("allow", "Allow once"),
-                            ("always_allow", "Always allow"),
-                            ("deny", "Decline"),
+                            ("allow", "Allow once".into()),
+                            ("always_allow", permanent_connector_option(&approval)),
+                            ("deny", "Decline".into()),
                         ]
                         .into_iter()
                         .map(|(id, label)| crate::ApprovalOption {
                             id: id.into(),
-                            label: label.into(),
+                            label,
                             warning: None,
                         })
                         .collect(),
@@ -410,6 +428,11 @@ mod tests {
 
     #[tokio::test]
     async fn connector_approval_survives_harness_loss_and_only_a_person_can_answer_it() {
+        use ticketd_core::{
+            connector_calls::{ReviewedConnectorTool, ToolChoice},
+            connector_setup::ToolKind,
+        };
+
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("workspace.sqlite3");
         let mut workspace = Workspace::open(&path).unwrap();
@@ -428,6 +451,19 @@ mod tests {
         workspace
             .set_chat_effective_settings(&chat.id, r#"{"permission":"full"}"#)
             .unwrap();
+        let review = workspace
+            .review_connector_tools(
+                "notion",
+                &[ReviewedConnectorTool::new(
+                    "notion",
+                    "notion-update-page",
+                    "Change a page",
+                    ToolKind::Change,
+                    &serde_json::json!({}),
+                )],
+            )
+            .unwrap()
+            .remove(0);
         drop(workspace);
         let fake = FakeAdapter::claude();
         let host = crate::ChatHost::new(
@@ -452,6 +488,7 @@ mod tests {
             asker: "An agent in this Chat".into(),
             service: "Development Connector".into(),
             action: "update a note".into(),
+            tool_label: None,
             place: "Launch checklist (launch)".into(),
             before: Some("Prior note".into()),
             preview: None,
@@ -461,7 +498,14 @@ mod tests {
             tool_review: None,
             always_allow: false,
         };
-        let first = ask();
+        let first = ConnectorApproval {
+            service: "Notion".into(),
+            action: "change page passages".into(),
+            tool_label: Some(review.description),
+            tool_review: Some(review.key.clone()),
+            always_allow: true,
+            ..ask()
+        };
         let stopped = ask();
         let one = first.interaction_id();
         let two = stopped.interaction_id();
@@ -479,6 +523,35 @@ mod tests {
         });
         shown(&host, &chat.id, &one).await;
         shown(&host, &chat.id, &two).await;
+        let live = host.live();
+        let chat_live = live.get(&chat.id).unwrap();
+        let kind = |id: &str| {
+            &chat_live
+                .interactions
+                .iter()
+                .find(|item| item.interaction_id == id)
+                .unwrap()
+                .kind
+        };
+        let InteractionKind::NativeApproval { options, .. } = kind(&one) else {
+            panic!("expected three connector choices");
+        };
+        assert_eq!(
+            options
+                .iter()
+                .map(|option| (option.id.as_str(), option.label.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("allow", "Allow once"),
+                ("always_allow", "Always allow “Change a page” in Chats"),
+                ("deny", "Decline"),
+            ]
+        );
+        assert!(matches!(
+            kind(&two),
+            InteractionKind::Approval { decisions, .. }
+                if decisions == &[ApprovalDecision::Allow, ApprovalDecision::Deny]
+        ));
         assert!(
             host.respond(
                 &chat.id,
@@ -511,7 +584,7 @@ mod tests {
         host.respond(
             &chat.id,
             &one,
-            InteractionAnswer::Approval(ApprovalDecision::Allow),
+            InteractionAnswer::NativeApproval("always_allow".into()),
         )
         .await
         .unwrap();
@@ -541,6 +614,10 @@ mod tests {
         assert!(host.quit().await.is_empty());
 
         let workspace = Workspace::open(&path).unwrap();
+        assert_eq!(
+            workspace.connector_tool_choice(&review.key).unwrap(),
+            ToolChoice::Allow
+        );
         let snapshot = workspace.chat_snapshot(&chat.id, 30).unwrap();
         assert!(
             snapshot

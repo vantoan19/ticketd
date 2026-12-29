@@ -363,6 +363,11 @@ function Request({
       }
       size="compact"
       data-choice={index}
+      data-connector-grant={
+        request.connector_approval && option.id === "always_allow"
+          ? ""
+          : undefined
+      }
       data-approval-primary={role === "primary" ? "" : undefined}
       busy={sending !== null}
       aria-keyshortcuts={String(index + 1)}
@@ -378,7 +383,7 @@ function Request({
           aria-hidden
         />
       )}
-      {option.label}
+      <span>{option.label}</span>
       <ButtonKeyHint>
         {selected === option.id ? <Spinner size={12} /> : index + 1}
       </ButtonKeyHint>

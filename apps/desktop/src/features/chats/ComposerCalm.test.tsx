@@ -915,6 +915,10 @@ test("connector approval shows the exact input and a quick second choice cannot 
       "An agent in this Chat wants to update a note in Development Connector",
     options: [
       { id: "allow", label: "Allow once" },
+      {
+        id: "always_allow",
+        label: "Always allow “Change a page” in Chats",
+      },
       { id: "deny", label: "Decline" },
     ],
     free_text: false,
@@ -952,7 +956,12 @@ test("connector approval shows the exact input and a quick second choice cannot 
   const client = createMockChatClient();
   const drafts = new QuestionDrafts();
   const answer = vi.fn(async () => {});
-  const next = { ...change, id: "change-2", title: "Another note update" };
+  const next = {
+    ...change,
+    id: "change-2",
+    title: "Delete a note",
+    options: change.options.filter((option) => option.id !== "always_allow"),
+  };
   const view = render(renderDock([change, next]));
   expect(screen.getByText("Launch checklist (launch)")).toBeTruthy();
   expect(screen.getByText("Prior note")).toBeTruthy();
@@ -960,13 +969,18 @@ test("connector approval shows the exact input and a quick second choice cannot 
   expect(
     document.querySelector(".chat-connector-approval pre")?.textContent,
   ).toBe(change.connector_approval?.exact);
-  fireEvent.click(screen.getByRole("button", { name: /Allow once/ }));
+  const grant = screen.getByRole("button", {
+    name: "Always allow “Change a page” in Chats",
+  });
+  expect(grant.getAttribute("aria-keyshortcuts")).toBe("2");
+  fireEvent.keyDown(grant, { key: "2" });
   expect(answer).toHaveBeenCalledExactlyOnceWith("change-1", {
-    option_id: "allow",
+    option_id: "always_allow",
   });
 
   view.rerender(renderDock([next]));
   const title = await screen.findByRole("heading", { name: next.title });
+  expect(screen.queryByRole("button", { name: /Always allow/ })).toBeNull();
   fireEvent.keyDown(title, { key: "2", repeat: true });
   fireEvent.click(screen.getByRole("button", { name: /Decline/ }), {
     detail: 2,
