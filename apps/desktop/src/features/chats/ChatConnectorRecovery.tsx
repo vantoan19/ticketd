@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { ConnectorDialog } from "@/features/settings/plugins/ConnectorDialog";
 import { ConnectorRecoveryCard } from "@/features/settings/plugins/ConnectorRecoveryCard";
@@ -9,6 +9,7 @@ import {
 import type { ConnectorRecovery } from "@/lib/api/bindings/ConnectorRecovery";
 import { connectorName } from "@/lib/api/connector-call";
 import { pluginsClient, type PluginConnector } from "@/lib/api/plugins";
+import { ConnectorNamesContext } from "./connector-names";
 
 export function ChatConnectorRecovery({
   connectorId,
@@ -28,7 +29,7 @@ export function ChatConnectorRecovery({
   } | null>(null);
   const [connected, setConnected] = useState<PluginConnector | null>(null);
   const [missing, setMissing] = useState(false);
-  const name = connectorName(connectorId);
+  const name = connectorName(connectorId, useContext(ConnectorNamesContext));
 
   async function open(button: HTMLButtonElement) {
     if (loading.current) return;

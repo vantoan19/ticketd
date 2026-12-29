@@ -1,4 +1,5 @@
 import { ExternalLink, Plug } from "lucide-react";
+import { useContext } from "react";
 import { Button } from "@/components/ui/button";
 import type { ConnectorChangeReceipt } from "@/features/chats/client";
 import { ConnectorApprovalDetails } from "@/features/chats/ConnectorApprovalDetails";
@@ -13,6 +14,7 @@ import {
   type ConnectorCallSummary,
 } from "@/lib/api/connector-call";
 import { formatDateTime, plural } from "@/lib/format";
+import { ConnectorNamesContext } from "./connector-names";
 
 function OpenConnectorItem({
   change,
@@ -22,9 +24,10 @@ function OpenConnectorItem({
   compact?: boolean;
 }) {
   const { openWebLink } = useWebLinkNavigation();
+  const connectorNames = useContext(ConnectorNamesContext);
   const link = change.link;
   if (change.outcome !== "made" || !link || !isHttpWebUrl(link)) return null;
-  const service = connectorName(change.connector);
+  const service = connectorName(change.connector, connectorNames);
   return (
     <Button asChild variant="link" size="inline">
       <a
@@ -49,6 +52,7 @@ export function ConnectorReceipt({
 }: {
   changes: readonly ConnectorCallSummary[];
 }) {
+  const connectorNames = useContext(ConnectorNamesContext);
   if (!changes.length) return null;
   const made = changes.filter((change) => change.outcome === "made").length;
   const unclear = changes.filter(
@@ -81,7 +85,9 @@ export function ConnectorReceipt({
             <ConnectorMark id={change.connector} />
             <div className="chat-connector-receipt-target">
               <div>{change.target}</div>
-              <div className="chat-fine">{connectorName(change.connector)}</div>
+              <div className="chat-fine">
+                {connectorName(change.connector, connectorNames)}
+              </div>
             </div>
             {change.outcome === "made" ? (
               <OpenConnectorItem change={change} compact />
