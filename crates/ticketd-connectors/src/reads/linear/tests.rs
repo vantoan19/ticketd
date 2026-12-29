@@ -32,6 +32,7 @@ struct Service {
     called: AtomicUsize,
     refreshed: AtomicUsize,
     entered: Notify,
+    release: Notify,
 }
 
 const CHANGED: usize = 1;
@@ -253,11 +254,15 @@ fn shape() -> ToolShape {
 }
 
 fn call() -> AppCommand {
+    read_issue("PROJ-12")
+}
+
+fn read_issue(issue: &str) -> AppCommand {
     ConnectorAction::Call {
         connector: CONNECTOR.into(),
         tool: "get_issue".into(),
         input: Map::new(),
-        set: vec!["id=PROJ-12".into()],
+        set: vec![format!("id={issue}")],
         again: true,
     }
     .command()
@@ -324,17 +329,32 @@ async fn proven_key_refusal_offers_sign_in_again_in_the_chat_and_plugin_status()
 }
 
 #[tokio::test]
-async fn a_401_without_a_challenge_refreshes_once_and_rechecks_the_live_read() {
+async fn a_401_without_a_challenge_renews_once_without_ending_an_admitted_read() {
     let fixture = Fixture::new().await;
     fixture.connect_browser();
     fixture.service.mode.store(RENEW, Ordering::SeqCst);
-    assert_eq!(
-        fixture.call().await.answer.as_deref(),
-        Some("PROJ-12: Release checklist")
-    );
-    assert_eq!(fixture.service.called.load(Ordering::SeqCst), 2);
+
+    let broker = fixture.broker.clone();
+    let caller = fixture.caller.clone();
+    let old_line = tokio::spawn(broker.answers(caller, call()));
+    tokio::time::timeout(Duration::from_secs(5), fixture.service.entered.notified())
+        .await
+        .unwrap();
+    let renewed = fixture.answer(read_issue("PROJ-13")).await;
+    assert_eq!(renewed["answer"], "PROJ-13: Release checklist");
+    assert_eq!(fixture.service.called.load(Ordering::SeqCst), 3);
     assert_eq!(fixture.service.refreshed.load(Ordering::SeqCst), 1);
-    assert_eq!(fixture.steps().len(), 1);
+    assert!(!old_line.is_finished());
+    fixture.service.release.notify_one();
+
+    let reply = tokio::time::timeout(Duration::from_secs(5), old_line)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(reply, AppReply::Success { output } if output["answer"] == "PROJ-12: Release checklist")
+    );
+    assert_eq!(fixture.steps().len(), 2);
 }
 
 #[tokio::test]
@@ -459,9 +479,22 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
         "tools/call" => {
             service.called.fetch_add(1, Ordering::SeqCst);
             assert_eq!(request["params"]["name"], "get_issue");
-            assert_eq!(request["params"]["arguments"], json!({"id":"PROJ-12"}));
+            let issue = request["params"]["arguments"]["id"].as_str().unwrap();
+            assert!(matches!(issue, "PROJ-12" | "PROJ-13"));
             match mode {
                 EXPIRED => ("401 Unauthorized", "", KEY.into()),
+                RENEW if issue == "PROJ-12" => {
+                    assert_eq!(authorization, key);
+                    service.entered.notify_one();
+                    service.release.notified().await;
+                    (
+                        "200 OK",
+                        "",
+                        rpc(
+                            json!({"content": [{"type": "text", "text": "PROJ-12: Release checklist"}]}),
+                        ),
+                    )
+                }
                 RENEW if authorization == key => ("401 Unauthorized", "", KEY.into()),
                 LIMIT => ("429 Too Many Requests", "Retry-After: 18\r\n", KEY.into()),
                 ECHO => (
@@ -482,7 +515,7 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
                     "200 OK",
                     "",
                     rpc(
-                        json!({"content": [{"type": "text", "text": "PROJ-12: Release checklist"}]}),
+                        json!({"content": [{"type": "text", "text": format!("{issue}: Release checklist")}]}),
                     ),
                 ),
             }
