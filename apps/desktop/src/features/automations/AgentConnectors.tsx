@@ -96,15 +96,16 @@ export function AgentConnectors({ agentId }: { agentId: string }) {
     connectors?.filter(
       (connector) => !connector.selected && connected(connector),
     ) ?? [];
+  const onlyAvailable = available.length === 1 ? available[0] : undefined;
+  const usable = selected.filter(connected);
   const names = new Intl.ListFormat("en").format(
-    selected.map(({ name }) => name),
+    usable.map(({ name }) => name),
   );
-  const mutationCount = selected.reduce(
+  const mutationCount = usable.reduce(
     (total, connector) =>
       total +
-      connector.tools.filter(
-        ({ enabled, blocked }) => enabled && !blocked && connected(connector),
-      ).length,
+      connector.tools.filter(({ enabled, blocked }) => enabled && !blocked)
+        .length,
     0,
   );
   return (
@@ -123,18 +124,18 @@ export function AgentConnectors({ agentId }: { agentId: string }) {
       <p className="auto-agent-hint">
         {!connectors
           ? "Connector choices apply to this Automation agent on this computer."
-          : selected.length === 0
+          : usable.length === 0
             ? "This agent has no connector access."
             : `This agent has access to ${names} on this computer${mutationCount === 0 ? " for reading only." : ", with changes limited to the tools turned on below."}`}
       </p>
-      {available.length === 1 ? (
+      {onlyAvailable ? (
         <Button
           variant="outline"
           size="compact"
           disabled={busy}
-          onClick={() => void choose(available[0].id, true)}
+          onClick={() => void choose(onlyAvailable.id, true)}
         >
-          Add {available[0].name}
+          Add {onlyAvailable.name}
         </Button>
       ) : available.length > 1 ? (
         <Select
