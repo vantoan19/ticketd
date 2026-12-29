@@ -5,10 +5,11 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::{
-    Folder, FolderError, ProgramDescriptor, ServerEntry, StartError, approved_files,
+    Folder, FolderError, PluginReview, ProgramDescriptor, ServerEntry, StartError, approved_files,
     folder::inspect,
     paths::copy_plugin,
     store::{PackageCopy, Store, folder_digest, remove_package},
@@ -27,6 +28,7 @@ pub struct PreparedPlugin {
     copy: PackageCopy,
     folder: Folder,
     revision: String,
+    replacing: Option<Uuid>,
 }
 
 impl PreparedPlugin {
@@ -44,6 +46,8 @@ pub struct ApprovedPlugin {
     pub folder: Folder,
     pub origin: PathBuf,
     pub revision: String,
+    pub development: bool,
+    pub changes_pending: bool,
     #[serde(skip)]
     pub installed: PathBuf,
     #[serde(skip)]
@@ -58,6 +62,10 @@ struct Record {
     warnings: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     files: Option<[u8; 32]>,
+    #[serde(default)]
+    review: Option<[u8; 32]>,
+    #[serde(default)]
+    development: bool,
 }
 
 impl PluginRegistry {
@@ -69,11 +77,23 @@ impl PluginRegistry {
     }
 
     pub fn prepare(&self, folder: &Path) -> Result<PreparedPlugin, FolderError> {
+        self.prepare_copy(folder, None)
+    }
+
+    fn prepare_copy(&self, folder: &Path, replacing: Option<(&str, Uuid)>) -> Result<PreparedPlugin, FolderError> {
         let mut warnings = Vec::new();
         let copy = PackageCopy::prepare_with(folder, |root, destination| {
             copy_plugin(root, destination, &mut warnings)
         })?;
-        let mut folder = inspect(copy.path(), |id| self.registration_exists(id))?;
+        let mut folder = inspect(copy.path(), |id| {
+            if replacing.is_some_and(|(name, _)| name.replace('.', "-") == id) {
+                return Ok(false);
+            }
+            self.registration_exists(id)
+        })?;
+        if replacing.is_some_and(|(name, _)| name != folder.name) {
+            return Err(FolderError::Refused("The plugin name changed. Keep the approved name to update this plugin.".into()));
+        }
         folder.warnings.extend(warnings);
         Self::populate_program_paths(&mut folder, copy.source());
         let revision = folder_digest(copy.path())?;
@@ -82,7 +102,26 @@ impl PluginRegistry {
             copy,
             folder,
             revision,
+            replacing: replacing.map(|(_, generation)| generation),
         })
+    }
+
+    pub fn prepare_update(&self, name: &str) -> Result<(PreparedPlugin, PluginReview), FolderError> {
+        let id = checked_id(name)?;
+        let registry = self.approved.registry_dir()?;
+        let _approval = self.approved.lock_approvals(false)?;
+        let record = self.read_record(&id)?;
+        let before = self.read_copy(&registry, &id, false)?;
+        if before.folder.name != name {
+            return Err(FolderError::Refused("The plugin is unavailable.".into()));
+        }
+        let prepared = self.prepare_copy(&record.origin, Some((name, record.package)))?;
+        let package = registry.join(record.package.to_string());
+        let changed_files = record.files.map_or(Ok(0), |files| {
+            approved_files::changed_files(&package, prepared.copy.path(), files)
+        })?;
+        let review = PluginReview::between(&before.folder, &prepared.folder, changed_files);
+        Ok((prepared, review))
     }
 
     pub fn add(&self, prepared: PreparedPlugin) -> Result<ApprovedPlugin, FolderError> {
@@ -92,12 +131,22 @@ impl PluginRegistry {
             copy,
             folder,
             revision,
+            replacing,
         } = prepared;
         if registry != self.approved {
             return Err(io::Error::other("Choose the folder again in this workspace.").into());
         }
         let id = folder.name.replace('.', "-");
-        if self.registration_exists(&id)? {
+        let previous = if let Some(generation) = replacing {
+            let previous = self.read_record(&id)?;
+            if previous.package != generation {
+                return Err(io::Error::other("The approval changed. Review the update again.").into());
+            }
+            Some(previous)
+        } else {
+            None
+        };
+        if previous.is_none() && self.registration_exists(&id)? {
             return Err(FolderError::Refused(format!(
                 "A plugin or ticket source already uses {:?}. Choose another name.",
                 folder.name
@@ -114,6 +163,8 @@ impl PluginRegistry {
             revision,
             warnings: folder.warnings.clone(),
             files: None,
+            review: None,
+            development: previous.as_ref().is_some_and(|record| record.development),
         };
         let destination = registry.join(record.package.to_string());
         copy.install(&registry, &destination)?;
@@ -124,21 +175,65 @@ impl PluginRegistry {
                     "The copy changed. Choose the folder again.",
                 ));
             }
-            record.files = Some(approved_files::write(&destination, &installed)?);
-            let bytes = serde_json::to_vec(&record).map_err(io::Error::other)?;
-            self.approved.stage_record(&id, &bytes)?.commit()
+            record.files = Some(approved_files::write(&destination, &installed, &record.origin)?);
+            let bytes = serde_json::to_vec(&folder).map_err(io::Error::other)?;
+            let mut review = File::create_new(destination.join("review.json"))?;
+            use io::Write;
+            review.write_all(&bytes)?;
+            review.sync_all()?;
+            record.review = Some(Sha256::digest(&bytes).into());
+            self.write_record(&id, &record)
         })();
         if let Err(error) = commit {
             remove_package(&destination);
             return Err(error.into());
+        }
+        drop(_approval);
+        if let Some(previous) = previous {
+            self.end_plugin_wait(&folder.name);
+            remove_package(&registry.join(previous.package.to_string()));
+            let _ = fs::remove_file(pause_marker(&registry, previous.package));
         }
         Ok(ApprovedPlugin {
             folder,
             origin: record.origin,
             installed,
             revision: record.revision,
+            development: record.development,
+            changes_pending: false,
             generation: record.package,
         })
+    }
+
+    pub fn look(&self) -> Result<Vec<ApprovedPlugin>, FolderError> {
+        let plugins = self.list()?;
+        for plugin in &plugins {
+            if plugin.changes_pending {
+                self.end_plugin_wait(&plugin.folder.name);
+            }
+        }
+        Ok(plugins)
+    }
+
+    pub fn develop(&self, name: &str, enabled: bool) -> Result<ApprovedPlugin, FolderError> {
+        let id = checked_id(name)?;
+        let _registry = self.extensions.lock_registry()?;
+        let registry = self.approved.registry_dir()?;
+        let approval = self.approved.lock_approvals(true)?;
+        let mut record = self.read_record(&id)?;
+        let before = self.read_copy(&registry, &id, false)?;
+        if before.folder.name != name {
+            return Err(FolderError::Refused("The plugin is unavailable.".into()));
+        }
+        if enabled && record.origin.canonicalize()? != record.origin {
+            return Err(io::Error::other("The original folder was moved or replaced.").into());
+        }
+        record.development = enabled;
+        self.write_record(&id, &record)?;
+        let updated = self.read_copy(&registry, &id, false)?;
+        drop(approval);
+        self.end_plugin_wait(name);
+        Ok(updated)
     }
 
     pub fn with_current<T>(
@@ -154,15 +249,11 @@ impl PluginRegistry {
             Err(error) => return Err(error.into()),
         };
         let record: Record = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
-        let installed = self
-            .approved
-            .registry_dir()?
-            .join(record.package.to_string())
-            .join(super::store::PACKAGE_DIR);
-        Ok(
-            (record.revision == plugin.revision && installed == plugin.installed)
-                .then(use_approval),
-        )
+        let registry = self.approved.registry_dir()?;
+        Ok((record.revision == plugin.revision
+            && record.package == plugin.generation
+            && !self.paused(&registry, &record))
+            .then(use_approval))
     }
 
     pub fn list(&self) -> Result<Vec<ApprovedPlugin>, FolderError> {
@@ -277,7 +368,7 @@ impl PluginRegistry {
         let approval = self
             .read_copy(registry, id, verify)
             .map_err(|_| StartError::NotApproved)?;
-        if approval.folder.name != plugin || approval.revision != revision {
+        if approval.folder.name != plugin || approval.revision != revision || approval.changes_pending {
             return Err(StartError::NotApproved);
         }
         Ok(approval)
@@ -289,8 +380,10 @@ impl PluginRegistry {
         revision: &str,
         generation: Uuid,
     ) -> bool {
+        let Ok(registry) = self.approved.registry_dir() else { return false };
+        let Ok(_approval) = self.approved.lock_approvals(false) else { return false };
         self.program_record(plugin, revision)
-            .is_ok_and(|record| record.package == generation)
+            .is_ok_and(|record| record.package == generation && !self.paused(&registry, &record))
     }
 
     /// The most recent complete listing for this approved server. Callers may
@@ -404,45 +497,118 @@ impl PluginRegistry {
         Ok(self.extensions.registration_exists(id)? || self.approved.registration_exists(id)?)
     }
 
+    fn read_record(&self, id: &str) -> io::Result<Record> {
+        serde_json::from_slice(&self.approved.read_record(id)?).map_err(io::Error::other)
+    }
+
+    fn write_record(&self, id: &str, record: &Record) -> io::Result<()> {
+        let bytes = serde_json::to_vec(record).map_err(io::Error::other)?;
+        self.approved.stage_record(id, &bytes)?.commit()
+    }
+
     fn read(&self, registry: &Path, id: &str) -> Result<ApprovedPlugin, FolderError> {
-        self.read_copy(registry, id, true)
+        self.read_copy(registry, id, false)
+    }
+
+    fn installed_matches(&self, registry: &Path, record: &Record) -> io::Result<bool> {
+        let package = registry.join(record.package.to_string());
+        let installed = package.join(super::store::PACKAGE_DIR);
+        if installed.canonicalize()? != installed {
+            return Ok(false);
+        }
+        match record.files {
+            Some(files) => approved_files::matches(&package, &installed, files),
+            None => Ok(folder_digest(&installed)? == record.revision),
+        }
+    }
+
+    // The generation-specific marker survives a restart and keeps a plugin paused
+    // even if the folder is subsequently restored before somebody reviews it.
+    // Callers hold the approval lock, so a marker cannot race a new generation.
+    fn paused(&self, registry: &Path, record: &Record) -> bool {
+        let marker = pause_marker(registry, record.package);
+        if !record.development && !matches!(marker.try_exists(), Ok(false)) {
+            return true;
+        }
+        let origin_matches = || record.files.is_none_or(|files| {
+            approved_files::origin_matches(
+                &registry.join(record.package.to_string()), &record.origin, files,
+            ).unwrap_or(false)
+        });
+        if self.installed_matches(registry, record).unwrap_or(false)
+            && (record.development || origin_matches())
+        {
+            return false;
+        }
+        if !record.development {
+            let _ = File::create_new(marker).and_then(|file| file.sync_all());
+        }
+        true
     }
 
     fn read_copy(
         &self,
         registry: &Path,
         id: &str,
-        verify: bool,
+        require_approved: bool,
     ) -> Result<ApprovedPlugin, FolderError> {
-        let bytes = self.approved.read_record(id)?;
-        let record: Record = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+        let record = self.read_record(id)?;
         let package = registry.join(record.package.to_string());
         let installed = package.join(super::store::PACKAGE_DIR);
-        let matches = |files| match files {
-            Some(files) => approved_files::matches(&package, &installed, files),
-            None => Ok(folder_digest(&installed)? == record.revision),
-        };
-        if installed.canonicalize()? != installed || (verify && !matches(record.files)?) {
-            return Err(io::Error::other(
-                "The approved copy changed. Choose the plugin folder again.",
-            )
-            .into());
+        let changes_pending = self.paused(registry, &record);
+        if require_approved && changes_pending {
+            return Err(io::Error::other("Review the plugin changes in Settings → Plugins.").into());
         }
-        let mut folder = inspect(&installed, |_| Ok(false))?;
+        let folder = if changes_pending {
+            if let Some(expected) = record.review {
+                let bytes = fs::read(package.join("review.json"))?;
+                let hash: [u8; 32] = Sha256::digest(&bytes).into();
+                if hash != expected {
+                    return Err(io::Error::other("The approved plugin review changed.").into());
+                }
+                serde_json::from_slice(&bytes).map_err(io::Error::other)?
+            } else {
+                self.inspect_installed(&installed, &record)?
+            }
+        } else {
+            self.inspect_installed(&installed, &record)?
+        };
         if folder.name.replace('.', "-") != id {
             return Err(io::Error::other("The plugin name no longer matches the approval.").into());
         }
-        // The approved copy omits unsupported entries. Keep their original
-        // explanations for future visits without reopening the source folder.
-        folder.warnings = record.warnings;
-        Self::populate_program_paths(&mut folder, &record.origin);
         Ok(ApprovedPlugin {
             folder,
+            installed: if record.development && !changes_pending {
+                record.origin.clone()
+            } else {
+                installed
+            },
             origin: record.origin,
             revision: record.revision,
-            installed,
+            development: record.development,
+            changes_pending,
             generation: record.package,
         })
+    }
+
+    fn inspect_installed(&self, installed: &Path, record: &Record) -> Result<Folder, FolderError> {
+        let mut folder = inspect(installed, |_| Ok(false))?;
+        folder.warnings.clone_from(&record.warnings);
+        Self::populate_program_paths(&mut folder, &record.origin);
+        Ok(folder)
+    }
+}
+
+fn pause_marker(registry: &Path, generation: Uuid) -> PathBuf {
+    registry.join(format!(".paused-{generation}"))
+}
+
+fn checked_id(name: &str) -> Result<String, FolderError> {
+    let id = name.replace('.', "-");
+    if valid_plugin_id(&id) {
+        Ok(id)
+    } else {
+        Err(FolderError::Refused("Invalid plugin name.".into()))
     }
 }
 
