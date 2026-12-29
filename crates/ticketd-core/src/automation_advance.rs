@@ -319,6 +319,7 @@ impl Workspace {
                     StepOutcome::Completed | StepOutcome::Branched { .. } => ("completed", None),
                     StepOutcome::Failed { reason } => ("failed", Some(reason)),
                 };
+                crate::dispatch::before_authority_change(&self.connection)?;
                 self.connection.execute(
                     &format!("UPDATE automation_run_steps SET status = ?3, reason = ?4, ended_at = {NOW} WHERE run_id = ?1 AND step_id = ?2 AND status = 'running'"),
                     params![run_id, step_id, status, reason],
@@ -449,6 +450,7 @@ impl Workspace {
             "UPDATE chats SET automation_run_id = ?2 WHERE id = ?1",
             params![chat.id, run.id],
         )?;
+        crate::dispatch::before_authority_change(&self.connection)?;
         let changed = self.connection.execute(
             "UPDATE automation_run_steps SET chat_id = ?3 WHERE run_id = ?1 AND step_id = ?2 AND status = 'running'",
             params![run.id, step_id, chat.id],

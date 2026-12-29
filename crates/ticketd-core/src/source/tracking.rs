@@ -2783,6 +2783,7 @@ fn apply_issue(
             let next = status_for(previous, category, status);
             let mut changed = false;
             if old_title != title || old_body != issue.body {
+                crate::dispatch::before_ticket_change(connection, &id)?;
                 connection.execute(
                     "UPDATE tickets SET title = ?2, body = ?3 WHERE id = ?1",
                     params![id, title, issue.body],

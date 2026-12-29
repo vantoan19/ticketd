@@ -73,7 +73,7 @@ mod target;
 pub use command::{CommandPublication, PublicationCaller, PublicationCommand, PublicationStart};
 
 pub(super) type PublicationFence = Arc<
-    dyn Fn(Option<(&rmcp::model::Tool, &str)>, &mut dyn FnMut()) -> Result<(), SourceError>
+    dyn Fn(Option<(&rmcp::model::Tool, &str)>, &mut dyn FnMut() -> bool) -> Result<(), SourceError>
         + Send
         + Sync,
 >;
@@ -1739,6 +1739,7 @@ impl Workspace {
     ) -> Result<(), Error> {
         crate::write_scope::run(&self.connection, |transaction| {
             let now = clock(transaction, now)?;
+            crate::dispatch::before_authority_change(transaction)?;
             let first_unknown: Option<(String, String)> = if status == AttemptState::Unresolved {
                 transaction.query_row("SELECT ticket_id, destination FROM publication_attempts WHERE id = ?1 AND status = 'in_flight'", [attempt_id], |row| Ok((row.get(0)?, row.get(1)?))).optional()?
             } else {
@@ -2701,6 +2702,7 @@ impl Workspace {
             if !search_settled(&attempt.lease_expires_at, &now) {
                 return Err(too_soon());
             }
+            crate::dispatch::before_authority_change(transaction)?;
             let changed = transaction.execute(
             "UPDATE publication_attempts SET status = 'failed', updated_at = ?2, failure_code = ?3, failure_message = ?4 \
              WHERE id = ?1 AND status IN ('in_flight', 'unresolved') AND external_id IS NULL \
@@ -2902,6 +2904,7 @@ fn adopt_identity(
         "UPDATE external_identities SET origin = 'published' WHERE ticket_id = ?1",
         [to],
     )?;
+    crate::dispatch::before_ticket_change(transaction, from)?;
     transaction.execute("UPDATE tickets SET trashed = 1 WHERE id = ?1", [from])?;
     history::record(transaction, from, "trash", "active", "trashed", agent)?;
     Ok(())
@@ -2949,6 +2952,7 @@ fn complete_attempt(
             )
         };
         activities::add(transaction, sent.ticket_id, &note, sent.agent)?;
+        crate::dispatch::before_ticket_change(transaction, sent.ticket_id)?;
         transaction.execute(
             "UPDATE tickets SET title = ?2, body = ?3 WHERE id = ?1",
             params![sent.ticket_id, new_title, new_body],
@@ -2963,6 +2967,7 @@ fn complete_attempt(
     // An issue that is already closed (attached after the fact) brings its
     // closure with it, as a refresh would apply it.
     tracking::map_closure(transaction, sent.ticket_id, issue)?;
+    crate::dispatch::before_authority_change(transaction)?;
     transaction.execute(
         "UPDATE publication_attempts SET status = 'succeeded', updated_at = ?2, failure_code = NULL, failure_message = NULL, \
          external_id = ?3, locator = ?4, display = ?5, url = ?6, partition = ?7 WHERE id = ?1",

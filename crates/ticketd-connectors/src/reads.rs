@@ -151,6 +151,52 @@ impl ReadPermit {
         }
     }
 
+    /// Order the transport effect with both the saved binding and tool authority.
+    pub(crate) fn while_connected<T>(
+        &self,
+        binding: &ticketd_core::connector_setup::ConnectorCredentials,
+        effect: impl FnOnce() -> T,
+    ) -> Result<T, ReadError> {
+        use ticketd_core::connector_calls::ConnectorReadAuthority;
+
+        let write = || self.with_stop_marks(effect);
+        let Some(policy) = &self.policy else {
+            return binding
+                .dispatch_current(write)
+                .map_err(remote::credential_error)?;
+        };
+        let caller = &self.admission.caller;
+        let workspace = policy.check(caller)?;
+        let automation = caller
+            .run_id
+            .as_deref()
+            .map(|run| {
+                caller
+                    .agent_id
+                    .as_deref()
+                    .map(|agent| (run, agent))
+                    .ok_or_else(automation_blocked)
+            })
+            .transpose()?;
+        let authority = ConnectorReadAuthority {
+            key: &policy.key,
+            chat: &caller.chat_id,
+            generation: &policy.generation,
+            approval: policy.approval.as_ref(),
+            automation,
+        };
+        workspace
+            .dispatch_connected_read(&authority, binding, write)
+            .map_err(remote::credential_error)?
+            .ok_or_else(|| {
+                if automation.is_some() {
+                    automation_blocked()
+                } else {
+                    blocked_tool()
+                }
+            })?
+    }
+
     fn with_stop_marks<T>(&self, effect: impl FnOnce() -> T) -> Result<T, ReadError> {
         let mut result = None;
         let mut effect = Some(effect);

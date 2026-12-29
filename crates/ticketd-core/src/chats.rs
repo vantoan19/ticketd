@@ -3770,6 +3770,7 @@ pub(crate) fn delete_where(
     filter: &str,
     params: &[&dyn rusqlite::ToSql],
 ) -> Result<(), Error> {
+    crate::dispatch::before_authority_change(connection)?;
     // What kept the pictures of the notes their messages shared in use.
     connection.execute(
         &format!(
@@ -4826,6 +4827,9 @@ impl Workspace {
     /// tells the host what it still has to stop. Restoring never dispatches anything.
     pub fn set_chat_trashed(&mut self, id: &str, trashed: bool) -> Result<Chat, Error> {
         self.update_chat(id, |connection| {
+            if trashed {
+                crate::dispatch::before_authority_change(connection)?;
+            }
             connection.execute(
                 "UPDATE chats SET trashed = ?2 WHERE id = ?1",
                 params![id, trashed],

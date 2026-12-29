@@ -110,6 +110,7 @@ pub(super) fn replace(
     binding: &Binding,
     reference: Option<(&str, Uuid)>,
 ) -> Result<(), Error> {
+    crate::dispatch::before_authority_change(db)?;
     db.execute(
         "DELETE FROM connector_sign_ins WHERE connector = ?1",
         [id.as_str()],
@@ -186,6 +187,7 @@ pub(crate) fn remove_plugin_sign_ins(db: &Connection, prefix: &str) -> Result<Ve
         .query_map([prefix], |row| row.get::<_, String>(0))?
         .map(|reference| Uuid::parse_str(&reference?).map_err(|_| ConnectorFailure::Damaged.into()))
         .collect::<Result<_, Error>>()?;
+    crate::dispatch::before_authority_change(db)?;
     db.execute(
         "DELETE FROM connector_sign_ins WHERE instr(connector, ?1) = 1",
         [prefix],

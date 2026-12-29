@@ -3,6 +3,7 @@
 mod atlassian;
 pub use atlassian::{ATLASSIAN_ADDRESS, ATLASSIAN_TOOLS, AtlassianTool, atlassian_tool};
 mod credentials;
+pub(crate) use credentials::BINDING_UNAVAILABLE;
 mod folder;
 mod program;
 pub use folder::{CheckedFolderSignIn, FolderConnectorView, FolderTool, PendingFolderSignIn};

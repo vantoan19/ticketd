@@ -282,6 +282,15 @@ impl Workspace {
     }
 }
 
+/// Saved inputs to the final dispatch check for an authenticated read.
+pub struct ConnectorReadAuthority<'a> {
+    pub key: &'a ConnectorToolKey,
+    pub chat: &'a str,
+    pub generation: &'a str,
+    pub approval: Option<&'a ConnectorApproval>,
+    pub automation: Option<(&'a str, &'a str)>,
+}
+
 fn call_id_exists(db: &rusqlite::Connection, id: Uuid) -> Result<bool, Error> {
     Ok(db.query_row(
         "SELECT EXISTS(SELECT 1 FROM connector_calls WHERE id = ?1

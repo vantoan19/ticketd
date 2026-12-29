@@ -758,9 +758,7 @@ impl Access {
         expected: Option<rmcp::model::Tool>,
     ) -> Result<Option<PublicationFence>, Error> {
         let source = &started.source;
-        if expected.is_none()
-            && (matches!(self, Self::Window) || !is_bundled_linear(engine, &source.saved.provider)?)
-        {
+        if expected.is_none() && !is_bundled_linear(engine, &source.saved.provider)? {
             return Ok(None);
         }
         let path = db
@@ -781,6 +779,7 @@ impl Access {
             } => Some((publication.authority.clone(), while_current.clone())),
             _ => None,
         };
+        let window = matches!(self, Self::Window);
         Ok(Some(Arc::new(move |live, write| {
             if live != expected.as_ref().map(|tool| (tool, account.as_str())) {
                 return Err(not_sent(
@@ -790,82 +789,97 @@ impl Access {
             let mut locked = || -> Result<(), Error> {
                 let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
                 db.busy_timeout(std::time::Duration::from_millis(100))?;
-                let tx = crate::write_scope::begin_immediate(&db)?;
-                if live.is_some() || command.is_some() {
-                    let current = subject(&tx, &reference)?;
-                    let exact: bool = tx.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM publication_attempts a
+                crate::dispatch::with_current(
+                    &db,
+                    |db| {
+                        let current = subject(db, &reference)?;
+                        let exact: bool = db.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM publication_attempts a
                             JOIN publication_connections p ON a.id = p.attempt_id
                             JOIN source_connections c ON c.id = p.connection_id
                             WHERE a.id = ?1 AND a.ticket_id = ?2 AND a.status = 'in_flight'
                             AND a.destination = ?3 AND a.title = ?4 AND a.body = ?5
                             AND c.id = ?6 AND c.revision = ?7)",
-                        params![
-                            attempt_id,
-                            current.id,
-                            request.destination,
-                            request.title,
-                            request.body,
-                            id,
-                            revision
-                        ],
-                        |row| row.get(0),
-                    )?;
-                    if !exact
-                        || current.trashed
-                        || !current.status.is_local_progress()
-                        || current.title != request.title
-                        || current.body != request.body
-                    {
-                        return Err(
-                            not_sent("The ticket or sign-in changed before publication.").into(),
-                        );
-                    }
-                }
-                match &command {
-                    Some((authorized, while_current)) => {
-                        authorized.check(&tx, &id)?;
-                        if let Authorization::Program(tool) = &authorized.tool
-                            && live.is_none_or(|(live, _)| {
-                                live.name != CREATE
-                                    || live.description.as_deref().unwrap_or_default()
-                                        != tool.description
-                                    || tool.shape.input.as_object()
-                                        != Some(live.input_schema.as_ref())
-                                    || tool.shape.output.as_ref()
-                                        != live
-                                            .output_schema
-                                            .as_deref()
-                                            .map(|output| serde_json::Value::Object(output.clone()))
-                                            .as_ref()
-                            })
+                            params![
+                                attempt_id,
+                                current.id,
+                                request.destination,
+                                request.title,
+                                request.body,
+                                id,
+                                revision
+                            ],
+                            |row| row.get(0),
+                        )?;
+                        if !exact
+                            || current.trashed
+                            || !current.status.is_local_progress()
+                            || current.title != request.title
+                            || current.body != request.body
                         {
-                            return Err(
-                                not_sent("The reviewed issue creation tool changed.").into()
-                            );
+                            return Err(not_sent(
+                                "The ticket or sign-in changed before publication.",
+                            )
+                            .into());
                         }
-                        if !while_current(&mut || {
-                            authorized
-                                .sent
-                                .store(true, std::sync::atomic::Ordering::Release);
-                            write();
-                        }) {
-                            return Err(
-                                not_sent("The calling Chat or Automation has stopped.").into()
-                            );
-                        }
-                    }
-                    None => {
-                        if live.is_none() && linear_publication_enabled(&tx)? {
+                        if let Some((authorized, _)) = &command {
+                            authorized.check(db, &id)?;
+                            if let Authorization::Program(tool) = &authorized.tool
+                                && live.is_none_or(|(live, _)| {
+                                    live.name != CREATE
+                                        || live.description.as_deref().unwrap_or_default()
+                                            != tool.description
+                                        || tool.shape.input.as_object()
+                                            != Some(live.input_schema.as_ref())
+                                        || tool.shape.output.as_ref()
+                                            != live
+                                                .output_schema
+                                                .as_deref()
+                                                .map(|output| {
+                                                    serde_json::Value::Object(output.clone())
+                                                })
+                                                .as_ref()
+                                })
+                            {
+                                return Err(
+                                    not_sent("The reviewed issue creation tool changed.").into()
+                                );
+                            }
+                        } else if !window && live.is_none() && linear_publication_enabled(db)? {
                             return Err(not_sent(USE_WINDOW).into());
                         }
-                        write();
-                    }
-                }
+                        Ok(true)
+                    },
+                    || {
+                        if let Some((authorized, while_current)) = &command {
+                            let mut accepted = false;
+                            let current = while_current(&mut || {
+                                if write() {
+                                    accepted = true;
+                                    authorized
+                                        .sent
+                                        .store(true, std::sync::atomic::Ordering::Release);
+                                }
+                            });
+                            if !current && !accepted {
+                                return Err(not_sent(
+                                    "The calling Chat or Automation has stopped.",
+                                ));
+                            }
+                        } else {
+                            write();
+                        }
+                        Ok(())
+                    },
+                )?
+                .ok_or_else(|| not_sent("The ticket or sign-in changed before publication."))??;
                 Ok(())
             };
             locked().map_err(|error| match error {
                 Error::Source(error) => error,
+                error if error.kind() == crate::FailureKind::WorkspaceLocked => {
+                    not_sent("The Workspace is busy. Run the publication again.")
+                }
                 _ => not_sent("Could not recheck publication permissions."),
             })
         })))

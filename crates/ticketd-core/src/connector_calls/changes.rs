@@ -383,11 +383,11 @@ impl Workspace {
         asked_person: bool,
         still_current: impl FnOnce() -> bool,
     ) -> Result<bool, Error> {
+        if !still_current() {
+            return Ok(false);
+        }
         self.chat_write(|db| {
             ensure_generation(db, &call.owner)?;
-            if !still_current() {
-                return Ok(false);
-            }
             let id = call.id.to_string();
             let selected = policy::current_choice(db, &call.review)?;
             if selected == ToolChoice::Block {
@@ -488,28 +488,23 @@ impl Workspace {
         binding: Option<&ConnectorCredentials>,
         effect: impl FnOnce() -> T,
     ) -> Result<Option<T>, Error> {
-        let mut dispatched = None;
-        let checked = self.chat_write(|db| {
-            let allowed = dispatch_allowed(db, call, approval)?;
-            let automation = call.owner.run_id.is_some();
-            let comparison_allowed = match comparison {
-                Some(key) if automation => automation_allowed(db, call, key)?,
-                Some(key) => policy::current_choice(db, key)? == ToolChoice::Allow,
-                None => true,
-            };
-            let bound = binding.is_none_or(|binding| {
-                binding.connector().as_str() == call.connector && binding.check_on(db).is_ok()
-            });
-            if allowed && comparison_allowed && bound {
-                dispatched = Some(effect());
-            }
-            Ok(())
-        });
-        // A failed fence release cannot erase a reply future after the first effect.
-        match dispatched {
-            Some(reply) => Ok(Some(reply)),
-            None => checked.map(|()| None),
-        }
+        crate::dispatch::with_current(
+            &self.connection,
+            |db| {
+                let allowed = dispatch_allowed(db, call, approval)?;
+                let automation = call.owner.run_id.is_some();
+                let comparison_allowed = match comparison {
+                    Some(key) if automation => automation_allowed(db, call, key)?,
+                    Some(key) => policy::current_choice(db, key)? == ToolChoice::Allow,
+                    None => true,
+                };
+                let bound = binding.is_none_or(|binding| {
+                    binding.connector().as_str() == call.connector && binding.check_on(db).is_ok()
+                });
+                Ok(allowed && comparison_allowed && bound)
+            },
+            effect,
+        )
     }
 
     pub fn finish_connector_change(
@@ -831,6 +826,40 @@ impl Workspace {
         crate::read_scope::run(&self.connection, |db| read_allowed(db, key, chat, approval))
     }
 
+    pub fn dispatch_connected_read<T>(
+        &self,
+        authority: &super::ConnectorReadAuthority<'_>,
+        binding: &ConnectorCredentials,
+        effect: impl FnOnce() -> T,
+    ) -> Result<Option<T>, crate::connector_setup::ConnectorCredentialError> {
+        use crate::connector_setup::BINDING_UNAVAILABLE;
+
+        let mut bound = Ok(());
+        let dispatched = crate::dispatch::with_current(
+            &self.connection,
+            |db| {
+                if workspace_generation(db)? != authority.generation {
+                    return Ok(false);
+                }
+                let allowed = match authority.automation {
+                    Some((run, agent)) => {
+                        automation::allowed(db, authority.chat, run, agent, authority.key)?
+                    }
+                    None => read_allowed(db, authority.key, authority.chat, authority.approval)?,
+                };
+                bound = if binding.connector().as_str() == authority.key.connector {
+                    binding.check_on(db)
+                } else {
+                    Err(crate::connector_setup::ConnectorCredentialError::SignInAgain)
+                };
+                Ok(allowed && bound.is_ok())
+            },
+            effect,
+        );
+        bound?;
+        dispatched.map_err(|_| BINDING_UNAVAILABLE)
+    }
+
     pub fn dispatch_connector_read<T>(
         &mut self,
         key: &ConnectorToolKey,
@@ -838,7 +867,11 @@ impl Workspace {
         approval: Option<&ConnectorApproval>,
         effect: impl FnOnce() -> T,
     ) -> Result<Option<T>, Error> {
-        self.chat_write(|db| Ok(read_allowed(db, key, chat, approval)?.then(effect)))
+        crate::dispatch::with_current(
+            &self.connection,
+            |db| read_allowed(db, key, chat, approval),
+            effect,
+        )
     }
 }
 
@@ -1003,6 +1036,7 @@ fn finish(db: &Connection, id: &str, end: &Terminal) -> Result<(), Error> {
     let Some((chat_id, turn_id, connector, tool, target)) = outcome else {
         return Ok(());
     };
+    crate::dispatch::before_authority_change(db)?;
     let step = CallStep {
         blocked: end.state == CallState::Blocked,
         connector,

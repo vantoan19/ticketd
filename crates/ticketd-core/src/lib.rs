@@ -270,6 +270,7 @@ pub use ticket_tag_moves::{
     AppliedTicketTagMove, TicketTagMove, TicketTagMoveCandidate, TicketTagMoveChoice,
     TicketTagMoveConflict, TicketTagMoveDestination, TicketTagMovePreview, TicketTagMoveTag,
 };
+mod dispatch;
 mod write_scope;
 pub use plans::{
     Plan, PlanContext, PlanContextDependency, PlanContextDocument, PlanContextFile,
@@ -1869,6 +1870,7 @@ impl Workspace {
                     row.get(0)
                 })?;
             if old != trashed {
+                crate::dispatch::before_ticket_change(scope, &id)?;
                 scope.execute(
                     "UPDATE tickets SET trashed = ?1 WHERE id = ?2",
                     params![trashed, id],

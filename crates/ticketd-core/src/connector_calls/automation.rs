@@ -271,14 +271,11 @@ impl Workspace {
         key: &ConnectorToolKey,
         effect: impl FnOnce() -> T,
     ) -> Result<Option<T>, Error> {
-        let mut dispatched = None;
-        let checked = self.chat_write(|db| {
-            if allowed(db, chat, run, agent, key)? {
-                dispatched = Some(effect());
-            }
-            Ok(())
-        });
-        dispatched.map_or_else(|| checked.map(|()| None), |reply| Ok(Some(reply)))
+        crate::dispatch::with_current(
+            &self.connection,
+            |db| allowed(db, chat, run, agent, key),
+            effect,
+        )
     }
 }
 
@@ -324,15 +321,19 @@ pub(crate) fn store_requests(
             "The Automation connector or tool ID is invalid.".into(),
         ));
     }
-    db.execute(
+    let changed = db.execute(
         "UPDATE automation_agents SET connector_requests = ?2 WHERE id = ?1 AND connector_requests <> ?2",
         params![agent, serde_json::to_string(requested)?],
     )?;
-    prune_approvals(db, Some(agent))
+    let pruned = prune_approvals(db, Some(agent))?;
+    if changed > 0 || pruned > 0 {
+        crate::dispatch::before_authority_change(db)?;
+    }
+    Ok(())
 }
 
-fn prune_approvals(db: &Connection, agent: Option<&str>) -> Result<(), Error> {
-    db.execute(
+fn prune_approvals(db: &Connection, agent: Option<&str>) -> Result<usize, Error> {
+    Ok(db.execute(
         "DELETE FROM automation_connector_choices AS choice
          WHERE (?1 IS NULL OR choice.agent_id = ?1)
            AND NOT EXISTS (
@@ -343,8 +344,7 @@ fn prune_approvals(db: &Connection, agent: Option<&str>) -> Result<(), Error> {
                              ELSE '/' || replace(replace(choice.tool, '%', '%25'), '/', '%2F') END
            )",
         [agent],
-    )?;
-    Ok(())
+    )?)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -407,6 +407,7 @@ pub(crate) fn forget_plugin(db: &Connection, prefix: &str) -> Result<(), Error> 
             .retain(|request| !connector_id(request).starts_with(&encoded));
         store_requests(db, &entry.agent.id, &entry.requests)?;
     }
+    crate::dispatch::before_authority_change(db)?;
     db.execute(
         "DELETE FROM automation_connector_choices WHERE instr(connector, ?1) = 1",
         [prefix],
