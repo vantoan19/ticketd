@@ -4,6 +4,7 @@ import { useMenuParts } from "@/components/ui/menu-parts";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { todayClient, type TodayRecordTarget } from "@/lib/api/today";
+import { useNow } from "@/lib/use-now";
 import { useRead, useWrote } from "@/lib/workspace-reads";
 
 import { useInboxAttention } from "@/features/tickets/use-inbox-attention";
@@ -44,10 +45,11 @@ function TodayMenuAction({
   const { Item, Shortcut } = useMenuParts();
   const { value } = useRead(todayRead, null);
   const attention = useInboxAttention();
+  const now = useNow();
   const openWork = use(TodayWorkNavigation);
   const work =
     kind === "ticket" && id && value && openWork
-      ? workingRows(value, attention, [], Date.now()).find(({ tickets }) =>
+      ? workingRows(value, attention, [], now).find(({ tickets }) =>
           tickets.has(id),
         )
       : undefined;
