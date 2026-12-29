@@ -14,17 +14,14 @@ import {
   TriangleAlert,
   File,
   Paperclip,
-  Plus,
   RotateCcw,
   Square,
   X,
 } from "@/lib/icons";
 import { formatSize } from "@/features/attachments/format-size";
-import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { HomeSourceMenu } from "@/features/chats/HomeSourceMenu";
 import { Spinner } from "@/components/ui/spinner";
-import { Tooltip } from "@/components/ui/tooltip";
 import type { LinkRef } from "@/features/chats/client";
 import { linksOf, type Token } from "@/features/chats/composer-mentions";
 import {
@@ -95,7 +92,7 @@ function fileFacts({ name, dataUrl }: ChatAttachmentInput, size?: number) {
  * says (Queue while a turn runs), Shift+Enter adds a line, and Cmd/Ctrl+Enter
  * steers the running turn where the harness can: the draft, or with an empty
  * box the top queued message (`onSteerHead`).
- * Stop shows whenever `onStop` is given, with its visible label. While a turn
+ * Stop shows whenever `onStop` is given, with an accessible name. While a turn
  * runs and the box is empty, Stop takes Queue's place; typing or attaching a
  * file brings Queue back beside Stop.
  */
@@ -569,7 +566,12 @@ export function Composer({
         {/* The harness's own controls lead and give up width first; the row
           never wraps, so the composer keeps one height as a turn starts and
           ends (STATIC-6). */}
-        <div className="chat-composer-row">
+        <div
+          className="chat-composer-row"
+          data-queue={
+            state.send === "queue" && !replaceQueueWithStop ? "" : undefined
+          }
+        >
           {shownRecipient && (
             <AgentRecipientPicker
               recipient={shownRecipient}
@@ -611,7 +613,7 @@ export function Composer({
                 disabled={busy}
                 onClick={() => filePicker.current?.click()}
               >
-                <Plus aria-hidden />
+                <Paperclip aria-hidden />
               </IconButton>
             )
           )}
@@ -689,35 +691,32 @@ export function Composer({
               </>
             )}
             {onStop && (
-              <Tooltip
-                content={stopLabel}
-                fallbackSide="bottom"
-                {...(stopKey && { shortcut: "Esc" })}
+              <IconButton
+                type="button"
+                variant="ghost-foreground"
+                size="icon-compact"
+                label={stopLabel}
+                {...(stopKey && {
+                  shortcut: "Esc",
+                  "aria-keyshortcuts": "Escape",
+                })}
+                disabled={stopping}
+                onClick={onStop}
+                tooltipSide="top"
+                tooltipWhenDisabled
               >
-                <Button
-                  type="button"
-                  variant={replaceQueueWithStop ? "secondary" : "ghost"}
-                  size="compact"
-                  aria-label={stopLabel}
-                  {...(stopKey && { "aria-keyshortcuts": "Escape" })}
-                  disabled={stopping}
-                  onClick={onStop}
-                >
-                  {/* Filled and small, the stop sign does not read as a checkbox. */}
-                  <Square
-                    className="chat-stop-mark"
-                    fill="currentColor"
-                    aria-hidden
-                  />
-                  Stop
-                </Button>
-              </Tooltip>
+                {/* Filled and small, the stop sign does not read as a checkbox. */}
+                <Square
+                  className="chat-stop-mark"
+                  fill="currentColor"
+                  aria-hidden
+                />
+              </IconButton>
             )}
             {!replaceQueueWithStop && (
               <SendButton
                 controls={state}
                 busy={busy}
-                iconOnly={Boolean(homeAgentId)}
                 onSteer={() => submit(onSend)}
                 onQueue={submitQueue}
               />

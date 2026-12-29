@@ -12,6 +12,68 @@
   color: var(--muted-foreground);
   font-weight: 400;
 }
+.wf-settings .settings-shell .settings-page-column {
+  max-width: none;
+  padding: 8px 24px 24px;
+}
+[data-wf-scope-trigger] {
+  max-inline-size: min(200px, 42vw);
+}
+[data-wf-scope-options] {
+  inline-size: min(280px, var(--radix-select-content-available-width));
+}
+.wf-scope-name {
+  min-inline-size: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.wf-scope-note {
+  margin-block: 16px;
+  overflow-wrap: anywhere;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.wf-canvas > .wf-scope-note {
+  margin-inline: 24px;
+}
+.wf-workspace-reach {
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-align: end;
+}
+.wf-settings
+  .settings-shell
+  .settings-page-column:has(> .wf-settings-status-flow) {
+  padding: 0;
+}
+.wf-settings-status-flow {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 66vh;
+}
+@container cfg-column (width < 680px) {
+  .wf-settings-status-flow > .flow-body:not([data-panel="none"]) {
+    flex: none;
+    block-size: 66vh;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    overflow: hidden;
+  }
+  .wf-settings-status-flow > .flow-body > .flow-panel {
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--border);
+  }
+}
+@media (max-width: 767px) {
+  .wf-settings .settings-panel-bar-end:has(.wf-workspace-reach) {
+    flex-basis: 100%;
+    margin-inline-start: 0;
+  }
+  .wf-workspace-reach {
+    text-align: start;
+  }
+}
 .wf-canvas {
   position: relative;
   display: flex;

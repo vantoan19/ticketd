@@ -1,5 +1,6 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import type { Ticket } from "@/lib/api/client";
+import { projectBoardColumns } from "./board-columns";
 import { groupTickets } from "./ticket-groups";
 
 const ticket = (id: number, status: string) =>
@@ -38,4 +39,43 @@ test("omits statuses that have no row on the page and never counts below the row
     ["In progress", 1],
     ["Duplicate", 1],
   ]);
+});
+
+test("a grouped page resolves each ticket once, even with named Workspace statuses", () => {
+  const source = projectBoardColumns(
+    [
+      {
+        id: "editing",
+        name: "Editing",
+        kind: "In progress",
+        color: "teal",
+        default: true,
+      },
+      {
+        id: "reviewing",
+        name: "Reviewing",
+        kind: "In progress",
+        color: "teal",
+        default: false,
+      },
+    ],
+    true,
+  );
+  const first = ticket(1, "In progress");
+  const second = ticket(2, "In progress");
+  const shownAs = vi.fn((row) =>
+    row === first
+      ? {
+          ...first,
+          project_status: { id: "reviewing", name: "Reviewing", color: "teal" },
+        }
+      : row,
+  );
+  const groups = groupTickets([first, second], counts, shownAs, source);
+
+  expect(groups.map(({ status, tickets }) => [status, tickets])).toEqual([
+    ["reviewing", [first]],
+    ["In progress", [second]],
+  ]);
+  expect(shownAs).toHaveBeenCalledTimes(2);
 });

@@ -1244,6 +1244,47 @@ fn closure_reasons_map_to_statuses_and_unknown_ones_are_flagged_not_guessed() {
 }
 
 #[test]
+fn an_unlinked_source_ticket_closes_into_its_workspace_default_status() {
+    let mut f = Fixture::new();
+    f.workspace
+        .add_workspace_status("Released", Status::Done, TicketTagColor::Green, None)
+        .unwrap();
+    f.workspace
+        .edit_workspace_status(
+            "Released",
+            ProjectStatusEdit {
+                default: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    f.publish(issue(1, "Ready to release"), true);
+    f.refresh();
+    assert!(f.ticket(1).project_id.is_none());
+    assert_eq!(f.ticket(1).project_status.unwrap().name, "Todo");
+    f.set_state(1, closed(StateCategory::Completed));
+    f.refresh();
+    let closed = f.ticket(1);
+    assert_eq!(closed.status, Status::Done);
+    assert_eq!(closed.project_status.unwrap().name, "Released");
+
+    let error = f
+        .workspace
+        .edit_workspace_status(
+            "Released",
+            ProjectStatusEdit {
+                kind: Some(Status::InReview),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(error, Error::ExternalStatus { .. }));
+    let still_closed = f.ticket(1);
+    assert_eq!(still_closed.status, Status::Done);
+    assert_eq!(still_closed.project_status.unwrap().name, "Released");
+}
+
+#[test]
 fn an_imported_duplicate_keeps_the_supplied_external_target_or_an_explicit_unknown() {
     let mut f = Fixture::new();
     f.publish(issue(1, "Dup with target"), true);

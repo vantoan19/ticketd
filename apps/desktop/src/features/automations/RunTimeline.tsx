@@ -1,3 +1,4 @@
+import { useWorkspaceStatusColumns } from "@/features/tickets/workspace-statuses";
 import { useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -22,7 +23,7 @@ import {
   wasTakenOver,
 } from "@/features/automations/runs-model";
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
-import type { Project } from "@/lib/api/client";
+import type { Project, ProjectStatusColumn } from "@/lib/api/client";
 
 const when = (timestamp: string) =>
   new Date(timestamp).toLocaleString("en-US", {
@@ -33,10 +34,14 @@ const when = (timestamp: string) =>
   });
 
 /** What the trigger did, as the first entry says it. */
-function happened(run: AutomationRunDetail, projects?: Project[]) {
+function happened(
+  run: AutomationRunDetail,
+  projects?: Project[],
+  workspaceStatuses?: readonly ProjectStatusColumn[],
+) {
   const { trigger } = run.definition;
   if (trigger?.kind === "status_changed" && trigger.to)
-    return `Moved to ${statusText(trigger.to, trigger.to_project_status, projects)}`;
+    return `Moved to ${statusText(trigger.to, trigger.to_project_status, projects, workspaceStatuses)}`;
   if (trigger?.kind === "tag_added") return `Tag ${trigger.tag} added`;
   if (trigger?.kind === "tag_removed") return `Tag ${trigger.tag} removed`;
   return triggerCard(trigger).title;
@@ -65,6 +70,7 @@ export function RunTimeline({
   onClose: () => void;
 }) {
   const catalog = useHarnessCatalog();
+  const workspaceStatuses = useWorkspaceStatusColumns();
   const scroll = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLOListElement>(null);
   const steps = new Map(
@@ -72,7 +78,7 @@ export function RunTimeline({
   );
   const card = (id: string) => {
     const step = steps.get(id);
-    return step && stepCard(step, agents, projects, catalog);
+    return step && stepCard(step, agents, projects, catalog, workspaceStatuses);
   };
   const focus = useGroupedListFocus(
     list,
@@ -180,7 +186,7 @@ export function RunTimeline({
               >
                 <DesktopIcon name="CircleDot" size={14} />
                 <span>
-                  <strong>{happened(run, projects)}</strong>
+                  <strong>{happened(run, projects, workspaceStatuses)}</strong>
                   <small>Trigger</small>
                 </span>
               </button>

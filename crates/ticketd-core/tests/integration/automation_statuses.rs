@@ -132,6 +132,69 @@ fn started(workspace: &mut Workspace, automation: &Automation) -> Vec<String> {
 }
 
 #[test]
+fn workspace_triggers_follow_identity_and_conditions_across_source_changes() {
+    use ticketd_core::{Condition, ProjectStatusSource, ProjectStatusSourceOutcome};
+    let mut world = world();
+    let project = world.project.clone();
+    let w = &mut world.workspace;
+    let id = w
+        .add_workspace_status("Editing", Status::InProgress, TicketTagColor::Teal, None)
+        .unwrap()
+        .statuses
+        .into_iter()
+        .find(|row| row.name == "Editing")
+        .unwrap()
+        .id
+        .unwrap();
+    let unlinked = w.create_ticket("Brief").unwrap().reference;
+    let shared = w
+        .create_ticket_in_project("Cover", Some(&project))
+        .unwrap()
+        .reference;
+    let exact = on(w, reaches(&id));
+    let kind = on(w, reaches_kind(Status::InProgress));
+    let mut limited = definition(reaches(&id), vec![notify("tell")]);
+    limited.name = "Watch Press kit".into();
+    limited.conditions.push(Condition::Project {
+        any_of: vec![project.clone()],
+    });
+    let limited = w.create_automation(limited).unwrap();
+    w.set_automation_enabled(&limited.id, true).unwrap();
+    to(w, &unlinked, &id);
+    to(w, &shared, &id);
+    assert_eq!(started(w, &exact), [unlinked.clone(), shared.clone()]);
+    assert_eq!(started(w, &limited), [shared.as_str()]);
+    let source = ProjectStatusSource::Private;
+    let preview = w.preview_project_status_source(&project, source).unwrap();
+    assert_eq!(preview.automations, 2);
+    assert!(
+        preview
+            .automation_names
+            .iter()
+            .any(|name| name == "Watch Press kit")
+    );
+    let ProjectStatusSourceOutcome::Applied(receipt) = w
+        .change_project_status_source(&project, source, &preview)
+        .unwrap()
+    else {
+        panic!("unchanged preview was refused")
+    };
+    let private = w
+        .create_ticket_in_project("Illustration", Some(&project))
+        .unwrap()
+        .reference;
+    to(w, &private, "Editing");
+    assert_eq!(
+        started(w, &kind),
+        [unlinked.clone(), shared.clone(), private]
+    );
+    assert_eq!(started(w, &exact), [unlinked.clone(), shared.clone()]);
+    w.undo_project_status_source(&receipt).unwrap();
+    assert_eq!(started(w, &exact), [unlinked, shared.clone()]);
+    assert_eq!(started(w, &limited), [shared]);
+}
+
+#[test]
 fn a_move_within_a_kind_starts_what_names_the_status_once_and_not_what_names_the_kind() {
     let mut world = world();
     let drafting = add(&mut world.workspace, &world.project, "Drafting");
@@ -178,6 +241,34 @@ fn a_move_within_a_kind_starts_what_names_the_status_once_and_not_what_names_the
 fn a_check_and_a_change_name_a_status_and_follow_it_into_another_project() {
     let mut world = world();
     let editing = add(&mut world.workspace, &world.project, "Editing");
+    let here = create(&mut world, "Film the reel");
+    check_and_change(world, editing, vec![here]);
+}
+
+#[test]
+fn a_workspace_action_and_check_use_the_same_id_with_and_without_a_project() {
+    let mut world = world();
+    let editing = world
+        .workspace
+        .add_workspace_status("Editing", Status::InProgress, TicketTagColor::Teal, None)
+        .unwrap()
+        .statuses
+        .into_iter()
+        .find(|status| status.name == "Editing")
+        .unwrap()
+        .id
+        .unwrap();
+    let shared = create(&mut world, "Film the reel");
+    let unlinked = world
+        .workspace
+        .create_ticket("Prepare the brief")
+        .unwrap()
+        .reference;
+    check_and_change(world, editing, vec![shared, unlinked]);
+}
+
+#[allow(clippy::panic)] // Report the unexpected action when a test run misses its notification.
+fn check_and_change(mut world: World, editing: String, here: Vec<String>) {
     let other_dir = tempfile::tempdir().unwrap();
     let other = world
         .workspace
@@ -185,8 +276,17 @@ fn a_check_and_a_change_name_a_status_and_follow_it_into_another_project() {
         .unwrap()
         .id;
     add(&mut world.workspace, &other, "Building");
-    add(&mut world.workspace, &other, "editing");
-    let here = create(&mut world, "Film the reel");
+    // A private copy already includes Editing when the Workspace owns it.
+    if !world
+        .workspace
+        .project_statuses(&other)
+        .unwrap()
+        .statuses
+        .iter()
+        .any(|s| s.name == "Editing")
+    {
+        add(&mut world.workspace, &other, "editing");
+    }
     let there = world
         .workspace
         .create_ticket_in_project("Ship the page", Some(&other))
@@ -226,12 +326,14 @@ fn a_check_and_a_change_name_a_status_and_follow_it_into_another_project() {
         .workspace
         .set_automation_enabled(&automation.id, true)
         .unwrap();
-    world.workspace.add_tag(&here, "go").unwrap();
+    for reference in &here {
+        world.workspace.add_tag(reference, "go").unwrap();
+    }
     world.workspace.add_tag(&there, "go").unwrap();
     world.workspace.queue_automation_runs().unwrap();
-    // The check names one Project's status, which only its own ticket is in.
+    // The other Project has the same name, with its own ID.
     let mut answers = Vec::new();
-    for run in world.workspace.start_automation_runs(2).unwrap() {
+    for run in world.workspace.start_automation_runs(3).unwrap() {
         let action = world
             .workspace
             .advance_automation_run(&run.id, None)
@@ -242,14 +344,15 @@ fn a_check_and_a_change_name_a_status_and_follow_it_into_another_project() {
         answers.push((run.ticket.unwrap().reference, step_id));
     }
     answers.sort();
-    let mut expected = [
-        (here.clone(), "yes".to_owned()),
-        (there.clone(), "no".to_owned()),
-    ];
+    let mut expected = here
+        .iter()
+        .map(|reference| (reference.clone(), "yes".to_owned()))
+        .collect::<Vec<_>>();
+    expected.push((there.clone(), "no".to_owned()));
     expected.sort();
     assert_eq!(answers, expected);
 
-    for reference in [&here, &there] {
+    for reference in here.iter().chain([&there]) {
         let shown = world.workspace.show_ticket(reference).unwrap();
         assert_eq!(
             shown.project_status.unwrap().name.to_lowercase(),
@@ -555,4 +658,95 @@ fn deleting_a_status_that_only_a_step_names_switches_the_automation_off_until_un
     for id in &automations {
         assert!(world.workspace.automation(id).unwrap().enabled, "{id}");
     }
+}
+
+#[test]
+fn resolving_a_project_status_source_conflict_remaps_tickets_without_starting_automations() {
+    use ticketd_core::{
+        ProjectStatusSource, ProjectStatusSourceOutcome,
+        sync::{SyncChoice, SyncResolution},
+    };
+
+    let checkout = tempfile::tempdir().unwrap();
+    let mut devices = Devices::new(&["Desk", "Laptop"]);
+    let workspace = &mut devices.workspaces[0];
+    let project = workspace
+        .create_project("Press kit", checkout.path().to_str().unwrap())
+        .unwrap()
+        .id;
+    let shared = workspace
+        .add_workspace_status("Editing", Status::InProgress, TicketTagColor::Teal, None)
+        .unwrap()
+        .statuses
+        .into_iter()
+        .find(|status| status.name == "Editing")
+        .unwrap()
+        .id
+        .unwrap();
+    let choose = |workspace: &mut Workspace, source| {
+        let preview = workspace
+            .preview_project_status_source(&project, source)
+            .unwrap();
+        assert!(matches!(
+            workspace
+                .change_project_status_source(&project, source, &preview)
+                .unwrap(),
+            ProjectStatusSourceOutcome::Applied(_)
+        ));
+    };
+    choose(workspace, ProjectStatusSource::BuiltIn);
+    devices.sync(0);
+    devices.sync(1);
+
+    let workspace = &mut devices.workspaces[0];
+    choose(workspace, ProjectStatusSource::Private);
+    let private = add(workspace, &project, "Editing");
+    let ticket = workspace
+        .create_ticket_in_project("Film the reel", Some(&project))
+        .unwrap()
+        .reference;
+    to(workspace, &ticket, &private);
+    choose(&mut devices.workspaces[1], ProjectStatusSource::Workspace);
+    devices.sync(1);
+    devices.sync(0);
+
+    let workspace = &mut devices.workspaces[0];
+    let conflict = workspace
+        .sync_conflicts()
+        .unwrap()
+        .into_iter()
+        .find(|conflict| conflict.kind == SyncKind::Project && conflict.id == project)
+        .unwrap();
+    let source = conflict
+        .fields
+        .iter()
+        .find(|field| field.field == "status_source")
+        .unwrap();
+    let automation = on(workspace, reaches(&shared));
+    workspace
+        .resolve_sync_conflict(
+            SyncKind::Project,
+            &project,
+            &[SyncResolution {
+                field: source.field.clone(),
+                choice: SyncChoice::Remote,
+                detected_at: source.detected_at.clone(),
+            }],
+        )
+        .unwrap();
+
+    assert_eq!(
+        workspace.project_status_source(&project).unwrap(),
+        ProjectStatusSource::Workspace
+    );
+    assert_eq!(
+        workspace
+            .show_ticket(&ticket)
+            .unwrap()
+            .project_status
+            .unwrap()
+            .id,
+        shared
+    );
+    assert!(started(workspace, &automation).is_empty());
 }

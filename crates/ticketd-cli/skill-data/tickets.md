@@ -132,14 +132,35 @@ handle or ID, and `--clear-assigned-agent` removes it. JSON writes take
 with the Agent's name and whether it is still available. Assigning starts no
 work by itself: `--agent` still names who makes the change.
 
-## Project statuses
+## Workspace and Project statuses
 
-A Project can have its own statuses, each with one of the kinds above except
-Duplicate. Ticket output keeps `status` as the kind and adds
-`project_status` when the Project has its own.
+The Workspace owns the named statuses of tickets without a Project and Projects
+that share its workflow. A Project can have its own statuses. Each has one of
+the kinds above except Duplicate.
+Ticket output keeps `status` as the kind and adds `project_status` for any
+named status, including one owned by the Workspace.
+
+```sh
+ticketd workspace statuses
+ticketd workspace status add Drafting --kind "In progress" --color teal
+ticketd workspace status edit Drafting --kind "In review" --preview
+ticketd workspace status move Drafting --before "In review"
+ticketd workspace status delete Drafting --to "In progress" --preview
+```
+
+Previewing a kind change or deletion reports affected tickets, including those
+in Trash, and which Projects would have tickets moved. Run the same command
+without `--preview` to apply it. `ticketd project statuses` reports the Project's
+status source and counts for that Project. Use the Workspace commands to edit
+shared definitions.
 
 ```sh
 ticketd project statuses PROJECT_ID
+ticketd project status use PROJECT_ID copy
+ticketd project status use PROJECT_ID built-in --preview
+ticketd project status use PROJECT_ID workspace --preview
+ticketd project status use PROJECT_ID workspace > status-source-change.json
+ticketd project status undo-use status-source-change.json
 ticketd project status add PROJECT_ID Drafting --kind "In progress" --color teal
 ticketd project status edit PROJECT_ID Drafting --name Writing --default
 ticketd project status move PROJECT_ID Writing --before "In review"
@@ -168,7 +189,15 @@ assigned Agent: set that with `--assigned-agent`. Ticket output adds `fields`
 when a ticket has values.
 
 ```sh
+ticketd workspace fields
+ticketd workspace field add Area --type single --on-cards
+ticketd workspace field option add Area Studio --color teal
+ticketd workspace field delete Area --preview
+ticketd create "Book the studio" --field Area=Studio
 ticketd project fields PROJECT_ID
+ticketd project field edit PROJECT_ID Area --on-cards false
+ticketd project fields PROJECT_ID --excluded
+ticketd workspace field promote PROJECT_ID Channel
 ticketd project field add PROJECT_ID "Publish date" --type date --on-cards
 ticketd project field add PROJECT_ID Budget --type number --types feature
 ticketd project field edit PROJECT_ID Budget --name "Ad budget" --all-types

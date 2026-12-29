@@ -134,14 +134,11 @@ export function MessageContext({
               label={`Context for ${name}`}
               size="icon-control"
             >
-              <DesktopIcon name="ShieldCheck" />
+              <DesktopIcon name="BookOpenText" />
             </IconButton>
           ) : (
             <Button type="button" variant="ghost" size="control">
-              <DesktopIcon
-                name={compact ? "ShieldCheck" : "Paperclip"}
-                size={compact ? 16 : 14}
-              />
+              <DesktopIcon name="BookOpenText" size={compact ? 16 : 14} />
               {!excluded.length
                 ? "Context"
                 : `${compact ? "" : "Context · "}${excluded.length} skipped`}

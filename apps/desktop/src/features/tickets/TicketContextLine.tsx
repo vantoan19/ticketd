@@ -67,7 +67,13 @@ import {
 } from "./agent-picking";
 import { AgentPicker, AssignedFace } from "./AgentPicker";
 import { AgentStart } from "./AgentStart";
-import { fieldRows, fieldWords, keptFields } from "./fields";
+import {
+  fieldRows,
+  fieldWords,
+  keptFields,
+  withWorkspaceFields,
+} from "./fields";
+import { useWorkspaceFieldColumns } from "./workspace-fields";
 import { TicketFieldValue } from "./TicketFieldValue";
 import { orderBlockers, type LinkedWorkState } from "./useLinkedWork";
 import {
@@ -574,7 +580,13 @@ export function TicketContextLine({
     !!picking &&
     picking.reference === ticket.reference &&
     picking.anchor.dataset.agentRoot === propertiesId;
-  const fields = project?.fields ?? [];
+  const workspaceFields = useWorkspaceFieldColumns();
+  const fields = withWorkspaceFields(
+    workspaceFields,
+    project?.fields,
+    project?.name,
+    project?.field_overrides,
+  );
   const rows = fieldRows(fields, ticket, {
     rail,
     all: allFields,
@@ -694,7 +706,7 @@ export function TicketContextLine({
           : `+${rows.hidden} ${rows.hidden === 1 ? "field" : "fields"}`}
       </RailRow>,
     );
-  const kept = keptFields(projects, ticket);
+  const kept = keptFields(projects, ticket, fields, workspaceFields);
   if (rail && kept.values.length > 0)
     chips.push(
       foldRow("kept", keptOpen, () => setKeptOpen(!keptOpen))(

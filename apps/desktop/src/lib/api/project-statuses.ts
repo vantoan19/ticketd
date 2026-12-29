@@ -51,6 +51,35 @@ const removedSchema = lazySchema(() =>
 );
 export type RemovedProjectStatus = z.infer<typeof removedSchema>;
 
+const impactSchema = lazySchema(() => {
+  const count = z.number().int().nonnegative();
+  return z.object({
+    tickets: count,
+    trashed_tickets: count,
+    automations: count,
+    target: refSchema.nullable(),
+    projects: z.array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        tickets: count,
+        trashed_tickets: count,
+      }),
+    ),
+  });
+});
+export type StatusChangePreview = z.infer<typeof impactSchema>;
+
+const changed = z.object({ result: z.literal("changed"), value: impactSchema });
+const editResultSchema = z.discriminatedUnion("result", [
+  z.object({ result: z.literal("applied"), value: statusesSchema }),
+  changed,
+]);
+const deleteResultSchema = z.discriminatedUnion("result", [
+  z.object({ result: z.literal("applied"), value: removedSchema }),
+  changed,
+]);
+
 /** Beside which status, named by ID or, while built in, by name. */
 export type StatusPlace = { before?: string; after?: string };
 export type StatusEdit = {
@@ -59,17 +88,20 @@ export type StatusEdit = {
   color?: TicketTagColor;
   default?: true;
 };
+export type NewStatus = {
+  name: string;
+  kind: TicketStatus;
+  color: TicketTagColor;
+};
 
 const list = async (command: BridgeCommand, args: Record<string, unknown>) =>
   statusesSchema.parse(await invoke(command, args));
 
 export const projectStatusesClient = {
+  workspaceStatuses: () => list("workspace_statuses", {}),
   list: (projectId: string) => list("project_statuses", { projectId }),
-  add: (
-    projectId: string,
-    status: { name: string; kind: TicketStatus; color: TicketTagColor },
-    place: StatusPlace,
-  ) => list("add_project_status", { projectId, ...status, ...place }),
+  add: (projectId: string, status: NewStatus, place: StatusPlace) =>
+    list("add_project_status", { projectId, ...status, ...place }),
   edit: (projectId: string, status: string, edit: StatusEdit) =>
     list("edit_project_status", { projectId, status, ...edit }),
   move: (projectId: string, status: string, place: StatusPlace) =>
@@ -90,4 +122,43 @@ export const projectStatusesClient = {
       .array(z.string())
       .parse(await invoke("undo_project_status_removal", { removal }));
   },
+};
+
+export const workspaceStatusesClient = {
+  add: (status: NewStatus, place: StatusPlace) =>
+    list("add_workspace_status", { ...status, ...place }),
+  move: (status: string, place: StatusPlace) =>
+    list("move_workspace_status", { status, ...place }),
+  previewDelete: async (status: string, to: string | null) =>
+    impactSchema.parse(
+      await invoke("preview_workspace_status_delete", { status, to }),
+    ),
+  previewEdit: async (status: string, edit: StatusEdit) =>
+    impactSchema.parse(
+      await invoke("preview_workspace_status_edit", { status, ...edit }),
+    ),
+  edit: async (
+    status: string,
+    edit: StatusEdit,
+    preview?: StatusChangePreview,
+  ) =>
+    editResultSchema.parse(
+      await invoke("edit_workspace_status", {
+        status,
+        ...edit,
+        ...(preview && { preview }),
+      }),
+    ),
+  remove: async (
+    status: string,
+    to: string | null,
+    preview: StatusChangePreview,
+  ) =>
+    deleteResultSchema.parse(
+      await invoke("delete_workspace_status", { status, to, preview }),
+    ),
+  undoRemoval: async (removal: RemovedProjectStatus) =>
+    z
+      .array(z.string())
+      .parse(await invoke("undo_workspace_status_removal", { removal })),
 };

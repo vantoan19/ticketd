@@ -555,24 +555,14 @@
 .agent-intro .agent-starts > button svg {
   color: var(--icon-foreground);
 }
-form.chat-composer[data-home] .chat-composer-field textarea {
-  min-height: 56px;
-}
 .chat-composer[data-home] button[aria-label="Attach a source"],
 .detail-header:has(.agent-home-head) .detail-actions button,
 .detail-header:has(.agent-home-head) .detail-title-group > button {
   color: var(--icon-foreground);
 }
-.chat-composer[data-home] .chat-send button svg {
-  width: 17px;
-  height: 17px;
-}
 .chat-composer-row button > .agent-face[data-size="20"] {
   --agent-face-radius: var(--radius);
   padding: 1px;
-}
-.chat-composer[data-home] .chat-composer-end button[type="submit"] {
-  border-radius: calc(var(--radius) + 1px);
 }
 
 .agent-asked-state {
@@ -706,9 +696,6 @@ form.chat-composer[data-home] .chat-composer-field textarea {
   height: 26px;
   padding-inline: 4px;
   color: var(--foreground);
-}
-.chat-composer[data-discussion] button:has(> .chat-stop-mark) {
-  display: none;
 }
 .chat-pane .chat-body[data-discussion] .chat-working {
   display: none;

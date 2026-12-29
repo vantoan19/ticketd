@@ -87,6 +87,8 @@ fn find_ticket_rows(
 struct CountedTickets {
     #[serde(flatten)]
     counts: StatusCounts,
+    layout: ticketd_core::BoardStatusLayout,
+    unmapped_statuses: StatusCounts,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     counted: std::collections::BTreeMap<String, Option<Status>>,
     /// The same tickets by the Project status they show, on a Board of them.
@@ -104,7 +106,7 @@ fn count_snapshot(
     moving: &[String],
 ) -> Result<CountedTickets, ticketd_core::Error> {
     workspace.read(|w| {
-        let (counts, project_statuses) = w.count_board(&filter)?;
+        let summary = w.count_board_with_layout(&filter)?;
         let mut counted: std::collections::BTreeMap<_, _> =
             moving.iter().map(|id| (id.clone(), None)).collect();
         let mut counted_statuses = std::collections::BTreeMap::new();
@@ -115,8 +117,9 @@ fn count_snapshot(
                 .find_ticket_metadata(&filter, Some(MetadataSelection::Ids(ids)), false)?
                 .items
             {
-                if !project_statuses.is_empty()
+                if !summary.layout.columns.is_empty()
                     && let Some(shown) = ticket.project_status
+                    && summary.project_statuses.contains_key(&shown.id)
                 {
                     counted_statuses.insert(ticket.id.clone(), shown.id);
                 }
@@ -124,12 +127,23 @@ fn count_snapshot(
             }
         }
         Ok(CountedTickets {
-            counts,
+            counts: summary.counts,
+            layout: summary.layout,
+            unmapped_statuses: summary.unmapped_statuses,
             counted,
             counted_statuses,
-            project_statuses,
+            project_statuses: summary.project_statuses,
         })
     })
+}
+
+#[tauri::command]
+fn board_status_layout(
+    filter: TicketFilter,
+) -> Result<ticketd_core::BoardStatusLayout, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.board_status_layout(&filter))
+        .map_err(BridgeFailure::from)
 }
 
 #[tauri::command]
@@ -522,6 +536,7 @@ command_family![
     find_tickets_with_updates: blocking,
     find_ticket_rows: blocking,
     count_tickets: blocking,
+    board_status_layout: blocking,
     list_trash: blocking,
     set_trashed: blocking,
     create_ticket: blocking,
@@ -547,6 +562,45 @@ command_family![
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_board_reports_exact_counts_and_the_layout_in_one_snapshot()
+    -> Result<(), ticketd_core::Error> {
+        let dir = tempfile::tempdir()?;
+        let mut w = ticketd_core::Workspace::open(dir.path().join("tickets.sqlite3"))?;
+        let ticket = w.create_ticket("Draft")?;
+        let statuses = w.add_workspace_status(
+            "Editing",
+            Status::InProgress,
+            ticketd_core::TicketTagColor::Teal,
+            None,
+        )?;
+        let id = statuses
+            .statuses
+            .iter()
+            .find(|status| status.name == "Editing")
+            .and_then(|status| status.id.clone())
+            .ok_or_else(|| ticketd_core::Error::NotFound("Editing".into()))?;
+        w.change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                project_status: Some(id.clone()),
+                ..Default::default()
+            },
+        )?;
+        let snapshot = count_snapshot(
+            &w,
+            TicketFilter::default(),
+            std::slice::from_ref(&ticket.id),
+        )?;
+        let wire = serde_json::to_value(snapshot)?;
+        assert_eq!(wire["layout"]["scope"], "workspace");
+        assert_eq!(wire["in_progress"], 1);
+        assert_eq!(wire["unmapped_statuses"]["in_progress"], 0);
+        assert_eq!(wire["project_statuses"][&id], 1);
+        assert_eq!(wire["counted_statuses"][&ticket.id], id);
+        Ok(())
+    }
 
     #[test]
     fn grouped_totals_report_which_pending_cards_the_snapshot_counted()

@@ -76,3 +76,34 @@ it(
     );
   },
 );
+
+it(
+  "shows wider grants behind the arrow and preserves the retry choice",
+  { timeout: 30000 },
+  async () => {
+    const user = userEvent.setup();
+    const { WaitingForInput } = composeStories(chats);
+    render(
+      <MotionProvider>
+        <TooltipProvider>
+          <WaitingForInput example="split approval" answerMode="fail once" />
+        </TooltipProvider>
+      </MotionProvider>,
+    );
+    const scope = screen.getByRole("group", {
+      name: /Codex requests approval/,
+    });
+    expect(within(scope).queryByText("Allow for this session")).toBeNull();
+    await user.keyboard("2");
+    expect(await screen.findByText("Pick again to retry.")).toBeDefined();
+
+    within(scope).getByRole("button", { name: "More ways to allow" }).focus();
+    await user.keyboard("{Enter}");
+    await user.click(
+      screen.getByRole("menuitem", { name: "Allow for this session" }),
+    );
+    expect(
+      await screen.findByText("You chose Allow for this session."),
+    ).toBeDefined();
+  },
+);

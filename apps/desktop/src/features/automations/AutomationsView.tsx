@@ -65,7 +65,12 @@ import {
   scheduleText,
   statusText,
 } from "@/features/automations/automation-text";
-import { client, type Project } from "@/lib/api/client";
+import { WorkspaceStatusColumns } from "@/features/tickets/workspace-statuses";
+import {
+  client,
+  type Project,
+  type ProjectStatusColumn,
+} from "@/lib/api/client";
 import { AllRunsList } from "@/features/automations/RunsList";
 import { LoadingRows } from "@/components/ui/loading-rows";
 import { RunNavigation } from "@/features/automations/navigation";
@@ -121,7 +126,11 @@ const PANEL_STYLE = {
 } as const;
 
 /** What starts an Automation, as its list row says it. */
-function startedBy(trigger: Automation["trigger"], projects: Project[]) {
+function startedBy(
+  trigger: Automation["trigger"],
+  projects: Project[],
+  workspaceStatuses: readonly ProjectStatusColumn[] | undefined,
+) {
   if (!trigger) return "no trigger yet";
   if (trigger.kind === "tag_added" || trigger.kind === "tag_removed") {
     const tag = trigger.tag.trim();
@@ -132,7 +141,7 @@ function startedBy(trigger: Automation["trigger"], projects: Project[]) {
   if (trigger.kind === "by_hand") return "By hand";
   if (trigger.kind === "status_changed")
     return trigger.to
-      ? `Status → ${statusText(trigger.to, trigger.to_project_status, projects)}`
+      ? `Status → ${statusText(trigger.to, trigger.to_project_status, projects, workspaceStatuses)}`
       : "no status yet";
   return ROW_TRIGGERS[trigger.kind];
 }
@@ -292,6 +301,14 @@ export function AutomationsView({
     );
   }, []);
   useEffect(() => void load(), [load]);
+  const [workspaceStatuses, setWorkspaceStatuses] =
+    useState<ProjectStatusColumn[]>();
+  const loadWorkspaceStatuses = useCallback(() => {
+    void client.workspaceStatusColumns().then(setWorkspaceStatuses, () => {
+      // Keep the last catalog when a read fails.
+    });
+  }, []);
+  useEffect(loadWorkspaceStatuses, [loadWorkspaceStatuses]);
   /** The projects, read only when a trigger names a status, to say which. */
   const [projects, setProjects] = useState<Project[]>([]);
   const namesStatus =
@@ -302,7 +319,7 @@ export function AutomationsView({
   const readProjects = useCallback(() => {
     if (namesStatus)
       void client.listProjects().then(setProjects, () => {
-        // The row then says "a Project status".
+        // The row can still say the exact Workspace status when it is known.
       });
   }, [namesStatus]);
   useEffect(readProjects, [readProjects]);
@@ -310,6 +327,7 @@ export function AutomationsView({
   useOnWorkspaceChange(() => {
     void load();
     readProjects();
+    loadWorkspaceStatuses();
   });
   const asked = openRun?.id;
   const askedKey = openRun?.key;
@@ -689,7 +707,9 @@ export function AutomationsView({
                 {latest && chatTime(latest.created_at)}
               </span>
               <span className="chat-row-sub">
-                <span>{startedBy(automation.trigger, projects)}</span>
+                <span>
+                  {startedBy(automation.trigger, projects, workspaceStatuses)}
+                </span>
                 {problem ? (
                   <Tooltip overflowOnly content={problem}>
                     <span className="mgmt-automation-state">Needs setup</span>
@@ -1049,7 +1069,9 @@ export function AutomationsView({
             style={PANEL_STYLE}
             aria-hidden={single && !open ? true : undefined}
           >
-            {detailPane}
+            <WorkspaceStatusColumns value={workspaceStatuses}>
+              {detailPane}
+            </WorkspaceStatusColumns>
           </ResizablePanel>
         </ResizablePanelGroup>
       </div>
