@@ -1585,16 +1585,34 @@ async fn automation_changes_use_only_the_step_agents_choices_and_review_reruns()
             page(denied("blocked without a connector").await).state,
             CallState::Blocked
         );
+        let mut arrived = workspace
+            .export_sync_record(ticketd_core::SyncKind::AutomationAgent, &agent.id)
+            .unwrap();
+        arrived.fields.insert(
+            "connector_requests".into(),
+            ticketd_core::SyncValue::Set(
+                [
+                    DEVELOPMENT_CONNECTOR.to_owned(),
+                    format!("{DEVELOPMENT_CONNECTOR}/{}", tool.key.tool),
+                ]
+                .into(),
+            ),
+        );
+        workspace.apply_sync_record(&arrived).unwrap();
+        assert_eq!(
+            page(denied("blocked until allowed on this computer").await).state,
+            CallState::Blocked
+        );
         workspace
-            .set_automation_connector(&agent.id, DEVELOPMENT_CONNECTOR, true)
+            .allow_automation_connector_here(&agent.id, DEVELOPMENT_CONNECTOR)
             .unwrap();
         assert_eq!(
-            page(denied("blocked without a switch").await).state,
+            page(denied("blocked with only reading allowed here").await).state,
             CallState::Blocked
         );
         assert_eq!(fixture.sends(), 0);
         workspace
-            .set_automation_connector_tool(&agent.id, &tool.key, true)
+            .allow_automation_connector_tool_here(&agent.id, &tool.key)
             .unwrap();
         let mut other = admitted.clone();
         other.caller.agent_id = Some(

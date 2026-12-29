@@ -296,6 +296,19 @@ async fn the_connector_key_stays_out_of_workspace_and_ticket_exports() {
         .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Riley Hart").await)
         .unwrap();
 
+    let agent = workspace
+        .create_automation_agent(crate::AutomationAgentSettings::default())
+        .unwrap();
+    workspace
+        .set_automation_connector(&agent.id, "linear", true)
+        .unwrap();
+    let export = workspace.export().unwrap();
+    assert_eq!(
+        export["automation_agents"][0]["connector_requests"],
+        r#"["linear"]"#
+    );
+    assert!(export.get("automation_connector_choices").is_none());
+
     let printout = workspace.ticket_export_markdown(&ticket.reference).unwrap();
     assert!(printout.contains("Plan the workshop"));
     assert!(!printout.contains(PLANTED));
@@ -315,6 +328,11 @@ async fn the_connector_key_stays_out_of_workspace_and_ticket_exports() {
         sync_files
             .iter()
             .all(|file| !file.contains(PLANTED) && !file.contains("Riley Hart"))
+    );
+    assert!(
+        sync_files
+            .iter()
+            .any(|file| file.contains("connector_requests:\n"))
     );
     drop(workspace);
     for entry in std::fs::read_dir(root.path()).unwrap() {

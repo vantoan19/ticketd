@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Switch } from "@/components/ui/switch";
+import { useWorkspaceChange } from "@/lib/workspace-change";
 import {
   Select,
   SelectContent,
@@ -41,7 +42,9 @@ function statusText(connector: AutomationConnector): string {
       return "Unavailable on this computer";
     case "connected":
     case "session_only":
-      return "Reading is on";
+      return connector.allowed_here
+        ? "Reading is on"
+        : "Not allowed on this computer";
   }
 }
 
@@ -50,6 +53,7 @@ export function AgentConnectors({ agentId }: { agentId: string }) {
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
+  const workspaceChange = useWorkspaceChange();
   const readFailed = useCallback((reason: unknown) => {
     setFailure(describeFailure(reason, "load the agent’s connectors"));
   }, []);
@@ -66,12 +70,13 @@ export function AgentConnectors({ agentId }: { agentId: string }) {
     return () => {
       current = false;
     };
-  }, [agentId, readFailed, reload]);
+  }, [agentId, readFailed, reload, workspaceChange]);
 
   async function choose(
     connector: string,
     enabled: boolean,
     tool?: AutomationConnectorToolKey,
+    hereOnly = false,
   ) {
     setBusy(true);
     setFailure(null);
@@ -82,6 +87,7 @@ export function AgentConnectors({ agentId }: { agentId: string }) {
           connector,
           enabled,
           tool,
+          hereOnly,
         ),
       );
     } catch (reason) {
@@ -97,7 +103,9 @@ export function AgentConnectors({ agentId }: { agentId: string }) {
       (connector) => !connector.selected && connected(connector),
     ) ?? [];
   const onlyAvailable = available.length === 1 ? available[0] : undefined;
-  const usable = selected.filter(connected);
+  const usable = selected.filter(
+    (connector) => connector.allowed_here && connected(connector),
+  );
   const names = new Intl.ListFormat("en").format(
     usable.map(({ name }) => name),
   );
@@ -123,7 +131,7 @@ export function AgentConnectors({ agentId }: { agentId: string }) {
       )}
       <p className="auto-agent-hint">
         {!connectors
-          ? "Connector choices apply to this Automation agent on this computer."
+          ? "Connector choices sync with the agent. Allow them on each computer."
           : usable.length === 0
             ? "This agent has no connector access."
             : `This agent has access to ${names} on this computer${mutationCount === 0 ? " for reading only." : ", with changes limited to the tools turned on below."}`}
@@ -165,15 +173,30 @@ export function AgentConnectors({ agentId }: { agentId: string }) {
             title={connector.name}
             description={statusText(connector)}
             trailing={
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label={`Remove ${connector.name}`}
-                disabled={busy}
-                onClick={() => void choose(connector.id, false)}
-              >
-                Remove
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                {!connector.allowed_here && connected(connector) && (
+                  <Button
+                    variant="outline"
+                    size="compact"
+                    disabled={busy}
+                    aria-label={`Allow here for ${connector.name} reads`}
+                    onClick={() =>
+                      void choose(connector.id, true, undefined, true)
+                    }
+                  >
+                    Allow here
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`Remove ${connector.name}`}
+                  disabled={busy}
+                  onClick={() => void choose(connector.id, false)}
+                >
+                  Remove
+                </Button>
+              </div>
             }
           />
           {connector.tools
@@ -187,25 +210,69 @@ export function AgentConnectors({ agentId }: { agentId: string }) {
                     ? "Blocked in Settings → Plugins."
                     : tool.enabled
                       ? "Runs without asking."
-                      : "Blocked.",
+                      : tool.requested
+                        ? "Not allowed on this computer."
+                        : "Blocked.",
                   !tool.can_read_back &&
                     "ticketd can’t check what is there first.",
                 ]
                   .filter(Boolean)
                   .join(" ")}
                 trailing={
-                  <Switch
-                    size="compact"
-                    aria-label={tool.description}
-                    checked={tool.enabled && !tool.blocked}
-                    disabled={busy || tool.blocked || !connected(connector)}
-                    onCheckedChange={(enabled) =>
-                      void choose(connector.id, enabled, tool)
-                    }
-                  />
+                  tool.requested && !tool.enabled ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        variant="outline"
+                        size="compact"
+                        aria-label={`Allow here for ${tool.description}`}
+                        disabled={
+                          busy ||
+                          tool.blocked ||
+                          !connector.allowed_here ||
+                          !connected(connector)
+                        }
+                        onClick={() =>
+                          void choose(connector.id, true, tool, true)
+                        }
+                      >
+                        Allow here
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-label={`Turn off ${tool.description}`}
+                        disabled={busy}
+                        onClick={() => void choose(connector.id, false, tool)}
+                      >
+                        Turn off
+                      </Button>
+                    </div>
+                  ) : (
+                    <Switch
+                      size="compact"
+                      aria-label={tool.description}
+                      checked={tool.enabled && !tool.blocked}
+                      disabled={
+                        busy ||
+                        tool.blocked ||
+                        !connector.allowed_here ||
+                        !connected(connector)
+                      }
+                      onCheckedChange={(enabled) =>
+                        void choose(connector.id, enabled, tool)
+                      }
+                    />
+                  )
                 }
               />
             ))}
+          {connector.unavailable_tools.map((tool) => (
+            <SettingsRow
+              key={tool}
+              title={tool}
+              description="Unavailable on this computer"
+            />
+          ))}
         </SettingsList>
       ))}
     </section>

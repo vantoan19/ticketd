@@ -19,6 +19,7 @@ use crate::harnesses::{HARNESS_DESCRIPTORS, UnattendedSupport, descriptor};
 use crate::provenance::{self, OriginChannel};
 use crate::{
     DocumentRole, Error, InstructionMode, InstructionTopic, Status, TicketTagIcon, Workspace,
+    connector_calls::automation::{self as automation_connectors, REQUESTS_FIELD},
     document_links, history,
     inbox::LOCAL_PERSON,
     instructions, source, statuses,
@@ -198,7 +199,8 @@ const FILE_FORMAT_WITH_WHITEBOARD_INSTRUCTIONS: i64 = 19;
 pub(crate) const FILE_FORMAT_WITH_TICKET_ENTRIES: i64 = 20;
 /// The highest format this version reads. A file that says a higher number
 /// is left alone until this desktop runs a ticketd that reads it.
-const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_TICKET_ENTRIES;
+const FILE_FORMAT_WITH_AUTOMATION_CONNECTORS: i64 = 21;
+const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_AUTOMATION_CONNECTORS;
 
 pub(crate) const PROJECT_STATUS: &str = "project_status";
 pub(crate) const DUPLICATE_RESTORE_PROJECT_STATUS: &str = "duplicate_restore_project_status";
@@ -1009,11 +1011,20 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         }
         _ => &[],
     };
+    let agent_connectors: &[Field] = match block {
+        Block::Record(SyncKind::AutomationAgent)
+            if format >= FILE_FORMAT_WITH_AUTOMATION_CONNECTORS =>
+        {
+            &[(REQUESTS_FIELD, Type::Texts, false)]
+        }
+        _ => &[],
+    };
     (
         fields
             .iter()
             .chain(agent_profile)
             .chain(agent_advisers)
+            .chain(agent_connectors)
             .chain(versioned_fields)
             .chain(presentation)
             .chain(project_instructions)
@@ -1507,6 +1518,9 @@ fn write_block(
         }
         Block::Record(SyncKind::Document) if fields.contains_key("summary") => {
             FILE_FORMAT_WITH_DOCUMENT_SUMMARY
+        }
+        Block::Record(SyncKind::AutomationAgent) if fields.contains_key(REQUESTS_FIELD) => {
+            FILE_FORMAT_WITH_AUTOMATION_CONNECTORS
         }
         Block::Record(SyncKind::AutomationAgent) if fields.contains_key("advisers") => {
             FILE_FORMAT_WITH_AGENT_ADVISERS
@@ -2310,6 +2324,14 @@ impl SyncRecord {
             &self.id,
             &self.fields,
         )?;
+        if self.kind == SyncKind::AutomationAgent
+            && let Some(SyncValue::Set(requests)) = self.fields.get(REQUESTS_FIELD)
+            && !automation_connectors::valid_requests(requests)
+        {
+            return Err(bad(
+                "'connector_requests' must list connector IDs and connector/tool pairs whose connector is listed",
+            ));
+        }
         if self.kind == SyncKind::Document {
             if self.fields.contains_key("origin_activity")
                 && self.fields.contains_key("origin_plan_update")
@@ -2998,7 +3020,7 @@ fn read_record_before_source_presentation(
             &["agent", "project", "all_projects", "source", "created_at", "forgotten", "body"],
         )],
         SyncKind::AutomationAgent => &[(
-            "SELECT name, harness, model, CAST(turn_limit AS TEXT), CAST(time_limit_minutes AS TEXT), read_files, edit_files, run_commands, any_command, allowed_commands, use_web, instructions, trashed, NULLIF(handle, ''), NULLIF(avatar, ''), NULLIF(description, ''), NULLIF(preferences, ''), chat_harness, chat_model, NULLIF(advisers, '[]') FROM automation_agents WHERE id = ?1",
+            "SELECT name, harness, model, CAST(turn_limit AS TEXT), CAST(time_limit_minutes AS TEXT), read_files, edit_files, run_commands, any_command, allowed_commands, use_web, instructions, trashed, NULLIF(handle, ''), NULLIF(avatar, ''), NULLIF(description, ''), NULLIF(preferences, ''), chat_harness, chat_model, NULLIF(advisers, '[]'), connector_requests FROM automation_agents WHERE id = ?1",
             &[
                 "name",
                 "harness",
@@ -3020,6 +3042,7 @@ fn read_record_before_source_presentation(
                 "chat_harness",
                 "chat_model",
                 "advisers",
+                REQUESTS_FIELD,
             ],
         )],
         SyncKind::Automation => &[(
@@ -3108,6 +3131,7 @@ fn read_record_before_source_presentation(
             }
         }
         SyncKind::AutomationAgent => {
+            stored_set(&mut fields, REQUESTS_FIELD)?;
             let commands: BTreeSet<String> =
                 serde_json::from_str(text(&fields, "allowed_commands").unwrap_or("[]"))
                     .map_err(|error| Error::InvalidAutomationAgent(error.to_string()))?;
@@ -3841,6 +3865,9 @@ impl Apply<'_> {
                 "read_files" | "edit_files" | "run_commands" | "any_command" | "use_web",
             ) => {
                 put(c, table, field, id, &flag)?;
+            }
+            (SyncKind::AutomationAgent, REQUESTS_FIELD) => {
+                automation_connectors::store_requests(c, id, &set(fields, field))?;
             }
             (SyncKind::AutomationAgent, "allowed_commands" | "advisers") => {
                 let commands = serde_json::to_string(&set(fields, field))
@@ -4817,7 +4844,12 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
                 "to_status work_action from_status_id to_status_id\n",
             );
         assert_ne!(format_20, format_19);
-        assert_eq!(LATEST_FILE_FORMAT, 20);
+        let format_21 = format_20.replace(
+            "chat_model advisers",
+            "chat_model advisers connector_requests",
+        );
+        assert_ne!(format_21, format_20);
+        assert_eq!(LATEST_FILE_FORMAT, 21);
         for (format, expected) in [
             (1, FORMAT_1),
             (2, FORMAT_1),
@@ -4839,6 +4871,7 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             (18, format_18.as_str()),
             (19, format_19.as_str()),
             (20, format_20.as_str()),
+            (21, format_21.as_str()),
         ] {
             let parts = [
                 SyncPartKind::Activity,
