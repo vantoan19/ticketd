@@ -4,7 +4,7 @@
 
 use ticketd_core::{
     FieldType, MarkdownExportSource, ProjectStatus, ProjectStatusEdit, ProjectStatuses, Status,
-    StatusPlace, SyncKind, SyncValue, TicketPatch, TicketTagColor, Workspace,
+    StatusPlace, SyncKind, SyncRecord, SyncValue, TicketPatch, TicketTagColor, Workspace,
     sync::{
         SyncChoice, SyncResolution,
         remote::{RemoteKey, RemoteKind, RemoteStorage},
@@ -406,6 +406,12 @@ fn a_move_within_a_kind_reaches_the_other_desktops_history() {
         (name(last.from_project_status), name(last.to_project_status)),
         (Some("In progress".into()), Some("Drafting".into()))
     );
+    let id = two.devices.workspaces[0].show_ticket(&ticket).unwrap().id;
+    let (_, file) = two
+        .devices
+        .desks
+        .file(&RemoteKey::new(RemoteKind::Ticket, id));
+    assert!(String::from_utf8(file).unwrap().contains("\nformat: 20\n"));
     two.assert_same(&[(&ticket, is(Status::InProgress, "Drafting"))]);
 }
 
@@ -455,6 +461,316 @@ fn a_ticket_that_arrives_before_its_status_shows_its_kind_and_waits() {
         .unwrap();
     two.settle(FIRST);
     two.assert_same(&[(&ticket, is(Status::InProgress, "Drafting"))]);
+}
+
+#[test]
+fn workspace_status_files_protect_explicit_ids_and_reconcile_out_of_order() {
+    workspace_status_round_trip(false);
+}
+
+#[test]
+fn sharing_projects_protect_workspace_status_ids_and_accept_handwritten_names() {
+    workspace_status_round_trip(true);
+}
+
+fn workspace_status_round_trip(linked: bool) {
+    let mut two = two();
+    let ws = &mut two.devices.workspaces[0];
+    let plain = ws.create_ticket("Implicit default").unwrap();
+    ws.add_workspace_status("Drafting", Status::InProgress, TicketTagColor::Teal, None)
+        .unwrap();
+    let statuses = ws
+        .add_workspace_status("Awaiting", Status::InReview, TicketTagColor::Purple, None)
+        .unwrap();
+    let project = linked.then_some(two.project.as_str());
+    let ticket = ws
+        .create_ticket_in_project("Explicit status", project)
+        .unwrap();
+    ws.change_ticket(&ticket.reference, named("Drafting"))
+        .unwrap();
+    two.devices.sync(0);
+
+    let key = RemoteKey::new(RemoteKind::Ticket, &ticket.id);
+    let (version, bytes) = two.devices.desks.file(&key);
+    let written = String::from_utf8(bytes).unwrap();
+    assert!(written.contains("\nformat: 21\n"), "{written}");
+    assert!(written.contains("\nstatus: \"In progress\"\n"), "{written}");
+    assert!(written.contains("\nproject_status: "), "{written}");
+    assert_eq!(written.contains("\nproject: "), linked, "{written}");
+    let (_, bytes) = two
+        .devices
+        .desks
+        .file(&RemoteKey::new(RemoteKind::Ticket, &plain.id));
+    assert!(String::from_utf8(bytes).unwrap().contains("\nformat: 1\n"));
+
+    let definition_keys: Vec<_> = statuses
+        .statuses
+        .into_iter()
+        .filter_map(|status| status.id)
+        .map(|id| RemoteKey::new(RemoteKind::ProjectStatus, id))
+        .collect();
+    for definition in &definition_keys {
+        let (_, bytes) = two.devices.desks.file(definition);
+        let definition = String::from_utf8(bytes).unwrap();
+        assert!(definition.contains("\nformat: 21\n"), "{definition}");
+        assert!(definition.contains("\nworkspace: true\n"), "{definition}");
+        assert!(!definition.contains("\nproject: "), "{definition}");
+    }
+    two.devices.remote.omit_from_next_listing(&definition_keys);
+    assert_eq!(two.devices.sync(1).uploaded, 0);
+    assert_eq!(two.shown(1, &ticket.reference), (Status::InProgress, None));
+    two.devices.sync(1);
+    assert_eq!(
+        two.shown(1, &ticket.reference),
+        is(Status::InProgress, "Drafting")
+    );
+    assert_eq!(two.devices.desks.file(&key).0, version);
+
+    let handwritten = written
+        .lines()
+        .filter(|line| !line.starts_with("project_status: "))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replace("status: \"In progress\"", "status: aWaItInG");
+    two.devices
+        .remote
+        .write(
+            &two.devices.folder,
+            &key,
+            "Explicit status.md",
+            Some(&version),
+            &mut std::io::Cursor::new(handwritten),
+        )
+        .unwrap();
+    two.settle([1, 0]);
+    assert_eq!(
+        two.shown(0, &ticket.reference),
+        is(Status::InReview, "Awaiting")
+    );
+    assert_eq!(
+        two.shown(1, &ticket.reference),
+        is(Status::InReview, "Awaiting")
+    );
+}
+
+#[test]
+fn sync_cannot_reassign_a_status_that_already_has_an_owner() {
+    let mut two = two();
+    let workspace = &mut two.devices.workspaces[0];
+    let color = TicketTagColor::Teal;
+    let local = workspace
+        .add_project_status(&two.project, "Checking", Status::InReview, color, None)
+        .unwrap();
+    let shared = workspace
+        .add_workspace_status("Drafting", Status::InProgress, color, None)
+        .unwrap();
+    for (listed, name, project) in [
+        (shared, "Drafting", None),
+        (local, "Checking", Some(two.project.as_str())),
+    ] {
+        let id = listed
+            .statuses
+            .into_iter()
+            .find(|s| s.name == name)
+            .unwrap()
+            .id
+            .unwrap();
+        let ticket = workspace
+            .create_ticket_in_project("Film the reel", project)
+            .unwrap();
+        workspace
+            .change_ticket(&ticket.reference, named(name))
+            .unwrap();
+        let original = workspace
+            .export_sync_record(SyncKind::ProjectStatus, &id)
+            .unwrap();
+        let mut changed = original.clone();
+        changed.fields.remove("workspace");
+        changed.fields.remove("project");
+        assert!(workspace.apply_sync_record(&changed).is_err());
+        if project.is_some() {
+            changed
+                .fields
+                .insert("workspace".into(), SyncValue::Flag(true));
+        } else {
+            changed
+                .fields
+                .insert("project".into(), SyncValue::Text(two.project.clone()));
+        }
+        assert!(workspace.apply_sync_record(&changed).is_err());
+        assert_eq!(
+            workspace
+                .export_sync_record(SyncKind::ProjectStatus, &id)
+                .unwrap()
+                .fields,
+            original.fields
+        );
+        assert_eq!(
+            workspace
+                .show_ticket(&ticket.reference)
+                .unwrap()
+                .project_status
+                .unwrap()
+                .name,
+            name
+        );
+    }
+}
+
+#[test]
+fn sharing_project_keeps_a_workspace_choice_while_private_statuses_arrive_and_leave() {
+    let mut two = two();
+    two.devices.workspaces[0]
+        .add_workspace_status("Drafting", Status::InProgress, TicketTagColor::Teal, None)
+        .unwrap();
+    let ticket = two.ticket(0, "Film the reel");
+    two.change(0, &ticket, named("Drafting"));
+    two.settle(FIRST);
+    let id = two.devices.workspaces[0].show_ticket(&ticket).unwrap().id;
+    let ticket_key = RemoteKey::new(RemoteKind::Ticket, id);
+    let protected = two.devices.desks.file(&ticket_key);
+
+    let private = "fecaee02-61c9-437b-89bf-67950c38cb2f";
+    let key = RemoteKey::new(RemoteKind::ProjectStatus, private);
+    let file = format!(
+        "---\nkind: project_status\nformat: 1\nid: \"{private}\"\nproject: \"{}\"\nname: \"Private draft\"\nstatus_kind: \"In progress\"\ncolor: \"teal\"\nposition: \"100\"\ndefault: true\ntrashed: false\n---\n",
+        two.project
+    );
+    let version = two
+        .devices
+        .remote
+        .write(
+            &two.devices.folder,
+            &key,
+            "Private draft.md",
+            None,
+            &mut std::io::Cursor::new(&file),
+        )
+        .unwrap()
+        .version;
+    two.settle(FIRST);
+    assert_eq!(
+        two.shown(0, &ticket),
+        is(Status::InProgress, "Private draft")
+    );
+    assert_eq!(
+        two.shown(1, &ticket),
+        is(Status::InProgress, "Private draft")
+    );
+    assert_eq!(two.devices.desks.file(&ticket_key), protected);
+
+    let removed = file.replace("trashed: false", "trashed: true");
+    two.devices
+        .remote
+        .write(
+            &two.devices.folder,
+            &key,
+            "Private draft.md",
+            Some(&version),
+            &mut std::io::Cursor::new(removed),
+        )
+        .unwrap();
+    two.settle([1, 0]);
+    two.assert_same(&[(&ticket, is(Status::InProgress, "Drafting"))]);
+    assert_eq!(two.devices.desks.file(&ticket_key), protected);
+}
+
+#[test]
+fn legacy_statuses_without_a_project_stay_dormant() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let ticket = workspace.create_ticket("Unlinked ticket").unwrap();
+    let file = "---\nkind: project_status\nformat: 1\nid: \"b2fea2ab-1292-4124-9b17-8b8a57b8ab10\"\nname: \"Draft\"\nstatus_kind: \"Todo\"\ncolor: \"teal\"\nposition: \"1\"\ndefault: true\ntrashed: false\n---\n";
+    let legacy = SyncRecord::parse(file).unwrap();
+    workspace.apply_sync_record(&legacy).unwrap();
+    assert!(!workspace.workspace_statuses().unwrap().own);
+    assert!(
+        workspace
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .project_status
+            .is_none()
+    );
+    let malformed = file.replace(
+        "format: 1",
+        "format: 21\nworkspace: true\nproject: \"bad-project-id\"",
+    );
+    assert!(SyncRecord::parse(&malformed).is_err());
+    let conflicting = malformed.replace("bad-project-id", "b3dbc4f4-cbc0-4fa5-9609-a57aef750592");
+    assert!(SyncRecord::parse(&conflicting).is_err());
+}
+
+#[test]
+fn restored_workspace_statuses_keep_their_ids_and_export_names() {
+    restored_workspace_statuses(false);
+}
+
+#[test]
+fn a_restored_sharing_project_keeps_its_workspace_status_choices() {
+    restored_workspace_statuses(true);
+}
+
+fn restored_workspace_statuses(linked: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&database).unwrap();
+    let statuses = workspace
+        .add_workspace_status("Drafting", Status::InProgress, TicketTagColor::Teal, None)
+        .unwrap();
+    let id = statuses
+        .statuses
+        .into_iter()
+        .find(|status| status.name == "Drafting")
+        .unwrap()
+        .id
+        .unwrap();
+    let project = linked.then(|| {
+        workspace
+            .create_project("Press kit", dir.path().to_str().unwrap())
+            .unwrap()
+            .id
+    });
+    let ticket = workspace
+        .create_ticket_in_project("Film the reel", project.as_deref())
+        .unwrap();
+    workspace
+        .change_ticket(&ticket.reference, named("Drafting"))
+        .unwrap();
+    let backup = dir.path().join("before-deletion.sqlite3");
+    workspace.backup(&backup).unwrap();
+    workspace
+        .delete_workspace_status("Drafting", Some("In progress"), None)
+        .unwrap();
+    drop(workspace);
+    Workspace::restore(&database, &backup).unwrap();
+    let workspace = Workspace::open(database).unwrap();
+    assert_eq!(
+        workspace
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .project_status
+            .unwrap()
+            .id,
+        id
+    );
+    let export = workspace.export().unwrap();
+    let definition = export["project_statuses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id)
+        .unwrap();
+    assert!(definition["project_id"].is_null());
+    assert_eq!(definition["name"], "Drafting");
+    let exported = &export["tickets"][0];
+    assert_eq!(exported["project_id"], serde_json::json!(project));
+    assert_eq!(exported["project_status_id"], id);
+    let markdown = workspace.ticket_export_markdown(&ticket.reference).unwrap();
+    assert!(
+        markdown.contains("project_status: \"Drafting\""),
+        "{markdown}"
+    );
+    assert!(!markdown.contains(&id), "{markdown}");
 }
 
 #[test]
@@ -641,6 +957,37 @@ fn a_restored_backup_holds_the_statuses_and_the_ticket_values() {
 }
 
 #[test]
+fn a_backup_restores_an_explicit_built_in_source_with_private_definitions_present() {
+    use ticketd_core::{ProjectStatusSource, ProjectStatusSourceOutcome};
+
+    let (dir, mut workspace, project, ticket) = drafting();
+    let source = ProjectStatusSource::BuiltIn;
+    let preview = workspace
+        .preview_project_status_source(&project, source)
+        .unwrap();
+    assert!(matches!(
+        workspace
+            .change_project_status_source(&project, source, &preview)
+            .unwrap(),
+        ProjectStatusSourceOutcome::Applied(_)
+    ));
+    let backup = dir.path().join("backup.sqlite3");
+    workspace.backup(&backup).unwrap();
+    drop(workspace);
+
+    Workspace::restore(dir.path().join("w.sqlite3"), &backup).unwrap();
+    let restored = Workspace::open(dir.path().join("w.sqlite3")).unwrap();
+    assert_eq!(restored.project_status_source(&project).unwrap(), source);
+    let ticket = restored.show_ticket(&ticket).unwrap();
+    assert_eq!(ticket.status, Status::InProgress);
+    assert!(ticket.project_status.is_none());
+    assert_eq!(
+        restored.export().unwrap()["projects"][0]["status_source"],
+        "built_in"
+    );
+}
+
+#[test]
 fn the_json_export_holds_the_statuses_and_the_ticket_values() {
     let (_dir, workspace, _, _) = drafting();
     let export = workspace.export().unwrap();
@@ -654,6 +1001,7 @@ fn the_json_export_holds_the_statuses_and_the_ticket_values() {
     assert_eq!(drafting["color"], "red");
     assert!(drafting["position"].as_i64().unwrap() < 1000);
     assert_eq!(export["tickets"][0]["project_status_id"], drafting["id"]);
+    assert_eq!(export["projects"][0]["status_source"], "private");
 }
 
 #[test]
@@ -987,4 +1335,121 @@ fn a_backup_from_before_a_project_had_statuses_and_fields_takes_the_shared_ones(
     // What only the folder had is taken.
     let desk = devices.workspaces[0].show_ticket(&reference).unwrap();
     assert_eq!(desk.fields[0].value, 10);
+}
+
+#[test]
+fn two_offline_copies_keep_one_set_and_late_private_statuses_stay_dormant() {
+    use ticketd_core::{ProjectStatusSource, ProjectStatusSourceOutcome};
+
+    for order in ORDERS {
+        let mut two = two();
+        let ws = &mut two.devices.workspaces[0];
+        ws.add_workspace_status("Next", Status::Todo, TicketTagColor::Teal, None)
+            .unwrap();
+        let ticket = two.ticket(0, "Film the reel");
+        two.change(0, &ticket, named("Next"));
+        two.settle(FIRST);
+
+        let choose = |ws: &mut Workspace, source| {
+            let preview = ws
+                .preview_project_status_source(&two.project, source)
+                .unwrap();
+            assert!(matches!(
+                ws.change_project_status_source(&two.project, source, &preview)
+                    .unwrap(),
+                ProjectStatusSourceOutcome::Applied(_)
+            ));
+        };
+        for ws in &mut two.devices.workspaces {
+            choose(ws, ProjectStatusSource::Private);
+        }
+        two.settle(order);
+        two.assert_same(&[(&ticket, is(Status::Todo, "Next"))]);
+        for ws in &two.devices.workspaces {
+            let statuses = ws.project_statuses(&two.project).unwrap();
+            assert_eq!(
+                statuses
+                    .statuses
+                    .iter()
+                    .filter(|row| row.kind == Status::Todo)
+                    .count(),
+                2
+            );
+            assert!(in_review(ws).is_empty());
+        }
+
+        let ws = &mut two.devices.workspaces[0];
+        let preview = ws
+            .preview_project_status_source(&two.project, ProjectStatusSource::Workspace)
+            .unwrap();
+        assert!(matches!(
+            ws.change_project_status_source(&two.project, ProjectStatusSource::Workspace, &preview)
+                .unwrap(),
+            ProjectStatusSourceOutcome::Applied(_)
+        ));
+        two.add(1, "Waiting", Status::Todo);
+        two.settle(order);
+        two.assert_same(&[(&ticket, is(Status::Todo, "Next"))]);
+        for ws in &two.devices.workspaces {
+            assert_eq!(
+                ws.project_status_source(&two.project).unwrap(),
+                ProjectStatusSource::Workspace
+            );
+            assert!(
+                !ws.project_statuses(&two.project)
+                    .unwrap()
+                    .statuses
+                    .iter()
+                    .any(|row| row.name == "Waiting")
+            );
+            assert!(in_review(ws).is_empty());
+        }
+    }
+}
+
+#[test]
+fn explicit_project_source_waits_for_copied_definitions_without_uploading_a_substitute() {
+    use ticketd_core::{ProjectStatusSource, ProjectStatusSourceOutcome};
+
+    let mut two = two();
+    two.devices.workspaces[0]
+        .add_workspace_status("Next", Status::Todo, TicketTagColor::Teal, None)
+        .unwrap();
+    let ticket = two.ticket(0, "Film the reel");
+    two.change(0, &ticket, named("Next"));
+    two.settle(FIRST);
+
+    let ws = &mut two.devices.workspaces[0];
+    let source = ProjectStatusSource::Private;
+    let preview = ws
+        .preview_project_status_source(&two.project, source)
+        .unwrap();
+    assert!(matches!(
+        ws.change_project_status_source(&two.project, source, &preview)
+            .unwrap(),
+        ProjectStatusSourceOutcome::Applied(_)
+    ));
+    let ticket_id = ws.show_ticket(&ticket).unwrap().id;
+    let copied_keys = status_keys(&two);
+    two.devices.sync(0);
+    let project_key = RemoteKey::new(RemoteKind::Project, &two.project);
+    let (_, choice) = two.devices.desks.file(&project_key);
+    let choice = String::from_utf8(choice).unwrap();
+    assert!(choice.contains("\nformat: 21\n"));
+    assert!(choice.contains("\nstatus_source: \"private\"\n"));
+
+    let ticket_key = RemoteKey::new(RemoteKind::Ticket, ticket_id);
+    let uploaded = two.devices.desks.file(&ticket_key);
+    two.devices.remote.omit_from_next_listing(&copied_keys);
+    assert_eq!(two.devices.sync(1).uploaded, 0);
+    assert_eq!(
+        two.devices.workspaces[1]
+            .project_status_source(&two.project)
+            .unwrap(),
+        source
+    );
+    assert_eq!(two.shown(1, &ticket), (Status::Todo, None));
+    two.settle([1, 0]);
+    two.assert_same(&[(&ticket, is(Status::Todo, "Next"))]);
+    assert_eq!(two.devices.desks.file(&ticket_key), uploaded);
 }

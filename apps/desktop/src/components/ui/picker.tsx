@@ -35,6 +35,7 @@ export function Picker<T extends string>({
   value,
   onValueChange,
   options,
+  missingValueLabel,
   disabled,
   icon,
   stacked = false,
@@ -44,6 +45,8 @@ export function Picker<T extends string>({
   value: T;
   onValueChange: (value: T) => void;
   options: PickerOption<T>[];
+  /** A saved selection that is unavailable in the current menu. */
+  missingValueLabel?: string;
   disabled?: boolean;
   /** Leading icon inside the control, in place of the label text. */
   icon?: ReactNode;
@@ -56,7 +59,7 @@ export function Picker<T extends string>({
   inSentence?: boolean;
 }) {
   const option = options.find((o) => o.value === value);
-  const current = option?.label ?? value;
+  const current = option?.label ?? missingValueLabel ?? value;
   const leading = icon;
   const item = (o: PickerOption<T>) => (
     <SelectItem key={o.value} value={o.value}>

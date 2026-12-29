@@ -924,6 +924,32 @@ mod tests {
         assert_eq!(created.plan_id.as_deref(), Some(plan.id.as_str()));
         assert_eq!(workspace.ticket_attachments(&reference).unwrap().len(), 1);
 
+        workspace
+            .add_workspace_status(
+                "Drafting",
+                ticketd_core::Status::InProgress,
+                ticketd_core::TicketTagColor::Teal,
+                None,
+            )
+            .unwrap();
+        workspace
+            .edit_workspace_status(
+                "Todo",
+                ticketd_core::ProjectStatusEdit {
+                    name: Some("Inbox".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let unlinked = QuickCaptureSubmitInput {
+            project_id: None,
+            request_id: "req-ticket-2".to_owned(),
+            ..ticket_input
+        };
+        let (captured, _) = persist_capture(&mut workspace, &unlinked, &[]).unwrap();
+        let ticket = workspace.show_ticket(&captured.reference.unwrap()).unwrap();
+        assert_eq!(ticket.project_status.unwrap().name, "Inbox");
+
         let doc_input = QuickCaptureSubmitInput {
             kind: CaptureKind::Document,
             title: "Quick notes".to_owned(),

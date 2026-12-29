@@ -1,18 +1,23 @@
 use crate::{BridgeFailure, folder_probe, open_workspace};
 use ticketd_core::{
-    Project, ProjectArchiveOutcome, ProjectFieldColumn, ProjectFieldEdit, ProjectRemoteChange,
-    ProjectStatusColumn,
+    Project, ProjectArchiveOutcome, ProjectFieldColumn, ProjectFieldEdit, ProjectFieldOverride,
+    ProjectRemoteChange, ProjectStatusColumn, ProjectStatusSource,
 };
 
-/// A Project with its own statuses, which the Board shows as columns, and its fields.
+/// Shared columns are read once for the Workspace. Each Project carries only its own.
 #[derive(serde::Serialize)]
 struct ListedProject {
     #[serde(flatten)]
     project: Project,
+    status_source: ProjectStatusSource,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     statuses: Vec<ProjectStatusColumn>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    retained_status_names: std::collections::BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     fields: Vec<ProjectFieldColumn>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    field_overrides: Vec<ProjectFieldOverride>,
 }
 
 #[tauri::command]
@@ -20,13 +25,26 @@ fn list_projects() -> Result<Vec<ListedProject>, BridgeFailure> {
     open_workspace()
         .and_then(|w| {
             w.read(|w| {
-                let mut statuses = w.project_status_columns()?;
+                let mut statuses = w.project_status_catalog()?;
                 let mut fields = w.project_field_columns()?;
+                let mut overrides = w.project_field_overrides()?;
                 Ok(w.list_projects()?
                     .into_iter()
                     .map(|project| ListedProject {
-                        statuses: statuses.remove(&project.id).unwrap_or_default(),
+                        status_source: statuses
+                            .project_sources
+                            .remove(&project.id)
+                            .unwrap_or(ProjectStatusSource::Workspace),
+                        statuses: statuses
+                            .project_statuses
+                            .remove(&project.id)
+                            .unwrap_or_default(),
+                        retained_status_names: statuses
+                            .retained_status_names
+                            .remove(&project.id)
+                            .unwrap_or_default(),
                         fields: fields.remove(&project.id).unwrap_or_default(),
+                        field_overrides: overrides.remove(&project.id).unwrap_or_default(),
                         project,
                     })
                     .collect())

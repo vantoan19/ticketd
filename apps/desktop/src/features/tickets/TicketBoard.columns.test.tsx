@@ -9,42 +9,45 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "@/app/App";
-import type { FindFilter, Ticket } from "@/lib/api/client";
+import type { FindFilter, ProjectStatusColumn, Ticket } from "@/lib/api/client";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
 import { compactFixture } from "@/test/ticket-row-fixtures";
 
-// Twelve columns of a made-up source: a ticket's column is told by its
-// `plan_id`, and several columns share a kind.
+const workspaceStatuses = vi.hoisted(() => {
+  const kinds = ["Todo", "In progress", "In review", "Done"] as const;
+  return Array.from({ length: 12 }, (_, index): ProjectStatusColumn => ({
+    id: `s${index + 1}`,
+    kind: kinds[index % kinds.length]!,
+    name: `Stage ${index + 1}`,
+    color: index === 6 ? "teal" : "neutral",
+    default: index < kinds.length,
+  }));
+});
+
+// This source uses plan_id to place cards; the Workspace statuses supply drop eligibility.
 vi.mock("./board-columns", async (original) => {
   const actual = await original<typeof import("./board-columns")>();
-  const kinds = ["Todo", "In progress", "In review", "Done"] as const;
+  const source = {
+    columns: workspaceStatuses,
+    columnOf: (ticket: Ticket) => ticket.plan_id!,
+    move: (ticket: Ticket, column: { id: string; kind: string }) => ({
+      ...ticket,
+      status: column.kind,
+      plan_id: column.id,
+    }),
+    filterFor: (column: { id: string; kind: string }, filter: FindFilter) => ({
+      ...filter,
+      status: column.kind,
+      plan: column.id,
+    }),
+    total: (_counts: unknown, column: { id: string }) =>
+      saved.filter((ticket) => ticket.plan_id === column.id).length,
+    recount: <T,>(counts: T) => counts,
+  };
   return {
     ...actual,
-    builtInBoardColumns: {
-      columns: Array.from({ length: 12 }, (_, index) => ({
-        id: `s${index + 1}`,
-        kind: kinds[index % 4]!,
-        name: `Stage ${index + 1}`,
-        ...(index === 6 && { color: "teal" as const }),
-      })),
-      columnOf: (ticket: Ticket) => ticket.plan_id!,
-      move: (ticket: Ticket, column: { id: string; kind: string }) => ({
-        ...ticket,
-        status: column.kind,
-        plan_id: column.id,
-      }),
-      filterFor: (
-        column: { id: string; kind: string },
-        filter: FindFilter,
-      ) => ({
-        ...filter,
-        status: column.kind,
-        plan: column.id,
-      }),
-      total: (_counts: unknown, column: { id: string }) =>
-        saved.filter((ticket) => ticket.plan_id === column.id).length,
-      recount: <T,>(counts: T) => counts,
-    },
+    builtInBoardColumns: source,
+    layoutBoardColumns: () => source,
   };
 });
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -103,6 +106,7 @@ beforeEach(() => {
       },
     ) => {
       if (command === "workspace_change_token") return 0;
+      if (command === "workspace_status_columns") return workspaceStatuses;
       if (command === "list_projects" || command === "list_plans") return [];
       const filter = args?.filter;
       if (command === "find_ticket_rows" && filter) {

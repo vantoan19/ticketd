@@ -36,9 +36,34 @@ const questions = [
   },
 ];
 type Topic = (typeof questions)[number];
+type RequestExample = "question" | "split approval" | "described approval";
+type AnswerMode = "immediate" | "pending" | "fail once";
+const approvalOptions = [
+  { id: "once", label: "Allow once" },
+  { id: "session", label: "Allow for this session" },
+  { id: "deny", label: "Deny" },
+];
+const approvalTopic: Topic = {
+  id: "lint",
+  title: "Check the release notes",
+  prompt: "Lint the release notes before publishing.",
+  response: "I found a local script that checks headings and links.",
+  subject: "Run the release note checks",
+  choices: [],
+};
 const at = "2026-12-14T12:00:00Z";
 
-export function InboxChat({ start }: { start: "inbox" | "chat" }) {
+export function InboxChat({
+  start,
+  example = "question",
+  answerMode = "immediate",
+}: {
+  start: "inbox" | "chat";
+  example?: RequestExample;
+  answerMode?: AnswerMode;
+}) {
+  const topics =
+    example === "question" ? questions : [approvalTopic, ...questions];
   const [client] = useState(() => createMockChatClient());
   const [replies, setReplies] = useState<Record<string, string>>({});
   const [unread, setUnread] = useState<Record<string, boolean>>({});
@@ -46,7 +71,7 @@ export function InboxChat({ start }: { start: "inbox" | "chat" }) {
     setUnread((prev) => ({ ...prev, [id]: next }));
   };
   const [active, setActive] = useState<Topic | null>(
-    start === "chat" ? questions[0]! : null,
+    start === "chat" ? topics[0]! : null,
   );
   const view = useRef<HTMLDivElement>(null);
   const returning = useRef<string | null>(null);
@@ -73,7 +98,7 @@ export function InboxChat({ start }: { start: "inbox" | "chat" }) {
     );
     return () => clearMocks();
   }, []);
-  const waiting = questions
+  const waiting = topics
     .filter((topic) => !replies[topic.id])
     .map(({ title, id, subject }) =>
       chatSummarySchema.parse({
@@ -88,9 +113,9 @@ export function InboxChat({ start }: { start: "inbox" | "chat" }) {
         created_at: at,
         updated_at: at,
         status: {
-          rank: "question",
+          rank: id === approvalTopic.id ? "approval" : "question",
           unseen: unread[id] ?? false,
-          word: "Question",
+          word: id === approvalTopic.id ? "Approval" : "Question",
           detail: subject,
         },
         muted: false,
@@ -114,7 +139,7 @@ export function InboxChat({ start }: { start: "inbox" | "chat" }) {
             if (request.kind !== "open") return;
 
             setActive(
-              questions.find((topic) => topic.id === request.chatId) ?? null,
+              topics.find((topic) => topic.id === request.chatId) ?? null,
             );
           },
         }}
@@ -151,7 +176,10 @@ export function InboxChat({ start }: { start: "inbox" | "chat" }) {
             </div>
             {active && (
               <Conversation
+                key={active.id}
                 topic={active}
+                example={active.id === approvalTopic.id ? example : "question"}
+                answerMode={answerMode}
                 back={() => {
                   returning.current = active.title;
                   setActive(null);
@@ -171,25 +199,53 @@ export function InboxChat({ start }: { start: "inbox" | "chat" }) {
 
 type ConversationProps = {
   topic: Topic;
+  example: RequestExample;
+  answerMode: AnswerMode;
   back: () => void;
   reply: string | undefined;
   onReply: (response: string) => void;
 };
-function Conversation({ topic, back, reply, onReply }: ConversationProps) {
+function Conversation({
+  topic,
+  example,
+  answerMode,
+  back,
+  reply,
+  onReply,
+}: ConversationProps) {
   const [drafts] = useState(() => new QuestionDrafts());
   const crumb = useRef<HTMLSpanElement>(null);
+  const attempted = useRef(false);
   const focusBack = () => crumb.current?.querySelector("button")?.focus();
   useLayoutEffect(() => {
     if (reply) focusBack();
   }, [reply]);
+  const approval = example !== "question";
   const request: PendingRequest = {
     id: topic.id,
     at,
     kind: "request",
-    request: "question",
-    title: "Codex is asking you",
+    request: approval ? "approval" : "question",
+    title: approval ? "Codex requests approval" : "Codex is asking you",
     subject: topic.subject,
-    options: topic.choices.map((label) => ({ id: label, label })),
+    ...(approval && {
+      reason: "Run the local release note checks in this project's folder.",
+      command: "npm run lint:release-notes",
+    }),
+    options:
+      example === "described approval"
+        ? [
+            approvalOptions[0]!,
+            {
+              ...approvalOptions[1]!,
+              description:
+                "Run this same command again throughout the current session.",
+            },
+            approvalOptions[2]!,
+          ]
+        : approval
+          ? approvalOptions
+          : topic.choices.map((label) => ({ id: label, label })),
     free_text: false,
     state: "pending",
   };
@@ -227,7 +283,9 @@ function Conversation({ topic, back, reply, onReply }: ConversationProps) {
               status={
                 reply
                   ? { rank: "working", unseen: false, word: "Working" }
-                  : { rank: "question", unseen: false, word: "Question" }
+                  : approval
+                    ? { rank: "approval", unseen: false, word: "Approval" }
+                    : { rank: "question", unseen: false, word: "Question" }
               }
             />
           </div>
@@ -247,9 +305,17 @@ function Conversation({ topic, back, reply, onReply }: ConversationProps) {
               focusTarget={{ id: topic.id }}
               onLeave={focusBack}
               onAnswer={async (_, answer) => {
+                // Keep the synthetic request waiting so pending controls can be inspected.
+                if (answerMode === "pending")
+                  return new Promise<void>(() => {});
+                if (answerMode === "fail once" && !attempted.current) {
+                  attempted.current = true;
+                  throw new Error("The example lost its connection.");
+                }
                 onReply(
                   "option_id" in answer
-                    ? answer.option_id
+                    ? (request.options.find(({ id }) => id === answer.option_id)
+                        ?.label ?? answer.option_id)
                     : "text" in answer
                       ? answer.text
                       : answer.answers

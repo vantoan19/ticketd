@@ -210,7 +210,10 @@ test("the nav lists the decided groups and pages in order, with no entry per con
       "Preferences",
       ["Appearance", "Attention", "Terminal", "Browser", "Quick capture"],
     ],
-    ["Workspace", ["Workspace sync", "Storage", "Backups & export", "Tags"]],
+    [
+      "Workspace",
+      ["Workspace sync", "Storage", "Backups & export", "Tags", "Workflow"],
+    ],
     [
       "AI",
       [

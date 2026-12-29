@@ -29,23 +29,31 @@ export function groupTickets(
   shownAs: (ticket: BrowseTicket) => BrowseTicket = (ticket) => ticket,
   source: BoardColumnSource = builtInBoardColumns,
 ): TicketGroup[] {
+  const byColumn = new Map<string, BrowseTicket[]>();
+  for (const ticket of tickets) {
+    const id = source.columnOf(shownAs(ticket));
+    const shown = byColumn.get(id);
+    if (shown) shown.push(ticket);
+    else byColumn.set(id, [ticket]);
+  }
   return [...source.columns]
     .sort(
       (a, b) =>
         workflowStatuses.indexOf(a.kind) - workflowStatuses.indexOf(b.kind),
     )
-    .map((column) => {
-      const shown = tickets.filter(
-        (ticket) => source.columnOf(shownAs(ticket)) === column.id,
-      );
-      return {
-        status: column.id,
-        kind: column.kind,
-        name: column.name,
-        color: column.color,
-        count: Math.max(source.total(counts, column), shown.length),
-        tickets: shown,
-      };
-    })
-    .filter((group) => group.count > 0 && group.tickets.length > 0);
+    .flatMap((column) => {
+      const shown = byColumn.get(column.id);
+      return shown
+        ? [
+            {
+              status: column.id,
+              kind: column.kind,
+              name: column.name,
+              color: column.color,
+              count: Math.max(source.total(counts, column), shown.length),
+              tickets: shown,
+            },
+          ]
+        : [];
+    });
 }

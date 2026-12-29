@@ -4,10 +4,12 @@ import { RadioGroup } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { ConfirmPopover } from "@/components/ui/confirm-popover";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { DialogShell } from "@/components/ui/dialog-shell";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
@@ -25,6 +27,7 @@ import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
 import type { Project } from "@/lib/api/client";
 import type {
   FieldEdit,
+  FieldRemoval,
   OptionEdit,
   ProjectFieldDetail,
 } from "@/lib/api/project-fields";
@@ -48,39 +51,49 @@ export function FieldSettings({
   types,
   keptSample,
   isNew,
-  confirming,
-  onConfirming,
+  confirmation,
+  deleting,
+  onDismissConfirmation,
+  onRequestDelete,
+  onPromote,
   onEdit,
   onDelete,
   onAddOption,
   onEditOption,
   onRemoveOption,
+  onMoveOption,
   onUse,
 }: {
   field: ProjectFieldDetail;
-  project: Project;
+  project: Project | undefined;
   projects: readonly Project[];
   types: readonly TicketTag[];
   /** The sample ticket's reference, when it is one that keeps a value. */
   keptSample: string | null;
   isNew: boolean;
-  confirming: boolean;
-  onConfirming: (open: boolean) => void;
+  confirmation: FieldRemoval | undefined;
+  deleting: boolean;
+  onDismissConfirmation: () => void;
+  onRequestDelete: () => void;
+  onPromote: () => Saved;
   onEdit: (edit: FieldEdit) => Saved;
   onDelete: () => void;
   onAddOption: (name: string, color: TicketTagColor) => Saved;
   onEditOption: (option: string, edit: OptionEdit) => Saved;
   onRemoveOption: (option: string) => void;
+  onMoveOption?:
+    | ((option: string, beside: string, direction: "before" | "after") => void)
+    | undefined;
   /** Whether another Project uses this field too. */
   onUse: (other: Project, used: boolean) => void;
 }) {
   const name = useRef<HTMLInputElement>(null);
   const trash = useRef<HTMLButtonElement>(null);
   const uses = (other: Project) =>
-    other.id === project.id ||
+    other.id === project?.id ||
     !!other.fields?.some(({ id }) => id === field.id);
   const users = projects.filter(uses);
-  const others = users.filter(({ id }) => id !== project.id);
+  const others = project ? users.filter(({ id }) => id !== project.id) : [];
   // After the panel itself has taken focus.
   useEffect(() => {
     if (!isNew) return;
@@ -90,11 +103,8 @@ export function FieldSettings({
     });
     return () => clearTimeout(id);
   }, [isNew]);
-  const rest = field.kept - (keptSample ? 1 : 0);
-  const who = [keptSample, rest > 0 && plural(rest, "other ticket")]
-    .filter(Boolean)
-    .join(" and ");
-  const only = field.types;
+  const tickets = confirmation?.tickets ?? field.tickets;
+  const usage = `${plural(tickets, "ticket")} ${tickets === 1 ? "has" : "have"}`;
 
   return (
     <>
@@ -113,8 +123,173 @@ export function FieldSettings({
           onAdd={onAddOption}
           onEdit={onEditOption}
           onRemove={onRemoveOption}
+          onMove={onMoveOption}
         />
       )}
+      <FieldPlacement
+        field={field}
+        types={types}
+        keptSample={keptSample}
+        onEdit={onEdit}
+      />
+      {project && isChoice(field.type) && (
+        <div className="flow-panel-section wf-switch">
+          <span>Used in</span>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="sm" data-wf-used="">
+                {users.length === 1
+                  ? project.name
+                  : plural(users.length, "Project")}
+                <DesktopIcon name="ChevronDown" size={12} />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" aria-label="Used in">
+              {projects
+                .filter((other) => !other.archived || uses(other))
+                .map((other) => (
+                  <DropdownMenuCheckboxItem
+                    key={other.id}
+                    checked={uses(other)}
+                    disabled={other.id === project.id || !!other.archived}
+                    onSelect={(event) => event.preventDefault()}
+                    onCheckedChange={(checked) => onUse(other, !!checked)}
+                  >
+                    <ProjectIcon
+                      project={{ id: other.id, title: other.name }}
+                      size={16}
+                    />
+                    {other.name}
+                  </DropdownMenuCheckboxItem>
+                ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      )}
+      {project && (
+        <PromoteField
+          key={field.id}
+          field={field.name}
+          project={project.name}
+          onPromote={onPromote}
+        />
+      )}
+      <div className="flow-panel-section wf-panel-end">
+        <ConfirmPopover
+          key={
+            confirmation
+              ? `${confirmation.name}:${confirmation.tickets}`
+              : field.id
+          }
+          open={confirmation !== undefined}
+          busy={deleting}
+          onOpenChange={(open) => {
+            if (!open) onDismissConfirmation();
+          }}
+          returnFocus={trash}
+          title={`Delete ${confirmation?.name ?? field.name}?`}
+          description={
+            !project && field.type === "agent"
+              ? `${usage} an assigned Agent across the Workspace, including Trash. Assignments stay. Undo restores the field.`
+              : `${usage} a value. Undo brings the field and its values back.`
+          }
+          icon={<DesktopIcon name="Trash2" size={14} />}
+          confirmLabel="Delete field"
+          confirmVariant="destructive"
+          onConfirm={onDelete}
+          anchor={
+            <Button
+              ref={trash}
+              variant="ghost"
+              size="sm"
+              onClick={onRequestDelete}
+            >
+              <DesktopIcon name="Trash2" data-icon="inline-start" />
+              Delete field{(!project || field.tickets > 0) && "…"}
+            </Button>
+          }
+        />
+      </div>
+    </>
+  );
+}
+
+function PromoteField({
+  field,
+  project,
+  onPromote,
+}: {
+  field: string;
+  project: string;
+  onPromote: () => Saved;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function promote() {
+    if (busy) return;
+    setBusy(true);
+    const failure = await onPromote();
+    setBusy(false);
+    setError(failure);
+    if (!failure) setOpen(false);
+  }
+  return (
+    <div className="flow-panel-section">
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => {
+          setError(null);
+          setOpen(true);
+        }}
+      >
+        Make Workspace field…
+      </Button>
+      <small>Every ticket can use this field. Existing values stay.</small>
+      {open && (
+        <DialogShell
+          open
+          onOpenChange={setOpen}
+          size="sm"
+          title={`Make ${field} a Workspace field?`}
+          initialFocus="cancel"
+          primaryLabel="Make Workspace field"
+          blockedReason={null}
+          busy={busy}
+          error={error}
+          onSubmit={() => void promote()}
+        >
+          <p>
+            Tickets without a Project can use this field too. The Workspace
+            takes {project}’s settings. Other Projects keep their settings and
+            all existing values stay.
+          </p>
+          <p>This change can’t be undone.</p>
+        </DialogShell>
+      )}
+    </div>
+  );
+}
+
+export function FieldPlacement({
+  field,
+  types,
+  keptSample,
+  onEdit,
+}: {
+  field: ProjectFieldDetail;
+  types: readonly TicketTag[];
+  keptSample: string | null;
+  onEdit: (edit: Pick<FieldEdit, "onCards" | "types">) => void;
+}) {
+  const rest = field.kept - (keptSample ? 1 : 0);
+  const who = [keptSample, rest > 0 && plural(rest, "other ticket")]
+    .filter(Boolean)
+    .join(" and ");
+  const only = field.types;
+  return (
+    <>
       <label className="flow-panel-section wf-switch">
         <span>Show on cards</span>
         <Switch
@@ -180,64 +355,6 @@ export function FieldSettings({
           )}
         </div>
       )}
-      {isChoice(field.type) && (
-        <div className="flow-panel-section wf-switch">
-          <span>Used in</span>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" data-wf-used="">
-                {users.length === 1
-                  ? project.name
-                  : plural(users.length, "Project")}
-                <DesktopIcon name="ChevronDown" size={12} />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" aria-label="Used in">
-              {projects
-                .filter((other) => !other.archived || uses(other))
-                .map((other) => (
-                  <DropdownMenuCheckboxItem
-                    key={other.id}
-                    checked={uses(other)}
-                    disabled={other.id === project.id || !!other.archived}
-                    onSelect={(event) => event.preventDefault()}
-                    onCheckedChange={(checked) => onUse(other, !!checked)}
-                  >
-                    <ProjectIcon
-                      project={{ id: other.id, title: other.name }}
-                      size={16}
-                    />
-                    {other.name}
-                  </DropdownMenuCheckboxItem>
-                ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      )}
-      <div className="flow-panel-section wf-panel-end">
-        <ConfirmPopover
-          open={confirming}
-          onOpenChange={onConfirming}
-          returnFocus={trash}
-          title={`Delete ${field.name}?`}
-          description={`${plural(field.tickets, "ticket")} ${field.tickets === 1 ? "has" : "have"} a value. Undo brings the field and its values back.`}
-          icon={<DesktopIcon name="Trash2" size={14} />}
-          confirmLabel="Delete field"
-          confirmVariant="destructive"
-          onConfirm={onDelete}
-          anchor={
-            <Button
-              ref={trash}
-              variant="ghost"
-              size="sm"
-              onClick={() => (field.tickets ? onConfirming(true) : onDelete())}
-            >
-              <DesktopIcon name="Trash2" data-icon="inline-start" />
-              Delete field{field.tickets > 0 && "…"}
-            </Button>
-          }
-        />
-      </div>
     </>
   );
 }
@@ -334,6 +451,7 @@ function Options({
   onAdd,
   onEdit,
   onRemove,
+  onMove,
 }: {
   field: ProjectFieldDetail;
   /** The names of the other Projects that use these options. */
@@ -341,6 +459,9 @@ function Options({
   onAdd: (name: string, color: TicketTagColor) => Saved;
   onEdit: (option: string, edit: OptionEdit) => Saved;
   onRemove: (option: string) => void;
+  onMove?:
+    | ((option: string, beside: string, direction: "before" | "after") => void)
+    | undefined;
 }) {
   /** An option that has no name yet; it is not saved. */
   const [draft, setDraft] = useState<{
@@ -378,13 +499,48 @@ function Options({
               onSave={(name) => onEdit(option.id, { name })}
               onEnter={open}
             />
-            <IconButton
-              label={`Remove ${option.name}`}
-              size="icon-compact"
-              onClick={() => onRemove(option.id)}
-            >
-              <DesktopIcon name="X" size={14} />
-            </IconButton>
+            {onMove ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <IconButton
+                    label={`Actions for ${option.name}`}
+                    size="icon-compact"
+                  >
+                    <DesktopIcon name="Ellipsis" size={14} />
+                  </IconButton>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem
+                    disabled={index === 0}
+                    onSelect={() =>
+                      onMove(option.id, field.options[index - 1]!.id, "before")
+                    }
+                  >
+                    Move up
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={index === field.options.length - 1}
+                    onSelect={() =>
+                      onMove(option.id, field.options[index + 1]!.id, "after")
+                    }
+                  >
+                    Move down
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => onRemove(option.id)}>
+                    Delete option
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : (
+              <IconButton
+                label={`Remove ${option.name}`}
+                size="icon-compact"
+                onClick={() => onRemove(option.id)}
+              >
+                <DesktopIcon name="X" size={14} />
+              </IconButton>
+            )}
           </div>
         ))}
         {draft && (

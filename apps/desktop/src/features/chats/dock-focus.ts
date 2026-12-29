@@ -8,7 +8,9 @@ export const requestChoices = (root: HTMLElement) => [
  * once before Deny); ↓ moves on through the rest. False when there is none.
  */
 export function focusFirstChoice(dock: HTMLElement | null) {
-  const first = dock ? requestChoices(dock)[0] : undefined;
+  const first =
+    dock?.querySelector<HTMLButtonElement>("[data-approval-primary]") ??
+    (dock ? requestChoices(dock)[0] : undefined);
   first?.focus();
   return Boolean(first);
 }

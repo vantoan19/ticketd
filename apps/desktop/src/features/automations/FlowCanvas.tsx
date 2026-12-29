@@ -1,3 +1,4 @@
+import { useWorkspaceStatusColumns } from "@/features/tickets/workspace-statuses";
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -642,6 +643,7 @@ export function FlowCanvas({
   notice?: ReactNode;
 } & Actions) {
   const catalog = useHarnessCatalog();
+  const workspaceStatuses = useWorkspaceStatusColumns();
   const { trigger, steps } = definition;
   // Every step and every path, so that a path added with nothing on it counts.
   const shape = JSON.stringify(flowSteps(steps));
@@ -665,9 +667,9 @@ export function FlowCanvas({
   const { nodes, edges } = useMemo(() => {
     const cards = new Map(
       [
-        triggerCard(trigger, only, projects),
+        triggerCard(trigger, only, projects, workspaceStatuses),
         ...everyStep(steps).map((step) =>
-          stepCard(step, agents, projects, catalog),
+          stepCard(step, agents, projects, catalog, workspaceStatuses),
         ),
       ].map((card) => [card.id, card]),
     );
@@ -756,6 +758,7 @@ export function FlowCanvas({
     selected,
     arrived,
     catalog,
+    workspaceStatuses,
     across,
   ]);
   const {

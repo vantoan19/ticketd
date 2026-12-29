@@ -82,8 +82,23 @@
 }
 .chat-question-parts .chat-option {
   position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  row-gap: 2px;
   min-height: 32px;
   padding: 6px 8px 6px 32px;
+}
+.chat-question-parts .chat-option > span:first-of-type {
+  flex: 1;
+  min-width: 0;
+}
+.chat-question-parts .chat-option > [data-slot="button-key-hint"] {
+  margin-inline-start: auto;
+}
+.chat-question-parts .chat-option small {
+  flex-basis: 100%;
 }
 .chat-question-parts .chat-option:hover:not([aria-disabled="true"]) {
   background: var(--recessed);

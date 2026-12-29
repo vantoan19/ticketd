@@ -25,13 +25,25 @@ Check the exit status before parsing output: **`0`** succeeds, **`1`** is a runt
 
 | Command                                                          | Does                                                                                     |
 | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `project statuses PROJECT_ID`                                    | List a Project's statuses.                                                               |
+| `workspace statuses`                                             | List Workspace statuses and ticket counts.                                               |
+| `workspace status add\|edit\|move\|delete NAME`                  | Change Workspace statuses. Preview a deletion before choosing a replacement.             |
+| `project statuses PROJECT_ID`                                    | List a Project's statuses and which set it uses.                                         |
+| `project status use PROJECT_ID workspace\|copy\|built-in`        | Choose its workflow. Use `--preview` to see the impact.                                  |
+| `project status undo-use RECEIPT`                                | Restore the earlier workflow using the saved JSON output of `project status use`.        |
 | `project status add\|edit\|move\|delete PROJECT_ID NAME`         | Change them (`delete` needs `--to` when tickets use it, except for the last Canceled).   |
+| `workspace fields`                                               | List fields available across the Workspace.                                              |
+| `workspace field promote PROJECT_ID FIELD`                       | Make a Project field available across the Workspace and keep its values and options.     |
+| `workspace field add\|edit\|move\|delete\|restore NAME`          | Change a Workspace field. Use `delete NAME --preview` to count tickets with values.      |
+| `workspace field option add\|edit\|move\|delete\|restore`        | Change the options of a Workspace choice field.                                          |
 | `project fields PROJECT_ID`                                      | List a Project's fields.                                                                 |
 | `project field add\|edit\|move\|delete\|restore PROJECT_ID NAME` | Change them. `add --type` makes a field; without it, a field another Project uses joins. |
 | `project field option add\|edit\|move\|delete\|restore`          | Change the options of a choice field.                                                    |
 
-`change --status` takes a name of the ticket's Project or a kind.
+`change --status` takes a status name or a kind. Tickets without a Project and Projects that follow the Workspace share the Workspace's statuses. Editing a status with `ticketd project status edit` copies the shared statuses into that Project before applying the edit.
+Use `ticketd project fields PROJECT_ID --excluded` to see which Workspace fields
+the Project leaves out. Restore a field with `ticketd project field restore PROJECT_ID NAME`.
+The Project keeps its earlier order, card settings and ticket type limits.
+
 `create` and `change` take `--field NAME=VALUE` (repeat it for a multiple
 choice); `change` also takes `--clear-field NAME`, `--assigned-agent AGENT` and
 `--clear-assigned-agent`. Assigning starts no work by itself.
@@ -162,20 +174,20 @@ To move blocking dependencies without marking `SOURCE` a duplicate, preview with
 
 `list` and `search` share these flags (`document recent`, `document search`, and `attachment search` also accept `--tag`, `--tag-group`, `--no-tag-in-group`, and `--untagged`):
 
-| Flag                                            | Keeps                                                                                                   |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `--project ID`, `--unlinked`                    | One Project's tickets, or tickets with no Project.                                                      |
-| `--plan ID`                                     | One Plan's tickets.                                                                                     |
-| `--status STATUS`                               | A kind (`Todo`, `In progress`, `In review`, `Done`, `Canceled`, `Duplicate`), or a Project status name. |
-| `--field NAME=VALUE`                            | A field's value; repeat for more values or fields.                                                      |
-| `--no-field-value NAME`                         | Also tickets without a value for that field.                                                            |
-| `--assigned-agent AGENT`, `--no-assigned-agent` | Tickets of that Agent, or without one.                                                                  |
-| `--sort NAME`, `--reverse`                      | Order by `updated`, `created` or a field; empty values last.                                            |
-| `--tag TAG`                                     | Items carrying every given tag (repeat the flag).                                                       |
-| `--tag-group GROUP TAG`                         | Items matching any given choice in that group (AND across groups).                                      |
-| `--no-tag-in-group GROUP`                       | Items with no value selected in that group.                                                             |
-| `--availability ready` or `blocked`             | Ready or Blocked non-trashed `Todo` tickets.                                                            |
-| `--family REFERENCE`                            | A parent ticket and its subtickets.                                                                     |
-| `--source PROVIDER` or `local`                  | Externally owned tickets for that provider, or locally owned tickets.                                   |
-| `--limit N`, `--offset N`                       | Page slice (tickets default `50`, max `100`).                                                           |
-| `--latest-update`                               | Wraps each row as `{"ticket": ..., "latest_update": ...}`.                                              |
+| Flag                                            | Keeps                                                                                                                |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `--project ID`, `--unlinked`                    | One Project's tickets, or tickets with no Project.                                                                   |
+| `--plan ID`                                     | One Plan's tickets.                                                                                                  |
+| `--status STATUS`                               | A kind (`Todo`, `In progress`, `In review`, `Done`, `Canceled`, `Duplicate`), or a Workspace or Project status name. |
+| `--field NAME=VALUE`                            | A field's value; repeat for more values or fields.                                                                   |
+| `--no-field-value NAME`                         | Also tickets without a value for that field.                                                                         |
+| `--assigned-agent AGENT`, `--no-assigned-agent` | Tickets of that Agent, or without one.                                                                               |
+| `--sort NAME`, `--reverse`                      | Order by `updated`, `created` or a field; empty values last.                                                         |
+| `--tag TAG`                                     | Items carrying every given tag (repeat the flag).                                                                    |
+| `--tag-group GROUP TAG`                         | Items matching any given choice in that group (AND across groups).                                                   |
+| `--no-tag-in-group GROUP`                       | Items with no value selected in that group.                                                                          |
+| `--availability ready` or `blocked`             | Ready or Blocked non-trashed `Todo` tickets.                                                                         |
+| `--family REFERENCE`                            | A parent ticket and its subtickets.                                                                                  |
+| `--source PROVIDER` or `local`                  | Externally owned tickets for that provider, or locally owned tickets.                                                |
+| `--limit N`, `--offset N`                       | Page slice (tickets default `50`, max `100`).                                                                        |
+| `--latest-update`                               | Wraps each row as `{"ticket": ..., "latest_update": ...}`.                                                           |

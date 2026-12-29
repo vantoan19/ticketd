@@ -10,6 +10,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Tooltip } from "@/components/ui/tooltip";
 import { AgentFace } from "@/features/agents/AgentFace";
 import { useAgentProfile } from "@/features/chats/agent-chat-context";
 import type { AgentChoice } from "@/features/chats/recipient";
@@ -58,22 +59,25 @@ export function AgentRecipientPicker({
   const handle = profile.handle ?? recipient.handle;
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost-foreground"
-          size="control"
-          className="max-w-2/5 min-w-0 shrink-0"
-          disabled={disabled}
-          aria-label={`Sending to ${profile.name}. Choose an Agent`}
-        >
-          <AgentFace agent={profile} size={20} />
-          <span className="truncate">
-            {handle ? `@${handle}` : profile.name}
-          </span>
-          <DesktopIcon name="ChevronDown" size={14} data-icon="inline-end" />
-        </Button>
-      </DropdownMenuTrigger>
+      <Tooltip content={`Sending to ${profile.name}`}>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            data-recipient=""
+            variant="ghost-foreground"
+            size="control"
+            className="max-w-2/5 min-w-0 shrink-0"
+            disabled={disabled}
+            aria-label={`Sending to ${profile.name}. Choose an Agent`}
+          >
+            <AgentFace agent={profile} size={20} />
+            <span className="truncate">
+              {handle ? `@${handle}` : profile.name}
+            </span>
+            <DesktopIcon name="ChevronDown" size={14} data-icon="inline-end" />
+          </Button>
+        </DropdownMenuTrigger>
+      </Tooltip>
       <DropdownMenuContent align="start" className="w-89">
         <DropdownMenuRadioGroup value={recipient.id}>
           {choices?.map((agent) => (

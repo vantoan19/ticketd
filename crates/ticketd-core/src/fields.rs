@@ -20,6 +20,35 @@ use crate::sync_files::{SyncValue, canonical_number, is_guid};
 use crate::write_scope::{self, WriteScope};
 use crate::{Error, StatusPlace, TicketTagColor, Workspace, history, projects};
 
+// Existing per-owner ranks fit in 52 bits. Give each owner a disjoint tier
+// while keeping every rank representable exactly as a JavaScript integer.
+const RANK_TIER: i64 = 1 << 52;
+const MAX_RANK: i64 = (1 << 53) - 1;
+
+pub(crate) fn read_project_rank(text: &str) -> Option<i64> {
+    let rank: i64 = text.parse().ok()?;
+    (-MAX_RANK..=MAX_RANK).contains(&rank).then_some(rank)
+}
+
+fn default_rank_sql(placement: &str) -> String {
+    format!(
+        "MAX(-{RANK_TIER} + 1, MIN({RANK_TIER} - 1, {placement}.position))
+        + CASE {placement}.workspace WHEN 1 THEN -{RANK_TIER} ELSE {RANK_TIER} END"
+    )
+}
+
+fn workspace_owns_sql(field: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM project_fields owner WHERE owner.field_id = {field} AND owner.workspace = 1)"
+    )
+}
+
+// An older local placement can arrive before or after its field's promotion.
+// Its original settings already act as overrides once the Workspace owns it.
+fn local_setting_sql(placement: &str, column: &str, original: &str) -> String {
+    format!("COALESCE({placement}.{column}, CASE {placement}.inherited WHEN 0 THEN {original} END)")
+}
+
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
     migrations: &[
@@ -47,8 +76,82 @@ pub(crate) const STORAGE: Storage = Storage {
                 Moves,
             )],
         },
+        Migration {
+            id: "fields.workspace-placement",
+            requires: &["fields.ticket-fields"],
+            apply: |connection| {
+                crate::format::add_column_if_missing(
+                    connection,
+                    "project_fields",
+                    "workspace",
+                    "INTEGER NOT NULL DEFAULT 0 CHECK (workspace = 0 OR (workspace = 1 AND project_id IS NULL))",
+                )?;
+                connection.execute_batch("CREATE UNIQUE INDEX IF NOT EXISTS project_fields_workspace_by_field ON project_fields(field_id) WHERE workspace = 1")?;
+                Ok(())
+            },
+            tables: &[Table::exported(
+                "project_fields",
+                "id, project_id, field_id, position, on_cards, types, trashed, workspace",
+                Moves,
+            )],
+        },
+        Migration {
+            id: "fields.project-placement-overrides",
+            requires: &["fields.workspace-placement"],
+            apply: migrate_placement_overrides,
+            tables: &[Table::exported(
+                "project_fields",
+                "id, project_id, field_id, position, on_cards, types, trashed, workspace, inherited, position_override, cards_override, types_override",
+                Moves,
+            )],
+        },
+        Migration {
+            id: "fields.promotion-sync-fence",
+            requires: &[
+                "fields.project-placement-overrides",
+                "fields.ticket-field-options",
+            ],
+            apply: migrate_promotion_fence,
+            tables: &[
+                Table::exported("ticket_fields", "id, name, type, promotion_fence", Moves),
+                Table::exported(
+                    "ticket_field_options",
+                    "id, field_id, name, color, position, trashed, promotion_fence",
+                    Moves,
+                ),
+            ],
+        },
     ],
 };
+
+fn migrate_promotion_fence(connection: &Transaction<'_>) -> Result<(), Error> {
+    for table in ["ticket_fields", "ticket_field_options"] {
+        crate::format::add_column_if_missing(
+            connection,
+            table,
+            "promotion_fence",
+            "INTEGER NOT NULL DEFAULT 0",
+        )?;
+    }
+    Ok(())
+}
+
+fn migrate_placement_overrides(connection: &Transaction<'_>) -> Result<(), Error> {
+    for (column, definition) in [
+        (
+            "inherited",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (inherited = 0 OR (inherited = 1 AND project_id IS NOT NULL))",
+        ),
+        ("position_override", "INTEGER"),
+        ("cards_override", "INTEGER"),
+        ("types_override", "TEXT"),
+    ] {
+        crate::format::add_column_if_missing(connection, "project_fields", column, definition)?;
+    }
+    connection.execute_batch("CREATE INDEX IF NOT EXISTS project_fields_by_project_and_field ON project_fields(project_id, field_id);
+        CREATE INDEX IF NOT EXISTS project_field_overrides_by_project ON project_fields(project_id) WHERE inherited = 1 OR position_override IS NOT NULL;")?;
+    Ok(())
+}
 
 fn migrate_options(connection: &Transaction<'_>) -> Result<(), Error> {
     // No key names the field: an option may arrive before it.
@@ -222,6 +325,19 @@ pub struct ProjectField {
     pub name: String,
     #[serde(rename = "type")]
     pub kind: FieldType,
+    /// The definition belongs to the Workspace.
+    #[serde(default)]
+    pub workspace: bool,
+    /// The effective rank in this view, comparable across owners.
+    #[serde(default)]
+    #[cfg_attr(feature = "desktop-bindings", ts(type = "number"))]
+    pub position: i64,
+    #[serde(default)]
+    pub position_overridden: bool,
+    #[serde(default)]
+    pub cards_overridden: bool,
+    #[serde(default)]
+    pub types_overridden: bool,
     pub on_cards: bool,
     /// The ticket types it shows on; empty means all.
     pub types: Vec<String>,
@@ -246,11 +362,32 @@ pub struct ProjectFieldColumn {
     pub name: String,
     #[serde(rename = "type")]
     pub kind: FieldType,
+    pub workspace: bool,
+    /// The default rank, comparable across owners.
+    #[cfg_attr(feature = "desktop-bindings", ts(type = "number"))]
+    pub position: i64,
     pub on_cards: bool,
     /// The ticket types it shows on; empty means all.
     pub types: Vec<String>,
     /// A choice field's options in order.
     pub options: Vec<FieldOption>,
+}
+
+/// A Project's differences from the placement of a field in its owning catalog.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProjectFieldOverride {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, type = "number"))]
+    pub position: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    pub on_cards: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    pub types: Option<Vec<String>>,
+    pub excluded: bool,
 }
 
 /// A field removed from a Project; [`Workspace::restore_project_field`] takes it back.
@@ -259,9 +396,18 @@ pub struct ProjectFieldColumn {
 pub struct ProjectFieldRemoval {
     pub id: String,
     pub name: String,
-    /// Tickets of the Project holding a value, those in Trash excluded.
+    /// Tickets holding a value. A Workspace deletion includes Trash.
     #[cfg_attr(feature = "desktop-bindings", ts(type = "number"))]
     pub tickets: u64,
+}
+
+/// Outcome of deleting a Workspace field against a previous impact preview.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "result", content = "preview", rename_all = "snake_case")]
+pub enum WorkspaceFieldDelete {
+    Deleted(ProjectFieldRemoval),
+    Changed(ProjectFieldRemoval),
 }
 
 /// What to change about one field; what is left out stays.
@@ -642,8 +788,58 @@ pub(crate) fn is_day(text: &str) -> bool {
 pub(crate) fn used_sql(field: &str) -> String {
     format!(
         "EXISTS (SELECT 1 FROM project_fields used WHERE used.field_id = {field}
-            AND used.project_id IS NOT NULL AND used.trashed = 0)"
+            AND used.trashed = 0 AND (used.workspace = 1 OR (used.project_id IS NOT NULL AND used.inherited = 0))
+            AND NOT EXISTS (SELECT 1 FROM project_fields removed
+                WHERE removed.field_id = {field} AND removed.workspace = 1 AND removed.trashed = 1))"
     )
+}
+
+/// Portable Markdown uses IDs for excluded values and Workspace-related name collisions.
+pub(crate) fn explicit_export_field_ids(
+    connection: &Connection,
+    ticket: &crate::Ticket,
+) -> Result<BTreeSet<String>, Error> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT f.id, f.name, p.workspace, EXISTS (SELECT 1 FROM project_fields local
+                    WHERE local.project_id = ?1 AND local.field_id = f.id AND local.trashed = 1)
+           FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
+          WHERE (p.workspace = 1 OR p.project_id = ?1) AND p.inherited = 0 AND p.trashed = 0 AND {}",
+        used_sql("f.id"),
+    ))?;
+    let names = statement.query_map([ticket.project_id.as_deref()], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, bool>(2)?,
+            row.get::<_, bool>(3)?,
+        ))
+    })?;
+    let mut same_name = BTreeMap::<String, (BTreeSet<String>, bool)>::new();
+    let mut explicit = BTreeSet::new();
+    for name in names {
+        let (id, name, workspace, excluded) = name?;
+        if excluded {
+            if !ticket.fields.iter().any(|field| field.id == id) {
+                continue;
+            }
+            explicit.insert(id.clone());
+        }
+        let (ids, has_workspace) = same_name.entry(name.to_lowercase()).or_default();
+        ids.insert(id);
+        *has_workspace |= workspace;
+    }
+    for field in &ticket.fields {
+        if let Some((ids, true)) = same_name.get_mut(&field.name.to_lowercase()) {
+            ids.insert(field.id.clone());
+        }
+    }
+    explicit.extend(
+        same_name
+            .into_iter()
+            .filter(|(_, (ids, workspace))| ids.len() > 1 && *workspace)
+            .flat_map(|(_, (ids, _))| ids),
+    );
+    Ok(explicit)
 }
 
 /// The field with this id, used or not.
@@ -686,11 +882,14 @@ pub(crate) fn find(
     let of_project = defs(
         connection,
         &format!(
-            "SELECT f.id, f.name, f.type, {} FROM project_fields p
-               JOIN ticket_fields f ON f.id = p.field_id
-              WHERE p.project_id = ?1 AND p.trashed = 0
-              ORDER BY p.position, f.id",
-            options_sql("f.id")
+            "SELECT f.id, f.name, f.type, {} FROM ticket_fields f
+              WHERE EXISTS (SELECT 1 FROM project_fields p WHERE p.field_id = f.id
+                  AND (p.project_id = ?1 OR p.workspace = 1) AND p.inherited = 0 AND p.trashed = 0)
+              AND NOT EXISTS (SELECT 1 FROM project_fields local WHERE local.project_id = ?1
+                  AND local.field_id = f.id AND local.trashed = 1)
+              AND {} ORDER BY f.name, f.id",
+            options_sql("f.id"),
+            used_sql("f.id"),
         ),
         [project_id],
     )?;
@@ -724,10 +923,10 @@ pub(crate) fn find(
         }
     }
     Err(Error::TicketField(if choices.is_empty() {
-        format!("'{key}' is not a field; the ticket's Project has none")
+        format!("'{key}' is not a field; none are available for this ticket")
     } else {
         format!(
-            "'{key}' is not a field of the ticket's Project; choose one of: {}",
+            "'{key}' is not a field available to this ticket; choose one of: {}",
             choices.join(", ")
         )
     }))
@@ -861,16 +1060,23 @@ pub(crate) fn apply_file_value(
 }
 
 /// The values the ticket row `row` shows, read as [`RowFields`] with the row's own query.
-/// A field removed from the ticket's Project is left out; one the Project never had
-/// still shows.
+/// Excluded Workspace fields and values carried from other Projects are kept without a placement.
+/// A deleted private placement is omitted, as before.
 pub(crate) fn row_sql(row: &str) -> String {
     format!(
         "(SELECT json_group_array(json_object('id', f.id, 'name', f.name, 'type', f.type,
-             'position', p.position, 'options', json({}), 'value', v.value))
+              'position', CASE WHEN p.trashed = 1 THEN NULL
+                  WHEN w.id IS NOT NULL THEN COALESCE({}, {})
+                  WHEN p.id IS NOT NULL THEN COALESCE(p.position_override, {}) END,
+              'options', json({}), 'value', v.value))
             FROM ticket_field_values v
             JOIN ticket_fields f ON f.id = v.field_id AND {}
             LEFT JOIN project_fields p ON p.project_id = {row}.project_id AND p.field_id = f.id
-           WHERE v.ticket_id = {row}.id AND COALESCE(p.trashed, 0) = 0)",
+            LEFT JOIN project_fields w ON w.workspace = 1 AND w.field_id = f.id
+           WHERE v.ticket_id = {row}.id AND (COALESCE(p.trashed, 0) = 0 OR w.id IS NOT NULL))",
+        local_setting_sql("p", "position_override", &default_rank_sql("p")),
+        default_rank_sql("w"),
+        default_rank_sql("p"),
         options_sql("f.id"),
         used_sql("f.id")
     )
@@ -893,14 +1099,11 @@ impl FromSql for RowFields {
         }
         let parse = |error| FromSqlError::Other(Box::new(error));
         let mut held: Vec<Held> = serde_json::from_str(value.as_str()?).map_err(parse)?;
-        // Fields the Project lists first, in its order.
-        held.sort_by(|a, b| {
-            (a.position.is_none(), a.position, &a.name, &a.id).cmp(&(
-                b.position.is_none(),
-                b.position,
-                &b.name,
-                &b.id,
-            ))
+        held.sort_by(|a, b| match (a.position, b.position) {
+            (Some(left), Some(right)) => (left, &a.id).cmp(&(right, &b.id)),
+            _ => {
+                (a.position.is_none(), &a.name, &a.id).cmp(&(b.position.is_none(), &b.name, &b.id))
+            }
         });
         let mut values = Vec::new();
         for mut field in held {
@@ -947,33 +1150,47 @@ pub(crate) fn of_tickets(
 }
 
 /// The fields of every Project that has any, without their counts of tickets.
-fn columns(connection: &Connection) -> Result<BTreeMap<String, Vec<ProjectFieldColumn>>, Error> {
+fn columns(
+    connection: &Connection,
+    workspace_only: bool,
+) -> Result<BTreeMap<Option<String>, Vec<ProjectFieldColumn>>, Error> {
+    let owner = if workspace_only {
+        "p.workspace = 1".to_owned()
+    } else {
+        format!(
+            "p.project_id IS NOT NULL AND p.inherited = 0 AND NOT {}",
+            workspace_owns_sql("p.field_id")
+        )
+    };
     let mut statement = connection.prepare_cached(&format!(
-        "SELECT p.project_id, f.id, f.name, f.type, {}, p.on_cards, p.types
+        "SELECT p.project_id, f.id, f.name, f.type, {}, p.on_cards, p.types, {}
            FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
-          WHERE p.trashed = 0 AND p.project_id IS NOT NULL
+          WHERE {owner} AND p.trashed = 0 AND {}
           ORDER BY p.project_id, p.position, f.id",
-        options_sql("f.id")
+        options_sql("f.id"),
+        default_rank_sql("p"),
+        used_sql("f.id"),
     ))?;
     let mut rows = statement.query([])?;
-    let mut projects: BTreeMap<String, Vec<_>> = BTreeMap::new();
+    let mut projects: BTreeMap<Option<String>, Vec<_>> = BTreeMap::new();
     while let Some(row) = rows.next()? {
         let Some(def) = def_at(row, 1)? else {
             continue;
         };
         let options = def.live().map(Choice::shown).collect();
         let types: String = row.get(6)?;
-        projects
-            .entry(row.get(0)?)
-            .or_default()
-            .push(ProjectFieldColumn {
-                options,
-                id: def.id,
-                name: def.name,
-                kind: def.kind,
-                on_cards: row.get(5)?,
-                types: serde_json::from_str(&types)?,
-            });
+        let owner: Option<String> = row.get(0)?;
+        let workspace = owner.is_none();
+        projects.entry(owner).or_default().push(ProjectFieldColumn {
+            options,
+            id: def.id,
+            name: def.name,
+            kind: def.kind,
+            workspace,
+            position: row.get(7)?,
+            on_cards: row.get(5)?,
+            types: serde_json::from_str(&types)?,
+        });
     }
     Ok(projects)
 }
@@ -981,19 +1198,30 @@ fn columns(connection: &Connection) -> Result<BTreeMap<String, Vec<ProjectFieldC
 /// The Project's fields in order, or the removed ones.
 fn list(
     connection: &Connection,
-    project_id: &str,
+    project_id: Option<&str>,
     removed: bool,
 ) -> Result<Vec<ProjectField>, Error> {
-    projects::find(connection, project_id)?;
-    // The Project's tickets that hold the field, and of those the ones meeting `also`.
+    list_counting(connection, project_id, removed, project_id, false)
+}
+
+fn list_counting(
+    connection: &Connection,
+    project_id: Option<&str>,
+    removed: bool,
+    count_project: Option<&str>,
+    excluded: bool,
+) -> Result<Vec<ProjectField>, Error> {
+    if let Some(project_id) = project_id {
+        projects::find(connection, project_id)?;
+    }
     let holding = |also: &str| {
         format!(
             "CASE f.type WHEN 'agent' THEN
-                 (SELECT COUNT(*) FROM tickets t WHERE t.project_id = ?1 AND t.trashed = 0
+                 (SELECT COUNT(*) FROM tickets t WHERE (?3 IS NULL OR t.project_id = ?3) AND t.trashed = 0
                      AND t.assigned_agent_id IS NOT NULL {also})
              ELSE
                  (SELECT COUNT(*) FROM ticket_field_values v JOIN tickets t ON t.id = v.ticket_id
-                   WHERE v.field_id = f.id AND t.project_id = ?1 AND t.trashed = 0 {also}
+                   WHERE v.field_id = f.id AND (?3 IS NULL OR t.project_id = ?3) AND t.trashed = 0 {also}
                      AND (f.type NOT IN ('single', 'multiple') OR EXISTS (
                          SELECT 1 FROM json_tree(v.value) j JOIN ticket_field_options o
                              ON o.id = j.value AND o.field_id = f.id AND o.trashed = 0)))
@@ -1001,20 +1229,34 @@ fn list(
         )
     };
     let tickets = holding("");
-    let kept = holding(
-        "AND NOT EXISTS (SELECT 1 FROM ticket_tags g JOIN json_each(p.types) y
+    let local_cards = local_setting_sql("local", "cards_override", "local.on_cards");
+    let local_types = local_setting_sql("local", "types_override", "local.types");
+    let local_rank = local_setting_sql("local", "position_override", &default_rank_sql("local"));
+    let types = format!("COALESCE({local_types}, p.types)");
+    let kept = holding(&format!(
+        "AND NOT EXISTS (SELECT 1 FROM ticket_tags g JOIN json_each({types}) y
              ON y.value = g.tag_name WHERE g.ticket_id = t.id)",
-    );
+    ));
     let options = options_sql("f.id");
     let rows = connection
         .prepare_cached(&format!(
-            "SELECT f.id, f.name, f.type, p.on_cards, p.types, {tickets}, {options},
-                    CASE p.types WHEN '[]' THEN 0 ELSE {kept} END
+            "SELECT f.id, f.name, f.type, COALESCE({local_cards}, p.on_cards), {types}, {tickets}, {options},
+                    CASE {types} WHEN '[]' THEN 0 ELSE {kept} END,
+                    COALESCE({local_rank}, p.position_override, {}) AS effective_rank,
+                    {local_rank} IS NOT NULL OR p.position_override IS NOT NULL,
+                    {local_cards} IS NOT NULL, {local_types} IS NOT NULL
                FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
-              WHERE p.project_id = ?1 AND p.trashed = ?2
-              ORDER BY p.position, f.id"
+               LEFT JOIN project_fields local ON p.workspace = 1 AND local.project_id = ?3
+                    AND local.field_id = p.field_id
+               WHERE (p.project_id = ?1 OR (p.workspace = 1 AND ?1 IS NULL)) AND p.trashed = ?2
+                 AND p.inherited = 0 AND COALESCE(local.trashed, 0) = ?4
+                 AND (p.workspace = 1 OR NOT {})
+                 AND (?2 OR {}) ORDER BY effective_rank, f.id",
+            default_rank_sql("p"),
+            workspace_owns_sql("p.field_id"),
+            used_sql("f.id"),
         ))?
-        .query_map(params![project_id, removed], |row| {
+        .query_map(params![project_id, removed, count_project, excluded], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -1024,11 +1266,29 @@ fn list(
                 row.get::<_, u64>(5)?,
                 options_at(row, 6)?,
                 row.get::<_, u64>(7)?,
+                row.get::<_, i64>(8)?,
+                row.get::<_, bool>(9)?,
+                row.get::<_, bool>(10)?,
+                row.get::<_, bool>(11)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     let mut fields = Vec::new();
-    for (id, name, kind, on_cards, types, tickets, options, kept) in rows {
+    for (
+        id,
+        name,
+        kind,
+        on_cards,
+        types,
+        tickets,
+        options,
+        kept,
+        position,
+        position_overridden,
+        cards_overridden,
+        types_overridden,
+    ) in rows
+    {
         let Some(kind) = FieldType::parse(&kind) else {
             continue;
         };
@@ -1039,6 +1299,11 @@ fn list(
             id,
             name,
             kind,
+            workspace: project_id.is_none(),
+            position,
+            position_overridden,
+            cards_overridden,
+            types_overridden,
             on_cards,
             options: options
                 .iter()
@@ -1048,6 +1313,68 @@ fn list(
         });
     }
     Ok(fields)
+}
+
+fn effective(
+    connection: &Connection,
+    project_id: Option<&str>,
+) -> Result<Vec<ProjectField>, Error> {
+    let mut fields = list_counting(connection, None, false, project_id, false)?;
+    if let Some(project_id) = project_id {
+        let private = list(connection, Some(project_id), false)?;
+        fields.retain(|shared| {
+            !private.iter().any(|field| {
+                field.id == shared.id
+                    || (shared.kind == FieldType::Agent && field.kind == FieldType::Agent)
+            })
+        });
+        fields.extend(private);
+        fields.sort_by(|left, right| (left.position, &left.id).cmp(&(right.position, &right.id)));
+    }
+    Ok(fields)
+}
+
+fn excluded_fields(connection: &Connection, project_id: &str) -> Result<Vec<ProjectField>, Error> {
+    projects::find(connection, project_id)?;
+    list_counting(connection, None, false, Some(project_id), true)
+}
+
+fn placement_overrides(
+    connection: &Connection,
+) -> Result<BTreeMap<String, Vec<ProjectFieldOverride>>, Error> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT p.project_id, p.field_id,
+                CASE WHEN w.id IS NOT NULL THEN {} ELSE p.position_override END,
+                CASE WHEN w.id IS NOT NULL THEN {} ELSE p.cards_override END,
+                CASE WHEN w.id IS NOT NULL THEN {} ELSE p.types_override END, p.trashed
+           FROM project_fields p LEFT JOIN project_fields w ON w.workspace = 1 AND w.field_id = p.field_id
+          WHERE p.project_id IS NOT NULL AND (w.id IS NOT NULL OR p.inherited = 1
+                    OR (p.position_override IS NOT NULL AND p.trashed = 0))
+          ORDER BY p.project_id, p.field_id",
+        local_setting_sql("p", "position_override", &default_rank_sql("p")),
+        local_setting_sql("p", "cards_override", "p.on_cards"),
+        local_setting_sql("p", "types_override", "p.types"),
+    ))?;
+    let rows = statement.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            ProjectFieldOverride {
+                id: row.get(1)?,
+                position: row.get(2)?,
+                on_cards: row.get(3)?,
+                types: None,
+                excluded: row.get(5)?,
+            },
+            row.get::<_, Option<String>>(4)?,
+        ))
+    })?;
+    let mut by_project: BTreeMap<String, Vec<_>> = BTreeMap::new();
+    for row in rows {
+        let (project, mut difference, types) = row?;
+        difference.types = types.as_deref().map(serde_json::from_str).transpose()?;
+        by_project.entry(project).or_default().push(difference);
+    }
+    Ok(by_project)
 }
 
 /// The field a text names, by id or name. Two of one name are never picked between.
@@ -1068,11 +1395,26 @@ fn required<'a>(fields: &'a [ProjectField], text: &str) -> Result<&'a ProjectFie
         (None, _) => {
             let choices: Vec<_> = fields.iter().map(|field| field.name.as_str()).collect();
             Err(Error::TicketField(format!(
-                "'{text}' is not a field of this Project; choose one of: {}",
+                "'{text}' is not a field here; choose one of: {}",
                 choices.join(", ")
             )))
         }
     }
+}
+
+fn required_owned<'a>(
+    fields: &'a [ProjectField],
+    project_id: Option<&str>,
+    text: &str,
+) -> Result<&'a ProjectField, Error> {
+    let field = required(fields, text)?;
+    if project_id.is_some() && field.workspace {
+        return Err(Error::TicketField(format!(
+            "'{}' belongs to the Workspace; change it in Workspace fields",
+            field.name
+        )));
+    }
+    Ok(field)
 }
 
 /// The trimmed name, if a field other than `id` may have it.
@@ -1088,6 +1430,48 @@ fn valid_name(fields: &[ProjectField], id: &str, name: &str) -> Result<String, E
         return refuse(format!("this Project already has a field named '{name}'"));
     }
     Ok(name.to_owned())
+}
+
+fn check_workspace_name(connection: &Connection, id: &str, name: &str) -> Result<(), Error> {
+    let lower = name.to_lowercase();
+    let conflicts = connection
+        .prepare(
+            "SELECT DISTINCT q.name, f.name FROM project_fields p
+            JOIN projects q ON q.id = p.project_id JOIN ticket_fields f ON f.id = p.field_id
+            WHERE f.id <> ?1 ORDER BY q.name, q.id",
+        )?
+        .query_map([id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let projects: Vec<_> = conflicts
+        .iter()
+        .filter(|(_, field)| field.to_lowercase() == lower)
+        .map(|(project, _)| project.as_str())
+        .collect();
+    if !projects.is_empty() {
+        return Err(Error::TicketField(format!(
+            "'{name}' is already a field in {}",
+            projects.join(", ")
+        )));
+    }
+    Ok(())
+}
+
+fn check_project_name(connection: &Connection, id: &str, name: &str) -> Result<(), Error> {
+    let lower = name.to_lowercase();
+    let mut statement = connection.prepare_cached(
+        "SELECT f.name FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
+          WHERE p.workspace = 1 AND f.id <> ?1",
+    )?;
+    for field in statement.query_map([id], |row| row.get::<_, String>(0))? {
+        if field?.to_lowercase() == lower {
+            return Err(Error::TicketField(format!(
+                "the Workspace already has a field named '{name}'"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// The ticket types as stored: the names of tags in the tag group named Type, sorted.
@@ -1128,7 +1512,7 @@ fn valid_types(
 /// The position beside another field.
 fn position_at(
     connection: &Connection,
-    project_id: &str,
+    project_id: Option<&str>,
     moving: &str,
     place: StatusPlace<'_>,
 ) -> Result<i64, Error> {
@@ -1147,15 +1531,15 @@ fn position_at(
     let mut order = Vec::new();
     for field in &others {
         let position = connection.query_row(
-            "SELECT position FROM project_fields WHERE project_id = ?1 AND field_id = ?2",
-            [project_id, &field.id],
+            "SELECT position FROM project_fields WHERE (project_id = ?1 OR (workspace = 1 AND ?1 IS NULL)) AND field_id = ?2",
+            params![project_id, &field.id],
             |row| row.get(0),
         )?;
         order.push((field.id.as_str(), position));
     }
     ordered_names::position_at(&order, index, |field_id, position| {
         connection.execute(
-            "UPDATE project_fields SET position = ?1 WHERE project_id = ?2 AND field_id = ?3",
+            "UPDATE project_fields SET position = ?1 WHERE (project_id = ?2 OR (workspace = 1 AND ?2 IS NULL)) AND field_id = ?3",
             params![position, project_id, field_id],
         )?;
         Ok(())
@@ -1163,21 +1547,167 @@ fn position_at(
 }
 
 /// The ID of a Project's row for a field: the same on every desktop.
-fn row_id(project_id: &str, field_id: &str) -> String {
-    let name = format!("project_field:{project_id}:{field_id}");
+fn row_id(project_id: Option<&str>, field_id: &str) -> String {
+    let name = match project_id {
+        Some(project_id) => format!("project_field:{project_id}:{field_id}"),
+        None => format!("workspace_field:{field_id}"),
+    };
     Uuid::new_v5(&Uuid::NAMESPACE_OID, name.as_bytes()).to_string()
 }
 
+fn project_placement_id(project_id: &str, field_id: &str) -> String {
+    row_id(Some(project_id), field_id)
+}
+
+pub(crate) fn workspace_placement_id(field_id: &str) -> String {
+    row_id(None, field_id)
+}
+
 /// The ID of a Project's Agent field: the same on every desktop.
-fn agent_field_id(project_id: &str) -> String {
-    let name = format!("ticket_field:{project_id}:agent");
+fn agent_field_id(project_id: Option<&str>) -> String {
+    let name = match project_id {
+        Some(project_id) => format!("ticket_field:{project_id}:agent"),
+        None => "ticket_field:workspace:agent".to_owned(),
+    };
     Uuid::new_v5(&Uuid::NAMESPACE_OID, name.as_bytes()).to_string()
+}
+
+fn ensure_override(
+    connection: &Connection,
+    project_id: &str,
+    field: &ProjectField,
+) -> Result<(), Error> {
+    if field.workspace {
+        // A pre-promotion Project placement can arrive after the Workspace
+        // placement. Keep its settings when the first local edit materializes it.
+        inherit_placements(connection, &field.id, Some(project_id), None)?;
+        connection.execute(
+            "INSERT INTO project_fields (id, project_id, field_id, inherited) SELECT ?1, ?2, ?3, 1
+              WHERE NOT EXISTS (SELECT 1 FROM project_fields WHERE project_id = ?2 AND field_id = ?3)",
+            params![project_placement_id(project_id, &field.id), project_id, field.id],
+        )?;
+    }
+    Ok(())
+}
+
+/// Keep the row identities and settings while changing their role to local placement overrides.
+fn inherit_placements(
+    connection: &Connection,
+    field: &str,
+    only_project: Option<&str>,
+    follows_defaults: Option<&str>,
+) -> Result<(), Error> {
+    connection.execute(
+        &format!("UPDATE project_fields SET inherited = 1,
+                position_override = CASE WHEN project_id = ?3 THEN NULL ELSE COALESCE(position_override, {}) END,
+                cards_override = CASE WHEN project_id = ?3 THEN NULL ELSE on_cards END,
+                types_override = CASE WHEN project_id = ?3 THEN NULL ELSE types END
+              WHERE field_id = ?1 AND project_id IS NOT NULL AND inherited = 0
+                AND (?2 IS NULL OR project_id = ?2)", default_rank_sql("project_fields")),
+        params![field, only_project, follows_defaults],
+    )?;
+    Ok(())
+}
+
+fn set_project_rank(
+    connection: &Connection,
+    project_id: &str,
+    field: &ProjectField,
+    rank: i64,
+) -> Result<(), Error> {
+    ensure_override(connection, project_id, field)?;
+    connection.execute(
+        "UPDATE project_fields SET position_override = ?3 WHERE project_id = ?1 AND field_id = ?2",
+        params![project_id, field.id, rank],
+    )?;
+    Ok(())
+}
+
+fn project_owns_order(fields: &[ProjectField]) -> bool {
+    fields
+        .iter()
+        .all(|field| !field.workspace && !field.position_overridden)
+}
+
+fn project_rank_at(
+    connection: &Connection,
+    project_id: &str,
+    mut others: Vec<ProjectField>,
+    moving: &str,
+    place: Option<StatusPlace<'_>>,
+) -> Result<i64, Error> {
+    others.retain(|field| field.id != moving);
+    let index = match place {
+        Some(place) => {
+            let (name, after) = match place {
+                StatusPlace::Before(name) => (name, false),
+                StatusPlace::After(name) => (name, true),
+            };
+            let target = &required(&others, name)?.id;
+            others
+                .iter()
+                .position(|field| &field.id == target)
+                .unwrap_or_default()
+                + usize::from(after)
+        }
+        None => others.len(),
+    };
+    let below = index.checked_sub(1).and_then(|below| others.get(below));
+    match (below, others.get(index)) {
+        (None, None) => return Ok(0),
+        (None, Some(above)) if above.position > -MAX_RANK => {
+            return Ok((above.position - GAP).max(-MAX_RANK));
+        }
+        (Some(below), None) if below.position < MAX_RANK => {
+            return Ok((below.position + GAP).min(MAX_RANK));
+        }
+        (Some(below), Some(above)) if above.position - below.position > 1 => {
+            return Ok(below.position + (above.position - below.position) / 2);
+        }
+        _ => {}
+    }
+
+    // A dense run (including positions tied by sync) needs room. Keep every
+    // placement outside this run on its original inherited or local rank.
+    let (mut first, mut end) = (index, index);
+    loop {
+        let left = first
+            .checked_sub(1)
+            .map_or(-MAX_RANK - 1, |i| others[i].position);
+        let right = others.get(end).map_or(MAX_RANK + 1, |field| field.position);
+        let slots = i64::try_from(end - first + 2)
+            .map_err(|_| Error::TicketField("too many fields to order".into()))?;
+        let gap = (right - left) / slots;
+        if gap > 0 {
+            let mut rank = left;
+            let mut moving_rank = left + gap;
+            for (boundary, field) in others.iter().enumerate().take(end).skip(first) {
+                rank += gap;
+                if boundary == index {
+                    moving_rank = rank;
+                    rank += gap;
+                }
+                set_project_rank(connection, project_id, field, rank)?;
+            }
+            if index == end {
+                moving_rank = rank + gap;
+            }
+            return Ok(moving_rank);
+        }
+        if end < others.len() {
+            end += 1;
+        } else {
+            first = first
+                .checked_sub(1)
+                .ok_or_else(|| Error::TicketField("too many fields to order".into()))?;
+        }
+    }
 }
 
 /// The place beside another field, or after the last one.
 fn place_at(
     connection: &Connection,
-    project_id: &str,
+    project_id: Option<&str>,
     field_id: &str,
     place: Option<StatusPlace<'_>>,
 ) -> Result<i64, Error> {
@@ -1185,7 +1715,7 @@ fn place_at(
         Some(place) => position_at(connection, project_id, field_id, place)?,
         None => connection.query_row(
             "SELECT COALESCE(MAX(position), 0) + ?2 FROM project_fields
-              WHERE project_id = ?1 AND trashed = 0",
+              WHERE (project_id = ?1 OR (workspace = 1 AND ?1 IS NULL)) AND inherited = 0 AND trashed = 0",
             params![project_id, GAP],
             |row| row.get(0),
         )?,
@@ -1196,26 +1726,49 @@ fn place_at(
 /// mark and ticket types.
 fn join(
     connection: &Connection,
-    project_id: &str,
+    project_id: Option<&str>,
     field_id: &str,
     on_cards: bool,
     types: &[String],
     place: Option<StatusPlace<'_>>,
 ) -> Result<(), Error> {
     let types = valid_types(connection, types, &[])?;
-    let position = place_at(connection, project_id, field_id, place)?;
+    let (position, rank) = if let Some(project_id) = project_id {
+        let fields = effective(connection, Some(project_id))?;
+        if project_owns_order(&fields) {
+            (
+                place_at(connection, Some(project_id), field_id, place)?,
+                None,
+            )
+        } else {
+            let position = place_at(connection, Some(project_id), field_id, None)?;
+            let needs_rank = place.is_some()
+                || fields
+                    .last()
+                    .is_some_and(|last| last.position >= position + RANK_TIER);
+            let rank = needs_rank
+                .then(|| project_rank_at(connection, project_id, fields, field_id, place))
+                .transpose()?;
+            (position, rank)
+        }
+    } else {
+        (place_at(connection, None, field_id, place)?, None)
+    };
     connection.execute(
-        "INSERT INTO project_fields (id, project_id, field_id, position, on_cards, types)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        "INSERT INTO project_fields (id, project_id, field_id, position, on_cards, types, workspace, position_override)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
          ON CONFLICT(id) DO UPDATE SET position = excluded.position,
-             on_cards = excluded.on_cards, types = excluded.types, trashed = 0",
+             on_cards = excluded.on_cards, types = excluded.types, trashed = 0,
+             position_override = excluded.position_override",
         params![
             row_id(project_id, field_id),
             project_id,
             field_id,
             position,
             on_cards,
-            types
+            types,
+            project_id.is_none(),
+            rank,
         ],
     )?;
     Ok(())
@@ -1258,10 +1811,16 @@ fn shared(connection: &Connection, text: &str) -> Result<(String, String), Error
 }
 
 /// The choice field a Project's options are changed through.
-fn choice_field(connection: &Connection, project_id: &str, field: &str) -> Result<Def, Error> {
-    projects::ensure_active(connection, project_id)?;
-    let fields = list(connection, project_id, false)?;
-    let id = &required(&fields, field)?.id;
+fn choice_field(
+    connection: &Connection,
+    project_id: Option<&str>,
+    field: &str,
+) -> Result<Def, Error> {
+    if let Some(project_id) = project_id {
+        projects::ensure_active(connection, project_id)?;
+    }
+    let fields = effective(connection, project_id)?;
+    let id = &required_owned(&fields, project_id, field)?.id;
     let def = by_id(connection, id)?.ok_or_else(|| Error::NotFound(id.clone()))?;
     if !def.is_choice() {
         return Err(Error::TicketField(format!(
@@ -1326,15 +1885,38 @@ fn option_position(
 
 fn set_removed(
     connection: &Connection,
-    project_id: &str,
+    project_id: Option<&str>,
     field_id: &str,
     removed: bool,
 ) -> Result<(), Error> {
     connection.execute(
-        "UPDATE project_fields SET trashed = ?3 WHERE project_id = ?1 AND field_id = ?2",
+        "UPDATE project_fields SET trashed = ?3 WHERE (project_id = ?1 OR (workspace = 1 AND ?1 IS NULL)) AND field_id = ?2",
         params![project_id, field_id, removed],
     )?;
     Ok(())
+}
+
+fn removal(
+    connection: &Connection,
+    field: &ProjectField,
+    project_id: Option<&str>,
+) -> Result<ProjectFieldRemoval, Error> {
+    let tickets = if project_id.is_some() || !field.workspace {
+        field.tickets
+    } else if field.kind == FieldType::Agent {
+        connection.query_row(
+            "SELECT COUNT(*) FROM tickets WHERE assigned_agent_id IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )?
+    } else {
+        connection.query_row("SELECT COUNT(*) FROM ticket_field_values v JOIN tickets t ON t.id = v.ticket_id WHERE v.field_id = ?1", [&field.id], |row| row.get(0))?
+    };
+    Ok(ProjectFieldRemoval {
+        id: field.id.clone(),
+        name: field.name.clone(),
+        tickets,
+    })
 }
 
 impl Workspace {
@@ -1342,13 +1924,120 @@ impl Workspace {
     pub fn project_field_columns(
         &self,
     ) -> Result<BTreeMap<String, Vec<ProjectFieldColumn>>, Error> {
-        crate::read_scope::run(&self.connection, columns)
+        crate::read_scope::run(&self.connection, |connection| {
+            Ok(columns(connection, false)?
+                .into_iter()
+                .filter_map(|(owner, fields)| owner.map(|project| (project, fields)))
+                .collect())
+        })
+    }
+
+    /// The Workspace's shared fields without their ticket counts.
+    pub fn workspace_field_columns(&self) -> Result<Vec<ProjectFieldColumn>, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            Ok(columns(connection, true)?.remove(&None).unwrap_or_default())
+        })
     }
 
     /// The fields of a Project, in order.
     pub fn project_fields(&self, project_id: &str) -> Result<Vec<ProjectField>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            list(connection, project_id, false)
+            effective(connection, Some(project_id))
+        })
+    }
+
+    /// Shared fields the Project has left out, showing the settings Restore returns to.
+    pub fn excluded_project_fields(&self, project_id: &str) -> Result<Vec<ProjectField>, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            excluded_fields(connection, project_id)
+        })
+    }
+
+    /// Project placement differences for composing the two catalogs without per-Project reads.
+    pub fn project_field_overrides(
+        &self,
+    ) -> Result<BTreeMap<String, Vec<ProjectFieldOverride>>, Error> {
+        crate::read_scope::run(&self.connection, placement_overrides)
+    }
+
+    /// The Workspace's shared fields in order, with usage across all tickets.
+    pub fn workspace_fields(&self) -> Result<Vec<ProjectField>, Error> {
+        crate::read_scope::run(&self.connection, |connection| list(connection, None, false))
+    }
+
+    /// Give the Workspace an existing Project field with the same definition and values.
+    pub fn promote_project_field(
+        &mut self,
+        project_id: &str,
+        field: &str,
+    ) -> Result<ProjectField, Error> {
+        write_scope::run(&self.connection, |scope| {
+            projects::ensure_active(scope, project_id)?;
+            let project_fields = effective(scope, Some(project_id))?;
+            let field = required_owned(&project_fields, Some(project_id), field)?;
+            let mut workspace_fields = list(scope, None, false)?;
+            workspace_fields.extend(list(scope, None, true)?);
+            if workspace_fields.iter().any(|other| other.id == field.id) {
+                return Err(Error::TicketField(format!(
+                    "'{}' already belongs to the Workspace",
+                    field.name
+                )));
+            }
+            if workspace_fields
+                .iter()
+                .any(|other| other.name.to_lowercase() == field.name.to_lowercase())
+            {
+                return Err(Error::TicketField(format!(
+                    "the Workspace already has a field named '{}'",
+                    field.name
+                )));
+            }
+            if field.kind == FieldType::Agent
+                && workspace_fields
+                    .iter()
+                    .any(|other| other.kind == FieldType::Agent)
+            {
+                return Err(Error::TicketField(
+                    "the Workspace already has an Agent field".into(),
+                ));
+            }
+            check_workspace_name(scope, &field.id, &field.name)?;
+
+            let place = project_fields
+                .iter()
+                .skip_while(|other| other.id != field.id)
+                .skip(1)
+                .find(|other| other.workspace)
+                .map(|other| StatusPlace::Before(&other.id));
+            let position = place_at(scope, None, &field.id, place)?;
+            // Preserve the exact stored type names, even if their tags were retired.
+            let types = serde_json::to_string(&field.types)?;
+            scope.execute(
+                "INSERT INTO project_fields (id, field_id, position, on_cards, types, workspace)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 1)",
+                params![
+                    workspace_placement_id(&field.id),
+                    field.id,
+                    position,
+                    field.on_cards,
+                    types
+                ],
+            )?;
+            inherit_placements(scope, &field.id, None, Some(project_id))?;
+            // A format-20 reader can still have a private placement locally.
+            // Fence its former definition and options as well as the placements.
+            scope.execute(
+                "UPDATE ticket_fields SET promotion_fence = 1 WHERE id = ?1",
+                [&field.id],
+            )?;
+            scope.execute(
+                "UPDATE ticket_field_options SET promotion_fence = 1 WHERE field_id = ?1",
+                [&field.id],
+            )?;
+            list(scope, None, false)?
+                .into_iter()
+                .find(|other| other.id == field.id)
+                .ok_or_else(|| Error::NotFound(field.id.clone()))
         })
     }
 
@@ -1362,13 +2051,44 @@ impl Workspace {
         types: &[String],
         place: Option<StatusPlace<'_>>,
     ) -> Result<Vec<ProjectField>, Error> {
+        self.add_field_in(Some(project_id), name, kind, on_cards, types, place)
+    }
+
+    /// Add a Workspace field.
+    pub fn add_workspace_field(
+        &mut self,
+        name: &str,
+        kind: FieldType,
+        on_cards: bool,
+        types: &[String],
+        place: Option<StatusPlace<'_>>,
+    ) -> Result<Vec<ProjectField>, Error> {
+        self.add_field_in(None, name, kind, on_cards, types, place)
+    }
+
+    fn add_field_in(
+        &mut self,
+        project_id: Option<&str>,
+        name: &str,
+        kind: FieldType,
+        on_cards: bool,
+        types: &[String],
+        place: Option<StatusPlace<'_>>,
+    ) -> Result<Vec<ProjectField>, Error> {
         write_scope::run(&self.connection, |scope| {
-            projects::ensure_active(scope, project_id)?;
+            if let Some(project_id) = project_id {
+                projects::ensure_active(scope, project_id)?;
+            }
             let existing = list(scope, project_id, false)?;
             let id = if kind == FieldType::Agent {
                 if existing.iter().any(|field| field.kind == kind) {
                     return Err(Error::TicketField(
-                        "this Project already shows the Agent".into(),
+                        if project_id.is_some() {
+                            "this Project already shows the Agent"
+                        } else {
+                            "the Workspace already shows the Agent"
+                        }
+                        .into(),
                     ));
                 }
                 agent_field_id(project_id)
@@ -1376,6 +2096,11 @@ impl Workspace {
                 Uuid::new_v4().to_string()
             };
             let name = valid_name(&existing, &id, name)?;
+            if project_id.is_some() {
+                check_project_name(scope, &id, &name)?;
+            } else {
+                check_workspace_name(scope, &id, &name)?;
+            }
             // Only the Agent field has a fixed ID, so only it can be here already.
             scope.execute(
                 "INSERT INTO ticket_fields (id, name, type) VALUES (?1, ?2, ?3)
@@ -1385,7 +2110,7 @@ impl Workspace {
             // The switch rules the Agent's face, which cards showed before the field.
             let on_cards = on_cards || kind == FieldType::Agent;
             join(scope, project_id, &id, on_cards, types, place)?;
-            list(scope, project_id, false)
+            effective(scope, project_id)
         })
     }
 
@@ -1401,16 +2126,26 @@ impl Workspace {
     ) -> Result<Vec<ProjectField>, Error> {
         write_scope::run(&self.connection, |scope| {
             projects::ensure_active(scope, project_id)?;
-            let existing = list(scope, project_id, false)?;
+            let existing = effective(scope, Some(project_id))?;
             let (id, name) = shared(scope, field)?;
             if existing.iter().any(|field| field.id == id) {
                 return Err(Error::TicketField(format!(
                     "this Project already has '{name}'"
                 )));
             }
+            let inherited: bool = scope.query_row(
+                "SELECT EXISTS (SELECT 1 FROM project_fields WHERE workspace = 1 AND field_id = ?1)",
+                [&id], |row| row.get(0),
+            )?;
+            if inherited {
+                return Err(Error::TicketField(format!(
+                    "'{name}' belongs to the Workspace; restore the excluded field to use it again"
+                )));
+            }
             valid_name(&existing, &id, &name)?;
-            join(scope, project_id, &id, on_cards, types, place)?;
-            list(scope, project_id, false)
+            check_project_name(scope, &id, &name)?;
+            join(scope, Some(project_id), &id, on_cards, types, place)?;
+            effective(scope, Some(project_id))
         })
     }
 
@@ -1421,22 +2156,67 @@ impl Workspace {
         field: &str,
         edit: ProjectFieldEdit,
     ) -> Result<Vec<ProjectField>, Error> {
+        self.edit_field_in(Some(project_id), field, edit)
+    }
+
+    /// Edit a Workspace field.
+    pub fn edit_workspace_field(
+        &mut self,
+        field: &str,
+        edit: ProjectFieldEdit,
+    ) -> Result<Vec<ProjectField>, Error> {
+        self.edit_field_in(None, field, edit)
+    }
+
+    fn edit_field_in(
+        &mut self,
+        project_id: Option<&str>,
+        field: &str,
+        edit: ProjectFieldEdit,
+    ) -> Result<Vec<ProjectField>, Error> {
         write_scope::run(&self.connection, |scope| {
-            projects::ensure_active(scope, project_id)?;
-            let existing = list(scope, project_id, false)?;
+            if let Some(project_id) = project_id {
+                projects::ensure_active(scope, project_id)?;
+            }
+            let existing = effective(scope, project_id)?;
             let field = required(&existing, field)?;
+            if let Some(project_id) = project_id.filter(|_| field.workspace) {
+                if edit.name.is_some() {
+                    required_owned(&existing, Some(project_id), &field.id)?;
+                }
+                let types = edit
+                    .types
+                    .as_ref()
+                    .map(|types| valid_types(scope, types, &field.types))
+                    .transpose()?;
+                if edit.on_cards.is_some() || types.is_some() {
+                    ensure_override(scope, project_id, field)?;
+                    scope.execute(
+                        "UPDATE project_fields SET cards_override = COALESCE(?3, cards_override),
+                             types_override = COALESCE(?4, types_override)
+                          WHERE project_id = ?1 AND field_id = ?2",
+                        params![project_id, field.id, edit.on_cards, types],
+                    )?;
+                }
+                return effective(scope, Some(project_id));
+            }
             if let Some(name) = &edit.name {
                 let name = valid_name(&existing, &field.id, name)?;
                 // The name must be free in every Project that shares the field.
                 let shared_with = scope
                     .prepare(
                         "SELECT p.project_id FROM project_fields p JOIN projects q ON q.id = p.project_id
-                          WHERE p.field_id = ?1 AND p.trashed = 0",
+                          WHERE p.field_id = ?1 AND p.inherited = 0 AND p.trashed = 0",
                     )?
                     .query_map([&field.id], |row| row.get::<_, String>(0))?
                     .collect::<Result<Vec<_>, _>>()?;
+                if project_id.is_some() {
+                    check_project_name(scope, &field.id, &name)?;
+                } else {
+                    check_workspace_name(scope, &field.id, &name)?;
+                }
                 for other in shared_with {
-                    valid_name(&list(scope, &other, false)?, &field.id, &name)?;
+                    valid_name(&list(scope, Some(&other), false)?, &field.id, &name)?;
                 }
                 scope.execute(
                     "UPDATE ticket_fields SET name = ?2 WHERE id = ?1",
@@ -1449,7 +2229,7 @@ impl Workspace {
             };
             scope.execute(
                 "UPDATE project_fields SET on_cards = ?3, types = ?4
-                  WHERE project_id = ?1 AND field_id = ?2",
+                  WHERE (project_id = ?1 OR (workspace = 1 AND ?1 IS NULL)) AND field_id = ?2",
                 params![
                     project_id,
                     field.id,
@@ -1457,7 +2237,7 @@ impl Workspace {
                     types
                 ],
             )?;
-            list(scope, project_id, false)
+            effective(scope, project_id)
         })
     }
 
@@ -1468,17 +2248,41 @@ impl Workspace {
         field: &str,
         place: StatusPlace<'_>,
     ) -> Result<Vec<ProjectField>, Error> {
+        self.move_field_in(Some(project_id), field, place)
+    }
+
+    /// Move a Workspace field.
+    pub fn move_workspace_field(
+        &mut self,
+        field: &str,
+        place: StatusPlace<'_>,
+    ) -> Result<Vec<ProjectField>, Error> {
+        self.move_field_in(None, field, place)
+    }
+
+    fn move_field_in(
+        &mut self,
+        project_id: Option<&str>,
+        field: &str,
+        place: StatusPlace<'_>,
+    ) -> Result<Vec<ProjectField>, Error> {
         write_scope::run(&self.connection, |scope| {
-            projects::ensure_active(scope, project_id)?;
-            let id = required(&list(scope, project_id, false)?, field)?
-                .id
-                .clone();
-            let position = position_at(scope, project_id, &id, place)?;
-            scope.execute(
-                "UPDATE project_fields SET position = ?3 WHERE project_id = ?1 AND field_id = ?2",
-                params![project_id, id, position],
-            )?;
-            list(scope, project_id, false)
+            if let Some(project_id) = project_id {
+                projects::ensure_active(scope, project_id)?;
+            }
+            let fields = effective(scope, project_id)?;
+            let field = required(&fields, field)?.clone();
+            if let Some(project_id) = project_id.filter(|_| !project_owns_order(&fields)) {
+                let rank = project_rank_at(scope, project_id, fields, &field.id, Some(place))?;
+                set_project_rank(scope, project_id, &field, rank)?;
+            } else {
+                let position = position_at(scope, project_id, &field.id, place)?;
+                scope.execute(
+                    "UPDATE project_fields SET position = ?3 WHERE (project_id = ?1 OR (workspace = 1 AND ?1 IS NULL)) AND field_id = ?2",
+                    params![project_id, field.id, position],
+                )?;
+            }
+            effective(scope, project_id)
         })
     }
 
@@ -1488,16 +2292,61 @@ impl Workspace {
         project_id: &str,
         field: &str,
     ) -> Result<ProjectFieldRemoval, Error> {
+        self.delete_field_in(Some(project_id), field)
+    }
+
+    /// Delete a Workspace field.
+    pub fn delete_workspace_field(&mut self, field: &str) -> Result<ProjectFieldRemoval, Error> {
+        self.delete_field_in(None, field)
+    }
+
+    fn delete_field_in(
+        &mut self,
+        project_id: Option<&str>,
+        field: &str,
+    ) -> Result<ProjectFieldRemoval, Error> {
         write_scope::run(&self.connection, |scope| {
-            projects::ensure_active(scope, project_id)?;
-            let existing = list(scope, project_id, false)?;
+            if let Some(project_id) = project_id {
+                projects::ensure_active(scope, project_id)?;
+            }
+            let existing = effective(scope, project_id)?;
             let field = required(&existing, field)?;
+            if let Some(project_id) = project_id {
+                ensure_override(scope, project_id, field)?;
+            }
+            let planned = removal(scope, field, project_id)?;
             set_removed(scope, project_id, &field.id, true)?;
-            Ok(ProjectFieldRemoval {
-                id: field.id.clone(),
-                name: field.name.clone(),
-                tickets: field.tickets,
-            })
+            Ok(planned)
+        })
+    }
+
+    /// Count tickets with a value, including Trash. An Agent field counts every assignment.
+    pub fn preview_workspace_field_delete(
+        &self,
+        field: &str,
+    ) -> Result<ProjectFieldRemoval, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            let existing = list(connection, None, false)?;
+            let field = required(&existing, field)?;
+            removal(connection, field, None)
+        })
+    }
+
+    /// Delete a Workspace field once its impact still matches the reviewed preview.
+    pub fn delete_workspace_field_if_unchanged(
+        &mut self,
+        field: &str,
+        expected: &ProjectFieldRemoval,
+    ) -> Result<WorkspaceFieldDelete, Error> {
+        write_scope::run(&self.connection, |scope| {
+            let existing = list(scope, None, false)?;
+            let field = required(&existing, field)?;
+            let current = removal(scope, field, None)?;
+            if current != *expected {
+                return Ok(WorkspaceFieldDelete::Changed(current));
+            }
+            set_removed(scope, None, &field.id, true)?;
+            Ok(WorkspaceFieldDelete::Deleted(current))
         })
     }
 
@@ -1507,13 +2356,41 @@ impl Workspace {
         project_id: &str,
         field: &str,
     ) -> Result<Vec<ProjectField>, Error> {
+        self.restore_field_in(Some(project_id), field)
+    }
+
+    /// Restore a Workspace field.
+    pub fn restore_workspace_field(&mut self, field: &str) -> Result<Vec<ProjectField>, Error> {
+        self.restore_field_in(None, field)
+    }
+
+    fn restore_field_in(
+        &mut self,
+        project_id: Option<&str>,
+        field: &str,
+    ) -> Result<Vec<ProjectField>, Error> {
         write_scope::run(&self.connection, |scope| {
-            projects::ensure_active(scope, project_id)?;
-            let removed = list(scope, project_id, true)?;
+            if let Some(project_id) = project_id {
+                projects::ensure_active(scope, project_id)?;
+            }
+            let mut removed = list(scope, project_id, true)?;
+            if let Some(project_id) = project_id {
+                removed.extend(excluded_fields(scope, project_id)?);
+            }
             let field = required(&removed, field)?;
-            valid_name(&list(scope, project_id, false)?, &field.id, &field.name)?;
+            if project_id.is_none() || !field.workspace {
+                valid_name(&list(scope, project_id, false)?, &field.id, &field.name)?;
+                if project_id.is_some() {
+                    check_project_name(scope, &field.id, &field.name)?;
+                } else {
+                    check_workspace_name(scope, &field.id, &field.name)?;
+                }
+            }
+            if let Some(project_id) = project_id {
+                ensure_override(scope, project_id, field)?;
+            }
             set_removed(scope, project_id, &field.id, false)?;
-            list(scope, project_id, false)
+            effective(scope, project_id)
         })
     }
 
@@ -1521,6 +2398,28 @@ impl Workspace {
     pub fn add_field_option(
         &mut self,
         project_id: &str,
+        field: &str,
+        name: &str,
+        color: TicketTagColor,
+        place: Option<StatusPlace<'_>>,
+    ) -> Result<Vec<ProjectField>, Error> {
+        self.add_field_option_in(Some(project_id), field, name, color, place)
+    }
+
+    /// Add a Workspace field option.
+    pub fn add_workspace_field_option(
+        &mut self,
+        field: &str,
+        name: &str,
+        color: TicketTagColor,
+        place: Option<StatusPlace<'_>>,
+    ) -> Result<Vec<ProjectField>, Error> {
+        self.add_field_option_in(None, field, name, color, place)
+    }
+
+    fn add_field_option_in(
+        &mut self,
+        project_id: Option<&str>,
         field: &str,
         name: &str,
         color: TicketTagColor,
@@ -1536,7 +2435,7 @@ impl Workspace {
                  VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![id, def.id, name, color.as_str(), position],
             )?;
-            list(scope, project_id, false)
+            effective(scope, project_id)
         })
     }
 
@@ -1544,6 +2443,28 @@ impl Workspace {
     pub fn edit_field_option(
         &mut self,
         project_id: &str,
+        field: &str,
+        option: &str,
+        name: Option<&str>,
+        color: Option<TicketTagColor>,
+    ) -> Result<Vec<ProjectField>, Error> {
+        self.edit_field_option_in(Some(project_id), field, option, name, color)
+    }
+
+    /// Edit a Workspace field option.
+    pub fn edit_workspace_field_option(
+        &mut self,
+        field: &str,
+        option: &str,
+        name: Option<&str>,
+        color: Option<TicketTagColor>,
+    ) -> Result<Vec<ProjectField>, Error> {
+        self.edit_field_option_in(None, field, option, name, color)
+    }
+
+    fn edit_field_option_in(
+        &mut self,
+        project_id: Option<&str>,
         field: &str,
         option: &str,
         name: Option<&str>,
@@ -1560,7 +2481,7 @@ impl Workspace {
                 "UPDATE ticket_field_options SET name = ?2, color = ?3 WHERE id = ?1",
                 params![option.id, name, color.unwrap_or(option.color).as_str()],
             )?;
-            list(scope, project_id, false)
+            effective(scope, project_id)
         })
     }
 
@@ -1568,6 +2489,26 @@ impl Workspace {
     pub fn move_field_option(
         &mut self,
         project_id: &str,
+        field: &str,
+        option: &str,
+        place: StatusPlace<'_>,
+    ) -> Result<Vec<ProjectField>, Error> {
+        self.move_field_option_in(Some(project_id), field, option, place)
+    }
+
+    /// Move a Workspace field option.
+    pub fn move_workspace_field_option(
+        &mut self,
+        field: &str,
+        option: &str,
+        place: StatusPlace<'_>,
+    ) -> Result<Vec<ProjectField>, Error> {
+        self.move_field_option_in(None, field, option, place)
+    }
+
+    fn move_field_option_in(
+        &mut self,
+        project_id: Option<&str>,
         field: &str,
         option: &str,
         place: StatusPlace<'_>,
@@ -1580,7 +2521,7 @@ impl Workspace {
                 "UPDATE ticket_field_options SET position = ?2 WHERE id = ?1",
                 params![id, position],
             )?;
-            list(scope, project_id, false)
+            effective(scope, project_id)
         })
     }
 
@@ -1588,6 +2529,24 @@ impl Workspace {
     pub fn delete_field_option(
         &mut self,
         project_id: &str,
+        field: &str,
+        option: &str,
+    ) -> Result<FieldOptionRemoval, Error> {
+        self.delete_field_option_in(Some(project_id), field, option)
+    }
+
+    /// Delete a Workspace field option.
+    pub fn delete_workspace_field_option(
+        &mut self,
+        field: &str,
+        option: &str,
+    ) -> Result<FieldOptionRemoval, Error> {
+        self.delete_field_option_in(None, field, option)
+    }
+
+    fn delete_field_option_in(
+        &mut self,
+        project_id: Option<&str>,
         field: &str,
         option: &str,
     ) -> Result<FieldOptionRemoval, Error> {
@@ -1620,6 +2579,24 @@ impl Workspace {
         field: &str,
         option: &str,
     ) -> Result<Vec<ProjectField>, Error> {
+        self.restore_field_option_in(Some(project_id), field, option)
+    }
+
+    /// Restore a Workspace field option.
+    pub fn restore_workspace_field_option(
+        &mut self,
+        field: &str,
+        option: &str,
+    ) -> Result<Vec<ProjectField>, Error> {
+        self.restore_field_option_in(None, field, option)
+    }
+
+    fn restore_field_option_in(
+        &mut self,
+        project_id: Option<&str>,
+        field: &str,
+        option: &str,
+    ) -> Result<Vec<ProjectField>, Error> {
         write_scope::run(&self.connection, |scope| {
             let def = choice_field(scope, project_id, field)?;
             let deleted = def.options.iter().filter(|option| option.trashed != 0);
@@ -1629,7 +2606,7 @@ impl Workspace {
                 "UPDATE ticket_field_options SET trashed = 0 WHERE id = ?1",
                 [&option.id],
             )?;
-            list(scope, project_id, false)
+            effective(scope, project_id)
         })
     }
 }

@@ -1,14 +1,19 @@
-import type { BrowseTicket, Project } from "@/lib/api/client";
+import type {
+  BrowseTicket,
+  Project,
+  ProjectStatusColumn,
+} from "@/lib/api/client";
 import {
   namedStatus,
   statusChoices,
+  statusColumnsFor,
   type BoardColumnSpec,
 } from "./board-columns";
 import type { BulkEdit } from "./useBulkEdit";
 
 /**
- * The statuses several tickets can be given: their shared Project's own, else
- * the kinds, where a kind means each Project's default.
+ * Named statuses for tickets using one catalog. Across catalogs a kind uses
+ * each ticket's default for that kind.
  */
 export function bulkStatusOptions(
   selected: readonly Pick<
@@ -17,12 +22,22 @@ export function bulkStatusOptions(
   >[],
   count: number,
   projects: readonly Project[],
+  workspaceStatuses: readonly ProjectStatusColumn[],
 ) {
   const [first] = selected;
+  const sharing = new Set(
+    projects
+      .filter(({ status_source }) => status_source === "workspace")
+      .map(({ id }) => id),
+  );
+  const scope = (id: string | null) =>
+    id !== null && sharing.has(id) ? null : id;
+  const firstScope = scope(first?.project_id ?? null);
   const shared =
+    first &&
     selected.length === count &&
-    selected.every((ticket) => ticket.project_id === first?.project_id)
-      ? projects.find((project) => project.id === first?.project_id)?.statuses
+    selected.every((ticket) => scope(ticket.project_id) === firstScope)
+      ? statusColumnsFor(firstScope, projects, workspaceStatuses)
       : undefined;
   const choices = statusChoices(shared).filter(
     (choice) => choice.id !== "Duplicate",
@@ -33,7 +48,7 @@ export function bulkStatusOptions(
     having: (choice: BoardColumnSpec) =>
       selected.filter(
         (ticket) =>
-          (shared
+          (shared?.length
             ? (ticket.project_status?.id ?? ticket.status)
             : ticket.status) === choice.id,
       ).length,

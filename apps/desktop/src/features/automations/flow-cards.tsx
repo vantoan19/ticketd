@@ -20,7 +20,7 @@ import {
   type AutomationStep,
   type AutomationTrigger,
 } from "@/features/automations/client";
-import type { Project } from "@/lib/api/client";
+import type { Project, ProjectStatusColumn } from "@/lib/api/client";
 
 /* What the cards of a flow say, for the editor and for a run alike. */
 
@@ -79,6 +79,7 @@ export function triggerCard(
   trigger: AutomationDefinition["trigger"],
   only?: string,
   projects?: Project[],
+  workspaceStatuses?: readonly ProjectStatusColumn[],
 ): Card {
   if (!trigger)
     return {
@@ -93,10 +94,21 @@ export function triggerCard(
   const detail = only ? { detail: only } : {};
   if (trigger.kind === "status_changed") {
     const to =
-      trigger.to && statusText(trigger.to, trigger.to_project_status, projects);
+      trigger.to &&
+      statusText(
+        trigger.to,
+        trigger.to_project_status,
+        projects,
+        workspaceStatuses,
+      );
     const from =
       trigger.from &&
-      statusText(trigger.from, trigger.from_project_status, projects);
+      statusText(
+        trigger.from,
+        trigger.from_project_status,
+        projects,
+        workspaceStatuses,
+      );
     return {
       id: TRIGGER_ID,
       kind,
@@ -175,6 +187,7 @@ export function stepCard(
   agents: AutomationAgent[],
   projects?: Project[],
   catalog?: readonly HarnessInfo[],
+  workspaceStatuses?: readonly ProjectStatusColumn[],
 ): Card {
   const kind = STEP_KINDS[step.kind];
   if (step.kind === "change_ticket") {
@@ -192,7 +205,7 @@ export function stepCard(
             : ["Remove a tag", false]
           : change?.action === "set_status"
             ? [
-                `Set status to ${statusText(change.status, change.project_status, projects)}`,
+                `Set status to ${statusText(change.status, change.project_status, projects, workspaceStatuses)}`,
                 true,
               ]
             : change?.action === "post_update"
@@ -223,7 +236,7 @@ export function stepCard(
     };
   }
   if (step.kind === "if") {
-    const asked = ifTitle(step.checks, projects);
+    const asked = ifTitle(step.checks, projects, workspaceStatuses);
     return {
       id: step.id,
       kind,
@@ -259,6 +272,7 @@ export function stepCard(
 export function checkWords(
   check: AutomationCheck,
   projects?: Project[],
+  workspaceStatuses?: readonly ProjectStatusColumn[],
 ): string {
   if (check.kind === "tag")
     return check.tag.trim()
@@ -266,7 +280,7 @@ export function checkWords(
       : "";
   if (check.kind === "status")
     return check.status
-      ? `status ${check.is ? "is" : "is not"} ${statusText(check.status, check.project_status, projects)}`
+      ? `status ${check.is ? "is" : "is not"} ${statusText(check.status, check.project_status, projects, workspaceStatuses)}`
       : "";
   if (check.project_id === undefined) return "";
   if (check.project_id === null)
@@ -279,9 +293,13 @@ export function checkWords(
 }
 
 /** What an If asks of the ticket, in words; nothing until a check says something. */
-function ifTitle(checks: AutomationCheck[], projects?: Project[]): string {
+function ifTitle(
+  checks: AutomationCheck[],
+  projects?: Project[],
+  workspaceStatuses?: readonly ProjectStatusColumn[],
+): string {
   const words = checks
-    .map((check) => checkWords(check, projects))
+    .map((check) => checkWords(check, projects, workspaceStatuses))
     .filter(Boolean);
   return words.length > 0 ? `Ticket ${words.join(" and ")}` : "";
 }
