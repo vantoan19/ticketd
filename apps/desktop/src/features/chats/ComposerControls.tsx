@@ -607,8 +607,12 @@ export function HarnessPicker({
                       const box =
                         inputRef.current?.form?.getBoundingClientRect();
                       if (!button || !box) return button ?? new DOMRect();
-                      const edge = side === "top" ? box.top : box.bottom;
-                      return new DOMRect(button.left, edge, button.width, 0);
+                      return new DOMRect(
+                        button.left,
+                        box.top,
+                        button.width,
+                        box.height,
+                      );
                     },
                   },
                 }
