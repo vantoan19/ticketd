@@ -135,6 +135,23 @@ impl Program {
         deadline: Instant,
         check: impl FnOnce(&Tool) -> Result<(), String> + Send + 'static,
     ) -> Result<Answer, Fault> {
+        self.call_guarded(name, input, deadline, move |tool, send| {
+            check(tool)?;
+            send();
+            Ok(())
+        })
+        .await
+    }
+
+    /// Hold the caller's final permission guards around the first write. Call
+    /// the supplied send function synchronously only while permission is valid.
+    pub async fn call_guarded(
+        &self,
+        name: impl Into<String>,
+        input: JsonObject,
+        deadline: Instant,
+        check: impl FnOnce(&Tool, &mut dyn FnMut()) -> Result<(), String> + Send + 'static,
+    ) -> Result<Answer, Fault> {
         let _activity = Activity::begin(&self.0);
         if !self.0.wire.alive() || Instant::now() >= deadline {
             return Err(Fault::NotSent(
@@ -452,6 +469,13 @@ impl PluginRegistry {
         end_matching(|candidate| candidate == &key).await;
     }
 
+    pub fn end_wait(&self, name: &str, server: &str, purpose: Purpose) {
+        let registry = self.clone();
+        let name = name.to_owned();
+        let server = server.to_owned();
+        let _ = wait(async move { registry.end(&name, &server, purpose).await });
+    }
+
     pub async fn end_all(&self) {
         end_matching(|candidate| candidate.store == self.approved).await;
     }
@@ -572,7 +596,7 @@ async fn start_cached(
         && running.binding.values == program_launch::values(&running.fields, given)
         && !running.program.0.wire.crashed.load(Ordering::Acquire)
         && running.program.0.wire.alive()
-        && registry.program_approval_current(&key.plugin, &revision, running.program.0.generation)
+        && registry.program_generation_current(&key.plugin, &revision, running.program.0.generation)
     {
         drop(Activity::begin(&running.program.0));
         return Ok(running.program.clone());
@@ -805,7 +829,7 @@ async fn connect(
     let wire = Arc::new(Wire::new(
         child,
         Box::new(move || {
-            approval_registry.program_approval_current(
+            approval_registry.program_generation_current(
                 &approved_plugin,
                 &approved_revision,
                 generation,
@@ -846,7 +870,7 @@ struct ApprovedRun {
 impl ApprovedRun {
     fn current(&self) -> bool {
         self.registry
-            .program_approval_current(&self.plugin, &self.revision, self.generation)
+            .program_generation_current(&self.plugin, &self.revision, self.generation)
     }
 
     fn cache_tools(&self, tools: &[Tool]) {

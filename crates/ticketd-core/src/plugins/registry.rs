@@ -141,6 +141,30 @@ impl PluginRegistry {
         })
     }
 
+    pub fn with_current<T>(
+        &self,
+        plugin: &ApprovedPlugin,
+        use_approval: impl FnOnce() -> T,
+    ) -> Result<Option<T>, FolderError> {
+        let _approval = self.approved.lock_approvals(false)?;
+        let id = plugin.folder.name.replace('.', "-");
+        let bytes = match self.approved.read_record(&id) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let record: Record = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+        let installed = self
+            .approved
+            .registry_dir()?
+            .join(record.package.to_string())
+            .join(super::store::PACKAGE_DIR);
+        Ok(
+            (record.revision == plugin.revision && installed == plugin.installed)
+                .then(use_approval),
+        )
+    }
+
     pub fn list(&self) -> Result<Vec<ApprovedPlugin>, FolderError> {
         let files = self.approved.record_files()?;
         if files.is_empty() {
@@ -161,6 +185,27 @@ impl PluginRegistry {
                 }
             })
             .collect())
+    }
+
+    fn populate_program_paths(folder: &mut Folder, origin: &Path) {
+        for server in &mut folder.servers {
+            let Some(program) = &mut server.program else {
+                continue;
+            };
+            if let Some(path) = program.command.strip_prefix("./") {
+                program.command = origin.join(path).display().to_string();
+            }
+            let cwd = match program.cwd.as_deref() {
+                None | Some("${PLUGIN_ROOT}") => Some(origin.to_owned()),
+                Some(path) => path
+                    .strip_prefix("./")
+                    .or_else(|| path.strip_prefix("${PLUGIN_ROOT}/"))
+                    .map(|path| origin.join(path)),
+            };
+            if let Some(cwd) = cwd {
+                program.cwd = Some(cwd.display().to_string());
+            }
+        }
     }
 
     pub(super) fn program_entry(
@@ -238,14 +283,20 @@ impl PluginRegistry {
         Ok(approval)
     }
 
-    pub(crate) fn program_approval_current(
+    pub(crate) fn program_approval_current(&self, plugin: &str, revision: &str) -> bool {
+        self.program_record(plugin, revision).is_ok()
+    }
+
+    pub(crate) fn program_generation_current(
         &self,
         plugin: &str,
         revision: &str,
         generation: Uuid,
     ) -> bool {
-        self.program_record(plugin, revision)
-            .is_ok_and(|record| record.package == generation)
+        self.program_approval_current(plugin, revision)
+            && self
+                .program_record(plugin, revision)
+                .is_ok_and(|record| record.package == generation)
     }
 
     /// The most recent complete listing for this approved server. Callers may
@@ -267,6 +318,18 @@ impl PluginRegistry {
                 "The saved tool list is unavailable.".into(),
             )),
         }
+    }
+
+    /// Remember the complete list observed during a verified sign-in.
+    pub fn remember_program_tools(
+        &self,
+        plugin: &ApprovedPlugin,
+        server: &str,
+        tools: &[rmcp::model::Tool],
+    ) {
+        let _ = self.with_current(plugin, || {
+            self.save_program_tools(plugin.generation, server, tools)
+        });
     }
 
     pub(super) fn save_program_tools(
@@ -349,51 +412,6 @@ impl PluginRegistry {
 
     fn read(&self, registry: &Path, id: &str) -> Result<ApprovedPlugin, FolderError> {
         self.read_copy(registry, id, true)
-    }
-
-    pub fn with_current<T>(
-        &self,
-        plugin: &ApprovedPlugin,
-        use_approval: impl FnOnce() -> T,
-    ) -> Result<Option<T>, FolderError> {
-        let _approval = self.approved.lock_approvals(false)?;
-        let id = plugin.folder.name.replace('.', "-");
-        let bytes = match self.approved.read_record(&id) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error.into()),
-        };
-        let record: Record = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
-        let installed = self
-            .approved
-            .registry_dir()?
-            .join(record.package.to_string())
-            .join(super::store::PACKAGE_DIR);
-        Ok(
-            (record.revision == plugin.revision && installed == plugin.installed)
-                .then(use_approval),
-        )
-    }
-
-    fn populate_program_paths(folder: &mut Folder, origin: &Path) {
-        for server in &mut folder.servers {
-            let Some(program) = &mut server.program else {
-                continue;
-            };
-            if let Some(path) = program.command.strip_prefix("./") {
-                program.command = origin.join(path).display().to_string();
-            }
-            let cwd = match program.cwd.as_deref() {
-                None | Some("${PLUGIN_ROOT}") => Some(origin.to_owned()),
-                Some(path) => path
-                    .strip_prefix("./")
-                    .or_else(|| path.strip_prefix("${PLUGIN_ROOT}/"))
-                    .map(|path| origin.join(path)),
-            };
-            if let Some(cwd) = cwd {
-                program.cwd = Some(cwd.display().to_string());
-            }
-        }
     }
 
     fn read_copy(

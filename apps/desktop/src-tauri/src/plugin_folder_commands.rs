@@ -16,7 +16,7 @@ use crate::{BridgeFailure, source_commands::SourceRegistry};
 
 pub(crate) struct FolderChanges(pub(crate) bool);
 
-pub(crate) fn find_online(
+pub(crate) fn find_connector(
     registry: &PluginRegistry,
     connector_id: &str,
 ) -> Result<(ApprovedPlugin, ServerEntry), BridgeFailure> {
@@ -30,9 +30,8 @@ pub(crate) fn find_online(
                 .servers
                 .iter()
                 .find(|entry| {
-                    entry.remote().is_some()
-                        && ConnectorId::from_plugin(&plugin.folder, &entry.name)
-                            .is_some_and(|id| id.as_str() == connector_id)
+                    ConnectorId::from_plugin(&plugin.folder, &entry.name)
+                        .is_some_and(|id| id.as_str() == connector_id)
                 })?
                 .clone();
             Some((plugin, entry))
@@ -42,7 +41,7 @@ pub(crate) fn find_online(
         })
 }
 
-pub(crate) fn online_views(
+pub(crate) fn connector_views(
     registry: &PluginRegistry,
 ) -> Result<Vec<FolderConnectorView>, BridgeFailure> {
     let plugins = registry.list().map_err(failure)?;
@@ -50,9 +49,7 @@ pub(crate) fn online_views(
     let mut views = Vec::new();
     for plugin in plugins {
         for entry in &plugin.folder.servers {
-            if entry.remote().is_some() {
-                views.push(workspace.folder_connector_view(&plugin, entry)?);
-            }
+            views.push(workspace.folder_connector_view(&plugin, entry)?);
         }
     }
     Ok(views)
@@ -80,12 +77,7 @@ pub(crate) fn register_approved(
     changes_recovered: bool,
 ) -> Result<(), BridgeFailure> {
     for plugin in registry.list().map_err(failure)? {
-        for entry in plugin
-            .folder
-            .servers
-            .iter()
-            .filter(|entry| entry.remote().is_some())
-        {
+        for entry in &plugin.folder.servers {
             if register(
                 broker,
                 registry,
