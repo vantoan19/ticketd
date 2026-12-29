@@ -818,6 +818,7 @@ impl Workspace {
 
     /// One Project's Workflow guide choice, effective guide, and all topic slots, from one snapshot.
     pub fn project_instructions(&self, project_id: &str) -> Result<ProjectInstructions, Error> {
+        static PROJECT_TOPICS_SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
         self.read(|workspace| {
             let settings = project_guide_settings(&workspace.connection, project_id)?;
             let (effective_guide_id, _) = select_guide(
@@ -831,42 +832,81 @@ impl Workspace {
             let effective_guide = effective_guide_id
                 .map(|id| workspace.document_row(&id))
                 .transpose()?;
+            let mut ws_topics: std::collections::HashMap<InstructionTopic, Option<String>> =
+                std::collections::HashMap::new();
+            {
+                let mut stmt = workspace.connection.prepare_cached(
+                    "SELECT role, body
+                     FROM documents
+                     WHERE role IS NOT NULL
+                       AND role <> 'workflow_guide'
+                       AND project_id IS NULL
+                       AND trashed = 0",
+                )?;
+                let mut rows = stmt.query([])?;
+                while let Some(row) = rows.next()? {
+                    let role: DocumentRole = row.get(0)?;
+                    if let DocumentRole::Instructions(topic) = role {
+                        let body: String = row.get(1)?;
+                        ws_topics.insert(topic, crate::derive_heading(&body));
+                    }
+                }
+            }
+            let project_topics_sql = PROJECT_TOPICS_SQL.get_or_init(|| {
+                let columns = summary_columns();
+                format!(
+                    "SELECT {columns}, d.trashed AS doc_trashed
+                     FROM documents d
+                     WHERE d.project_id = ?1
+                       AND d.project_id IS NOT NULL
+                       AND d.role IS NOT NULL
+                       AND d.role <> 'workflow_guide'"
+                )
+            });
+            let mut project_topics: std::collections::HashMap<
+                InstructionTopic,
+                (DocumentSummary, bool, String),
+            > = std::collections::HashMap::new();
+            {
+                let mut stmt = workspace.connection.prepare_cached(project_topics_sql)?;
+                let mut rows = stmt.query([project_id])?;
+                while let Some(row) = rows.next()? {
+                    let summary = summary_from_row(row, None)?;
+                    if let Some(DocumentRole::Instructions(topic)) = summary.role {
+                        let body: String = row.get(3)?;
+                        let trashed: bool = row.get("doc_trashed")?;
+                        let first_line = crate::derive_heading(&body).unwrap_or_default();
+                        project_topics.insert(topic, (summary, trashed, first_line));
+                    }
+                }
+            }
             let mut topics = Vec::with_capacity(InstructionTopic::ALL.len());
             for topic in InstructionTopic::ALL {
-                let workspace_doc = topic_document_id(&workspace.connection, topic)?
-                    .map(|id| workspace.show_document(&id))
-                    .transpose()?
-                    .filter(|document| !document.trashed);
-                let workspace_has_instructions = workspace_doc.is_some();
-                let workspace_first_line = workspace_doc
-                    .as_ref()
-                    .and_then(|document| crate::derive_heading(&document.body));
-                let slot =
-                    match scoped_topic_document_id(&workspace.connection, Some(project_id), topic)?
-                    {
-                        Some(id) => {
-                            let document = workspace.show_document(&id)?;
-                            ProjectTopicSlot {
-                                topic,
-                                document: Some(workspace.document_row(&id)?),
-                                instruction_mode: document.instruction_mode,
-                                trashed: document.trashed,
-                                first_line: crate::derive_heading(&document.body)
-                                    .unwrap_or_default(),
-                                workspace_has_instructions,
-                                workspace_first_line,
-                            }
-                        }
-                        None => ProjectTopicSlot {
-                            topic,
-                            document: None,
-                            instruction_mode: None,
-                            trashed: false,
-                            first_line: String::new(),
-                            workspace_has_instructions,
-                            workspace_first_line,
-                        },
+                let (workspace_has_instructions, workspace_first_line) =
+                    match ws_topics.remove(&topic) {
+                        Some(first_line) => (true, first_line),
+                        None => (false, None),
                     };
+                let slot = match project_topics.remove(&topic) {
+                    Some((document, trashed, first_line)) => ProjectTopicSlot {
+                        topic,
+                        instruction_mode: document.instruction_mode,
+                        document: Some(document),
+                        trashed,
+                        first_line,
+                        workspace_has_instructions,
+                        workspace_first_line,
+                    },
+                    None => ProjectTopicSlot {
+                        topic,
+                        document: None,
+                        instruction_mode: None,
+                        trashed: false,
+                        first_line: String::new(),
+                        workspace_has_instructions,
+                        workspace_first_line,
+                    },
+                };
                 topics.push(slot);
             }
             Ok(ProjectInstructions {

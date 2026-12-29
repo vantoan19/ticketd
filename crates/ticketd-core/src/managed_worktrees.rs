@@ -15,6 +15,7 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[
 ]);
 
 use std::{
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::Read,
     path::{Path, PathBuf},
@@ -245,19 +246,44 @@ fn checked_git(path: &Path, arguments: &[&str], action: &str) -> Result<Output, 
     }
 }
 
-fn git_path(path: &Path, argument: &str) -> Result<PathBuf, Error> {
-    let git_path = checked_git(
-        path,
-        &["rev-parse", "--path-format=absolute", argument],
-        "choose an available Git checkout",
-    )?;
-    let value = Path::new(output(&git_path)?);
+fn canonical_git_path(value: &str) -> Result<PathBuf, Error> {
+    let value = Path::new(value);
     value.canonicalize().map_err(|cause| {
         error(format!(
             "could not find Git metadata at {}: {cause}",
             value.display()
         ))
     })
+}
+
+fn git_path(path: &Path, argument: &str) -> Result<PathBuf, Error> {
+    let git_path = checked_git(
+        path,
+        &["rev-parse", "--path-format=absolute", argument],
+        "choose an available Git checkout",
+    )?;
+    canonical_git_path(output(&git_path)?)
+}
+
+fn git_paths<const N: usize>(path: &Path, arguments: [&str; N]) -> Result<[PathBuf; N], Error> {
+    let mut args = Vec::with_capacity(2 + N);
+    args.push("rev-parse");
+    args.push("--path-format=absolute");
+    args.extend(arguments);
+    let result = checked_git(path, &args, "choose an available Git checkout")?;
+    let lines: Vec<&str> = output(&result)?.lines().collect();
+    let parsed: Result<Vec<PathBuf>, Error> = if lines.len() == N {
+        lines.into_iter().map(canonical_git_path).collect()
+    } else {
+        // A path containing a newline splits across lines; fall back to one query per path.
+        arguments
+            .into_iter()
+            .map(|argument| git_path(path, argument))
+            .collect()
+    };
+    parsed?
+        .try_into()
+        .map_err(|_| error("Git returned an unexpected number of checkout paths"))
 }
 
 fn current_ref(source: &Path, name: &str) -> Result<Option<String>, Error> {
@@ -280,10 +306,11 @@ fn resolve_commit(source: &Path, reference: &str) -> Result<String, Error> {
 }
 
 fn linked_admin(path: &Path, repository: &Path) -> Result<AdminIdentity, Error> {
-    let admin = git_path(path, "--git-dir")?;
-    if git_path(path, "--show-toplevel")? != path
+    let [admin, toplevel, common_dir] =
+        git_paths(path, ["--git-dir", "--show-toplevel", "--git-common-dir"])?;
+    if toplevel != path
         || admin.parent() != Some(repository.join("worktrees").as_path())
-        || git_path(path, "--git-common-dir")? != repository
+        || common_dir != repository
         || !fs::symlink_metadata(path.join(".git")).is_ok_and(|entry| entry.is_file())
         || admin_target(&admin)?.canonicalize()? != path.join(".git").canonicalize()?
     {
@@ -606,22 +633,75 @@ impl Workspace {
         let Some((project, source)) = self.registered_worktree_source(path)? else {
             return Ok(None);
         };
-        let Ok(result) = git(
-            &source,
-            &["for-each-ref", "--format=%(refname:strip=2)", "refs/heads/"],
-        ) else {
+        let has_remote = project.remote.is_some();
+        let (refs_output, toplevel, initial, remote_output) = std::thread::scope(|scope| {
+            let toplevel = scope.spawn(|| git_path(&source, "--show-toplevel"));
+            let initial = scope.spawn(|| git(&source, &["config", "--get", "init.defaultBranch"]));
+            let remote_output = has_remote.then(|| scope.spawn(|| git(&source, &["remote", "-v"])));
+            let refs_output = git(
+                &source,
+                &[
+                    "for-each-ref",
+                    "--format=%(refname)%09%(symref)%09%(objecttype)",
+                    "refs/heads/",
+                    "refs/remotes/",
+                ],
+            );
+            let toplevel = toplevel
+                .join()
+                .unwrap_or_else(|_| Err(error("could not inspect Git checkout")));
+            let initial = initial
+                .join()
+                .unwrap_or_else(|_| Err(error("could not read Git default branch config")));
+            let remote_output = remote_output.map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|_| Err(error("could not inspect Git remotes")))
+            });
+            (refs_output, toplevel, initial, remote_output)
+        });
+        let Ok(refs_output) = refs_output else {
             return Ok(None);
         };
-        if !result.status.success() {
+        if !refs_output.status.success() {
             return Ok(None);
         }
-        if git_path(&source, "--show-toplevel").is_err() {
+        if toplevel.is_err() {
             return Ok(None);
         }
-        let local_branches: Vec<_> = output(&result)?.lines().map(str::to_owned).collect();
+        let refs_text = output(&refs_output)?;
+        let mut local_branches = Vec::new();
+        let mut commit_refs = HashSet::new();
+        let mut non_commit_refs = HashSet::new();
+        let mut remote_head_symrefs = HashMap::new();
+        for line in refs_text.lines() {
+            let mut fields = line.split('\t');
+            let Some(refname) = fields.next() else {
+                continue;
+            };
+            let symref = fields.next().unwrap_or("");
+            let objecttype = fields.next().unwrap_or("");
+            if let Some(local) = refname.strip_prefix("refs/heads/") {
+                local_branches.push(local.to_owned());
+            }
+            if objecttype == "commit" {
+                commit_refs.insert(refname);
+            } else {
+                non_commit_refs.insert(refname);
+            }
+            if !symref.is_empty()
+                && refname.starts_with("refs/remotes/")
+                && refname.ends_with("/HEAD")
+            {
+                remote_head_symrefs.insert(refname, symref);
+            }
+        }
         let mut candidates = Vec::new();
         let remotes = if let Some(remote) = project.remote {
-            let configured = git(&source, &["remote", "-v"])?;
+            let configured = match remote_output {
+                Some(result) => result?,
+                None => git(&source, &["remote", "-v"])?,
+            };
             crate::project_remote::checkout_remote_candidates(&configured.stdout)
                 .into_iter()
                 .filter(|candidate| candidate.remote.eq_ignore_ascii_case(&remote))
@@ -632,28 +712,43 @@ impl Workspace {
         };
         for name in remotes {
             let prefix = format!("refs/remotes/{name}/");
-            if let Some(reference) = current_ref(&source, &format!("{prefix}HEAD"))?
+            let head = format!("{prefix}HEAD");
+            if let Some(&reference) = remote_head_symrefs.get(head.as_str())
                 && let Some(local) = reference.strip_prefix(&prefix)
             {
                 candidates.push(format!("refs/heads/{local}"));
-                candidates.push(reference);
+                candidates.push(reference.to_owned());
             }
         }
-        let initial = git(&source, &["config", "--get", "init.defaultBranch"])?;
+        let initial = initial?;
         if initial.status.success() {
             candidates.push(format!("refs/heads/{}", output(&initial)?));
         }
         candidates.extend(["main", "master", "trunk"].map(|branch| format!("refs/heads/{branch}")));
         candidates.push("HEAD".to_owned());
-        let Some(default_ref) = candidates
-            .into_iter()
-            .find(|reference| resolve_commit(&source, reference).is_ok())
-        else {
+        let Some(default_ref) = candidates.into_iter().find(|reference| {
+            if commit_refs.contains(reference.as_str()) {
+                true
+            } else if (reference.starts_with("refs/heads/")
+                || reference.starts_with("refs/remotes/"))
+                && !non_commit_refs.contains(reference.as_str())
+                && !commit_refs
+                    .iter()
+                    .any(|known| known.eq_ignore_ascii_case(reference))
+            {
+                false
+            } else {
+                resolve_commit(&source, reference).is_ok()
+            }
+        }) else {
             return Ok(None);
         };
         Ok(Some(WorktreeBranchChoices {
             default_ref: if default_ref == "HEAD" {
-                current_ref(&source, "HEAD")?.unwrap_or(resolve_commit(&source, "HEAD")?)
+                match current_ref(&source, "HEAD")? {
+                    Some(reference) => reference,
+                    None => resolve_commit(&source, "HEAD")?,
+                }
             } else {
                 default_ref
             },
@@ -759,15 +854,86 @@ impl Workspace {
         let rows = query
             .query_map([], StoredWorktree::read)?
             .collect::<Result<Vec<_>, _>>()?;
-        let mut worktrees = Vec::new();
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        let root = self
+            .worktree_root_path()
+            .ok()
+            .map(|path| path.canonicalize().ok());
+        enum Slot {
+            Resolved(ManagedWorktree),
+            NeedsVerify(Box<StoredWorktree>),
+        }
+        let mut slots = Vec::with_capacity(rows.len());
+        let mut verify_indices = Vec::new();
         for row in rows {
-            if let Some(worktree) = self.reconcile_worktree(StoredWorktree::decode(row)?)?
+            let stored = StoredWorktree::decode(row)?;
+            if stored.ready
+                && stored.creation.removing_branch.is_none()
+                && stored.creation.removed_branch.is_none()
+                && let Some(canonical_root) = &root
+                && stored
+                    .worktree
+                    .path
+                    .parent()
+                    .is_some_and(|parent| canonical_root.as_deref() == Some(parent))
+            {
+                verify_indices.push(slots.len());
+                slots.push(Slot::NeedsVerify(Box::new(stored)));
+            } else if let Some(worktree) = self.reconcile_worktree(stored)?
                 && worktree.availability != WorktreeAvailability::Removed
             {
-                worktrees.push(worktree);
+                slots.push(Slot::Resolved(worktree));
             }
         }
-        Ok(worktrees)
+        match verify_indices.as_slice() {
+            [] => {}
+            &[index] => {
+                if let Some(Slot::NeedsVerify(stored)) = slots.get_mut(index) {
+                    stored.worktree.verify(&stored.creation);
+                }
+            }
+            indices => {
+                let workers = std::thread::available_parallelism()
+                    .map(std::num::NonZeroUsize::get)
+                    .unwrap_or(2)
+                    .clamp(2, 8)
+                    .min(indices.len());
+                let chunk_size = indices.len().div_ceil(workers);
+                let mut availabilities = vec![WorktreeAvailability::Unverified; indices.len()];
+                let slots_ref = &slots;
+                std::thread::scope(|scope| {
+                    for (index_chunk, out_chunk) in indices
+                        .chunks(chunk_size)
+                        .zip(availabilities.chunks_mut(chunk_size))
+                    {
+                        scope.spawn(move || {
+                            for (&slot_index, out) in index_chunk.iter().zip(out_chunk.iter_mut()) {
+                                if let Slot::NeedsVerify(stored) = &slots_ref[slot_index] {
+                                    *out = stored.worktree.availability(&stored.creation);
+                                }
+                            }
+                        });
+                    }
+                });
+                for (&slot_index, availability) in indices.iter().zip(availabilities) {
+                    if let Some(Slot::NeedsVerify(stored)) = slots.get_mut(slot_index) {
+                        stored.worktree.availability = availability;
+                    }
+                }
+            }
+        }
+        Ok(slots
+            .into_iter()
+            .filter_map(|slot| {
+                let worktree = match slot {
+                    Slot::Resolved(worktree) => worktree,
+                    Slot::NeedsVerify(stored) => stored.worktree,
+                };
+                (worktree.availability != WorktreeAvailability::Removed).then_some(worktree)
+            })
+            .collect())
     }
 
     fn reconcile_worktree(
@@ -978,8 +1144,7 @@ impl Workspace {
             "enter a valid new branch name",
         )?;
         let commit = resolve_commit(&source, &options.base_ref)?;
-        git_path(&source, "--show-toplevel")?;
-        let repository = git_path(&source, "--git-common-dir")?;
+        let [_toplevel, repository] = git_paths(&source, ["--show-toplevel", "--git-common-dir"])?;
         let leaf = options.branch.rsplit('/').next().unwrap_or("worktree");
         let leaf: String = leaf
             .chars()

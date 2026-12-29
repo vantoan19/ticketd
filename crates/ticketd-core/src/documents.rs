@@ -803,22 +803,23 @@ impl Workspace {
         let expression = values.len();
         // An Activity-details Document is shown under its originating Activity's brief, which is
         // not in the full-text index; match every word against that displayed heading too.
+        // Compute `lower({HEADING})` once per candidate inside a non-flattened derived table so
+        // multi-word queries evaluate the heading expression once instead of once per word.
         let mut heading_match = String::new();
-        for word in query.split_whitespace() {
+        for (index, word) in query.split_whitespace().enumerate() {
             use std::fmt::Write as _;
             values.push(word.to_lowercase().into());
-            let _ = write!(
-                heading_match,
-                " AND instr(lower({HEADING}), ?{})",
-                values.len()
-            );
+            let prefix = if index == 0 { "" } else { " AND " };
+            let _ = write!(heading_match, "{prefix}instr(h, ?{})", values.len());
         }
         let sql = format!(
             "WITH page AS (
                 SELECT doc_id, source, score FROM (
                     SELECT d.id AS doc_id, 0 AS source, rank AS score FROM document_fts JOIN documents d ON d.rowid = document_fts.rowid WHERE d.trashed = 0 AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1) AND document_fts MATCH ?{expression}{tags}
                     UNION ALL
-                    SELECT d.id AS doc_id, 1 AS source, 0 AS score FROM documents d WHERE d.trashed = 0 AND COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL AND (?3 OR d.kept = 1) AND d.rowid NOT IN (SELECT rowid FROM document_fts WHERE document_fts MATCH ?{expression}){tags}{heading_match}
+                    SELECT doc_id, 1 AS source, 0 AS score FROM (
+                        SELECT d.id AS doc_id, lower({HEADING}) AS h FROM documents d WHERE d.trashed = 0 AND COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL AND (?3 OR d.kept = 1) AND d.rowid NOT IN (SELECT rowid FROM document_fts WHERE document_fts MATCH ?{expression}){tags} LIMIT -1
+                    ) WHERE {heading_match}
                 ) ORDER BY source, score, doc_id LIMIT ?1 OFFSET ?2
              )
              SELECT {columns}, page.source, page.score FROM page JOIN documents d ON d.id = page.doc_id

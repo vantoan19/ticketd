@@ -6,11 +6,12 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    fmt::Write as _,
     fs,
     path::Path,
 };
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -663,6 +664,84 @@ fn searchable(entry: &ArtifactLibraryEntry) -> String {
     parts.join("\n").to_lowercase()
 }
 
+/// Fast pre-filter for `artifact_library`, pushing selective SQL predicates down before
+/// `entries()` parses `RecordOrigin` JSON or runs `link_work`. Remaining predicates
+/// (text, project_id, author, changed_since/until, unassigned, non-ASCII tags) stay in
+/// `ArtifactLibraryQuery::matches`.
+fn prefilter_ids(tx: &Connection, query: &ArtifactLibraryQuery) -> Result<Vec<String>, Error> {
+    let mut sql = String::from("SELECT a.id FROM artifacts a WHERE ");
+    let mut values: Vec<Value> = Vec::new();
+    match query.view {
+        ArtifactLibraryView::All | ArtifactLibraryView::Unassigned => {
+            sql.push_str("a.archived = 0");
+        }
+        ArtifactLibraryView::Favorites => {
+            sql.push_str(
+                "a.archived = 0 AND EXISTS(SELECT 1 FROM artifact_favorites f WHERE f.artifact_id = a.id)",
+            );
+        }
+        ArtifactLibraryView::Archived => {
+            sql.push_str("a.archived = 1");
+        }
+    }
+    if !query.types.is_empty() {
+        let types_json = serde_json::to_string(
+            &query
+                .types
+                .iter()
+                .map(|kind| kind.as_str())
+                .collect::<Vec<_>>(),
+        )?;
+        values.push(types_json.into());
+        let param = values.len();
+        let _ = write!(
+            sql,
+            " AND a.type IN (SELECT value FROM json_each(?{param}))"
+        );
+    }
+    if let Some(ticket_id) = &query.ticket_id {
+        values.push(ticket_id.clone().into());
+        let param = values.len();
+        let _ = write!(
+            sql,
+            " AND EXISTS(SELECT 1 FROM artifact_references r \
+             JOIN tickets t ON t.id = r.owner_id AND NOT t.trashed \
+             WHERE r.artifact_id = a.id AND r.owner_kind = 'ticket' \
+               AND (t.id = ?{param} OR t.reference = ?{param} COLLATE NOCASE))"
+        );
+    }
+    if let Some(plan_id) = &query.plan_id {
+        values.push(plan_id.clone().into());
+        let param = values.len();
+        let _ = write!(
+            sql,
+            " AND EXISTS(SELECT 1 FROM artifact_references r \
+             JOIN plans p ON p.id = r.owner_id \
+             WHERE r.artifact_id = a.id AND r.owner_kind = 'plan' AND p.id = ?{param})"
+        );
+    }
+    let mut ascii_tags = BTreeSet::new();
+    for wanted in &query.tags {
+        if wanted.is_ascii() {
+            ascii_tags.insert(wanted.to_ascii_lowercase());
+        }
+    }
+    for wanted in ascii_tags {
+        values.push(wanted.into());
+        let param = values.len();
+        let _ = write!(
+            sql,
+            " AND EXISTS(SELECT 1 FROM artifact_tags t \
+             WHERE t.artifact_id = a.id AND lower(t.tag_name) = ?{param})"
+        );
+    }
+    let mut statement = tx.prepare_cached(&sql)?;
+    let ids = statement
+        .query_map(params_from_iter(values), |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(ids)
+}
+
 impl Workspace {
     /// Set an Artifact aside or bring it back. Nothing else about it changes: versions,
     /// tags, acceptances, links and favorites stay, and its links still open.
@@ -706,7 +785,12 @@ impl Workspace {
             .map(str::to_lowercase)
             .collect();
         read_scope::run(&self.connection, |tx| {
-            let mut entries: Vec<_> = entries(tx, None)?
+            let scoped = prefilter_ids(tx, query)?;
+            if scoped.is_empty() {
+                return Ok(ArtifactLibraryPage::default());
+            }
+            let ids_json = serde_json::to_string(&scoped)?;
+            let mut entries: Vec<_> = entries(tx, Some(&ids_json))?
                 .into_values()
                 .filter(|entry| query.matches(entry, &words))
                 .collect();
@@ -792,16 +876,21 @@ impl Workspace {
     /// The values the library's filter menus offer.
     pub fn artifact_library_filters(&self) -> Result<ArtifactLibraryFilters, Error> {
         read_scope::run(&self.connection, |tx| {
+            let active_ids = tx
+                .prepare_cached("SELECT id FROM artifacts WHERE archived = 0")?
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            if active_ids.is_empty() {
+                return Ok(ArtifactLibraryFilters::default());
+            }
+            let ids_json = serde_json::to_string(&active_ids)?;
             let mut authors = BTreeSet::new();
             let mut tags = BTreeSet::new();
             let mut tickets = BTreeMap::new();
             let mut plans = BTreeMap::new();
             let mut projects = BTreeMap::new();
             let mut by_person = false;
-            for entry in entries(tx, None)?
-                .into_values()
-                .filter(|entry| !entry.archived)
-            {
+            for entry in entries(tx, Some(&ids_json))?.into_values() {
                 match entry.author {
                     Some(author) => {
                         authors.insert(author);

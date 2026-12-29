@@ -2,6 +2,8 @@
 //! deleted or moved, so restoring puts it back as it was. A note taken back by
 //! Undo (`withdrawn`) is not in Trash.
 
+use std::sync::OnceLock;
+
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
@@ -37,20 +39,6 @@ pub struct Trashed {
     pub trashed_at: String,
 }
 
-fn board(c: &Connection, id: &str) -> Result<Board, Error> {
-    Ok(c.query_row(
-        "SELECT id, name, created_at FROM boards WHERE id = ?1",
-        [id],
-        |row| {
-            Ok(Board {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                created_at: row.get(2)?,
-            })
-        },
-    )?)
-}
-
 /// Refuses a change to what a board in Trash holds: it is read-only.
 pub(crate) fn writable(c: &Connection, board_id: &str) -> Result<(), Error> {
     let trashed: bool = c.query_row(
@@ -68,44 +56,66 @@ impl Workspace {
     /// Boards in Trash and the notes moved there by themselves, newest first. A
     /// board in Trash keeps its notes to itself.
     pub fn whiteboard_trash(&self) -> Result<Vec<Trashed>, Error> {
+        static NOTES_SQL: OnceLock<String> = OnceLock::new();
         crate::read_scope::run(&self.connection, |c| {
             let mut found = Vec::new();
-            let mut boards = c.prepare(
-                "SELECT b.id, b.trashed_at, (SELECT COUNT(*) FROM notes n
-                     WHERE n.board_id = b.id AND NOT n.withdrawn AND n.trashed_at IS NULL)
+            let mut boards = c.prepare_cached(
+                "SELECT b.id, b.name, b.created_at, b.trashed_at,
+                        (SELECT COUNT(*) FROM notes n
+                         WHERE n.board_id = b.id AND NOT n.withdrawn AND n.trashed_at IS NULL)
                  FROM boards b WHERE b.trashed",
             )?;
             let mut rows = boards.query([])?;
             while let Some(row) = rows.next()? {
                 found.push(Trashed {
-                    board: board(c, &row.get::<_, String>(0)?)?,
+                    board: Board {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        created_at: row.get(2)?,
+                    },
                     note: None,
-                    trashed_at: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                    count: row.get(2)?,
+                    trashed_at: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    count: row.get(4)?,
                 });
             }
-            let mut notes = c.prepare(&format!(
-                "SELECT {}, trashed_at FROM notes
-                 WHERE trashed_at IS NOT NULL AND NOT withdrawn
-                   AND board_id IN (SELECT id FROM boards WHERE NOT trashed)",
-                note_columns()
-            ))?;
+            drop(rows);
+            drop(boards);
+            let notes_sql = NOTES_SQL.get_or_init(|| {
+                format!(
+                    "SELECT {}, notes.trashed_at AS note_trashed_at, b.board_name, b.board_created_at
+                     FROM notes
+                     JOIN (SELECT id AS b_id, name AS board_name, created_at AS board_created_at
+                           FROM boards WHERE NOT trashed) b
+                       ON b.b_id = notes.board_id
+                     WHERE notes.trashed_at IS NOT NULL AND NOT notes.withdrawn",
+                    note_columns()
+                )
+            });
+            let mut notes = c.prepare_cached(notes_sql)?;
             let mut rows = notes.query([])?;
             while let Some(row) = rows.next()? {
                 let note = note_from_row(row)?;
+                let board = Board {
+                    id: note.board_id.clone(),
+                    name: row.get("board_name")?,
+                    created_at: row.get("board_created_at")?,
+                };
                 found.push(Trashed {
-                    board: board(c, &note.board_id)?,
-                    trashed_at: row.get("trashed_at")?,
+                    board,
+                    trashed_at: row.get("note_trashed_at")?,
                     note: Some(note),
                     count: 0,
                 });
             }
             found.sort_by(|a, z| {
-                let id =
-                    |item: &Trashed| item.note.as_ref().map_or(&item.board.id, |n| &n.id).clone();
+                fn item_id(item: &Trashed) -> &str {
+                    item.note
+                        .as_ref()
+                        .map_or(item.board.id.as_str(), |n| n.id.as_str())
+                }
                 z.trashed_at
                     .cmp(&a.trashed_at)
-                    .then_with(|| id(a).cmp(&id(z)))
+                    .then_with(|| item_id(a).cmp(item_id(z)))
             });
             Ok(found)
         })

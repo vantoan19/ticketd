@@ -536,6 +536,13 @@ pub(crate) fn references(
     Ok(found)
 }
 
+fn parse_artifact_url(dest_url: &str, prefix: &str) -> Option<(String, String)> {
+    // A reference is to the version; the place inside it is the viewer's.
+    let target = dest_url.strip_prefix(prefix)?;
+    let (id, version) = split(target.split_once('#').map_or(target, |(link, _)| link));
+    Some((id.to_owned(), version.unwrap_or_default().to_owned()))
+}
+
 /// Every Artifact link in the Markdown that belongs to this Workspace.
 fn text_links(markdown: &str, prefix: &str) -> BTreeSet<(String, String)> {
     if !markdown.contains("ticketd://artifact/") {
@@ -547,10 +554,7 @@ fn text_links(markdown: &str, prefix: &str) -> BTreeSet<(String, String)> {
     )
     .filter_map(|event| match event {
         Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
-            // A reference is to the version; the place inside it is the viewer's.
-            let target = dest_url.strip_prefix(prefix)?;
-            let (id, version) = split(target.split_once('#').map_or(target, |(link, _)| link));
-            Some((id.to_owned(), version.unwrap_or_default().to_owned()))
+            parse_artifact_url(&dest_url, prefix)
         }
         _ => None,
     })
@@ -560,10 +564,10 @@ fn text_links(markdown: &str, prefix: &str) -> BTreeSet<(String, String)> {
 /// Keeps a record's written references, inside the write that changes its Markdown. With
 /// `validate_new`, a newly written link must name something that exists, and one written in
 /// an Activity or Plan update must pin a version.
-pub(crate) fn index(
+pub(crate) fn index_urls(
     tx: &Connection,
     source_id: &str,
-    markdown: &str,
+    urls: &[String],
     validate_new: bool,
 ) -> Result<(), Error> {
     // Earlier migrations index text before this module's table exists.
@@ -582,10 +586,13 @@ pub(crate) fn index(
         }
         Err(error) => return Err(error.into()),
     };
-    let next = if markdown.contains("ticketd://artifact/") {
-        text_links(markdown, &uri_prefix(tx)?)
-    } else {
+    let next = if urls.is_empty() {
         BTreeSet::new()
+    } else {
+        let prefix = uri_prefix(tx)?;
+        urls.iter()
+            .filter_map(|url| parse_artifact_url(url, &prefix))
+            .collect()
     };
     if previous == next {
         return Ok(());

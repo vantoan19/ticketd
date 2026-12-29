@@ -102,6 +102,31 @@ pub(crate) fn index_external(
     index_content(tx, source_id, markdown, false)
 }
 
+fn scan_links(
+    markdown: &str,
+    want_attachments: bool,
+    want_artifacts: bool,
+) -> (BTreeSet<String>, Vec<String>) {
+    let mut attachments = BTreeSet::new();
+    let mut artifacts = Vec::new();
+    if !want_attachments && !want_artifacts {
+        return (attachments, artifacts);
+    }
+    for event in Parser::new_ext(
+        markdown,
+        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
+    ) {
+        if let Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) = event {
+            if want_attachments && dest_url.starts_with("ticketd://attachment/") {
+                attachments.insert(dest_url.into_string());
+            } else if want_artifacts && dest_url.starts_with("ticketd://artifact/") {
+                artifacts.push(dest_url.into_string());
+            }
+        }
+    }
+    (attachments, artifacts)
+}
+
 fn index_content(
     tx: &Connection,
     source_id: &str,
@@ -127,15 +152,12 @@ fn index_content(
         }
         Err(error) => return Err(error.into()),
     };
-    crate::artifact_links::index(tx, source_id, markdown, validate_new)?;
-    let next = if markdown.contains("ticketd://attachment/")
+    let want_attachments = markdown.contains("ticketd://attachment/")
         || markdown.contains('&')
-        || markdown.contains('\\')
-    {
-        destinations(markdown)
-    } else {
-        BTreeSet::new()
-    };
+        || markdown.contains('\\');
+    let want_artifacts = markdown.contains("ticketd://artifact/");
+    let (next, artifact_urls) = scan_links(markdown, want_attachments, want_artifacts);
+    crate::artifact_links::index_urls(tx, source_id, &artifact_urls, validate_new)?;
     if previous.is_empty() && next.is_empty() {
         return Ok(());
     }

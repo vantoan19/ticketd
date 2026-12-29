@@ -226,8 +226,7 @@ impl References {
 
 pub(crate) fn index_body(tx: &Connection, id: &str, body: &str) -> Result<(), Error> {
     crate::embedded_attachments::index(tx, id, body)?;
-    index_numbers(tx, id, body, false)?;
-    index_text(tx, id, body, false, References::Stored)
+    index_mentions(tx, id, body, false, true, References::Stored)
 }
 
 /// Indexes a ticket or Document body for the migration steps that run before ticket references
@@ -239,7 +238,7 @@ pub(crate) fn index_body_before_references(
     id: &str,
     body: &str,
 ) -> Result<(), Error> {
-    index_text(tx, id, body, false, References::Numbered)
+    index_mentions(tx, id, body, false, false, References::Numbered)
 }
 
 /// [`index_body_before_references`] for an Activity brief.
@@ -248,107 +247,155 @@ pub(crate) fn index_activity_before_references(
     id: &str,
     body: &str,
 ) -> Result<(), Error> {
-    index_activity_text(tx, id, body, References::Numbered)
+    index_mentions(tx, id, body, true, false, References::Numbered)
 }
 
 pub(crate) fn index_external_body(tx: &Connection, id: &str, body: &str) -> Result<(), Error> {
     crate::embedded_attachments::index_external(tx, id, body)?;
-    index_numbers(tx, id, body, false)?;
-    index_text(tx, id, body, false, References::Stored)
+    index_mentions(tx, id, body, false, true, References::Stored)
 }
 
 pub(crate) fn index_activity(tx: &Connection, id: &str, body: &str) -> Result<(), Error> {
     crate::embedded_attachments::index(tx, id, body)?;
-    index_activity_mentions(tx, id, body)
+    index_mentions(tx, id, body, true, true, References::Stored)
 }
 
 /// A brief received from another device stays readable when its file links cannot resolve here.
 pub(crate) fn index_external_activity(tx: &Connection, id: &str, body: &str) -> Result<(), Error> {
     crate::embedded_attachments::index_external(tx, id, body)?;
-    index_activity_mentions(tx, id, body)
+    index_mentions(tx, id, body, true, true, References::Stored)
 }
 
-fn index_activity_mentions(tx: &Connection, id: &str, body: &str) -> Result<(), Error> {
-    index_numbers(tx, id, body, true)?;
-    index_activity_text(tx, id, body, References::Stored)
+struct ParsedMentions {
+    runs: Vec<(String, std::ops::Range<usize>)>,
+    links: Vec<(String, usize)>,
+    activity_text_events: Vec<(String, std::ops::Range<usize>)>,
 }
 
-fn index_activity_text(
-    tx: &Connection,
-    id: &str,
+/// Collects decoded text runs containing `T-`, `ticketd://` link destinations with byte starts,
+/// and (when indexing an Activity) non-link/non-code text spans in a single `Parser::new` pass.
+fn parse_mentions(
     body: &str,
-    references: References,
-) -> Result<(), Error> {
-    index_text(tx, id, body, true, references)?;
-    if !body.contains("T-") && !body.contains('&') {
-        return Ok(());
-    }
-    // Backlinks recognize visible ticket references even in link text and
-    // decoded Markdown runs; retain those established references here too.
-    let mut insert = tx.prepare_cached(
-        "INSERT OR IGNORE INTO activity_mentions (activity_id, target_id, passage) VALUES (?1, ?2, ?3)",
-    )?;
-    for (text, range) in crate::backlinks::text_runs(body) {
-        for (at, len) in ticket_references(&text) {
-            if let Some(target) = references.ticket_id(tx, &text[at..at + len])? {
-                let offset = body[range.clone()]
-                    .find(&text[at..at + len])
-                    .map_or(range.start, |n| range.start + n);
-                insert.execute(params![id, target, passage(body, offset)])?;
-            }
-        }
-    }
-    Ok(())
-}
-
-fn index_numbers(tx: &Connection, id: &str, body: &str, activity: bool) -> Result<(), Error> {
-    tx.prepare_cached("DELETE FROM numeric_mentions WHERE source_id = ?1 AND activity = ?2")?
-        .execute(params![id, activity])?;
-    let runs = if body.contains("T-") || body.contains('&') || body.contains('\\') {
-        crate::backlinks::text_runs(body)
-    } else {
-        Vec::new()
+    collect_runs: bool,
+    collect_links: bool,
+    collect_activity_text: bool,
+) -> ParsedMentions {
+    let mut parsed = ParsedMentions {
+        runs: Vec::new(),
+        links: Vec::new(),
+        activity_text_events: Vec::new(),
     };
-    crate::backlinks::index(tx, id, body, activity, &runs)?;
-    if !runs.is_empty() {
-        let mut insert = tx.prepare_cached(
-            "INSERT OR IGNORE INTO numeric_mentions(source_id, activity, reference, passage) VALUES (?1, ?2, ?3, ?4)",
-        )?;
-        for (text, range) in runs {
-            for (at, len) in ticket_references(&text) {
-                let reference = &text[at..at + len];
-                let offset = body[range.clone()]
-                    .find(reference)
-                    .map_or(range.start, |n| range.start + n);
-                insert.execute(params![id, activity, reference, passage(body, offset)])?;
+    if !collect_runs && !collect_links && !collect_activity_text {
+        return parsed;
+    }
+    let mut buf = String::new();
+    let mut current_span: Option<std::ops::Range<usize>> = None;
+    let mut in_link = false;
+    let mut in_code = false;
+    for (event, range) in Parser::new(body).into_offset_iter() {
+        if let Event::Text(text) = &event
+            && !in_code
+        {
+            if collect_activity_text && !in_link && text.contains("T-") {
+                parsed
+                    .activity_text_events
+                    .push((text.to_string(), range.clone()));
+            }
+            if collect_runs {
+                if let Some(span) = &mut current_span {
+                    buf.push_str(text);
+                    span.end = range.end;
+                } else {
+                    buf.clear();
+                    buf.push_str(text);
+                    current_span = Some(range);
+                }
+            }
+            continue;
+        }
+        if collect_runs && let Some(span) = current_span.take() {
+            if buf.contains("T-") {
+                parsed.runs.push((std::mem::take(&mut buf), span));
+            } else {
+                buf.clear();
             }
         }
-    }
-    if !body.contains("ticketd://ticket/") && !body.contains('&') && !body.contains('\\') {
-        return Ok(());
-    }
-    let mut insert = tx.prepare_cached(
-        "INSERT OR IGNORE INTO numeric_mentions(source_id, activity, reference, passage) VALUES (?1, ?2, ?3, ?4)",
-    )?;
-    for (event, range) in Parser::new(body).into_offset_iter() {
-        if let Event::Start(Tag::Link { dest_url, .. }) = event
-            && let Some(reference) = dest_url
-                .strip_prefix("ticketd://ticket/")
-                .filter(|reference| is_ticket_reference(reference))
-        {
-            insert.execute(params![id, activity, reference, passage(body, range.start)])?;
+        match event {
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                in_link = true;
+                if collect_links && dest_url.starts_with("ticketd://") {
+                    parsed.links.push((dest_url.into_string(), range.start));
+                }
+            }
+            Event::End(TagEnd::Link) => in_link = false,
+            Event::Start(Tag::CodeBlock(_)) => in_code = true,
+            Event::End(TagEnd::CodeBlock) => in_code = false,
+            _ => {}
         }
     }
-    Ok(())
+    if collect_runs
+        && let Some(span) = current_span
+        && buf.contains("T-")
+    {
+        parsed.runs.push((buf, span));
+    }
+    parsed
 }
 
-fn index_text(
+fn index_mentions(
     tx: &Connection,
     id: &str,
     body: &str,
     activity: bool,
+    include_numbers: bool,
     references: References,
 ) -> Result<(), Error> {
+    let has_ref_marker = body.contains("T-");
+    let has_entity = body.contains('&');
+    let has_escape = body.contains('\\');
+    let need_number_runs = include_numbers && (has_ref_marker || has_entity || has_escape);
+    let need_number_links =
+        include_numbers && (body.contains("ticketd://ticket/") || has_entity || has_escape);
+    let need_text_pass = body.contains("ticketd://") || has_entity || (activity && has_ref_marker);
+    let need_activity_runs = activity && (has_ref_marker || has_entity);
+
+    let parsed = parse_mentions(
+        body,
+        need_number_runs || need_activity_runs,
+        need_number_links || need_text_pass,
+        activity && need_text_pass,
+    );
+
+    if include_numbers {
+        tx.prepare_cached("DELETE FROM numeric_mentions WHERE source_id = ?1 AND activity = ?2")?
+            .execute(params![id, activity])?;
+        crate::backlinks::index(tx, id, body, activity, &parsed.runs)?;
+        if !parsed.runs.is_empty() || (need_number_links && !parsed.links.is_empty()) {
+            let mut insert = tx.prepare_cached(
+                "INSERT OR IGNORE INTO numeric_mentions(source_id, activity, reference, passage) VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for (text, range) in &parsed.runs {
+                for (at, len) in ticket_references(text) {
+                    let reference = &text[at..at + len];
+                    let offset = body[range.clone()]
+                        .find(reference)
+                        .map_or(range.start, |n| range.start + n);
+                    insert.execute(params![id, activity, reference, passage(body, offset)])?;
+                }
+            }
+            if need_number_links {
+                for (dest_url, start) in &parsed.links {
+                    if let Some(reference) = dest_url
+                        .strip_prefix("ticketd://ticket/")
+                        .filter(|reference| is_ticket_reference(reference))
+                    {
+                        insert.execute(params![id, activity, reference, passage(body, *start)])?;
+                    }
+                }
+            }
+        }
+    }
+
     let (delete, insert_sql) = if activity {
         (
             "DELETE FROM activity_mentions WHERE activity_id = ?1",
@@ -361,31 +408,28 @@ fn index_text(
         )
     };
     tx.prepare_cached(delete)?.execute([id])?;
-    if !body.contains("ticketd://") && !body.contains('&') && (!activity || !body.contains("T-")) {
+    if !need_text_pass && !need_activity_runs {
+        return Ok(());
+    }
+    let has_text_work =
+        need_text_pass && (!parsed.activity_text_events.is_empty() || !parsed.links.is_empty());
+    let has_activity_run_work = need_activity_runs && !parsed.runs.is_empty();
+    if !has_text_work && !has_activity_run_work {
         return Ok(());
     }
     let mut insert = tx.prepare_cached(insert_sql)?;
-    let mut in_link = false;
-    let mut in_code = false;
-    for (event, range) in Parser::new(body).into_offset_iter() {
-        match &event {
-            Event::Start(Tag::Link { .. }) => in_link = true,
-            Event::End(TagEnd::Link) => in_link = false,
-            Event::Start(Tag::CodeBlock(_)) => in_code = true,
-            Event::End(TagEnd::CodeBlock) => in_code = false,
-            Event::Text(text) if activity && !in_link && !in_code => {
-                for (at, len) in ticket_references(text) {
-                    if let Some(target) = references.ticket_id(tx, &text[at..at + len])? {
-                        let at = body[range.clone()]
-                            .find(&text[at..at + len])
-                            .map_or(range.start, |offset| range.start + offset);
-                        insert.execute(params![id, target, passage(body, at)])?;
-                    }
+    if need_text_pass {
+        for (text, range) in &parsed.activity_text_events {
+            for (at, len) in ticket_references(text) {
+                if let Some(target) = references.ticket_id(tx, &text[at..at + len])? {
+                    let at = body[range.clone()]
+                        .find(&text[at..at + len])
+                        .map_or(range.start, |offset| range.start + offset);
+                    insert.execute(params![id, target, passage(body, at)])?;
                 }
             }
-            _ => {}
         }
-        if let Event::Start(Tag::Link { dest_url, .. }) = event {
+        for (dest_url, start) in &parsed.links {
             let target = if let Some(document) = dest_url.strip_prefix("ticketd://document/") {
                 tx.prepare_cached("SELECT id FROM documents WHERE id = ?1")?
                     .query_row([document], |r| r.get::<_, String>(0))
@@ -400,7 +444,21 @@ fn index_text(
                 None
             };
             if let Some(target) = target {
-                insert.execute(params![id, target, passage(body, range.start)])?;
+                insert.execute(params![id, target, passage(body, *start)])?;
+            }
+        }
+    }
+    if need_activity_runs {
+        // Backlinks recognize visible ticket references even in link text and
+        // decoded Markdown runs; retain those established references here too.
+        for (text, range) in &parsed.runs {
+            for (at, len) in ticket_references(text) {
+                if let Some(target) = references.ticket_id(tx, &text[at..at + len])? {
+                    let offset = body[range.clone()]
+                        .find(&text[at..at + len])
+                        .map_or(range.start, |n| range.start + n);
+                    insert.execute(params![id, target, passage(body, offset)])?;
+                }
             }
         }
     }

@@ -1,12 +1,14 @@
 //! Finding notes across boards, and moving them between boards (ADR 0065).
 
+use std::sync::OnceLock;
+
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 use crate::whiteboard_arrangement::set_connector;
 use crate::whiteboard_trash::writable;
-use crate::whiteboards::{Note, free_spots, insert_board};
+use crate::whiteboards::{Note, free_spots, insert_board, note_columns, note_from_row};
 use crate::{Error, Workspace, write_scope};
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -287,11 +289,55 @@ impl Workspace {
     /// and leaves its group; connectors to notes left behind are removed. Nothing
     /// else about a note changes, and no note already there moves.
     pub fn move_notes(&mut self, ids: &[String], target: MoveTarget) -> Result<NoteMove, Error> {
+        static LOAD_SQL: OnceLock<String> = OnceLock::new();
         write_scope::run(&self.connection, |tx| {
             let mut ids = ids.to_vec();
             let mut seen = std::collections::HashSet::new();
             ids.retain(|id| seen.insert(id.clone()));
-            let notes: Vec<Note> = crate::whiteboard_arrangement::same_board(tx, &ids)?;
+            if ids.is_empty() {
+                return Err(Error::NotesNotOnOneBoard);
+            }
+            let ids_json = serde_json::to_string(&ids)?;
+            let load_sql = LOAD_SQL.get_or_init(|| {
+                format!(
+                    "SELECT {}, notes.group_id AS stored_group_id
+                     FROM (SELECT key AS ord, value AS target_id FROM json_each(?1)) j
+                     JOIN notes
+                       ON notes.id = j.target_id AND NOT notes.withdrawn AND notes.trashed_at IS NULL
+                     ORDER BY j.ord",
+                    note_columns()
+                )
+            });
+            let loaded: Vec<(Note, Option<String>)> = {
+                let mut statement = tx.prepare_cached(load_sql)?;
+                statement
+                    .query_map([&ids_json], |row| {
+                        Ok((note_from_row(row)?, row.get("stored_group_id")?))
+                    })?
+                    .collect::<Result<_, _>>()?
+            };
+            if loaded.len() != ids.len() {
+                let present: std::collections::HashSet<&str> =
+                    loaded.iter().map(|(note, _)| note.id.as_str()).collect();
+                if let Some(missing) = ids.iter().find(|id| !present.contains(id.as_str())) {
+                    return Err(Error::NoteNotFound(missing.clone()));
+                }
+            }
+            let Some((first, _)) = loaded.first() else {
+                return Err(Error::NotesNotOnOneBoard);
+            };
+            if !loaded
+                .iter()
+                .all(|(note, _)| note.board_id == first.board_id)
+            {
+                return Err(Error::NotesNotOnOneBoard);
+            }
+            let mut notes = Vec::with_capacity(loaded.len());
+            let mut stored_groups = Vec::with_capacity(loaded.len());
+            for (note, group) in loaded {
+                notes.push(note);
+                stored_groups.push(group);
+            }
             writable(tx, &notes[0].board_id)?;
             let created = matches!(target, MoveTarget::New { .. });
             let (board_id, board_name) = match target {
@@ -308,15 +354,9 @@ impl Workspace {
                 }
             };
             let spots = free_spots(tx, &board_id, &notes)?;
-            let mut before = Vec::new();
-            let mut after = Vec::new();
-            for (note, (x, y)) in notes.iter().zip(spots) {
-                // The stored group, which the board may not be showing.
-                let group = tx.query_row(
-                    "SELECT group_id FROM notes WHERE id = ?1",
-                    [&note.id],
-                    |row| row.get(0),
-                )?;
+            let mut before = Vec::with_capacity(notes.len());
+            let mut after = Vec::with_capacity(notes.len());
+            for ((note, group), (x, y)) in notes.iter().zip(stored_groups).zip(spots) {
                 before.push(NotePlace {
                     id: note.id.clone(),
                     board_id: note.board_id.clone(),
@@ -332,7 +372,7 @@ impl Workspace {
                     group: None,
                 });
             }
-            let cut = crossing(tx, &ids)?;
+            let cut = crossing(tx, &ids_json)?;
             for place in &after {
                 put_note(tx, place)?;
             }
@@ -387,16 +427,16 @@ fn board_name_of(tx: &Connection, id: &str) -> Result<String, Error> {
 }
 
 /// The stored connectors with one end among `ids` and the other not.
-fn crossing(tx: &Connection, ids: &[String]) -> Result<Vec<Connector>, Error> {
-    let ids = serde_json::to_string(ids)?;
-    let mut statement = tx.prepare(
-        "SELECT n.id, c.value FROM notes n, json_each(n.connects) c
-         WHERE (n.id IN (SELECT value FROM json_each(?1)))
-            != (c.value IN (SELECT value FROM json_each(?1)))
+fn crossing(tx: &Connection, ids_json: &str) -> Result<Vec<Connector>, Error> {
+    let mut statement = tx.prepare_cached(
+        "WITH moved(id) AS MATERIALIZED (SELECT value FROM json_each(?1))
+         SELECT n.id, c.value FROM notes n, json_each(n.connects) c
+         WHERE n.connects <> '[]'
+           AND (n.id IN (SELECT id FROM moved)) != (c.value IN (SELECT id FROM moved))
          ORDER BY n.id, c.value",
     )?;
     Ok(statement
-        .query_map([ids], |row| {
+        .query_map([ids_json], |row| {
             Ok(Connector {
                 from: row.get(0)?,
                 to: row.get(1)?,
@@ -406,12 +446,18 @@ fn crossing(tx: &Connection, ids: &[String]) -> Result<Vec<Connector>, Error> {
 }
 
 fn put_note(tx: &Connection, place: &NotePlace) -> Result<(), Error> {
-    tx.execute(
+    tx.prepare_cached(
         "UPDATE notes SET board_id = ?2, x = ?3, y = ?4, group_id = ?5,
                 changed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
          WHERE id = ?1",
-        params![place.id, place.board_id, place.x, place.y, place.group],
-    )?;
+    )?
+    .execute(params![
+        place.id,
+        place.board_id,
+        place.x,
+        place.y,
+        place.group
+    ])?;
     Ok(())
 }
 

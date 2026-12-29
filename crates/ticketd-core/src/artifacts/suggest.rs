@@ -7,7 +7,10 @@
 //! - A shared tag, a single saved File and a missing or ambiguous owner are not enough:
 //!   those stay uncertain.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    path::Path,
+};
 
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
@@ -266,80 +269,133 @@ fn proposal(
 /// Managed Files that are intact and in no Artifact, oldest first.
 /// `read_contents` compares the bytes of look-alike revisions. Without it they are taken
 /// for copies, so that counting never reads a File.
-fn candidates(tx: &Connection, read_contents: bool) -> Result<Vec<FileCandidate>, Error> {
-    let mut statement = tx.prepare(&format!(
-        "SELECT {} FROM attachments a
-         WHERE a.kind='local_snapshot' AND a.quarantined=0 AND a.purge_state='retained'
-           AND NOT EXISTS(SELECT 1 FROM drive_upload_operations u WHERE u.attachment_id=a.id)
-           AND NOT EXISTS(SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id)
-           AND NOT EXISTS(SELECT 1 FROM artifact_members h WHERE h.attachment_id=a.id)
-           AND NOT EXISTS(SELECT 1 FROM artifact_attempt_files t WHERE t.attachment_id=a.id)
-         ORDER BY a.added_at, a.rowid",
-        attachments::ATTACHMENT_COLUMNS,
-    ))?;
-    let files = statement
-        .query_map([], attachments::attachment_row)?
-        .collect::<Result<Vec<_>, _>>()?;
+fn candidates(
+    tx: &Connection,
+    scoped_ids: Option<&str>,
+    read_contents: bool,
+) -> Result<Vec<FileCandidate>, Error> {
+    let files = match scoped_ids {
+        Some(ids_json) => tx
+            .prepare_cached(&format!(
+                "SELECT {} FROM json_each(?1) scope
+                 JOIN attachments a ON a.id = scope.value
+                 WHERE a.kind='local_snapshot' AND a.quarantined=0 AND a.purge_state='retained'
+                   AND NOT EXISTS(SELECT 1 FROM drive_upload_operations u WHERE u.attachment_id=a.id)
+                   AND NOT EXISTS(SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id)
+                   AND NOT EXISTS(SELECT 1 FROM artifact_members h WHERE h.attachment_id=a.id)
+                   AND NOT EXISTS(SELECT 1 FROM artifact_attempt_files t WHERE t.attachment_id=a.id)
+                 ORDER BY a.added_at, a.rowid",
+                attachments::ATTACHMENT_COLUMNS,
+            ))?
+            .query_map([ids_json], attachments::attachment_row)?
+            .collect::<Result<Vec<_>, _>>()?,
+        None => tx
+            .prepare_cached(&format!(
+                "SELECT {} FROM attachments a
+                 WHERE a.kind='local_snapshot' AND a.quarantined=0 AND a.purge_state='retained'
+                   AND NOT EXISTS(SELECT 1 FROM drive_upload_operations u WHERE u.attachment_id=a.id)
+                   AND NOT EXISTS(SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id)
+                   AND NOT EXISTS(SELECT 1 FROM artifact_members h WHERE h.attachment_id=a.id)
+                   AND NOT EXISTS(SELECT 1 FROM artifact_attempt_files t WHERE t.attachment_id=a.id)
+                 ORDER BY a.added_at, a.rowid",
+                attachments::ATTACHMENT_COLUMNS,
+            ))?
+            .query_map([], attachments::attachment_row)?
+            .collect::<Result<Vec<_>, _>>()?,
+    };
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut tags_by_file = HashMap::<String, BTreeSet<String>>::new();
-    {
-        let mut statement = tx.prepare_cached(
-            "SELECT attachment_id, tag_name FROM attachment_tags
-             WHERE attachment_id IN (SELECT id FROM attachments WHERE kind='local_snapshot' AND quarantined=0 AND purge_state='retained')",
-        )?;
-        let mut rows = statement.query([])?;
-        while let Some(row) = rows.next()? {
-            tags_by_file
-                .entry(row.get(0)?)
-                .or_default()
-                .insert(row.get(1)?);
+    match scoped_ids {
+        Some(ids_json) => {
+            let mut statement = tx.prepare_cached(
+                "SELECT t.attachment_id, t.tag_name
+                 FROM json_each(?1) scope
+                 JOIN attachment_tags t ON t.attachment_id = scope.value",
+            )?;
+            let mut rows = statement.query([ids_json])?;
+            while let Some(row) = rows.next()? {
+                tags_by_file
+                    .entry(row.get(0)?)
+                    .or_default()
+                    .insert(row.get(1)?);
+            }
+        }
+        None => {
+            let mut statement = tx.prepare_cached(
+                "SELECT attachment_id, tag_name FROM attachment_tags
+                 WHERE attachment_id IN (SELECT id FROM attachments WHERE kind='local_snapshot' AND quarantined=0 AND purge_state='retained')",
+            )?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                tags_by_file
+                    .entry(row.get(0)?)
+                    .or_default()
+                    .insert(row.get(1)?);
+            }
         }
     }
     let mut revisions_by_file = HashMap::<String, Vec<FileRevision>>::new();
-    {
-        let mut statement = tx.prepare_cached(
-            "SELECT r.attachment_id, r.id, r.payload_id, r.filename, r.size_bytes,
-                    r.first_saved_at, r.saved_at, r.author, r.label, r.replaced_at, r.expired_at
-             FROM attachment_revisions r
-             ORDER BY r.attachment_id, r.saved_at DESC, r.id DESC",
-        )?;
-        let mut rows = statement.query([])?;
-        while let Some(row) = rows.next()? {
-            let attachment_id: String = row.get(0)?;
-            revisions_by_file
-                .entry(attachment_id)
-                .or_default()
-                .push(FileRevision {
-                    payload_id: row.get(2)?,
-                    entry: crate::AttachmentRevision {
-                        id: row.get(1)?,
-                        filename: row.get(3)?,
-                        size_bytes: row.get(4)?,
-                        first_saved_at: row.get(5)?,
-                        saved_at: row.get(6)?,
-                        author: row.get(7)?,
-                        label: row.get(8)?,
-                        replaced_at: row.get(9)?,
-                        expired_at: row.get(10)?,
-                        current: false,
-                        merged_source: None,
-                        pinned: false,
-                    },
-                });
+    match scoped_ids {
+        Some(ids_json) => {
+            let mut statement = tx.prepare_cached(
+                "SELECT r.attachment_id, r.id, r.payload_id, r.filename, r.size_bytes,
+                        r.first_saved_at, r.saved_at, r.author, r.label, r.replaced_at, r.expired_at
+                 FROM json_each(?1) scope
+                 JOIN attachment_revisions r ON r.attachment_id = scope.value
+                 ORDER BY r.attachment_id, r.saved_at DESC, r.id DESC",
+            )?;
+            let mut rows = statement.query([ids_json])?;
+            while let Some(row) = rows.next()? {
+                push_file_revision(&mut revisions_by_file, row)?;
+            }
+        }
+        None => {
+            let mut statement = tx.prepare_cached(
+                "SELECT r.attachment_id, r.id, r.payload_id, r.filename, r.size_bytes,
+                        r.first_saved_at, r.saved_at, r.author, r.label, r.replaced_at, r.expired_at
+                 FROM attachment_revisions r
+                 ORDER BY r.attachment_id, r.saved_at DESC, r.id DESC",
+            )?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                push_file_revision(&mut revisions_by_file, row)?;
+            }
         }
     }
     let mut origins_by_file = HashMap::<String, String>::new();
-    {
-        let mut statement = tx.prepare_cached(
-            "SELECT record_id, actor FROM record_origins
-             WHERE kind = 'attachment' AND actor IS NOT NULL
-             ORDER BY record_id, created_at",
-        )?;
-        let mut rows = statement.query([])?;
-        while let Some(row) = rows.next()? {
-            let record_id: String = row.get(0)?;
-            origins_by_file.entry(record_id).or_insert(row.get(1)?);
+    match scoped_ids {
+        Some(ids_json) => {
+            let mut statement = tx.prepare_cached(
+                "SELECT o.record_id, o.actor
+                 FROM json_each(?1) scope
+                 JOIN record_origins o ON o.kind = 'attachment' AND o.record_id = scope.value
+                 WHERE o.actor IS NOT NULL
+                 ORDER BY o.record_id, o.created_at",
+            )?;
+            let mut rows = statement.query([ids_json])?;
+            while let Some(row) = rows.next()? {
+                let record_id: String = row.get(0)?;
+                origins_by_file.entry(record_id).or_insert(row.get(1)?);
+            }
+        }
+        None => {
+            let mut statement = tx.prepare_cached(
+                "SELECT record_id, actor FROM record_origins
+                 WHERE kind = 'attachment' AND actor IS NOT NULL
+                 ORDER BY record_id, created_at",
+            )?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                let record_id: String = row.get(0)?;
+                origins_by_file.entry(record_id).or_insert(row.get(1)?);
+            }
         }
     }
+    let canonical_root = read_contents
+        .then(|| crate::attachment_previews::canonical_attachment_root(tx).ok())
+        .flatten();
     let mut found = Vec::with_capacity(files.len());
     for file in files {
         let mut history = revisions_by_file.remove(&file.id).unwrap_or_default();
@@ -374,7 +430,14 @@ fn candidates(tx: &Connection, read_contents: bool) -> Result<Vec<FileCandidate>
         }
         history.sort_by_key(|revision| !revision.entry.current);
         history.retain(|revision| revision.ensure_available().is_ok());
-        drop_copies(tx, &file, &mut history, read_contents);
+        if history.len() > 1 {
+            drop_copies(
+                canonical_root.as_deref(),
+                &file,
+                &mut history,
+                read_contents,
+            );
+        }
         history.sort_by(|a, b| {
             (&a.entry.saved_at, a.entry.current).cmp(&(&b.entry.saved_at, b.entry.current))
         });
@@ -398,10 +461,38 @@ fn candidates(tx: &Connection, read_contents: bool) -> Result<Vec<FileCandidate>
     Ok(found)
 }
 
+fn push_file_revision(
+    revisions_by_file: &mut HashMap<String, Vec<FileRevision>>,
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<()> {
+    let attachment_id: String = row.get(0)?;
+    revisions_by_file
+        .entry(attachment_id)
+        .or_default()
+        .push(FileRevision {
+            payload_id: row.get(2)?,
+            entry: crate::AttachmentRevision {
+                id: row.get(1)?,
+                filename: row.get(3)?,
+                size_bytes: row.get(4)?,
+                first_saved_at: row.get(5)?,
+                saved_at: row.get(6)?,
+                author: row.get(7)?,
+                label: row.get(8)?,
+                replaced_at: row.get(9)?,
+                expired_at: row.get(10)?,
+                current: false,
+                merged_source: None,
+                pinned: false,
+            },
+        });
+    Ok(())
+}
+
 /// Keeping a version copies its bytes into a second revision. That is not another step of
 /// the File's history, so only the current or first of identical revisions stays.
 fn drop_copies(
-    tx: &Connection,
+    canonical_root: Option<&Path>,
     file: &Attachment,
     history: &mut Vec<FileRevision>,
     read_contents: bool,
@@ -410,23 +501,58 @@ fn drop_copies(
     let alike = |a: &FileRevision, b: &FileRevision| {
         a.entry.size_bytes == b.entry.size_bytes && a.entry.filename == b.entry.filename
     };
-    let digest = |revision: &FileRevision| {
-        let (_, mut bytes) =
-            crate::attachment_previews::open_snapshot(tx, &revision.snapshot(file.clone())).ok()?;
+    let mut digests: Vec<Option<Option<String>>> = if read_contents {
+        vec![None; history.len()]
+    } else {
+        Vec::new()
+    };
+    let compute_digest = |revision: &FileRevision| -> Option<String> {
+        let root = canonical_root?;
+        let (_, mut bytes) = crate::attachment_previews::open_retained_snapshot_under(
+            root,
+            &revision.snapshot(file.clone()),
+        )
+        .ok()?;
         backup_archive::digest(&mut bytes).ok()
     };
     let mut index = 1;
     while index < history.len() {
-        let revision = &history[index];
-        let copy = history[..index]
-            .iter()
-            .filter(|earlier| alike(earlier, revision))
-            .any(|earlier| {
-                !read_contents
-                    || digest(earlier).is_some_and(|sha256| digest(revision) == Some(sha256))
-            });
+        let copy = if !read_contents {
+            let revision = &history[index];
+            history[..index]
+                .iter()
+                .any(|earlier| alike(earlier, revision))
+        } else {
+            let mut matched = false;
+            for earlier_idx in 0..index {
+                if !alike(&history[earlier_idx], &history[index]) {
+                    continue;
+                }
+                if digests[earlier_idx].is_none() {
+                    digests[earlier_idx] = Some(compute_digest(&history[earlier_idx]));
+                }
+                if digests[earlier_idx]
+                    .as_ref()
+                    .and_then(Option::as_deref)
+                    .is_none()
+                {
+                    continue;
+                }
+                if digests[index].is_none() {
+                    digests[index] = Some(compute_digest(&history[index]));
+                }
+                if digests[earlier_idx] == digests[index] {
+                    matched = true;
+                    break;
+                }
+            }
+            matched
+        };
         if copy {
             history.remove(index);
+            if read_contents {
+                digests.remove(index);
+            }
         } else {
             index += 1;
         }
@@ -542,41 +668,144 @@ fn owners(
 type Keep = dyn Fn(&OwnerKey, &Owner) -> bool;
 type Filter = Option<Box<Keep>>;
 
-impl Workspace {
-    fn owner_filter(&self, scope: &ArtifactSuggestionScope) -> Result<Filter, Error> {
-        Ok(match scope {
-            ArtifactSuggestionScope::Workspace => None,
-            ArtifactSuggestionScope::Ticket(reference) => {
-                let id = crate::relationships::id(&self.connection, reference)?;
+enum ResolvedScope {
+    Workspace,
+    Ticket(String),
+    Plan(String),
+    Project(String),
+}
+
+impl ResolvedScope {
+    fn filter(&self) -> Filter {
+        match self {
+            Self::Workspace => None,
+            Self::Ticket(id) => {
+                let id = id.clone();
                 Some(Box::new(move |key, _| key.kind == "ticket" && key.id == id))
             }
-            ArtifactSuggestionScope::Plan(plan) => {
+            Self::Plan(plan) => {
                 let plan = plan.clone();
+                Some(Box::new(move |_, owner| {
+                    owner.plan_id.as_deref() == Some(plan.as_str())
+                }))
+            }
+            Self::Project(project) => {
+                let project = project.clone();
+                Some(Box::new(move |_, owner| {
+                    owner.project_id.as_deref() == Some(project.as_str())
+                }))
+            }
+        }
+    }
+
+    /// Superset of candidate `attachment_id`s that could have an owner matching this scope.
+    /// `owners()` still runs in full on the superset so multi-owner uncertainty is preserved.
+    fn candidate_ids(&self, tx: &Connection) -> Result<Option<Vec<String>>, Error> {
+        let (sql, id) = match self {
+            Self::Workspace => return Ok(None),
+            Self::Ticket(id) => (
+                "SELECT attachment_id FROM ticket_attachments WHERE ticket_id = ?1
+                 UNION
+                 SELECT attachment_id FROM embedded_attachments
+                 WHERE source_id = ?1 AND attachment_id IS NOT NULL
+                 UNION
+                 SELECT e.attachment_id FROM activities n
+                 JOIN embedded_attachments e ON e.source_id = n.id
+                 WHERE n.ticket_id = ?1 AND e.attachment_id IS NOT NULL
+                 UNION
+                 SELECT e.attachment_id FROM activities n
+                 JOIN documents d ON d.id = n.supporting_document_id AND d.trashed = 0
+                 JOIN embedded_attachments e ON e.source_id = d.id
+                 WHERE n.ticket_id = ?1 AND e.attachment_id IS NOT NULL",
+                id.as_str(),
+            ),
+            Self::Plan(id) => (
+                "SELECT attachment_id FROM plan_attachments WHERE plan_id = ?1
+                 UNION
+                 SELECT ta.attachment_id FROM tickets t
+                 JOIN ticket_attachments ta ON ta.ticket_id = t.id
+                 WHERE t.plan_id = ?1 AND t.trashed = 0
+                 UNION
+                 SELECT e.attachment_id FROM tickets t
+                 JOIN embedded_attachments e ON e.source_id = t.id
+                 WHERE t.plan_id = ?1 AND t.trashed = 0 AND e.attachment_id IS NOT NULL
+                 UNION
+                 SELECT e.attachment_id FROM tickets t
+                 JOIN activities n ON n.ticket_id = t.id
+                 JOIN embedded_attachments e ON e.source_id = n.id
+                 WHERE t.plan_id = ?1 AND t.trashed = 0 AND e.attachment_id IS NOT NULL
+                 UNION
+                 SELECT e.attachment_id FROM tickets t
+                 JOIN activities n ON n.ticket_id = t.id
+                 JOIN documents d ON d.id = n.supporting_document_id AND d.trashed = 0
+                 JOIN embedded_attachments e ON e.source_id = d.id
+                 WHERE t.plan_id = ?1 AND t.trashed = 0 AND e.attachment_id IS NOT NULL
+                 UNION
+                 SELECT e.attachment_id FROM plan_documents pd
+                 JOIN documents d ON d.id = pd.document_id AND d.trashed = 0
+                 JOIN embedded_attachments e ON e.source_id = d.id
+                 WHERE pd.plan_id = ?1 AND e.attachment_id IS NOT NULL",
+                id.as_str(),
+            ),
+            Self::Project(id) => (
+                "SELECT ta.attachment_id FROM tickets t
+                 JOIN ticket_attachments ta ON ta.ticket_id = t.id
+                 WHERE t.project_id = ?1 AND t.trashed = 0
+                 UNION
+                 SELECT e.attachment_id FROM tickets t
+                 JOIN embedded_attachments e ON e.source_id = t.id
+                 WHERE t.project_id = ?1 AND t.trashed = 0 AND e.attachment_id IS NOT NULL
+                 UNION
+                 SELECT e.attachment_id FROM tickets t
+                 JOIN activities n ON n.ticket_id = t.id
+                 JOIN embedded_attachments e ON e.source_id = n.id
+                 WHERE t.project_id = ?1 AND t.trashed = 0 AND e.attachment_id IS NOT NULL
+                 UNION
+                 SELECT e.attachment_id FROM tickets t
+                 JOIN activities n ON n.ticket_id = t.id
+                 JOIN documents d ON d.id = n.supporting_document_id AND d.trashed = 0
+                 JOIN embedded_attachments e ON e.source_id = d.id
+                 WHERE t.project_id = ?1 AND t.trashed = 0 AND e.attachment_id IS NOT NULL",
+                id.as_str(),
+            ),
+        };
+        let mut statement = tx.prepare_cached(sql)?;
+        let ids = statement
+            .query_map([id], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Some(ids))
+    }
+}
+
+impl Workspace {
+    fn resolve_scope(&self, scope: &ArtifactSuggestionScope) -> Result<ResolvedScope, Error> {
+        Ok(match scope {
+            ArtifactSuggestionScope::Workspace => ResolvedScope::Workspace,
+            ArtifactSuggestionScope::Ticket(reference) => {
+                let id = crate::relationships::id(&self.connection, reference)?;
+                ResolvedScope::Ticket(id)
+            }
+            ArtifactSuggestionScope::Plan(plan) => {
                 let exists: bool = self.connection.query_row(
                     "SELECT EXISTS(SELECT 1 FROM plans WHERE id=?1)",
-                    [&plan],
+                    [plan],
                     |row| row.get(0),
                 )?;
                 if !exists {
                     return Err(invalid(format!("Plan '{plan}' was not found")));
                 }
-                Some(Box::new(move |_, owner| {
-                    owner.plan_id.as_deref() == Some(plan.as_str())
-                }))
+                ResolvedScope::Plan(plan.clone())
             }
             ArtifactSuggestionScope::Project(project) => {
-                let project = project.clone();
                 let exists: bool = self.connection.query_row(
                     "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
-                    [&project],
+                    [project],
                     |row| row.get(0),
                 )?;
                 if !exists {
                     return Err(invalid(format!("Project '{project}' was not found")));
                 }
-                Some(Box::new(move |_, owner| {
-                    owner.project_id.as_deref() == Some(project.as_str())
-                }))
+                ResolvedScope::Project(project.clone())
             }
         })
     }
@@ -586,21 +815,38 @@ impl Workspace {
         &self,
         scope: &ArtifactSuggestionScope,
     ) -> Result<ArtifactSuggestions, Error> {
-        let filter = self.owner_filter(scope)?;
+        let resolved = self.resolve_scope(scope)?;
+        let filter = resolved.filter();
         crate::read_scope::run(&self.connection, |tx| {
+            let scoped_ids = resolved.candidate_ids(tx)?;
+            if scoped_ids.as_ref().is_some_and(Vec::is_empty) {
+                return Ok(ArtifactSuggestions {
+                    proposals: Vec::new(),
+                    uncertain: Vec::new(),
+                });
+            }
+            let ids_json = scoped_ids.as_ref().map(serde_json::to_string).transpose()?;
             let mut suggestions = ArtifactSuggestions {
                 proposals: Vec::new(),
                 uncertain: Vec::new(),
             };
-            walk(tx, filter.as_deref(), true, true, &mut |group| {
-                let found = proposal(group.owner, group.slots, group.name, group.reason.into())?;
-                if group.certain {
-                    suggestions.proposals.push(found);
-                } else {
-                    suggestions.uncertain.push(found);
-                }
-                Ok(())
-            })?;
+            walk(
+                tx,
+                ids_json.as_deref(),
+                filter.as_deref(),
+                true,
+                true,
+                &mut |group| {
+                    let found =
+                        proposal(group.owner, group.slots, group.name, group.reason.into())?;
+                    if group.certain {
+                        suggestions.proposals.push(found);
+                    } else {
+                        suggestions.uncertain.push(found);
+                    }
+                    Ok(())
+                },
+            )?;
             let file_ids: Vec<&str> = suggestions
                 .proposals
                 .iter()
@@ -630,7 +876,7 @@ impl Workspace {
 /// How many Files the proposals of the whole Workspace would group. Reads no contents.
 pub(super) fn proposed_files(tx: &Connection) -> Result<usize, Error> {
     let mut files = BTreeSet::new();
-    walk(tx, None, false, false, &mut |group| {
+    walk(tx, None, None, false, false, &mut |group| {
         if group.certain {
             files.extend(
                 group
@@ -676,12 +922,13 @@ fn uncertain(
 /// Sort every File that is in no Artifact into groups.
 fn walk(
     tx: &Connection,
+    scoped_ids: Option<&str>,
     filter: Option<&Keep>,
     read_contents: bool,
     need_metadata: bool,
     sink: &mut Sink<'_>,
 ) -> Result<(), Error> {
-    let files = candidates(tx, read_contents)?;
+    let files = candidates(tx, scoped_ids, read_contents)?;
     let (by_file, known) = owners(tx, &files, need_metadata)?;
     let alone = |file| [Slot { files: vec![file] }];
     let mut certain = Vec::new();
