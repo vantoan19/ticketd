@@ -26,6 +26,37 @@ export function ticketUnavailable(
     : null;
 }
 
+/** A recognized closure is recorded by the owning source. */
+export function reviewClosingSource(ticket: Ticket | null | undefined) {
+  const source = ticket?.source;
+  return source?.ownership === "external" && !source.closure_unrecognized
+    ? source
+    : null;
+}
+
+export function reviewCompletionReason(
+  ticket: Ticket | null | undefined,
+  reviewNumber: number | undefined,
+): string | null {
+  const unavailable = ticketUnavailable(ticket);
+  if (unavailable) return unavailable;
+  if (ticket?.status !== "In review") return "This review is already resolved.";
+  if (
+    reviewNumber === undefined ||
+    ticket.status_history_number !== reviewNumber
+  )
+    return "This Inbox entry is for an earlier review.";
+  const source = reviewClosingSource(ticket);
+  if (source) return `Open on ${source.provider_name} to close this Ticket.`;
+  if (
+    ticket.source?.ownership === "external" &&
+    (ticket.source.status_locked ||
+      !ticket.source.status_choices.includes("Done"))
+  )
+    return "The source does not allow moving this Ticket to Done.";
+  return null;
+}
+
 export type DayGroup = "Today" | "Yesterday" | "Earlier";
 
 /** What kind of thing happened, in words suitable for an accessible name. */

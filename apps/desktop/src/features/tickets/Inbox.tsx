@@ -66,13 +66,18 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import { automationsClient } from "@/features/automations/client";
 import { RunNavigation } from "@/features/automations/navigation";
-import { DocumentNavigation } from "@/features/documents/navigation";
+import {
+  DocumentNavigation,
+  PlanNavigation,
+} from "@/features/documents/navigation";
 import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
 import { Time } from "@/components/ui/time";
 import { formatTime, plural } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { inboxClient } from "@/lib/api/inbox";
-import { todayClient, type TodayAction } from "@/lib/api/today";
+import { browserClient } from "@/lib/api/browser";
+import { DraftRecoveryReadyContext } from "@/lib/draft-recovery-context";
+import { todayClient } from "@/lib/api/today";
 import { TodayMenuItem } from "@/features/today/TodayMenuItem";
 import { TodayTicketCopy } from "@/features/today/TodayTicketCopy";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -89,6 +94,9 @@ import {
   snoozeChoices,
   snoozeInstant,
   summarize,
+  reviewClosingSource,
+  reviewCompletionReason,
+  ticketUnavailable,
   type Entry,
   type SnoozeChoice,
 } from "./inboxModel";
@@ -120,6 +128,8 @@ import { useEditingHarness } from "@/features/chats/editing-harness";
 import { client, type Ticket } from "@/lib/api/client";
 import { statusWord } from "@/lib/statuses";
 import { completeTicketReview } from "./use-ticket-review-decision";
+import { useTicket, useTicketChanged } from "./open-ticket";
+import { useRequestedTicket } from "./ticket-agent-context";
 import { InboxReviewPreview } from "./InboxReviewPreview";
 import { Count } from "@/components/ui/count";
 const PAGE_SIZE = 50;
@@ -335,12 +345,69 @@ type InboxRowActions = {
   ticketActions?: boolean | undefined;
   reviewActions?:
     | {
-        complete: () => void;
+        number: number;
+        pending: boolean;
+        openSource: (url: string) => void;
+        complete: (changed: (ticket: Ticket) => Promise<void>) => void;
         askForChange: () => void;
       }
     | undefined;
   onDismissReminder?: (() => void) | undefined;
 };
+
+function InboxReviewMenu({
+  reference,
+  actions,
+  reason,
+}: {
+  reference: string;
+  actions: NonNullable<InboxRowActions["reviewActions"]>;
+  reason: string | undefined;
+}) {
+  const { Item } = useMenuParts();
+  const { value: ticket } = useTicket(reference);
+  const recoveryReady = useContext(DraftRecoveryReadyContext);
+  const requestedTicket = useRequestedTicket();
+  const changed = useTicketChanged();
+  const source = reviewClosingSource(ticket);
+  const unavailable = reason ?? ticketUnavailable(ticket);
+  const active =
+    ticket?.status === "In review" &&
+    ticket.status_history_number === actions.number &&
+    !ticket.trashed;
+  const completeReason =
+    reason ?? reviewCompletionReason(ticket, actions.number);
+  const askReason =
+    unavailable ?? (!recoveryReady ? "Drafts are still being restored." : null);
+  return (
+    <>
+      {source && active && (
+        <Item onSelect={() => actions.openSource(source.url)}>
+          <ArrowUpRight aria-hidden="true" />
+          Open on {source.provider_name}
+        </Item>
+      )}
+      {(!source || !active) && (
+        <Item
+          disabled={actions.pending || !!completeReason}
+          reason={completeReason}
+          onSelect={() => actions.complete(changed)}
+        >
+          Move to Done
+        </Item>
+      )}
+      {(active || ticket === undefined) && requestedTicket !== reference && (
+        <Item
+          disabled={actions.pending || !!askReason}
+          reason={askReason}
+          onSelect={actions.askForChange}
+        >
+          Ask for a change
+        </Item>
+      )}
+    </>
+  );
+}
 
 function InboxRowMenu({
   reference,
@@ -354,6 +421,8 @@ function InboxRowMenu({
   ticketActions,
   reviewActions,
   onDismissReminder,
+  openPlan,
+  movePlan,
 }: {
   reference: string | null;
   read: boolean;
@@ -363,6 +432,8 @@ function InboxRowMenu({
   onMark: () => void;
   onSnooze: ((choice: SnoozeChoice) => void) | undefined;
   onDismiss: (() => void) | undefined;
+  openPlan?: (() => void) | undefined;
+  movePlan?: { run: () => void; pending: boolean };
 } & InboxRowActions) {
   const { Item, Separator, Shortcut, Meta, Sub, SubTrigger, SubContent } =
     useMenuParts();
@@ -377,21 +448,30 @@ function InboxRowMenu({
           <Shortcut>↵</Shortcut>
         </Item>
       )}
+      {openPlan && (
+        <Item onSelect={openPlan}>
+          <ArrowUpRight aria-hidden="true" />
+          Open Plan
+        </Item>
+      )}
+      {reference && reviewActions && (
+        <InboxReviewMenu
+          reference={reference}
+          actions={reviewActions}
+          reason={reason}
+        />
+      )}
       {ticketActions && reference && !onDismiss && !onSnooze && (
         <TodayMenuItem kind="ticket" id={reference} />
       )}
-      {reviewActions && (
-        <>
-          <Item disabled={!!disabledReason} onSelect={reviewActions.complete}>
-            Move to Done
-          </Item>
-          <Item
-            disabled={!!disabledReason}
-            onSelect={reviewActions.askForChange}
-          >
-            Ask for a change
-          </Item>
-        </>
+      {movePlan && (
+        <Item
+          disabled={!!reason || movePlan.pending}
+          reason={reason}
+          onSelect={movePlan.run}
+        >
+          Move all to Done
+        </Item>
       )}
       {onDismissReminder && (
         <Item disabled={!!disabledReason} onSelect={onDismissReminder}>
@@ -431,16 +511,16 @@ function InboxRowMenu({
         {read ? "Mark as unread" : "Mark as read"}
         <Shortcut>{shortcutLabel("inbox-read")}</Shortcut>
       </Item>
-      {onDismiss && (
-        <Item disabled={!!disabledReason} onSelect={onDismiss}>
-          Dismiss
-        </Item>
-      )}
       {reference && (
         <>
           <Separator />
           <TodayTicketCopy reference={reference} />
         </>
+      )}
+      {onDismiss && (
+        <Item disabled={!!disabledReason} reason={reason} onSelect={onDismiss}>
+          Dismiss
+        </Item>
       )}
     </>
   );
@@ -820,6 +900,7 @@ function InboxContent({
   const [reviewing, setReviewing] = useState<ConflictSummary | null>(null);
   const [previewFile, setPreviewFile] = useState<string | null>(null);
   const openDocument = useContext(DocumentNavigation);
+  const openPlan = useContext(PlanNavigation);
   const reload = attention.reload;
   const blocked = editingBlockedReason(useWorkspaceState());
   const { pending, perform } = useInboxAction(
@@ -859,11 +940,17 @@ function InboxContent({
     );
   }
 
-  function completeReviews(items: readonly Entry[]) {
-    if (blocked) return;
+  function completeReviews(
+    items: readonly Entry[],
+    single?: {
+      changed: (ticket: Ticket) => Promise<void>;
+      advance: () => void;
+    },
+  ) {
+    if (blocked || pending) return;
     const attempts = items.map((entry) => ({
       entry,
-      reviewNumber: attention.reviewHistoryNumbers?.get(entry.reference),
+      reviewNumber: selectedReviewNumber(entry, attention),
       request: crypto.randomUUID(),
       undo: crypto.randomUUID(),
     }));
@@ -878,11 +965,24 @@ function InboxContent({
         const failures = new Map<number, FailureDescription>();
         for (const { entry, reviewNumber, request } of attempts) {
           if (moved.has(entry.id)) continue;
+          const action = `move ${entry.reference} to Done`;
           try {
-            if (reviewNumber === undefined)
-              throw new Error(
-                "The review changed. Open the ticket to see its current status.",
-              );
+            const reason =
+              reviewNumber === undefined
+                ? "The review changed. Open the ticket to see its current status."
+                : !single
+                  ? reviewCompletionReason(
+                      await client.showTicket(entry.reference),
+                      reviewNumber,
+                    )
+                  : null;
+            if (reason || reviewNumber === undefined) {
+              failures.set(entry.id, {
+                ...describeFailure(null, action),
+                sentence: reason ?? "The review changed.",
+              });
+              continue;
+            }
             moved.set(
               entry.id,
               await completeTicketReview(
@@ -892,10 +992,8 @@ function InboxContent({
               ),
             );
           } catch (reason) {
-            failures.set(
-              entry.id,
-              describeFailure(reason, `move ${entry.reference} to Done`),
-            );
+            if (single) throw reason;
+            failures.set(entry.id, describeFailure(reason, action));
           }
         }
         setReviewFailures((previous) => {
@@ -905,6 +1003,11 @@ function InboxContent({
           return next;
         });
         if (!moved.size) throw new Error("Open the reviews for details.");
+        const ticket = moved.get(items[0]!.id);
+        if (single && ticket) {
+          single.advance();
+          await single.changed(ticket);
+        }
       },
       async () => {
         const restored = await Promise.allSettled(
@@ -914,7 +1017,7 @@ function InboxContent({
             const number = completed.status_history_number;
             if (number === undefined)
               throw new Error("The review could not be restored safely.");
-            await client.changeTicket(
+            return client.changeTicket(
               entry.reference,
               {
                 status: "In review",
@@ -927,8 +1030,13 @@ function InboxContent({
         );
         const failed = restored.find((result) => result.status === "rejected");
         if (failed) throw failed.reason;
+        const result = restored[0];
+        if (single && result?.status === "fulfilled" && result.value)
+          await single.changed(result.value);
       },
-      "move the reviews to Done",
+      single
+        ? `move ${items[0]!.reference} to Done`
+        : "move the reviews to Done",
     );
   }
 
@@ -985,38 +1093,21 @@ function InboxContent({
     const expected = entry.to_value;
     const request = crypto.randomUUID();
     const undo = crypto.randomUUID();
-    let action: TodayAction | null | undefined;
+    let ticked = false;
     void perform(
       `Dismissed reminder for ${reference}`,
       async () => {
-        if (action === undefined) {
-          const list = await todayClient.list();
-          const linked = list.rows.find(
-            (row) =>
-              row.source.reference === reference &&
-              row.reminder?.due_at === expected &&
-              !row.reminder.standalone &&
-              !row.tick?.done,
-          );
-          action = linked
-            ? {
-                operation: "done",
-                row: linked.todo.id,
-                day: { date: list.day },
-                undo: false,
-              }
-            : null;
-        }
-        await todayClient.changeReminder(
-          { reference, expected, due_at: null },
-          action,
-          request,
-        );
+        ticked =
+          (await todayClient.changeReminder(
+            { reference, expected, due_at: null, tick_joined: true },
+            null,
+            request,
+          )) !== null;
       },
       async () => {
         await todayClient.changeReminder(
           { reference, expected: null, due_at: expected },
-          action ? { operation: "undo", request_id: request } : null,
+          ticked ? { operation: "undo", request_id: request } : null,
           undo,
         );
       },
@@ -1325,9 +1416,27 @@ function InboxContent({
     }
   }
   function reviewMenu(entry: Entry) {
-    if (selectedReviewNumber(entry, attention) === undefined) return;
+    const number = selectedReviewNumber(entry, attention);
+    if (number === undefined) return;
     return {
-      complete: () => completeReviews([entry]),
+      number,
+      pending,
+      openSource: (url: string) =>
+        void perform(
+          "",
+          () => browserClient.openExternalUrl(url),
+          undefined,
+          "open the review at its source",
+        ),
+      complete: (changed: (ticket: Ticket) => Promise<void>) => {
+        const isCurrent = guardSelection();
+        completeReviews([entry], {
+          changed,
+          advance: () => {
+            if (isCurrent()) advancePlanReview(entry);
+          },
+        });
+      },
       askForChange: () =>
         openSelection(
           { kind: "entry", entry, askForChange: true },
@@ -1335,6 +1444,19 @@ function InboxContent({
           false,
         ),
     };
+  }
+  function advancePlanReview(entry: Entry) {
+    const id = entry.review_cycle?.plan_id;
+    const plan =
+      id &&
+      (olderReview(entry, new Date(now)) ? olderPlanReviews : planReviews).get(
+        id,
+      );
+    if (!plan) return;
+    const index = plan.findIndex((item) => item.id === entry.id);
+    const next = plan[index + 1] ?? plan[0];
+    if (next && next.id !== entry.id)
+      openSelection({ kind: "entry", entry: next });
   }
   const hiddenQueue: TriageSelection[] = hiddenRows.map((row) => ({
     kind: "entry",
@@ -1437,18 +1559,7 @@ function InboxContent({
         triage.selection.entry.id !== entry.id
       )
         return;
-      const id = entry.review_cycle?.plan_id;
-      const plan =
-        id &&
-        (olderReview(entry, new Date(now))
-          ? olderPlanReviews
-          : planReviews
-        ).get(id);
-      if (!plan) return;
-      const index = plan.findIndex((item) => item.id === entry.id);
-      const next = plan[index + 1] ?? plan[0];
-      if (next && next.id !== entry.id)
-        openSelection({ kind: "entry", entry: next });
+      advancePlanReview(entry);
     });
     const selected = triage?.selection;
     const index = selected
@@ -1885,6 +1996,15 @@ function InboxContent({
                   openSelection({ kind: "entry", entry });
                 if (members && (members.length > 1 || expanded)) {
                   if (members[0]?.id !== e.id) return null;
+                  const showPlan =
+                    openPlan && planId ? () => openPlan(planId) : undefined;
+                  const moveAll = () => {
+                    if (blocked || pending) return;
+                    setExpandedPlans((previous) =>
+                      new Set(previous).add(groupKey),
+                    );
+                    completeReviews(members);
+                  };
                   return (
                     <li className="inbox-plan-review" key={groupKey}>
                       <ContextMenuTarget
@@ -1904,6 +2024,8 @@ function InboxContent({
                             }
                             onSnooze={undefined}
                             onDismiss={() => dismissReviews(members)}
+                            openPlan={showPlan}
+                            movePlan={{ run: moveAll, pending }}
                           />
                         )}
                       >
@@ -2010,11 +2132,21 @@ function InboxContent({
                               </ContextMenuTarget>
                             ))}
                           </ul>
+                          {showPlan && (
+                            <Button
+                              className="ms-6"
+                              variant="ghost"
+                              size="compact"
+                              onClick={showPlan}
+                            >
+                              Open Plan
+                            </Button>
+                          )}
                           <Button
                             className="ms-6"
                             size="compact"
                             disabled={!!blocked || pending}
-                            onClick={() => completeReviews(members)}
+                            onClick={moveAll}
                           >
                             Move all to Done
                           </Button>

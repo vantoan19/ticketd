@@ -5,6 +5,7 @@ import { useStatusLine } from "@/components/ui/use-status-line";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { todayClient, type TodayRecordTarget } from "@/lib/api/today";
 import { useNow } from "@/lib/use-now";
+import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
 import { useRead, useWrote } from "@/lib/workspace-reads";
 
 import { useInboxAttention } from "@/features/tickets/use-inbox-attention";
@@ -55,6 +56,8 @@ function TodayMenuAction({
       : undefined;
   const wrote = useWrote();
   const status = useStatusLine();
+  const blocked = editingBlockedReason(useWorkspaceState());
+  const reason = work ? null : blocked;
   const find = (key: string) =>
     value?.rows.find(
       ({ todo, source }) =>
@@ -76,6 +79,7 @@ function TodayMenuAction({
       openWork(id);
       return;
     }
+    if (reason) return;
     const requestId = crypto.randomUUID();
     const undoId = crypto.randomUUID();
     const day = value?.day ? { date: value.day } : undefined;
@@ -122,7 +126,11 @@ function TodayMenuAction({
   }
 
   return (
-    <Item disabled={!existing && !keys.length} onSelect={() => void apply()}>
+    <Item
+      disabled={!!reason || (!existing && !keys.length)}
+      reason={reason}
+      onSelect={() => void apply()}
+    >
       <DesktopIcon name="Calendar" size="inherit" />
       {existing && !work ? "Take off Today" : "Add to Today"}
       {kind === "ticket" && !references && !existing && <Shortcut>D</Shortcut>}

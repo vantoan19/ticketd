@@ -53,6 +53,7 @@ import { progressBrief } from "./progress-brief";
 import { requestTicketUpdate } from "./activity-composer-request";
 import { RailRow } from "./RailSection";
 import { StatusIcon } from "./StatusIcon";
+import { SourceLink } from "./SourceLink";
 import { statusWord } from "@/lib/statuses";
 import {
   completeTicketReview,
@@ -65,6 +66,8 @@ import {
 } from "./use-ticket-review-decision";
 import { TicketSendBackForm } from "./TicketSendBackForm";
 import {
+  reviewClosingSource,
+  reviewCompletionReason,
   summarize,
   snoozeInstant,
   ticketUnavailable,
@@ -504,17 +507,9 @@ function InboxTriage({
   });
   // A Chat entry opens its Chat beside the list, with no triage card.
   if (selection?.kind !== "entry") return null;
+  const reviewSource = activeReview ? reviewClosingSource(ticket) : null;
   const primaryReason = isReview
-    ? (ticketReason ??
-      (ticket?.status !== "In review"
-        ? "This review is already resolved."
-        : !activeReview
-          ? "This Inbox entry is for an earlier review."
-          : ticket.source?.ownership === "external" &&
-              (ticket.source.status_locked ||
-                !ticket.source.status_choices.includes("Done"))
-            ? "The source does not allow moving this Ticket to Done."
-            : null))
+    ? (blocked ?? reviewCompletionReason(record, reviewNumber))
     : isReminder
       ? reminderReason
       : blocked;
@@ -833,32 +828,43 @@ function InboxTriage({
                       Ask for a change
                     </Button>
                   )}
-                  {!showResult && (isReview || isReminder || !read) && (
-                    <Tooltip
-                      content={
-                        primaryReason ??
-                        (activeReview && openBlockerCount > 0
-                          ? `${primaryLabel} (${openBlockersLabel(openBlockerCount)})`
-                          : primaryLabel)
-                      }
-                      shortcut={shortcutLabel(primaryShortcut)}
-                    >
-                      <span>
-                        <Button
-                          size="compact"
-                          aria-keyshortcuts={ariaKeyShortcuts(primaryShortcut)}
-                          disabled={pending || !!primaryReason}
-                          onClick={primary}
-                        >
-                          <DesktopIcon name="Check" size={14} />
-                          {pending ? "Saving…" : primaryLabel}
-                          <ButtonKeyHint>
-                            {shortcutLabel(primaryShortcut)}
-                          </ButtonKeyHint>
-                        </Button>
-                      </span>
-                    </Tooltip>
+                  {!showResult && reviewSource && (
+                    <Button asChild variant="ghost" size="compact-wrap">
+                      <SourceLink url={reviewSource.url}>
+                        Open on {reviewSource.provider_name}
+                      </SourceLink>
+                    </Button>
                   )}
+                  {!showResult &&
+                    !reviewSource &&
+                    (isReview || isReminder || !read) && (
+                      <Tooltip
+                        content={
+                          primaryReason ??
+                          (activeReview && openBlockerCount > 0
+                            ? `${primaryLabel} (${openBlockersLabel(openBlockerCount)})`
+                            : primaryLabel)
+                        }
+                        shortcut={shortcutLabel(primaryShortcut)}
+                      >
+                        <span>
+                          <Button
+                            size="compact"
+                            aria-keyshortcuts={ariaKeyShortcuts(
+                              primaryShortcut,
+                            )}
+                            disabled={pending || !!primaryReason}
+                            onClick={primary}
+                          >
+                            <DesktopIcon name="Check" size={14} />
+                            {pending ? "Saving…" : primaryLabel}
+                            <ButtonKeyHint>
+                              {shortcutLabel(primaryShortcut)}
+                            </ButtonKeyHint>
+                          </Button>
+                        </span>
+                      </Tooltip>
+                    )}
                 </>
               }
             />

@@ -202,6 +202,7 @@ export type TodayReminderChange = {
   reference: string;
   expected: string | null;
   due_at: string | null;
+  tick_joined?: boolean;
 };
 
 const planningHelperSchema = lazySchema(() =>

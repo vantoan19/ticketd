@@ -1257,6 +1257,8 @@ pub struct TodayReminderChange {
     pub reference: String,
     pub expected: Option<String>,
     pub due_at: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tick_joined: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1583,6 +1585,32 @@ impl Workspace {
         if self.reminder(&change.reference)? != change.expected {
             return Err(invalid("the reminder changed before this action"));
         }
+        let action = if change.tick_joined {
+            let (Some(expected), None, None) = (&change.expected, &change.due_at, action) else {
+                return Err(invalid(
+                    "ticking a joined to-do requires dismissing its reminder",
+                ));
+            };
+            let day = self.today_day(Local::now())?;
+            let due = DateTime::parse_from_rfc3339(expected)
+                .map_err(|_| invalid("the reminder time is invalid"))?;
+            let bucket = TodayBucket::Date(today_date(due.with_timezone(&Local).naive_local())?);
+            self.read_today(TodayBucket::Date(day), true)?
+                .into_iter()
+                .find(|row| {
+                    row.source.reference.as_deref() == Some(change.reference.as_str())
+                        && row.todo.bucket == bucket
+                        && !row.source.trashed
+                        && !row.tick.as_ref().is_some_and(|tick| tick.done)
+                })
+                .map(|row| TodayAction::Done {
+                    row: row.todo.id,
+                    day: Some(TodayBucket::Date(day)),
+                    undo: false,
+                })
+        } else {
+            action
+        };
         self.set_reminder(&change.reference, change.due_at.as_deref())?;
         action.map(|action| self.apply_today(action)).transpose()
     }

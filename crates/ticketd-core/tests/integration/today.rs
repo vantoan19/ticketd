@@ -1730,6 +1730,7 @@ fn today_joins_same_day_reminders_and_moves_or_restores_both_in_one_request() {
                 reference: ticket.reference.clone(),
                 expected: Some(expected.into()),
                 due_at: due_at.map(str::to_owned),
+                tick_joined: false,
             },
             action: Some(action),
         };
@@ -1782,6 +1783,116 @@ fn today_joins_same_day_reminders_and_moves_or_restores_both_in_one_request() {
     let rows = workspace.today_desktop_rows(day, true, now).unwrap();
     assert_eq!(rows.len(), 1);
     assert!(rows[0].reminder.is_none());
+}
+
+#[test]
+fn inbox_reminder_dismissal_checks_the_current_join_and_undoes_both_changes() {
+    use chrono::{Local, SecondsFormat, TimeDelta};
+    use ticketd_core::today::TodayReminderChange;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut inbox = Workspace::open(&path).unwrap();
+    let ticket = inbox.create_ticket("Follow up with the printer").unwrap();
+    let now = Local::now();
+    let due = (now - TimeDelta::days(2)).to_rfc3339_opts(SecondsFormat::Millis, true);
+    let reminder_day = inbox.today_day(now - TimeDelta::days(2)).unwrap();
+    let today = inbox.today_day(now).unwrap();
+    let reminder_bucket = TodayBucket::Date(reminder_day);
+    inbox.set_reminder(&ticket.reference, Some(&due)).unwrap();
+    let todo = change(
+        &mut inbox,
+        "added",
+        TodayAction::Add {
+            target: TodayTarget::ticket(&ticket.id),
+            day: Some(reminder_bucket),
+            note: None,
+            tomorrow: false,
+        },
+    )
+    .todo;
+    let joined = inbox
+        .today_desktop_rows(TodayBucket::Date(today), true, now)
+        .unwrap();
+    assert_eq!(joined.len(), 1);
+    assert_eq!(joined[0].todo.id, todo.id);
+    assert!(!joined[0].reminder.as_ref().unwrap().standalone);
+
+    let mut other = Workspace::open_existing(&path).unwrap();
+    let move_todo = |day| TodayAction::Change {
+        row: todo.id.clone(),
+        words: None,
+        note: None,
+        day: Some(day),
+        tomorrow: false,
+        before: None,
+        after: None,
+    };
+    let reminder_write = |expected: Option<&str>, due_at: Option<&str>, tick_joined, action| {
+        WriteRequest::TodayChangeReminder {
+            change: TodayReminderChange {
+                reference: ticket.reference.clone(),
+                expected: expected.map(str::to_owned),
+                due_at: due_at.map(str::to_owned),
+                tick_joined,
+            },
+            action,
+        }
+    };
+    let stored_due = inbox.reminder(&ticket.reference).unwrap().unwrap();
+    change(&mut other, "moved-away", move_todo(TodayBucket::Later));
+    assert!(matches!(
+        inbox
+            .write(
+                Some("dismiss-detached"),
+                reminder_write(Some(&stored_due), None, true, None)
+            )
+            .unwrap(),
+        WriteResult::TodayReminder(None)
+    ));
+    assert_eq!(inbox.reminder(&ticket.reference).unwrap(), None);
+    assert_eq!(inbox.today_list(TodayBucket::Later).unwrap().len(), 1);
+    assert!(inbox.today_list_through(today).unwrap().is_empty());
+    inbox
+        .write(
+            Some("undo-detached"),
+            reminder_write(None, Some(&stored_due), false, None),
+        )
+        .unwrap();
+    change(&mut other, "moved-back", move_todo(reminder_bucket));
+    let dismiss = || reminder_write(Some(&stored_due), None, true, None);
+    for _ in 0..2 {
+        let WriteResult::TodayReminder(Some(result)) =
+            inbox.write(Some("dismiss-joined"), dismiss()).unwrap()
+        else {
+            panic!("expected to tick the joined to-do");
+        };
+        let tick = result.tick.unwrap();
+        assert_eq!(tick.todo_id, todo.id);
+        assert_eq!(tick.day, today);
+        assert!(tick.done);
+        assert_eq!(inbox.reminder(&ticket.reference).unwrap(), None);
+    }
+    inbox
+        .write(
+            Some("undo-joined"),
+            reminder_write(
+                None,
+                Some(&stored_due),
+                false,
+                Some(TodayAction::Undo {
+                    request_id: "dismiss-joined".into(),
+                }),
+            ),
+        )
+        .unwrap();
+    let restored = inbox
+        .today_desktop_rows(TodayBucket::Date(today), true, now)
+        .unwrap();
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0].todo.id, todo.id);
+    assert!(!restored[0].tick.as_ref().is_some_and(|tick| tick.done));
+    assert!(!restored[0].reminder.as_ref().unwrap().standalone);
 }
 
 #[test]
