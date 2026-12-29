@@ -752,20 +752,38 @@ test("an update that changes only the working folder shows both folders", async 
             ],
           },
         };
+      case "plugin_folder_cancel":
+        return null;
       default:
         throw new Error(command);
     }
   });
   render(<PluginsPage onOpenSourceControl={vi.fn()} />);
   fireEvent.click(await screen.findByRole("button", { name: "Open Harbor" }));
-  fireEvent.click(screen.getByRole("button", { name: "Review changes…" }));
+  const opener = screen.getByRole("button", { name: "Review changes…" });
+  opener.focus();
+  const user = userEvent.setup();
+  await user.keyboard("{Enter}");
   const dialog = within(await screen.findByRole("dialog"));
+  expect(document.activeElement).toBe(
+    dialog.getByRole("button", { name: "Cancel" }),
+  );
   expect(dialog.getByText("Previous working folder")).toBeTruthy();
   expect(dialog.getByText("./a")).toBeTruthy();
   expect(dialog.getByText("New working folder")).toBeTruthy();
   expect(dialog.getByText("./b")).toBeTruthy();
   expect(dialog.queryByText("Previous command")).toBeNull();
   expect(dialog.queryByText("New command")).toBeNull();
+
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(invoke).toHaveBeenCalledWith("plugin_folder_cancel", {
+    id: "working-folder-review",
+  });
+  expect(invoke).not.toHaveBeenCalledWith(
+    "plugin_folder_approve",
+    expect.anything(),
+  );
 });
 
 test.each(["add", "update"])(

@@ -84,14 +84,15 @@ export function InstalledPluginDetails({
   const firstStopped = stoppedConnectors[0];
   const shownFailure = failure ?? firstStopped?.recovery.failure;
 
-  async function run(action: string, effect: () => Promise<void>) {
+  async function run<T>(action: string, effect: () => Promise<T>) {
     setBusy(true);
     setFailure(null);
     setCheckMessage(null);
     try {
-      await effect();
+      return await effect();
     } catch (reason) {
       setFailure(describeFailure(reason, action));
+      return undefined;
     } finally {
       setBusy(false);
     }
@@ -105,25 +106,25 @@ export function InstalledPluginDetails({
     setReviewOpen(true);
   }
 
-  function reviewUpdate(button: HTMLElement) {
-    void run("prepare the plugin update", async () => {
-      const update = await pluginFoldersClient.prepareUpdate(
-        plugin.folder.name,
-      );
-      if (!mounted.current) {
-        await pluginFoldersClient.cancel(update.id);
-        return;
-      }
-      stagedUpdate.current = update.id;
-      showReview({ update }, button);
-    });
+  async function reviewUpdate(button: HTMLElement) {
+    const update = await run("prepare the plugin update", () =>
+      pluginFoldersClient.prepareUpdate(plugin.folder.name),
+    );
+    if (!update) return;
+    if (!mounted.current) {
+      void pluginFoldersClient.cancel(update.id).catch(() => undefined);
+      return;
+    }
+    stagedUpdate.current = update.id;
+    // The dialog focuses Cancel on mount, so open it after preparation ends.
+    showReview({ update }, button);
   }
 
   function confirm() {
     if (!review) return;
     if (reviewAgain) {
       const button = opener.current;
-      if (button) reviewUpdate(button);
+      if (button) void reviewUpdate(button);
       return;
     }
     void run("save the plugin approval", async () => {
@@ -207,7 +208,7 @@ export function InstalledPluginDetails({
             type="button"
             size="sm"
             disabled={busy}
-            onClick={(event) => reviewUpdate(event.currentTarget)}
+            onClick={(event) => void reviewUpdate(event.currentTarget)}
           >
             Review changes…
           </Button>
@@ -393,7 +394,7 @@ function PluginChanges({ review }: { review: PluginUpdateReview }) {
   const { changed_files: changed, servers } = review.changes;
   const programs = servers.flatMap(({ command }) => command?.after ?? []);
   return (
-    <div className="grid min-w-0 gap-4">
+    <div className="grid min-w-0 gap-4" data-folder-review>
       {programs.length > 0 && <PluginProgramWarning programs={programs} />}
       <SettingsList>
         {servers.map((server) => (
