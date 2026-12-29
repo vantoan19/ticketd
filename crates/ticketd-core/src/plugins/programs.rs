@@ -244,7 +244,7 @@ impl Program {
 
 // Once the reply is withheld, callers cannot examine its structured finish
 // status. Keep explicit failure evidence without making any of the reply public.
-fn reports_failure(result: &CallToolResult) -> bool {
+pub(crate) fn reports_failure(result: &CallToolResult) -> bool {
     fn failed(value: &serde_json::Value) -> bool {
         ["ok", "success", "complete"]
             .into_iter()

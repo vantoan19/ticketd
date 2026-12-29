@@ -681,6 +681,74 @@ fn confirmed_plugin_creation_records_a_made_receipt_even_when_attachment_is_pend
     }
 }
 
+#[test]
+fn conflicting_plugin_creation_replies_leave_publication_unconfirmed() {
+    use crate::connector_calls::ConnectorOutcome;
+
+    for mode in [
+        "failed-structured",
+        "failed-text",
+        "failed-second-block",
+        "failed-echo",
+    ] {
+        let keys = crate::keys::Keys::memory();
+        let tracker = Tracker::fixture(Some(keys.clone()));
+        let path = tracker.root.path().join("workspace.sqlite3");
+        let store = || Workspace::open_with_keys(&path, keys.clone());
+        let mut workspace = store().unwrap();
+        let registry = ExtensionRegistry::new(tracker.root.path().join("extensions"));
+        let engine = registry.engine().unwrap().using_keys(keys.clone());
+        connect(&mut workspace, &registry);
+        let caller = chat_caller(&mut workspace, &tracker);
+        let chat_id = caller.chat_id.clone();
+        let turn = workspace.chat(&chat_id).unwrap().active_turn.unwrap().id;
+        let start = workspace
+            .prepare_command_publication(
+                &engine,
+                &registry,
+                command(&tracker, &tracker.reference),
+                caller,
+            )
+            .unwrap();
+        let approval = start.approval.unwrap();
+        approve(&mut workspace, &chat_id, &approval);
+        fs::write(tracker.data.join("mode"), mode).unwrap();
+        assert!(
+            matches!(
+                start
+                    .publication
+                    .publish(store, &engine, || false, admit_write),
+                Err(crate::Error::Publication(
+                    super::PublicationError::Unresolved {
+                        confirmation: None,
+                        ..
+                    }
+                ))
+            ),
+            "{mode}"
+        );
+        let receipt = store()
+            .unwrap()
+            .connector_change_receipt(&chat_id, &turn, approval.call_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            receipt.summary.outcome,
+            ConnectorOutcome::NotConfirmed,
+            "{mode}"
+        );
+        assert_eq!(receipt.summary.link, None, "{mode}");
+        let attempt = workspace
+            .publication_attempts(&tracker.reference)
+            .unwrap()
+            .remove(0);
+        assert_eq!(attempt.state, AttemptState::Unresolved, "{mode}");
+        assert!(attempt.issue.is_none(), "{mode}");
+        assert_eq!(tracker.requests().len(), 1, "{mode}");
+        registry.shutdown();
+    }
+}
+
 fn connect(
     workspace: &mut Workspace,
     registry: &ExtensionRegistry,

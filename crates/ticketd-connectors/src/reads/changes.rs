@@ -926,7 +926,7 @@ impl ReadBroker {
         &self,
         tool: &ReadTool,
         read: &PreparedRead,
-        policy: ReadPolicy,
+        mut policy: ReadPolicy,
         permit: &ReadPermit,
         quitting: &mut watch::Receiver<bool>,
     ) -> Result<ReadAnswer, ReadError> {
@@ -939,6 +939,7 @@ impl ReadBroker {
             .cloned()
             .ok_or_else(comparison_missing)?;
         let mut shutdown = quitting.clone();
+        policy.for_comparison = true;
         let server = policy.server.clone();
         let comparison = async {
             let _slot = lane

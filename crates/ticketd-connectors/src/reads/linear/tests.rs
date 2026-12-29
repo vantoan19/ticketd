@@ -1503,6 +1503,54 @@ fn linear_does_not_confirm_a_change_that_contradicts_the_approved_issue_or_text(
     assert!(issue.project_change(&comment, &[], wrong_issue).is_err());
 }
 
+#[test]
+fn linear_confirmation_rejects_the_wrong_team_and_conflicting_issue_ids() {
+    let expected = "d28a49a7-acdd-49f3-924f-2a8a49644403";
+    let other = "d28a49a7-acdd-49f3-924f-2a8a49644404";
+    let linear = LinearTools::default();
+    let create = linear
+        .prepare_change(
+            LINEAR_CREATE_ISSUE,
+            Input::from_iter([
+                ("team".into(), json!(expected)),
+                ("title".into(), json!("New issue")),
+            ]),
+        )
+        .unwrap();
+    let comment = linear
+        .prepare_change(
+            COMMENT,
+            Input::from_iter([
+                ("issueId".into(), json!("APP-21")),
+                ("body".into(), json!("Approved text")),
+            ]),
+        )
+        .unwrap();
+    let result = |body| json!({"structuredContent":body,"content":[]});
+    let created = |team| result(json!({"id":other,"identifier":"APP-22","teamId":team}));
+    assert!(
+        linear
+            .project_change(&create, &[], created(expected))
+            .is_ok()
+    );
+    assert!(linear.project_change(&create, &[], created(other)).is_err());
+    let commented = |issue| {
+        result(json!({
+            "id":other,"issueId":expected,"issue":{"id":issue,"identifier":"APP-21"},
+        }))
+    };
+    assert!(
+        linear
+            .project_change(&comment, &[], commented(expected))
+            .is_ok()
+    );
+    assert!(
+        linear
+            .project_change(&comment, &[], commented(other))
+            .is_err()
+    );
+}
+
 #[tokio::test]
 async fn fresh_chat_discovers_public_built_ins_before_sign_in() {
     let fixture = Fixture::new().await;

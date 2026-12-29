@@ -863,12 +863,18 @@ impl TicketSource for PluginSource {
             ) {
                 return Err(SourceError::PublicationConfirmedWithheld);
             }
-            // Status text, error marks and refusals prove nothing about delivery.
-            decode::<Issue>(CREATE, result, Read::Ticket).map_err(|_| {
+            let unconfirmed = || {
                 SourceError::Protocol(
                     "The program did not confirm whether it created the issue.".into(),
                 )
-            })
+            };
+            // The issue object cannot confirm creation if any representation
+            // of the result explicitly reports a failed or incomplete change.
+            if matches!(&result, Ok(Answer::Result(answer)) if plugins::programs::reports_failure(answer))
+            {
+                return Err(unconfirmed());
+            }
+            decode::<Issue>(CREATE, result, Read::Ticket).map_err(|_| unconfirmed())
         };
         let issue = plugins::programs::wait(task)
             .map_err(|_| SourceError::Unavailable("The publication was interrupted.".into()))??;

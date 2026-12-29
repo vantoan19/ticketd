@@ -1236,6 +1236,7 @@ impl ReadBroker {
             key: setting.key,
             approval,
             generation,
+            for_comparison: false,
         })
     }
 

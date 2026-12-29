@@ -3,7 +3,7 @@ use std::{io::Write, os::unix::fs::PermissionsExt};
 use ticketd_core::{
     ChatObservation, NewChat,
     app_channel::AppReply,
-    connector_calls::{CallPage, ConnectorAction, ToolChoice},
+    connector_calls::{CallPage, CallState, ConnectorAction, ToolChoice},
     connector_setup::ProgramAccount,
     plugins::CheckState,
 };
@@ -278,7 +278,7 @@ async fn installed_check_runs_only_safe_reads_with_the_saved_binding() {
     }
     let invalid = broker
         .clone()
-        .answers(admission, call("write_change"))
+        .answers(admission.clone(), call("write_change"))
         .await;
     assert!(
         matches!(invalid, AppReply::Error { ref code, .. } if code == "invalid_input"),
@@ -339,6 +339,41 @@ async fn installed_check_runs_only_safe_reads_with_the_saved_binding() {
     let report = serde_json::to_string(&findings).unwrap();
     assert!(!report.contains("private-fixture-key"));
     assert!(!report.contains("synthetic-private-ticket-title"));
+
+    fs::remove_file(calls.with_file_name("expanded")).unwrap();
+    let previous_calls = fs::read_to_string(&calls).unwrap();
+    for (mode, why) in [
+        ("changed", "item changed since the approval"),
+        ("binary", "comparison"),
+    ] {
+        fs::write(calls.with_file_name("comparison-mode"), mode).unwrap();
+        let command = ConnectorAction::Call {
+            connector: id.as_str().into(),
+            tool: "write_change".into(),
+            input: json!({"id":mode}).as_object().unwrap().clone(),
+            set: Vec::new(),
+            again: false,
+        }
+        .command()
+        .unwrap();
+        let reply = broker.clone().answers(admission.clone(), command).await;
+        let AppReply::Success { output } = reply else {
+            panic!("expected change receipt: {reply:?}");
+        };
+        let page: CallPage = serde_json::from_value(output).unwrap();
+        assert_eq!(page.state, CallState::NotMade, "{mode}: {:?}", page.why);
+        assert!(
+            page.why.as_deref().unwrap().contains(why),
+            "{mode}: {:?}",
+            page.why
+        );
+    }
+    let all_calls = fs::read_to_string(&calls).unwrap();
+    assert_eq!(
+        &all_calls[previous_calls.len()..],
+        "read_now\nread_now\nread_now\n",
+        "the comparison was read again and no change was sent",
+    );
 }
 
 const PROGRAM: &str = r#"
@@ -361,6 +396,19 @@ while IFS= read -r request; do
             printf '%s\n' "$name" >> "$PLUGIN_DATA/calls"
             case "$name" in
                 read_check) reply="{\"value\":\"$CHECK_KEY\"}";;
+                read_now)
+                    mode=$(/bin/cat "$PLUGIN_DATA/comparison-mode")
+                    status=Open
+                    if [ -f "$PLUGIN_DATA/comparison-read" ]; then status=Closed; fi
+                    : > "$PLUGIN_DATA/comparison-read"
+                    content='{"type":"text","text":"DOC-7"}'
+                    if [ "$mode" = "binary" ]; then
+                        content="$content,"'{"type":"image","data":"AA==","mimeType":"image/png"}'
+                    fi
+                    result="{\"content\":[$content],\"structuredContent\":{\"status\":\"$status\"}}"
+                    printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$result"
+                    continue;;
+                write_change) reply='{"id":"DOC-7"}';;
                 tickets_me) reply='{"id":"fixture","name":"Fixture"}';;
                 tickets_places) reply='{"items":[{"id":"place-1","name":"Fixture Project"}]}';;
                 tickets_list) reply="{\"items\":[$ISSUE]}";;

@@ -367,24 +367,37 @@ impl RemoteConnector for LinearTools {
         {
             return Err(unexpected());
         }
+        if let Some(team) = call.input.get("team").and_then(Value::as_str)
+            && let Ok(expected) = Uuid::parse_str(team)
+            && [body.get("teamId"), body.pointer("/team/id")]
+                .into_iter()
+                .flatten()
+                .any(|value| {
+                    value.as_str().and_then(|id| Uuid::parse_str(id).ok()) != Some(expected)
+                })
+        {
+            return Err(unexpected());
+        }
         if let Some(issue) = call.input.get("issueId").and_then(Value::as_str) {
+            let expected_id = Uuid::parse_str(issue).ok();
+            let mut seen_id = expected_id;
             for returned in [body.get("issueId"), body.pointer("/issue/id")]
                 .into_iter()
                 .flatten()
             {
-                // An alias cannot prove a UUID is a contradiction. A returned
-                // issue object may also state its human-readable identifier.
-                let matches = match (Uuid::parse_str(issue), returned.as_str()) {
-                    (Ok(expected), Some(actual)) => Uuid::parse_str(actual).ok() == Some(expected),
-                    (Err(_), Some(actual)) if Uuid::parse_str(actual).is_ok() => true,
-                    (Err(_), Some(actual)) => actual == issue,
-                    (_, None) => false,
-                };
-                if !matches {
+                let actual = returned.as_str().ok_or_else(unexpected)?;
+                if let Ok(actual_id) = Uuid::parse_str(actual) {
+                    // An alias can coexist with a UUID, but the explicit
+                    // UUIDs in one reply must identify the same issue.
+                    if seen_id.is_some_and(|id| id != actual_id) {
+                        return Err(unexpected());
+                    }
+                    seen_id = Some(actual_id);
+                } else if expected_id.is_some() || actual != issue {
                     return Err(unexpected());
                 }
             }
-            if Uuid::parse_str(issue).is_err()
+            if expected_id.is_none()
                 && body
                     .pointer("/issue/identifier")
                     .is_some_and(|value| value.as_str() != Some(issue))

@@ -1,5 +1,6 @@
 //! Limits, result classification, and secret checks shared by MCP providers.
 
+use std::borrow::Cow;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -426,6 +427,28 @@ pub(in crate::reads) fn unexpected() -> ReadError {
         why: "The service returned a response ticketd couldn’t use.".into(),
         next: "Check the service before trying again.",
     }
+}
+
+pub(crate) fn result_payloads(result: &Value) -> impl Iterator<Item = Cow<'_, Value>> {
+    result
+        .get("structuredContent")
+        .map(Cow::Borrowed)
+        .into_iter()
+        .chain(
+            result
+                .get("content")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
+                .filter_map(|part| serde_json::from_str(part.get("text")?.as_str()?).ok())
+                .map(Cow::Owned),
+        )
+}
+
+pub(crate) fn contradictory_result(result: &Value) -> bool {
+    contradictory_change(result)
+        || result_payloads(result).any(|payload| contradictory_change(&payload))
 }
 
 // A successful protocol exchange can still explicitly report a failed or

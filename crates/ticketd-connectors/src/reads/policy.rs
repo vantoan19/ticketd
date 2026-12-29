@@ -170,6 +170,7 @@ pub(super) struct ReadPolicy {
     pub(super) key: ConnectorToolKey,
     pub(super) approval: Option<ConnectorApproval>,
     pub(super) generation: String,
+    pub(super) for_comparison: bool,
 }
 
 impl ReadPolicy {

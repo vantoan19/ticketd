@@ -164,6 +164,32 @@ fn a_page_edit_compares_exact_passages_and_withholds_partial_success() {
 }
 
 #[test]
+fn comment_confirmation_rejects_conflicting_page_or_outcome_evidence() {
+    let connector = Notion;
+    let call = connector
+        .prepare_change(
+            COMMENT,
+            args(json!({"page_id":BRIEF,"markdown":"Ship shortcuts."})),
+        )
+        .unwrap();
+    let response = json!({"comment_id":RESULT,"page_id":BRIEF});
+    assert!(
+        connector
+            .project_change(&call, &[], mcp(response.clone()))
+            .is_ok()
+    );
+    for result in [
+        mcp(json!({"comment_id":RESULT,"page_id":CHILD})),
+        mcp(json!({"comment":{"id":RESULT,"parent":{"type":"page_id","page_id":CHILD}}})),
+        json!({"structuredContent":response,"content":[{"type":"text","text":"{\"success\":false}"}]}),
+        json!({"structuredContent":response,"content":[{"type":"text","text":json!({"page_id":CHILD}).to_string()}]}),
+    ] {
+        let error = connector.project_change(&call, &[], result).err().unwrap();
+        assert_eq!(error.code, "notion_change_uncertain");
+    }
+}
+
+#[test]
 fn only_the_reviewed_notion_surface_accepts_requests() {
     let connector = Notion;
     assert_eq!(connector.read_tools().len(), 4);

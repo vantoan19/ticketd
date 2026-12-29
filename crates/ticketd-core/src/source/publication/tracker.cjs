@@ -83,8 +83,27 @@ require("node:readline")
       result = value
         ? { content: [], structuredContent: value }
         : { isError: true, content: [{ type: "text", text: "[refused]" }] };
-      if (params.name === "tickets_create" && mode() === "echo") {
-        result.content.push({ type: "text", text: process.env.ORBIT_KEY });
+      if (params.name === "tickets_create") {
+        switch (mode()) {
+          case "failed-structured":
+            result.structuredContent.success = false;
+            break;
+          case "failed-text":
+            result = {
+              content: [{ type: "text", text: JSON.stringify({ ...value, success: false }) }],
+            };
+            break;
+          case "failed-second-block":
+            result.content.push({ type: "text", text: "Issue created" });
+            result.content.push({ type: "text", text: '{"success":false}' });
+            break;
+          case "failed-echo":
+            result.structuredContent.success = false;
+            // Falls through to exercise the same reply when the result is withheld.
+          case "echo":
+            result.content.push({ type: "text", text: process.env.ORBIT_KEY });
+            break;
+        }
       }
     }
     process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n");

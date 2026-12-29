@@ -119,6 +119,7 @@ impl ConnectionCheck<'_> {
                     key,
                     approval: None,
                     generation,
+                    for_comparison: false,
                 })
             })
             .await

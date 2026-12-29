@@ -230,6 +230,9 @@ impl RemoteConnector for Notion {
     }
 
     fn poll_change(&self, result: &Value) -> Option<ChangePoll> {
+        if reports_change_failure(result) {
+            return None;
+        }
         let body = payload(result)?;
         let task = async_task(&body)?;
         if !matches!(
@@ -258,11 +261,12 @@ impl RemoteConnector for Notion {
         let Some(expected) = original.get("task_id").and_then(Value::as_str) else {
             return false;
         };
-        payload(response)
-            .as_ref()
-            .and_then(async_task)
-            .and_then(async_id)
-            == Some(expected)
+        !reports_change_failure(response)
+            && payload(response)
+                .as_ref()
+                .and_then(async_task)
+                .and_then(async_id)
+                == Some(expected)
     }
 
     fn project_read(&self, call: &PreparedRead, result: Value) -> Result<ReadAnswer, ReadError> {
@@ -285,6 +289,25 @@ impl RemoteConnector for Notion {
         _: &[ConnectorChangePassage],
         result: Value,
     ) -> Result<ReadAnswer, ReadError> {
+        if reports_change_failure(&result) {
+            return Err(uncertain());
+        }
+        if call.action == COMMENT_ACTION {
+            let page = call
+                .input
+                .get("page_id")
+                .and_then(Value::as_str)
+                .and_then(parse_id)
+                .ok_or_else(uncertain)?;
+            if super::remote::mcp::result_payloads(&result).any(|payload| {
+                wrong_comment_page(&payload, page)
+                    || async_task(&payload)
+                        .and_then(|task| task.get("result"))
+                        .is_some_and(|body| wrong_comment_page(body, page))
+            }) {
+                return Err(uncertain());
+            }
+        }
         let result = payload(&result).ok_or_else(uncertain)?;
         let body = if let Some(task) = async_task(&result) {
             if async_id(task).is_none()
@@ -296,9 +319,7 @@ impl RemoteConnector for Notion {
         } else {
             &result
         };
-        if super::remote::mcp::contradictory_change(&result)
-            || super::remote::mcp::contradictory_change(body)
-            || body.get("error").is_some()
+        if body.get("error").is_some()
             || body
                 .get("warnings")
                 .is_some_and(|warnings| warnings.as_array().is_none_or(|items| !items.is_empty()))
@@ -677,6 +698,33 @@ fn payload(result: &Value) -> Option<Value> {
         return None;
     }
     serde_json::from_str(block.get("text")?.as_str()?).ok()
+}
+
+fn reports_change_failure(result: &Value) -> bool {
+    use super::remote::mcp::{contradictory_change, result_payloads};
+
+    let failed = |value: &Value| {
+        contradictory_change(value) || value.get("comment").is_some_and(contradictory_change)
+    };
+    contradictory_change(result)
+        || result_payloads(result).any(|body| {
+            failed(&body)
+                || async_task(&body).is_some_and(|task| {
+                    contradictory_change(task) || task.get("result").is_some_and(failed)
+                })
+        })
+}
+
+fn wrong_comment_page(body: &Value, expected: Uuid) -> bool {
+    [Some(body), body.get("comment")]
+        .into_iter()
+        .flatten()
+        .any(|body| {
+            [body.get("page_id"), body.pointer("/parent/page_id")]
+                .into_iter()
+                .flatten()
+                .any(|value| value.as_str().and_then(parse_id) != Some(expected))
+        })
 }
 
 fn async_task(body: &Value) -> Option<&Value> {

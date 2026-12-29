@@ -223,7 +223,7 @@ impl RemoteRead {
             }
             Answer::Result(answer) => {
                 let result = serde_json::to_value(answer).map_err(|_| unexpected())?;
-                let answer = self.adapter.project_read(call, result)?;
+                let answer = self.project_read_result(permit, call, result)?;
                 Ok(ResultOfRead::Answer(answer))
             }
         }

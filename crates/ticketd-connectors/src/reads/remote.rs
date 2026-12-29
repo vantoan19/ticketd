@@ -122,6 +122,15 @@ pub trait RemoteConnector: Send + Sync {
     /// Project an MCP complete result. A change projection may report
     /// uncertainty, for example when the service applied only part of an edit.
     fn project_read(&self, call: &PreparedRead, result: Value) -> Result<ReadAnswer, ReadError>;
+
+    fn project_comparison(
+        &self,
+        call: &PreparedRead,
+        result: Value,
+    ) -> Result<ReadAnswer, ReadError> {
+        self.project_read(call, result)
+    }
+
     fn project_change(
         &self,
         call: &PreparedChange,
@@ -823,11 +832,28 @@ impl RemoteRead {
                 })
                 .into());
         }
-        let answer = self.adapter.project_read(call, response)?;
+        let answer = self.project_read_result(permit, call, response)?;
         if !safe_answer(&answer, &pin.secret, previous) {
             return Err(withheld().into());
         }
         Ok(ResultOfRead::Answer(answer))
+    }
+
+    fn project_read_result(
+        &self,
+        permit: &ReadPermit,
+        call: &PreparedRead,
+        result: Value,
+    ) -> Result<ReadAnswer, ReadError> {
+        if permit
+            .policy
+            .as_ref()
+            .is_some_and(|policy| policy.for_comparison)
+        {
+            self.adapter.project_comparison(call, result)
+        } else {
+            self.adapter.project_read(call, result)
+        }
     }
 
     async fn run_read(

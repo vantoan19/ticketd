@@ -20,7 +20,7 @@ use crate::{
         ComparisonSource, Input, PreparedChange, PreparedRead, ReadAnswer, ReadError, ReadTool,
         remote::{
             RemoteConnector,
-            mcp::{contradictory_change, safe_value_with_secrets},
+            mcp::{contradictory_result, safe_value_with_secrets},
         },
     },
     setup_mcp::InspectError,
@@ -539,20 +539,50 @@ impl RemoteConnector for FolderRemote {
         Ok(project(result))
     }
 
+    fn project_comparison(&self, _: &PreparedRead, result: Value) -> Result<ReadAnswer, ReadError> {
+        // Compare the full supported result. The ordinary read display prefers
+        // text and can show a constant label while the structured item changes.
+        let parts = result
+            .get("content")
+            .and_then(Value::as_array)
+            .ok_or_else(comparison_unavailable)?;
+        let text = parts
+            .iter()
+            .map(|part| {
+                (part.get("type")?.as_str()? == "text")
+                    .then(|| part.get("text")?.as_str())
+                    .flatten()
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(comparison_unavailable)?;
+        let structured = result.get("structuredContent");
+        if structured.is_some_and(|item| !item.is_object()) {
+            return Err(comparison_unavailable());
+        }
+        if contradictory_result(&result)
+            || (structured.is_none() && !text.iter().any(|part| !part.trim().is_empty()))
+        {
+            return Err(comparison_unavailable());
+        }
+        let comparison = serde_json::json!({
+            "structuredContent": structured,
+            "text": text,
+        });
+        Ok(ReadAnswer {
+            text: serde_json::to_string_pretty(&comparison)
+                .map_err(|_| comparison_unavailable())?,
+            link: None,
+            target: None,
+        })
+    }
+
     fn project_change(
         &self,
         _: &PreparedChange,
         _: &[ConnectorChangePassage],
         result: Value,
     ) -> Result<ReadAnswer, ReadError> {
-        if contradictory_change(&result)
-            || result
-                .get("structuredContent")
-                .is_some_and(contradictory_change)
-            || text_parts(&result).any(|text| {
-                serde_json::from_str(text).is_ok_and(|value| contradictory_change(&value))
-            })
-        {
+        if contradictory_result(&result) {
             return Err(ReadError {
                 code: "unexpected_reply",
                 why: "The plugin returned conflicting information about the change.".into(),
@@ -566,7 +596,7 @@ impl RemoteConnector for FolderRemote {
 fn comparison_unavailable() -> ReadError {
     ReadError {
         code: "comparison_unavailable",
-        why: "The plugin’s comparison read is missing or its input schema is invalid.".into(),
+        why: "The plugin’s comparison read could not provide a complete item snapshot.".into(),
         next: "Check the plugin and review its tools in Settings → Plugins.",
     }
 }
