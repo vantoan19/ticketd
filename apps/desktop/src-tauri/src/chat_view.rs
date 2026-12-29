@@ -294,10 +294,27 @@ pub struct ConnectorApprovalView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ConnectorApprovalPreviewView {
-    Page { title: String, markdown: String },
-    Comment { markdown: String },
-    Change { replacement: String },
+    Page {
+        title: String,
+        markdown: String,
+    },
+    Comment {
+        markdown: String,
+    },
+    Change {
+        replacement: String,
+    },
+    Comparison {
+        passages: Vec<ConnectorChangePassageView>,
+    },
     Delete,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConnectorChangePassageView {
+    pub before: String,
+    pub after: String,
 }
 
 impl From<ticketd_core::connector_calls::ConnectorApprovalPreview>
@@ -309,6 +326,15 @@ impl From<ticketd_core::connector_calls::ConnectorApprovalPreview>
             ConnectorApprovalPreview::Page { title, markdown } => Self::Page { title, markdown },
             ConnectorApprovalPreview::Comment { markdown } => Self::Comment { markdown },
             ConnectorApprovalPreview::Change { replacement } => Self::Change { replacement },
+            ConnectorApprovalPreview::Comparison { passages } => Self::Comparison {
+                passages: passages
+                    .into_iter()
+                    .map(|passage| ConnectorChangePassageView {
+                        before: passage.before,
+                        after: passage.after,
+                    })
+                    .collect(),
+            },
             ConnectorApprovalPreview::Delete => Self::Delete,
         }
     }

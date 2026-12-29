@@ -3,7 +3,7 @@
 mod changes;
 pub use changes::{
     ChangeEnd, ChangeOwner, ChangeRecord, ChangeStart, ConnectorApproval, ConnectorApprovalPreview,
-    NewChange,
+    ConnectorChangePassage, NewChange,
 };
 pub(crate) use changes::{attach_later_notes, read_later_notes, settle_later_notes};
 
