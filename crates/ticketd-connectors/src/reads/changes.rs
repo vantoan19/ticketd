@@ -861,7 +861,7 @@ impl ReadBroker {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .lanes
-            .get(&tool.connector)
+            .get(tool.connector.as_ref())
             .cloned()
             .ok_or_else(comparison_missing)?;
         let mut shutdown = quitting.clone();
