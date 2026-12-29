@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 use ticketd_core::app_channel::{AppCommand, AppReply};
 use ticketd_core::connector_calls::{
-    CHANGE_STEP_RECORD, CallPage, CallState, ChangeOwner, ChangeStart, ConnectorAction,
+    CHANGE_STEP_RECORD, CallPage, CallState, ChangeEnd, ChangeOwner, ChangeStart, ConnectorAction,
     ConnectorApproval, DEVELOPMENT_CONNECTOR, NewChange,
 };
 use ticketd_core::{
@@ -23,10 +23,13 @@ use crate::reads::{
     ReadBroker, ReadCaller, ReadError, ReadTool,
 };
 
+const UNPRINTED_REPLY: &str = "fixture-service-returned-this-private-text";
+
 struct Service {
     sends: AtomicUsize,
     refused: AtomicBool,
     arrived: Notify,
+    answered: Arc<Notify>,
     release: Arc<Semaphore>,
 }
 
@@ -36,6 +39,7 @@ impl Default for Service {
             sends: AtomicUsize::new(0),
             refused: AtomicBool::new(false),
             arrived: Notify::new(),
+            answered: Arc::default(),
             release: Arc::new(Semaphore::new(0)),
         }
     }
@@ -80,6 +84,7 @@ impl DevelopmentChanges for Service {
         let n = self.sends.fetch_add(1, Ordering::SeqCst) + 1;
         self.arrived.notify_one();
         let release = self.release.clone();
+        let answered = self.answered.clone();
         Ok(Box::pin(async move {
             if text == "hold reply" {
                 let permit = release.acquire().await.unwrap();
@@ -91,11 +96,20 @@ impl DevelopmentChanges for Service {
             ) {
                 return Err(error("No valid confirmation arrived."));
             }
-            Ok(ReadAnswer {
-                text: format!("Applied change {n}"),
-                link: None,
-                target: None,
-            })
+            answered.notify_one();
+            if text == "keep this reply out of the Workspace" {
+                Ok(ReadAnswer {
+                    text: UNPRINTED_REPLY.into(),
+                    link: Some("https://fixture.example.test/note".into()),
+                    target: None,
+                })
+            } else {
+                Ok(ReadAnswer {
+                    text: format!("Applied change {n}"),
+                    link: None,
+                    target: None,
+                })
+            }
         }))
     }
 }
@@ -121,10 +135,23 @@ impl Fixture {
     }
 
     fn broker(&self) -> Arc<ReadBroker> {
+        self.broker_with_workspace(|| Ok(()))
+    }
+
+    fn broker_with_workspace(
+        &self,
+        before_open: impl Fn() -> Result<(), ticketd_core::Error> + Send + Sync + 'static,
+    ) -> Arc<ReadBroker> {
         let session = WorkspaceSession::for_file(&self.path).unwrap();
         Arc::new(
-            ReadBroker::new(Arc::new(move || session.workspace()), Default::default())
-                .with_development_changes(self.service.clone()),
+            ReadBroker::new(
+                Arc::new(move || {
+                    before_open()?;
+                    session.workspace()
+                }),
+                Default::default(),
+            )
+            .with_development_changes(self.service.clone()),
         )
     }
 
@@ -268,7 +295,7 @@ fn page(reply: AppReply) -> CallPage {
 }
 
 #[tokio::test]
-async fn eight_commands_and_a_lost_waiter_share_one_durable_answer() {
+async fn eight_commands_and_a_lost_waiter_share_one_change() {
     let fixture = Fixture::new();
     let broker = fixture.broker();
     let caller = fixture.caller(&fixture.chat);
@@ -303,7 +330,8 @@ async fn eight_commands_and_a_lost_waiter_share_one_durable_answer() {
                 .await,
         );
         assert_eq!(reopened.id, id);
-        assert_eq!(reopened.answer, repeated.answer);
+        assert_eq!(reopened.state, CallState::Made);
+        assert!(reopened.answer.is_none());
     }
     assert_eq!(fixture.sends(), 1);
     assert_eq!(
@@ -581,6 +609,91 @@ async fn decline_and_a_lost_waiter_never_dispatch_a_change_without_approval() {
     assert_eq!(fixture.sends(), 1);
 }
 
+#[tokio::test]
+async fn only_printing_an_explicit_terminal_lookup_consumes_the_pending_note() {
+    let fixture = Fixture::new();
+    let broker = fixture.broker();
+    let caller = fixture.caller(&fixture.chat);
+    let command = request("development", "one", "finished", false);
+    let id = command.id;
+    let (answer, printed) = broker
+        .clone()
+        .answers_with_receipt(caller.clone(), command)
+        .await;
+    assert_eq!(page(answer).state, CallState::Made);
+    assert!(printed.is_none());
+
+    let find_notes = || {
+        fixture
+            .workspace()
+            .pending_connector_change_notes(&fixture.chat)
+            .unwrap()
+    };
+    let (answer, printed) = broker
+        .clone()
+        .answers_with_receipt(caller.clone(), result(id))
+        .await;
+    assert_eq!(page(answer).state, CallState::Made);
+    drop(printed);
+    assert_eq!(find_notes().len(), 1);
+
+    let (answer, printed) = broker
+        .clone()
+        .answers_with_receipt(caller, result(id))
+        .await;
+    assert_eq!(page(answer).state, CallState::Made);
+    broker.acknowledge_result(printed.unwrap()).unwrap();
+    assert!(find_notes().is_empty());
+    assert_eq!(fixture.sends(), 1);
+}
+
+#[tokio::test]
+async fn connector_shutdown_keeps_inflight_success_or_records_an_unconfirmed_outcome() {
+    for (grace, expected, note) in [
+        (Duration::from_secs(10), CallState::Made, "made."),
+        (Duration::ZERO, CallState::NotConfirmed, "not confirmed."),
+    ] {
+        let fixture = Fixture::new();
+        let broker = fixture.broker();
+        let command = request("development", "one", "hold reply", false);
+        let id = command.id;
+        let waiting = tokio::spawn(
+            broker
+                .clone()
+                .answers(fixture.caller(&fixture.chat), command),
+        );
+        fixture.arrived().await;
+
+        let shutdown = tokio::task::spawn_blocking(move || broker.shutdown_with_grace(grace));
+        assert!(
+            matches!(waiting.await.unwrap(), AppReply::Error { code, .. } if code == "inactive_session")
+        );
+        if !grace.is_zero() {
+            fixture.service.release.add_permits(1);
+        }
+        shutdown.await.unwrap().unwrap();
+        let reopened = fixture.workspace();
+        let owner = fixture.owner(&fixture.chat);
+        assert_eq!(
+            reopened
+                .connector_change_result(&owner, id)
+                .unwrap()
+                .unwrap()
+                .state,
+            expected,
+        );
+        let notes = reopened
+            .pending_connector_change_notes(&fixture.chat)
+            .unwrap();
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].1.contains(note));
+        assert_eq!(fixture.sends(), 1);
+        if grace.is_zero() {
+            fixture.service.release.add_permits(1);
+        }
+    }
+}
+
 #[test]
 fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
     let fixture = Fixture::new();
@@ -690,7 +803,18 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
     drop(workspace);
 
     Workspace::restore(&fixture.path, &backup).unwrap();
-    let workspace = fixture.workspace();
+    let mut workspace = fixture.workspace();
+    assert!(
+        workspace
+            .finish_connector_change(
+                sending.id,
+                &owner,
+                ChangeEnd::Made {
+                    link: Some("https://fixture.example.test/stale".into())
+                },
+            )
+            .is_err()
+    );
     let items = workspace.chat_snapshot(&fixture.chat, 30).unwrap().items;
     let steps: Vec<_> = items
         .into_iter()
@@ -717,4 +841,201 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
             .unwrap()
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn an_unprinted_change_reply_is_available_only_until_the_broker_restarts() {
+    let fixture = Fixture::new();
+    let call = fixture.caller(&fixture.chat);
+    let request = request(
+        "development",
+        "one",
+        "keep this reply out of the Workspace",
+        false,
+    );
+    let id = request.id;
+    let in_memory = page(
+        fixture
+            .broker()
+            .answers(call.clone(), request.clone())
+            .await,
+    );
+    assert_eq!(in_memory.answer.as_deref(), Some(UNPRINTED_REPLY));
+    assert_eq!(in_memory.state, CallState::Made);
+
+    let mut workspace = fixture.workspace();
+    let backup = fixture._folder.path().join("private-reply.backup");
+    assert!(
+        !workspace
+            .export()
+            .unwrap()
+            .to_string()
+            .contains(UNPRINTED_REPLY)
+    );
+    workspace.backup(&backup).unwrap();
+    for path in [
+        &fixture.path,
+        &fixture.path.with_file_name("workspace.sqlite3-wal"),
+        &backup,
+    ] {
+        if path.exists() {
+            let bytes = std::fs::read(path).unwrap();
+            assert!(
+                !bytes
+                    .windows(UNPRINTED_REPLY.len())
+                    .any(|bytes| bytes == UNPRINTED_REPLY.as_bytes())
+            );
+        }
+    }
+
+    let reopened = fixture.broker();
+    for pickup in [result(id), request] {
+        let recorded = page(reopened.clone().answers(call.clone(), pickup).await);
+        assert_eq!(recorded.id, id);
+        assert_eq!(recorded.state, CallState::Made);
+        assert_eq!(recorded.link, in_memory.link);
+        assert!(recorded.answer.is_none());
+    }
+    assert_eq!(fixture.sends(), 1);
+}
+
+#[tokio::test]
+async fn a_busy_workspace_does_not_lose_a_received_change_confirmation() {
+    let fixture = Fixture::new();
+    let opened = Arc::new(Semaphore::new(0));
+    let broker = fixture.broker_with_workspace({
+        let opened = opened.clone();
+        move || {
+            opened.add_permits(1);
+            Ok(())
+        }
+    });
+    let call = fixture.caller(&fixture.chat);
+    let request = request("development", "one", "hold reply", false);
+    let id = request.id;
+    let waiting = tokio::spawn(broker.clone().answers(call.clone(), request));
+    fixture.arrived().await;
+
+    let path = fixture.path.clone();
+    let owner = fixture.owner(&fixture.chat);
+    let (locked, wait_locked) = tokio::sync::oneshot::channel();
+    let (release, wait_release) = std::sync::mpsc::channel();
+    let lock = tokio::task::spawn_blocking(move || {
+        let mut workspace = Workspace::open(&path).unwrap();
+        let contender = NewChange {
+            id: Uuid::new_v4(),
+            owner,
+            turn_id: String::new(),
+            participant_id: None,
+            agent_id: None,
+            advice_lead_chat_id: None,
+            connector: DEVELOPMENT_CONNECTOR,
+            tool: "update_note",
+            fingerprint: [0; 32],
+            place: "competing place".into(),
+            target: "Competing call".into(),
+            again: false,
+        };
+        assert!(matches!(
+            workspace
+                .open_connector_change(&contender, || {
+                    locked.send(()).unwrap();
+                    wait_release.recv().unwrap();
+                    false
+                })
+                .unwrap(),
+            ChangeStart::Unavailable
+        ));
+    });
+    wait_locked.await.unwrap();
+    // Opening, claiming, and looking up the pending result each acquire a guard.
+    let admitted = tokio::time::timeout(Duration::from_secs(5), opened.acquire_many(3))
+        .await
+        .unwrap()
+        .unwrap();
+    admitted.forget();
+    fixture.service.release.add_permits(1);
+    fixture.service.answered.notified().await;
+    // Keep the lock through the first completion attempt. A second guard proves a retry.
+    let retried = tokio::time::timeout(Duration::from_secs(5), opened.acquire_many(2)).await;
+    release.send(()).unwrap();
+    lock.await.unwrap();
+    assert!(
+        retried.is_ok(),
+        "completion never retried under Workspace contention"
+    );
+
+    let outcome = page(
+        tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .unwrap()
+            .unwrap(),
+    );
+    assert_eq!(outcome.state, CallState::Made);
+    assert_eq!(outcome.answer.as_deref(), Some("Applied change 1"));
+    assert_eq!(fixture.sends(), 1);
+    let snapshot = fixture
+        .workspace()
+        .chat_snapshot(&fixture.chat, 30)
+        .unwrap();
+    assert_eq!(
+        snapshot
+            .items
+            .iter()
+            .filter(|item| matches!(item, ChatItem::Tool(tool)
+        if tool.name == CHANGE_STEP_RECORD && tool.state == ChatToolState::Completed))
+            .count(),
+        1
+    );
+    assert_eq!(
+        page(broker.answers(call, result(id)).await).state,
+        CallState::Made
+    );
+}
+
+#[tokio::test]
+async fn a_permanent_completion_failure_is_reported_without_retrying_transport() {
+    let fixture = Fixture::new();
+    let opened = Arc::new(Semaphore::new(0));
+    let failures = Arc::new(AtomicUsize::new(0));
+    let broker = fixture.broker_with_workspace({
+        let opened = opened.clone();
+        let failures = failures.clone();
+        let attempts = AtomicUsize::new(0);
+        move || {
+            let attempt = attempts.fetch_add(1, Ordering::SeqCst);
+            opened.add_permits(1);
+            if attempt == 3 {
+                failures.fetch_add(1, Ordering::SeqCst);
+                Err(ticketd_core::Error::Chat("private fixture failure".into()))
+            } else {
+                Ok(())
+            }
+        }
+    });
+    let call = fixture.caller(&fixture.chat);
+    let request = request("development", "one", "hold reply", false);
+    let id = request.id;
+    let waiting = tokio::spawn(broker.clone().answers(call.clone(), request));
+    fixture.arrived().await;
+    let admitted = tokio::time::timeout(Duration::from_secs(5), opened.acquire_many(3))
+        .await
+        .unwrap()
+        .unwrap();
+    admitted.forget();
+    fixture.service.release.add_permits(1);
+    let outcome = tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(&outcome, AppReply::Error { code, .. } if code == "workspace_error"));
+    assert!(!format!("{outcome:?}").contains("private fixture failure"));
+    assert_eq!(fixture.sends(), 1);
+    assert_eq!(failures.load(Ordering::SeqCst), 1);
+    let record = fixture
+        .workspace()
+        .connector_change_result(&fixture.owner(&fixture.chat), id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.state, CallState::Waiting);
 }

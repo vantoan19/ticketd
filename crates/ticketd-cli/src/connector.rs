@@ -154,7 +154,7 @@ pub fn run(
     command.step.clone_from(&origin.call_id);
     let id = match &action {
         ConnectorAction::Result { id, .. } => *id,
-        _ => command.id,
+        ConnectorAction::Call { .. } | ConnectorAction::Tools { .. } => command.id,
     };
     if matches!(action, ConnectorAction::Call { .. }) {
         let mut stderr = std::io::stderr().lock();

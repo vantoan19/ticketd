@@ -100,7 +100,10 @@ pub fn connector_call(step: ticketd_core::connector_calls::CallStep, change: boo
     Call {
         verb: if change {
             "change"
-        } else if matches!(step.tool.as_str(), "search_notes" | "list_issues") {
+        } else if matches!(
+            step.tool.as_str(),
+            "search_notes" | "list_issues" | "search_issues"
+        ) {
             "search"
         } else {
             "read"

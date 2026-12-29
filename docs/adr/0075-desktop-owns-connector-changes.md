@@ -27,6 +27,10 @@ another send.
 Only evidence of non-delivery permits a result of **not made**. An ambiguous
 reply or an interrupted send stays **not confirmed**. A terminal transaction
 records the outcome, its Chat Step, and a pending summary for later delivery.
+After receiving a reply, the broker retries a busy terminal transaction under
+the original Workspace generation. Service reply text shares the desktop's
+bounded in-memory cache with read replies. The stored outcome and link remain
+available after that text expires.
 Desktop startup ends waiting calls as not made and sending calls as not
 confirmed. Restoring a backup treats both open states as not confirmed and
 changes the Workspace generation.

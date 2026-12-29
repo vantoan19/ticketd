@@ -32,7 +32,7 @@ pub(super) const MIGRATION: Migration = Migration {
                  target TEXT NOT NULL, link TEXT, why TEXT,
                  started_at TEXT NOT NULL, ended_at TEXT, sent_at TEXT,
                  generation TEXT, fingerprint BLOB, place TEXT,
-                 answer TEXT, truncated INTEGER, next TEXT,
+                 next TEXT,
                  CHECK (state NOT IN ('waiting','sending') OR
                      (generation IS NOT NULL AND fingerprint IS NOT NULL AND place IS NOT NULL)),
                  CHECK (kind <> 'read' OR state IN ('made','not_made','blocked')),
@@ -98,6 +98,27 @@ pub enum ConnectorApprovalPreview {
     Delete,
 }
 
+pub(super) const LATER_NOTES_MIGRATION: Migration = Migration {
+    id: "connectors.outcome-delivery",
+    requires: &["connectors.changes"],
+    apply: |db| {
+        db.execute_batch(
+            "CREATE TABLE chat_later_note_deliveries (
+                attempt_id TEXT NOT NULL REFERENCES chat_submission_attempts(id) ON DELETE CASCADE,
+                call_id TEXT NOT NULL REFERENCES chat_later_notes(call_id) ON DELETE CASCADE,
+                PRIMARY KEY (attempt_id, call_id)
+             );
+             CREATE INDEX chat_later_note_deliveries_call ON chat_later_note_deliveries(call_id);",
+        )?;
+        Ok(())
+    },
+    tables: &[Table::omitted(
+        "chat_later_note_deliveries",
+        "connector outcome deliveries belong to local call history",
+        Unchanged,
+    )],
+};
+
 /// What the person reviews for one exact invocation. The JSON is the normalized
 /// tool input after defaults, not an abbreviated preview or the original command.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -137,7 +158,7 @@ fn approval_id(call_id: &str) -> String {
     format!("connector-approval:{call_id}")
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ChangeOwner {
     pub chat_id: String,
     pub run_id: Option<String>,
@@ -167,11 +188,10 @@ pub enum ChangeStart {
     Unavailable,
 }
 
+#[derive(Clone)]
 pub enum ChangeEnd {
     Made {
-        answer: String,
         link: Option<String>,
-        truncated: bool,
     },
     Blocked { why: Cow<'static, str>, next: &'static str },
     NotMade {
@@ -189,8 +209,6 @@ pub struct ChangeRecord {
     pub link: Option<String>,
     pub why: Option<String>,
     pub next: Option<String>,
-    pub answer: Option<String>,
-    pub truncated: bool,
 }
 
 const UNKNOWN_NEXT: &str =
@@ -356,7 +374,7 @@ impl Workspace {
         let result = self
             .connection
             .query_row(
-                "SELECT id, state, link, why, next, answer, coalesce(truncated, 0)
+                "SELECT id, state, link, why, next
              FROM connector_calls
              WHERE id = COALESCE((SELECT call_id FROM connector_call_aliases WHERE id = ?1), ?1)
                AND kind <> 'read' AND chat_id = ?2 AND run_id IS ?3 AND generation = ?4",
@@ -373,14 +391,12 @@ impl Workspace {
                         row.get(2)?,
                         row.get(3)?,
                         row.get(4)?,
-                        row.get(5)?,
-                        row.get(6)?,
                     ))
                 },
             )
             .optional()?;
         result
-            .map(|(id, state, link, why, next, answer, truncated)| {
+            .map(|(id, state, link, why, next)| {
                 let state = match state.as_str() {
                     "waiting" | "sending" => CallState::Waiting,
                     "made" => CallState::Made,
@@ -396,8 +412,6 @@ impl Workspace {
                     link,
                     why,
                     next,
-                    answer,
-                    truncated,
                 })
             })
             .transpose()
@@ -416,10 +430,91 @@ impl Workspace {
             .collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Run once before serving commands on desktop startup.
+    /// A printed, explicit result lookup consumes only the note for its recipient.
+    pub fn acknowledge_connector_change_result(
+        &mut self,
+        owner: &ChangeOwner,
+        participant: Option<&str>,
+        id: Uuid,
+    ) -> Result<(), Error> {
+        self.chat_write(|db| {
+            ensure_generation(db, owner)?;
+            db.execute(
+                "DELETE FROM chat_later_notes WHERE call_id IN (
+                    SELECT id FROM connector_calls
+                    WHERE id = ?1 AND chat_id = ?2 AND run_id IS ?3
+                      AND participant_id IS ?4 AND generation = ?5
+                )",
+                params![
+                    id.to_string(),
+                    owner.chat_id,
+                    owner.run_id,
+                    participant,
+                    owner.generation
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Settle unfinished changes at startup or after the shutdown grace period.
     pub fn recover_connector_changes(&mut self) -> Result<(), Error> {
         self.chat_write(|db| recover(db, false))
     }
+}
+
+/// Keep the selection and the submission in one transaction. A rejected or
+/// interrupted submission leaves the note available to the next person's input.
+pub(crate) fn attach_later_notes(
+    db: &Connection,
+    chat_id: &str,
+    participant: Option<&str>,
+    attempt: &str,
+) -> Result<Vec<(String, String)>, Error> {
+    db.execute(
+        "INSERT OR IGNORE INTO chat_later_note_deliveries (attempt_id, call_id)
+         SELECT ?3, notes.call_id FROM chat_later_notes AS notes
+         JOIN connector_calls AS calls ON calls.id = notes.call_id
+         WHERE notes.chat_id = ?1 AND calls.participant_id IS ?2 AND calls.run_id IS NULL",
+        params![chat_id, participant, attempt],
+    )?;
+    read_later_notes(db, attempt)
+}
+
+pub(crate) fn read_later_notes(
+    db: &Connection,
+    attempt: &str,
+) -> Result<Vec<(String, String)>, Error> {
+    let mut query = db.prepare_cached(
+        "SELECT notes.call_id, notes.text FROM chat_later_notes AS notes
+         JOIN chat_later_note_deliveries AS delivery ON delivery.call_id = notes.call_id
+         WHERE delivery.attempt_id = ?1 ORDER BY notes.rowid",
+    )?;
+    Ok(query
+        .query_map([attempt], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+pub(crate) fn settle_later_notes(
+    db: &Connection,
+    chat_id: &str,
+    attempt: &str,
+    received: bool,
+) -> Result<(), Error> {
+    if received {
+        db.execute(
+            "DELETE FROM chat_later_notes WHERE chat_id = ?1 AND call_id IN (
+                SELECT call_id FROM chat_later_note_deliveries WHERE attempt_id = ?2
+            )",
+            params![chat_id, attempt],
+        )?;
+    } else {
+        db.execute(
+            "DELETE FROM chat_later_note_deliveries WHERE attempt_id = ?1",
+            [attempt],
+        )?;
+    }
+    Ok(())
 }
 
 fn ensure_generation(db: &Connection, owner: &ChangeOwner) -> Result<(), Error> {
@@ -503,9 +598,7 @@ pub(crate) fn remember_approval(
 
 struct Terminal {
     state: CallState,
-    answer: Option<String>,
     link: Option<String>,
-    truncated: bool,
     why: Option<Cow<'static, str>>,
     next: Option<&'static str>,
 }
@@ -514,9 +607,7 @@ impl Terminal {
     fn blocked() -> Self {
         Self {
             state: CallState::Blocked,
-            answer: None,
             link: None,
-            truncated: false,
             why: Some(APPROVAL_WHY.into()),
             next: Some(UNKNOWN_NEXT),
         }
@@ -526,15 +617,9 @@ impl Terminal {
 impl From<ChangeEnd> for Terminal {
     fn from(end: ChangeEnd) -> Self {
         match end {
-            ChangeEnd::Made {
-                answer,
-                link,
-                truncated,
-            } => Self {
+            ChangeEnd::Made { link } => Self {
                 state: CallState::Made,
-                answer: Some(answer),
                 link,
-                truncated,
                 why: None,
                 next: None,
             },
@@ -548,17 +633,13 @@ impl From<ChangeEnd> for Terminal {
             },
             ChangeEnd::NotMade { why, next } => Self {
                 state: CallState::NotMade,
-                answer: None,
                 link: None,
-                truncated: false,
                 why: Some(why),
                 next: Some(next),
             },
             ChangeEnd::NotConfirmed { why } => Self {
                 state: CallState::NotConfirmed,
-                answer: None,
                 link: None,
-                truncated: false,
                 why: Some(why),
                 next: Some(UNKNOWN_NEXT),
             },
@@ -572,19 +653,11 @@ fn finish(db: &Connection, id: &str, end: &Terminal) -> Result<(), Error> {
         .query_row(
             &format!(
                 "UPDATE connector_calls SET state = ?2, ended_at = {NOW}, link = ?3, why = ?4,
-                 answer = ?5, truncated = ?6, next = ?7
+                 next = ?5
                  WHERE id = ?1 AND state IN ('waiting','sending') AND kind <> 'read'
                  RETURNING chat_id, turn_id, connector, tool, target"
             ),
-            params![
-                id,
-                state,
-                end.link,
-                end.why,
-                end.answer,
-                end.truncated,
-                end.next
-            ],
+            params![id, state, end.link, end.why, end.next],
             |row| {
                 Ok((
                     row.get::<_, String>(0)?,
@@ -618,7 +691,9 @@ fn finish(db: &Connection, id: &str, end: &Terminal) -> Result<(), Error> {
             state: match end.state {
                 CallState::Made => ChatToolState::Completed,
                 CallState::NotConfirmed => ChatToolState::Unknown,
-                _ => ChatToolState::Failed,
+                CallState::NotMade | CallState::Blocked | CallState::Waiting => {
+                    ChatToolState::Failed
+                }
             },
             output: None,
         },
@@ -690,12 +765,12 @@ fn recover(db: &Connection, restored: bool) -> Result<(), Error> {
     Ok(())
 }
 
-pub(crate) fn end_restored(db: &mut Connection) -> Result<(), Error> {
+pub(crate) fn end_restored(db: &Connection) -> Result<(), Error> {
     // Earlier backups may have the read ledger but no durable changes.
     if !crate::backup::table_exists(db, "chat_later_notes")? {
         return Ok(());
     }
-    let tx = db.transaction()?;
+    let tx = crate::write_scope::begin_immediate(db)?;
     recover(&tx, true)?;
     tx.commit()?;
     Ok(())

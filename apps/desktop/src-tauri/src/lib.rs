@@ -939,10 +939,17 @@ pub fn run() -> Result<(), tauri::Error> {
                 sources.shutdown();
             }
             app.state::<html_preview::PreviewHost>().shutdown();
+            if let Some(channel) = app.try_state::<app_channel::AppChannelServer>() {
+                channel.shutdown();
+            }
             if let Some(connectors) =
                 app.try_state::<std::sync::Arc<ticketd_connectors::reads::ReadBroker>>()
+                && let Err(error) = connectors.shutdown()
             {
-                connectors.shutdown();
+                tracing::warn!(
+                    error_kind = error.kind().code(),
+                    "could not settle connector changes at shutdown"
+                );
             }
             terminal::shutdown(app);
             browser::shutdown(app);

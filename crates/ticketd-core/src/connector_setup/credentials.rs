@@ -35,7 +35,9 @@ impl From<KeychainError> for ConnectorCredentialError {
     fn from(error: KeychainError) -> Self {
         match error {
             KeychainError::Missing => Self::SignInAgain,
-            _ => Self::NotNow(error.guidance()),
+            KeychainError::Locked | KeychainError::Failed => Self::NotNow(error.guidance()),
+            #[cfg(any(target_os = "linux", test))]
+            KeychainError::Unavailable => Self::NotNow(error.guidance()),
         }
     }
 }
@@ -256,30 +258,34 @@ impl LinearCredentials {
                 )
             })?;
         self.check_current()?;
-        let stored = StoredBrowserGrant::parse(&self.keys.read(self.reference)?)?;
+        let mut stored = StoredBrowserGrant::parse(&self.keys.read(self.reference)?)?;
         if stored.ended {
             return Err(ConnectorCredentialError::SignInAgain);
         }
-        let mut grant = stored.grant;
-        let still_valid = |now| access_valid_for(&grant, now, 0);
-        match refused {
-            Some(previous) if previous != grant.access_token && still_valid(unix_now()) => {
-                return Ok(grant);
-            }
-            None if access_valid_for(&grant, unix_now(), 60) => return Ok(grant),
-            _ => (),
+        if !stored.access_refused
+            && refused.is_some_and(|previous| previous == stored.grant.access_token)
+        {
+            stored.access_refused = true;
+            self.store(&stored)?;
+        }
+        let grant = &mut stored.grant;
+        let still_valid = |now| access_valid_for(grant, now, 0);
+        if !stored.access_refused
+            && (refused.is_some() && still_valid(unix_now())
+                || access_valid_for(grant, unix_now(), 60))
+        {
+            return Ok(stored.grant);
         }
         if grant.refresh_token.is_none() {
-            if refused.is_none() && still_valid(unix_now()) {
-                return Ok(grant);
-            }
-            if refused.is_some() {
-                self.end_grant(grant)?;
-            }
-            return Err(ConnectorCredentialError::SignInAgain);
+            return if !stored.access_refused && still_valid(unix_now()) {
+                Ok(stored.grant)
+            } else {
+                Err(ConnectorCredentialError::SignInAgain)
+            };
         }
-        match oauth::refresh(&self.address, &grant) {
+        match oauth::refresh(&self.address, grant) {
             Ok(rotated) => {
+                stored.access_refused &= rotated.access_token == grant.access_token;
                 grant.access_token = rotated.access_token;
                 if let Some(refresh_token) = rotated.refresh_token {
                     grant.refresh_token = Some(refresh_token);
@@ -287,38 +293,32 @@ impl LinearCredentials {
                 grant.expires_at = rotated
                     .expires_in
                     .and_then(|lifetime| unix_now().checked_add(lifetime));
-                self.store(&grant)?;
-                if refused.is_some_and(|previous| previous == grant.access_token)
-                    || !access_valid_for(&grant, unix_now(), 0)
-                {
+                self.store(&stored)?;
+                if stored.access_refused || !access_valid_for(&stored.grant, unix_now(), 0) {
                     return Err(RETRY_LATER);
                 }
-                Ok(grant)
+                Ok(stored.grant)
             }
             Err(oauth::RefreshError::InvalidGrant) => {
                 self.keys.delete(self.reference)?;
                 Err(ConnectorCredentialError::SignInAgain)
             }
             Err(oauth::RefreshError::InvalidClient) => {
-                self.end_grant(grant)?;
+                stored.ended = true;
+                self.store(&stored)?;
                 Err(ConnectorCredentialError::SignInAgain)
             }
-            Err(oauth::RefreshError::Temporary) if refused.is_none() && still_valid(unix_now()) => {
-                Ok(grant)
+            Err(oauth::RefreshError::Temporary)
+                if !stored.access_refused && still_valid(unix_now()) =>
+            {
+                Ok(stored.grant)
             }
             Err(oauth::RefreshError::Temporary) => Err(RETRY_LATER),
         }
     }
 
-    fn store(&self, grant: &BrowserGrant) -> Result<(), ConnectorCredentialError> {
+    fn store(&self, grant: &StoredBrowserGrant) -> Result<(), ConnectorCredentialError> {
         self.replace(serde_json::to_string(grant).map_err(|_| RETRY_LATER)?)
-    }
-
-    fn end_grant(&self, grant: BrowserGrant) -> Result<(), ConnectorCredentialError> {
-        self.replace(
-            serde_json::to_string(&StoredBrowserGrant { grant, ended: true })
-                .map_err(|_| RETRY_LATER)?,
-        )
     }
 
     fn replace(&self, value: String) -> Result<(), ConnectorCredentialError> {
@@ -335,6 +335,8 @@ pub(super) struct StoredBrowserGrant {
     pub(super) grant: BrowserGrant,
     #[serde(default)]
     ended: bool,
+    #[serde(default)]
+    access_refused: bool,
 }
 
 impl StoredBrowserGrant {
@@ -344,7 +346,8 @@ impl StoredBrowserGrant {
 
     pub(super) fn needs_sign_in(&self) -> bool {
         self.ended
-            || (self.grant.refresh_token.is_none() && !access_valid_for(&self.grant, unix_now(), 0))
+            || (self.grant.refresh_token.is_none()
+                && (self.access_refused || !access_valid_for(&self.grant, unix_now(), 0)))
     }
 }
 

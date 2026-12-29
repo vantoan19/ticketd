@@ -2,6 +2,7 @@
 
 use std::sync::Condvar;
 
+use ticketd_core::FailureKind;
 use ticketd_core::connector_calls::{
     ChangeEnd, ChangeOwner, ChangeRecord, ChangeStart, ConnectorApproval, ConnectorApprovalPreview,
     NewChange,
@@ -89,7 +90,7 @@ impl Changes {
         ActiveChange(self.active.clone())
     }
 
-    pub(super) fn wait_for_shutdown(&self) {
+    pub(super) fn wait_for_shutdown(&self, grace: Duration) {
         let count = self
             .active
             .count
@@ -98,7 +99,7 @@ impl Changes {
         let _idle = self
             .active
             .idle
-            .wait_timeout_while(count, Duration::from_secs(10), |count| *count != 0);
+            .wait_timeout_while(count, grace, |count| *count != 0);
     }
 
     pub(super) fn tools(&self) -> Vec<ReadTool> {
@@ -113,6 +114,23 @@ impl Changes {
     pub(super) fn reviewed_tools(&self) -> Vec<ReviewedConnectorTool> {
         let Some(lane) = &self.lane else { return Vec::new() };
         self.tools().iter().map(|tool| tool.reviewed(lane.server.kind(tool.tool))).collect()
+    }
+}
+
+struct ChangeBody {
+    answer: String,
+    truncated: bool,
+}
+
+pub(super) struct CachedReply {
+    owner: ChangeOwner,
+    pub(super) finished: Instant,
+    body: Result<ChangeBody, ()>,
+}
+
+impl CachedReply {
+    pub(super) fn bytes(&self) -> usize {
+        self.body.as_ref().map_or(0, |body| body.answer.len())
     }
 }
 
@@ -256,6 +274,7 @@ impl ReadBroker {
         };
         self.wait_change(&admission, generation, id, 0, reused)
             .await
+            .0
     }
 
     async fn run_change(
@@ -328,7 +347,7 @@ impl ReadBroker {
         };
 
         let end = match result {
-            Ok(Ok(Ok(reply))) => reply_outcome(reply).await,
+            Ok(Ok(Ok(reply))) => self.reply_outcome(id, &owner, reply).await,
             Ok(Ok(Err(error))) if error.code == "blocked" => ChangeEnd::Blocked {
                 why: error.why,
                 next: error.next,
@@ -347,15 +366,39 @@ impl ReadBroker {
                 next: "Check the Workspace before making a new call.",
             },
         };
-        let save =
-            tokio::task::spawn_blocking(move || store()?.finish_connector_change(id, &owner, end))
-                .await;
-        match save {
+        // The transport is finished. Only retry the terminal transaction. Each
+        // attempt takes a fresh guard and rechecks the original generation inside it.
+        let save = tokio::task::spawn_blocking({
+            let owner = owner.clone();
+            let shutdown = self.shutdown.clone();
+            move || loop {
+                let result = store().and_then(|mut workspace| {
+                    let deadline = Instant::now() + Duration::from_millis(100);
+                    workspace.try_chat_write_before(
+                        Duration::from_millis(100),
+                        deadline,
+                        |workspace| workspace.finish_connector_change(id, &owner, end.clone()),
+                    )
+                });
+                if !matches!(&result, Err(error @ ticketd_core::Error::Database(_))
+                    if error.kind() == FailureKind::WorkspaceLocked)
+                    || *shutdown.borrow()
+                {
+                    break result;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        })
+        .await;
+        match &save {
             Ok(Ok(())) => {}
             Ok(Err(error)) => tracing::warn!(
                 call_id = %id, error_kind = error.kind().code(), "could not save connector change outcome"
             ),
             Err(_) => tracing::warn!(call_id = %id, "could not save connector change outcome"),
+        }
+        if !matches!(save, Ok(Ok(()))) {
+            self.cache_change_reply(id, owner, Err(()));
         }
         drop(lane_permit);
         self.changes.completed.send_replace(());
@@ -368,77 +411,118 @@ impl ReadBroker {
         id: Uuid,
         from: usize,
         reused: bool,
-    ) -> AppReply {
+    ) -> (AppReply, Option<ResultReceipt>) {
         let owner = owner(&admission.caller, generation);
         let mut completed = self.changes.completed.subscribe();
         let mut shutdown = self.shutdown.subscribe();
         let result = async {
             loop {
                 let store = self.open_workspace.clone();
-                let owner = owner.clone();
+                let result_owner = owner.clone();
                 let result = tokio::task::spawn_blocking(move || {
-                    store()?.connector_change_result(&owner, id)
+                    store()?.connector_change_result(&result_owner, id)
                 })
                 .await;
                 if !admission.is_current() || *self.shutdown.borrow() {
-                    return app_error(ReadError::stopped());
+                    return (app_error(ReadError::stopped()), None);
                 }
                 match result {
-                    Ok(Ok(Some(record))) if record.state != CallState::Waiting => {
-                        return reply(change_page(record, from, reused, id));
+                    Ok(Ok(Some(record))) => {
+                        let calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+                        let cached = calls
+                            .change_replies
+                            .get(&record.id)
+                            .filter(|cached| cached.owner == owner);
+                        if record.state != CallState::Waiting {
+                            let body = cached.and_then(|cached| cached.body.as_ref().ok());
+                            let receipt = ResultReceipt {
+                                owner: owner.clone(),
+                                participant_id: admission.caller.participant_id.clone(),
+                                id: record.id,
+                            };
+                            let answer = reply(change_page(record, body, from, reused, id));
+                            let printed =
+                                matches!(answer, AppReply::Success { .. }).then_some(receipt);
+                            return (answer, printed);
+                        }
+                        if cached.is_some_and(|cached| cached.body.is_err()) {
+                            return (
+                                AppReply::error(
+                                    "workspace_error",
+                                    "Could not save this change's outcome. Check the item in the service before trying again.",
+                                ),
+                                None,
+                            );
+                        }
                     }
-                    Ok(Ok(Some(_))) => {}
-                    Ok(Ok(None)) => return unavailable(),
-                    _ => return workspace_error(),
+                    Ok(Ok(None)) => return (unavailable(), None),
+                    _ => return (workspace_error(), None),
                 }
                 if completed.changed().await.is_err() {
-                    return workspace_error();
+                    return (workspace_error(), None);
                 }
             }
         };
         tokio::select! {
             biased;
-            _ = shutdown.wait_for(|ended| *ended) => app_error(ReadError::stopped()),
+            _ = shutdown.wait_for(|ended| *ended) => (app_error(ReadError::stopped()), None),
             outcome = tokio::time::timeout(WAIT_FOR_RESULT, result) => {
                 outcome.unwrap_or_else(|_| {
                     if !admission.is_current() || *self.shutdown.borrow() {
-                        app_error(ReadError::stopped())
+                        (app_error(ReadError::stopped()), None)
                     } else {
-                        reply(CallPage::waiting(id))
+                        (reply(CallPage::waiting(id)), None)
                     }
                 })
             }
         }
     }
-}
 
-async fn reply_outcome(reply: ChangeReply) -> ChangeEnd {
-    match tokio::time::timeout(READ_DEADLINE, reply).await {
-        Ok(Ok(ReadAnswer { text, link, .. })) => {
-            let (answer, truncated) = bound_answer(text);
-            ChangeEnd::Made {
-                answer,
-                link,
-                truncated,
+    async fn reply_outcome(&self, id: Uuid, owner: &ChangeOwner, reply: ChangeReply) -> ChangeEnd {
+        match tokio::time::timeout(READ_DEADLINE, reply).await {
+            Ok(Ok(ReadAnswer { text, link, .. })) => {
+                let (answer, truncated) = bound_answer(text);
+                self.cache_change_reply(id, owner.clone(), Ok(ChangeBody { answer, truncated }));
+                ChangeEnd::Made { link }
             }
+            Ok(Err(_)) => ChangeEnd::NotConfirmed {
+                why: "The service did not confirm this change.".into(),
+            },
+            Err(_) => ChangeEnd::NotConfirmed {
+                why: "The service did not confirm this change within five minutes.".into(),
+            },
         }
-        Ok(Err(_)) => ChangeEnd::NotConfirmed {
-            why: "The service did not confirm this change.".into(),
-        },
-        Err(_) => ChangeEnd::NotConfirmed {
-            why: "The service did not confirm this change within five minutes.".into(),
-        },
+    }
+
+    fn cache_change_reply(&self, id: Uuid, owner: ChangeOwner, body: Result<ChangeBody, ()>) {
+        let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+        calls.change_replies.insert(
+            id,
+            CachedReply {
+                owner,
+                finished: Instant::now(),
+                body,
+            },
+        );
+        calls.prune(0);
     }
 }
 
-fn change_page(record: ChangeRecord, from: usize, reused: bool, requested: Uuid) -> CallPage {
-    let (answer, more) = page_answer(record.answer.as_deref(), from);
+fn change_page(
+    record: ChangeRecord,
+    body: Option<&ChangeBody>,
+    from: usize,
+    reused: bool,
+    requested: Uuid,
+) -> CallPage {
+    let body = body.filter(|_| record.state == CallState::Made);
+    let (answer, more) = page_answer(body.map(|body| body.answer.as_str()), from);
     CallPage {
         id: record.id,
         state: record.state,
         link: record.link,
         more,
-        truncated: record.truncated.then_some(true),
+        truncated: body.filter(|body| body.truncated).map(|_| true),
         why: record.why,
         next: record.next.or_else(|| {
             more.map(|offset| format!("ticketd connector result {} --from {offset}", record.id))

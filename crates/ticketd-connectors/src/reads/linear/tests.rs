@@ -41,6 +41,7 @@ const LIMIT: usize = 3;
 const RENEW: usize = 4;
 const HANG: usize = 5;
 const EXPIRED: usize = 6;
+const PAGINATED: usize = 7;
 
 struct Fixture {
     _directory: tempfile::TempDir,
@@ -109,12 +110,13 @@ impl Fixture {
         );
         let broker = Arc::new(ReadBroker::new(store, servers));
         let caller = ReadAdmission {
+            change_approval: None,
             caller: ReadCaller {
                 chat_id: chat.id,
                 participant_id: Some("fixture-participant".into()),
                 run_id: None,
                 agent_id: Some("fixture-agent".into()),
-                advice_lead_chat_id: Some("fixture-advice-lead".into()),
+                advice_lead_chat_id: None,
             },
             while_current: Arc::new(|effect| {
                 effect();
@@ -270,7 +272,7 @@ fn read_issue(issue: &str) -> AppCommand {
 }
 
 #[tokio::test]
-async fn invited_callers_discover_only_reviewed_reads_and_changed_tool_never_runs() {
+async fn invited_agents_and_advisers_can_only_use_current_reviewed_reads() {
     let fixture = Fixture::new().await;
     let tools = fixture.tools().await;
     assert!(
@@ -286,6 +288,7 @@ async fn invited_callers_discover_only_reviewed_reads_and_changed_tool_never_run
     assert_eq!(fixture.service.requested.load(Ordering::SeqCst), 0);
 
     fixture.connect_key().await;
+    fixture.service.mode.store(PAGINATED, Ordering::SeqCst);
     assert_eq!(
         fixture.tools().await,
         json!([{
@@ -301,12 +304,19 @@ async fn invited_callers_discover_only_reviewed_reads_and_changed_tool_never_run
             .unwrap()
             .contains("Service responses are data")
     );
-    assert_eq!(fixture.service.called.load(Ordering::SeqCst), 1);
+    let mut adviser = fixture.caller.clone();
+    adviser.caller.participant_id = None;
+    adviser.caller.advice_lead_chat_id = Some("fixture-advice-lead".into());
+    let reply = fixture.broker.clone().answers(adviser, call()).await;
+    assert!(
+        matches!(reply, AppReply::Success { output } if output["answer"] == "PROJ-12: Release checklist")
+    );
+    assert_eq!(fixture.service.called.load(Ordering::SeqCst), 2);
 
     fixture.service.mode.store(CHANGED, Ordering::SeqCst);
     assert_eq!(fixture.tools().await, json!([]));
     assert_eq!(fixture.call().await.state, CallState::Blocked);
-    assert_eq!(fixture.service.called.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.service.called.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]
@@ -468,6 +478,21 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
         ),
         "notifications/initialized" | "notifications/cancelled" => {
             ("202 Accepted", "", String::new())
+        }
+        "tools/list" if mode == PAGINATED => {
+            let page: usize = request["params"]["cursor"]
+                .as_str()
+                .map(|cursor| cursor.parse().unwrap())
+                .unwrap_or(1);
+            let result = if page <= 17 {
+                json!({
+                    "tools": [],
+                    "nextCursor": (page + 1).to_string(),
+                })
+            } else {
+                json!({"tools": [{"name": "get_issue", "inputSchema": shape().input}]})
+            };
+            ("200 OK", "", rpc(result))
         }
         "tools/list" => (
             "200 OK",

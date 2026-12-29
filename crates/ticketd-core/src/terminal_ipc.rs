@@ -249,9 +249,8 @@ pub fn read_endpoint_metadata(path: &Path) -> Option<TerminalEndpointMetadata> {
     load_endpoint_metadata(path).ok()
 }
 
-pub(crate) fn load_endpoint_metadata(
-    path: &Path,
-) -> Result<TerminalEndpointMetadata, TerminalIpcError> {
+/// Reads endpoint metadata and distinguishes an incompatible desktop from a missing endpoint.
+pub fn load_endpoint_metadata(path: &Path) -> Result<TerminalEndpointMetadata, TerminalIpcError> {
     let bytes = fs::read(path).map_err(|_| TerminalIpcError::DesktopNotRunning)?;
     let metadata: TerminalEndpointMetadata =
         serde_json::from_slice(&bytes).map_err(|_| TerminalIpcError::DesktopNotRunning)?;

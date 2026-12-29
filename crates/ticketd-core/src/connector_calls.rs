@@ -7,6 +7,7 @@ pub use changes::{
     ChangeEnd, ChangeOwner, ChangeRecord, ChangeStart, ConnectorApproval, ConnectorApprovalPreview,
     NewChange,
 };
+pub(crate) use changes::{attach_later_notes, read_later_notes, settle_later_notes};
 
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -55,6 +56,7 @@ pub(crate) const STORAGE: Storage = Storage {
             )],
         },
         changes::MIGRATION,
+        changes::LATER_NOTES_MIGRATION,
         policy::MIGRATION,
     ],
 };

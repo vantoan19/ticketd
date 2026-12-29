@@ -4075,8 +4075,14 @@ impl Supervisor {
                 {
                     before_write();
                 }
-                let Some(receipt) =
-                    core.record_chat_dispatch(chat, message_id, attempt, dispatch, note.as_ref())?
+                let Some(receipt) = core.record_chat_dispatch_with_connector_outcomes(
+                    chat,
+                    message_id,
+                    attempt,
+                    dispatch,
+                    note.as_ref(),
+                    (!unattended_run).then_some(runtime_participant.as_deref()),
+                )?
                 else {
                     return Ok(PreparedDispatch::Skipped);
                 };
@@ -4106,10 +4112,11 @@ impl Supervisor {
                     agent,
                     address,
                     chat_admission,
+                    receipt.connector_outcomes,
                 )))
             })
             .await;
-        let (message, attachments, shared, guide, agent, address, chat_admission) = match recorded {
+        let prepared = match recorded {
             Ok(PreparedDispatch::Ready(recorded)) => recorded,
             Ok(PreparedDispatch::NeedsNewTurn) if self.stop_revision == stop_revision => {
                 return DispatchProgress::NeedsNewTurn;
@@ -4155,6 +4162,8 @@ impl Supervisor {
             Err(HostError::Working) => return DispatchProgress::WorkspaceBusy,
             Err(_) => return DispatchProgress::Finished,
         };
+        let (message, attachments, shared, guide, agent, address, chat_admission, outcomes) =
+            prepared;
         // Settle a recorded attempt as unsent if its context cannot be prepared.
         // Anything this input would have used stays for the next one.
         let (guide, agent) = match guide.and_then(|guide| Ok((guide, agent?))) {
@@ -4231,6 +4240,13 @@ impl Supervisor {
             Vec::new()
         };
         let finished_note = self.finished_note(&finished);
+        let connector_outcomes = (!outcomes.is_empty()).then(|| {
+            let mut text = String::from("From ticketd: Pending connector outcomes.");
+            for (id, outcome) in outcomes {
+                text.push_str(&format!("\n- {outcome} Call ID: {id}."));
+            }
+            text
+        });
         // Context, selected history and ticketd's notes go to the harness with the input;
         // the stored message stays the person's own words.
         let ticketd_block = [
@@ -4244,6 +4260,7 @@ impl Supervisor {
             note.as_ref().map(|note| note.text.as_str()),
             finished_note.as_deref(),
             shared.as_deref(),
+            connector_outcomes.as_deref(),
         ]
         .into_iter()
         .flatten()

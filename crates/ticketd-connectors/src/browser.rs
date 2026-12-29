@@ -9,7 +9,9 @@ use std::{
 use oauth2::{TokenResponse, basic::BasicTokenType};
 use rmcp::transport::auth::{AuthorizationManager, AuthorizationRequest, AuthorizationSession};
 use ticketd_core::{
-    connector_setup::{BrowserClientAuth, BrowserGrant, BrowserSignInError},
+    connector_setup::{
+        BrowserClientAuth, BrowserGrant, BrowserSignInError, secure_browser_endpoint,
+    },
     loopback::{Loopback, LoopbackError},
 };
 use tracing::{instrument::WithSubscriber, subscriber::NoSubscriber};
@@ -46,9 +48,10 @@ impl BrowserSignIn {
         address: &str,
         client_metadata_url: Option<&str>,
     ) -> Result<Self, BrowserSignInError> {
-        let base = Url::parse(address).map_err(|_| BrowserSignInError::InsecurePage)?;
-        let allow_local = is_loopback(&base);
-        secure_url(address, allow_local)?;
+        let secure_url = |endpoint: &str| {
+            secure_browser_endpoint(address, endpoint).ok_or(BrowserSignInError::InsecurePage)
+        };
+        let base = secure_url(address)?;
         let loopback = Loopback::bind().map_err(|_| BrowserSignInError::Unavailable)?;
         let redirect = loopback.redirect_uri();
         let mut manager = AuthorizationManager::new(base)
@@ -62,10 +65,10 @@ impl BrowserSignIn {
             return Err(BrowserSignInError::RequiresKey);
         }
         let metadata = resolution.metadata;
-        secure_url(&metadata.authorization_endpoint, allow_local)?;
-        secure_url(&metadata.token_endpoint, allow_local)?;
+        secure_url(&metadata.authorization_endpoint)?;
+        secure_url(&metadata.token_endpoint)?;
         if let Some(issuer) = &metadata.issuer {
-            secure_url(issuer, allow_local)?;
+            secure_url(issuer)?;
         }
         let supports_cimd = metadata
             .additional_fields
@@ -78,7 +81,7 @@ impl BrowserSignIn {
             .additional_fields
             .get("revocation_endpoint")
             .and_then(serde_json::Value::as_str)
-            .filter(|endpoint| secure_url(endpoint, allow_local).is_ok())
+            .filter(|endpoint| secure_url(endpoint).is_ok())
             .map(str::to_owned);
         let secret_post = metadata
             .additional_fields
@@ -102,7 +105,7 @@ impl BrowserSignIn {
             let Some(registration) = registration else {
                 return Err(BrowserSignInError::RequiresKey);
             };
-            secure_url(&registration, allow_local)?;
+            secure_url(&registration)?;
             let scopes: Vec<_> = scopes.iter().map(String::as_str).collect();
             let registered = manager
                 .register_client("ticketd", redirect, &scopes)
@@ -117,7 +120,7 @@ impl BrowserSignIn {
         let session = AuthorizationSession::new(manager, request)
             .await
             .map_err(|_| BrowserSignInError::UnexpectedReply)?;
-        let authorization_url = secure_url(session.get_authorization_url(), allow_local)?;
+        let authorization_url = secure_url(session.get_authorization_url())?;
         let resource = single_query_parameter(&authorization_url, "resource")
             .ok_or(BrowserSignInError::UnexpectedReply)?;
         if single_query_parameter(&authorization_url, "state").is_none() {
@@ -248,31 +251,6 @@ fn single_query_parameter(url: &Url, field: &str) -> Option<String> {
     let mut values = url.query_pairs().filter(|(key, _)| key == field);
     let (_, value) = values.next()?;
     values.next().is_none().then(|| value.into_owned())
-}
-
-fn secure_url(address: &str, allow_local: bool) -> Result<Url, BrowserSignInError> {
-    let url = Url::parse(address).map_err(|_| BrowserSignInError::InsecurePage)?;
-    let local = is_loopback(&url);
-    if url.has_host()
-        && url.username().is_empty()
-        && url.password().is_none()
-        && url.fragment().is_none()
-        && (url.scheme() == "https" && (!local || allow_local)
-            || url.scheme() == "http" && local && allow_local)
-    {
-        Ok(url)
-    } else {
-        Err(BrowserSignInError::InsecurePage)
-    }
-}
-
-fn is_loopback(url: &Url) -> bool {
-    match url.host() {
-        Some(url::Host::Domain("localhost")) => true,
-        Some(url::Host::Ipv4(address)) => address.is_loopback(),
-        Some(url::Host::Ipv6(address)) => address.is_loopback(),
-        _ => false,
-    }
 }
 
 #[cfg(test)]

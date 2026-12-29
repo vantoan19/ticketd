@@ -27,15 +27,14 @@ use ticketd_core::connector_setup::{
 use super::{
     Input, OpenWorkspace, PreparedRead, ReadAnswer, ReadError, ReadPermit, ReadServer, ReadTool,
 };
-use crate::{Linear, Server, ToolKind};
+use crate::{
+    Linear, Server, ToolKind,
+    linear::{RESPONSE_LIMIT, TOOL_COUNT_LIMIT, TOOL_PAGE_LIMIT},
+};
 use transport::GuardedClient;
 
 pub const CONNECTOR: &str = "linear";
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_PAGES: usize = 16;
-const MAX_TOOLS: usize = 2048;
-const MAX_INVENTORY_BYTES: usize = 2 * 1024 * 1024;
-const MAX_RESPONSE: usize = 16 * 1024 * 1024;
 
 struct KnownRead {
     name: &'static str,
@@ -44,6 +43,11 @@ struct KnownRead {
 }
 
 const READS: &[KnownRead] = &[
+    KnownRead {
+        name: "search_issues",
+        description: "Search for Linear issues",
+        target: "issues",
+    },
     KnownRead {
         name: "list_issues",
         description: "Search for Linear issues",
@@ -80,6 +84,10 @@ const READS: &[KnownRead] = &[
         target: "a team",
     },
 ];
+
+pub(crate) fn is_reviewed_tool(name: &str) -> bool {
+    READS.iter().any(|tool| tool.name == name)
+}
 
 impl KnownRead {
     fn offered(&self, input: Value) -> ReadTool {
@@ -131,11 +139,11 @@ impl LinearRead {
         let inventory_changed = Arc::new(AtomicBool::new(false));
         let mut config = StreamableHttpClientTransportConfig::with_uri(self.address.clone())
             .auth_header(secret.access_token())
-            .max_json_response_size(MAX_RESPONSE)
-            .max_sse_event_size(MAX_RESPONSE)
+            .max_json_response_size(RESPONSE_LIMIT)
+            .max_sse_event_size(RESPONSE_LIMIT)
             .max_error_response_size(0)
             .reinit_on_expired_session(false);
-        config.retry_config = Arc::new(NeverRetry);
+        config.retry_config = Arc::new(NeverRetry::default());
         let client = Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -374,18 +382,18 @@ async fn inventory(line: &RunningService<RoleClient, InventoryClient>) -> Result
     let mut cursor = None;
     let mut tools = Vec::new();
     let mut bytes = 0;
-    for _ in 0..MAX_PAGES {
+    for _ in 0..TOOL_PAGE_LIMIT {
         let params = cursor
             .take()
             .map(|cursor| rmcp::model::PaginatedRequestParams::default().with_cursor(Some(cursor)));
         let page = line.list_tools(params).await.map_err(service_fault)?;
-        if page.tools.len() > MAX_TOOLS - tools.len() {
+        if page.tools.len() > TOOL_COUNT_LIMIT - tools.len() {
             return Err(unexpected().into());
         }
         let size = serde_json::to_vec(&page.tools)
             .map_err(|_| unexpected())?
             .len();
-        if size > MAX_INVENTORY_BYTES - bytes {
+        if size > RESPONSE_LIMIT - bytes {
             return Err(unexpected().into());
         }
         bytes += size;
