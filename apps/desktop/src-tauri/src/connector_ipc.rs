@@ -2,15 +2,19 @@
 
 use std::sync::Arc;
 
-use ticketd_connectors::reads::{ReadAdmission, ReadBroker, ReadCaller};
+use ticketd_connectors::reads::{ReadAdmission, ReadBroker, ReadCaller, ReadServer, linear};
 
 use crate::{app_channel::AppPart, terminal::registry::OpenWorkspaceFn};
 
 pub(crate) fn broker(open_workspace: OpenWorkspaceFn) -> Arc<ReadBroker> {
-    let servers = Default::default();
+    let servers = [(
+        linear::CONNECTOR,
+        Arc::new(linear::LinearRead::new(open_workspace.clone())) as Arc<dyn ReadServer>,
+    )]
+    .into();
     #[cfg(debug_assertions)]
     let servers = {
-        use ticketd_connectors::reads::{ReadServer, development::Development};
+        use ticketd_connectors::reads::development::Development;
         use ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR;
 
         let mut servers: std::collections::HashMap<_, Arc<dyn ReadServer>> = servers;

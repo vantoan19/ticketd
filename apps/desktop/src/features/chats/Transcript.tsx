@@ -1,3 +1,4 @@
+import { ChatConnectorRecovery } from "@/features/chats/ChatConnectorRecovery";
 import { ConnectorMark } from "@/features/settings/plugins/PluginsPicture";
 import { NoteSentence } from "@/features/chats/note-receipt";
 import { BoardChatContext } from "@/features/chats/board-chat";
@@ -1450,6 +1451,9 @@ export const StepRow = memo(function StepRow({
         <p className="chat-fine chat-step-alert" role="alert">
           {failure}
         </p>
+      )}
+      {call?.connector === "linear" && call.recovery && (
+        <ChatConnectorRecovery recovery={call.recovery} />
       )}
       {open && (detail || diffExpandable) && (
         <StepDetail id={id} step={step} harness={harness} />

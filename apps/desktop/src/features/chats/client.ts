@@ -468,6 +468,7 @@ export const ticketdCallSchema = z.object({
   ]),
   words: z.array(ticketdWordSchema),
   connector: z.string().optional(),
+  recovery: z.enum(["connect", "sign_in_again"]).optional(),
 });
 export type TicketdCall = z.infer<typeof ticketdCallSchema>;
 

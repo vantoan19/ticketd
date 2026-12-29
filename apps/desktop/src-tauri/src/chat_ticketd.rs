@@ -17,6 +17,17 @@ pub struct Call {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connector: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<ConnectorRecovery>,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectorRecovery {
+    Connect,
+    SignInAgain,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -75,6 +86,7 @@ fn call(verb: &'static str, words: Vec<Word>) -> Option<Call> {
         verb,
         words,
         connector: None,
+        recovery: None,
     })
 }
 
@@ -82,16 +94,21 @@ fn call(verb: &'static str, words: Vec<Word>) -> Option<Call> {
 pub fn connector_read(step: ticketd_core::connector_calls::CallStep) -> Call {
     let name = match step.connector.as_str() {
         ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR => "Development",
+        "linear" => "Linear",
         other => other,
     };
     Call {
-        verb: if step.tool == "search_notes" {
+        verb: if matches!(step.tool.as_str(), "search_notes" | "list_issues") {
             "search"
         } else {
             "read"
         },
         words: vec![text(&step.target), text("in"), text(name)],
         connector: Some(step.connector),
+        recovery: step.recovery.map(|recovery| match recovery {
+            ticketd_core::connector_calls::ReadRecovery::Connect => ConnectorRecovery::Connect,
+            ticketd_core::connector_calls::ReadRecovery::SignInAgain => ConnectorRecovery::SignInAgain,
+        }),
     }
 }
 
@@ -303,6 +320,7 @@ pub fn sentences_with_output(calls: &[Vec<String>], output: Option<&str>) -> Opt
                 .unwrap_or_else(|| Call {
                     verb: "run",
                     connector: None,
+        recovery: None,
                     words: vec![code(&ticketd_chat_host::step_kind::ticketd_command(args))],
                 })
         })
