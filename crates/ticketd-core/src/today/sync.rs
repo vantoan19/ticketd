@@ -167,10 +167,13 @@ pub(crate) fn validate(record: &SyncRecord) -> Result<(), Error> {
             validate_todo(&tick.snapshot)?;
         }
         SyncKind::ReviewDecision => {
-            if let Some(day) = text(&record.fields, "deferred_until") {
-                if day.parse::<NaiveDate>().is_err() || dismissed(record) {
-                    return Err(invalid("the review decision has an invalid deferral"));
-                }
+            if text(&record.fields, "deferred_until").is_some_and(|day| {
+                dismissed(record)
+                    || !day
+                        .parse::<NaiveDate>()
+                        .is_ok_and(|date| date.to_string() == day)
+            }) {
+                return Err(invalid("the review decision has an invalid deferral"));
             }
         }
         _ => return Err(invalid("expected a Today record")),
