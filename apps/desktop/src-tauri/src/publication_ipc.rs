@@ -1,0 +1,137 @@
+//! Commands to publish with the identity admitted by the app channel.
+
+use std::sync::Arc;
+
+use ticketd_chat_host::{ApprovalDecision, CallerAdmission};
+use ticketd_core::{
+    Error,
+    app_channel::{AppCommand, AppReply},
+    source::{PublicationCaller, PublicationCommand, PublicationError},
+};
+
+use crate::{
+    app_channel::AppPart, chats::Chats, source_commands::SourceRegistry,
+    terminal::registry::OpenWorkspaceFn,
+};
+
+pub(crate) fn part(store: OpenWorkspaceFn, registry: SourceRegistry, chats: Arc<Chats>) -> AppPart {
+    AppPart::new(PublicationCommand::PART, move |admission, command| {
+        let (store, registry, chats) = (store.clone(), registry.clone(), chats.clone());
+        async move { answer(store, registry, chats, admission, command).await }
+    })
+}
+
+async fn answer(
+    store: OpenWorkspaceFn,
+    registry: SourceRegistry,
+    chats: Arc<Chats>,
+    admission: CallerAdmission,
+    command: AppCommand,
+) -> AppReply {
+    let Some(command) = PublicationCommand::from_command(&command) else {
+        return AppReply::error("invalid_request", "Malformed publication command.");
+    };
+    let reference = command.reference.clone();
+    let identity = admission.identity();
+    let caller = PublicationCaller {
+        chat_id: identity.chat_id.clone(),
+        run_id: identity.run_id.clone(),
+        agent_id: identity.agent_id.clone(),
+    };
+    let preparation = tokio::task::spawn_blocking({
+        let store = store.clone();
+        move || {
+            let engine = registry.engine()?;
+            let workspace = store()?;
+            let start =
+                workspace.prepare_command_publication(&engine, &registry, command, caller)?;
+            Ok::<_, Error>((engine, start))
+        }
+    })
+    .await;
+    let (engine, start) = match preparation {
+        Ok(Ok(prepared)) => prepared,
+        Ok(Err(error)) => {
+            refuse_automation(&chats, &admission, &error);
+            return failed(&reference, error);
+        }
+        Err(_) => {
+            return AppReply::error("workspace_unavailable", "Could not prepare publication.");
+        }
+    };
+    if let Some(approval) = start.approval {
+        let answer = match chats.started_host() {
+            Some(host) => host
+                .ask_connector_approval(admission.clone(), approval)
+                .await
+                .ok(),
+            None => None,
+        };
+        if answer != Some(ApprovalDecision::Allow) {
+            return AppReply::error(
+                "publication_declined",
+                "Linear publication was declined or its approval expired.",
+            );
+        }
+    }
+    let asked = start.publication.approval_required();
+    let dispatch = admission.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        store()?.publish_admitted_command(&engine, start.publication, move |write| {
+            if asked {
+                dispatch.with_original_stops(write).is_ok()
+            } else {
+                dispatch.with_admission(write).is_ok()
+            }
+        })
+    })
+    .await;
+    match result {
+        Ok(Ok(published)) => match serde_json::to_value(published) {
+            Ok(output) => AppReply::Success { output },
+            Err(_) => AppReply::error(
+                "invalid_reply",
+                "Could not report the publication result. Review the ticket in ticketd.",
+            ),
+        },
+        Ok(Err(error)) => {
+            refuse_automation(&chats, &admission, &error);
+            failed(&reference, error)
+        }
+        Err(_) => AppReply::error(
+            "publication_interrupted",
+            format!(
+                "Could not report the publication result. Run `ticketd source resolve {reference}` to check the attempt."
+            ),
+        ),
+    }
+}
+
+fn refuse_automation(chats: &Chats, admission: &CallerAdmission, error: &Error) {
+    if admission.identity().run_id.is_some()
+        && matches!(
+            error,
+            Error::ConnectorSignIn(_)
+                | Error::Source(ticketd_core::source::SourceError::NotSent(_))
+                | Error::Publication(PublicationError::Failed {
+                    source: ticketd_core::source::SourceError::NotSent(_),
+                    ..
+                })
+        )
+        && let Some(host) = chats.started_host()
+    {
+        host.refuse_unattended_connector(admission, format!("Linear · create issue. {error}"));
+    }
+}
+
+fn failed(reference: &str, error: Error) -> AppReply {
+    let message = if matches!(
+        error,
+        Error::Publication(PublicationError::Unresolved { .. })
+    ) {
+        format!("{error}. Run `ticketd source resolve {reference}` to review the open attempt.")
+    } else {
+        error.to_string()
+    };
+    AppReply::error(error.diagnostic_name(), message)
+}

@@ -411,6 +411,7 @@ async fn a_deadline_before_writing_is_a_definite_no_send() {
                 deadline: Some(Instant::now()),
                 source_id: None,
                 approval: None,
+                fence: None,
                 sent: false,
             },
             false,
@@ -2167,6 +2168,7 @@ async fn a_pipe_that_becomes_writable_after_replacement_cannot_accept_an_old_req
             b"\n",
             Some(&approval),
             AsyncInstant::now() + Duration::from_secs(15),
+            None,
         )
         .await
     });
@@ -2816,3 +2818,28 @@ fn command_add_discloses_saved_keys_and_never_accepts_a_different_connection() {
 }
 
 mod refresh_approvals;
+
+#[tokio::test]
+async fn a_revoked_publication_fence_hands_no_bytes_to_the_source_program() {
+    use super::super::publication::PublicationFence;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let (mut program, mut source) = tokio::io::duplex(128);
+    let fence: PublicationFence =
+        Arc::new(|_| Err(SourceError::NotSent("the simulated Chat stopped".into())));
+    assert!(matches!(
+        process::write_request(
+            &mut program,
+            b"publish issue\n",
+            None,
+            tokio::time::Instant::now() + Duration::from_secs(1),
+            Some(&fence),
+        )
+        .await,
+        Err(process::Fault::Approval(SourceError::NotSent(_)))
+    ));
+    program.shutdown().await.unwrap();
+    let mut received = Vec::new();
+    source.read_to_end(&mut received).await.unwrap();
+    assert!(received.is_empty());
+}

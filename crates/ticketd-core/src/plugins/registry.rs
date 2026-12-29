@@ -47,7 +47,7 @@ pub struct ApprovedPlugin {
     #[serde(skip)]
     pub installed: PathBuf,
     #[serde(skip)]
-    pub(super) generation: Uuid,
+    pub(crate) generation: Uuid,
 }
 
 impl ApprovedPlugin {
@@ -290,20 +290,14 @@ impl PluginRegistry {
         Ok(approval)
     }
 
-    pub(crate) fn program_approval_current(&self, plugin: &str, revision: &str) -> bool {
-        self.program_record(plugin, revision).is_ok()
-    }
-
-    pub(super) fn program_generation_current(
+    pub(crate) fn program_approval_current(
         &self,
         plugin: &str,
         revision: &str,
         generation: Uuid,
     ) -> bool {
-        self.program_approval_current(plugin, revision)
-            && self
-                .program_record(plugin, revision)
-                .is_ok_and(|record| record.package == generation)
+        self.program_record(plugin, revision)
+            .is_ok_and(|record| record.package == generation)
     }
 
     /// The most recent complete listing for this approved server. Callers may

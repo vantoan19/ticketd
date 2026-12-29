@@ -7,7 +7,7 @@ use crate::{
     Error, Workspace,
     connector_calls::{ReviewedConnectorTool, policy},
     keys::{self, Key, KeychainError},
-    plugins::{ApprovedPlugin, PluginRegistry, ServerEntry, SignInField},
+    plugins::{ApprovedPlugin, PluginRegistry, ProgramPreview, ServerEntry, SignInField},
 };
 
 use super::{
@@ -45,6 +45,8 @@ pub struct FolderConnectorView {
     pub asks: &'static str,
     pub sign_in: PluginConnectorSignIn,
     pub sign_in_fields: Vec<SignInField>,
+    pub program: Option<ProgramPreview>,
+    pub program_stopped: bool,
     pub uses_browser: bool,
     pub status: PluginConnectorStatus,
     pub account: Option<PluginConnectorAccount>,
@@ -157,6 +159,8 @@ impl Workspace {
                 PluginConnectorSignIn::ApiKey
             },
             sign_in_fields: server.sign_in_fields.clone(),
+            program: server.program.clone(),
+            program_stopped: false,
             uses_browser: false,
             status,
             account: (status == PluginConnectorStatus::Connected
@@ -284,7 +288,7 @@ impl Workspace {
                         Ok(current.into_references())
                     })
                     .map_err(|_| ConnectorFailure::Damaged)?
-                    .ok_or_else(|| ConnectorFailure::Changed.into())?
+                    .ok_or(ConnectorFailure::Changed)?
             },
         )?;
         let server = pending

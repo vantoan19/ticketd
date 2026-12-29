@@ -737,7 +737,7 @@ impl Workspace {
     }
 }
 
-fn read_allowed(
+pub(crate) fn read_allowed(
     db: &Connection,
     key: &ConnectorToolKey,
     chat: &str,

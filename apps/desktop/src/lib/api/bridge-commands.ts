@@ -491,6 +491,7 @@ export type BridgeCommand =
   | "restore_workspace"
   | "retain_draft"
   | "retry_artifact_attempt"
+  | "retry_program_connector"
   | "retry_review_handoff"
   | "retry_workspace_open"
   | "review_handoff_status"

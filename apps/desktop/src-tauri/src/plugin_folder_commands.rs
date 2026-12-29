@@ -8,7 +8,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use ticketd_connectors::{FolderRemote, reads::ReadBroker};
 use ticketd_core::{
     connector_setup::{ConnectorId, FolderConnectorView},
-    plugins::{ApprovedPlugin, Folder, FolderError, PluginRegistry, PreparedPlugin, ServerEntry},
+    plugins::{
+        ApprovedPlugin, Folder, FolderError, PluginRegistry, PreparedPlugin, Purpose, ServerEntry,
+    },
 };
 use uuid::Uuid;
 
@@ -49,7 +51,10 @@ pub(crate) fn connector_views(
     let mut views = Vec::new();
     for plugin in plugins {
         for entry in &plugin.folder.servers {
-            views.push(workspace.folder_connector_view(&plugin, entry)?);
+            let mut view = workspace.folder_connector_view(&plugin, entry)?;
+            view.program_stopped = entry.program().is_some()
+                && registry.program_stopped(&plugin.folder.name, &entry.name, Purpose::Tools);
+            views.push(view);
         }
     }
     Ok(views)
@@ -78,13 +83,17 @@ pub(crate) fn register_approved(
 ) -> Result<(), BridgeFailure> {
     for plugin in registry.list().map_err(failure)? {
         for entry in &plugin.folder.servers {
-            register(
+            if register(
                 broker,
                 registry,
                 plugin.clone(),
                 entry.clone(),
                 changes_recovered,
-            )?;
+            )
+            .is_err()
+            {
+                tracing::warn!("could not load an approved plugin connector");
+            }
         }
     }
     Ok(())
@@ -162,20 +171,13 @@ fn plugin_folder_approve(
     id: Uuid,
     sources: State<'_, SourceRegistry>,
     operations: State<'_, PluginFolderOperations>,
-    broker: State<'_, Arc<ReadBroker>>,
-    changes: State<'_, FolderChanges>,
 ) -> Result<ApprovedPlugin, BridgeFailure> {
     let mut pending = operations.prepared.lock()?;
     if pending.as_ref().map(|(id, _)| *id) != Some(id) {
         return Err(BridgeFailure::rejected("Choose the plugin folder again."));
     }
     let (_, prepared) = pending.take().ok_or("Choose the plugin folder again.")?;
-    let registry = sources.plugins();
-    let result = registry.add(prepared).map_err(failure)?;
-    for entry in &result.folder.servers {
-        register(&broker, &registry, result.clone(), entry.clone(), changes.0)?;
-    }
-    Ok(result)
+    sources.plugins().add(prepared).map_err(failure)
 }
 
 #[tauri::command]

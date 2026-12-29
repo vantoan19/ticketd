@@ -84,12 +84,12 @@ impl ExtensionSource {
         &self,
         by: Asking<'a>,
         call: impl FnOnce(ConnectionParams<'a>) -> Call<'a>,
-        deadline: Option<std::time::Instant>,
+        send: Option<super::publication::PublicationSend>,
     ) -> Result<T, SourceError> {
         if let Some(refresh) = by.refresh {
             refresh.check()?;
         }
-        self.request_with_keys(by, by.connection.keys()?, call, deadline)
+        self.request_with_keys(by, by.connection.keys()?, call, send)
     }
 
     fn request_with_keys<'a, T: DeserializeOwned>(
@@ -97,7 +97,7 @@ impl ExtensionSource {
         by: Asking<'a>,
         keys: &BTreeMap<String, SourceKey>,
         call: impl FnOnce(ConnectionParams<'a>) -> Call<'a>,
-        deadline: Option<std::time::Instant>,
+        send: Option<super::publication::PublicationSend>,
     ) -> Result<T, SourceError> {
         if let Some(refresh) = by.refresh {
             refresh.check()?;
@@ -121,7 +121,7 @@ impl ExtensionSource {
             call,
             by.refresh,
             &keys.values().map(|key| key.expose()).collect::<Vec<_>>(),
-            deadline,
+            send,
         )
     }
 
@@ -249,7 +249,10 @@ impl TicketSource for ExtensionSource {
                 connection,
                 request: Cow::Borrowed(new.request),
             },
-            new.until,
+            Some(super::publication::PublicationSend {
+                deadline: new.until,
+                fence: new.fence.cloned(),
+            }),
         )?;
         verify_issue_timestamps(&issue, true)?;
         Ok(issue)

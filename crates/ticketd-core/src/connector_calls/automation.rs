@@ -393,7 +393,7 @@ fn connector_added(db: &Connection, agent: &str, connector: &str) -> Result<bool
     )?)
 }
 
-pub(super) fn allowed(
+pub(crate) fn allowed(
     db: &Connection,
     chat: &str,
     run: &str,

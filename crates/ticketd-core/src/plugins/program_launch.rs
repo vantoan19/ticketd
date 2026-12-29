@@ -82,6 +82,12 @@ fn resolve(command: &str, root: &Path, path: &OsStr) -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "could not find the plugin command"))
 }
 
+#[cfg(test)]
+pub(super) fn terminal_path() -> OsString {
+    std::env::var_os("PATH").unwrap_or_default()
+}
+
+#[cfg(not(test))]
 pub(super) fn terminal_path() -> OsString {
     let terminal = terminal::cached_terminal_path();
     #[cfg(windows)]
