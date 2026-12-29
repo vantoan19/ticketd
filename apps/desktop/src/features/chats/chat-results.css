@@ -116,7 +116,7 @@
 }
 
 @container chat-ticket-results (max-width: 440px) {
-  [data-chat-result-row] {
+  [data-chat-results] [data-chat-result-row] {
     display: grid;
     grid-template-columns: 16px auto minmax(0, 1fr);
     column-gap: 10px;
