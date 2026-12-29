@@ -1112,13 +1112,22 @@ fn an_unfinished_run_without_a_ticket_stays_in_inbox_attention_until_dismissed()
     assert!(workspace.inbox_attention().unwrap().entries[0].run_needs_you);
     workspace.set_inbox_read(&[entry.id], true).unwrap();
     assert!(workspace.inbox_attention().unwrap().entries[0].run_needs_you);
-    workspace.dismiss_automation_run(&started.id).unwrap();
+    workspace
+        .set_run_attention_dismissed(&started.id, true)
+        .unwrap();
     assert!(!workspace.inbox_attention().unwrap().entries[0].run_needs_you);
     assert!(
         workspace
             .run_automation_again_if_waiting(&started.id)
             .is_err()
     );
+    assert!(
+        workspace
+            .set_run_attention_dismissed(&started.id, false)
+            .unwrap()
+            .needs_you
+    );
+    workspace.dismiss_automation_run(&started.id).unwrap();
     workspace.upkeep(Some(&expired)).unwrap();
     assert!(workspace.inbox_attention().unwrap().entries.is_empty());
 }

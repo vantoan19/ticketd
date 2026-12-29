@@ -4984,19 +4984,44 @@ impl Workspace {
 
     /// Acknowledge one ending. A stale row cannot dismiss a newer turn.
     pub fn dismiss_chat_turn_attention(&mut self, id: &str, turn_id: &str) -> Result<(), Error> {
+        self.change_chat_turn_attention(id, turn_id, true, false)
+    }
+
+    /// Change one ending's attention while that exact ending is still current.
+    pub fn set_chat_turn_attention_dismissed(
+        &mut self,
+        id: &str,
+        turn_id: &str,
+        dismissed: bool,
+    ) -> Result<(), Error> {
+        self.change_chat_turn_attention(id, turn_id, dismissed, true)
+    }
+
+    fn change_chat_turn_attention(
+        &mut self,
+        id: &str,
+        turn_id: &str,
+        dismissed: bool,
+        must_match: bool,
+    ) -> Result<(), Error> {
         self.chat_write(|connection| {
             let changed = connection.execute(
                 "UPDATE chats SET attention_dismissed_through = (
-                    SELECT position FROM chat_turns WHERE id = ?2 AND chat_id = ?1
+                    SELECT CASE WHEN ?3 THEN position ELSE position - 1 END
+                    FROM chat_turns WHERE id = ?2 AND chat_id = ?1
                  )
                  WHERE id = ?1 AND trashed = 0 AND EXISTS (
                      SELECT 1 FROM chat_turns turn WHERE turn.id = ?2 AND turn.chat_id = ?1
-                       AND turn.state <> 'active' AND turn.position > attention_dismissed_through
+                       AND turn.state <> 'active'
+                       AND CASE WHEN ?3 THEN turn.position > attention_dismissed_through
+                           ELSE turn.position = attention_dismissed_through AND archived = 0 END
                        AND NOT EXISTS (SELECT 1 FROM chat_turns newer WHERE newer.chat_id = ?1 AND newer.position > turn.position)
                  )",
-                params![id, turn_id],
+                params![id, turn_id, dismissed],
             )?;
-            if changed != 0 {
+            if changed == 0 && must_match {
+                return Err(invalid("the Chat's attention changed"));
+            } else if changed != 0 {
                 log(connection, id, "chat", id)?;
                 trim(connection, id)?;
             }
@@ -6041,6 +6066,37 @@ impl Workspace {
             )?;
             trim(connection, chat_id)?;
             read_message(connection, message_id)?.ok_or_else(|| invalid("saved input is missing"))
+        })
+    }
+
+    /// Restore the decision prompt while the discarded attempt is still the
+    /// latest input. Restoring the prompt never submits the message.
+    pub fn undo_discard_uncertain_chat_submission(
+        &mut self,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<(), Error> {
+        self.chat_write(|connection| {
+            let message = require_input(connection, chat_id, message_id)?;
+            let attempt = message
+                .open_question()
+                .filter(|attempt| attempt.decision == Some(ChatDeliveryDecision::Discarded))
+                .ok_or_else(|| Error::ChatSubmissionUnresolved(message_id.to_owned()))?;
+            let has_newer_input: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM chat_messages WHERE chat_id = ?1
+                    AND position > ?2 AND role = 'user')",
+                params![chat_id, message.position],
+                |row| row.get(0),
+            )?;
+            if has_newer_input {
+                return Err(invalid("the Chat has newer input"));
+            }
+            connection.execute(
+                "UPDATE chat_submission_attempts SET decision = NULL WHERE id = ?1",
+                [&attempt.id],
+            )?;
+            log(connection, chat_id, "message", message_id)?;
+            Ok(())
         })
     }
 

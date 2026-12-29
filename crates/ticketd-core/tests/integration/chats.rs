@@ -2506,6 +2506,13 @@ fn a_person_closes_uncertain_delivery_without_rewriting_what_was_observed() {
         input
     };
     let discarded = uncertain(&mut workspace, "first", "a1");
+    workspace
+        .discard_uncertain_chat_submission(&chat.id, &discarded.id)
+        .unwrap();
+    workspace
+        .undo_discard_uncertain_chat_submission(&chat.id, &discarded.id)
+        .unwrap();
+    assert!(message(&workspace, &chat, &discarded.id).awaits_decision());
     let resent = uncertain(&mut workspace, "second", "a2");
     assert!(message(&workspace, &chat, &resent.id).awaits_decision());
 
@@ -2519,6 +2526,11 @@ fn a_person_closes_uncertain_delivery_without_rewriting_what_was_observed() {
         Some(ChatDeliveryDecision::Discarded)
     );
     assert!(!after.awaits_decision() && !after.queued);
+    assert!(
+        workspace
+            .undo_discard_uncertain_chat_submission(&chat.id, &discarded.id)
+            .is_err()
+    );
     // Decided once: it can be neither decided again nor submitted as if it were queued.
     assert!(
         workspace
