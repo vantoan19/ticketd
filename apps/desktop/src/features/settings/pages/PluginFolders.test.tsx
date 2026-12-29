@@ -168,6 +168,107 @@ test("choosing a folder discloses its publisher, address and tools before approv
   ).toBeTruthy();
 });
 
+test.each(["no sign-in", "an API key"])(
+  "Add and Connect explain program access and conditional key risk with %s",
+  async (signInMethod) => {
+    const usesKey = signInMethod === "an API key";
+    const fields = usesKey
+      ? [{ key: "api_key", title: "Harbor API key", help: null, secret: true }]
+      : [];
+    const program = {
+      command: "npx",
+      args: ["-y", "harbor-mcp@1.2.0"],
+      cwd: origin,
+      downloads_code: true,
+    };
+    const programDirectory = {
+      ...directory,
+      folder: {
+        ...directory.folder,
+        servers: [
+          {
+            ...directory.folder.servers[0],
+            type: "stdio",
+            address: null,
+            sign_in: fields.map((field) => field.key),
+            sign_in_fields: fields,
+            program,
+          },
+        ],
+      },
+    };
+    const programConnector = {
+      ...connector,
+      sign_in: usesKey ? "api_key" : "none_required",
+      sign_in_fields: fields,
+      program,
+    };
+    let added = false;
+    vi.mocked(open).mockResolvedValue(origin);
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      switch (command) {
+        case "list_plugin_connectors":
+          return added ? [programConnector] : [];
+        case "list_plugin_folders":
+          return added ? [programDirectory] : [];
+        case "plugin_folder_prepare":
+          return { ...programDirectory, id: "preview-program" };
+        case "plugin_folder_approve":
+          added = true;
+          return programDirectory;
+        case "list_program_source_sign_ins":
+          return [];
+        default:
+          throw new Error(command);
+      }
+    });
+
+    render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Choose folder…" }),
+    );
+    const review = within(
+      await screen.findByRole("dialog", { name: "Add Harbor?" }),
+    );
+    expect(
+      review.getByText(
+        /runs a program on this computer as you, with access to your files and the network/,
+      ),
+    ).toBeTruthy();
+    expect(
+      review.getByText(
+        /If this program uses a key, an agent that runs commands could read it/,
+      ),
+    ).toBeTruthy();
+    expect(review.getByText(/A command downloads code/)).toBeTruthy();
+    fireEvent.click(review.getByRole("button", { name: "Add plugin" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Connect Harbor CRM" }),
+    );
+    const signIn = within(
+      screen.getByRole("dialog", { name: "Connect Harbor CRM" }),
+    );
+    expect(
+      signIn.getByText(
+        /runs a program on this computer as you, with access to your files and the network/,
+      ),
+    ).toBeTruthy();
+    expect(
+      signIn.getByText(
+        /If this program uses a key, an agent that runs commands could read it/,
+      ),
+    ).toBeTruthy();
+    expect(signIn.getByText(/A command downloads code/)).toBeTruthy();
+    if (usesKey) {
+      expect(signIn.getByLabelText("Harbor API key")).toBeTruthy();
+    } else {
+      expect(signIn.getByText(/No sign-in is required/)).toBeTruthy();
+    }
+  },
+);
+
 test("dropping another folder on installed plugins opens its review", async () => {
   vi.stubGlobal("__TAURI_INTERNALS__", {});
   onDragDropEvent.mockResolvedValue(() => undefined);
