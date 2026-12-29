@@ -26,21 +26,31 @@ function ChatNavigation({ narrow }: { narrow: boolean }) {
   const [client] = useState(fixtureChatClient);
   useLayoutEffect(() => {
     mockWindows("main");
-    mockIPC((command, args) => {
-      if (
-        command === "show_ticket" &&
-        args &&
-        "reference" in (args as object)
-      ) {
-        const { reference } = args as { reference: string };
-        return tickets.find((ticket) => ticket.reference === reference);
-      }
-      return bridgeDefault(command);
-    });
+    mockIPC(
+      (command, args) => {
+        if (
+          command === "show_ticket" &&
+          args &&
+          "reference" in (args as object)
+        ) {
+          const { reference } = args as { reference: string };
+          return tickets.find((ticket) => ticket.reference === reference);
+        }
+        return bridgeDefault(command);
+      },
+      { shouldMockEvents: true },
+    );
+    const bridge = window as Window & {
+      __TAURI_INTERNALS__?: { invoke?: unknown };
+    };
+    const mockInvoke = bridge.__TAURI_INTERNALS__?.invoke;
     const stopWidths = installWidthQueries(document.body);
     return () => {
       stopWidths();
-      clearMocks();
+      // The composer's passive cleanup still needs the bridge to unlisten.
+      setTimeout(() => {
+        if (bridge.__TAURI_INTERNALS__?.invoke === mockInvoke) clearMocks();
+      }, 0);
     };
   }, []);
   return (
