@@ -451,6 +451,9 @@ impl Workspace {
         if manifest.histories.is_empty() {
             return Ok(());
         }
+        let root = self.attachment_directory()?;
+        let mut root_created = false;
+        let mut needs_sync = false;
         for (id, listed) in &manifest.histories {
             let Some(history) = listed.readable() else {
                 continue;
@@ -459,8 +462,18 @@ impl Workspace {
                 if revision_id == &history.current || stored.revision.entry.expired_at.is_some() {
                     continue;
                 }
-                match self.fetch_historical_payload(remote, folder, id, stored) {
-                    Ok(()) => {}
+                match self.fetch_historical_payload_deferred(
+                    remote,
+                    folder,
+                    &root,
+                    &mut root_created,
+                    id,
+                    stored,
+                    false,
+                ) {
+                    Ok(renamed) => {
+                        needs_sync |= renamed;
+                    }
                     Err(Error::NotFound(_)) => {}
                     Err(
                         error @ (Error::Attachment(_)
@@ -469,9 +482,17 @@ impl Workspace {
                     ) => {
                         self.report_unavailable_revision(id, &stored.revision, &error)?;
                     }
-                    Err(error) => return Err(error),
+                    Err(error) => {
+                        if needs_sync {
+                            let _ = attachments::sync_directory(&root);
+                        }
+                        return Err(error);
+                    }
                 }
             }
+        }
+        if needs_sync {
+            attachments::sync_directory(&root)?;
         }
         Ok(())
     }
@@ -499,6 +520,31 @@ impl Workspace {
         id: &str,
         stored: &StoredRevision,
     ) -> Result<(), Error> {
+        let root = self.attachment_directory()?;
+        let mut root_created = false;
+        self.fetch_historical_payload_deferred(
+            remote,
+            folder,
+            &root,
+            &mut root_created,
+            id,
+            stored,
+            true,
+        )?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fetch_historical_payload_deferred(
+        &self,
+        remote: &dyn RemoteStorage,
+        folder: &str,
+        root: &std::path::Path,
+        root_created: &mut bool,
+        id: &str,
+        stored: &StoredRevision,
+        sync_now: bool,
+    ) -> Result<bool, Error> {
         let Some(snapshot) = self.recorded_revision_snapshot(id, &stored.revision.entry.id)? else {
             // Report why there is nothing to fetch: the File is gone, or the revision expired.
             attachments::read_attachment(&self.connection, id)?;
@@ -517,40 +563,42 @@ impl Workspace {
             || snapshot.purge_state != crate::AttachmentPurgeState::Retained
             || attachments::validate_attachment_bytes(&self.connection, &snapshot).is_ok()
         {
-            return Ok(());
+            return Ok(false);
         }
-        let root = self.attachment_directory()?;
-        fs::create_dir_all(&root)?;
+        if !*root_created {
+            fs::create_dir_all(root)?;
+            *root_created = true;
+        }
         let stage = tempfile::Builder::new()
             .prefix(".upload-")
-            .tempdir_in(&root)?;
+            .tempdir_in(root)?;
         let bytes = stage.path().join("bytes");
         fs::create_dir(&bytes)?;
         let staged = bytes.join(&snapshot.original_filename);
         let key = RemoteKey::new(RemoteKind::Attachment, &stored.revision.payload_id);
-        let mut output = File::create(&staged)?;
+        let mut output = super::HashingWriter::new(File::create(&staged)?);
         remote.download(folder, &key, &object.version, &mut output)?;
-        output.sync_all()?;
-        drop(output);
-        if digest(&mut File::open(&staged)?)? != (object.sha256.clone(), object.size) {
+        let (file, sha256, received) = output.finish()?;
+        drop(file);
+        if (sha256, received) != (object.sha256.clone(), object.size) {
             return Err(Error::Attachment(
                 "The retrieved file revision failed its integrity check.".into(),
             ));
         }
         // Nothing below may start upload recovery or take this lock again, and the lock is
         // never held across the transfer above.
-        let _lock = attachments::lock_uploads(&root)?;
+        let _lock = attachments::lock_uploads(root)?;
         let latest = match self.recorded_revision_snapshot(id, &stored.revision.entry.id) {
             Ok(Some(latest)) => latest,
             // The File is gone, or the revision expired or is gone, while downloading.
-            Ok(None) | Err(Error::NotFound(_)) => return Ok(()),
+            Ok(None) | Err(Error::NotFound(_)) => return Ok(false),
             Err(error) => return Err(error),
         };
         if latest.locator != snapshot.locator
             || latest.quarantined
             || latest.purge_state != crate::AttachmentPurgeState::Retained
         {
-            return Ok(());
+            return Ok(false);
         }
         if attachments::validate_attachment_bytes(&self.connection, &latest).is_err() {
             let target = root.join(attachment_revisions::payload_directory(
@@ -558,9 +606,13 @@ impl Workspace {
                 &stored.revision.payload_id,
             ));
             fs::rename(stage.path(), target)?;
-            attachments::sync_directory(&root)?;
+            if sync_now {
+                attachments::sync_directory(root)?;
+                return Ok(false);
+            }
+            return Ok(true);
         }
-        Ok(())
+        Ok(false)
     }
 }
 

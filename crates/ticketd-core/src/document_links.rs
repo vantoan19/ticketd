@@ -224,7 +224,8 @@ impl References {
             Self::Numbered => "SELECT id FROM tickets WHERE 'T-' || number = ?1",
         };
         Ok(tx
-            .query_row(sql, [reference], |row| row.get(0))
+            .prepare_cached(sql)?
+            .query_row([reference], |row| row.get(0))
             .optional()?)
     }
 }
@@ -285,15 +286,21 @@ fn index_activity_text(
     references: References,
 ) -> Result<(), Error> {
     index_text(tx, id, body, true, references)?;
+    if !body.contains("T-") && !body.contains('&') {
+        return Ok(());
+    }
     // Backlinks recognize visible ticket references even in link text and
     // decoded Markdown runs; retain those established references here too.
+    let mut insert = tx.prepare_cached(
+        "INSERT OR IGNORE INTO activity_mentions (activity_id, target_id, passage) VALUES (?1, ?2, ?3)",
+    )?;
     for (text, range) in crate::backlinks::text_runs(body) {
         for (at, len) in ticket_references(&text) {
             if let Some(target) = references.ticket_id(tx, &text[at..at + len])? {
                 let offset = body[range.clone()]
                     .find(&text[at..at + len])
                     .map_or(range.start, |n| range.start + n);
-                tx.execute("INSERT OR IGNORE INTO activity_mentions (activity_id, target_id, passage) VALUES (?1, ?2, ?3)", params![id, target, passage(body, offset)])?;
+                insert.execute(params![id, target, passage(body, offset)])?;
             }
         }
     }
@@ -301,20 +308,24 @@ fn index_activity_text(
 }
 
 fn index_numbers(tx: &Connection, id: &str, body: &str, activity: bool) -> Result<(), Error> {
-    tx.execute(
-        "DELETE FROM numeric_mentions WHERE source_id = ?1 AND activity = ?2",
-        params![id, activity],
-    )?;
+    tx.prepare_cached("DELETE FROM numeric_mentions WHERE source_id = ?1 AND activity = ?2")?
+        .execute(params![id, activity])?;
     let runs = crate::backlinks::text_runs(body);
     crate::backlinks::index(tx, id, body, activity, &runs)?;
+    let mut insert = tx.prepare_cached(
+        "INSERT OR IGNORE INTO numeric_mentions(source_id, activity, reference, passage) VALUES (?1, ?2, ?3, ?4)",
+    )?;
     for (text, range) in runs {
         for (at, len) in ticket_references(&text) {
             let reference = &text[at..at + len];
             let offset = body[range.clone()]
                 .find(reference)
                 .map_or(range.start, |n| range.start + n);
-            tx.execute("INSERT OR IGNORE INTO numeric_mentions(source_id, activity, reference, passage) VALUES (?1, ?2, ?3, ?4)", params![id, activity, reference, passage(body, offset)])?;
+            insert.execute(params![id, activity, reference, passage(body, offset)])?;
         }
+    }
+    if !body.contains("ticketd://ticket/") && !body.contains('&') {
+        return Ok(());
     }
     for (event, range) in Parser::new(body).into_offset_iter() {
         if let Event::Start(Tag::Link { dest_url, .. }) = event
@@ -322,7 +333,7 @@ fn index_numbers(tx: &Connection, id: &str, body: &str, activity: bool) -> Resul
                 .strip_prefix("ticketd://ticket/")
                 .filter(|reference| is_ticket_reference(reference))
         {
-            tx.execute("INSERT OR IGNORE INTO numeric_mentions(source_id, activity, reference, passage) VALUES (?1, ?2, ?3, ?4)", params![id, activity, reference, passage(body, range.start)])?;
+            insert.execute(params![id, activity, reference, passage(body, range.start)])?;
         }
     }
     Ok(())
@@ -335,7 +346,7 @@ fn index_text(
     activity: bool,
     references: References,
 ) -> Result<(), Error> {
-    let (delete, insert) = if activity {
+    let (delete, insert_sql) = if activity {
         (
             "DELETE FROM activity_mentions WHERE activity_id = ?1",
             "INSERT OR IGNORE INTO activity_mentions (activity_id, target_id, passage) VALUES (?1, ?2, ?3)",
@@ -346,7 +357,11 @@ fn index_text(
             "INSERT OR IGNORE INTO context_mentions (source_id, target_id, passage) VALUES (?1, ?2, ?3)",
         )
     };
-    tx.execute(delete, [id])?;
+    tx.prepare_cached(delete)?.execute([id])?;
+    if !body.contains("ticketd://") && !body.contains('&') && (!activity || !body.contains("T-")) {
+        return Ok(());
+    }
+    let mut insert = tx.prepare_cached(insert_sql)?;
     let mut in_link = false;
     let mut in_code = false;
     for (event, range) in Parser::new(body).into_offset_iter() {
@@ -361,7 +376,7 @@ fn index_text(
                         let at = body[range.clone()]
                             .find(&text[at..at + len])
                             .map_or(range.start, |offset| range.start + offset);
-                        tx.execute(insert, params![id, target, passage(body, at)])?;
+                        insert.execute(params![id, target, passage(body, at)])?;
                     }
                 }
             }
@@ -369,22 +384,20 @@ fn index_text(
         }
         if let Event::Start(Tag::Link { dest_url, .. }) = event {
             let target = if let Some(document) = dest_url.strip_prefix("ticketd://document/") {
-                tx.query_row("SELECT id FROM documents WHERE id = ?1", [document], |r| {
-                    r.get::<_, String>(0)
-                })
-                .optional()?
+                tx.prepare_cached("SELECT id FROM documents WHERE id = ?1")?
+                    .query_row([document], |r| r.get::<_, String>(0))
+                    .optional()?
             } else if let Some(reference) = dest_url.strip_prefix("ticketd://ticket/") {
                 references.ticket_id(tx, reference)?
             } else if let Some(plan) = dest_url.strip_prefix("ticketd://plan/") {
-                tx.query_row("SELECT id FROM plans WHERE id = ?1", [plan], |r| {
-                    r.get::<_, String>(0)
-                })
-                .optional()?
+                tx.prepare_cached("SELECT id FROM plans WHERE id = ?1")?
+                    .query_row([plan], |r| r.get::<_, String>(0))
+                    .optional()?
             } else {
                 None
             };
             if let Some(target) = target {
-                tx.execute(insert, params![id, target, passage(body, range.start)])?;
+                insert.execute(params![id, target, passage(body, range.start)])?;
             }
         }
     }

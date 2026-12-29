@@ -938,21 +938,31 @@ pub(crate) fn read_assignments(
     connection: &Connection,
     record: &mut SyncRecord,
 ) -> Result<(), Error> {
-    if let Some((_, exists)) = format_protection(record.kind)
-        && connection.query_row(exists, [&record.id], |row| row.get::<_, bool>(0))?
+    if record.kind == SyncKind::Ticket {
+        if let Some(scoped) = connection
+            .prepare_cached(
+                "SELECT scoped_layout FROM ticket_tag_sync_format WHERE ticket_id = ?1",
+            )?
+            .query_row([&record.id], |row| row.get::<_, bool>(0))
+            .optional()?
+        {
+            record
+                .fields
+                .insert(GROUP_VALUES.into(), SyncValue::Flag(true));
+            if scoped {
+                record
+                    .fields
+                    .insert(SCOPED_TICKET.into(), SyncValue::Flag(true));
+            }
+        }
+    } else if let Some((_, exists)) = format_protection(record.kind)
+        && connection
+            .prepare_cached(exists)?
+            .query_row([&record.id], |row| row.get::<_, bool>(0))?
     {
         record
             .fields
             .insert(GROUP_VALUES.into(), SyncValue::Flag(true));
-    }
-    if record.kind == SyncKind::Ticket
-        && connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM ticket_tag_sync_format WHERE ticket_id = ?1 AND scoped_layout = 1)",
-            [&record.id],
-            |row| row.get::<_, bool>(0),
-        )?
-    {
-        record.fields.insert(SCOPED_TICKET.into(), SyncValue::Flag(true));
     }
     project(connection, record)
 }
@@ -1044,6 +1054,18 @@ fn classify(
 ) -> Result<Assignments, Error> {
     let mut ordinary = BTreeSet::new();
     let mut grouped = BTreeMap::<_, BTreeSet<_>>::new();
+    if names.is_empty() {
+        return Ok(Assignments { ordinary, grouped });
+    }
+    let has_groups: bool = connection
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM ticket_tag_groups WHERE (scope & ?1) <> 0)")?
+        .query_row([collection.bit()], |row| row.get(0))?;
+    if !has_groups {
+        return Ok(Assignments {
+            ordinary: names,
+            grouped,
+        });
+    }
     for tag in names {
         match scoped_tags::group_of(connection, collection, &tag)? {
             Some(group) => {
@@ -1388,6 +1410,13 @@ pub(crate) fn has_ambiguous_choices(
     let Some(collection) = collection(record.kind) else {
         return Ok(false);
     };
+    let tag_count = match record.fields.get("tags") {
+        Some(SyncValue::Set(tags)) => tags.len(),
+        _ => 0,
+    } + encoded_group_values(&record.fields).count();
+    if tag_count <= 1 {
+        return Ok(false);
+    }
     let pending = pending_group_values(connection, record, collection)?;
     let Assignments { grouped, .. } =
         classify(connection, collection, assignment_names(record, &pending))?;

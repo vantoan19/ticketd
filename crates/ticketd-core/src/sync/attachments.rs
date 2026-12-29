@@ -266,17 +266,95 @@ struct DownloadReceipt<'a> {
 
 impl DownloadReceipt<'_> {
     fn matches(&self, connection: &Connection, state: &str) -> Result<bool, Error> {
-        Ok(connection.query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM sync_attachments s JOIN attachments a ON a.id = s.id
-                WHERE s.id = ?1 AND a.locator = ?2 AND s.sha256 = ?3 AND s.version = ?4
-                    AND s.state = ?5 AND a.purge_state = 'retained'
-            )",
-            params![self.id, self.locator, self.sha256, self.version, state],
-            |row| row.get(0),
-        )?)
+        Ok(connection
+            .prepare_cached(
+                "SELECT EXISTS(
+                    SELECT 1 FROM sync_attachments s JOIN attachments a ON a.id = s.id
+                    WHERE s.id = ?1 AND a.locator = ?2 AND s.sha256 = ?3 AND s.version = ?4
+                        AND s.state = ?5 AND a.purge_state = 'retained'
+                )",
+            )?
+            .query_row(
+                params![self.id, self.locator, self.sha256, self.version, state],
+                |row| row.get(0),
+            )?)
     }
 }
+
+/// Writes downloaded bytes to a file while hashing them in a single pass.
+pub(super) struct HashingWriter {
+    file: File,
+    hash: Sha256,
+    received: u64,
+}
+
+impl HashingWriter {
+    pub(super) fn new(file: File) -> Self {
+        Self {
+            file,
+            hash: Sha256::new(),
+            received: 0,
+        }
+    }
+
+    pub(super) fn finish(self) -> std::io::Result<(File, String, u64)> {
+        sync_file(&self.file)?;
+        Ok((self.file, hex(self.hash), self.received))
+    }
+}
+
+impl Write for HashingWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let written = self.file.write(bytes)?;
+        self.hash.update(&bytes[..written]);
+        self.received += written as u64;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
+}
+
+use crate::backup_archive::sync_file;
+
+/// Worker-safe variant of [`Receiving`] that sends progress updates to the calling thread.
+struct StagedReceiving<'a> {
+    file: File,
+    hash: Sha256,
+    received: u64,
+    saved: u64,
+    id: &'a str,
+    version: &'a str,
+    progress: &'a std::sync::mpsc::Sender<(String, String, u64)>,
+    fault: Option<std::io::Error>,
+}
+
+impl Write for StagedReceiving<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let written = self.file.write(bytes).inspect_err(|error| {
+            self.fault = Some(std::io::Error::new(error.kind(), error.to_string()));
+        })?;
+        self.hash.update(&bytes[..written]);
+        self.received += written as u64;
+        if self.received >= self.saved + PROGRESS_STEP {
+            self.saved = self.received;
+            let _ =
+                self.progress
+                    .send((self.id.to_owned(), self.version.to_owned(), self.received));
+        }
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush().inspect_err(|error| {
+            self.fault = Some(std::io::Error::new(error.kind(), error.to_string()));
+        })
+    }
+}
+
+const DOWNLOAD_BATCH: usize = 16;
+const DOWNLOAD_WORKERS: usize = 4;
 
 /// Writes received bytes to the staged file, hashing them and saving how far
 /// the download is so another connection can show it.
@@ -778,27 +856,462 @@ impl Workspace {
             .query_map([], |row| row.get(0))?
             .collect::<Result<_, _>>()?;
         drop(statement);
+        if waiting.is_empty() {
+            return self.download_attachment_histories(remote, folder, manifest);
+        }
         let mut failed = None;
-        for id in waiting {
-            match self.fetch_attachment(remote, folder, &id, false) {
-                Ok(()) => {}
-                // Recorded where it happened.
-                Err(
-                    Error::Attachment(_)
-                    | Error::Directory(_)
-                    | Error::Remote(RemoteError::NotFound),
-                ) => {}
-                // A failure of the storage that may well pass: the others are
-                // still tried, and the run fails with it so the next one
-                // tries again and nothing is left to read once it worked.
-                Err(error @ Error::Remote(RemoteError::Other(_))) => {
-                    failed.get_or_insert(error);
-                }
-                Err(error) => return Err(error),
-            }
+        let root = self.attachment_directory()?;
+        for chunk in waiting.chunks(DOWNLOAD_BATCH) {
+            self.download_attachment_batch(remote, folder, &root, chunk, &mut failed)?;
         }
         self.download_attachment_histories(remote, folder, manifest)?;
         failed.map_or(Ok(()), Err)
+    }
+
+    fn download_attachment_batch(
+        &mut self,
+        remote: &dyn RemoteStorage,
+        folder: &str,
+        root: &std::path::Path,
+        ids: &[String],
+        failed: &mut Option<Error>,
+    ) -> Result<(), Error> {
+        struct Job {
+            attachment: attachments::Attachment,
+            locator: String,
+            sha256: String,
+            version: String,
+            size: u64,
+            target: std::path::PathBuf,
+            payload_id: String,
+            existing: std::path::PathBuf,
+        }
+        struct Done {
+            job: Job,
+            staged: Option<tempfile::TempDir>,
+            outcome: Option<Result<bool, Error>>,
+        }
+        let mut jobs = Vec::with_capacity(ids.len());
+        let mut row_stmt = self.connection.prepare_cached(
+            "SELECT a.locator, s.sha256, s.version, s.state FROM sync_attachments s
+             JOIN attachments a ON a.id = s.id WHERE s.id = ?1",
+        )?;
+        for id in ids {
+            let attachment = match attachments::read_attachment(&self.connection, id) {
+                Ok(attachment) => attachment,
+                Err(Error::Attachment(_)) => continue,
+                Err(error @ Error::Directory(_)) => {
+                    notify(
+                        &self.connection,
+                        &format!("attachment-save:{id}"),
+                        &SyncNoticeKind::UnreadableFile {
+                            path: format!("attachments/{id}"),
+                            reason: error.to_string(),
+                        },
+                    )?;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            if attachment.purge_state != AttachmentPurgeState::Retained {
+                continue;
+            }
+            let row: Option<(String, String, Option<String>, String)> = row_stmt
+                .query_row([id], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                })
+                .optional()?;
+            let Some((locator, sha256, version, state)) = row else {
+                continue;
+            };
+            if locator != attachment.locator || state == "downloaded" || state == "downloading" {
+                continue;
+            }
+            let Some(version) = version else {
+                continue;
+            };
+            let Some(directory) = crate::attachment_revisions::managed_directory(&attachment)
+            else {
+                continue;
+            };
+            let payload_id = directory
+                .strip_prefix(&format!("revision-{id}-"))
+                .unwrap_or(id)
+                .to_owned();
+            let target = root.join(directory);
+            let existing = target.join("bytes").join(&attachment.original_filename);
+            let size = attachment.size_bytes.unwrap_or_default();
+            jobs.push(Job {
+                attachment,
+                locator,
+                sha256,
+                version,
+                size,
+                target,
+                payload_id,
+                existing,
+            });
+        }
+        drop(row_stmt);
+        if jobs.is_empty() {
+            return Ok(());
+        }
+        if let Err(error) = fs::create_dir_all(root) {
+            let reason = error.to_string();
+            for job in &jobs {
+                notify(
+                    &self.connection,
+                    &format!("attachment-save:{}", job.attachment.id),
+                    &SyncNoticeKind::UnreadableFile {
+                        path: format!("attachments/{}", job.attachment.original_filename),
+                        reason: reason.clone(),
+                    },
+                )?;
+            }
+            return Ok(());
+        }
+        let claimed: Vec<Job> = write_scope::run(&self.connection, |connection| {
+            let mut claimed = Vec::with_capacity(jobs.len());
+            let mut update = connection.prepare_cached(
+                "UPDATE sync_attachments SET state = 'downloading', progress = 0 WHERE id = ?1",
+            )?;
+            for job in jobs {
+                let receipt = DownloadReceipt {
+                    id: &job.attachment.id,
+                    locator: &job.locator,
+                    sha256: &job.sha256,
+                    version: &job.version,
+                };
+                if receipt.matches(connection, "not_downloaded")? {
+                    update.execute([&job.attachment.id])?;
+                    claimed.push(job);
+                }
+            }
+            if !claimed.is_empty() {
+                touch(connection)?;
+            }
+            Ok(claimed)
+        })?;
+        if claimed.is_empty() {
+            return Ok(());
+        }
+        let workers = DOWNLOAD_WORKERS.min(claimed.len());
+        let waiting = std::sync::Mutex::new(claimed.into_iter());
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let done = std::sync::Mutex::new(Vec::new());
+        std::thread::scope(|scope| {
+            let (progress_tx, progress_rx) = std::sync::mpsc::channel::<(String, String, u64)>();
+            for _ in 0..workers {
+                let progress_tx = progress_tx.clone();
+                let waiting = &waiting;
+                let stop = &stop;
+                let done = &done;
+                scope.spawn(move || {
+                    while !stop.load(std::sync::atomic::Ordering::Acquire) {
+                        let job = waiting
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .next();
+                        let Some(job) = job else {
+                            break;
+                        };
+                        let (staged, outcome) = (|| -> (Option<tempfile::TempDir>, Result<bool, Error>) {
+                            if job.existing.is_file() {
+                                return match File::open(&job.existing)
+                                    .map_err(Error::from)
+                                    .and_then(|mut file| Ok(digest(&mut file)?))
+                                {
+                                    Ok(found) if found == (job.sha256.clone(), job.size) => {
+                                        (None, Ok(true))
+                                    }
+                                    Ok(_) => (
+                                        None,
+                                        Err(Error::Attachment(format!(
+                                            "'{}' has other content on this device than was uploaded; its files were left as they are",
+                                            job.attachment.display_name
+                                        ))),
+                                    ),
+                                    Err(error) => (None, Err(error)),
+                                };
+                            }
+                            let staged = match tempfile::Builder::new()
+                                .prefix(".upload-")
+                                .tempdir_in(root)
+                            {
+                                Ok(dir) => dir,
+                                Err(error) => return (None, Err(error.into())),
+                            };
+                            if let Err(error) = fs::create_dir(staged.path().join("bytes")) {
+                                return (None, Err(error.into()));
+                            }
+                            let file = match File::create(
+                                staged
+                                    .path()
+                                    .join("bytes")
+                                    .join(&job.attachment.original_filename),
+                            ) {
+                                Ok(file) => file,
+                                Err(error) => return (None, Err(error.into())),
+                            };
+                            let mut output = StagedReceiving {
+                                file,
+                                hash: Sha256::new(),
+                                received: 0,
+                                saved: 0,
+                                id: &job.attachment.id,
+                                version: &job.version,
+                                progress: &progress_tx,
+                                fault: None,
+                            };
+                            let key = RemoteKey::new(RemoteKind::Attachment, &job.payload_id);
+                            if let Err(error) =
+                                remote.download(folder, &key, &job.version, &mut output)
+                            {
+                                let err = match output.fault.take() {
+                                    Some(fault) => Error::Directory(fault),
+                                    None => error.into(),
+                                };
+                                return (None, Err(err));
+                            }
+                            let StagedReceiving {
+                                file,
+                                hash,
+                                received,
+                                ..
+                            } = output;
+                            if let Err(error) = sync_file(&file) {
+                                return (None, Err(error.into()));
+                            }
+                            drop(file);
+                            if received < job.size {
+                                return (
+                                    None,
+                                    Err(RemoteError::Other(
+                                        "the download stopped before all of it arrived".into(),
+                                    )
+                                    .into()),
+                                );
+                            }
+                            if (hex(hash), received) != (job.sha256.clone(), job.size) {
+                                return (None, Ok(false));
+                            }
+                            (Some(staged), Ok(true))
+                        })();
+                        if matches!(
+                            &outcome,
+                            Err(error)
+                                if !matches!(
+                                    error,
+                                    Error::Attachment(_)
+                                        | Error::Directory(_)
+                                        | Error::Remote(RemoteError::NotFound | RemoteError::Other(_))
+                                )
+                        ) {
+                            stop.store(true, std::sync::atomic::Ordering::Release);
+                        }
+                        done.lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .push(Done {
+                                job,
+                                staged,
+                                outcome: Some(outcome),
+                            });
+                    }
+                });
+            }
+            drop(progress_tx);
+            for (id, version, received) in progress_rx {
+                if let Ok(mut stmt) = self.connection.prepare_cached(
+                    "UPDATE sync_attachments SET progress = ?2 WHERE id = ?1 AND state = 'downloading' AND version = ?3",
+                ) {
+                    let _ = stmt.execute(params![id, received, version]);
+                }
+            }
+        });
+        let mut results = done.into_inner().unwrap_or_default();
+        for skipped in waiting
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
+            results.push(Done {
+                job: skipped,
+                staged: None,
+                outcome: None,
+            });
+        }
+        // Install all staged files under a single upload lock and single directory fsync.
+        if results.iter().any(|entry| entry.staged.is_some()) {
+            let _uploads = attachments::lock_uploads(root)?;
+            let mut renamed_any = false;
+            let loop_result: Result<(), Error> = (|| {
+                for entry in &mut results {
+                    let Some(staged) = entry.staged.take() else {
+                        continue;
+                    };
+                    let receipt = DownloadReceipt {
+                        id: &entry.job.attachment.id,
+                        locator: &entry.job.locator,
+                        sha256: &entry.job.sha256,
+                        version: &entry.job.version,
+                    };
+                    if !receipt.matches(&self.connection, "downloading")? {
+                        entry.outcome = None;
+                        continue;
+                    }
+                    if let Err(error) = fs::rename(staged.path(), &entry.job.target) {
+                        let same = entry.job.existing.is_file()
+                            && File::open(&entry.job.existing)
+                                .map_err(Error::from)
+                                .and_then(|mut file| Ok(digest(&mut file)?))
+                                .is_ok_and(|found| {
+                                    found == (entry.job.sha256.clone(), entry.job.size)
+                                });
+                        if !same {
+                            entry.outcome = Some(Err(error.into()));
+                            continue;
+                        }
+                    } else {
+                        renamed_any = true;
+                    }
+                }
+                Ok(())
+            })();
+            if renamed_any {
+                attachments::sync_directory(root)?;
+            }
+            loop_result?;
+        }
+        let mut fatal = None;
+        write_scope::run(&self.connection, |connection| {
+            let mut touched = false;
+            for entry in results {
+                let receipt = DownloadReceipt {
+                    id: &entry.job.attachment.id,
+                    locator: &entry.job.locator,
+                    sha256: &entry.job.sha256,
+                    version: &entry.job.version,
+                };
+                if !receipt.matches(connection, "downloading")? {
+                    continue;
+                }
+                let id = entry.job.attachment.id.as_str();
+                let filename = entry.job.attachment.original_filename.as_str();
+                let display_name = entry.job.attachment.display_name.as_str();
+                let version = entry.job.version.as_str();
+                let Some(outcome) = entry.outcome else {
+                    connection
+                        .prepare_cached(
+                            "UPDATE sync_attachments SET state = 'not_downloaded', progress = 0 WHERE id = ?1",
+                        )?
+                        .execute([id])?;
+                    touched = true;
+                    continue;
+                };
+                let state = if matches!(outcome, Ok(true)) {
+                    "downloaded"
+                } else {
+                    "not_downloaded"
+                };
+                connection
+                    .prepare_cached(
+                        "UPDATE sync_attachments SET state = ?2, progress = 0 WHERE id = ?1",
+                    )?
+                    .execute([id, state])?;
+                touched = true;
+                match outcome {
+                    Ok(true) => {
+                        connection
+                            .prepare_cached(
+                                "UPDATE sync_attachments SET attempts = 0, failed = NULL WHERE id = ?1",
+                            )?
+                            .execute([id])?;
+                        connection
+                            .prepare_cached(
+                                "DELETE FROM sync_notices
+                                 WHERE cause = 'attachment-save:' || ?1
+                                    OR (cause >= 'attachment:' || ?1 || ':' AND cause < 'attachment:' || ?1 || ';')
+                                    OR (cause >= 'attachment-fetch:' || ?1 || ':' AND cause < 'attachment-fetch:' || ?1 || ';')",
+                            )?
+                            .execute([id])?;
+                    }
+                    Ok(false) => {
+                        connection
+                            .prepare_cached(
+                                "UPDATE sync_attachments SET failed = ?2 WHERE id = ?1",
+                            )?
+                            .execute([id, version])?;
+                        notify(
+                            connection,
+                            &format!("attachment:{id}:{version}"),
+                            &SyncNoticeKind::UnreadableFile {
+                                path: format!("attachments/{filename}"),
+                                reason: "the downloaded bytes are not the ones that were uploaded"
+                                    .into(),
+                            },
+                        )?;
+                    }
+                    Err(Error::Remote(RemoteError::Other(reason))) => {
+                        let attempts: u32 = connection
+                            .prepare_cached(
+                                "UPDATE sync_attachments SET attempts = attempts + 1 WHERE id = ?1 RETURNING attempts",
+                            )?
+                            .query_row([id], |row| row.get(0))?;
+                        let message = format!("'{display_name}' could not be downloaded: {reason}");
+                        if attempts < DOWNLOAD_ATTEMPTS {
+                            failed.get_or_insert_with(|| RemoteError::Other(message).into());
+                        } else {
+                            connection
+                                .prepare_cached(
+                                    "UPDATE sync_attachments SET failed = ?2 WHERE id = ?1",
+                                )?
+                                .execute([id, version])?;
+                            notify(
+                                connection,
+                                &format!("attachment-fetch:{id}:{version}"),
+                                &SyncNoticeKind::UnreadableFile {
+                                    path: format!("attachments/{filename}"),
+                                    reason,
+                                },
+                            )?;
+                        }
+                    }
+                    Err(error @ Error::Directory(_)) => {
+                        connection
+                            .prepare_cached(
+                                "UPDATE sync_attachments SET attempts = attempts + 1, failed = CASE WHEN attempts + 1 >= ?3 THEN ?2 ELSE failed END WHERE id = ?1",
+                            )?
+                            .execute(params![id, version, DOWNLOAD_ATTEMPTS])?;
+                        notify(
+                            connection,
+                            &format!("attachment-save:{id}"),
+                            &SyncNoticeKind::UnreadableFile {
+                                path: format!("attachments/{filename}"),
+                                reason: error.to_string(),
+                            },
+                        )?;
+                    }
+                    Err(error @ Error::Attachment(_)) => {
+                        notify(
+                            connection,
+                            &format!("attachment-save:{id}"),
+                            &SyncNoticeKind::UnreadableFile {
+                                path: format!("attachments/{filename}"),
+                                reason: error.to_string(),
+                            },
+                        )?;
+                    }
+                    Err(Error::Remote(RemoteError::NotFound)) => {}
+                    Err(error) => {
+                        fatal.get_or_insert(error);
+                    }
+                }
+            }
+            if touched {
+                touch(connection)?;
+            }
+            Ok(())
+        })?;
+        fatal.map_or(Ok(()), Err)
     }
 
     /// Give up the downloads that were under way when the app last stopped,

@@ -385,10 +385,11 @@ impl Workspace {
     /// Clear a mark once its record is uploaded. Returns false, leaving the
     /// record dirty, when it changed again after `record` was read.
     pub fn clear_dirty(&mut self, record: &DirtyRecord) -> Result<bool, Error> {
-        Ok(self.connection.execute(
-            "DELETE FROM sync_dirty WHERE kind = ?1 AND id = ?2 AND mark = ?3",
-            params![record.kind.as_str(), record.id, record.mark],
-        )? == 1)
+        Ok(self
+            .connection
+            .prepare_cached("DELETE FROM sync_dirty WHERE kind = ?1 AND id = ?2 AND mark = ?3")?
+            .execute(params![record.kind.as_str(), record.id, record.mark])?
+            == 1)
     }
 
     /// Run `apply` as one transaction whose writes are not captured, for

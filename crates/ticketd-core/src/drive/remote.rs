@@ -892,8 +892,87 @@ impl RemoteStorage for DriveRemote<'_> {
         };
         // Created up front by the one device that sets sync up, so two devices
         // do not each add a subfolder for their first file of a kind.
-        for kind in RemoteKind::ALL {
-            self.parent(folder, &folders, kind)?;
+        let mut seen = std::collections::HashSet::new();
+        let mut missing: Vec<&'static str> = RemoteKind::ALL
+            .into_iter()
+            .filter_map(subfolder)
+            .filter(|name| !folders.subfolders.contains_key(*name) && seen.insert(*name))
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let _creating = lock(&self.folder_create);
+        let root = {
+            let cache = lock(&self.folders);
+            if let Some(cached) = cache.get(folder) {
+                missing.retain(|name| !cached.subfolders.contains_key(*name));
+                cached.root.clone()
+            } else {
+                folders.root.clone()
+            }
+        };
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let (created, first_error) = if missing.len() == 1 {
+            let name = missing[0];
+            match self.create_folder(folder, name, name, Some(&root)) {
+                Ok(id) => (vec![(name, id)], None),
+                Err(error) => (Vec::new(), Some(error)),
+            }
+        } else {
+            let workers = 4.min(missing.len());
+            let next = AtomicUsize::new(0);
+            let stop = AtomicBool::new(false);
+            let created = Mutex::new(Vec::with_capacity(missing.len()));
+            let first_error = Mutex::new(None);
+            std::thread::scope(|scope| {
+                for _ in 0..workers {
+                    let missing = &missing;
+                    let root = &root;
+                    let next = &next;
+                    let stop = &stop;
+                    let created = &created;
+                    let first_error = &first_error;
+                    scope.spawn(move || {
+                        while !stop.load(Ordering::Acquire) {
+                            let index = next.fetch_add(1, Ordering::Relaxed);
+                            let Some(&name) = missing.get(index) else {
+                                break;
+                            };
+                            match self.create_folder(folder, name, name, Some(root)) {
+                                Ok(id) => {
+                                    lock(created).push((name, id));
+                                }
+                                Err(error) => {
+                                    stop.store(true, Ordering::Release);
+                                    lock(first_error).get_or_insert(error);
+                                    break;
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+            (
+                created.into_inner().unwrap_or_default(),
+                first_error.into_inner().unwrap_or(None),
+            )
+        };
+        if !created.is_empty() {
+            let mut cache = lock(&self.folders);
+            if let Some(cached) = cache.get_mut(folder) {
+                for (name, id) in created {
+                    cached.subfolders.insert(name.into(), id.clone());
+                    if !cached.all.contains(&id) {
+                        cached.all.push(id);
+                    }
+                }
+            }
+            self.folder_epoch.fetch_add(1, Ordering::Release);
+        }
+        if let Some(error) = first_error {
+            return Err(error);
         }
         Ok(())
     }

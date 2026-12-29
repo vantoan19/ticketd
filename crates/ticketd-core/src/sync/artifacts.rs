@@ -961,59 +961,142 @@ impl Workspace {
             .map(|file| (file.key.id, file.version))
             .collect();
         fs::create_dir_all(&root)?;
-        for (payload_id, member) in missing {
+        enum MemberOutcome {
+            Ready(tempfile::TempDir),
+            Unavailable,
+            Fatal(Error),
+        }
+        let download_one = |payload_id: &str,
+                            member: &ArtifactMember,
+                            version: Option<&str>|
+         -> Result<MemberOutcome, Error> {
+            let Some(version) = version else {
+                return Ok(MemberOutcome::Unavailable);
+            };
             let stage = tempfile::Builder::new()
                 .prefix(".upload-")
                 .tempdir_in(&root)?;
             let bytes = stage.path().join("bytes");
             fs::create_dir(&bytes)?;
             let staged = bytes.join(&member.filename);
-            let fetched = match listed.get(&payload_id) {
-                Some(version) => {
-                    let key = RemoteKey::new(RemoteKind::Attachment, &payload_id);
-                    let mut output = File::create(&staged)?;
-                    match remote.download(folder, &key, version, &mut output) {
-                        Ok(()) => {
-                            output.sync_all()?;
-                            drop(output);
-                            digest(&mut File::open(&staged)?)?
-                                == (member.sha256.clone(), member.size_bytes)
-                        }
-                        Err(RemoteError::NotFound | RemoteError::Other(_)) => false,
-                        Err(error) => return Err(error.into()),
+            let key = RemoteKey::new(RemoteKind::Attachment, payload_id);
+            let mut output = super::attachments::HashingWriter::new(File::create(&staged)?);
+            match remote.download(folder, &key, version, &mut output) {
+                Ok(()) => {
+                    let (file, sha256, received) = output.finish()?;
+                    drop(file);
+                    if (sha256, received) == (member.sha256.clone(), member.size_bytes) {
+                        Ok(MemberOutcome::Ready(stage))
+                    } else {
+                        Ok(MemberOutcome::Unavailable)
                     }
                 }
-                None => false,
-            };
-            if !fetched {
-                notify(
-                    &self.connection,
-                    &skipped_cause(&payload_id),
-                    &SyncNoticeKind::UnreadableFile {
-                        path: format!("artifacts/{}", member.filename),
-                        reason: "the version's stored contents could not be fetched".into(),
-                    },
-                )?;
-                continue;
+                Err(RemoteError::NotFound | RemoteError::Other(_)) => {
+                    Ok(MemberOutcome::Unavailable)
+                }
+                Err(error) => Ok(MemberOutcome::Fatal(error.into())),
             }
-            attachments::sync_directory(&bytes)?;
-            attachments::sync_directory(stage.path())?;
-            let _lock = attachments::lock_uploads(&root)?;
-            let directory = root.join(attachment_revisions::payload_directory(
-                &member.file_id,
-                &payload_id,
-            ));
-            let target = directory.join("bytes");
-            if !directory.exists() {
-                fs::rename(stage.path(), &directory)?;
-                attachments::sync_directory(&root)?;
-            } else {
-                // The File's folder can already hold other names.
-                fs::create_dir_all(&target)?;
-                fs::rename(&staged, target.join(&member.filename))?;
-                attachments::sync_directory(&target)?;
+        };
+        let missing: Vec<(String, ArtifactMember)> = missing.into_iter().collect();
+        let mut first_fatal = None;
+        for chunk in missing.chunks(16) {
+            let outcomes: Vec<(&String, &ArtifactMember, Result<MemberOutcome, Error>)> =
+                if chunk.len() == 1 {
+                    let (payload_id, member) = &chunk[0];
+                    let version = listed.get(payload_id).map(String::as_str);
+                    vec![(
+                        payload_id,
+                        member,
+                        download_one(payload_id, member, version),
+                    )]
+                } else {
+                    let workers = 4.min(chunk.len());
+                    let next = std::sync::atomic::AtomicUsize::new(0);
+                    let stop = std::sync::atomic::AtomicBool::new(false);
+                    let results = std::sync::Mutex::new(Vec::with_capacity(chunk.len()));
+                    std::thread::scope(|scope| {
+                        for _ in 0..workers {
+                            let next = &next;
+                            let stop = &stop;
+                            let results = &results;
+                            let listed = &listed;
+                            scope.spawn(move || {
+                                while !stop.load(std::sync::atomic::Ordering::Acquire) {
+                                    let index =
+                                        next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                    let Some((payload_id, member)) = chunk.get(index) else {
+                                        break;
+                                    };
+                                    let version = listed.get(payload_id).map(String::as_str);
+                                    let outcome = download_one(payload_id, member, version);
+                                    if matches!(outcome, Ok(MemberOutcome::Fatal(_)) | Err(_)) {
+                                        stop.store(true, std::sync::atomic::Ordering::Release);
+                                    }
+                                    results
+                                        .lock()
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                        .push((payload_id, member, outcome));
+                                }
+                            });
+                        }
+                    });
+                    results.into_inner().unwrap_or_default()
+                };
+            let mut ready = Vec::new();
+            for (payload_id, member, outcome) in outcomes {
+                match outcome {
+                    Ok(MemberOutcome::Ready(stage)) => ready.push((member, stage)),
+                    Ok(MemberOutcome::Unavailable) => {
+                        notify(
+                            &self.connection,
+                            &skipped_cause(payload_id),
+                            &SyncNoticeKind::UnreadableFile {
+                                path: format!("artifacts/{}", member.filename),
+                                reason: "the version's stored contents could not be fetched".into(),
+                            },
+                        )?;
+                    }
+                    Ok(MemberOutcome::Fatal(error)) | Err(error) => {
+                        first_fatal.get_or_insert(error);
+                    }
+                }
             }
-            touch(&self.connection)?;
+            if !ready.is_empty() {
+                for (_, stage) in &ready {
+                    attachments::sync_directory(&stage.path().join("bytes"))?;
+                    attachments::sync_directory(stage.path())?;
+                }
+                let _lock = attachments::lock_uploads(&root)?;
+                let mut synced_root = false;
+                let mut synced_targets = HashSet::new();
+                for (member, stage) in ready {
+                    let directory = root.join(attachment_revisions::payload_directory(
+                        &member.file_id,
+                        &member.payload_id,
+                    ));
+                    let target = directory.join("bytes");
+                    let staged = stage.path().join("bytes").join(&member.filename);
+                    if !directory.exists() {
+                        fs::rename(stage.path(), &directory)?;
+                        synced_root = true;
+                    } else {
+                        // The File's folder can already hold other names.
+                        fs::create_dir_all(&target)?;
+                        fs::rename(&staged, target.join(&member.filename))?;
+                        synced_targets.insert(target);
+                    }
+                }
+                if synced_root {
+                    attachments::sync_directory(&root)?;
+                }
+                for target in synced_targets {
+                    attachments::sync_directory(&target)?;
+                }
+                touch(&self.connection)?;
+            }
+            if let Some(error) = first_fatal {
+                return Err(error);
+            }
         }
         self.settle_awaited_payloads()
     }
