@@ -414,6 +414,8 @@ async fn cancelling_before_the_binding_switch_preserves_the_saved_sign_in() {
 
 #[tokio::test]
 async fn replacing_or_disconnecting_notion_preserves_the_linear_sign_in() {
+    use crate::connector_calls::{ReviewedConnectorTool, ToolChoice};
+
     const NOTION: &str = "https://mcp.notion.com/mcp";
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("workspace.ticketd");
@@ -422,6 +424,25 @@ async fn replacing_or_disconnecting_notion_preserves_the_linear_sign_in() {
     let linear = workspace
         .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Casey").await)
         .unwrap();
+    let mut policy_workspace = open(&path, &keychain);
+    let tools = ["list_issues", "get_issue"].map(|tool| {
+        ReviewedConnectorTool::new(
+            "linear",
+            tool,
+            tool,
+            ToolKind::Read,
+            &serde_json::json!({"type": "object"}),
+        )
+    });
+    let choices = policy_workspace
+        .review_connector_tools("linear", &tools)
+        .unwrap();
+    for (tool, choice) in choices.iter().zip([ToolChoice::Block, ToolChoice::Allow]) {
+        policy_workspace
+            .choose_connector_tools(std::slice::from_ref(&tool.key), true, choice)
+            .unwrap();
+    }
+    drop(policy_workspace);
 
     let connect_notion = |name: &str| {
         let mut grant = browser_grant();
@@ -475,6 +496,16 @@ async fn replacing_or_disconnecting_notion_preserves_the_linear_sign_in() {
         PluginConnectorStatus::Disconnected
     );
     assert_eq!(reopened.linear_connector().unwrap(), linear);
+    for (tool, choice) in tools.iter().zip([ToolChoice::Block, ToolChoice::Allow]) {
+        assert_eq!(
+            reopened
+                .connector_tool_setting(tool)
+                .unwrap()
+                .unwrap()
+                .choice,
+            choice
+        );
+    }
     assert_eq!(
         reopened
             .linear_credentials(ADDRESS)

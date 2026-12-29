@@ -213,6 +213,13 @@ impl Wire {
             let check = entry.check.take().ok_or_else(cancelled)?;
             (entry.tool.clone(), check, entry.deadline)
         };
+        // Scanning the approved package can take time. Keep the shared
+        // approval lease through the first poll, but take it before entering
+        // the caller's permission guards.
+        let _approval = (Instant::now() < deadline)
+            .then(|| (self.approved)())
+            .flatten()
+            .ok_or_else(cancelled)?;
         let mut sent = false;
         // This callback encloses the first pipe poll in the caller's original
         // authorization. No Workspace or stop guard remains across an await.
@@ -220,11 +227,6 @@ impl Wire {
             if sent || Instant::now() >= deadline {
                 return;
             }
-            // Scanning the approved package can take time. Let cancellation
-            // revoke the permit while that check is in progress.
-            let Some(_approval) = (self.approved)() else {
-                return;
-            };
             let mut calls = self.calls.lock().unwrap_or_else(|error| error.into_inner());
             let Some(entry) = calls.get_mut(id) else {
                 return;

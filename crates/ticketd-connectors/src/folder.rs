@@ -17,7 +17,7 @@ use crate::{
     SignInError,
     reads::{
         ComparisonSource, Input, PreparedChange, PreparedRead, ReadAnswer, ReadError, ReadTool,
-        remote::RemoteConnector,
+        changed_tool, remote::RemoteConnector,
     },
 };
 
@@ -32,6 +32,14 @@ pub struct FolderRemote {
 }
 
 impl FolderRemote {
+    pub(crate) fn approval_lease(&self) -> Result<ticketd_core::plugins::ApprovalLease, ReadError> {
+        self.registry
+            .approval_lease(&self.plugin)
+            .ok()
+            .flatten()
+            .ok_or_else(changed_tool)
+    }
+
     pub fn new(
         registry: PluginRegistry,
         plugin: ApprovedPlugin,
@@ -232,7 +240,7 @@ impl RemoteConnector for FolderRemote {
         &self,
         workspace: &ticketd_core::Workspace,
     ) -> Result<Option<ticketd_core::connector_setup::PluginConnectorStatus>, Error> {
-        if !self.while_approved(&mut || {}) {
+        if self.approval_lease().is_err() {
             return Ok(Some(
                 ticketd_core::connector_setup::PluginConnectorStatus::Unavailable,
             ));
@@ -250,14 +258,6 @@ impl RemoteConnector for FolderRemote {
 
     fn headers(&self, secret: &ConnectorCredential) -> Result<HeaderMap, ReadError> {
         self.request_headers(|key| secret.folder_value(key))
-    }
-
-    fn while_approved(&self, effect: &mut dyn FnMut()) -> bool {
-        self.registry
-            .with_current(&self.plugin, effect)
-            .ok()
-            .flatten()
-            .is_some()
     }
 
     fn classify_live(&self, tool: &Tool) -> Option<ToolKind> {
@@ -566,14 +566,51 @@ mod tests {
                 ("service_send", ToolKind::Send),
             ])
         );
+        let session = Arc::new(session);
+        let broker_session = Arc::clone(&session);
         let broker = crate::reads::ReadBroker::new(
-            Arc::new(move || session.workspace()),
+            Arc::new(move || broker_session.workspace()),
             Default::default(),
         );
         adapter.tools = tools;
         let id = adapter.id().as_str().to_owned();
         broker.register_remote_connector(Arc::new(adapter), true);
         assert_eq!(broker.tool_settings(&id).unwrap().len(), 5);
+        let agent = session
+            .write(|workspace| {
+                let agent = workspace.create_new_automation_agent()?;
+                workspace.set_automation_connector(&agent.id, &id, true)?;
+                workspace.set_automation_connector(&agent.id, "other-computer", true)?;
+                Ok(agent.id)
+            })
+            .unwrap();
+        let inventory =
+            || serde_json::to_value(broker.automation_connectors(&agent).unwrap()).unwrap();
+        assert!(
+            inventory()
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|choice| choice["id"] == id)
+        );
+        let confirmation = session
+            .write(|workspace| {
+                let confirmation =
+                    workspace.preview_plugin_removal(&registry, &approved.folder.name)?;
+                workspace.remove_plugin(&registry, &confirmation)?;
+                Ok(confirmation)
+            })
+            .unwrap();
+        broker.unregister_plugin_connectors(&confirmation.name, &confirmation.approval);
+        assert!(broker.tool_settings(&id).unwrap().is_empty());
+        let choices = inventory();
+        let choices = choices.as_array().unwrap();
+        assert!(choices.iter().all(|choice| choice["id"] != id));
+        assert!(choices.iter().any(|choice| {
+            choice["id"] == "other-computer"
+                && choice["status"] == "unavailable"
+                && choice["selected"] == true
+        }));
         network.await.unwrap();
     }
 

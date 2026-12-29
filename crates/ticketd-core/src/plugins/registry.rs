@@ -34,6 +34,11 @@ pub struct PreparedPlugin {
     tool_changes: BTreeMap<String, ToolChanges>,
 }
 
+/// Holds a current folder approval while a transport starts to send.
+pub struct ApprovalLease {
+    _file: File,
+}
+
 impl PreparedPlugin {
     pub fn folder(&self) -> &Folder {
         &self.folder
@@ -90,11 +95,34 @@ struct Record {
     #[serde(default)]
     connection_fingerprints: BTreeMap<String, [u8; 32]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    removing: Option<Folder>,
+    removing: Option<Removal>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     ticket_providers: Vec<String>,
     #[serde(default)]
     tool_changes: BTreeMap<String, ToolChanges>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Removal {
+    Name(String),
+    Legacy(Box<Folder>),
+}
+
+impl Removal {
+    fn folder(&self) -> Folder {
+        match self {
+            Self::Name(name) => Folder {
+                name: name.clone(),
+                display_name: name.clone(),
+                publisher: None,
+                version: None,
+                servers: Vec::new(),
+                warnings: Vec::new(),
+            },
+            Self::Legacy(folder) => (**folder).clone(),
+        }
+    }
 }
 
 impl ApprovedPlugin {
@@ -395,7 +423,13 @@ impl PluginRegistry {
         let (plugin, mut record) = self.read_for_removal(&registry, &id, name)?;
         confirm(&plugin, &record.ticket_providers)?;
         if record.removing.is_none() {
-            record.removing = Some(plugin.folder);
+            // Recovery only needs the name, generation, and ticket providers.
+            // Keep those in the record after revoking the approval even if
+            // cleanup removes part or all of the installed copy.
+            record.removing = Some(Removal::Name(plugin.folder.name));
+            record.warnings.clear();
+            record.connection_fingerprints.clear();
+            record.tool_changes.clear();
             self.write_record(&id, &record).map_err(removal_error)?;
         }
         // Program shutdown and key writers may need the approval lock.
@@ -430,7 +464,14 @@ impl PluginRegistry {
         plugin: &ApprovedPlugin,
         use_approval: impl FnOnce() -> T,
     ) -> Result<Option<T>, FolderError> {
-        let _approval = self.approved.lock_approvals(false)?;
+        Ok(self.approval_lease(plugin)?.map(|_approval| use_approval()))
+    }
+
+    pub fn approval_lease(
+        &self,
+        plugin: &ApprovedPlugin,
+    ) -> Result<Option<ApprovalLease>, FolderError> {
+        let file = self.approved.lock_approvals(false)?;
         let id = plugin.folder.name.replace('.', "-");
         let bytes = match self.approved.read_record(&id) {
             Ok(bytes) => bytes,
@@ -442,7 +483,7 @@ impl PluginRegistry {
         Ok((record.revision == plugin.revision
             && record.package == plugin.generation
             && !self.paused(&registry, &record))
-        .then(use_approval))
+        .then_some(ApprovalLease { _file: file }))
     }
 
     pub fn list(&self) -> Result<Vec<ApprovedPlugin>, FolderError> {
@@ -872,7 +913,7 @@ impl PluginRegistry {
             );
         }
         let folder = if let Some(folder) = &record.removing {
-            folder.clone()
+            folder.folder()
         } else if changes_pending {
             if let Some(expected) = record.review {
                 let bytes = fs::read(package.join("review.json"))?;
