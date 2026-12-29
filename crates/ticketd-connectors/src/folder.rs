@@ -483,6 +483,9 @@ mod tests {
 
     use super::*;
 
+    #[cfg(unix)]
+    mod check_tests;
+
     #[tokio::test]
     async fn a_folder_connects_through_metadata_and_classifies_every_tool() {
         let fixture = tempfile::tempdir().unwrap();
