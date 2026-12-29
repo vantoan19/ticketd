@@ -322,7 +322,7 @@ const ChatRow = memo(function ChatRow({
               data-attention={strong ? "" : undefined}
               onClick={open}
             >
-              {/* Said after the title: a row reads title, harness, status, context, time. */}
+              {/* Said after the title: a row reads title, identity, status, context, time. */}
               {identity ? (
                 <span className="chat-row-mark">
                   <AgentFace agent={identity} size={18} />
@@ -338,7 +338,7 @@ const ChatRow = memo(function ChatRow({
               <RowTitle
                 title={chat.title}
                 query={query}
-                harness={identity?.name ?? chat.harness_name}
+                identityName={identity?.name ?? chat.harness_name}
               />
               <span className="chat-row-time">
                 {chat.muted && <BellOff size={14} aria-hidden="true" />}
