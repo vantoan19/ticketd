@@ -154,18 +154,20 @@ export const pluginFoldersClient = {
     signal: AbortSignal,
   ) {
     if (!("__TAURI_INTERNALS__" in window)) return () => {};
-    // Each take consumes one request. Serialize notifications and the startup
-    // read so neither can replace a request returned by the other.
+    // A notification can arrive before the listener is installed. Drain the
+    // queue on startup and serialize subsequent drains with that first one.
     let pending = Promise.resolve();
     function take() {
       pending = pending.then(async () => {
-        if (signal.aborted) return;
         try {
-          const folder = z
-            .string()
-            .nullable()
-            .parse(await invoke("take_plugin_folder_request"));
-          if (!signal.aborted && folder) onRequest(folder);
+          while (!signal.aborted) {
+            const folder = z
+              .string()
+              .nullable()
+              .parse(await invoke("take_plugin_folder_request"));
+            if (signal.aborted || !folder) break;
+            onRequest(folder);
+          }
         } catch (reason) {
           if (!signal.aborted) onFailure(reason);
         }
