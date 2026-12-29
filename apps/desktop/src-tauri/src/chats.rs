@@ -867,53 +867,58 @@ fn status_name(status: impl Serialize) -> Result<String, ticketd_core::Error> {
 
 /// Says, for each change a receipt names, whether its record is now in the trash or
 /// gone, so the row names it instead of linking it. Other items pass unchanged.
-fn with_gone(workspace: &Workspace, item: Item) -> Item {
-    let Item::Records {
-        id,
-        at,
-        changes,
-        net,
-        turn_id,
-        owner,
-        ..
-    } = item
-    else {
-        return item;
+fn with_gone_batch(workspace: &Workspace, items: &mut [Item]) {
+    let mut refs: Vec<&str> = Vec::new();
+    for item in items.iter() {
+        if let Item::Records { changes, net, .. } = item {
+            for change in changes.iter().chain(net.iter()) {
+                match change {
+                    ChatAgentChange::Status { reference, .. }
+                    | ChatAgentChange::Update { reference, .. } => refs.push(reference.as_str()),
+                    ChatAgentChange::NotesAdded { .. } | ChatAgentChange::NotesRewritten { .. } => {
+                    }
+                }
+            }
+        }
+    }
+    if refs.is_empty() {
+        return;
+    }
+    let Ok(trashed) = workspace.ticket_trashed_by_references(refs) else {
+        // Not readable now: leave entries shown as they were, linked.
+        return;
     };
-    let gone_of = |changes: &[ChatAgentChange]| {
+    let map_gone = |changes: &[ChatAgentChange]| -> Vec<Option<&'static str>> {
         changes
             .iter()
             .map(|change| {
                 let reference = match change {
                     ChatAgentChange::Status { reference, .. }
-                    | ChatAgentChange::Update { reference, .. } => reference,
-                    // A note says where it went when it is asked for.
+                    | ChatAgentChange::Update { reference, .. } => reference.as_str(),
                     ChatAgentChange::NotesAdded { .. } | ChatAgentChange::NotesRewritten { .. } => {
                         return None;
                     }
                 };
-                let trashed = workspace
-                    .show_ticket(reference)
-                    .map(|ticket| ticket.trashed);
-                match trashed {
-                    Ok(true) => Some("trashed"),
-                    Ok(false) => None,
-                    Err(ticketd_core::Error::NotFound(_)) => Some("deleted"),
-                    // Not readable now: shown as it was, linked.
-                    Err(_) => None,
+                match trashed.get(reference) {
+                    Some(true) => Some("trashed"),
+                    Some(false) => None,
+                    None => Some("deleted"),
                 }
             })
             .collect()
     };
-    Item::Records {
-        id,
-        at,
-        gone: gone_of(&changes),
-        net_gone: gone_of(&net),
-        changes,
-        net,
-        turn_id,
-        owner,
+    for item in items.iter_mut() {
+        if let Item::Records {
+            changes,
+            net,
+            gone,
+            net_gone,
+            ..
+        } = item
+        {
+            *gone = map_gone(changes);
+            *net_gone = map_gone(net);
+        }
     }
 }
 
@@ -1473,10 +1478,25 @@ fn join_response_text(first: &str, next: &str) -> String {
     format!("{first}{gap}{next}")
 }
 
+struct Sha256Writer(sha2::Sha256);
+
+impl std::io::Write for Sha256Writer {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        use sha2::Digest;
+        self.0.update(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 fn item_digest(item: &Item) -> Option<[u8; 32]> {
     use sha2::Digest;
-    let bytes = serde_json::to_vec(item).ok()?;
-    Some(sha2::Sha256::digest(&bytes).into())
+    let mut writer = Sha256Writer(sha2::Sha256::new());
+    serde_json::to_writer(&mut writer, item).ok()?;
+    Some(writer.0.finalize().into())
 }
 
 /// What a view's feed remembers between updates.
@@ -1537,10 +1557,14 @@ impl Saving {
 #[derive(Default)]
 struct BuiltRows {
     /// The workspace and the change sequence they were built at.
+    valid: bool,
     workspace: String,
     sequence: i64,
     projects: Arc<Vec<Project>>,
     rows: HashMap<String, BuiltRow>,
+    row_ids: Vec<String>,
+    trashed_ids: Vec<String>,
+    overview: Overview,
 }
 
 /// One Chat's row, with the live state and check it was built with.
@@ -1626,6 +1650,7 @@ pub struct Chats {
     built_rows: Mutex<BuiltRows>,
     row_histories: Mutex<RowHistories>,
     projects: watch::Sender<Arc<Vec<Project>>>,
+    projects_loaded: AtomicBool,
     /// How often this service borrowed the workspace, for tests that bound it.
     #[cfg(test)]
     workspace_uses: AtomicU64,
@@ -1710,6 +1735,7 @@ impl Chats {
             built_rows: Mutex::default(),
             row_histories: Mutex::default(),
             projects: watch::channel(Arc::new(Vec::new())).0,
+            projects_loaded: AtomicBool::new(false),
             #[cfg(test)]
             workspace_uses: AtomicU64::new(0),
             #[cfg(test)]
@@ -2031,6 +2057,7 @@ impl Chats {
     /// Refreshes only Project data on a Workspace wake. Open Chat views follow this separately.
     pub fn refresh_projects(&self) -> Outcome<bool> {
         let projects = self.workspace()?.list_projects()?;
+        self.projects_loaded.store(true, Ordering::Release);
         Ok(self.projects.send_if_modified(|previous| {
             if **previous == projects {
                 return false;
@@ -2431,9 +2458,35 @@ impl Chats {
         let projects = self.projects.borrow().clone();
         // Read first: a write after it is caught by the next call.
         let (generation, sequence) = workspace.chat_change_cursor()?;
+        let idle = ChatLive::idle();
+        let checked_snapshot = lock(&self.checked).clone();
         let (mut prev_rows, prev_sequence, projects_changed) = {
             let built = lock(&self.built_rows);
             let projects_changed = !Arc::ptr_eq(&built.projects, &projects);
+            if built.valid
+                && built.workspace == generation
+                && built.sequence == sequence
+                && !projects_changed
+                && built.rows.iter().all(|(id, row)| {
+                    row.live == *live.get(id).unwrap_or(&idle)
+                        && row.checked.as_deref() == checked_snapshot.get(id).map(String::as_str)
+                })
+                && live
+                    .iter()
+                    .all(|(id, state)| built.rows.contains_key(id) || *state == idle)
+            {
+                let rows = built
+                    .row_ids
+                    .iter()
+                    .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
+                    .collect();
+                let trashed = built
+                    .trashed_ids
+                    .iter()
+                    .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
+                    .collect();
+                return Ok((built.overview.clone(), rows, trashed));
+            }
             let prev_rows = if built.workspace == generation {
                 built.rows.clone()
             } else {
@@ -2501,18 +2554,25 @@ impl Chats {
             );
             Ok(summary)
         };
+        let row_ids: Vec<String> = users.iter().map(|chat| chat.id.clone()).collect();
+        let trashed_ids: Vec<String> = trashed.iter().map(|chat| chat.id.clone()).collect();
         let rows = users.iter().map(&mut row).collect::<Outcome<Vec<_>>>()?;
         let trashed = trashed.iter().map(&mut row).collect::<Outcome<Vec<_>>>()?;
+        let overview = overview_of(&rows);
         let mut built = lock(&self.built_rows);
         if built.workspace != generation || sequence >= built.sequence {
             *built = BuiltRows {
+                valid: true,
                 workspace: generation,
                 sequence,
                 projects,
                 rows: kept,
+                row_ids,
+                trashed_ids,
+                overview: overview.clone(),
             };
         }
-        Ok((overview_of(&rows), rows, trashed))
+        Ok((overview, rows, trashed))
     }
 
     /// The agents at work on one ticket (the ticket's label), in the order it reads them.
@@ -2546,7 +2606,11 @@ impl Chats {
     ) -> Outcome<T> {
         let live = self.live_states();
         let chats = folder_users(workspace)?;
-        let projects = workspace.list_projects()?;
+        let projects = if self.projects_loaded.load(Ordering::Acquire) {
+            self.projects.borrow().clone()
+        } else {
+            Arc::new(workspace.list_projects()?)
+        };
         let summarize =
             |chat: &Chat, live: &ChatLive| self.summary(workspace, chat, &projects, live, None);
         read(&mut ticket_agents::Reader::new(
@@ -3459,10 +3523,10 @@ impl Chats {
                     }
                 }
                 records.insert(record.id().to_owned(), record);
-                items.extend(shown.into_iter().map(|item| match stored {
-                    Some(workspace) => with_gone(workspace, item),
-                    None => item,
-                }));
+                items.extend(shown);
+            }
+            if let Some(workspace) = stored {
+                with_gone_batch(workspace, &mut items);
             }
             let sent = items
                 .iter()
@@ -3594,13 +3658,14 @@ impl Chats {
             .map_err(|_| failed("This Chat view has closed."))?
     }
 
-    fn render_record_links(&self, item: Item, lent: &mut Option<WorkspaceGuard>) -> Item {
-        if matches!(item, Item::Records { .. })
+    fn render_record_links_batch(&self, items: &mut [Item], lent: &mut Option<WorkspaceGuard>) {
+        if items
+            .iter()
+            .any(|item| matches!(item, Item::Records { .. }))
             && let Ok(workspace) = self.lend(lent)
         {
-            return with_gone(workspace, item);
+            with_gone_batch(workspace, items);
         }
-        item
     }
 
     fn prepend_history(&self, view: &mut View, before: i64, page: ChatHistoryPage) -> Value {
@@ -3641,14 +3706,14 @@ impl Chats {
         view.tracker.include_earlier(all, start_at);
         let fresh = self.fresh(&view.chat.id);
         let mut lent = None;
-        let items: Vec<_> = prefix
+        let mut items: Vec<_> = prefix
             .iter()
             .filter_map(|id| view.records.get(id))
             .flat_map(|record| {
                 chat_view::items(record, &view.chat, &view.live, fresh, &view.tracker)
             })
-            .map(|item| self.render_record_links(item, &mut lent))
             .collect();
+        self.render_record_links_batch(&mut items, &mut lent);
 
         let mut prefix_ids = HashSet::new();
         for item in &items {
@@ -3668,24 +3733,32 @@ impl Chats {
         // Only rows with cross-record context can read differently after a
         // prepend. Emit those changes in the normal format, on the same feed.
         let mut changes = Vec::new();
+        let mut pending_changes = Vec::new();
         for record in view.records.values().filter(|record| {
             let id = record.id();
             !prefix_ids.contains(id)
                 && (updated_approvals.contains(id) || chat_view::depends_on_history(record))
         }) {
-            for item in chat_view::items(record, &view.chat, &view.live, fresh, &view.tracker) {
-                let item = self.render_record_links(item, &mut lent);
-                let Some(digest) = item_digest(&item) else {
-                    continue;
-                };
-                let id = item.id();
-                if view.sent.get(id).is_none_or(|previous| *previous == digest) {
-                    continue;
-                }
-                view.sent.insert(id.to_owned(), digest);
-                view.sequence += 1;
-                changes.push(json!({"kind": "item", "seq": view.sequence, "item": item}));
+            pending_changes.extend(chat_view::items(
+                record,
+                &view.chat,
+                &view.live,
+                fresh,
+                &view.tracker,
+            ));
+        }
+        self.render_record_links_batch(&mut pending_changes, &mut lent);
+        for item in pending_changes {
+            let Some(digest) = item_digest(&item) else {
+                continue;
+            };
+            let id = item.id();
+            if view.sent.get(id).is_none_or(|previous| *previous == digest) {
+                continue;
             }
+            view.sent.insert(id.to_owned(), digest);
+            view.sequence += 1;
+            changes.push(json!({"kind": "item", "seq": view.sequence, "item": item}));
         }
         let state = self.state(view, &mut lent, false);
         if chat_view::chat_state_changed(&view.state, &state) {
@@ -4075,6 +4148,7 @@ impl Chats {
             let mut lent = None;
             let mut batch = Vec::new();
             let fresh = self.fresh(&view.chat.id);
+            let mut pending_items = Vec::new();
             for (index, record) in records.into_iter().enumerate() {
                 // A run that began before the displayed history keeps its earlier
                 // place when it finishes. The view can reveal it with Load earlier.
@@ -4100,19 +4174,20 @@ impl Chats {
                 {
                     hidden = true;
                 }
-                for item in shown {
-                    let item = self.render_record_links(item, &mut lent);
-                    let Some(digest) = item_digest(&item) else {
-                        continue;
-                    };
-                    let id = item.id().to_owned();
-                    // An item the view already has as it is now is not sent again.
-                    if view.sent.get(&id) == Some(&digest) {
-                        continue;
-                    }
-                    view.sent.insert(id, digest);
-                    batch.push(number(&mut view, json!({ "kind": "item", "item": item })));
+                pending_items.extend(shown);
+            }
+            self.render_record_links_batch(&mut pending_items, &mut lent);
+            for item in pending_items {
+                let Some(digest) = item_digest(&item) else {
+                    continue;
+                };
+                let id = item.id().to_owned();
+                // An item the view already has as it is now is not sent again.
+                if view.sent.get(&id) == Some(&digest) {
+                    continue;
                 }
+                view.sent.insert(id, digest);
+                batch.push(number(&mut view, json!({ "kind": "item", "item": item })));
             }
             if hidden {
                 break;

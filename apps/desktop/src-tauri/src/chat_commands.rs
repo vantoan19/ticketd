@@ -334,17 +334,25 @@ pub fn watch_overview(app: &AppHandle) {
             if refresh_projects && !projects_changed {
                 // A credited write on a ticket can bring an agent onto its label with no
                 // Chat record changing, and a sub-agent link change can happen without
-                // changing parent Chat summaries.
-                let (current, current_sub_links, overview) = {
+                // changing parent Chat summaries. Compute `overview()` only when an emit
+                // is actually needed.
+                let (current, current_sub_links) = {
                     let chats = chats.clone();
                     blocking(move || {
                         let current = read_labels(&chats);
                         let sub_links = chats.sub_agent_link_digest().ok();
-                        let overview = chats.overview().ok();
-                        (current, sub_links, overview)
+                        (current, sub_links)
                     })
                     .await
-                    .unwrap_or((None, None, None))
+                    .unwrap_or((None, None))
+                };
+                let needs_overview =
+                    labels.changed(&current) || sub_agent_links.changed(&current_sub_links);
+                let overview = if needs_overview {
+                    let chats = chats.clone();
+                    blocking(move || chats.overview().ok()).await.ok().flatten()
+                } else {
+                    None
                 };
                 announce_refresh(
                     &mut labels,

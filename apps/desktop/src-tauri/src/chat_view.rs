@@ -1725,12 +1725,12 @@ impl Tracker {
 
     /// The Steps a sub-agent ran, to read again when its run changes.
     pub fn sub_agent_steps(&self, native_id: &str) -> Vec<ChatItem> {
-        let owner = owner_of(native_id);
         let mut tools: Vec<&ChatTool> = self
-            .sub_agent_tools
-            .values()
-            .map(|kept| &kept.tool)
-            .filter(|tool| tool.owner == owner)
+            .sub_agent_tool_ids_by_owner
+            .get(native_id)
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.sub_agent_tools.get(id).map(|kept| &kept.tool))
             .collect();
         tools.sort_by_key(|tool| tool.position);
         tools.into_iter().cloned().map(ChatItem::Tool).collect()
@@ -3412,45 +3412,203 @@ pub(crate) fn can_release_record_output(record: &ChatItem, shown: &[Item]) -> bo
         && steps.iter().any(|step| step.full_output.is_some())
 }
 
+fn background_task_changed(prev: &BackgroundTaskView, next: &BackgroundTaskView) -> bool {
+    let BackgroundTaskView {
+        id: p_id,
+        native_id: p_native_id,
+        kind: p_kind,
+        state: p_state,
+        owner: p_owner,
+        tool_id: p_tool_id,
+        title: p_title,
+        command: p_command,
+        summary: p_summary,
+        stopped_by: p_stopped_by,
+        stop_reason: p_stop_reason,
+        started_at: p_started_at,
+        ended_at: p_ended_at,
+        elapsed_ms: p_elapsed_ms,
+        stoppable: p_stoppable,
+        output_available: p_output_available,
+        output_source: p_output_source,
+        output_file: p_output_file,
+        exit_code: p_exit_code,
+    } = prev;
+    let BackgroundTaskView {
+        id: n_id,
+        native_id: n_native_id,
+        kind: n_kind,
+        state: n_state,
+        owner: n_owner,
+        tool_id: n_tool_id,
+        title: n_title,
+        command: n_command,
+        summary: n_summary,
+        stopped_by: n_stopped_by,
+        stop_reason: n_stop_reason,
+        started_at: n_started_at,
+        ended_at: n_ended_at,
+        elapsed_ms: n_elapsed_ms,
+        stoppable: n_stoppable,
+        output_available: n_output_available,
+        output_source: n_output_source,
+        output_file: n_output_file,
+        exit_code: n_exit_code,
+    } = next;
+    let elapsed_changed = if *p_state == "running" && *n_state == "running" {
+        false
+    } else {
+        p_elapsed_ms != n_elapsed_ms
+    };
+    p_id != n_id
+        || p_native_id != n_native_id
+        || p_kind != n_kind
+        || p_state != n_state
+        || p_owner != n_owner
+        || p_tool_id != n_tool_id
+        || p_title != n_title
+        || p_command != n_command
+        || p_summary != n_summary
+        || p_stopped_by != n_stopped_by
+        || p_stop_reason != n_stop_reason
+        || p_started_at != n_started_at
+        || p_ended_at != n_ended_at
+        || elapsed_changed
+        || p_stoppable != n_stoppable
+        || p_output_available != n_output_available
+        || p_output_source != n_output_source
+        || p_output_file != n_output_file
+        || p_exit_code != n_exit_code
+}
+
 /// Whether two `ChatState` snapshots differ materially. Running background tasks ignore
 /// `elapsed_ms` ticks so the UI is not re-emitted solely for elapsed time; whenever an emit
 /// does happen, callers still send the fresh `next` containing its live `elapsed_ms`.
 pub(crate) fn chat_state_changed(prev: &ChatState, next: &ChatState) -> bool {
-    if prev == next {
-        return false;
-    }
-    if prev.background_tasks.len() != next.background_tasks.len() {
+    let ChatState {
+        id: p_id,
+        title: p_title,
+        harness: p_harness,
+        codex_account: p_codex_account,
+        folder: p_folder,
+        retention: p_retention,
+        activity: p_activity,
+        turn_running: p_turn_running,
+        restart_notice: p_restart_notice,
+        continue_at: p_continue_at,
+        continued_from: p_continued_from,
+        editable_message_ids: p_editable_message_ids,
+        problem: p_problem,
+        storage_problem: p_storage_problem,
+        doing: p_doing,
+        opening: p_opening,
+        catching_up: p_catching_up,
+        steering: p_steering,
+        stopping: p_stopping,
+        saving_history: p_saving_history,
+        can_retry_stop: p_can_retry_stop,
+        links: p_links,
+        queue: p_queue,
+        queue_paused: p_queue_paused,
+        workflow_guide: p_workflow_guide,
+        workflow_guide_source: p_workflow_guide_source,
+        context: p_context,
+        settings: p_settings,
+        unseen: p_unseen,
+        muted: p_muted,
+        pinned: p_pinned,
+        has_composer: p_has_composer,
+        automation_ended_without_work: p_automation_ended_without_work,
+        read_through: p_read_through,
+        trashed_links: p_trashed_links,
+        commands: p_commands,
+        sub_agents: p_sub_agents,
+        background_tasks: p_background_tasks,
+    } = prev;
+    let ChatState {
+        id: n_id,
+        title: n_title,
+        harness: n_harness,
+        codex_account: n_codex_account,
+        folder: n_folder,
+        retention: n_retention,
+        activity: n_activity,
+        turn_running: n_turn_running,
+        restart_notice: n_restart_notice,
+        continue_at: n_continue_at,
+        continued_from: n_continued_from,
+        editable_message_ids: n_editable_message_ids,
+        problem: n_problem,
+        storage_problem: n_storage_problem,
+        doing: n_doing,
+        opening: n_opening,
+        catching_up: n_catching_up,
+        steering: n_steering,
+        stopping: n_stopping,
+        saving_history: n_saving_history,
+        can_retry_stop: n_can_retry_stop,
+        links: n_links,
+        queue: n_queue,
+        queue_paused: n_queue_paused,
+        workflow_guide: n_workflow_guide,
+        workflow_guide_source: n_workflow_guide_source,
+        context: n_context,
+        settings: n_settings,
+        unseen: n_unseen,
+        muted: n_muted,
+        pinned: n_pinned,
+        has_composer: n_has_composer,
+        automation_ended_without_work: n_automation_ended_without_work,
+        read_through: n_read_through,
+        trashed_links: n_trashed_links,
+        commands: n_commands,
+        sub_agents: n_sub_agents,
+        background_tasks: n_background_tasks,
+    } = next;
+    if p_background_tasks.len() != n_background_tasks.len() {
         return true;
     }
-    let normalized_prev = ChatState {
-        background_tasks: prev
-            .background_tasks
+    p_id != n_id
+        || p_title != n_title
+        || p_harness != n_harness
+        || p_codex_account != n_codex_account
+        || p_folder != n_folder
+        || p_retention != n_retention
+        || p_activity != n_activity
+        || p_turn_running != n_turn_running
+        || p_restart_notice != n_restart_notice
+        || p_continue_at != n_continue_at
+        || p_continued_from != n_continued_from
+        || p_editable_message_ids != n_editable_message_ids
+        || p_problem != n_problem
+        || p_storage_problem != n_storage_problem
+        || p_doing != n_doing
+        || p_opening != n_opening
+        || p_catching_up != n_catching_up
+        || p_steering != n_steering
+        || p_stopping != n_stopping
+        || p_saving_history != n_saving_history
+        || p_can_retry_stop != n_can_retry_stop
+        || p_links != n_links
+        || p_queue != n_queue
+        || p_queue_paused != n_queue_paused
+        || p_workflow_guide != n_workflow_guide
+        || p_workflow_guide_source != n_workflow_guide_source
+        || p_context != n_context
+        || p_settings != n_settings
+        || p_unseen != n_unseen
+        || p_muted != n_muted
+        || p_pinned != n_pinned
+        || p_has_composer != n_has_composer
+        || p_automation_ended_without_work != n_automation_ended_without_work
+        || p_read_through != n_read_through
+        || p_trashed_links != n_trashed_links
+        || p_commands != n_commands
+        || p_sub_agents != n_sub_agents
+        || p_background_tasks
             .iter()
-            .map(|task| {
-                let mut task = task.clone();
-                if task.state == "running" {
-                    task.elapsed_ms = None;
-                }
-                task
-            })
-            .collect(),
-        ..prev.clone()
-    };
-    let normalized_next = ChatState {
-        background_tasks: next
-            .background_tasks
-            .iter()
-            .map(|task| {
-                let mut task = task.clone();
-                if task.state == "running" {
-                    task.elapsed_ms = None;
-                }
-                task
-            })
-            .collect(),
-        ..next.clone()
-    };
-    normalized_prev != normalized_next
+            .zip(n_background_tasks.iter())
+            .any(|(a, b)| background_task_changed(a, b))
 }
 
 /// Whether a row can read differently when earlier context becomes visible.
@@ -3489,6 +3647,7 @@ pub fn items(
 }
 
 /// A sub-agent's `owner` on a Step: the native ID as given.
+#[cfg(test)]
 fn owner_of(native_id: &str) -> ChatOwner {
     ChatOwner::SubAgent {
         native_id: native_id.to_owned(),
