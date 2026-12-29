@@ -4,9 +4,7 @@
     "tracker": {
       "type": "stdio",
       "command": "node",
-      "args": [
-        "server.mjs"
-      ],
+      "args": ["server.mjs"],
       "extensions": {
         "dev.ticketd": {
           "signIn": {

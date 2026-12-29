@@ -302,7 +302,7 @@ impl ReadError {
         }
     }
 
-    fn invalid(why: &'static str) -> Self {
+    pub(crate) fn invalid(why: &'static str) -> Self {
         Self {
             code: "invalid_input",
             why: why.into(),
