@@ -17,10 +17,17 @@ pub(super) const MIGRATION: Migration = Migration {
     id: "statuses.project-status-source",
     requires: &["statuses.share-workspace-statuses"],
     apply: |connection| {
-        connection.execute_batch(
-            "ALTER TABLE projects ADD COLUMN status_source TEXT
-                 CHECK (status_source IN ('workspace', 'private', 'built_in'));
-             ALTER TABLE projects ADD COLUMN status_source_change TEXT;",
+        crate::format::add_column_if_missing(
+            connection,
+            "projects",
+            "status_source",
+            "TEXT CHECK (status_source IN ('workspace', 'private', 'built_in'))",
+        )?;
+        crate::format::add_column_if_missing(
+            connection,
+            "projects",
+            "status_source_change",
+            "TEXT",
         )?;
         migrate_ticket_rules(connection, TicketStatusRules::Chosen)
     },

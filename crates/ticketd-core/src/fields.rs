@@ -86,7 +86,7 @@ pub(crate) const STORAGE: Storage = Storage {
                     "workspace",
                     "INTEGER NOT NULL DEFAULT 0 CHECK (workspace = 0 OR (workspace = 1 AND project_id IS NULL))",
                 )?;
-                connection.execute_batch("CREATE UNIQUE INDEX project_fields_workspace_by_field ON project_fields(field_id) WHERE workspace = 1")?;
+                connection.execute_batch("CREATE UNIQUE INDEX IF NOT EXISTS project_fields_workspace_by_field ON project_fields(field_id) WHERE workspace = 1")?;
                 Ok(())
             },
             tables: &[Table::exported(
@@ -148,8 +148,8 @@ fn migrate_placement_overrides(connection: &Transaction<'_>) -> Result<(), Error
     ] {
         crate::format::add_column_if_missing(connection, "project_fields", column, definition)?;
     }
-    connection.execute_batch("CREATE INDEX project_fields_by_project_and_field ON project_fields(project_id, field_id);
-        CREATE INDEX project_field_overrides_by_project ON project_fields(project_id) WHERE inherited = 1 OR position_override IS NOT NULL;")?;
+    connection.execute_batch("CREATE INDEX IF NOT EXISTS project_fields_by_project_and_field ON project_fields(project_id, field_id);
+        CREATE INDEX IF NOT EXISTS project_field_overrides_by_project ON project_fields(project_id) WHERE inherited = 1 OR position_override IS NOT NULL;")?;
     Ok(())
 }
 

@@ -676,7 +676,7 @@ fn a_discussion_file_declares_format_16_and_a_higher_one_is_left_alone() {
     assert!(synced.contains("format: 16\n"), "{synced}");
     let key = RemoteKey::new(RemoteKind::Discussion, &id);
     let (version, _) = devices.desks.file(&key);
-    let newer = synced.replacen("format: 16\n", "format: 21\nmood: \"happy\"\n", 1);
+    let newer = synced.replacen("format: 16\n", "format: 22\nmood: \"happy\"\n", 1);
     devices
         .remote
         .write(
