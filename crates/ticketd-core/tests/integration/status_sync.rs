@@ -879,7 +879,7 @@ fn a_wrong_status_file_is_skipped_and_the_rest_still_syncs() {
 }
 
 #[test]
-fn status_origins_use_format_1_for_base_statuses_20_for_project_statuses_and_22_for_today_days() {
+fn status_origins_use_format_1_for_base_statuses_20_for_project_statuses_and_23_for_today_days() {
     let mut two = two();
     let plain = two.ticket(0, "Write the story");
     for status in [Status::InProgress, Status::Done] {
@@ -926,8 +926,8 @@ fn status_origins_use_format_1_for_base_statuses_20_for_project_statuses_and_22_
         [
             ("1".to_owned(), "In progress".to_owned(), false, false),
             ("20".to_owned(), "In progress".to_owned(), true, false),
-            ("22".to_owned(), "Done".to_owned(), false, true),
-            ("22".to_owned(), "Done".to_owned(), true, true),
+            ("23".to_owned(), "Done".to_owned(), false, true),
+            ("23".to_owned(), "Done".to_owned(), true, true),
         ],
     );
 }
