@@ -384,3 +384,37 @@ test("cards use Workspace fields and Workspace Agent visibility when the Project
   expect(screen.getAllByText("Print studio")).toHaveLength(2);
   expect(document.querySelectorAll(".board-card-agent")).toHaveLength(0);
 });
+
+test.each([
+  { excluded: false, privateOnCards: null, faces: 2 },
+  { excluded: true, privateOnCards: null, faces: 0 },
+  { excluded: true, privateOnCards: true, faces: 2 },
+  { excluded: true, privateOnCards: false, faces: 0 },
+])(
+  "Board avatars respect Agent placement ($excluded, $privateOnCards)",
+  async ({ excluded, privateOnCards, faces }) => {
+    assigned(
+      privateOnCards === null
+        ? []
+        : [
+            {
+              ...field("private-agent", "Agent", "agent"),
+              on_cards: privateOnCards,
+            },
+          ],
+      { available: true },
+    );
+    if (excluded) {
+      workspaceColumns = [
+        { ...field("workspace-agent", "Agent", "agent"), on_cards: true },
+      ];
+      listed = listed.map((item) => ({
+        ...item,
+        field_overrides: [{ id: "workspace-agent", excluded: true }],
+      }));
+    }
+    await openProject();
+    await board();
+    expect(document.querySelectorAll(".board-card-agent")).toHaveLength(faces);
+  },
+);

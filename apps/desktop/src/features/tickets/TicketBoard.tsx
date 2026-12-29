@@ -1453,12 +1453,22 @@ const BoardCard = memo(function BoardCard({
   const state = readiness(ticket);
   const workspaceStatuses = useWorkspaceStatusColumns();
   const projectForFields = projects.find(({ id }) => id === ticket.project_id);
+  const workspaceFields = useWorkspaceFieldColumns();
+  const fieldOverrides = projectForFields?.field_overrides;
   const fields = withWorkspaceFields(
-    useWorkspaceFieldColumns(),
+    workspaceFields,
     projectForFields?.fields,
     projectForFields?.name,
-    projectForFields?.field_overrides,
+    fieldOverrides,
   );
+  // An excluded placement is absent from the effective fields.
+  const agentOnCards =
+    fields.find(({ type }) => type === "agent")?.on_cards ??
+    !workspaceFields.some(
+      (field) =>
+        field.type === "agent" &&
+        fieldOverrides?.some(({ id, excluded }) => id === field.id && excluded),
+    );
   const cardChoices = () =>
     statusChoices(
       statusColumnsFor(ticket.project_id, projects, workspaceStatuses),
@@ -1762,34 +1772,30 @@ const BoardCard = memo(function BoardCard({
             />
           </span>
         )}
-        {/* The effective Agent field rules the face. */}
-        {ticket.assigned_agent &&
-          !fields.some(
-            (field) => field.type === "agent" && !field.on_cards,
-          ) && (
-            <Tooltip
-              content={
-                ticket.assigned_agent.available
-                  ? assignedName(ticket.assigned_agent)
-                  : `${assignedName(ticket.assigned_agent)} is unavailable`
+        {ticket.assigned_agent && agentOnCards && (
+          <Tooltip
+            content={
+              ticket.assigned_agent.available
+                ? assignedName(ticket.assigned_agent)
+                : `${assignedName(ticket.assigned_agent)} is unavailable`
+            }
+          >
+            <span
+              className="board-card-agent"
+              // The face lies over the card, so a click on it is a click on the card.
+              onClick={(event) =>
+                event.currentTarget.parentElement
+                  ?.querySelector("button")
+                  ?.click()
               }
             >
-              <span
-                className="board-card-agent"
-                // The face lies over the card, so a click on it is a click on the card.
-                onClick={(event) =>
-                  event.currentTarget.parentElement
-                    ?.querySelector("button")
-                    ?.click()
-                }
-              >
-                <AssignedFace agent={ticket.assigned_agent} size={20} />
-                <span className="sr-only">
-                  {assignedName(ticket.assigned_agent)}
-                </span>
+              <AssignedFace agent={ticket.assigned_agent} size={20} />
+              <span className="sr-only">
+                {assignedName(ticket.assigned_agent)}
               </span>
-            </Tooltip>
-          )}
+            </span>
+          </Tooltip>
+        )}
         {footerTags.length > 0 && (
           <span className="board-card-tags" data-multi={manyTags || undefined}>
             <RowTags
