@@ -30,6 +30,20 @@
   display: none;
 }
 
+.today-attention-action-label {
+  display: none;
+}
+
+@media (min-width: 680px) {
+  .today-attention-action-label:not([hidden]) {
+    display: inline;
+  }
+
+  .today-attention-action-icon {
+    display: none;
+  }
+}
+
 @media (min-width: 680px) {
   .today-row-handle {
     display: block;

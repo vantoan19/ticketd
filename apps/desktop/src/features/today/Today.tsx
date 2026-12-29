@@ -21,6 +21,9 @@ import {
 import { useWaitingDelay } from "@/lib/waiting";
 import { read, useRead, useWrote } from "@/lib/workspace-reads";
 import { TodayTodo } from "./TodayTodo";
+import type { ChatSummary } from "@/features/chats/client";
+import { TodayAttention } from "./TodayAttention";
+import { useTodayAttention } from "./use-today-attention";
 import "./today.css";
 
 const todayRead = read<null, TodayList>({
@@ -32,6 +35,7 @@ const todayRead = read<null, TodayList>({
 type TodayProps = {
   disabledReason?: string | null;
   onOpenTicket?: (reference: string) => void;
+  onGiveChatToAnotherAgent?: (chat: ChatSummary) => void;
 };
 
 export function Today(props: TodayProps) {
@@ -84,9 +88,16 @@ function TodayListContent({
   list,
   disabledReason,
   onOpenTicket,
+  onGiveChatToAnotherAgent,
 }: TodayProps & { list: TodayList }) {
   const { day, rows } = list;
-  const open = rows.filter((row) => !row.tick?.done);
+  const attention = useTodayAttention(day);
+  const needsCount =
+    attention.rows.length + Number(attention.conflicts.length > 0);
+  const open = rows.filter(
+    (row) =>
+      !row.tick?.done && !attention.occupied.has(row.source.reference ?? ""),
+  );
   const done = rows.filter((row) => row.tick?.done);
   const [hidden, setHidden] = useState(
     () =>
@@ -374,11 +385,15 @@ function TodayListContent({
         </span>
         <div className="min-w-0">
           <h2 className="text-2xl font-semibold">
-            {open.length
-              ? `${open.length} to-do${open.length === 1 ? "" : "s"} left`
-              : done.length
-                ? "All done for today"
-                : "What do you want to get done today?"}
+            {needsCount
+              ? needsCount === 1
+                ? "1 thing needs you"
+                : `${needsCount} things need you`
+              : open.length
+                ? `${open.length} to-do${open.length === 1 ? "" : "s"} left`
+                : done.length
+                  ? "All done for today"
+                  : "What do you want to get done today?"}
           </h2>
           <p className="text-sm text-muted-foreground">
             <time dateTime={day}>
@@ -393,6 +408,21 @@ function TodayListContent({
       </header>
       {disabledReason && (
         <p className="mb-3 text-sm text-muted-foreground">{disabledReason}</p>
+      )}
+      <TodayAttention
+        model={attention}
+        day={day}
+        disabledReason={disabledReason}
+        onOpenTicket={onOpenTicket}
+        onGiveChatToAnotherAgent={onGiveChatToAnotherAgent}
+      />
+      {needsCount > 0 && (
+        <h3 className="mb-2 text-sm font-medium">
+          Your to-dos{" "}
+          <span className="ms-1 text-xs text-muted-foreground">
+            {open.length}
+          </span>
+        </h3>
       )}
       <ul aria-label="To-dos">{visible.map(renderRow)}</ul>
       {open.length > visible.length && (

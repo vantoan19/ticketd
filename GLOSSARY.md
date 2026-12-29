@@ -208,6 +208,8 @@ A **to-do** is a dated or Later item on that list. It can contain the person's o
 
 A **tick** records completion of a to-do on a particular day.
 
+**Not today** defers a request on Today until the next Today day. The same request remains in the Inbox. A new request has its own identity and can appear on Today immediately.
+
 ### Native Chats, Automations, and navigation
 
 **Chat** is a standalone conversation with optional links to Projects, tickets, Documents and Plans. A Chat can span separate Harness sessions for different participants or a fresh session for the same participant.

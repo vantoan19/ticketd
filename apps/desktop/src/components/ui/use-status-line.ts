@@ -25,6 +25,8 @@ export type StatusLineMessage = {
   secondaryAction?: StatusLineAction;
   undo?: () => unknown;
   keyboardUndo?: boolean;
+  /** A pending send uses the line's pausable clock. Replacing it cancels the send. */
+  deferred?: { ms: number; expire: () => void; cancel: () => void };
   /** Moves keyboard focus to the action, for a failure the person must answer. */
   focusAction?: boolean;
   /** Called when the person closes the line (its × or Escape). */

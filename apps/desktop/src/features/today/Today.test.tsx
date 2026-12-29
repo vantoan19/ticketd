@@ -10,6 +10,11 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Today } from "./Today";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import {
+  InboxAttentionContext,
+  type Attention,
+} from "@/features/tickets/use-inbox-attention";
+import { inboxClient, type Entry } from "@/lib/api/inbox";
 beforeEach(() => vi.resetAllMocks());
 afterEach(cleanup);
 
@@ -111,4 +116,62 @@ test("undo sends the original write ID and restores the deleted row", async () =
   expect(
     await screen.findByRole("button", { name: "Call the printer" }),
   ).toBeTruthy();
+});
+
+test("opening a review marks the Inbox entry read and its resolution elsewhere closes the row", async () => {
+  const marks = vi.spyOn(inboxClient, "setRead").mockResolvedValue(undefined);
+  try {
+    const day = new Date().toISOString().slice(0, 10);
+    bridge.list.mockResolvedValue({ day, rows: [] });
+    const entry: Entry = {
+      id: 81,
+      reference: "T-AB1",
+      title: "Look at the new receipt",
+      kind: "status",
+      to_value: "In review",
+      from_value: "In progress",
+      timestamp: new Date().toISOString(),
+      read: false,
+      editing_agent: "Codex",
+      review_cycle: {
+        id: "review",
+        plan_id: null,
+        plan_name: null,
+        started_at: null,
+      },
+    };
+    const attention: Attention = {
+      entries: [entry],
+      statuses: new Map(),
+      reminders: new Map(),
+      latestStatusChanges: new Map(),
+      loading: false,
+      needsCount: 1,
+      waitingChats: [],
+      chats: [],
+      error: null,
+      reload: vi.fn(),
+    };
+    const content = (value: Attention) => (
+      <InboxAttentionContext value={value}>
+        <Today />
+      </InboxAttentionContext>
+    );
+    const { rerender } = render(content(attention), { wrapper: TestReads });
+    const review = await screen.findByRole("button", {
+      name: "Review Look at the new receipt",
+    });
+    expect(
+      screen.getByRole("heading", { name: "1 thing needs you" }),
+    ).toBeTruthy();
+    fireEvent.click(review);
+    await waitFor(() => expect(marks).toHaveBeenCalledWith([81], true));
+    rerender(content({ ...attention, entries: [], needsCount: 0 }));
+    expect(
+      screen.queryByRole("button", { name: "Look at the new receipt" }),
+    ).toBeNull();
+    expect(screen.getByText("It was dealt with somewhere else.")).toBeTruthy();
+  } finally {
+    marks.mockRestore();
+  }
 });
