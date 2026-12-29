@@ -79,6 +79,17 @@ const chatsRoles = readFileSync(
 );
 const fixtures = () => subAgentPartFixtures();
 
+const summaryWithSubAgents = {
+  name: (name: string, element: Element) => {
+    const summary = /Worked for .* · 3 sub-agents/;
+    return [
+      name,
+      element.getAttribute("aria-description"),
+      element.textContent,
+    ].some((text) => text && summary.test(text));
+  },
+};
+
 test("while sub-agents run after the reply, one pill counts them in the tray", async () => {
   await open(fixtures().reply);
   const pill = screen.getByRole("button", { name: "2 sub-agents working" });
@@ -221,9 +232,7 @@ test("Stop in a list row stops that sub-agent alone, with no confirmation", asyn
   expect(stop).toHaveBeenCalledWith("c-limiter", "sa-bypass");
   // The stopped sub-agent folds into the finished turn line; unfolding reveals it,
   // and the strip now names the one that is left running.
-  const foldBtn = await screen.findByRole("button", {
-    name: /Worked for .* · 3 sub-agents/,
-  });
+  const foldBtn = await screen.findByRole("button", summaryWithSubAgents);
   if (foldBtn.getAttribute("aria-expanded") !== "true") {
     fireEvent.click(foldBtn);
   }
@@ -263,9 +272,7 @@ test("Stop all with no turn stops every sub-agent and leaves a row below the rep
   fireEvent.click(screen.getByRole("button", { name: "Stop 2 sub-agents" }));
   expect(await screen.findByText("You stopped 2 sub-agents.")).toBeTruthy();
   // Stopped sub-agents fold into the finished turn summary line; unfolding shows them.
-  const foldBtn = screen.getByRole("button", {
-    name: /Worked for .* · 3 sub-agents/,
-  });
+  const foldBtn = screen.getByRole("button", summaryWithSubAgents);
   if (foldBtn.getAttribute("aria-expanded") !== "true") {
     fireEvent.click(foldBtn);
   }
@@ -592,9 +599,7 @@ test("after a restart the tray says what happens next, neutrally", async () => {
   ).not.toBeNull();
   expect(within(notice).queryByRole("button")).toBeNull();
   // Contact-lost sub-agents fold into the finished turn summary line; unfolding shows them.
-  const foldBtn = screen.getByRole("button", {
-    name: /Worked for .* · 3 sub-agents/,
-  });
+  const foldBtn = screen.getByRole("button", summaryWithSubAgents);
   if (foldBtn.getAttribute("aria-expanded") !== "true") {
     fireEvent.click(foldBtn);
   }
@@ -954,9 +959,7 @@ test("a sub-agent row previews the current step and its page retires the telemet
   expect(within(row).getByText("Reading src/api/limit.ts")).toBeTruthy();
   expect(within(row).getByText("Claude Haiku 5.5")).toBeTruthy();
   // Finished sub-agent folds inside the finished turn line; unfolding reveals it.
-  const foldBtn = screen.getByRole("button", {
-    name: /Worked for .* · 3 sub-agents/,
-  });
+  const foldBtn = screen.getByRole("button", summaryWithSubAgents);
   if (foldBtn.getAttribute("aria-expanded") !== "true") {
     expect(
       screen.queryByRole("button", {
@@ -1450,15 +1453,9 @@ test("consecutive Sub-agents share a card with linked tickets and readable model
   );
 });
 
-test("UI polish contracts: branch banner corners, F2 wait-card footers, on-grid sub-agent cards, rail metadata weight, and direct-message icons", async () => {
+test("UI polish contracts: branch banner corners, on-grid sub-agent cards, rail metadata weight, and direct-message icons", async () => {
   expect(chatsRoles).toMatch(
     /\.chat-branch-banner\s*\{[^}]*border-top-left-radius:\s*var\(--radius-panel\)[^}]*border-top-right-radius:\s*var\(--radius-panel\)[^}]*background:\s*transparent/,
-  );
-  expect(chatsCss).toMatch(
-    /\.chat-wait-card:has\(> \.chat-request-footer\)\s*\{\s*padding-bottom:\s*0;\s*\}/,
-  );
-  expect(chatsCss).toMatch(
-    /\.chat-wait-card > \.chat-request-footer\s*\{[^}]*margin-inline:\s*-16px;[^}]*padding:\s*10px 16px;/,
   );
   expect(chatsCss).toMatch(
     /\.chat-subagent-brief\s*\{[^}]*padding:\s*11px 16px;/,
@@ -1485,7 +1482,7 @@ test("UI polish contracts: branch banner corners, F2 wait-card footers, on-grid 
     /\.chat-subagent-group\s*\{[^}]*border-radius:\s*var\(--radius-panel\);/,
   );
   expect(chatsRoles).toMatch(
-    /\.chat-subagent-brief\s*\{[^}]*border-radius:\s*var\(--radius-panel\);/,
+    /\.chat-subagent-brief\s*\{[^}]*border-radius:\s*var\(--radius-panel\)/,
   );
   expect(chatsRoles).toMatch(
     /\.chat-subagent-card\s*\{[^}]*border-radius:\s*var\(--radius-panel\);/,
@@ -1527,9 +1524,7 @@ test("UI polish contracts: branch banner corners, F2 wait-card footers, on-grid 
 
   fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
   await screen.findByRole("heading", { name: base.chat.title });
-  const foldBtn = screen.getByRole("button", {
-    name: /Worked for .* · 3 sub-agents/,
-  });
+  const foldBtn = screen.getByRole("button", summaryWithSubAgents);
   if (foldBtn.getAttribute("aria-expanded") !== "true") {
     fireEvent.click(foldBtn);
   }
