@@ -22,6 +22,7 @@ export function OutputBox({
   streaming = false,
   empty,
   label,
+  copyOutputOnly = false,
 }: {
   id: string;
   command?: string | undefined;
@@ -35,6 +36,7 @@ export function OutputBox({
   streaming?: boolean;
   empty?: string | undefined;
   label?: string | undefined;
+  copyOutputOnly?: boolean;
 }) {
   const view = useRef<HTMLDivElement>(null);
   const text = output ? plainOutput(output) : "";
@@ -73,6 +75,10 @@ export function OutputBox({
 
   const showWrap = wrap || clipped.width;
   const showOpen = onOpen && (clipped.width || clipped.height);
+  const copyText =
+    copyOutputOnly && text
+      ? text
+      : [command, text].filter(Boolean).join("\n\n");
   return (
     <div
       className="chat-output"
@@ -127,9 +133,7 @@ export function OutputBox({
         <div className="chat-output-copy">
           <IconButton
             label="Copy output"
-            onClick={() =>
-              void copy("Output", [command, text].filter(Boolean).join("\n\n"))
-            }
+            onClick={() => void copy("Output", copyText)}
           >
             {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
           </IconButton>

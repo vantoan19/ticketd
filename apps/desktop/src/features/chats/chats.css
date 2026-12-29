@@ -5420,3 +5420,13 @@ button.web-source-pill {
 .chat-pane [data-step-group] > [data-step-detail] .step-detail-box {
   margin: 0;
 }
+.chat-pane [data-step-group] .chat-reasoning {
+  max-width: calc(var(--chat-prose) + 32px);
+}
+.chat-pane [data-step-group] .chat-step-words[data-line] {
+  column-gap: 4px;
+}
+.chat-pane [data-step-group] .chat-step-words[data-line] .chat-file-name {
+  flex-basis: auto;
+  min-width: 0;
+}

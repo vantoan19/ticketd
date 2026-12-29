@@ -751,11 +751,11 @@ test("expands edit inline diff sub-cards with typographic minus and single-row w
   expect(editStepRow.textContent).not.toContain("+56 -13");
 
   fireEvent.click(previewEditStep);
-  expect(
-    await screen.findByRole("region", {
-      name: "Unified diff for src/storage.rs",
-    }),
-  ).toBeTruthy();
+  const inlineDiff = await screen.findByRole("region", {
+    name: "Unified diff for src/storage.rs",
+  });
+  expect(within(inlineDiff).getAllByText("40")).toHaveLength(2);
+  expect(within(inlineDiff).getByText("41")).toBeTruthy();
   const detailRegion =
     document.querySelector(".step-detail-box")!.parentElement!;
   expect(

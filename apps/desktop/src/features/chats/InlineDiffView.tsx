@@ -554,7 +554,10 @@ export function InlineDiffView({
                   )}
                   {(chatId || variant === "chat") &&
                     displayLine !== undefined && (
-                      <span className="diff-line-number" aria-hidden="true">
+                      <span
+                        className="diff-line-number"
+                        aria-hidden={variant !== "chat" || reviewEnabled}
+                      >
                         {displayLine}
                       </span>
                     )}

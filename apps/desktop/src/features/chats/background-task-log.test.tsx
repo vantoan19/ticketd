@@ -263,17 +263,30 @@ test("a task whose contact is lost says so and has no Stop", async () => {
   expect(screen.queryByRole("button", { name: "Stop task" })).toBeNull();
 });
 
-test("Wrap toggles and Copy output writes the output", async () => {
+test("a clipped task log can wrap and copy its output", async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.assign(navigator, { clipboard: { writeText } });
-  show(claudeTasks(), "bt-run");
-  await tick();
-  const wrap = screen.getByRole("button", { name: "Wrap" });
-  fireEvent.click(wrap);
-  expect(wrap.getAttribute("aria-pressed")).toBe("true");
-  expect(
-    screen.getByRole("region", { name: "Output" }).hasAttribute("data-wrap"),
-  ).toBe(true);
+  const width = vi
+    .spyOn(HTMLElement.prototype, "scrollWidth", "get")
+    .mockReturnValue(400);
+  const client = vi
+    .spyOn(HTMLElement.prototype, "clientWidth", "get")
+    .mockReturnValue(200);
+  try {
+    show(claudeTasks(), "bt-run");
+    await tick();
+    const wrap = screen.getByRole("button", { name: "Wrap" });
+    fireEvent.click(wrap);
+    expect(wrap.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Copy output" }));
+    await tick();
+    expect(writeText).toHaveBeenCalledWith(
+      "> vitest run\n RUN  v3.2.4\n ✓ src/api/rate-limit.test.ts (12 tests) 1.2s\n",
+    );
+  } finally {
+    width.mockRestore();
+    client.mockRestore();
+  }
 });
 
 test("the tab opens from a background-task target and closes with the bar", async () => {

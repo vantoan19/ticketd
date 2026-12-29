@@ -234,6 +234,7 @@ function TaskLog({
           output={log.text}
           label="Output"
           expanded
+          copyOutputOnly
           following={following}
           onFollowingChange={setFollowing}
           streaming={running}

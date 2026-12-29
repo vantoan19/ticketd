@@ -913,11 +913,11 @@ function StepDetail({
   const command = step.kind === "run" ? step.command : undefined;
   const {
     chatId,
-    folder,
+    folderPath,
     output: readOutput,
     preview,
   } = useContext(ChatFilesContext);
-  const { detail } = stepWords(step, undefined, folder);
+  const { detail } = stepWords(step, undefined, folderPath);
   const [failure, setFailure] = useState("");
   const files = opensFiles(step) || (step.explored?.files.length ?? 0) > 0;
   const diff = step.kind === "edit" || step.kind === "create";
@@ -1220,8 +1220,12 @@ export const StepRow = memo(function StepRow({
   const reading = useReading();
   const id = useId();
   const described = useId();
-  const { chatId, folder, preview: openFile } = useContext(ChatFilesContext);
-  const words = stepWords(step, useRecordName(), folder);
+  const {
+    chatId,
+    folderPath,
+    preview: openFile,
+  } = useContext(ChatFilesContext);
+  const words = stepWords(step, useRecordName(), folderPath);
   const running = live && step.state === "running";
   // MOTION-8: a step that finishes in view starts at its running verb's width,
   // then eases to its own, so the name after it neither jumps nor leaves a gap.

@@ -15,6 +15,13 @@
 .diff-review-scroller[data-variant="chat"] .diff-hunk-header {
   background: transparent;
   color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.diff-review-scroller[data-variant="chat"] .diff-review-body-wrap {
+  font-size: var(--text-code);
+  line-height: var(--text-code-line);
 }
 
 .diff-review-scroller[data-variant="chat"] .diff-line-row[data-kind="add"] {

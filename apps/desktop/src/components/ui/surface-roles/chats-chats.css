@@ -2733,3 +2733,7 @@ button.chat-steps:hover .chat-step-command {
   font-size: var(--text-row);
   line-height: var(--text-row-line);
 }
+.chat-pane [data-step-group] .chat-reasoning .markdown-document {
+  font-size: var(--text-conversation);
+  line-height: var(--text-conversation-line);
+}
