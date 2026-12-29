@@ -1824,7 +1824,7 @@ impl Workspace {
         })
     }
 
-    /// Count tickets, including Trash, whose values a Workspace field deletion would hide.
+    /// Count tickets with a value, including Trash. An Agent field counts every assignment.
     pub fn preview_workspace_field_delete(
         &self,
         field: &str,

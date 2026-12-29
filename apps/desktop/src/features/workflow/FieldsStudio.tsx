@@ -606,6 +606,7 @@ export function FieldsStudio({
                       }}
                       data-field-place=""
                       className="wf-row"
+                      data-inherited={inherited(item) || undefined}
                       data-selected={selected === item.id || undefined}
                       data-lifted={
                         (drag?.id === item.id && !drag.out) || undefined
@@ -665,12 +666,7 @@ export function FieldsStudio({
                               size={12}
                             />
                           </span>
-                          <span className="wf-row-name">
-                            {item.name}
-                            {inherited(item) && (
-                              <small className="wf-muted"> · Workspace</small>
-                            )}
-                          </span>
+                          <span className="wf-row-name">{item.name}</span>
                           <span className="wf-row-value">
                             {here(item) ? (
                               <ShownValue shown={valueOf(item)} />

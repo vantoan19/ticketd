@@ -238,6 +238,31 @@ test("Workspace Fields previews deletion with the current count and can restore 
   ).toBe(false);
 });
 
+test("removing the Workspace Agent field keeps assignments", async () => {
+  fields = [def("a", "Assigned Agent", { type: "agent", workspace: true })];
+  const answer = bridge.answer;
+  bridge.answer = (command, args) =>
+    command === "preview_workspace_field_delete"
+      ? { id: "a", name: "Assigned Agent", tickets: 3 }
+      : answer(command, args);
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <FieldsStudio projects={[project]} />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  await userEvent.click(
+    await screen.findByRole("button", { name: /^Assigned Agent, Agent/ }),
+  );
+  await press("Delete field…");
+  expect(
+    await screen.findByText(
+      /3 tickets have an assigned Agent.*Assignments stay/,
+    ),
+  ).toBeTruthy();
+});
+
 test("a Project shows the Agent only once", async () => {
   fields.push(def("a", "Agent", { type: "agent" }));
   await open();

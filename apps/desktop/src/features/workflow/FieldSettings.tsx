@@ -106,6 +106,7 @@ export function FieldSettings({
     .join(" and ");
   const only = field.types;
   const tickets = confirmation?.tickets ?? field.tickets;
+  const usage = `${plural(tickets, "ticket")} ${tickets === 1 ? "has" : "have"}`;
 
   return (
     <>
@@ -240,7 +241,11 @@ export function FieldSettings({
           }}
           returnFocus={trash}
           title={`Delete ${confirmation?.name ?? field.name}?`}
-          description={`${plural(tickets, "ticket")} ${tickets === 1 ? "has" : "have"} a value. Undo brings the field and its values back.`}
+          description={
+            !project && field.type === "agent"
+              ? `${usage} an assigned Agent across the Workspace, including Trash. Assignments stay. Undo restores the field.`
+              : `${usage} a value. Undo brings the field and its values back.`
+          }
           icon={<DesktopIcon name="Trash2" size={14} />}
           confirmLabel="Delete field"
           confirmVariant="destructive"
