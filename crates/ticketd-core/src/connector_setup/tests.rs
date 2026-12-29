@@ -8,6 +8,7 @@ use std::{
 
 use super::*;
 use crate::keys::{Keychain, Keys};
+use crate::sync::remote::{FakeRemote, RemoteStorage};
 
 const PLANTED: &str = "lin_api_p3_planted_credential";
 const REPLACEMENT: &str = "lin_api_p3_replacement_credential";
@@ -286,13 +287,13 @@ async fn a_portable_backup_and_its_restore_keep_sign_ins_local() {
 }
 
 #[tokio::test]
-async fn the_connector_key_stays_out_of_workspace_and_ticket_exports() {
+async fn the_connector_key_stays_out_of_exports_and_sync_files() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("workspace.sqlite3");
     let keychain = Arc::new(MemoryKeychain::default());
     let mut workspace = open(&path, &keychain);
     let ticket = workspace.create_ticket("Plan the workshop").unwrap();
-    workspace
+    let connected = workspace
         .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Riley Hart").await)
         .unwrap();
 
@@ -302,7 +303,22 @@ async fn the_connector_key_stays_out_of_workspace_and_ticket_exports() {
     workspace
         .set_automation_connector(&agent.id, "linear", true)
         .unwrap();
-    let export = workspace.export().unwrap();
+    assert_eq!(connected.status, PluginConnectorStatus::Connected);
+    assert!(
+        keychain
+            .entries
+            .lock()
+            .unwrap()
+            .values()
+            .any(|value| value == PLANTED.as_bytes())
+    );
+    let export_path = root.path().join("workspace.json");
+    workspace.export_file(&export_path).unwrap();
+    let export = std::fs::read_to_string(export_path).unwrap();
+    assert!(!export.contains(PLANTED));
+    assert!(!export.contains("Riley Hart"));
+    let export: serde_json::Value = serde_json::from_str(&export).unwrap();
+    assert_eq!(export["tickets"][0]["title"], "Plan the workshop");
     assert_eq!(
         export["automation_agents"][0]["connector_requests"],
         r#"["linear"]"#
@@ -312,13 +328,29 @@ async fn the_connector_key_stays_out_of_workspace_and_ticket_exports() {
     let printout = workspace.ticket_export_markdown(&ticket.reference).unwrap();
     assert!(printout.contains("Plan the workshop"));
     assert!(!printout.contains(PLANTED));
-    let mut sync_files = Vec::new();
-    for kind in crate::SyncKind::ALL {
-        for id in workspace.sync_record_ids(kind).unwrap() {
-            let record = workspace.export_sync_record(kind, &id).unwrap();
-            sync_files.push(workspace.sync_file_text(&record).unwrap());
-        }
-    }
+    let remote = FakeRemote::new();
+    workspace
+        .sync_connect("fixture-connection", "fixture@example.invalid")
+        .unwrap();
+    let folder = workspace
+        .sync_upload_workspace(&remote, "Fixture workspace")
+        .unwrap()
+        .folder
+        .unwrap()
+        .id;
+    assert_eq!(workspace.sync_now(&remote).unwrap().recovery, None);
+    let sync_files: Vec<_> = remote
+        .list(&folder)
+        .unwrap()
+        .into_iter()
+        .map(|file| {
+            let mut bytes = Vec::new();
+            remote
+                .download(&folder, &file.key, &file.version, &mut bytes)
+                .unwrap();
+            String::from_utf8(bytes).unwrap()
+        })
+        .collect();
     assert!(
         sync_files
             .iter()
