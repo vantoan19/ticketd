@@ -456,13 +456,18 @@ impl Workspace {
             },
         })
     }
+}
 
-    pub fn decline_command_publication(
-        &mut self,
-        publication: CommandPublication,
+impl CommandPublication {
+    pub fn decline<W: std::borrow::BorrowMut<Workspace>>(
+        self,
+        open: impl FnMut() -> Result<W, Error>,
+        stopping: impl Fn() -> bool,
     ) -> Result<(), Error> {
-        let call = &publication.authority.call;
-        self.finish_connector_change(
+        let call = &self.authority.call;
+        crate::connector_calls::save_change_outcome(
+            open,
+            stopping,
             call.id,
             &call.owner,
             ChangeEnd::NotMade {
@@ -472,39 +477,36 @@ impl Workspace {
         )
     }
 
-    pub fn publish_admitted_command(
-        &mut self,
+    pub fn publish<W: std::borrow::BorrowMut<Workspace>>(
+        self,
+        mut open: impl FnMut() -> Result<W, Error>,
         engine: &Engine,
-        publication: CommandPublication,
+        stopping: impl Fn() -> bool,
         while_current: impl Fn(&mut dyn FnMut()) -> bool + Send + Sync + 'static,
     ) -> Result<PublishOutcome, Error> {
-        let authority = publication.authority.clone();
+        let authority = self.authority.clone();
         let call = &authority.call;
-        let reference = publication.command.reference.clone();
-        let options = publication
-            .command
-            .options(authority.caller.agent_id.clone());
-        // The durable connector claim serializes this team or service with
-        // generic changes. The publication attempt still owns the issue ID.
-        let claimed =
-            self.claim_connector_change(call, &authority.approval, authority.asked, || true);
-        if !matches!(claimed, Ok(true)) {
-            self.decline_command_publication(publication)?;
-            claimed?;
-            return Err(not_sent(
-                "Publication permission or an earlier outcome changed. Review the ticket again.",
+        let reference = self.command.reference.clone();
+        let options = self.command.options(authority.caller.agent_id.clone());
+        // Drop the dispatch guard before saving the receipt. The claim still
+        // serializes all changes to this connector while the receipt is pending.
+        let result = open().and_then(|mut guard| {
+            let workspace = guard.borrow_mut();
+            if !workspace.claim_connector_change(call, &authority.approval, authority.asked, || !stopping())? {
+                return Err(not_sent(
+                    "Publication permission or an earlier outcome changed. Review the ticket again.",
+                ).into());
+            }
+            workspace.publish_ticket_with_access(
+                engine,
+                &reference,
+                &options,
+                Access::Command {
+                    publication: self,
+                    while_current: Arc::new(while_current),
+                },
             )
-            .into());
-        }
-        let result = self.publish_ticket_with_access(
-            engine,
-            &reference,
-            &options,
-            Access::Command {
-                publication,
-                while_current: Arc::new(while_current),
-            },
-        );
+        });
         let end = match &result {
             Ok(published) if !published.replayed => ChangeEnd::Made {
                 link: published.attempt.issue.as_ref().map(|issue| issue.url.clone()),
@@ -524,12 +526,10 @@ impl Workspace {
                 next: "Review the ticket in ticketd.",
             },
         };
-        self.finish_connector_change(call.id, &call.owner, end)?;
+        crate::connector_calls::save_change_outcome(open, stopping, call.id, &call.owner, end)?;
         result
     }
-}
 
-impl CommandPublication {
     pub fn approval_required(&self) -> bool {
         self.authority.asked
     }

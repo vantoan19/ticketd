@@ -2,7 +2,6 @@
 
 use std::sync::Condvar;
 
-use ticketd_core::FailureKind;
 use ticketd_core::connector_calls::{
     ChangeEnd, ChangeOwner, ChangeRecord, ChangeStart, ConnectorApproval, ConnectorApprovalPreview,
     ConnectorChangePassage, NewChange,
@@ -284,6 +283,29 @@ fn owner(caller: &ReadCaller, generation: String) -> ChangeOwner {
 }
 
 impl ReadBroker {
+    /// Keep publication inside the same shutdown grace period as tool calls.
+    pub fn publish_admitted_command(
+        &self,
+        engine: &ticketd_core::source::Engine,
+        publication: ticketd_core::source::CommandPublication,
+        while_current: impl Fn(&mut dyn FnMut()) -> bool + Send + Sync + 'static,
+    ) -> Result<ticketd_core::source::PublishOutcome, ticketd_core::Error> {
+        let _active = self.changes.enter();
+        let stopping = || *self.shutdown.borrow();
+        if stopping() {
+            publication.decline(|| (self.open_workspace)(), stopping)?;
+            return Err(ticketd_core::Error::Chat("ticketd is closing.".into()));
+        }
+        publication.publish(|| (self.open_workspace)(), engine, stopping, while_current)
+    }
+
+    pub fn decline_command_publication(
+        &self,
+        publication: ticketd_core::source::CommandPublication,
+    ) -> Result<(), ticketd_core::Error> {
+        publication.decline(|| (self.open_workspace)(), || *self.shutdown.borrow())
+    }
+
     #[cfg(debug_assertions)]
     pub fn with_development_changes(self, server: Arc<dyn DevelopmentChanges>) -> Self {
         self.changes.register(
@@ -710,22 +732,14 @@ impl ReadBroker {
         let save = tokio::task::spawn_blocking({
             let owner = owner.clone();
             let shutdown = self.shutdown.clone();
-            move || loop {
-                let result = store().and_then(|mut workspace| {
-                    let deadline = Instant::now() + Duration::from_millis(100);
-                    workspace.try_chat_write_before(
-                        Duration::from_millis(100),
-                        deadline,
-                        |workspace| workspace.finish_connector_change(id, &owner, end.clone()),
-                    )
-                });
-                if !matches!(&result, Err(error @ ticketd_core::Error::Database(_))
-                    if error.kind() == FailureKind::WorkspaceLocked)
-                    || *shutdown.borrow()
-                {
-                    break result;
-                }
-                std::thread::sleep(Duration::from_millis(25));
+            move || {
+                ticketd_core::connector_calls::save_change_outcome(
+                    || store(),
+                    || *shutdown.borrow(),
+                    id,
+                    &owner,
+                    end,
+                )
             }
         })
         .await;

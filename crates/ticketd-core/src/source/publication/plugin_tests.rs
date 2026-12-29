@@ -339,6 +339,7 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
         agent_id: None,
         run_id: None,
     };
+    let store = || Workspace::open(tracker.root.path().join("workspace.sqlite3"));
     let start = |workspace: &mut Workspace| {
         workspace.prepare_command_publication(&engine, &registry, command(), caller())
     };
@@ -361,8 +362,9 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
     let key = approval.tool_review.unwrap();
     assert_eq!(key.tool, "tickets_create");
     assert!(
-        workspace
-            .publish_admitted_command(&engine, initial.publication, |_| true)
+        initial
+            .publication
+            .publish(store, &engine, || false, |_| true)
             .is_err()
     );
     assert!(tracker.requests().is_empty());
@@ -377,7 +379,9 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
         true
     };
     assert!(matches!(
-        workspace.publish_admitted_command(&engine, authorized.publication, forward),
+        authorized
+            .publication
+            .publish(store, &engine, || false, forward),
         Err(crate::Error::Publication(
             super::PublicationError::Unresolved { .. }
         ))
@@ -416,8 +420,9 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
         .choose_connector_tools(&[key], true, ToolChoice::Block)
         .unwrap();
     assert!(
-        workspace
-            .publish_admitted_command(&engine, repeat.publication, forward)
+        repeat
+            .publication
+            .publish(store, &engine, || false, forward)
             .is_err()
     );
     assert!(start(&mut workspace).is_err());
@@ -567,14 +572,52 @@ fn automation_publication_with_a_lost_reply_blocks_the_next_issue_and_appears_in
             },
         )
     };
+    // Hold a competing writer throughout the first receipt attempt. Only the
+    // terminal transaction can retry. The tracker must receive exactly one create.
     let start = prepare(&mut workspace, &tracker.reference).unwrap();
+    let mut lock = None;
+    let mut opens = 0;
+    let store = || {
+        opens += 1;
+        if opens == 3 {
+            drop(lock.take());
+        }
+        let guard = Workspace::open(tracker.root.path().join("workspace.sqlite3"))?;
+        if opens == 2 {
+            lock = Some(crate::write_scope::begin_immediate(&workspace.connection).unwrap());
+        }
+        Ok(guard)
+    };
+    let published = start
+        .publication
+        .publish(
+            store,
+            &engine,
+            || false,
+            |write| {
+                write();
+                true
+            },
+        )
+        .unwrap();
+    assert_eq!(opens, 3);
+    drop(lock);
+    assert_eq!(tracker.requests().len(), 1);
+    let fresh = workspace.create_ticket("A second issue").unwrap();
+    let start = prepare(&mut workspace, &fresh.reference).unwrap();
+    let store = || Workspace::open(tracker.root.path().join("workspace.sqlite3"));
     assert!(start.approval.is_none());
     fs::write(tracker.data.join("mode"), "lost").unwrap();
     assert!(matches!(
-        workspace.publish_admitted_command(&engine, start.publication, |write| {
-            write();
-            true
-        }),
+        start.publication.publish(
+            store,
+            &engine,
+            || false,
+            |write| {
+                write();
+                true
+            }
+        ),
         Err(crate::Error::Publication(
             super::PublicationError::Unresolved { .. }
         ))
@@ -586,7 +629,7 @@ fn automation_publication_with_a_lost_reply_blocks_the_next_issue_and_appears_in
         panic!("an Automation cannot approve a new issue after an uncertain call");
     };
     assert!(error.to_string().contains("not confirmed"), "{error}");
-    assert_eq!(tracker.requests().len(), 1);
+    assert_eq!(tracker.requests().len(), 2);
     workspace
         .advance_automation_run(
             &run.id,
@@ -601,8 +644,18 @@ fn automation_publication_with_a_lost_reply_blocks_the_next_issue_and_appears_in
     else {
         panic!("publication must appear in the review before a rerun");
     };
-    assert_eq!(connector_effects.len(), 1);
-    assert!(!connector_effects[0].confirmed);
+    assert_eq!(connector_effects.len(), 2);
+    assert_eq!(
+        connector_effects
+            .iter()
+            .filter(|effect| effect.confirmed)
+            .count(),
+        1
+    );
+    assert!(
+        connector_effects.iter().any(|effect| effect.link.as_ref()
+            == published.attempt.issue.as_ref().map(|issue| &issue.url))
+    );
     assert_eq!(connector_effects[0].tool, "tickets_create");
     registry.shutdown();
 }

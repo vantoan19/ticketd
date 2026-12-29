@@ -848,6 +848,7 @@ pub fn run() -> Result<(), tauri::Error> {
                             ),
                             publication_ipc::part(
                                 terminal_registry.open_workspace_fn(),
+                                connectors.clone(),
                                 setup_sources.clone(),
                                 chat.chats(),
                             ),
