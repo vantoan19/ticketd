@@ -3,20 +3,35 @@
 
 use std::borrow::Cow;
 
-use crate::{Error, SyncKind, SyncPartKind, SyncRecord, sync_files::MAX_FILE_BYTES};
+use crate::{
+    Error, SyncKind, SyncPartKind, SyncRecord,
+    sync_files::{FILE_FORMAT_WITH_TICKET_ENTRIES, MAX_FILE_BYTES},
+};
 
 use super::super::{
     remote::RemoteStorage,
     shared_pages::{Page, read_pages, write_pages},
 };
 
-fn header(kind: SyncKind) -> String {
+/// The number every paged record says, unless its own needs a higher fence.
+const PAGED_FORMAT: i64 = 13;
+
+fn header(kind: SyncKind, format: i64) -> String {
     // Older desktops recognize the format fence and leave the record alone.
-    format!("---\nkind: {}\nformat: 13\n---\n", kind.name())
+    format!("---\nkind: {}\nformat: {format}\n---\n", kind.name())
+}
+
+/// The page index after a paged record's header.
+fn index(kind: SyncKind, root: &str) -> Option<&str> {
+    // Only a ticket has entries, and a desktop that reads format 13 but not
+    // theirs must not take its pages apart and replace the record.
+    [PAGED_FORMAT, FILE_FORMAT_WITH_TICKET_ENTRIES]
+        .into_iter()
+        .find_map(|format| root.strip_prefix(&header(kind, format)))
 }
 
 pub(super) fn is_paged(kind: SyncKind, text: &str) -> bool {
-    matches!(kind, SyncKind::Ticket | SyncKind::Plan) && text.starts_with(&header(kind))
+    matches!(kind, SyncKind::Ticket | SyncKind::Plan) && index(kind, text).is_some()
 }
 
 pub(super) fn without_evidence_history(record: &SyncRecord) -> Option<SyncRecord> {
@@ -43,10 +58,20 @@ pub(super) fn write(
     remote: &dyn RemoteStorage,
     folder: &str,
     kind: SyncKind,
+    ticket_entries: bool,
     record_text: &str,
 ) -> Result<Option<String>, Error> {
     let pages = write_pages(remote, folder, record_text.as_bytes())?;
-    let root = format!("{}{}\n", header(kind), serde_json::to_string(&pages)?);
+    let format = if ticket_entries {
+        FILE_FORMAT_WITH_TICKET_ENTRIES
+    } else {
+        PAGED_FORMAT
+    };
+    let root = format!(
+        "{}{}\n",
+        header(kind, format),
+        serde_json::to_string(&pages)?
+    );
     Ok((root.len() as u64 <= MAX_FILE_BYTES).then_some(root))
 }
 
@@ -59,7 +84,7 @@ pub(super) fn read<'a>(
     if !matches!(kind, SyncKind::Ticket | SyncKind::Plan) {
         return Ok(Cow::Borrowed(root));
     }
-    let Some(index) = root.strip_prefix(&header(kind)) else {
+    let Some(index) = index(kind, root) else {
         return Ok(Cow::Borrowed(root));
     };
     let pages: Vec<Page> = serde_json::from_str(index)

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { statusWord } from "@/lib/statuses";
 import { FailureDetails, FailureAlert } from "@/components/ui/failure-alert";
 import {
   describeFailure,
@@ -621,7 +622,7 @@ export function PublishDialog({
               <li>
                 Reference{" "}
                 <span className="source-number">{ticket.reference}</span> and
-                status {ticket.status}
+                status {statusWord(ticket)}
               </li>
               <li>
                 {preview.local

@@ -187,6 +187,9 @@ pub struct PlanTicketFiles {
     pub reference: String,
     pub title: String,
     pub status: Status,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<crate::ProjectStatusRef>,
     pub files: Vec<Attachment>,
 }
 
@@ -679,16 +682,16 @@ impl Workspace {
         crate::read_scope::run(&self.connection, |tx| {
             crate::plans::get(tx, id)?;
             let mut stmt = tx.prepare(
-                "SELECT a.id, a.display_name, a.original_filename, a.size_bytes,
+                &format!("SELECT a.id, a.display_name, a.original_filename, a.size_bytes,
                         a.locator, a.kind, a.quarantined, a.added_at, a.purge_state,
                         EXISTS(SELECT 1 FROM drive_upload_operations u WHERE u.attachment_id = a.id),
-                        t.reference, t.title, t.status
+                        t.reference, t.title, t.status, {}
                  FROM tickets t
                  JOIN ticket_attachments ta ON ta.ticket_id = t.id
                  JOIN attachments a ON a.id = ta.attachment_id
                  WHERE t.plan_id = ?1 AND t.trashed = 0
                  AND NOT EXISTS (SELECT 1 FROM active_attachment_merges m JOIN ticket_attachments other ON other.attachment_id=m.target_id AND other.ticket_id=t.id WHERE m.source_id=a.id)
-                 ORDER BY t.reference, a.rowid",
+                 ORDER BY t.reference, a.rowid", crate::statuses::ref_sql("t")),
             )?;
             let mut rows = stmt.query([id])?;
             let mut groups: Vec<PlanTicketFiles> = Vec::new();
@@ -712,6 +715,7 @@ impl Workspace {
                         reference,
                         title: row.get(11)?,
                         status,
+                        project_status: row.get(13)?,
                         files: vec![file],
                     });
                 }

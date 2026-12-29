@@ -1,3 +1,4 @@
+import { projectStatusRefSchema } from "@/lib/api/project-status-ref";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -56,6 +57,7 @@ const exactTicketSchema = z.object({
   reference: z.string(),
   title: z.string(),
   status: z.string(),
+  project_status: projectStatusRefSchema.optional(),
   trashed: z.boolean(),
 });
 
@@ -519,6 +521,8 @@ export function createHostChatClient(
       chatAgentsSchema.parse(await call("chat_agents", { chatId })),
     continueChat: async (input) =>
       createdChatSchema.parse(await call("chat_continue", { input })),
+    startTicketAgent: async (input) =>
+      createdChatSchema.parse(await call("chat_start_on_ticket", { input })),
     previewContext: async ({
       chatId,
       home,

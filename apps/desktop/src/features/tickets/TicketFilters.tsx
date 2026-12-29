@@ -39,11 +39,23 @@ import {
 import {
   client,
   type StatusCounts,
+  type ProjectField,
   type TicketTagGroupFilter,
 } from "@/lib/api/client";
+import { FieldFilterSub } from "./FieldFilterSub";
+import {
+  conditionLabel,
+  type FieldChoice,
+  type TicketFieldCondition,
+} from "./field-views";
 import type { TicketTagVocabulary } from "@/lib/api/ticket-tag-groups";
 import { spring } from "@/lib/motion-tokens";
-import { ticketStatuses } from "@/lib/statuses";
+import {
+  builtInBoardColumns,
+  columnById,
+  type BoardColumnSource,
+  type BoardColumnSpec,
+} from "./board-columns";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { TicketPicker } from "./TicketPicker";
 import {
@@ -79,6 +91,14 @@ type Props = {
   setAvailability: (value: string) => void;
   family: string;
   setFamily: (value: string) => void;
+  /** The fields the list in view can be filtered by. */
+  fields: ProjectField[];
+  fieldChoices: FieldChoice[];
+  setFieldChoices: (value: FieldChoice[]) => void;
+  /** Why a chosen field filters nothing here, or null when it does. */
+  fieldMissing: (id: string) => string | null;
+  /** The saved Agents, where the list can filter by them. */
+  agents?: { id: string; name: string; avatar: string }[] | undefined;
   plans: { id: string; name: string; archived: boolean }[];
   /** Starts the list again at its first page. */
   resetPaging: () => void;
@@ -96,6 +116,8 @@ type Props = {
   scopeTotal: number | null;
   /** Per-status totals of the current result, for the Status submenu. */
   counts?: StatusCounts | null;
+  /** The statuses on offer: the kinds, or the chosen Project's own. */
+  columns?: BoardColumnSource;
   /**
    * The menu's open state and its open submenu, shared by the header's
    * trigger and the chip row (a chip reopens its own submenu).
@@ -111,7 +133,7 @@ function formatTagFilterValues(values: string[], conjunction: "and" | "or") {
 const groupDimension = (id: string): Dimension => `tag-group:${id}`;
 
 /** Which dimensions apply in this view, and the value each has now. */
-function dimensions(p: Props) {
+function dimensions(p: Props, agentName: (id: string) => string | undefined) {
   const tagList = p.tags
     .split(",")
     .map((tag) => tag.trim())
@@ -140,7 +162,7 @@ function dimensions(p: Props) {
   if (shown.Status && p.status)
     chips.push({
       dimension: "Status",
-      value: p.status,
+      value: columnById(p.columns ?? builtInBoardColumns, p.status).name,
       clear: () => update(p.setStatus, ""),
     });
   if (shown.Availability && p.availability)
@@ -175,6 +197,26 @@ function dimensions(p: Props) {
       },
     });
   }
+  for (const choice of p.fieldChoices) {
+    const field = p.fields.find(({ id }) => id === choice.field);
+    const missing = p.fieldMissing(choice.field);
+    const labels = choice.conditions
+      .map((condition) => conditionLabel(field, condition, agentName))
+      .filter(Boolean);
+    chips.push({
+      dimension: `field:${choice.field}`,
+      label: field?.name ?? choice.name,
+      value: missing
+        ? missing.charAt(0).toUpperCase() + missing.slice(1)
+        : formatTagFilterValues(labels, "or") || "Option deleted",
+      clear: () => {
+        p.setFieldChoices(
+          p.fieldChoices.filter((item) => item.field !== choice.field),
+        );
+        p.resetPaging();
+      },
+    });
+  }
   // One chip for all ordinary tag choices (list F-08).
   if (tagList.length)
     chips.push({
@@ -203,10 +245,28 @@ function dimensions(p: Props) {
  *   fit, then "Clear filters", which clears the filters and nothing else.
  *   Clicking a chip reopens its submenu.
  */
-export function TicketFilters(p: Props) {
+export function TicketFilters({
+  fields = [],
+  fieldChoices = [],
+  setFieldChoices = () => {},
+  fieldMissing = () => null,
+  ...rest
+}: Omit<Props, "fields" | "fieldChoices" | "setFieldChoices" | "fieldMissing"> &
+  // Left out by a list that offers no field filters.
+  Partial<
+    Pick<Props, "fields" | "fieldChoices" | "setFieldChoices" | "fieldMissing">
+  >) {
+  const p: Props = {
+    ...rest,
+    fields,
+    fieldChoices,
+    setFieldChoices,
+    fieldMissing,
+  };
   const own = useFiltersMenu();
   const menu = p.menu ?? own;
-  const { chips } = dimensions(p);
+  const agents = filterAgents(p);
+  const { chips } = dimensions(p, agents.name);
   if (p.part === "chips") return <FilterChips {...p} menu={menu} />;
   return (
     <span className="list-controls">
@@ -214,6 +274,14 @@ export function TicketFilters(p: Props) {
       {p.part !== "controls" && <FilterChips {...p} menu={menu} />}
     </span>
   );
+}
+
+/** The saved Agents, and an Agent's name by its ID. */
+function filterAgents({ agents = [] }: Props) {
+  return {
+    list: agents,
+    name: (id: string) => agents.find((agent) => agent.id === id)?.name,
+  };
 }
 
 function FiltersMenu(
@@ -228,6 +296,7 @@ function FiltersMenu(
     tags: applied.tags,
     tagGroups: applied.tagGroups,
     family: applied.family,
+    fieldChoices: applied.fieldChoices,
   };
   const [draft, setDraft] = useState(current);
   const [wasOpen, setWasOpen] = useState(menu.open);
@@ -244,6 +313,8 @@ function FiltersMenu(
     if (draft.tagGroups !== applied.tagGroups)
       applied.setTagGroups(draft.tagGroups);
     if (draft.family !== applied.family) applied.setFamily(draft.family);
+    if (draft.fieldChoices !== applied.fieldChoices)
+      applied.setFieldChoices(draft.fieldChoices);
     if (
       Object.keys(draft).some(
         (key) =>
@@ -275,9 +346,22 @@ function FiltersMenu(
     setTags: (value: string) => stage("tags", value),
     setTagGroups: (value: TicketTagGroupFilter[]) => stage("tagGroups", value),
     setFamily: (value: string) => stage("family", value),
+    setFieldChoices: (value: FieldChoice[]) => stage("fieldChoices", value),
     resetPaging: () => {},
   };
-  const { shown, tagList, update } = dimensions(p);
+  const agents = filterAgents(p);
+  const { shown, tagList, update } = dimensions(p, agents.name);
+  const chooseField = (
+    field: ProjectField,
+    conditions: TicketFieldCondition[],
+  ) => {
+    const others = p.fieldChoices.filter((item) => item.field !== field.id);
+    p.setFieldChoices(
+      conditions.length
+        ? [...others, { field: field.id, name: field.name, conditions }]
+        : others,
+    );
+  };
   const [fallbackTags, setFallbackTags] = useState<string[]>([]);
   useEffect(() => {
     if (!menu.open || applied.tagVocabulary?.tags.length) return;
@@ -304,12 +388,14 @@ function FiltersMenu(
   const activePlans = p.plans.filter((item) => !item.archived);
   const archivedPlans = p.plans.filter((item) => item.archived);
   // Per-status totals mean something only while no status narrows them.
-  const statusCount = (status: string) => {
-    if (p.status || !p.counts) return undefined;
-    const key = status.toLowerCase().replace(" ", "_") as keyof StatusCounts;
-    const value = p.counts[key];
-    return typeof value === "number" ? value : undefined;
-  };
+  const source = p.columns ?? builtInBoardColumns;
+  const statusCount = (column: BoardColumnSpec) =>
+    p.status || !p.counts ? undefined : source.total(p.counts, column);
+  const chosen = p.status ? columnById(source, p.status) : undefined;
+  // A kind the Project has no status of is offered while it has tickets.
+  const statusOptions = source.columns.filter(
+    (column) => !column.hideWhenEmpty || statusCount(column) !== 0,
+  );
   const sub = (dimension: Dimension) => ({
     open: menu.sub === dimension,
     onOpenChange: (open: boolean) => {
@@ -356,9 +442,9 @@ function FiltersMenu(
         {shown.Status && (
           <DropdownMenuSub {...sub("Status")}>
             <DropdownMenuSubTrigger>
-              <StatusIcon status={p.status || "Todo"} decorative />
+              <StatusIcon status={chosen?.kind ?? "Todo"} decorative />
               Status
-              {valueMeta(p.status)}
+              {valueMeta(chosen?.name)}
             </DropdownMenuSubTrigger>
             <DropdownMenuSubContent
               aria-label="Status"
@@ -368,11 +454,11 @@ function FiltersMenu(
                 value={p.status}
                 onValueChange={(value) => update(p.setStatus, value)}
               >
-                {ticketStatuses.map((status) => (
-                  <DropdownMenuRadioItem key={status} value={status}>
-                    <StatusIcon status={status} decorative />
-                    {status}
-                    <MenuCount value={statusCount(status)} />
+                {statusOptions.map((column) => (
+                  <DropdownMenuRadioItem key={column.id} value={column.id}>
+                    <StatusIcon status={column.kind} decorative />
+                    {column.name}
+                    <MenuCount value={statusCount(column)} />
                   </DropdownMenuRadioItem>
                 ))}
               </DropdownMenuRadioGroup>
@@ -549,6 +635,20 @@ function FiltersMenu(
             </DropdownMenuSub>
           );
         })}
+        {p.fields.map((field) => (
+          <FieldFilterSub
+            key={field.id}
+            field={field}
+            conditions={
+              p.fieldChoices.find((item) => item.field === field.id)
+                ?.conditions ?? []
+            }
+            onChange={(conditions) => chooseField(field, conditions)}
+            agents={agents.list}
+            sub={sub(`field:${field.id}`)}
+            onFocusOutside={keepSubmenuOnParentFocus}
+          />
+        ))}
         <DropdownMenuSub {...sub("Tags")}>
           <DropdownMenuSubTrigger>
             <Tag aria-hidden="true" />
@@ -650,7 +750,8 @@ function MenuCount({ value }: { value: number | undefined }) {
  * a row's height; while it closes it still shows the chips it had.
  */
 function FilterChips(p: Props & { menu: FiltersMenuState }) {
-  const { chips } = dimensions(p);
+  const agents = filterAgents(p);
+  const { chips } = dimensions(p, agents.name);
   const query = p.query.trim();
   const current: (Omit<(typeof chips)[number], "dimension"> & {
     dimension: Dimension | "Search";

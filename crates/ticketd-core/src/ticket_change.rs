@@ -30,8 +30,8 @@ use uuid::Uuid;
 use crate::write_scope::{self, WriteScope};
 use crate::{
     Activity, Error, Status, Ticket, TicketPatch, TicketTagGroupSelection, Workspace, activities,
-    device, document_links, duplicates, hierarchy, history, inbox, plans, projects, read_ticket,
-    relationships, source, tags, ticket_from_row,
+    assigned_agent, device, document_links, duplicates, fields, hierarchy, history, inbox, plans,
+    projects, provenance, read_ticket, relationships, source, statuses, tags, ticket_from_row,
 };
 
 impl WriteScope<'_> {
@@ -260,9 +260,10 @@ pub(crate) fn create(
     }
     let id = Uuid::new_v4().to_string();
     let reference = device::issue_reference(scope)?;
+    let status = statuses::default_of(scope, project_id, Status::Todo)?;
     scope.execute(
-        "INSERT INTO tickets (id, reference, title, status, project_id, plan_id) VALUES (?1, ?2, ?3, 'Todo', ?4, ?5)",
-        params![id, reference, title, project_id, plan_id],
+        "INSERT INTO tickets (id, reference, title, status, project_id, plan_id, project_status_id) VALUES (?1, ?2, ?3, 'Todo', ?4, ?5, ?6)",
+        params![id, reference, title, project_id, plan_id, status],
     )?;
     if let Some(project_id) = project_id {
         history::record(scope, &id, "project", "", project_id, None)?;
@@ -288,11 +289,16 @@ pub(crate) fn edit(
     patch: &TicketPatch,
     mode: Mode,
 ) -> Result<PatchAutoLinkDelta, Error> {
-    if mode == Mode::Bulk {
-        refuse_leaving_duplicate(scope, reference, patch.status)?;
-    }
     let title = patch.title.as_deref().map(non_empty_title).transpose()?;
+    let found = scope.ticket_even_if_trashed(reference)?;
+    let asked = asked_status(scope, &found, patch)?;
+    if mode == Mode::Bulk {
+        refuse_leaving_duplicate(scope, reference, asked.as_ref().map(|asked| asked.kind))?;
+    }
     let ticket = scope.editable_ticket(reference)?;
+    // A refusal below rolls this back with the rest of the write.
+    let reassigned = assigned_agent::change(scope, &ticket.id, reference, patch)?;
+    let (_, shown) = statuses::of_ticket(scope, &ticket.id)?;
     let stale = |new: &Option<String>, expected: &Option<String>, stored: &str| {
         new.is_some()
             && expected
@@ -302,16 +308,20 @@ pub(crate) fn edit(
     // An editor that sends the values it loaded is refused when someone else has since
     // changed them (ADR 0015). A caller that omits them overwrites.
     if stale(&patch.title, &patch.expected_title, &ticket.title)
-        || (patch.status.is_some()
-            && patch
+        || (asked.is_some()
+            && (patch
                 .expected_status
-                .is_some_and(|expected| expected != ticket.status))
+                .is_some_and(|expected| expected != ticket.status)
+                || patch
+                    .expected_project_status
+                    .as_ref()
+                    .is_some_and(|expected| Some(expected) != shown.as_ref())))
         || stale(&patch.body, &patch.expected_body, &ticket.body)
     {
         return Err(Error::TicketChanged(reference.to_owned()));
     }
     if let Some(expected) = patch.expected_status_history_number
-        && patch.status.is_some()
+        && asked.is_some()
         && last_status_change(scope, &ticket.id)?.unwrap_or(0) != expected
     {
         return Err(Error::TicketChanged(reference.to_owned()));
@@ -321,7 +331,7 @@ pub(crate) fn edit(
         &ticket,
         title,
         patch.body.as_deref(),
-        patch.status.unwrap_or(ticket.status),
+        asked.as_ref().map_or(ticket.status, |asked| asked.kind),
     )?;
     if let Some(ref plan_id) = patch.plan_id {
         set_plan(
@@ -340,10 +350,37 @@ pub(crate) fn edit(
             patch.editing_agent.as_deref(),
         )?;
     }
-    let status = patch.status.unwrap_or(ticket.status);
+    // Read after the move: a new Project gives the ticket a status of its own.
+    let project = patch.project_id.as_ref().unwrap_or(&ticket.project_id);
+    let (mut stored, before) = statuses::of_ticket(scope, &ticket.id)?;
+    let mut after = before.clone();
+    let mut status = ticket.status;
+    if let Some(asked) = asked
+        && (asked.id.is_some() || asked.kind != ticket.status)
+    {
+        stored = match asked.id {
+            Some(id) => Some(id),
+            None => statuses::default_of(scope, project.as_deref(), asked.kind)?,
+        };
+        after = stored.clone();
+        status = asked.kind;
+    }
+    let moved = status != ticket.status || after != before;
+    // In the Project the ticket is in after this change.
+    let values_changed = fields::change(
+        scope,
+        &ticket.id,
+        reference,
+        project.as_deref(),
+        &patch.fields,
+        &patch.expected_fields,
+        patch.editing_agent.as_deref(),
+    )?;
     let delta = PatchAutoLinkDelta {
-        status_changed: status != ticket.status,
-        other_ticket_field_changed: title.is_some_and(|new| new != ticket.title)
+        status_changed: moved,
+        other_ticket_field_changed: values_changed
+            || reassigned
+            || title.is_some_and(|new| new != ticket.title)
             || patch.body.as_deref().is_some_and(|new| new != ticket.body)
             || patch
                 .project_id
@@ -368,9 +405,13 @@ pub(crate) fn edit(
     let review_notification = (status != ticket.status && status == Status::InReview)
         .then(|| inbox::ReviewNotificationBoundary::capture(scope))
         .transpose()?;
-    scope.execute(
-        "UPDATE tickets SET title = COALESCE(?1, title), body = COALESCE(?2, body), status = ?3 WHERE id = ?4",
-        params![title, patch.body, status.to_string(), ticket.id],
+    statuses::write(
+        scope,
+        &ticket.id,
+        status,
+        stored.as_deref(),
+        title,
+        patch.body.as_deref(),
     )?;
     if let Some(body) = patch.body.as_deref() {
         document_links::index_body(scope, &ticket.id, body)?;
@@ -382,7 +423,7 @@ pub(crate) fn edit(
             &ticket.status.to_string(),
             patch.editing_agent.as_deref(),
         )?;
-    } else if status != ticket.status {
+    } else if moved {
         history::record(
             scope,
             &ticket.id,
@@ -392,7 +433,72 @@ pub(crate) fn edit(
             patch.editing_agent.as_deref(),
         )?;
     }
+    if moved {
+        history::set_status_ids(scope, &ticket.id, before.as_deref(), after.as_deref())?;
+    }
     Ok(delta)
+}
+
+/// The status a patch asks for: a kind, and the Project status when one is named.
+struct Asked {
+    kind: Status,
+    id: Option<String>,
+}
+
+/// Read the status a patch names, in the Project the ticket will be in.
+fn asked_status(
+    scope: &WriteScope<'_>,
+    ticket: &Ticket,
+    patch: &TicketPatch,
+) -> Result<Option<Asked>, Error> {
+    let project = patch
+        .project_id
+        .as_ref()
+        .unwrap_or(&ticket.project_id)
+        .as_deref();
+    let kind = match patch.project_status.as_deref() {
+        Some(text) => match statuses::resolve(scope, project, text)? {
+            statuses::Named::Status { id, kind } => {
+                if patch.status.is_some_and(|other| other != kind) {
+                    return Err(Error::ProjectStatus(format!(
+                        "'{text}' is not a status of the kind also given"
+                    )));
+                }
+                return Ok(Some(Asked { kind, id: Some(id) }));
+            }
+            statuses::Named::Kind(kind) => kind,
+        },
+        None => match patch.status {
+            Some(kind) => kind,
+            None => return Ok(None),
+        },
+    };
+    let mut id = None;
+    // Undo goes back into review with the number of the decision it undoes, and
+    // returns to the status the ticket left.
+    if kind == Status::InReview
+        && let Some(number) = patch.expected_status_history_number
+    {
+        let left: Option<String> = scope
+            .query_row(
+                "SELECT from_status_id FROM ticket_history
+                  WHERE number = ?1 AND ticket_id = ?2 AND from_value = 'In review'",
+                params![number, ticket.id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        if let Some(left) = left
+            && statuses::belongs(scope, &left, project, kind)?
+        {
+            id = Some(left);
+        }
+    }
+    // A command looks a name up first, so `Done` means the Project's status of that name.
+    if id.is_none() && provenance::from_command_line(scope)? {
+        id = statuses::named(scope, project, &kind.to_string())?;
+    }
+    Ok(Some(Asked { kind, id }))
 }
 
 fn set_plan(
@@ -476,10 +582,7 @@ pub(crate) fn set_project(
         if let Some(id) = project_id {
             projects::ensure_active(scope, id)?;
         }
-        scope.execute(
-            "UPDATE tickets SET project_id = ?1 WHERE id = ?2",
-            params![project_id, ticket_id],
-        )?;
+        statuses::set_project(scope, ticket_id, project_id)?;
         history::record(
             scope,
             ticket_id,
@@ -622,6 +725,7 @@ pub(crate) fn undo_send_back(
             reference,
             &TicketPatch {
                 expected_status: Some(Status::InProgress),
+                expected_status_history_number: sent.status_history_number,
                 status: Some(Status::InReview),
                 ..Default::default()
             },
@@ -754,9 +858,28 @@ impl Workspace {
         project_id: Option<&str>,
         plan_id: Option<&str>,
     ) -> Result<Ticket, Error> {
+        self.create_ticket_with_fields(title, project_id, plan_id, Default::default())
+    }
+
+    /// Create a ticket and set field values on it, all or nothing.
+    pub fn create_ticket_with_fields(
+        &mut self,
+        title: &str,
+        project_id: Option<&str>,
+        plan_id: Option<&str>,
+        fields: std::collections::BTreeMap<String, serde_json::Value>,
+    ) -> Result<Ticket, Error> {
         non_empty_title(title)?;
         write_scope::run(&self.connection, |scope| {
-            let ticket = create(scope, title, project_id, plan_id)?;
+            let mut ticket = create(scope, title, project_id, plan_id)?;
+            if !fields.is_empty() {
+                let patch = TicketPatch {
+                    fields,
+                    ..TicketPatch::default()
+                };
+                let _ = edit(scope, &ticket.reference, &patch, Mode::Single)?;
+                ticket = read_ticket(scope, &ticket.reference)?;
+            }
             crate::chats::auto_link::record_write(
                 scope,
                 crate::ChatLinkKind::Ticket,
@@ -776,7 +899,8 @@ impl Workspace {
         write_scope::run(&self.connection, |scope| {
             let delta = edit(scope, reference, &patch, Mode::Single)?;
             let ticket = read_ticket(scope, reference)?;
-            record_patch_auto_link(scope, &ticket, &delta, patch.status.is_some(), false)?;
+            let named = patch.status.is_some() || patch.project_status.is_some();
+            record_patch_auto_link(scope, &ticket, &delta, named, false)?;
             Ok(ticket)
         })
     }

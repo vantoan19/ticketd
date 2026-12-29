@@ -89,7 +89,11 @@ export function DocumentMeta({
     parts.push([
       "ticket",
       <span className="document-meta-part">
-        <StatusIcon status={first.status} size={14} />
+        <StatusIcon
+          status={first.status}
+          own={first.project_status}
+          size={14}
+        />
         <Button
           variant="link"
           size="inline"

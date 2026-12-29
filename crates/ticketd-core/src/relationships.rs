@@ -27,6 +27,9 @@ pub struct Prerequisite {
     pub reference: String,
     pub title: String,
     pub status: Status,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<crate::ProjectStatusRef>,
     pub trashed: bool,
     /// Still has to be Done before the ticket that depends on it is Ready.
     #[serde(default = "unresolved_by_default")]
@@ -54,7 +57,7 @@ pub(crate) fn prerequisites(
     } else {
         "tickets.number"
     };
-    let mut statement = connection.prepare_cached(&format!("SELECT reference, title, status, trashed, tickets.number FROM dependencies JOIN tickets ON tickets.id = dependencies.blocker_id WHERE dependencies.dependent_id = ?1 ORDER BY {order} LIMIT ?2"))?;
+    let mut statement = connection.prepare_cached(&format!("SELECT reference, title, status, trashed, tickets.number, {} FROM dependencies JOIN tickets ON tickets.id = dependencies.blocker_id WHERE dependencies.dependent_id = ?1 ORDER BY {order} LIMIT ?2", crate::statuses::ref_sql("tickets")))?;
     let mut prerequisites = statement
         .query_map(
             params![ticket_id, limit.map(i64::from).unwrap_or(-1)],
@@ -72,6 +75,7 @@ pub(crate) fn prerequisites(
                         reference: row.get::<_, String>(0)?,
                         title: row.get(1)?,
                         trashed: row.get(3)?,
+                        project_status: row.get(5)?,
                         unresolved: crate::readiness::unresolved(status),
                         status,
                     },

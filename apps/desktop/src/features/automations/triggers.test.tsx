@@ -403,3 +403,122 @@ test("trigger status and Add condition menus give every item a leading icon and 
     expect(item.querySelector("svg[aria-hidden='true']")).not.toBeNull();
   }
 });
+
+const WITH_STATUSES = {
+  ...PROJECTS[0]!,
+  statuses: ["Drafting", "Editing"].map((name) => ({
+    id: `status-${name}`,
+    name,
+    kind: "In progress" as const,
+    color: "purple" as const,
+    default: false,
+  })),
+};
+const listStatuses = () =>
+  vi
+    .mocked(invoke)
+    .mockImplementation(async (command) =>
+      command === "list_projects" ? [WITH_STATUSES] : [],
+    );
+
+test("To and From take a Project's status by ID, and a kind drops the ID", async () => {
+  listStatuses();
+  const steps = await open();
+  const panel = await start(steps, "Status changed", "When the status changes");
+
+  await choose(
+    within(panel).getByRole("button", { name: "To: choose a status" }),
+    "Editing",
+  );
+  await choose(
+    within(panel).getByRole("button", { name: "From: Any status" }),
+    "Drafting",
+  );
+  expect(saved?.trigger).toEqual({
+    kind: "status_changed",
+    to: "In progress",
+    from: "In progress",
+    to_project_status: "status-Editing",
+    from_project_status: "status-Drafting",
+  });
+  expect(triggerCard(steps).getAttribute("aria-label")).toBe(
+    "When the status changes: From Drafting to Editing",
+  );
+
+  await choose(
+    within(panel).getByRole("button", { name: "From: Drafting" }),
+    "Any status",
+  );
+  await choose(
+    within(panel).getByRole("button", { name: "To: Editing" }),
+    "Done",
+  );
+  expect(saved?.trigger).toEqual({
+    kind: "status_changed",
+    to: "Done",
+    from: null,
+  });
+});
+
+test("a check and a change name a Project's status, and a deleted one is said in its place", async () => {
+  listStatuses();
+  const { steps } = await openPanel({
+    ...TAGGED,
+    steps: [
+      {
+        id: "check",
+        kind: "if",
+        checks: [
+          {
+            kind: "status",
+            status: "In progress",
+            project_status: "status-Gone",
+            is: true,
+          },
+        ],
+        yes: [
+          {
+            id: "move",
+            kind: "change_ticket",
+            change: {
+              action: "set_status",
+              status: "In progress",
+              project_status: "status-Editing",
+            },
+          },
+        ],
+        no: [],
+      },
+    ],
+  });
+  await within(steps).findByRole("button", {
+    name: /^Change ticket: Set status to Editing/,
+  });
+  fireEvent.click(within(steps).getByRole("button", { name: /^If: / }));
+  const panel = await screen.findByRole("complementary", { name: "If" });
+
+  await choose(
+    within(panel).getByRole("button", { name: "Status is: a deleted status" }),
+    "Drafting",
+  );
+  expect(saved?.steps[0]).toMatchObject({
+    checks: [
+      {
+        kind: "status",
+        status: "In progress",
+        project_status: "status-Drafting",
+        is: true,
+      },
+    ],
+  });
+});
+
+test("Agent assigned is a trigger with nothing more to choose", async () => {
+  const steps = await open();
+  await start(steps, "Agent assigned", "When an Agent is assigned");
+
+  expect(saved?.trigger).toEqual({ kind: "agent_assigned" });
+  expect(triggerCard(steps).getAttribute("aria-label")).toBe(
+    "Trigger: When an Agent is assigned",
+  );
+});

@@ -888,6 +888,7 @@ export function ChatArtifactInspector({
                 ) : mode.id === "ticket" && linkedTicket?.kind === "ticket" ? (
                   <StatusIcon
                     status={linkedTicket.status}
+                    own={linkedTicket.project_status}
                     size={14}
                     decorative
                   />

@@ -1,4 +1,4 @@
-import { client, type Relationships } from "@/lib/api/client";
+import { client, type Relationships, type Ticket } from "@/lib/api/client";
 
 /** The meaning of a link, as seen from the ticket whose detail is open. */
 export type LinkKind =
@@ -47,6 +47,7 @@ export type LinkRow = {
   reference: string;
   title: string;
   status: string;
+  project_status?: Ticket["project_status"];
   trashed: boolean;
   /** Still has to be Done for a dependency on it to clear. */
   unresolved: boolean;
@@ -100,6 +101,7 @@ export function linkRows(links: Relationships): LinkRow[] {
     reference: item.reference,
     title: item.title.text,
     status: item.status,
+    project_status: item.project_status,
     trashed: item.trashed,
     unresolved: item.unresolved,
   });

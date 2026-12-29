@@ -1,0 +1,265 @@
+//! Names written by hand in a ticket's file. Sync looks them up once the Projects,
+//! statuses, Agents and fields of the same run are applied, so that only ids reach
+//! the Workspace. Anything wrong fails the whole file and names the line.
+
+use rusqlite::Connection;
+
+use super::{
+    ASSIGNED_AGENT, DUPLICATE_RESTORE_PROJECT_STATUS, FIELD_PREFIX, PROJECT_STATUS, SyncKind,
+    SyncRecord, SyncValue, bad, is_guid, text,
+};
+use crate::statuses::{self, Named};
+use crate::{Error, Status, assigned_agent, fields};
+
+impl SyncRecord {
+    /// Whether a ticket's record still holds a name where ticketd keeps an id or a
+    /// kind, as only a file edited by hand does. Such a record is never applied.
+    pub fn holds_names(&self) -> bool {
+        self.kind == SyncKind::Ticket
+            && self.fields.iter().any(|(name, value)| match name.as_str() {
+                "status" => text(&self.fields, name).is_none_or(|s| s.parse::<Status>().is_err()),
+                PROJECT_STATUS | DUPLICATE_RESTORE_PROJECT_STATUS | ASSIGNED_AGENT => {
+                    text(&self.fields, name).is_none_or(|id| !is_guid(id))
+                }
+                _ => name.strip_prefix(FIELD_PREFIX).is_some_and(|key| {
+                    !is_guid(key)
+                        || matches!(value, SyncValue::Set(ids) if ids.iter().any(|id| !is_guid(id)))
+                }),
+            })
+    }
+}
+
+/// The fault of one line of the file.
+fn line(entry: &str, error: impl std::fmt::Display) -> Error {
+    bad(format!("line '{entry}': {error}"))
+}
+
+/// Turn the names a ticket's file holds into ids, make its two status lines agree and
+/// put changed field values in their stored form. `base` is the last synced copy and
+/// `origin` the file's status origin. True when the record changed, so that the file
+/// must be written again.
+pub(crate) fn resolve_ticket_names(
+    c: &Connection,
+    record: &mut SyncRecord,
+    base: Option<&SyncRecord>,
+    origin: Option<&str>,
+) -> Result<bool, Error> {
+    if record.kind != SyncKind::Ticket {
+        return Ok(false);
+    }
+    let read = record.fields.clone();
+    resolve_status(c, record, base, origin)?;
+    if let Some(agent) = text(&record.fields, ASSIGNED_AGENT)
+        && !is_guid(agent)
+    {
+        let id = assigned_agent::resolve(c, &record.id, agent)
+            .map_err(|error| line(ASSIGNED_AGENT, error))?;
+        record
+            .fields
+            .insert(ASSIGNED_AGENT.into(), SyncValue::Text(id));
+    }
+    resolve_fields(c, record, base)?;
+    Ok(record.fields != read)
+}
+
+/// The id of the Project's status that a `project_status` line names.
+fn status_id(c: &Connection, project: Option<&str>, name: &str) -> Result<String, Error> {
+    if let Some(id) = statuses::named(c, project, name)? {
+        return Ok(id);
+    }
+    // Words that name no status of the Project get the list of those that would do.
+    match statuses::resolve(c, project, name)? {
+        Named::Status { id, .. } => Ok(id),
+        Named::Kind(_) => Err(Error::ProjectStatus(format!(
+            "the ticket's Project has no status named '{name}'; a kind goes on the 'status' line"
+        ))),
+    }
+}
+
+/// The kind of the Project's status with this id, when it is here.
+fn kind_of(c: &Connection, id: &str, project: Option<&str>) -> Result<Option<Status>, Error> {
+    for kind in Status::ALL {
+        if statuses::belongs(c, id, project, kind)? {
+            return Ok(Some(kind));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether the status lines were edited by hand. A change ticketd makes writes a new
+/// origin above the header, and a hand edit leaves the old one, which this desktop
+/// knows.
+fn known_origin(c: &Connection, origin: Option<&str>) -> Result<bool, Error> {
+    let Some(origin) = origin else {
+        return Ok(true);
+    };
+    Ok(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM ticket_history WHERE origin_id = ?1)
+             OR EXISTS(SELECT 1 FROM record_origins WHERE id = ?1)",
+        [origin],
+        |row| row.get(0),
+    )?)
+}
+
+/// `status` is the kind and `project_status` the Project's status. By hand, changing
+/// one of them is enough and the other follows.
+fn resolve_status(
+    c: &Connection,
+    record: &mut SyncRecord,
+    base: Option<&SyncRecord>,
+    origin: Option<&str>,
+) -> Result<(), Error> {
+    let project = text(&record.fields, "project").map(str::to_owned);
+    let project = project.as_deref();
+    let mut named = false;
+    for entry in [PROJECT_STATUS, DUPLICATE_RESTORE_PROJECT_STATUS] {
+        if let Some(name) = text(&record.fields, entry)
+            && !is_guid(name)
+        {
+            let id = status_id(c, project, name).map_err(|error| line(entry, error))?;
+            record.fields.insert(entry.into(), SyncValue::Text(id));
+            named = true;
+        }
+    }
+    let Some(written) = text(&record.fields, "status").map(str::to_owned) else {
+        return Ok(());
+    };
+    let status = text(&record.fields, PROJECT_STATUS).map(str::to_owned);
+    let changed =
+        |entry: &str, now: Option<&str>| base.is_some_and(|base| text(&base.fields, entry) != now);
+    let status_changed = changed("status", Some(&written));
+    let project_status_changed = changed(PROJECT_STATUS, status.as_deref());
+    let disagree = |kind: Status| {
+        bad(format!(
+            "lines 'status' and '{PROJECT_STATUS}' disagree: '{written}' is not the status of kind \
+             {kind} on the other line; change only one of them, or make them agree"
+        ))
+    };
+
+    let Ok(mut kind) = written.parse::<Status>() else {
+        // A status by its name on the `status` line.
+        let (id, kind) =
+            match statuses::resolve(c, project, &written).map_err(|e| line("status", e))? {
+                Named::Status { id, kind } => (Some(id), kind),
+                Named::Kind(kind) => (None, kind),
+            };
+        record
+            .fields
+            .insert("status".into(), SyncValue::Text(kind.to_string()));
+        if let Some(id) = id {
+            // The other line may still say what it said before, and then follows.
+            if let Some(other) = &status
+                && *other != id
+                && (base.is_none() || project_status_changed)
+            {
+                let other = kind_of(c, other, project)?.unwrap_or(kind);
+                return Err(disagree(other));
+            }
+            record
+                .fields
+                .insert(PROJECT_STATUS.into(), SyncValue::Text(id));
+        }
+        return Ok(());
+    };
+
+    let other = match &status {
+        Some(id) => kind_of(c, id, project)?,
+        None => None,
+    };
+    if base.is_none() {
+        return match other {
+            Some(other) if named && other != kind => Err(disagree(other)),
+            _ => Ok(()),
+        };
+    }
+    // A status that changed its kind can arrive in a ticket's file before its own:
+    // both lines are then right, and ticketd wrote them.
+    if !(status_changed || project_status_changed) || !(named || known_origin(c, origin)?) {
+        return Ok(());
+    }
+    match other {
+        Some(other) if other != kind && status_changed && project_status_changed => {
+            return Err(disagree(other));
+        }
+        Some(other) if other != kind && project_status_changed => kind = other,
+        _ => {}
+    }
+    record
+        .fields
+        .insert("status".into(), SyncValue::Text(kind.to_string()));
+    if !status_changed || project_status_changed || other == Some(kind) {
+        return Ok(());
+    }
+    // Only the `status` line changed: the other follows. A status of the Project with
+    // the written name wins over the kind.
+    let follows = match statuses::named(c, project, &written).map_err(|e| line("status", e))? {
+        Some(id) if kind_of(c, &id, project)? == Some(kind) => Some(id),
+        _ if status.is_some() => statuses::default_of(c, project, kind)?,
+        _ => None,
+    };
+    match follows {
+        Some(id) => record
+            .fields
+            .insert(PROJECT_STATUS.into(), SyncValue::Text(id)),
+        None => record.fields.remove(PROJECT_STATUS),
+    };
+    Ok(())
+}
+
+/// A field named by its name takes its id, and every value that was written or changed
+/// takes its stored form.
+fn resolve_fields(
+    c: &Connection,
+    record: &mut SyncRecord,
+    base: Option<&SyncRecord>,
+) -> Result<(), Error> {
+    let project = text(&record.fields, "project").map(str::to_owned);
+    let keys: Vec<String> = record
+        .fields
+        .keys()
+        .filter_map(|name| name.strip_prefix(FIELD_PREFIX))
+        .map(str::to_owned)
+        .collect();
+    for key in keys {
+        let entry = format!("fields: {key}");
+        let name = format!("{FIELD_PREFIX}{key}");
+        let by_id = is_guid(&key);
+        // A value the last synced copy holds was checked when it got there.
+        if by_id && base.is_some_and(|base| base.fields.get(&name) == record.fields.get(&name)) {
+            continue;
+        }
+        let def = if by_id {
+            fields::by_id(c, &key)?
+        } else {
+            Some(
+                fields::find(c, &record.id, project.as_deref(), &key)
+                    .map_err(|error| line(&entry, error))?,
+            )
+        };
+        let Some(def) = def else {
+            // Kept until its field arrives, which only ids can do.
+            if matches!(record.fields.get(&name), Some(SyncValue::Set(ids)) if ids.iter().any(|id| !is_guid(id)))
+            {
+                return Err(line(
+                    &entry,
+                    "the field is not on this computer yet; give options by their IDs",
+                ));
+            }
+            continue;
+        };
+        let Some(value) = record.fields.remove(&name) else {
+            continue;
+        };
+        let resolved = format!("{FIELD_PREFIX}{}", def.id);
+        if !by_id && record.fields.contains_key(&resolved) {
+            return Err(line(
+                &entry,
+                format!("'{}' is given twice; keep one line", def.name),
+            ));
+        }
+        if let Some(value) = def.arriving(&value).map_err(|error| line(&entry, error))? {
+            record.fields.insert(resolved, value);
+        }
+    }
+    Ok(())
+}

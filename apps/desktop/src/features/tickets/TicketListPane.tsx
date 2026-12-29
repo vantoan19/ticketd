@@ -198,6 +198,7 @@ function TicketListBody({
     status,
     tags,
     workspace.tagGroups,
+    workspace.fieldChoices,
     availability,
     family,
     source,
@@ -210,6 +211,7 @@ function TicketListBody({
     status,
     tags,
     workspace.tagGroups,
+    workspace.fieldChoices,
     availability,
     family,
     source,
@@ -246,6 +248,7 @@ function TicketListBody({
     scopeKey: listScopeKey,
     grouped,
     counts,
+    columns: workspace.columnSource,
     trash,
     project: navigation.project,
     plan: navigation.plan,
@@ -257,6 +260,7 @@ function TicketListBody({
     (settledList.scopeKey !== listScopeKey ||
       settledList.grouped !== grouped ||
       settledList.counts !== counts ||
+      settledList.columns !== workspace.columnSource ||
       settledList.trash !== trash ||
       settledList.project !== navigation.project ||
       settledList.plan !== navigation.plan ||
@@ -268,6 +272,7 @@ function TicketListBody({
       scopeKey: listScopeKey,
       grouped,
       counts,
+      columns: workspace.columnSource,
       trash,
       project: navigation.project,
       plan: navigation.plan,
@@ -368,6 +373,7 @@ function TicketListBody({
     status !== (navigation.kind === "progress" ? "In progress" : "") ||
     availability !== (navigation.kind === "ready" ? "Ready" : "") ||
     Boolean(query || tags || family || workspace.tagGroups.length) ||
+    (workspace.fieldChoices?.length ?? 0) > 0 ||
     source !== "all";
   const filterCount =
     [
@@ -376,7 +382,9 @@ function TicketListBody({
       navigation.kind !== "ready" ? availability : "",
       family,
       tags,
-    ].filter(Boolean).length + workspace.tagGroups.length;
+    ].filter(Boolean).length +
+    workspace.tagGroups.length +
+    (workspace.fieldChoices?.length ?? 0);
   // Empty unfiltered scopes share one rule; filtered empty scopes keep a way back.
   const bare =
     !loading &&
@@ -712,7 +720,17 @@ function TicketListBody({
               {(!bare || archivedProject) && (
                 <DisplayMenu
                   onError={workspace.setError}
+                  project={scopedProject?.id}
+                  fields={
+                    scopedProject?.archived ? undefined : scopedProject?.fields
+                  }
                   rowsOnly={trash || Boolean(navigation.plan)}
+                  sorting={{
+                    sort: workspace.sort,
+                    missing: workspace.sortMissing,
+                    fields: workspace.fields,
+                    onSort: workspace.setSort,
+                  }}
                 />
               )}
             </>
@@ -883,6 +901,7 @@ function TicketListBody({
                       {...(navigator !== undefined && { navigator })}
                       readyView={settledList.readyView}
                       trashView={settledList.trash}
+                      sortedBy={workspace.sortedBy}
                       simple={ticketRows === "simple"}
                       // A status filter keeps its group header (board C); only the
                       // dedicated Ready and In progress views drop it.
@@ -891,6 +910,7 @@ function TicketListBody({
                         settledList.counts && {
                           grouping: {
                             counts: settledList.counts,
+                            source: settledList.columns,
                             ...(scopedPlan && {
                               done: {
                                 open: planListDone[scopedPlan.id] ?? false,
@@ -1115,6 +1135,11 @@ function filterPropsOf(w: TicketWorkspace) {
     setTags: w.setTags,
     tagGroups: w.tagGroups,
     setTagGroups: w.setTagGroups,
+    fields: w.fields,
+    fieldChoices: w.fieldChoices,
+    setFieldChoices: w.setFieldChoices,
+    fieldMissing: w.fieldMissing,
+    agents: w.agents,
     tagVocabulary: w.tagVocabulary,
     availability: w.availability,
     setAvailability: w.setAvailability,
@@ -1128,6 +1153,7 @@ function filterPropsOf(w: TicketWorkspace) {
     total: w.total,
     scopeTotal: w.scopeTotal,
     counts: w.counts,
+    columns: w.columnSource,
   };
 }
 

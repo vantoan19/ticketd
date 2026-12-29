@@ -151,7 +151,12 @@ function OptionLabel({ option }: { option: Option }) {
     if (record.kind === "ticket")
       return (
         <>
-          <StatusIcon status={record.status} size={14} decorative />
+          <StatusIcon
+            status={record.status}
+            own={record.project_status}
+            size={14}
+            decorative
+          />
           <Reference>{record.reference}</Reference>
           <span className="chat-menu-title">{record.title}</span>
         </>

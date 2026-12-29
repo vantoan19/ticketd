@@ -1,3 +1,4 @@
+import type { FieldChoice } from "./field-views";
 import type { TicketTagGroupFilter } from "@/lib/api/client";
 
 /**
@@ -15,6 +16,7 @@ export interface TicketsPlace {
     tagGroups: TicketTagGroupFilter[];
     family: string;
     source: string;
+    fieldChoices?: FieldChoice[];
   };
   selected: string | null;
   /** The open ticket takes the full width rather than sitting beside the list. */

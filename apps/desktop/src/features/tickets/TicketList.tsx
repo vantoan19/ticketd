@@ -2,6 +2,7 @@ import { GithubMark } from "@/features/settings/sources/GithubMark";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
 import { useNow, useNowSelector } from "@/lib/use-now";
 import {
+  createContext,
   memo,
   use,
   useCallback,
@@ -62,6 +63,8 @@ import { useKnownTicket, useTicket } from "./open-ticket";
 import { useStickyRows } from "./use-sticky-rows";
 import { revealAfterLayout } from "./reveal-after-layout";
 import { groupTickets } from "./ticket-groups";
+import type { BoardColumnSource } from "./board-columns";
+import { statusWord } from "@/lib/statuses";
 import {
   progressSummary,
   readiness,
@@ -73,7 +76,13 @@ import {
   type RowScope,
 } from "./ticket-row";
 import { compactAgo, formatDateTime } from "@/lib/format";
-import type { BrowseTicket, Project, StatusCounts } from "@/lib/api/client";
+import type {
+  BrowseTicket,
+  Project,
+  ProjectField,
+  StatusCounts,
+} from "@/lib/api/client";
+import { sortedValue } from "./field-views";
 import { TicketContextTarget } from "./TicketContextTarget";
 import type { PlanChoice } from "./ticket-actions-support";
 import type { BulkEdit } from "./useBulkEdit";
@@ -268,6 +277,7 @@ type TicketListRowProps = {
   selectable: boolean;
   selectionDisabled: boolean;
   grouped: boolean;
+  headerSaysWord: boolean;
   unreadUpdate: boolean;
   scope: RowScope;
   hideContext: boolean;
@@ -383,6 +393,7 @@ const TicketListRow = memo(function TicketListRow({
   selectable,
   selectionDisabled,
   grouped,
+  headerSaysWord,
   unreadUpdate,
   scope,
   hideContext,
@@ -556,6 +567,7 @@ const TicketListRow = memo(function TicketListRow({
             <RowFace
               {...details}
               grouped={grouped}
+              headerSaysWord={headerSaysWord}
               unreadUpdate={unreadUpdate}
             />
             {prAttention && (
@@ -635,6 +647,7 @@ export function TicketList({
   singleStatus = false,
   trashView = false,
   simple = true,
+  sortedBy,
   empty,
   scopeKey = "",
   cascade: cascadeRequested = false,
@@ -693,6 +706,8 @@ export function TicketList({
    */
   grouping?: {
     counts: StatusCounts;
+    /** One Project's statuses, when the list is of that Project. */
+    source?: BoardColumnSource;
     /** A Plan List can fold its Done group. */
     done?: { open: boolean; onOpenChange: (open: boolean) => void };
     /** Omit to hide the per-group Add action (a read-only scope). */
@@ -710,6 +725,8 @@ export function TicketList({
   trashView?: boolean;
   /** Simple rows: one line, ending with the Ready or Blocked dot and the time. */
   simple?: boolean;
+  /** The field the list is sorted by: its value ends each row, in place of the age. */
+  sortedBy?: ProjectField | undefined;
 }) {
   const reminders = useTicketReminders();
   const badge = useInboxBadge();
@@ -786,7 +803,7 @@ export function TicketList({
     for (const ticket of sticky.tickets)
       longest = Math.max(
         longest,
-        timeWidth(visibleAge(ticket, now, navigator, trashView)),
+        timeWidth(visibleAge(ticket, now, navigator, trashView, sortedBy)),
       );
     return longest;
   });
@@ -803,14 +820,17 @@ export function TicketList({
     | { ticket: BrowseTicket }
   )[] =
     grouping && !singleStatus
-      ? groupTickets(sticky.tickets, grouping.counts, sticky.status).flatMap(
-          (group) => [
-            { header: group },
-            ...(group.status === "Done" && grouping.done?.open === false
-              ? []
-              : group.tickets.map((ticket) => ({ ticket }))),
-          ],
-        )
+      ? groupTickets(
+          sticky.tickets,
+          grouping.counts,
+          sticky.placed,
+          grouping.source,
+        ).flatMap((group) => [
+          { header: group },
+          ...(group.kind === "Done" && grouping.done?.open === false
+            ? []
+            : group.tickets.map((ticket) => ({ ticket }))),
+        ])
       : sticky.tickets.map((ticket) => ({ ticket }));
   const ordered = entries.flatMap((entry) =>
     "ticket" in entry ? [entry.ticket] : [],
@@ -1016,7 +1036,7 @@ export function TicketList({
   // The motion tokens, once for every row of this render.
   const tokens = rowTokens();
   return (
-    <>
+    <SortedBy.Provider value={sortedBy}>
       {/* Once the last rows are leaving, the list's own padding closes with them. */}
       <ul
         className="ticket-rows"
@@ -1027,7 +1047,8 @@ export function TicketList({
         style={
           {
             "--reference-chars": referenceChars,
-            "--time-chars": timeChars,
+            // A long field value is cut short rather than taking the title's room.
+            "--time-chars": Math.min(timeChars, 16),
           } as CSSProperties
         }
       >
@@ -1051,12 +1072,19 @@ export function TicketList({
                   initial: false as const,
                 }),
               };
-              const { status, count, tickets: shown } = entry.header;
-              const done = status === "Done" ? grouping?.done : undefined;
+              const {
+                status,
+                kind,
+                name,
+                color,
+                count,
+                tickets: shown,
+              } = entry.header;
+              const done = kind === "Done" ? grouping?.done : undefined;
               // Ready is summarised here, not repeated on every row (list R-10);
               // only a whole group can say how many are ready.
               const ready =
-                status === "Todo" && shown.length === count
+                kind === "Todo" && shown.length === count
                   ? shown.filter((ticket) => readiness(ticket).kind === "ready")
                       .length
                   : 0;
@@ -1064,7 +1092,7 @@ export function TicketList({
                 <Item key={`group-${status}`} variant="ledger-group" asChild>
                   <m.li
                     className="ticket-group-header"
-                    data-status={status}
+                    data-status={kind}
                     // The gap above a group opens and closes with its header.
                     {...headerMotion}
                   >
@@ -1075,7 +1103,7 @@ export function TicketList({
                           variant="ghost"
                           size="xs"
                           className="-ml-2"
-                          aria-label={`Done ${count} ${count === 1 ? "ticket" : "tickets"}`}
+                          aria-label={`${name} ${count} ${count === 1 ? "ticket" : "tickets"}`}
                           aria-expanded={done.open}
                           onClick={() => done.onOpenChange(!done.open)}
                         >
@@ -1084,14 +1112,14 @@ export function TicketList({
                             aria-hidden="true"
                             className={done.open ? "rotate-90" : undefined}
                           />
-                          Done
+                          {name}
                           <Count>{count}</Count>
                         </Button>
                       </h2>
                     ) : (
                       <>
-                        <StatusIcon status={status} decorative />
-                        <h2>{status}</h2>
+                        <StatusIcon status={kind} color={color} decorative />
+                        <h2>{name}</h2>
                         {/* Always the group's total, never the part shown (list R-09). */}
                         {/* The noun sits outside Count so the number alone crossfades. */}
                         <Count>{count}</Count>
@@ -1101,7 +1129,7 @@ export function TicketList({
                         </span>
                       </>
                     )}
-                    {status === "Todo" && shown.length === count && (
+                    {kind === "Todo" && shown.length === count && (
                       <span className="ticket-group-meta">
                         <CrossfadeText>{`· ${ready} ready`}</CrossfadeText>
                       </span>
@@ -1114,7 +1142,7 @@ export function TicketList({
                           label={
                             status === "Duplicate"
                               ? "Mark a ticket as duplicate…"
-                              : `Add ${status} ticket`
+                              : `Add ${name} ticket`
                           }
                           data-project-add=""
                           onClick={(event) =>
@@ -1168,6 +1196,9 @@ export function TicketList({
                 selectable={selectable}
                 selectionDisabled={selectionDisabled}
                 grouped={Boolean(grouping && !singleStatus)}
+                headerSaysWord={Boolean(
+                  grouping?.source?.defaultColumn && !singleStatus,
+                )}
                 unreadUpdate={
                   !ticket.trashed && unreadUpdates.has(ticket.reference)
                 }
@@ -1206,7 +1237,7 @@ export function TicketList({
           </Appear>
         )}
       </Presence>
-    </>
+    </SortedBy.Provider>
   );
 }
 
@@ -1267,6 +1298,8 @@ type RowFaceProps = {
   ticket: BrowseTicket;
   /** The group header names the status, so the row's glyph has no tooltip. */
   grouped: boolean;
+  /** The group header already names the ticket's own status. */
+  headerSaysWord: boolean;
   unreadUpdate: boolean;
   scope: RowScope;
   hideContext: boolean;
@@ -1290,6 +1323,7 @@ type RowFaceProps = {
 const RowFace = memo(function RowFace({
   ticket,
   grouped,
+  headerSaysWord,
   unreadUpdate,
   ...details
 }: RowFaceProps) {
@@ -1300,17 +1334,17 @@ const RowFace = memo(function RowFace({
         // keep the status in the row's accessible name without a text span.
         <span
           role="img"
-          aria-label={ticket.status}
+          aria-label={statusWord(ticket)}
           className="ticket-row-status"
         />
       ) : grouped ? (
         <span className="ticket-row-status">
-          <StatusIcon status={ticket.status} />
+          <StatusIcon status={ticket.status} own={ticket.project_status} />
         </span>
       ) : (
-        <Tooltip content={ticket.status}>
+        <Tooltip content={statusWord(ticket)}>
           <span className="ticket-row-status">
-            <StatusIcon status={ticket.status} />
+            <StatusIcon status={ticket.status} own={ticket.project_status} />
           </span>
         </Tooltip>
       )}
@@ -1324,6 +1358,12 @@ const RowFace = memo(function RowFace({
         <Tooltip content={ticket.title} overflowOnly>
           <span className="ticket-title">{ticket.title}</span>
         </Tooltip>
+        {!headerSaysWord && statusWord(ticket) !== ticket.status && (
+          // Read by the row's status glyph, which already has the word.
+          <span className="ticket-row-own" aria-hidden="true">
+            {statusWord(ticket)}
+          </span>
+        )}
         {unreadUpdate && (
           <span
             role="img"
@@ -1401,6 +1441,7 @@ function RowDetails({
     ? ""
     : (context?.label ?? (ticket.project_id ? "" : "No project"));
   const update = progressSummary(ticket);
+  const sortedBy = useContext(SortedBy);
   const editingHarness = useEditingHarness();
   const harness = editingHarness(update?.editing_agent);
   const due = reminder && Date.parse(reminder) <= now;
@@ -1488,7 +1529,7 @@ function RowDetails({
             )}
           </span>
           <span className="ticket-row-time" aria-hidden>
-            {visibleAge(ticket, now, true, trashView)}
+            {visibleAge(ticket, now, true, trashView, sortedBy)}
           </span>
         </span>
       ) : (
@@ -1590,17 +1631,23 @@ function RowDetails({
   );
 }
 
+/** The field the list is sorted by, whose value ends each row. */
+const SortedBy = createContext<ProjectField | undefined>(undefined);
+
 /** A time's length in Latin characters; a CJK glyph takes two. */
 function timeWidth(label: string) {
   return label.length + (label.match(/[\u2e80-\uffff]/g)?.length ?? 0);
 }
 
+/** A row's end: its age, or the value of the field the list is sorted by. */
 function visibleAge(
   ticket: BrowseTicket,
   now: number,
   navigator: boolean,
   trashView: boolean,
+  sortedBy: ProjectField | undefined,
 ) {
+  if (sortedBy) return sortedValue(sortedBy, ticket);
   if (!ticket.updated_at) return "—";
   // The Trash ledger has a fixed time column and its title already says Trashed.
   const prefix = ticket.trashed && (navigator || !trashView) ? "Trashed " : "";
@@ -1617,6 +1664,11 @@ function RowTime({
   trashView: boolean;
 }) {
   const now = useNow();
+  const sortedBy = useContext(SortedBy);
+  // A screen reader hears what the value is, too.
+  const value = sortedBy && sortedValue(sortedBy, ticket);
+  const heard =
+    sortedBy && `${sortedBy.name}: ${value === "—" ? "Empty" : value}`;
   return (
     <span className="ticket-row-time">
       {ticket.updated_at ? (
@@ -1625,16 +1677,25 @@ function RowTime({
         >
           <time dateTime={ticket.updated_at}>
             <span className="sr-only">
-              {ticket.trashed ? "Trashed" : "Updated"}{" "}
-              {ago(ticket.updated_at, now)}
+              {heard ??
+                `${ticket.trashed ? "Trashed" : "Updated"} ${ago(ticket.updated_at, now)}`}
             </span>
             <span aria-hidden>
-              {visibleAge(ticket, now, navigator, trashView)}
+              {visibleAge(ticket, now, navigator, trashView, sortedBy)}
             </span>
           </time>
         </Tooltip>
       ) : (
-        <span aria-label="Update time unknown">—</span>
+        <span aria-label={heard ? undefined : "Update time unknown"}>
+          {heard ? (
+            <>
+              <span className="sr-only">{heard}</span>
+              <span aria-hidden>{value}</span>
+            </>
+          ) : (
+            "—"
+          )}
+        </span>
       )}
     </span>
   );

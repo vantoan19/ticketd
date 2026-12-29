@@ -119,6 +119,10 @@ pub struct ContextGraphNode {
     pub label: String,
     pub ticket_reference: Option<String>,
     pub state: Option<String>,
+    /// Tickets only, when one shows a status of its Project.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<crate::ProjectStatusRef>,
     pub trashed: bool,
     pub activity_detail: bool,
 }
@@ -464,7 +468,8 @@ fn graph_nodes(
     for chunk in ids.chunks(100) {
         let placeholders = vec!["?"; chunk.len()].join(",");
         let sql = format!(
-            "SELECT id, 'ticket', reference || ' · ' || substr(title, 1, 200), status, trashed, 0, reference FROM tickets WHERE id IN ({placeholders}) UNION ALL SELECT d.id, 'document', {}, NULL, d.trashed, COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL AND NOT d.kept, NULL FROM documents d WHERE d.id IN ({placeholders}) UNION ALL SELECT id, 'plan', substr(name, 1, 200), CASE WHEN archived THEN 'Archived' ELSE 'Active' END, 0, 0, NULL FROM plans WHERE id IN ({placeholders})",
+            "SELECT id, 'ticket', reference || ' · ' || substr(title, 1, 200), status, trashed, 0, reference, {} FROM tickets WHERE id IN ({placeholders}) UNION ALL SELECT d.id, 'document', {}, NULL, d.trashed, COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL AND NOT d.kept, NULL, NULL FROM documents d WHERE d.id IN ({placeholders}) UNION ALL SELECT id, 'plan', substr(name, 1, 200), CASE WHEN archived THEN 'Archived' ELSE 'Active' END, 0, 0, NULL, NULL FROM plans WHERE id IN ({placeholders})",
+            crate::statuses::ref_sql("tickets"),
             crate::documents::HEADING
         );
         let mut statement = tx.prepare(&sql)?;
@@ -480,6 +485,7 @@ fn graph_nodes(
                         trashed: r.get(4)?,
                         activity_detail: r.get(5)?,
                         ticket_reference: r.get(6)?,
+                        project_status: r.get(7)?,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?,

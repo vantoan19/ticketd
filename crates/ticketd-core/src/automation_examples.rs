@@ -87,6 +87,7 @@ impl Workspace {
                         yes: vec![step(StepAction::ChangeTicket {
                             change: Some(StepChange::SetStatus {
                                 status: Status::Done,
+                                project_status: None,
                             }),
                             on_failure: None,
                         })],

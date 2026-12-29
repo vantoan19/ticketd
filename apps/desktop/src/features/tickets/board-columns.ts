@@ -1,0 +1,220 @@
+import type {
+  BrowseTicket,
+  FindFilter,
+  Project,
+  ProjectStatusColumn,
+  StatusCounts,
+} from "@/lib/api/client";
+import type { TicketTagColor } from "@/lib/api/ticket-tag-groups";
+import {
+  statusCountKey,
+  ticketStatuses,
+  type TicketStatus,
+} from "@/lib/statuses";
+
+export type BoardColumnSpec = {
+  /** A built-in column's id is its kind's name, so saved places keep working. */
+  id: string;
+  /** Decides the glyph and every rule that follows from a status. */
+  kind: TicketStatus;
+  name: string;
+  color?: TicketTagColor;
+  /** A kind without a status of the Project: shown only while it has tickets. */
+  hideWhenEmpty?: boolean;
+};
+
+/**
+ * Where the Board's columns come from, and which tickets are in each. A
+ * Project's own statuses are another one of these.
+ */
+export type BoardColumnSource = {
+  /** In display order. */
+  columns: readonly BoardColumnSpec[];
+  columnOf(ticket: BrowseTicket): string;
+  /** The ticket as it will read once moved, to show the move at once. */
+  move(ticket: BrowseTicket, column: BoardColumnSpec): BrowseTicket;
+  /** The filter that reads the column's cards, inside the Board's. */
+  filterFor(column: BoardColumnSpec, filter: FindFilter): FindFilter;
+  total(counts: StatusCounts, column: BoardColumnSpec): number;
+  /**
+   * The counts with one ticket moved between two columns (null: outside the
+   * filter); the same counts when they don't hold it.
+   */
+  recount(
+    counts: StatusCounts,
+    from: string | null,
+    to: string | null,
+  ): StatusCounts;
+  /**
+   * On a Project's own columns: where naming only a kind lands. Absent when
+   * the columns are the kinds.
+   */
+  defaultColumn?(kind: TicketStatus): string;
+};
+
+const countKey = (id: string) => statusCountKey[id as TicketStatus];
+
+/** One column for each status. */
+export const builtInBoardColumns: BoardColumnSource = {
+  columns: ticketStatuses.map((status) => ({
+    id: status,
+    kind: status,
+    name: status,
+  })),
+  columnOf: (ticket) => ticket.status,
+  move(ticket, column) {
+    const moved = { ...ticket, status: column.kind };
+    // A Project's status belongs to the kind the ticket leaves.
+    if (ticket.status !== column.kind) delete moved.project_status;
+    return moved;
+  },
+  filterFor: (column, filter) => ({ ...filter, status: column.kind }),
+  total: (counts, column) => counts[countKey(column.id)],
+  recount(counts, from, to) {
+    const next = { ...counts };
+    if (from) {
+      if (!next[countKey(from)]) return counts;
+      next[countKey(from)]--;
+      next.total--;
+    }
+    if (to) {
+      next[countKey(to)]++;
+      next.total++;
+    }
+    return next;
+  },
+};
+
+/**
+ * The statuses a ticket of a Project can be given, in order. A kind without one
+ * of the Project's statuses is offered only while the ticket has it (`kind`).
+ */
+export function statusChoices(
+  statuses: Project["statuses"],
+  kind?: string,
+): readonly BoardColumnSpec[] {
+  if (!statuses?.length) return builtInBoardColumns.columns;
+  return projectBoardColumns(statuses).columns.filter(
+    (column) => !column.hideWhenEmpty || column.id === kind,
+  );
+}
+
+/** The Project status a choice names; a built-in one names only its kind. */
+export function namedStatus(choice: BoardColumnSpec) {
+  return choice.id === choice.kind
+    ? undefined
+    : { id: choice.id, name: choice.name, color: choice.color as string };
+}
+
+/** The column with this id; an id that names none reads as a built-in status. */
+export function columnById(
+  source: BoardColumnSource,
+  id: string,
+): BoardColumnSpec {
+  return (
+    source.columns.find((column) => column.id === id) ?? {
+      id,
+      kind: id as TicketStatus,
+      name: id,
+    }
+  );
+}
+
+/**
+ * A read column as a spec. One that says only its status is that built-in
+ * status's column.
+ */
+export function columnSpec(column: {
+  status: TicketStatus;
+  id?: string;
+  name?: string;
+  color?: TicketTagColor | undefined;
+}): BoardColumnSpec {
+  return {
+    id: column.id ?? column.status,
+    kind: column.status,
+    name: column.name ?? column.status,
+    ...(column.color && { color: column.color }),
+  };
+}
+
+/**
+ * A Project's own statuses in its order. A kind with none of them keeps its
+ * built-in column: before Done while it has tickets, and Canceled and Duplicate
+ * at the end as always.
+ */
+export function projectBoardColumns(
+  statuses: readonly ProjectStatusColumn[],
+): BoardColumnSource {
+  const own = new Map(statuses.map((status) => [status.id, status]));
+  const columns: BoardColumnSpec[] = statuses.map(
+    ({ id, kind, name, color }) => ({ id, kind, name, color }),
+  );
+  const missing = (kind: TicketStatus) =>
+    !statuses.some((status) => status.kind === kind);
+  const builtIn = (kind: TicketStatus) => ({ id: kind, kind, name: kind });
+  const done = columns.findIndex((column) => column.kind === "Done");
+  columns.splice(
+    done < 0 ? columns.length : done,
+    0,
+    ...(["Todo", "In progress", "In review"] as const)
+      .filter(missing)
+      .map((kind) => ({ ...builtIn(kind), hideWhenEmpty: true })),
+  );
+  columns.push(
+    ...(["Done", "Canceled", "Duplicate"] as const)
+      .filter(missing)
+      .map(builtIn),
+  );
+  const total = (counts: StatusCounts, id: string) =>
+    own.has(id) ? (counts.project_statuses?.[id] ?? 0) : counts[countKey(id)];
+  return {
+    columns,
+    columnOf: (ticket) => {
+      const id = ticket.project_status?.id;
+      return id && own.has(id) ? id : ticket.status;
+    },
+    move(ticket, column) {
+      const rest = { ...ticket };
+      delete rest.project_status;
+      const status = own.get(column.id);
+      return {
+        ...rest,
+        status: column.kind,
+        ...(status && {
+          project_status: {
+            id: status.id,
+            name: status.name,
+            color: status.color,
+          },
+        }),
+      };
+    },
+    filterFor: (column, filter) =>
+      own.has(column.id)
+        ? { ...filter, status: null, project_statuses: [column.id] }
+        : { ...filter, status: column.kind },
+    total: (counts, column) => total(counts, column.id),
+    recount(counts, from, to) {
+      if (from && !total(counts, from)) return counts;
+      const next = {
+        ...counts,
+        project_statuses: { ...counts.project_statuses },
+      };
+      for (const [id, by] of [
+        [from, -1],
+        [to, 1],
+      ] as const) {
+        if (!id) continue;
+        if (own.has(id))
+          next.project_statuses[id] = (next.project_statuses[id] ?? 0) + by;
+        else next[countKey(id)] += by;
+        next.total += by;
+      }
+      return next;
+    },
+    defaultColumn: (kind) =>
+      statuses.find((status) => status.kind === kind && status.default)?.id ??
+      kind,
+  };
+}

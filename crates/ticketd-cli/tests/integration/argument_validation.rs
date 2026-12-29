@@ -199,3 +199,332 @@ fn chat_link_and_unlink_require_exactly_one_non_blank_target_with_exit_2() {
     }
     assert!(!workspace.exists());
 }
+
+#[test]
+fn a_project_status_is_managed_and_taken_by_name_from_the_command_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("w.sqlite3");
+    let json = |args: &[&str]| -> serde_json::Value {
+        let output = run(&workspace, args, "");
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let folder = dir.path().to_str().unwrap();
+    let project = json(&["project", "create", "Press kit", folder])["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let p = project.as_str();
+    json(&[
+        "project",
+        "status",
+        "add",
+        p,
+        "Drafting",
+        "--kind",
+        "in-progress",
+    ]);
+    json(&[
+        "project",
+        "status",
+        "edit",
+        p,
+        "Drafting",
+        "--color",
+        "teal",
+        "--default",
+    ]);
+    let listed = json(&[
+        "project", "status", "move", p, "Drafting", "--before", "Todo",
+    ]);
+    assert_eq!(listed["statuses"][0]["name"], "Drafting");
+    assert_eq!(listed["statuses"][0]["default"], true);
+    assert_eq!(json(&["project", "statuses", p]), listed);
+    json(&[
+        "project",
+        "status",
+        "add",
+        p,
+        "Waiting",
+        "--kind",
+        "in-progress",
+    ]);
+    let moved = json(&[
+        "project",
+        "status",
+        "edit",
+        p,
+        "Waiting",
+        "--kind",
+        "in-review",
+    ]);
+    assert!(
+        moved["statuses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|status| status["name"] == "Waiting" && status["kind"] == "In review")
+    );
+
+    let reference = json(&["create", "Film the reel", "--project", p])["reference"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let changed = json(&["change", &reference, "--status", "drafting"]);
+    assert_eq!(changed["status"], "In progress");
+    assert_eq!(changed["project_status"]["name"], "Drafting");
+
+    let output = run(&workspace, &["change", &reference, "--status", "nope"], "");
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("choose one of: Drafting, Todo, In progress"),
+        "{}",
+        stderr(&output)
+    );
+
+    // Lists and search take the name too, and a kind covers it.
+    for args in [
+        ["list", "--status", "drafting"].as_slice(),
+        &["list", "--status", "in-progress", "--project", p],
+        &["search", "reel", "--status", "Drafting", "--project", p],
+    ] {
+        assert_eq!(json(args)[0]["reference"], reference.as_str(), "{args:?}");
+    }
+    let output = run(&workspace, &["list", "--status", "nope"], "");
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("choose one of: Drafting, Todo"),
+        "{}",
+        stderr(&output)
+    );
+
+    let delete = ["project", "status", "delete", p, "Drafting"];
+    let output = run(&workspace, &delete, "");
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("Drafting has 1 ticket;"),
+        "{}",
+        stderr(&output)
+    );
+    let removed = json(&[&delete[..], &["--to", "In progress"]].concat());
+    assert_eq!(removed["tickets"][0]["reference"], reference.as_str());
+    assert_eq!(
+        json(&["show", &reference])["project_status"]["name"],
+        "In progress"
+    );
+    let output = run(&workspace, &["project", "status", "delete", p, "Done"], "");
+    assert!(
+        stderr(&output).contains("Press kit needs one Done status."),
+        "{}",
+        stderr(&output)
+    );
+
+    // The list shows Canceled, which is built in.
+    for args in [
+        &["edit", p, "canceled", "--color", "teal"][..],
+        &["move", p, "Canceled", "--before", "Todo"][..],
+        &["delete", p, "Canceled"][..],
+    ] {
+        let output = run(&workspace, &[&["project", "status"], args].concat(), "");
+        assert!(
+            stderr(&output)
+                .contains("'Canceled' is built in, so it isn't one of this Project's own statuses"),
+            "{}",
+            stderr(&output)
+        );
+    }
+    let output = run(&workspace, &["project", "field", "delete", "--help"], "");
+    let help = String::from_utf8(output.stdout).unwrap();
+    assert!(help.contains("The field's name or ID"), "{help}");
+}
+
+#[test]
+fn an_agent_is_assigned_and_cleared_from_the_command_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("w.sqlite3");
+    let json = |args: &[&str]| -> serde_json::Value {
+        let output = run(&workspace, args, "");
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    // Only the person makes Agents, so the desktop's write makes this one.
+    ticketd_core::Workspace::open(&workspace)
+        .unwrap()
+        .create_agent(ticketd_core::AgentChanges {
+            name: Some("Folio".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let reference = json(&["create", "Film the reel"])["reference"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let assigned = json(&["change", &reference, "--assigned-agent", "folio"]);
+    assert_eq!(assigned["assigned_agent"]["name"], "Folio");
+    assert_eq!(assigned["assigned_agent"]["available"], true);
+    let unknown = run(
+        &workspace,
+        &["change", &reference, "--assigned-agent", "Nobody"],
+        "",
+    );
+    assert!(!unknown.status.success());
+    assert!(stderr(&unknown).contains("Folio"), "{}", stderr(&unknown));
+    let cleared = json(&["change", &reference, "--clear-assigned-agent"]);
+    assert_eq!(cleared.get("assigned_agent"), None);
+    let history = json(&["history", &reference]);
+    assert_eq!(history[0]["from_agent"], serde_json::Value::Null);
+    assert_eq!(history[0]["to_agent"], "Folio");
+}
+
+#[test]
+fn a_project_field_is_managed_and_filled_from_the_command_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("w.sqlite3");
+    let json = |args: &[&str]| -> serde_json::Value {
+        let output = run(&workspace, args, "");
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let refused = |args: &[&str], words: &str| {
+        let output = run(&workspace, args, "");
+        assert!(!output.status.success(), "{args:?}");
+        assert!(
+            stderr(&output).contains(words),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    };
+    let folder = dir.path().to_str().unwrap();
+    let project = json(&["project", "create", "Press kit", folder])["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let p = project.as_str();
+    json(&[
+        "project",
+        "field",
+        "add",
+        p,
+        "Publish date",
+        "--type",
+        "date",
+    ]);
+    json(&[
+        "project",
+        "field",
+        "add",
+        p,
+        "Budget",
+        "--type",
+        "number",
+        "--on-cards",
+    ]);
+    let listed = json(&[
+        "project",
+        "field",
+        "move",
+        p,
+        "Budget",
+        "--before",
+        "Publish date",
+    ]);
+    assert_eq!(listed[0]["name"], "Budget");
+    assert_eq!(listed[0]["on_cards"], true);
+    json(&[
+        "project",
+        "field",
+        "edit",
+        p,
+        "budget",
+        "--name",
+        "Ad budget",
+        "--on-cards",
+        "false",
+    ]);
+    assert_eq!(json(&["project", "fields", p])[0]["name"], "Ad budget");
+
+    let created = json(&[
+        "create",
+        "Film the reel",
+        "--project",
+        p,
+        "--field",
+        "Publish date=2026-12-04",
+    ]);
+    let reference = created["reference"].as_str().unwrap().to_owned();
+    assert_eq!(created["fields"][0]["value"], "2026-12-04");
+    // Lists take the same names to filter and sort.
+    json(&["create", "Plan the sale", "--project", p]);
+    let titles = |args: &[&str]| -> Vec<String> {
+        let mut all = vec!["list", "--project", p];
+        all.extend(args);
+        json(&all)
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|ticket| ticket["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(
+        titles(&["--field", "publish date=before 2027-01-01"]),
+        ["Film the reel"]
+    );
+    assert_eq!(
+        titles(&["--no-field-value", "Publish date"]),
+        ["Plan the sale"]
+    );
+    assert_eq!(
+        titles(&["--sort", "Publish date", "--reverse"]),
+        ["Film the reel", "Plan the sale"]
+    );
+    refused(&["list", "--field", "Reach=1"], "Publish date");
+
+    let changed = json(&[
+        "change",
+        &reference,
+        "--field",
+        "Ad budget=-12.50",
+        "--clear-field",
+        "Publish date",
+    ]);
+    assert_eq!(changed["fields"][0]["value"], -12.5);
+    assert_eq!(changed["fields"].as_array().unwrap().len(), 1);
+    refused(
+        &["change", &reference, "--field", "Ad budget=soon"],
+        "a number",
+    );
+    refused(
+        &["change", &reference, "--field", "Reach=1"],
+        "Publish date",
+    );
+
+    assert_eq!(
+        json(&["project", "field", "delete", p, "Ad budget"])["tickets"],
+        1
+    );
+    assert!(json(&["show", &reference]).get("fields").is_none());
+    json(&["project", "field", "restore", p, "Ad budget"]);
+    assert_eq!(json(&["show", &reference])["fields"][0]["value"], -12.5);
+
+    // A multiple choice repeats the flag, so a name may hold a comma.
+    json(&["project", "field", "add", p, "Topics", "--type", "multiple"]);
+    for name in ["paper", "Yes, later"] {
+        json(&["project", "field", "option", "add", p, "Topics", name]);
+    }
+    let chosen = json(&[
+        "change",
+        &reference,
+        "--field",
+        "Topics=Yes, later",
+        "--field",
+        "Topics=paper",
+    ]);
+    assert_eq!(chosen["fields"][1]["value"][1]["name"], "Yes, later");
+    let removal = json(&["project", "field", "option", "delete", p, "Topics", "paper"]);
+    assert_eq!(removal["tickets"], 1);
+    json(&["project", "field", "add", p, "Agent", "--type", "agent"]);
+    refused(
+        &["change", &reference, "--field", "Agent=folio"],
+        "--assigned-agent",
+    );
+}

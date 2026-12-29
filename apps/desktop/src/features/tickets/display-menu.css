@@ -7,3 +7,50 @@
   font-size: var(--text-ui);
   color: var(--secondary-foreground);
 }
+
+.ui-popover .display-foot {
+  margin: 12px -16px -16px;
+}
+
+/* "On cards" and "Sort by" name a field, so the menu is wider. */
+.ui-popover:has(> .display-menu > :is(.display-pick, .display-sort)) {
+  width: 304px;
+}
+
+.display-menu:has(> :is(.display-pick, .display-sort)) {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px 16px;
+}
+
+.display-menu:has(> :is(.display-pick, .display-sort)) > span {
+  white-space: nowrap;
+}
+
+.display-pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding-inline: 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-align: start;
+}
+
+.display-pick > :last-child {
+  margin-inline-start: auto;
+}
+
+.display-sort {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.display-sort .ui-picker {
+  flex: 1;
+  min-width: 0;
+}

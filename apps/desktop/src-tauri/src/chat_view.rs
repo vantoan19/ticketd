@@ -3644,7 +3644,7 @@ fn before_last_word(text: &str) -> &str {
 /// How a Chat started from a ticket begins, "Work on T-12: <title>". The UI writes
 /// that first line (`WORK_ON_LEAD` in `src/features/chats/ticket-chat.ts`) and
 /// `display_title` reads it back. Change both together.
-const WORK_ON_LEAD: &str = "Work on ";
+pub(crate) const WORK_ON_LEAD: &str = "Work on ";
 
 /// Whether the stored title is long enough to be a cut of the first line (a title a
 /// word cut ended says so with "…", and a shorter one was never cut). The first
@@ -5928,6 +5928,8 @@ mod tests {
             title: "Demo".to_owned(),
             from: from.to_owned(),
             to: to.to_owned(),
+            from_project_status: None,
+            to_project_status: None,
         };
         // The turn's last call carries the whole turn, netted; its own change stays raw.
         let (raw, net) = read(&second);
@@ -6036,6 +6038,8 @@ mod tests {
                 title: "Demo".to_owned(),
                 from: from.to_owned(),
                 to: to.to_owned(),
+                from_project_status: None,
+                to_project_status: None,
             };
             assert_eq!(
                 net(&first),

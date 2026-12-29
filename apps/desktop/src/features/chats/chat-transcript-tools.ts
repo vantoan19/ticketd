@@ -81,7 +81,7 @@ export function visibleStepCount(rows: readonly TurnRow[]): number {
 function recordText(change: RecordChange, includeArticle = true) {
   switch (change.kind) {
     case "status":
-      return `Moved ${change.reference}${goneWords(change.gone)} to ${change.to}`;
+      return `Moved ${change.reference}${goneWords(change.gone)} to ${change.to_project_status?.name ?? change.to}`;
     case "update":
       return `Posted an update on ${change.reference}${goneWords(change.gone)}`;
     case "notes_added":
