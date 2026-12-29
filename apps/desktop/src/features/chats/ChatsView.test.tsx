@@ -2224,11 +2224,7 @@ test.each(["once", "session", "deny"] as const)(
     const user = userEvent.setup();
     const answer = vi.spyOn(client, "answer");
     if (choice === "session") {
-      fireEvent.pointerDown(button("More ways to allow"), {
-        button: 0,
-        ctrlKey: false,
-        pointerType: "mouse",
-      });
+      openMenu("More ways to allow");
       await user.click(
         await screen.findByRole("menuitem", { name: "Allow for this session" }),
       );
