@@ -1667,27 +1667,33 @@ impl Workspace {
             let transitions = "SELECT t.id, t.reference, t.title,
                      COALESCE(o.today_day, date(h.timestamp, 'localtime', '-4 hours')) AS day,
                      COALESCE(h.editing_agent, o.actor) AS agent, h.to_value AS status,
-                     julianday(h.timestamp) AS instant, h.origin_id, h.number, o.today_order, o.today_predecessor
+                     julianday(h.timestamp) AS instant, h.origin_id, h.number, o.today_order, o.today_predecessor,
+                     CASE WHEN h.number > 0 THEN h.number ELSE (
+                         SELECT MAX(snapshot.number) FROM ticket_history snapshot
+                         WHERE snapshot.origin_id = h.origin_id AND snapshot.ticket_id = h.ticket_id
+                           AND snapshot.kind = 'status' AND snapshot.to_value = h.to_value
+                     ) END AS observed_number
                  FROM visible_ticket_history h JOIN tickets t ON t.id = h.ticket_id
                  LEFT JOIN record_origins o ON o.id = h.origin_id AND o.ticket_id = t.id
                  WHERE h.kind = 'status' AND h.from_value <> h.to_value AND t.trashed = 0
                    AND (h.from_value = 'Done' OR h.to_value = 'Done')
                    AND NOT EXISTS (SELECT 1 FROM external_ownership e
                                    WHERE e.ticket_id = t.id AND e.authority = 'external')";
-            // Compare a numbered sequence to legacy transitions at its latest wall time.
+            // A snapshot without an origin can only be ordered by the observations on this device.
             let mut page = self.connection.prepare_cached(&format!(
                 "WITH transitions AS ({transitions}), ordered AS (
                      SELECT *, CASE WHEN today_order IS NULL THEN instant ELSE
                          MAX(CASE WHEN today_order IS NOT NULL THEN instant END)
                              OVER (PARTITION BY id, day)
-                     END AS order_instant
+                     END AS order_instant, MAX(observed_number) OVER (PARTITION BY id, day) AS last_observed
                      FROM transitions WHERE day < ?1
                  ), superseded AS (
                      SELECT DISTINCT id, day, today_predecessor
                      FROM ordered WHERE today_predecessor IS NOT NULL
                  ), latest AS (
                      SELECT o.*, row_number() OVER (
-                         PARTITION BY o.id, o.day ORDER BY s.today_predecessor IS NOT NULL,
+                         PARTITION BY o.id, o.day ORDER BY s.today_predecessor IS NOT NULL
+                             OR (o.origin_id IS NULL AND o.number < o.last_observed),
                              o.order_instant DESC, o.today_order DESC, o.origin_id DESC, o.number DESC
                      ) AS position
                      FROM ordered o LEFT JOIN superseded s ON s.id = o.id AND s.day = o.day

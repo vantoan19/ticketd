@@ -129,6 +129,8 @@ export function snoozeInstant(choice: SnoozeChoice, now: Date): string {
 export type AttentionContext = {
   busyTickets?: ReadonlySet<string>;
   closedChatTickets?: ReadonlySet<string>;
+  closedTodayTodos?: ReadonlySet<string>;
+  openTodayTicketTodos?: ReadonlySet<string>;
   statuses: ReadonlyMap<string, string>;
   /** The Project status each reviewed ticket shows now. */
   projectStatuses?: ReadonlyMap<
@@ -164,7 +166,10 @@ export function chatTicketReferences(chat: ChatSummary) {
 export function delegatedAnswer(
   chat: ChatSummary,
   now: number,
-  closedChatTickets: ReadonlySet<string> | undefined,
+  {
+    closedChatTickets,
+    closedTodayTodos,
+  }: Pick<AttentionContext, "closedChatTickets" | "closedTodayTodos">,
 ) {
   if (
     chat.retention !== "active" ||
@@ -172,6 +177,7 @@ export function delegatedAnswer(
     chat.sub_agent ||
     !chat.today_answer ||
     !(chat.today_todo_id || chat.tracked_main_turn) ||
+    (chat.today_todo_id && closedTodayTodos?.has(chat.today_todo_id)) ||
     !(now - Date.parse(chat.today_answer.ended_at) < WEEK_MS)
   )
     return undefined;
@@ -278,7 +284,7 @@ export function projectInboxAttention(attention: InboxProjection, now: number) {
   const waitingIds = new Set(waitingChats.map(({ id }) => id));
   for (const chat of attention.chats) {
     if (
-      !delegatedAnswer(chat, now, attention.closedChatTickets) ||
+      !delegatedAnswer(chat, now, attention) ||
       waitingIds.has(chat.id) ||
       [...chatTicketReferences(chat)].some((reference) =>
         occupied.has(reference),

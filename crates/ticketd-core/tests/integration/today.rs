@@ -1442,6 +1442,98 @@ fn assert_past_keeps_the_reopening(legacy: bool) {
 }
 
 #[test]
+fn past_orders_an_originless_snapshot_by_its_observed_transition() {
+    use super::support::sync_desks::Devices;
+    use std::io::Cursor;
+    use ticketd_core::{
+        Status, SyncKind, SyncValue, TicketPatch,
+        sync::remote::{RemoteKey, RemoteKind, RemoteStorage},
+    };
+    let clock = chrono::Local.with_ymd_and_hms(2100, 1, 2, 6, 0, 0).unwrap();
+    for next_day in [false, true] {
+        let mut devices = Devices::new(&["Studio", "Laptop"]);
+        let ticket = devices.workspaces[0]
+            .create_ticket("Proof the print")
+            .unwrap();
+        devices.sync(0);
+        devices.sync(1);
+        let day = devices.workspaces[1].today_day(clock).unwrap();
+        let key = RemoteKey::new(RemoteKind::Ticket, &ticket.id);
+        let original = devices
+            .remote
+            .list(&devices.folder)
+            .unwrap()
+            .into_iter()
+            .find(|file| file.key == key)
+            .unwrap();
+        let mut legacy = devices.workspaces[0]
+            .export_sync_record(SyncKind::Ticket, &ticket.id)
+            .unwrap();
+        legacy
+            .fields
+            .insert("status".into(), SyncValue::Text("Done".into()));
+        devices
+            .remote
+            .write(
+                &devices.folder,
+                &key,
+                "legacy.md",
+                Some(&original.version),
+                &mut Cursor::new(legacy.to_markdown()),
+            )
+            .unwrap();
+        devices.sync(1);
+        let receiver = &mut devices.workspaces[1];
+        let observed = receiver.ticket_history(&ticket.reference).unwrap();
+        assert_eq!(observed.len(), 1);
+        assert_eq!(observed[0].to_value, "Done");
+        assert!(observed[0].origin.is_none());
+        let db = rusqlite::Connection::open(devices.desks.directory.path().join("Laptop")).unwrap();
+        let fixture_time = |time: String, status| {
+            db.execute(
+                "UPDATE ticket_history SET timestamp = ?1 WHERE ticket_id = ?2 AND to_value = ?3",
+                (&time, &ticket.id, status),
+            )
+            .unwrap();
+            db.execute(
+                "UPDATE record_origins SET created_at = ?1 WHERE ticket_id = ?2 AND to_status = ?3",
+                (&time, &ticket.id, status),
+            )
+            .unwrap();
+        };
+        fixture_time(clock.to_rfc3339(), "Done");
+        let tomorrow = day.succ_opt().unwrap();
+        let past = receiver.today_past(tomorrow, 0, 10).unwrap();
+        assert_eq!(past[0].completed_tickets[0].reference, ticket.reference);
+        if next_day {
+            receiver
+                .today_day(clock + chrono::TimeDelta::days(1))
+                .unwrap();
+        }
+        receiver
+            .change_ticket(
+                &ticket.reference,
+                TicketPatch {
+                    status: Some(Status::Todo),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let reopen =
+            (clock - chrono::TimeDelta::hours(1)) + chrono::TimeDelta::days(i64::from(next_day));
+        fixture_time(reopen.to_rfc3339(), "Todo");
+        let past = receiver
+            .today_past(tomorrow.succ_opt().unwrap(), 0, 10)
+            .unwrap();
+        assert_eq!(past.len(), usize::from(next_day), "{past:?}");
+        if next_day {
+            assert_eq!(past[0].day, day);
+            assert_eq!(past[0].completed_tickets[0].reference, ticket.reference);
+        }
+    }
+}
+
+#[test]
 fn past_keeps_the_completed_day_for_an_unlisted_ticket_reopened_later() {
     use chrono::Local;
     use ticketd_core::{Status, TicketPatch};

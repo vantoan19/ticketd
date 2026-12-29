@@ -27,4 +27,12 @@ busy_tickets?: Array<string>,
 /**
  * Live status for linked answers, independent of when the Chat last changed.
  */
-closed_chat_tickets?: Array<string>, };
+closed_chat_tickets?: Array<string>,
+/**
+ * To-dos with a closed or unavailable ticket, and deleted to-dos.
+ */
+closed_today_todos?: Array<string>,
+/**
+ * To-dos whose current ticket is available and open.
+ */
+open_today_ticket_todos?: Array<string>, };

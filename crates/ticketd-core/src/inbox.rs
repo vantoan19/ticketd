@@ -94,6 +94,14 @@ pub struct InboxAttention {
     #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub closed_chat_tickets: Vec<String>,
+    /// To-dos with a closed or unavailable ticket, and deleted to-dos.
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub closed_today_todos: Vec<String>,
+    /// To-dos whose current ticket is available and open.
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub open_today_ticket_todos: Vec<String>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -758,12 +766,39 @@ impl Workspace {
             let closed_chat_tickets = statement
                 .query_map([], |row| row.get(0))?
                 .collect::<Result<_, _>>()?;
+            let mut statement = connection.prepare_cached(
+                "SELECT todo.id, json_extract(todo.payload, '$.deleted_at') IS NULL
+                         AND t.id IS NOT NULL AND t.trashed = 0 AND t.status IN ('Todo', 'In progress')
+                 FROM (SELECT DISTINCT todo_id FROM today_chat_starts WHERE chat_id IS NOT NULL) start
+                 JOIN today_todos todo ON todo.id = start.todo_id
+                 LEFT JOIN tickets t ON json_extract(todo.payload, '$.target.type') = 'record'
+                    AND json_extract(todo.payload, '$.target.kind') = 'ticket'
+                    AND t.id = json_extract(todo.payload, '$.target.id')
+                 WHERE json_extract(todo.payload, '$.deleted_at') IS NOT NULL
+                    OR (json_extract(todo.payload, '$.target.type') = 'record'
+                        AND json_extract(todo.payload, '$.target.kind') = 'ticket')
+                 ORDER BY todo.id",
+            )?;
+            let mut closed_today_todos = Vec::new();
+            let mut open_today_ticket_todos = Vec::new();
+            for result in statement.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+            })? {
+                let (id, open) = result?;
+                if open {
+                    open_today_ticket_todos.push(id);
+                } else {
+                    closed_today_todos.push(id);
+                }
+            }
             Ok(InboxAttention {
                 entries,
                 reviews,
                 reminders,
                 busy_tickets,
                 closed_chat_tickets,
+                closed_today_todos,
+                open_today_ticket_todos,
             })
         })
     }

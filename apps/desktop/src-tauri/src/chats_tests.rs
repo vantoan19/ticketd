@@ -11754,6 +11754,60 @@ async fn today_preserves_the_reply_in_a_stale_closed_ticket_summary() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn today_hides_a_detached_answer_while_its_todo_ticket_is_closed() {
+    use ticketd_core::{ChatLink, ChatLinkKind, Status, TicketPatch, today::TodayTarget};
+    let f = Fixture::new().await;
+    let (ticket, agent) = assigned_ticket(&f);
+    let input = today_start(
+        &f,
+        TodayTarget::ticket(&ticket.reference),
+        None,
+        today::Recipient::Agent { id: agent },
+    );
+    let started = f.chats.give_today(input).await.unwrap();
+    settle().await;
+    f.end_turn().await;
+    let status = |status| {
+        f.core()
+            .change_ticket(
+                &ticket.reference,
+                TicketPatch {
+                    status: Some(status),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    };
+    status(Status::Done);
+    f.core()
+        .set_chat_link(
+            &started.chat_id,
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: ticket.id.clone(),
+            },
+            false,
+        )
+        .unwrap();
+    let stale = f.chats.list_attention().unwrap().active.remove(0);
+    assert!(stale.tickets.is_empty() && stale.first_ticket.is_none());
+    assert_eq!(stale.today_todo_id.as_deref(), Some(started.row.as_str()));
+    assert!(stale.today_answer.is_some());
+    assert_eq!(
+        f.chats
+            .inbox_overview(std::slice::from_ref(&stale))
+            .unwrap()
+            .tray_attention,
+        Some(0),
+    );
+    status(Status::Todo);
+    assert_eq!(
+        f.chats.inbox_overview(&[stale]).unwrap().tray_attention,
+        Some(1),
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn inbox_badges_replace_an_overlapping_review_with_each_waiting_agent() {
     let f = Fixture::new().await;
     let id = f.chat().await;

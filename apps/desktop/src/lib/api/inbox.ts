@@ -67,6 +67,8 @@ const attentionSchema = lazySchema(() =>
     reminders: z.array(reminderStateSchema),
     busy_tickets: z.array(z.string()).optional(),
     closed_chat_tickets: z.array(z.string()).optional(),
+    closed_today_todos: z.array(z.string()).optional(),
+    open_today_ticket_todos: z.array(z.string()).optional(),
   }),
 );
 

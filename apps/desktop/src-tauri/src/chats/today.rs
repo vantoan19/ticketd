@@ -259,6 +259,11 @@ pub(super) fn inbox_badges(
         .iter()
         .map(String::as_str)
         .collect();
+    let closed_todos: HashSet<_> = inbox
+        .closed_today_todos
+        .iter()
+        .map(String::as_str)
+        .collect();
     let reviews: HashMap<_, _> = inbox
         .entries
         .iter()
@@ -305,6 +310,10 @@ pub(super) fn inbox_badges(
             || chat_tickets(row)
                 .any(|reference| covered(reference) || reviews.contains_key(reference))
             || chat_tickets(row).any(|reference| closed.contains(reference))
+            || row
+                .today_todo_id
+                .as_deref()
+                .is_some_and(|id| closed_todos.contains(id))
         {
             continue;
         }
