@@ -122,7 +122,7 @@ function ApprovalTitle({
   const approval = request.connector_approval;
   const service = approval?.service;
   const brandedTitle =
-    service && title.endsWith(service) ? (
+    service && title?.endsWith(service) ? (
       <>
         {title.slice(0, -service.length)}
         <span className="inline-flex items-center gap-1 align-baseline">
