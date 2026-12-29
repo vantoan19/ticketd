@@ -2730,7 +2730,7 @@ async fn answering_a_saved_question_updates_its_preview_while_the_workspace_is_b
 
     let answer = InteractionAnswer::Answers(vec![QuestionAnswer {
         question_id: "choice".to_owned(),
-        values: vec!["yes".to_owned()],
+        values: vec!["always_allow".to_owned()],
     }]);
     f.host
         .respond(&f.chat.id, id, answer.clone())
@@ -2754,7 +2754,7 @@ async fn answering_a_saved_question_updates_its_preview_while_the_workspace_is_b
     .unwrap();
 
     assert_eq!(preview.state, ChatInteractionState::Answered);
-    assert_eq!(preview.response.as_deref(), Some("yes"));
+    assert_eq!(preview.response.as_deref(), Some("always_allow"));
     assert!(f.fake.written().iter().any(|command| matches!(
         command, Written::Respond(response) if response.request == request && response.answer == answer
     )));
@@ -2764,12 +2764,14 @@ async fn answering_a_saved_question_updates_its_preview_while_the_workspace_is_b
     )));
     locked.store(false, Ordering::SeqCst);
     eventually(|| {
-        f.items().iter().any(|item| {
-            matches!(
-                item, ChatItem::Interaction(stored) if stored.id == *id
-                    && stored.state == ChatInteractionState::Answered
-            )
-        })
+        f.journal_settled()
+            && f.items().iter().any(|item| {
+                matches!(
+                    item, ChatItem::Interaction(stored) if stored.id == *id
+                        && stored.state == ChatInteractionState::Answered
+                        && stored.response.as_deref() == Some("always_allow")
+                )
+            })
     })
     .await;
 }

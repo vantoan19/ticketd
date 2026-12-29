@@ -3486,14 +3486,14 @@ pub(crate) fn observe(
             if state == ChatInteractionState::Pending {
                 return Err(invalid("an interaction cannot resolve as pending"));
             }
-            let current: Option<ChatInteractionState> = connection
+            let current: Option<(ChatInteractionState, ChatInteractionKind)> = connection
                 .query_row(
-                    "SELECT state FROM chat_interactions WHERE id = ?1 AND chat_id = ?2",
+                    "SELECT state, kind FROM chat_interactions WHERE id = ?1 AND chat_id = ?2",
                     params![interaction_id, chat_id],
-                    |row| named(row, 0),
+                    |row| Ok((named(row, 0)?, named(row, 1)?)),
                 )
                 .optional()?;
-            let current = current.ok_or_else(|| {
+            let (current, kind) = current.ok_or_else(|| {
                 invalid(format!(
                     "interaction '{interaction_id}' was not recorded for this Chat"
                 ))
@@ -3507,7 +3507,9 @@ pub(crate) fn observe(
                     name(current)?
                 )));
             }
-            if response.as_deref() == Some("always_allow")
+            if kind == ChatInteractionKind::ConnectorApproval
+                && state == ChatInteractionState::Answered
+                && response.as_deref() == Some("always_allow")
                 && !crate::connector_calls::changes::remember_approval(
                     connection,
                     chat_id,
