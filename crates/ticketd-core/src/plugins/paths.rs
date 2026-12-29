@@ -107,3 +107,74 @@ pub(super) fn cwd(root: &Path, dir: &str) -> bool {
             relative(path) && inside(root, Path::new(path)).is_ok_and(|p| p.is_dir())
         })
 }
+
+pub(super) fn copy_plugin(
+    root: &Path,
+    destination: &Path,
+    warnings: &mut Vec<String>,
+) -> io::Result<()> {
+    fn copy(
+        root: &Path,
+        source: &Path,
+        destination: &Path,
+        relative: &Path,
+        parents: &mut Vec<PathBuf>,
+        warnings: &mut Vec<String>,
+    ) -> io::Result<()> {
+        let metadata = source.symlink_metadata()?;
+        if link(&metadata) {
+            let target = match inside(root, relative) {
+                Ok(target) if !parents.contains(&target) => target,
+                Ok(_) => {
+                    warnings.push(format!(
+                        "Skipped link {relative:?}. It leads to a parent folder."
+                    ));
+                    return Ok(());
+                }
+                Err(error) => {
+                    warnings.push(format!("Skipped link {relative:?}. {error}."));
+                    return Ok(());
+                }
+            };
+            return copy(root, &target, destination, relative, parents, warnings);
+        }
+        if metadata.is_dir() {
+            fs::create_dir(destination)?;
+            parents.push(source.to_owned());
+            for entry in fs::read_dir(source)? {
+                let entry = entry?;
+                let child = relative.join(entry.file_name());
+                if child == Path::new("skills") || child == Path::new("hooks.json") {
+                    warnings.push(format!("Skipped {child:?}. ticketd does not use it."));
+                    continue;
+                }
+                copy(
+                    root,
+                    &entry.path(),
+                    &destination.join(entry.file_name()),
+                    &child,
+                    parents,
+                    warnings,
+                )?;
+            }
+            parents.pop();
+        } else if metadata.is_file() {
+            fs::copy(source, destination)?;
+        } else {
+            warnings.push(format!(
+                "Skipped {relative:?}. Use regular files and folders."
+            ));
+        }
+        Ok(())
+    }
+    copy(
+        root,
+        root,
+        destination,
+        Path::new(""),
+        &mut Vec::new(),
+        warnings,
+    )?;
+    warnings.sort();
+    Ok(())
+}

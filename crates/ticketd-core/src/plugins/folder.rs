@@ -4,23 +4,29 @@ use crate::source::ExtensionRegistry;
 use serde::Serialize;
 use serde_json::Value;
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Folder {
     pub name: String,
     pub display_name: String,
+    pub publisher: Option<String>,
+    pub version: Option<String>,
     pub servers: Vec<ServerEntry>,
     pub warnings: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct ServerEntry {
     pub name: String,
     #[serde(rename = "type")]
     pub transport: Transport,
     pub hosts: Vec<String>,
     pub sign_in: Vec<String>,
+    pub sign_in_fields: Vec<super::SignInField>,
     pub tools: std::collections::BTreeMap<String, Tool>,
     pub tickets: Option<Tickets>,
+    pub address: Option<String>,
+    #[serde(skip)]
+    pub(super) descriptor: super::ServerDescriptor,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -30,7 +36,7 @@ pub enum Transport {
     StreamableHttp,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Tool {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
@@ -38,7 +44,7 @@ pub struct Tool {
     pub now: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Tickets {
     pub id: String,
     pub place: String,
@@ -50,6 +56,8 @@ pub enum FolderError {
     Refused(String),
     #[error("No usable server in mcp.json. {0}")]
     NothingToUse(String),
+    #[error("Could not access the plugin folder approval. {0}")]
+    Storage(#[from] std::io::Error),
 }
 
 fn document<T: serde::de::DeserializeOwned>(root: &Path, file: &str) -> Result<T, String> {
@@ -58,6 +66,13 @@ fn document<T: serde::de::DeserializeOwned>(root: &Path, file: &str) -> Result<T
 }
 
 pub fn read(folder: &Path, registry: &ExtensionRegistry) -> Result<Folder, FolderError> {
+    inspect(folder, |id| registry.registration_exists(id))
+}
+
+pub(super) fn inspect(
+    folder: &Path,
+    registration_exists: impl FnOnce(&str) -> std::io::Result<bool>,
+) -> Result<Folder, FolderError> {
     use FolderError::*;
     let root = fs::canonicalize(folder)
         .map_err(|e| Refused(format!("cannot open folder {folder:?}. {e}")))?;
@@ -75,7 +90,7 @@ pub fn read(folder: &Path, registry: &ExtensionRegistry) -> Result<Folder, Folde
             "The name {name:?} is reserved. Choose another plugin name."
         )));
     }
-    if registry.registration_exists(&id).map_err(|error| {
+    if registration_exists(&id).map_err(|error| {
         Refused(format!(
             "Cannot check name {name:?} in the registry. {error}"
         ))
@@ -95,6 +110,8 @@ pub fn read(folder: &Path, registry: &ExtensionRegistry) -> Result<Folder, Folde
             .filter(|s| !builtin(s))
             .unwrap_or(name)
             .into(),
+        publisher: plugin["author"]["name"].as_str().map(str::to_owned),
+        version: plugin["version"].as_str().map(str::to_owned),
         servers: Vec::new(),
         warnings,
     };

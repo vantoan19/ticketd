@@ -352,3 +352,41 @@ fn protects_builtin_and_registered_names_and_only_offers_valid_ticket_ids() {
     assert!(report.servers[0].tickets.is_none());
     assert!(report.warnings.join(" ").contains("tickets"));
 }
+
+#[test]
+fn only_an_approved_copy_can_supply_an_online_connector() {
+    let folder = folder(
+        "acme.docs",
+        r#""docs":{"type":"streamable-http","url":"https://docs.example/mcp?token=PRIVATE",
+                   "headers":{"Authorization":"Bearer PRIVATE"}}"#,
+    );
+    let device = tempfile::tempdir().unwrap();
+    let extensions = ExtensionRegistry::new(device.path().join("extensions"));
+    let plugins = extensions.plugins();
+
+    let prepared = plugins.prepare(folder.path()).unwrap();
+    assert!(plugins.list().unwrap().is_empty());
+    let inspection = serde_json::to_string(prepared.folder()).unwrap();
+    assert!(inspection.contains("https://docs.example/mcp"));
+    assert!(!inspection.contains("PRIVATE"));
+
+    fs::write(folder.path().join("mcp.json"), "{}").unwrap();
+    let approved = plugins.add(prepared).unwrap();
+    assert_eq!(approved.folder.name, "acme.docs");
+
+    let reopened = ExtensionRegistry::new(device.path().join("extensions")).plugins();
+    let mut installed = reopened.list().unwrap();
+    let registration = installed.pop().unwrap();
+    let remote = registration.folder.servers[0].remote().unwrap();
+    assert_eq!(
+        remote.endpoint().as_str(),
+        "https://docs.example/mcp?token=PRIVATE"
+    );
+    assert_eq!(remote.headers()["authorization"], "Bearer PRIVATE");
+    assert!(
+        read(folder.path(), &extensions)
+            .unwrap_err()
+            .to_string()
+            .contains("already uses")
+    );
+}

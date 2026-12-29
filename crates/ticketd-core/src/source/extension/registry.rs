@@ -581,7 +581,26 @@ impl Engine {
 impl ExtensionRegistry {
     /// Check only the shared record name. A static check must not load or start a source.
     pub(crate) fn registration_exists(&self, id: &str) -> io::Result<bool> {
-        self.store.registration_exists(id)
+        Ok(self.store.registration_exists(id)?
+            || self.store.plugin_store().registration_exists(id)?)
+    }
+
+    pub fn plugins(&self) -> crate::plugins::PluginRegistry {
+        crate::plugins::PluginRegistry::new(self.store.clone())
+    }
+
+    fn refuse_plugin_name(&self, id: &str) -> Result<(), SourceError> {
+        if self
+            .store
+            .plugin_store()
+            .registration_exists(id)
+            .map_err(storage_error)?
+        {
+            return Err(SourceError::NotSent(format!(
+                "A plugin already uses {id:?}. Choose another name."
+            )));
+        }
+        Ok(())
     }
 
     /// The device's registry sits beside its default Workspace file.
@@ -780,6 +799,7 @@ impl ExtensionRegistry {
 
     pub(super) fn approve_link(&self, launch: Launch) -> Result<RegisteredExtension, SourceError> {
         let _lock = self.lock()?;
+        self.refuse_plugin_name(&launch.manifest.id)?;
         if launch.folder.canonicalize().map_err(storage_error)? != launch.folder
             || Manifest::read(&launch.folder)? != launch.manifest
         {
@@ -936,6 +956,7 @@ impl ExtensionRegistry {
             ));
         };
         let id = launch.manifest.id.clone();
+        self.refuse_plugin_name(&id)?;
         let previous = match self.read_record(&id) {
             Ok(record) => Some(record),
             Err(SourceError::UnknownProvider(_)) => None,
