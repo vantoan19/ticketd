@@ -1,5 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
+    fs::File,
     future::{Future, poll_fn},
     io,
     sync::{
@@ -78,7 +79,7 @@ struct Catalogue {
 
 pub(super) struct Wire {
     child: Mutex<Option<OwnedChild>>,
-    approved: Box<dyn Fn() -> bool + Send + Sync>,
+    approved: Box<dyn Fn() -> Option<File> + Send + Sync>,
     catalogue: RwLock<Catalogue>,
     calls: Mutex<HashMap<String, Admitted>>,
     pub list_changed: Notify,
@@ -87,7 +88,10 @@ pub(super) struct Wire {
 }
 
 impl Wire {
-    pub(super) fn new(child: OwnedChild, approved: Box<dyn Fn() -> bool + Send + Sync>) -> Self {
+    pub(super) fn new(
+        child: OwnedChild,
+        approved: Box<dyn Fn() -> Option<File> + Send + Sync>,
+    ) -> Self {
         Self {
             child: Mutex::new(Some(child)),
             approved,
@@ -212,11 +216,11 @@ impl Wire {
             if !sent
                 && Instant::now() < entry.deadline
                 && self.alive()
-                && (self.approved)()
                 && catalogue
                     .tools
                     .as_ref()
                     .is_some_and(|tools| tools.contains(&entry.tool))
+                && let Some(_approval) = (self.approved)()
             {
                 sent = true;
                 entry.sent.store(true, Ordering::Release);

@@ -467,14 +467,20 @@ impl PluginRegistry {
         revision: &str,
         generation: Uuid,
     ) -> bool {
-        let Ok(registry) = self.approved.registry_dir() else {
-            return false;
-        };
-        let Ok(_approval) = self.approved.lock_approvals(false) else {
-            return false;
-        };
-        self.program_record(plugin, revision)
-            .is_ok_and(|record| record.package == generation && !self.paused(&registry, &record))
+        self.lock_current_program(plugin, revision, generation)
+            .is_some()
+    }
+
+    pub(super) fn lock_current_program(
+        &self,
+        plugin: &str,
+        revision: &str,
+        generation: Uuid,
+    ) -> Option<File> {
+        let registry = self.approved.registry_dir().ok()?;
+        let approval = self.approved.lock_approvals(false).ok()?;
+        let record = self.program_record(plugin, revision).ok()?;
+        (record.package == generation && !self.paused(&registry, &record)).then_some(approval)
     }
 
     /// The most recent complete listing for this approved server. Callers may

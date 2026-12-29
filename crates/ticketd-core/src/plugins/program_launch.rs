@@ -72,7 +72,9 @@ fn resolve(command: &str, root: &Path, path: &OsStr) -> io::Result<PathBuf> {
         terminal::is_executable(path).then(|| path.to_path_buf())
     };
     let found = if let Some(relative) = command.strip_prefix("./") {
-        candidate(&root.join(relative))
+        super::paths::inside(root, Path::new(relative))
+            .ok()
+            .and_then(|path| candidate(&path))
     } else {
         std::env::split_paths(path)
             .filter(|dir| dir.is_absolute())
