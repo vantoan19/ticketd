@@ -3,31 +3,38 @@ import { useState } from "react";
 import { Check, Square } from "@/lib/icons";
 import { Button } from "./button";
 import {
+  CompactPopover,
   CompactPopoverContent,
   CompactPopoverGroup,
   CompactPopoverRow,
+  CompactPopoverTrigger,
 } from "./compact-popover";
+import { useCompactPopoverFocus } from "./use-compact-popover-focus";
 import { Disclosure } from "./disclosure";
 import { IconButton } from "./icon-button";
-import { Popover, PopoverTrigger } from "./popover";
 import { Spinner } from "./spinner";
 
 function ReportExports() {
   const [result, setResult] = useState("");
   const [running, setRunning] = useState(true);
+  const focus = useCompactPopoverFocus();
   return (
     <div className="grid h-96 content-end justify-items-start gap-2">
       <span role="status">{result}</span>
-      <Popover>
-        <PopoverTrigger asChild>
+      <CompactPopover>
+        <CompactPopoverTrigger asChild ref={focus.attachTrigger}>
           <Button variant="outline" size="compact">
             Report exports
           </Button>
-        </PopoverTrigger>
-        <CompactPopoverContent aria-label="Report exports">
+        </CompactPopoverTrigger>
+        <CompactPopoverContent
+          ref={focus.attachContent}
+          aria-label="Report exports"
+        >
           {running && (
             <CompactPopoverGroup label="Working">
               <CompactPopoverRow
+                ref={focus.noteLeaving}
                 icon={<Spinner size={12} />}
                 title="Quarterly review"
                 detail="Combining the public summary, usage reports and notes into a single PDF"
@@ -64,7 +71,7 @@ function ReportExports() {
             </CompactPopoverGroup>
           </Disclosure>
         </CompactPopoverContent>
-      </Popover>
+      </CompactPopover>
     </div>
   );
 }
@@ -90,7 +97,7 @@ export const ReportExportsList: Story = {
     docs: {
       description: {
         story:
-          "Use compact rows to inspect ongoing work and expose a separate Stop control. Arrow keys move among primary rows, including from Stop. Expand finished work to exercise the scroll cap. Hover or keyboard-focus a clipped row to read its full contents.",
+          "Use compact rows to inspect ongoing work and expose a separate Stop control. Arrow keys move among primary rows, including from Stop. Expand finished work to exercise the scroll cap. Hover or keyboard-focus a clipped row to read its full contents, including when opening with Enter or Space. Stop moves focus to the next available row or disclosure.",
       },
     },
   },

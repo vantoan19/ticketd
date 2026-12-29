@@ -283,7 +283,8 @@ import { useChat, useChatRequests } from "@/features/chats/use-chats";
 import { SubAgentView } from "@/features/chats/SubAgentView";
 import { RestartNotice } from "@/features/chats/SubAgentNotices";
 import { WaitingCard, WaitingCardHead } from "@/features/chats/WaitingCard";
-import { SubAgentStrip, type StripFocus } from "@/features/chats/SubAgentStrip";
+import { SubAgentStrip } from "@/features/chats/SubAgentStrip";
+import type { CompactPopoverFocus } from "@/components/ui/use-compact-popover-focus";
 import { BackgroundTaskPill } from "@/features/chats/BackgroundTaskPill";
 import {
   detailsSignal,
@@ -1152,12 +1153,19 @@ function Conversation({
   useEffect(() => {
     if (document.activeElement === document.body) messageBox.current?.focus();
   }, []);
-  // Focus was in the strip when its last part left: the message box takes it.
-  const stripFocus = useRef<StripFocus>(null);
+  const stripFocus = useRef<CompactPopoverFocus>(null);
+  const taskFocus = useRef<CompactPopoverFocus>(null);
+  // The composer takes focus when the last live item and its pill disappear.
   useLayoutEffect(() => {
-    if (stripFocus.current === null || runningAgents(chat) > 0) return;
-    stripFocus.current = null;
-    if (!document.activeElement || document.activeElement === document.body)
+    const leftStrip = stripFocus.current !== null && runningAgents(chat) === 0;
+    const leftTasks =
+      taskFocus.current !== null && liveTasks(chat).length === 0;
+    if (leftStrip) stripFocus.current = null;
+    if (leftTasks) taskFocus.current = null;
+    if (
+      (leftStrip || leftTasks) &&
+      (!document.activeElement || document.activeElement === document.body)
+    )
       messageBox.current?.focus();
   });
   const [freshStarts, setFreshStarts] = useState(0);
@@ -2504,6 +2512,7 @@ function Conversation({
                           <BackgroundTaskPill
                             key="tasks"
                             chat={chat}
+                            heldRef={taskFocus}
                             onOpen={(task, opener) =>
                               openPreview(
                                 {
