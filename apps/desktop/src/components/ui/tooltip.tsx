@@ -3,6 +3,7 @@ import { cn } from "cn";
 import { Tooltip as TooltipPrimitive } from "radix-ui";
 import { Kbd } from "@/components/ui/kbd";
 import { useVisited } from "@/hooks/use-visited";
+import { tooltipAutoFocusIntent } from "./tooltip-focus-intent";
 
 type Side = "top" | "right" | "bottom" | "left";
 
@@ -229,11 +230,13 @@ function Tooltip({
     const target = focusTarget(anchor);
     if (!target) return;
     const openFromFocus = () => {
+      const popover = allowPopoverFocus
+        ? target.closest<HTMLElement>('[data-slot="popover-content"]')
+        : null;
+      const fromAutoFocus = tooltipAutoFocusIntent(popover);
       if (
-        focusFromNavigation(true) &&
-        (!inDialog(target) ||
-          (allowPopoverFocus &&
-            target.closest('[data-slot="popover-content"]'))) &&
+        (fromAutoFocus ?? focusFromNavigation(true)) &&
+        (!inDialog(target) || popover) &&
         !coveredByOverlay(target)
       ) {
         measure(anchor);

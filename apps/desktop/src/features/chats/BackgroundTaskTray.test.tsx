@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { TestReads } from "@/lib/workspace-reads/testing";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -150,9 +151,8 @@ test("several tasks count by kind and list per row with Open and Stop", async ()
     name: "Running background tasks",
   });
   expect(within(list).getByText("Monitoring")).toBeTruthy();
-  await user.click(
-    within(list).getByRole("button", { name: "Stop Lint the API" }),
-  );
+  within(list).getByRole("button", { name: "Stop Lint the API" }).focus();
+  await user.keyboard("{Enter}");
   expect(stop).toHaveBeenCalledWith("bg", "lint");
   // It leaves the list as it ends: the pill counts what still runs.
   await waitFor(() =>
@@ -160,9 +160,12 @@ test("several tasks count by kind and list per row with Open and Stop", async ()
       within(tray()).getByRole("button", { name: "1 shell · 1 monitor" }),
     ).toBeTruthy(),
   );
-  await user.click(
-    screen.getByRole("button", { name: /^Open Shell Run the API tests/ }),
+  expect(document.activeElement).toBe(
+    within(list).getByRole("button", {
+      name: /^Open Monitor Watch the deploy log/i,
+    }),
   );
+  await user.keyboard("{ArrowUp}{Enter}");
   const panel = within(
     await screen.findByRole("complementary", { name: "Tabs" }),
   );
@@ -172,6 +175,35 @@ test("several tasks count by kind and list per row with Open and Stop", async ()
   expect(
     panel.getByRole("heading", { name: "Run the API tests" }),
   ).toBeTruthy();
+});
+
+test("stopping a task from the list focuses the remaining task, then the composer when it ends", async () => {
+  const user = userEvent.setup();
+  const client = await open(chatOf([shell, second]));
+  const opener = within(tray()).getByRole("button", { name: "2 shells" });
+  opener.focus();
+  await user.keyboard("{Enter}");
+  const list = await screen.findByRole("dialog", {
+    name: "Running background tasks",
+  });
+  expect(document.activeElement).toBe(
+    within(list).getByRole("button", { name: /^Open Shell Run the API tests/ }),
+  );
+  await user.tab();
+  expect(document.activeElement).toBe(
+    within(list).getByRole("button", { name: "Stop Run the API tests" }),
+  );
+  await user.keyboard("{Enter}");
+  const remaining = await screen.findByRole("button", {
+    name: "Shell Lint the API, running",
+  });
+  expect(document.activeElement).toBe(remaining);
+
+  await act(() => client.stopBackgroundTask("bg", "lint"));
+  await waitFor(() => expect(remaining.isConnected).toBe(false));
+  expect(document.activeElement).toBe(
+    screen.getByPlaceholderText("Message Claude Code"),
+  );
 });
 
 test("the pill leaves when nothing runs", async () => {
