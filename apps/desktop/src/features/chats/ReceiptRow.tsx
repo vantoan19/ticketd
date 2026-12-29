@@ -133,7 +133,7 @@ function DocumentRow({
     <div className="chat-result-document" data-chat-search={search}>
       <RecordLink
         gone={Boolean(change.gone) || !open}
-        data-chat-result-row=""
+        aria-label={`Open ${name}`}
         onClick={() => open?.(change.document_id)}
       >
         <FileText size={16} aria-hidden />

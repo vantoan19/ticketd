@@ -832,3 +832,7 @@
 .chat-dock > .chat-note:has(> .agent-home-suggestion) {
   padding: 0 16px 6px;
 }
+
+.chat-turn-unit[data-agent] > [data-anchor]:has(.chat-ai) {
+  padding-inline-start: 0;
+}

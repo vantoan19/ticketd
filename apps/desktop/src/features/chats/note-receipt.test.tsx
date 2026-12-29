@@ -94,7 +94,7 @@ it("opens the exact created Document from its row and leaves a deleted result re
     </DocumentNavigation>,
   );
   await userEvent.click(
-    screen.getByRole("button", { name: "Retry report Created" }),
+    screen.getByRole("button", { name: "Open Retry report" }),
   );
   expect(openDocument).toHaveBeenCalledWith("d9");
   expect(screen.getByText("Old draft (deleted)")).toBeTruthy();

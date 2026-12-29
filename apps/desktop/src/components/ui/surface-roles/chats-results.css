@@ -10,7 +10,7 @@
 
 [data-chat-results] .chat-artifact-name,
 [data-chat-results] .chat-files-summary-label,
-[data-chat-result-row] {
+:is([data-chat-result-row], .chat-result-document > .ui-record-link) {
   color: var(--foreground);
   font-size: var(--text-conversation);
   line-height: var(--text-conversation-line);
@@ -25,11 +25,17 @@
   font-variant-numeric: tabular-nums;
 }
 
-[data-chat-result-row].ui-record-link {
+:is(
+  [data-chat-result-row],
+  .chat-result-document > .ui-record-link
+).ui-record-link {
   text-decoration: none;
 }
 
-button[data-chat-result-row]:hover,
+button:is(
+    [data-chat-result-row],
+    .chat-result-document > .ui-record-link
+  ):hover,
 [data-chat-results] .chat-artifact-card:hover {
   color: var(--foreground);
   background: var(--hover);
@@ -39,7 +45,7 @@ button[data-chat-result-row]:hover,
   :is(
     .chat-files-summary,
     .chat-artifact-card,
-    [data-chat-result-row]
+    :is([data-chat-result-row], .chat-result-document > .ui-record-link)
   ):focus-visible {
   outline-offset: -2px;
 }

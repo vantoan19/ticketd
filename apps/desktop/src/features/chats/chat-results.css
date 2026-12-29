@@ -58,7 +58,7 @@
 }
 
 [data-chat-results] .chat-files-summary.chat-steps,
-[data-chat-result-row] {
+:is([data-chat-result-row], .chat-result-document > .ui-record-link) {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -84,7 +84,7 @@
   max-width: 35%;
 }
 
-[data-chat-result-row] > svg {
+:is([data-chat-result-row], .chat-result-document > .ui-record-link) > svg {
   flex: none;
 }
 
