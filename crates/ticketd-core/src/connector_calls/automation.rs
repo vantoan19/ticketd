@@ -133,6 +133,7 @@ pub struct AutomationConnectorChoice {
     pub revision: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct AutomationConnectorEffect {
     pub id: String,
@@ -362,6 +363,7 @@ fn prune_approvals(db: &Connection, agent: Option<&str>) -> Result<usize, Error>
     )?)
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct AffectedAutomationAgent {
     pub id: String,

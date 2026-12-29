@@ -1,6 +1,13 @@
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { z } from "zod";
+import type { ApprovedPlugin } from "@/lib/api/bindings/ApprovedPlugin";
+import type { PluginFolder as WirePluginFolder } from "@/lib/api/bindings/PluginFolder";
+import type { PluginFolderReview } from "@/lib/api/bindings/PluginFolderReview";
+import type { PluginRemoval as WirePluginRemoval } from "@/lib/api/bindings/PluginRemoval";
+import type { PluginUpdateReview as WirePluginUpdateReview } from "@/lib/api/bindings/PluginUpdateReview";
+import type { ProgramPreview } from "@/lib/api/bindings/ProgramPreview";
+import type { ValidatedWire } from "@/lib/api/validated-wire";
 import { invoke } from "@/lib/api/bridge-failure";
 import { lazySchema } from "@/lib/api/lazy-schema";
 
@@ -21,7 +28,10 @@ export const pluginProgramSchema = lazySchema(() =>
     downloads_code: z.boolean(),
   }),
 );
-export type PluginProgram = z.infer<typeof pluginProgramSchema>;
+export type PluginProgram = ValidatedWire<
+  typeof pluginProgramSchema,
+  ProgramPreview
+>;
 
 const folderSchema = lazySchema(() =>
   z.object({
@@ -40,7 +50,10 @@ const folderSchema = lazySchema(() =>
         tools: z.record(
           z.string(),
           z.object({
-            kind: z.enum(["read", "send", "change", "delete"]).optional(),
+            kind: z
+              .string()
+              .pipe(z.enum(["read", "send", "change", "delete"]))
+              .optional(),
             now: z.string().optional(),
           }),
         ),
@@ -100,11 +113,20 @@ const updateSchema = lazySchema(() =>
   }),
 );
 
-export type PluginUpdateReview = z.infer<typeof updateSchema>;
-export type PluginFolder = z.infer<typeof folderSchema>;
+export type PluginUpdateReview = ValidatedWire<
+  typeof updateSchema,
+  WirePluginUpdateReview
+>;
+export type PluginFolder = ValidatedWire<typeof folderSchema, WirePluginFolder>;
 export type PluginFolderServer = PluginFolder["servers"][number];
-export type InstalledPlugin = z.infer<typeof installedSchema>;
-export type PluginFolderPreview = z.infer<typeof previewSchema>;
+export type InstalledPlugin = ValidatedWire<
+  typeof installedSchema,
+  ApprovedPlugin
+>;
+export type PluginFolderPreview = ValidatedWire<
+  typeof previewSchema,
+  PluginFolderReview
+>;
 
 const removalSchema = lazySchema(() =>
   z.object({
@@ -115,7 +137,10 @@ const removalSchema = lazySchema(() =>
   }),
 );
 
-export type PluginRemoval = z.infer<typeof removalSchema>;
+export type PluginRemoval = ValidatedWire<
+  typeof removalSchema,
+  WirePluginRemoval
+>;
 
 export const pluginFoldersClient = {
   choose() {
@@ -125,28 +150,28 @@ export const pluginFoldersClient = {
       title: "Choose a plugin folder",
     });
   },
-  async list() {
+  async list(): Promise<InstalledPlugin[]> {
     return z.array(installedSchema).parse(await invoke("list_plugin_folders"));
   },
-  async prepare(folder: string) {
+  async prepare(folder: string): Promise<PluginFolderPreview> {
     return previewSchema.parse(
       await invoke("plugin_folder_prepare", { folder }),
     );
   },
-  async prepareUpdate(name: string) {
+  async prepareUpdate(name: string): Promise<PluginUpdateReview> {
     return updateSchema.parse(
       await invoke("plugin_folder_prepare_update", { name }),
     );
   },
-  async develop(name: string, enabled: boolean) {
+  async develop(name: string, enabled: boolean): Promise<InstalledPlugin> {
     return installedSchema.parse(
       await invoke("plugin_folder_develop", { name, enabled }),
     );
   },
-  async approve(id: string) {
+  async approve(id: string): Promise<InstalledPlugin> {
     return installedSchema.parse(await invoke("plugin_folder_approve", { id }));
   },
-  async previewRemoval(name: string) {
+  async previewRemoval(name: string): Promise<PluginRemoval> {
     return removalSchema.parse(
       await invoke("plugin_folder_preview_removal", { name }),
     );

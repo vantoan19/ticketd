@@ -34,6 +34,7 @@ impl Binding {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub struct FolderConnectorView {
     pub id: String,

@@ -10,6 +10,7 @@ use crate::{
 
 use super::{ApprovedPlugin, PluginRegistry};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct PluginRemoval {
     pub name: String,

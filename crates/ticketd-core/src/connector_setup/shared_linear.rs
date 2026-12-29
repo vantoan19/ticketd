@@ -5,6 +5,7 @@ use crate::source::{ExtensionRegistry, LinearSourceSignIn, linear_source_sign_in
 use super::*;
 
 const PROVIDER: &str = "linear";
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub struct LinearSourceChoice {
     pub id: String,

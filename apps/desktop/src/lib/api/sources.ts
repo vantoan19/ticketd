@@ -1,5 +1,7 @@
 import { Channel } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
+import type { PluginSignInChoice as WirePluginSignInChoice } from "@/lib/api/bindings/PluginSignInChoice";
+import type { ValidatedWire } from "@/lib/api/validated-wire";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { z } from "zod";
 import { BridgeFailure, invoke, structured, toFailure } from "./bridge-failure";
@@ -214,7 +216,10 @@ export const pluginSignInChoiceSchema = lazySchema(() =>
     secret_fields: z.array(z.string()),
   }),
 );
-export type PluginSignInChoice = z.infer<typeof pluginSignInChoiceSchema>;
+export type PluginSignInChoice = ValidatedWire<
+  typeof pluginSignInChoiceSchema,
+  WirePluginSignInChoice
+>;
 
 const sourceEntrySchema = lazySchema(() =>
   z
@@ -684,7 +689,10 @@ export const sourcesClient = {
       ),
     );
   },
-  async pluginSignIn(provider: string, approvalRevision: string) {
+  async pluginSignIn(
+    provider: string,
+    approvalRevision: string,
+  ): Promise<PluginSignInChoice | null> {
     return pluginSignInChoiceSchema.nullable().parse(
       await structured(
         invoke("plugin_source_connector_sign_in", {

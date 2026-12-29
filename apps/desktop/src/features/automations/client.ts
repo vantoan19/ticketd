@@ -6,6 +6,10 @@ import { ticketStatuses } from "@/lib/statuses";
 import type { BridgeCommand } from "@/lib/api/bridge-commands";
 import type { AutomationAgentSettings as WireAgentSettings } from "@/lib/api/bindings/AutomationAgentSettings";
 import type { AutomationRunSummary as WireRunSummary } from "@/lib/api/bindings/AutomationRunSummary";
+import type { AutomationConnector as WireAutomationConnector } from "@/lib/api/bindings/AutomationConnector";
+import type { AutomationConnectorEffect as WireConnectorEffect } from "@/lib/api/bindings/AutomationConnectorEffect";
+import type { AutomationRunAgain as WireRunAgain } from "@/lib/api/bindings/AutomationRunAgain";
+import type { ConnectorToolKey as WireConnectorToolKey } from "@/lib/api/bindings/ConnectorToolKey";
 import type { ValidatedWire } from "@/lib/api/validated-wire";
 
 const invoke: <T>(command: BridgeCommand, args?: InvokeArgs) => Promise<T> =
@@ -365,12 +369,17 @@ const connectorEffectSchema = z.object({
   link: z.string().nullable(),
   confirmed: z.boolean(),
 });
-export type AutomationConnectorEffect = z.infer<typeof connectorEffectSchema>;
+export type AutomationConnectorEffect = ValidatedWire<
+  typeof connectorEffectSchema,
+  WireConnectorEffect
+>;
 
-const runAgainSchema = z.union([
+export const runAgainSchema = z.union([
   automationRunDetailSchema,
   z.object({ connector_effects: z.array(connectorEffectSchema) }),
 ]);
+
+type AutomationRunAgain = ValidatedWire<typeof runAgainSchema, WireRunAgain>;
 
 const automationConnectorToolKeySchema = z.object({
   connector: z.string(),
@@ -403,11 +412,13 @@ const automationConnectorsSchema = z.array(
     tools: z.array(automationConnectorToolSchema),
   }),
 );
-export type AutomationConnector = z.infer<
-  typeof automationConnectorsSchema
+export type AutomationConnector = ValidatedWire<
+  typeof automationConnectorsSchema,
+  WireAutomationConnector[]
 >[number];
-export type AutomationConnectorToolKey = z.infer<
-  typeof automationConnectorToolKeySchema
+export type AutomationConnectorToolKey = ValidatedWire<
+  typeof automationConnectorToolKeySchema,
+  WireConnectorToolKey
 >;
 
 export const automationsClient = {
@@ -558,7 +569,7 @@ export const automationsClient = {
     id: string,
     requestId: string,
     reviewed?: readonly AutomationConnectorEffect[],
-  ) {
+  ): Promise<AutomationRunAgain> {
     return runAgainSchema.parse(
       await invokeStructured("automation_run_again", {
         id,

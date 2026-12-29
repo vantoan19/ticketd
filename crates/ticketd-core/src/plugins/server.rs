@@ -72,6 +72,7 @@ impl ProgramDescriptor {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct SignInField {
     pub key: String,

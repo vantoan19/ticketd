@@ -32,9 +32,10 @@ use crate::{
     source_commands::SourceRegistry,
 };
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 #[serde(untagged)]
-enum ConnectorView {
+pub(crate) enum ConnectorView {
     BuiltIn(PluginConnector),
     Folder(Box<FolderConnectorStatus>),
 }
@@ -93,12 +94,14 @@ fn list_plugin_connectors(
     Ok(connectors)
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
-struct ConnectorDirectoryEntry {
+pub(crate) struct ConnectorDirectoryEntry {
     #[serde(flatten)]
-    connector: ConnectorView,
+    pub(crate) connector: ConnectorView,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    linear_sources: Vec<LinearSourceChoice>,
+    #[cfg_attr(test, ts(optional, as = "Option<_>"))]
+    pub(crate) linear_sources: Vec<LinearSourceChoice>,
 }
 
 #[tauri::command]

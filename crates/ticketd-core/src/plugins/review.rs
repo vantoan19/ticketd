@@ -4,12 +4,14 @@ use serde::Serialize;
 
 use super::{Folder, ProgramPreview, ServerEntry};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub struct PluginReview {
     pub changed_files: usize,
     pub servers: Vec<ServerChanges>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub struct ServerChanges {
     pub name: String,
@@ -21,6 +23,7 @@ pub struct ServerChanges {
     pub command: Option<CommandChange>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub struct CommandChange {
     pub before: Option<ProgramPreview>,

@@ -46,6 +46,7 @@ pub(crate) fn find_connector(
         })
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub(crate) struct FolderConnectorStatus {
     #[serde(flatten)]
@@ -146,8 +147,9 @@ pub(crate) struct PluginFolderOperations {
     resume_failures: Mutex<BTreeMap<String, (String, BridgeFailure)>>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
-struct PluginFolderReview {
+pub(crate) struct PluginFolderReview {
     id: Uuid,
     folder: Folder,
     origin: PathBuf,
@@ -252,8 +254,9 @@ fn plugin_folder_prepare(
     Ok(result)
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
-struct PluginUpdateReview {
+pub(crate) struct PluginUpdateReview {
     id: Uuid,
     changes: PluginReview,
     revision: String,

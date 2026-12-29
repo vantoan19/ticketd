@@ -4,7 +4,9 @@ use crate::source::ExtensionRegistry;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "desktop-bindings", ts(rename = "PluginFolder"))]
 pub struct Folder {
     pub name: String,
     pub display_name: String,
@@ -34,6 +36,7 @@ impl Folder {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ServerEntry {
     pub name: String,
@@ -50,6 +53,7 @@ pub struct ServerEntry {
     pub(super) descriptor: Option<super::ServerDescriptor>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProgramPreview {
     pub command: String,
@@ -58,6 +62,7 @@ pub struct ProgramPreview {
     pub downloads_code: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Transport {
@@ -65,6 +70,7 @@ pub enum Transport {
     StreamableHttp,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tool {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -73,6 +79,7 @@ pub struct Tool {
     pub now: Option<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Tickets {
     pub id: String,

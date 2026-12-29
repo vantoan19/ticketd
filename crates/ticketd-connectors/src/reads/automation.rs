@@ -10,6 +10,7 @@ use ticketd_core::{
 
 use super::*;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub struct AutomationConnector {
     id: String,
@@ -21,6 +22,7 @@ pub struct AutomationConnector {
     tools: Vec<AutomationConnectorTool>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Serialize)]
 struct AutomationConnectorTool {
     #[serde(flatten)]

@@ -34,6 +34,7 @@ const RETENTION_DAYS: i64 = 90;
 const EVENT_BATCH: u32 = 500;
 use crate::connector_calls::{AutomationConnectorEffect, automation::effects};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Serialize)]
 #[serde(untagged)]
 pub enum AutomationRunAgain {

@@ -108,5 +108,108 @@
     },
     "paused": false,
     "removed": false
+  },
+  "plugins": {
+    "directory": [
+      {
+        "id": "linear",
+        "name": "Linear",
+        "description": "Project work",
+        "host": null,
+        "opens": "Issues",
+        "reads": "Read issues",
+        "asks": "Change issues",
+        "sign_in": "browser_or_api_key",
+        "uses_browser": true,
+        "status": "disconnected",
+        "account": null,
+        "linear_sources": [
+          {
+            "id": "linear-source",
+            "name": "Linear team",
+            "account": "Example team",
+            "revision": "linear-revision"
+          }
+        ]
+      },
+      {
+        "id": "plugin:example:notes",
+        "name": "Example Notes",
+        "description": "Read notes",
+        "plugin_name": "example",
+        "server_name": "notes",
+        "plugin_display_name": "Example",
+        "host": null,
+        "opens": "Notes",
+        "reads": "Read notes",
+        "asks": "Change notes",
+        "sign_in": "none_required",
+        "sign_in_fields": [],
+        "program": {
+          "command": "./notes",
+          "args": [],
+          "cwd": null,
+          "downloads_code": false
+        },
+        "program_stopped": false,
+        "refresh_pending": false,
+        "plugin_changes_pending": false,
+        "uses_browser": false,
+        "status": "connected",
+        "account": null,
+        "last_used_at": null,
+        "refresh_failure": null
+      }
+    ],
+    "signIns": [
+      {
+        "id": "notes-source",
+        "name": "Example Notes",
+        "account": "Example account",
+        "revision": "00000000-0000-4000-8000-000000000002",
+        "approval": "folder-approval",
+        "settings": {},
+        "secret_fields": [
+          "token"
+        ]
+      },
+      null
+    ],
+    "runAgain": {
+      "queued": {
+        "id": "automation-run",
+        "automation_id": "automation",
+        "automation_name": "Review notes",
+        "event": null,
+        "ticket": null,
+        "definition": {
+          "name": "Review notes",
+          "trigger": null,
+          "conditions": [],
+          "steps": []
+        },
+        "status": "queued",
+        "reason": null,
+        "needs_you": false,
+        "answer": null,
+        "automation_deleted": false,
+        "created_at": "2026-12-15T12:00:00Z",
+        "started_at": null,
+        "ended_at": null,
+        "steps": []
+      },
+      "review": {
+        "connector_effects": [
+          {
+            "id": "call",
+            "connector": "plugin:example:notes",
+            "tool": "update_note",
+            "target": "Example note",
+            "link": null,
+            "confirmed": false
+          }
+        ]
+      }
+    }
   }
 }

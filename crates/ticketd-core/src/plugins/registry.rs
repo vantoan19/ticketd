@@ -53,6 +53,7 @@ impl PreparedPlugin {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Clone, Debug, Serialize)]
 pub struct ApprovedPlugin {
     pub folder: Folder,

@@ -17,6 +17,7 @@ use super::{
     connection_name,
 };
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub struct PluginSignInChoice {
     pub id: String,
@@ -24,6 +25,7 @@ pub struct PluginSignInChoice {
     pub account: String,
     pub revision: String,
     pub approval: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(type = "Record<string, unknown>"))]
     pub settings: ConfigValues,
     pub secret_fields: Vec<String>,
 }

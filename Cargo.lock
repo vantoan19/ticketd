@@ -6063,6 +6063,7 @@ dependencies = [
  "tokio-rustls",
  "tower-service",
  "tracing",
+ "ts-rs",
  "url",
  "uuid",
 ]

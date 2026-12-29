@@ -44,6 +44,7 @@ pub(super) const MIGRATION: Migration = Migration {
     )],
 };
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolChoice {
@@ -122,6 +123,7 @@ impl ReviewedConnectorTool {
 }
 
 /// The local revision distinguishes a tool from its replacement or a new connection.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub struct ConnectorToolKey {
     pub connector: String,
@@ -130,6 +132,7 @@ pub struct ConnectorToolKey {
     pub revision: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Clone, Serialize)]
 pub struct ConnectorToolSetting {
     #[serde(flatten)]

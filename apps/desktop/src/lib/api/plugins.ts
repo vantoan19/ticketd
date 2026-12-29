@@ -1,6 +1,15 @@
 import { z } from "zod";
-import type { BrowserConnectorPrompt } from "@/lib/api/bindings/BrowserConnectorPrompt";
-import type { PluginConnector as ConnectorBinding } from "@/lib/api/bindings/PluginConnector";
+import type { BrowserConnectorPrompt as WireBrowserPrompt } from "@/lib/api/bindings/BrowserConnectorPrompt";
+import type { ConnectorDirectoryEntry } from "@/lib/api/bindings/ConnectorDirectoryEntry";
+import type { ConnectorToolSetting as WireToolSetting } from "@/lib/api/bindings/ConnectorToolSetting";
+import type { ConnectorView } from "@/lib/api/bindings/ConnectorView";
+import type { FolderConnectResult as WireFolderConnectResult } from "@/lib/api/bindings/FolderConnectResult";
+import type { FolderConnectorStatus } from "@/lib/api/bindings/FolderConnectorStatus";
+import type { FolderConnectorView } from "@/lib/api/bindings/FolderConnectorView";
+import type { LinearSourceChoice as WireLinearSourceChoice } from "@/lib/api/bindings/LinearSourceChoice";
+import type { PluginConnector as WirePluginConnector } from "@/lib/api/bindings/PluginConnector";
+import type { RecentConnectorCall as WireRecentCall } from "@/lib/api/bindings/RecentConnectorCall";
+import type { ValidatedWire } from "@/lib/api/validated-wire";
 import { invoke } from "@/lib/api/bridge-failure";
 import { connectorCallSummarySchema } from "@/lib/api/connector-call";
 import { lazySchema } from "@/lib/api/lazy-schema";
@@ -8,7 +17,6 @@ import { pluginSignInChoiceSchema, type PluginSignInChoice } from "./sources";
 import {
   pluginProgramSchema,
   signInFieldSchema,
-  type PluginProgram,
 } from "@/lib/api/plugin-folders";
 
 const linearSourcesSchema = lazySchema(() =>
@@ -21,22 +29,12 @@ const linearSourcesSchema = lazySchema(() =>
     }),
   ),
 );
-export type LinearSourceChoice = z.infer<typeof linearSourcesSchema>[number];
-export type PluginConnector = Omit<ConnectorBinding, "id"> & {
-  id: string;
-  linear_sources?: LinearSourceChoice[];
-  plugin_name?: string | undefined;
-  program?: PluginProgram | null | undefined;
-  program_stopped?: boolean | undefined;
-  server_name?: string | undefined;
-  refresh_pending?: boolean | undefined;
-  refresh_failure?: { code: string; message: string } | null | undefined;
-  plugin_changes_pending?: boolean | undefined;
-  plugin_display_name?: string | undefined;
-  sign_in_fields?: z.infer<typeof signInFieldSchema>[] | undefined;
-};
+export type LinearSourceChoice = ValidatedWire<
+  typeof linearSourcesSchema,
+  WireLinearSourceChoice[]
+>[number];
 
-const connectorSchema = lazySchema(() =>
+export const connectorSchema = lazySchema(() =>
   z
     .object({
       id: z.union([
@@ -81,19 +79,48 @@ const connectorSchema = lazySchema(() =>
       account: z
         .object({ name: z.string(), details: z.string().nullable() })
         .nullable(),
-    })
-    .transform(
-      ({ last_used_at, linear_sources, ...connector }): PluginConnector => ({
-        ...connector,
-        ...(last_used_at != null && { last_used_at }),
-        ...(linear_sources !== undefined && { linear_sources }),
-      }),
-    ),
+    } satisfies Record<
+      keyof (WirePluginConnector &
+        FolderConnectorStatus &
+        ConnectorDirectoryEntry),
+      z.ZodType
+    >)
+    .transform(({ last_used_at, linear_sources, ...connector }) => ({
+      ...connector,
+      ...(last_used_at != null && { last_used_at }),
+      ...(linear_sources !== undefined && { linear_sources }),
+    })),
 );
+
+export type PluginConnector = ValidatedWire<
+  typeof connectorSchema,
+  ConnectorDirectoryEntry
+>;
+type BuiltInConnector = ValidatedWire<
+  typeof connectorSchema,
+  WirePluginConnector
+>;
+type FolderConnector = ValidatedWire<
+  typeof connectorSchema,
+  FolderConnectorView
+>;
+type ConnectorResult = ValidatedWire<typeof connectorSchema, ConnectorView>;
 
 const browserPromptSchema = lazySchema(() =>
   z.object({ attempt_id: z.uuid(), host: z.string().min(1) }),
 );
+
+type BrowserConnectorPrompt = ValidatedWire<
+  typeof browserPromptSchema,
+  WireBrowserPrompt
+>;
+export const folderConnectSchema = lazySchema(() =>
+  z.union([browserPromptSchema, connectorSchema]),
+);
+type FolderConnectResult = ValidatedWire<
+  typeof folderConnectSchema,
+  WireFolderConnectResult
+>;
 
 const connectorsSchema = lazySchema(() => z.array(connectorSchema));
 
@@ -106,13 +133,19 @@ const toolSettingsSchema = lazySchema(() =>
       revision: z.uuid(),
       description: z.string(),
       choice: z.enum(["allow", "ask", "block"]),
-      review: z.enum(["new", "changed"]).nullable(),
+      review: z
+        .string()
+        .nullable()
+        .pipe(z.enum(["new", "changed"]).nullable()),
       always_at: z.string().nullable(),
     }),
   ),
 );
 
-export type ConnectorToolSetting = z.infer<typeof toolSettingsSchema>[number];
+export type ConnectorToolSetting = ValidatedWire<
+  typeof toolSettingsSchema,
+  WireToolSetting[]
+>[number];
 const recentConnectorCallsSchema = z.array(
   z.object({
     id: z.uuid(),
@@ -124,15 +157,18 @@ const recentConnectorCallsSchema = z.array(
     summary: connectorCallSummarySchema,
   }),
 );
-export type RecentConnectorCall = z.infer<
-  typeof recentConnectorCallsSchema
+export type RecentConnectorCall = ValidatedWire<
+  typeof recentConnectorCallsSchema,
+  WireRecentCall[]
 >[number];
 
 export const pluginsClient = {
   async retryFolderConnector(connectorId: string) {
     await invoke("retry_program_connector", { connectorId });
   },
-  async tools(connectorId: PluginConnector["id"]) {
+  async tools(
+    connectorId: PluginConnector["id"],
+  ): Promise<ConnectorToolSetting[]> {
     return toolSettingsSchema.parse(
       await invoke("list_connector_tool_settings", { connectorId }),
     );
@@ -142,7 +178,7 @@ export const pluginsClient = {
     kind: ConnectorToolSetting["kind"],
     choice: ConnectorToolSetting["choice"],
     setting?: ConnectorToolSetting,
-  ) {
+  ): Promise<ConnectorToolSetting[]> {
     const tool = setting
       ? {
           connector: setting.connector,
@@ -165,7 +201,7 @@ export const pluginsClient = {
   },
   async shareLinearSourceSignIn(
     source: LinearSourceChoice,
-  ): Promise<PluginConnector> {
+  ): Promise<BuiltInConnector> {
     return connectorSchema.parse(
       await invoke("share_linear_source_sign_in", {
         sourceId: source.id,
@@ -183,7 +219,7 @@ export const pluginsClient = {
   async shareProgramSourceSignIn(
     connectorId: string,
     source: PluginSignInChoice,
-  ) {
+  ): Promise<FolderConnector> {
     return connectorSchema.parse(
       await invoke("share_program_source_sign_in", {
         connectorId,
@@ -203,13 +239,16 @@ export const pluginsClient = {
   async connect(
     connectorId: PluginConnector["id"],
     key: string,
-  ): Promise<PluginConnector> {
+  ): Promise<BuiltInConnector> {
     return connectorSchema.parse(
       await invoke("connect_plugin_connector", { connectorId, key }),
     );
   },
-  async connectFolder(connectorId: string, values: Record<string, string>) {
-    return connectorSchema.parse(
+  async connectFolder(
+    connectorId: string,
+    values: Record<string, string>,
+  ): Promise<FolderConnectResult> {
+    return folderConnectSchema.parse(
       await invoke("connect_folder_connector", { connectorId, values }),
     );
   },
@@ -223,7 +262,7 @@ export const pluginsClient = {
   async openBrowser(attemptId: string) {
     await invoke("open_plugin_connector_browser", { attemptId });
   },
-  async finishBrowser(attemptId: string): Promise<PluginConnector> {
+  async finishBrowser(attemptId: string): Promise<ConnectorResult> {
     return connectorSchema.parse(
       await invoke("finish_plugin_connector_browser", { attemptId }),
     );
@@ -235,7 +274,7 @@ export const pluginsClient = {
   },
   async disconnect(
     connectorId: PluginConnector["id"],
-  ): Promise<PluginConnector> {
+  ): Promise<ConnectorResult> {
     return connectorSchema.parse(
       await invoke("disconnect_plugin_connector", { connectorId }),
     );

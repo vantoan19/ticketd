@@ -81,6 +81,7 @@ tempfile = "3"
 webkit2gtk = "2"
 
 [dev-dependencies]
+ticketd-connectors = { workspace = true, features = ["desktop-bindings"] }
 ticketd-test-support = { workspace = true, features = ["chat", "workspace"] }
 tauri = { workspace = true, features = ["test"] }
 zip.workspace = true
