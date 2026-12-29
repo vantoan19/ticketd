@@ -42,6 +42,7 @@ fn chat_at(workspace: &Path, folder: &Path) -> Chat {
 }
 
 fn host_at(workspace: &Path) -> ChatHost {
+    ticketd_chat_host::test_hooks::raise_input_checkout_timeout();
     let path = workspace.join("workspace.sqlite3");
     let adapter = (registration(HARNESS).unwrap().make_adapter)(&HostResources {
         executable_directory: None,
