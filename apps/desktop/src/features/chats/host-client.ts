@@ -793,6 +793,10 @@ export function createHostChatClient(
         .array(suggestionSchema)
         .parse(await call("chat_suggestions", { folder, linked })),
     markRead: (id) => run("chat_mark_read", { chatId: id }),
+    dismissTurnAttention: (id, turnId) =>
+      run("chat_dismiss_turn_attention", { chatId: id, turnId }),
+    continueInterrupted: (id, turnId) =>
+      run("chat_continue_interrupted", { chatId: id, turnId }),
     markUnread: (id) => run("chat_mark_unread", { chatId: id }),
     readThrough: (id, itemId) =>
       run("chat_read_through", { chatId: id, itemId }),

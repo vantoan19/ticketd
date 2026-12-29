@@ -72,6 +72,23 @@ const CHATS_WITH_BRANCH_TABLE: Table = Table::exported_with_omissions(
 )
 .legacy_export_order(54);
 
+const CHATS_WITH_ATTENTION_TABLE: Table = Table::exported_with_omissions(
+    "chats",
+    CHATS_WITH_BRANCH_EXPORTED_COLUMNS,
+    chats_omissions!(
+        (
+            "continue_at",
+            "this device's scheduled continuation after a usage limit reset"
+        ),
+        (
+            "attention_dismissed_through",
+            "which turn this device's person has acted on"
+        ),
+    ),
+    Unchanged,
+)
+.legacy_export_order(54);
+
 const CHAT_TURNS_WITH_BRANCH_TABLE: Table = Table::exported(
     "chat_turns",
     CHAT_TURNS_WITH_BRANCH_EXPORTED_COLUMNS,
@@ -177,6 +194,14 @@ pub(crate) const STORAGE: Storage = Storage {
                 add_column_if_missing(transaction, "chats", "continued_from_message_id", "TEXT")
             },
             tables: &[CHATS_WITH_BRANCH_TABLE, CHAT_TURNS_WITH_BRANCH_TABLE],
+        },
+        Migration {
+            id: "chats.dismiss-turn-attention",
+            requires: &["chats.branch-from-earlier-message"],
+            apply: |transaction| {
+                add_column_if_missing(transaction, "chats", "attention_dismissed_through", "INTEGER NOT NULL DEFAULT 0")
+            },
+            tables: &[CHATS_WITH_ATTENTION_TABLE],
         },
     ],
 };
@@ -736,6 +761,9 @@ pub struct Chat {
     /// The position of the last ended turn the person has seen: a turn that ended at a
     /// later position is unseen.
     pub seen_through: i64,
+    /// The latest turn whose attention the person explicitly dismissed.
+    #[serde(default)]
+    pub attention_dismissed_through: i64,
     /// The last record of the transcript that was in view in a focused window: the
     /// New marker goes after it. `None` until the person has read any.
     pub read_through: Option<String>,
@@ -1823,7 +1851,7 @@ const CHAT_COLUMNS: &str = "id, title, harness, execution_folder, folder_managed
           AND p.participant IS (SELECT participant FROM chat_participants WHERE chat_id = chats.id)
         ORDER BY s.position DESC LIMIT 1),
     seen_through, muted, read_through, marked_unread, restart_notice, title_is_custom, pinned, codex_account, continue_at,
-    continued_from_chat_id, continued_from_message_id";
+    continued_from_chat_id, continued_from_message_id, attention_dismissed_through";
 
 /// A Chat from [`CHAT_COLUMNS`], without its links and active turn.
 fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
@@ -1864,6 +1892,7 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
         continue_at: row.get(19)?,
         continued_from_chat_id: row.get(20)?,
         continued_from_message_id: row.get(21)?,
+        attention_dismissed_through: row.get(22)?,
         links: Vec::new(),
         active_turn: None,
     })
@@ -4914,6 +4943,28 @@ impl Workspace {
                 Ok((read_chat(connection, id)?, changed))
             },
         )
+    }
+
+    /// Acknowledge one ending. A stale row cannot dismiss a newer turn.
+    pub fn dismiss_chat_turn_attention(&mut self, id: &str, turn_id: &str) -> Result<(), Error> {
+        self.chat_write(|connection| {
+            let changed = connection.execute(
+                "UPDATE chats SET attention_dismissed_through = (
+                    SELECT position FROM chat_turns WHERE id = ?2 AND chat_id = ?1
+                 )
+                 WHERE id = ?1 AND trashed = 0 AND EXISTS (
+                     SELECT 1 FROM chat_turns turn WHERE turn.id = ?2 AND turn.chat_id = ?1
+                       AND turn.state <> 'active' AND turn.position > attention_dismissed_through
+                       AND NOT EXISTS (SELECT 1 FROM chat_turns newer WHERE newer.chat_id = ?1 AND newer.position > turn.position)
+                 )",
+                params![id, turn_id],
+            )?;
+            if changed != 0 {
+                log(connection, id, "chat", id)?;
+                trim(connection, id)?;
+            }
+            Ok(())
+        })
     }
 
     /// Mark as unread: the Chat reads as unread until it is next seen. Its last outcome

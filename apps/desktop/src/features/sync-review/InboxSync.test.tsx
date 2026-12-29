@@ -424,7 +424,7 @@ test("a replaced file and a record too large to sync are worded as what they are
   ).toBeTruthy();
 });
 
-test("sync entries sit among Updates by time and mark only shown unread entries", async () => {
+test("conflicts need action above time-ordered updates and mark only shown unread entries", async () => {
   ordinary = [
     {
       id: 1,
@@ -444,9 +444,9 @@ test("sync entries sit among Updates by time and mark only shown unread entries"
     .getAllByRole("listitem")
     .map((item) => item.querySelector(".inbox-title")?.textContent);
   expect(titles).toEqual([
+    "Rate-limit failed login attempts",
     "Add a login audit log",
     "Ordinary",
-    "Rate-limit failed login attempts",
     "A Drive file could not be read",
   ]);
   expect(screen.getByText(/^Needs review/)).toBeTruthy();

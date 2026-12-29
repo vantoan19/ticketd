@@ -1380,6 +1380,20 @@ impl ChatHost {
         self.ask(chat_id, Command::ContinueAfterLimit).await
     }
 
+    /// Continue an interrupted turn once, if it is still the Chat's current work.
+    pub async fn continue_interrupted(
+        &self,
+        chat_id: &str,
+        turn_id: &str,
+    ) -> Result<(), HostError> {
+        let turn_id = turn_id.to_owned();
+        self.ask(chat_id, |reply| Command::ContinueInterrupted {
+            turn_id,
+            reply,
+        })
+        .await
+    }
+
     /// Sends one queued input now, alone: it steers the turn in progress or starts one,
     /// and a paused queue stays paused. Refused with `Working` while a turn that cannot
     /// be steered runs. Returns once it is held to send; delivery is reported as usual.

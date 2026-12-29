@@ -576,6 +576,24 @@ pub async fn chat_mark_read(bridge: State<'_, ChatBridge>, chat_id: String) -> O
     bridge.chats.mark_read(&chat_id).await
 }
 
+#[tauri::command]
+pub async fn chat_dismiss_turn_attention(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    turn_id: String,
+) -> Outcome<()> {
+    bridge.chats.dismiss_turn_attention(&chat_id, turn_id).await
+}
+
+#[tauri::command]
+pub async fn chat_continue_interrupted(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    turn_id: String,
+) -> Outcome<()> {
+    bridge.chats.continue_interrupted(&chat_id, &turn_id).await
+}
+
 /// The person read the transcript through `item_id`; the New marker goes after it.
 #[tauri::command]
 pub fn chat_read_through(
@@ -1829,6 +1847,8 @@ command_family![
     chat_overview: blocking,
     chat_set_notify,
     chat_mark_read,
+    chat_dismiss_turn_attention,
+    chat_continue_interrupted,
     chat_read_through: blocking,
     chat_folder_project: blocking,
     chat_worktree_branch_choices: blocking,

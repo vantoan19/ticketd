@@ -2175,6 +2175,23 @@ impl Chats {
         Ok(())
     }
 
+    pub async fn dismiss_turn_attention(
+        self: &Arc<Self>,
+        chat_id: &str,
+        turn_id: String,
+    ) -> Outcome<()> {
+        let (host, ()) = self
+            .save_workspace_change(chat_id, move |_, workspace, id| {
+                Ok(workspace.dismiss_chat_turn_attention(id, &turn_id)?)
+            })
+            .await?;
+        Ok(host.notify_changed(chat_id).await?)
+    }
+
+    pub async fn continue_interrupted(&self, chat_id: &str, turn_id: &str) -> Outcome<()> {
+        Ok(self.host()?.continue_interrupted(chat_id, turn_id).await?)
+    }
+
     /// Mark as unread: the last turn reads as unseen until the Chat is next opened.
     pub async fn mark_unread(self: &Arc<Self>, chat_id: &str) -> Outcome<()> {
         let (host, _) = self
@@ -2470,13 +2487,7 @@ impl Chats {
         let projects = workspace.list_projects()?;
         let mut active = self.summaries_for(&workspace, &chats, &projects, &live)?;
         let archived = active.split_off(active_count);
-        // An archived Chat that asks the person something shows in Active until answered.
-        active.extend(
-            archived
-                .iter()
-                .filter(|row| matches!(row.status.rank, Rank::Approval | Rank::Question))
-                .cloned(),
-        );
+
         Ok(AttentionChats { active, archived })
     }
 

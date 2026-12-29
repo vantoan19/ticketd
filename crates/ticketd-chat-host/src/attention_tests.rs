@@ -23,6 +23,7 @@ fn chat(seen_through: i64) -> Chat {
         links: Vec::new(),
         active_turn: None,
         seen_through,
+        attention_dismissed_through: 0,
         read_through: None,
         marked_unread: false,
         muted: false,
@@ -292,7 +293,7 @@ fn a_sub_agents_approval_names_it_in_the_row_and_the_notification_says_the_card(
 }
 
 #[test]
-fn a_request_outranks_work_and_a_failure_waits_only_until_seen() {
+fn a_request_outranks_work_and_reading_a_failure_keeps_it_waiting() {
     let mut live = idle();
     live.activity = crate::Activity::WaitingForYou;
     live.interactions.push(LiveInteraction {
@@ -335,7 +336,8 @@ fn a_request_outranks_work_and_a_failure_waits_only_until_seen() {
     assert_eq!(unseen.line(), "Failed · Codex stopped with an error");
     assert!(unseen.rank.needs_you());
     let seen = status(&facts(&chat(3), &live, Some(&failed)));
-    assert_eq!((seen.rank, seen.word.as_str()), (Rank::Idle, "Failed"));
+    assert_eq!((seen.rank, seen.word.as_str()), (Rank::Failed, "Failed"));
+    assert!(!seen.unseen);
 
     let lost = turn(
         3,
@@ -351,6 +353,7 @@ fn marked_unread_is_the_blue_dot_on_the_seen_words_and_never_notifies() {
     let live = idle();
     let failed = turn(3, failed());
     let mut marked = chat(3);
+    marked.attention_dismissed_through = failed.position;
     marked.marked_unread = true;
     let status = status(&facts(&marked, &live, Some(&failed)));
     // Not Failed again: the words it had once seen, with the blue dot.
@@ -368,7 +371,8 @@ fn marked_unread_is_the_blue_dot_on_the_seen_words_and_never_notifies() {
     let mut notifier = Notifier::default();
     let quiet = HashSet::new();
     let now = Instant::now();
-    let seen = super::status(&facts(&chat(3), &live, Some(&failed)));
+    marked.marked_unread = false;
+    let seen = super::status(&facts(&marked, &live, Some(&failed)));
     notifier.update(&[row(&seen)], &quiet, true, now);
     let alerts = notifier.update(&[row(&status)], &quiet, true, now);
     let later = notifier.update(&[row(&status)], &quiet, true, now + QUIET_WINDOW * 2);
@@ -438,6 +442,9 @@ fn done(line: &str) -> Status {
         label: "Done".to_owned(),
         detail: Some(line.to_owned()),
         quiet_tasks: 0,
+        attention_turn: None,
+        can_continue: false,
+        silent_failure: false,
         announcement: None,
     }
 }
@@ -510,6 +517,9 @@ fn done_waits_out_the_quiet_window_and_a_new_turn_cancels_it() {
         label: "Working".to_owned(),
         detail: None,
         quiet_tasks: 0,
+        attention_turn: None,
+        can_continue: false,
+        silent_failure: false,
         announcement: None,
     };
     // What is there at startup is not announced again.
@@ -563,6 +573,9 @@ fn a_chat_in_view_muted_or_with_notifications_off_is_never_announced() {
         label: "Approval needed".to_owned(),
         detail: None,
         quiet_tasks: 0,
+        attention_turn: None,
+        can_continue: false,
+        silent_failure: false,
         announcement: None,
     };
     let idle = Status {
@@ -572,6 +585,9 @@ fn a_chat_in_view_muted_or_with_notifications_off_is_never_announced() {
         label: "Idle".to_owned(),
         detail: None,
         quiet_tasks: 0,
+        attention_turn: None,
+        can_continue: false,
+        silent_failure: false,
         announcement: None,
     };
     let open = HashSet::from(["c".to_owned()]);
@@ -649,7 +665,15 @@ fn a_turn_ticketd_stopped_reads_stopped_then_its_cause_for_every_reason() {
     );
     let live = idle();
     for (reason, cause) in STOP_CAUSES {
-        let row = (Rank::Idle, "Stopped", format!("Stopped · {cause}"));
+        let row = (
+            if reason.leaves_unfinished_work() {
+                Rank::Failed
+            } else {
+                Rank::Idle
+            },
+            "Stopped",
+            format!("Stopped · {cause}"),
+        );
         let stopped = turn(3, TurnEnding::StoppedByTicketd(reason));
         // Unseen and seen, it reads the same.
         assert_eq!(shown(&status(&facts(&chat(2), &live, Some(&stopped)))), row);
@@ -685,7 +709,15 @@ fn a_turn_ticketd_stopped_before_endings_existed_reads_stopped_then_its_cause() 
         );
         assert_eq!(
             shown(&status(&facts(&chat(2), &live, Some(&old)))),
-            (Rank::Idle, "Stopped", format!("Stopped · {cause}"))
+            (
+                if reason.leaves_unfinished_work() {
+                    Rank::Failed
+                } else {
+                    Rank::Idle
+                },
+                "Stopped",
+                format!("Stopped · {cause}")
+            )
         );
     }
 }

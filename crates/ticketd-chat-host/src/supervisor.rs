@@ -173,6 +173,10 @@ pub(crate) enum Command {
     },
     /// Continues a Chat after a claimed usage-limit reset.
     ContinueAfterLimit(Reply<()>),
+    ContinueInterrupted {
+        turn_id: String,
+        reply: Reply<()>,
+    },
     /// The person asked for input whose delivery is uncertain to be sent again.
     Resend {
         message_id: String,
@@ -1212,7 +1216,8 @@ impl Supervisor {
             | Command::Resume { reply, .. }
             | Command::PrepareFirstSend { reply, .. }
             | Command::SendSubAgent { reply, .. }
-            | Command::Respond { reply, .. } => {
+            | Command::Respond { reply, .. }
+            | Command::ContinueInterrupted { reply, .. } => {
                 let _ = reply.send(Err(superseded()));
                 None
             }
@@ -1379,6 +1384,9 @@ impl Supervisor {
             }
             Command::ContinueAfterLimit(reply) => {
                 let _ = reply.send(self.continue_after_limit().await);
+            }
+            Command::ContinueInterrupted { turn_id, reply } => {
+                let _ = reply.send(self.continue_interrupted(turn_id).await);
             }
             Command::ScheduleReviewHandoff(reply) => {
                 // Unlike a person's immediate send, a review handoff joins the
@@ -2074,6 +2082,43 @@ impl Supervisor {
         Ok(())
     }
 
+    async fn continue_interrupted(&mut self, turn_id: String) -> Result<(), HostError> {
+        self.lifecycle.serving()?;
+        if self.shutting_down || self.unattended.is_some() {
+            return Err(HostError::Working);
+        }
+        self.recover_pending_storage().await?;
+        if self.continue_state.prompt_pending || self.continue_state.sent {
+            return Ok(());
+        }
+        if self.active.is_some() || self.dispatching.is_some() || self.unconfirmed_start.is_some() {
+            return Err(HostError::Working);
+        }
+        let chat_id = self.chat_id.clone();
+        let can_continue = self
+            .read_workspace_command(move |core| {
+                let chat = core.chat(&chat_id)?;
+                let current = core.chat_latest_turn(&chat_id)?;
+                Ok(!chat.archived
+                    && !chat.trashed
+                    && current.is_some_and(|turn| {
+                        turn.id == turn_id
+                            && turn.position > chat.attention_dismissed_through
+                            && TurnEnding::of(&turn).is_some_and(|ending| ending.can_continue())
+                    }))
+            })
+            .await?;
+        if !can_continue {
+            return Err(Error::Chat("This turn no longer needs to continue.".into()).into());
+        }
+        self.continue_state.prompt_pending = true;
+        self.continue_state.origin_pending = true;
+        self.direct_held_after_off = false;
+        self.stop_pause_epoch = self.accepted_stop_epoch;
+        self.views.invalidate_live();
+        Ok(())
+    }
+
     fn continue_prompt_if_due(&mut self, chat: &Chat) -> bool {
         if !self.continue_state.prompt_pending {
             return false;
@@ -2146,9 +2191,7 @@ impl Supervisor {
 
     fn continue_failed(&mut self, detail: &str) {
         self.continue_state.cancel();
-        self.notice(format!(
-            "ticketd could not continue this Chat after the usage limit reset: {detail}"
-        ));
+        self.notice(format!("ticketd could not continue this Chat: {detail}"));
     }
 
     fn on_continue_dispatched(&mut self, attempt: String, current: bool, outcome: DispatchOutcome) {
@@ -9156,7 +9199,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn continue_after_limit_sends_prompt_preserving_full_access_and_marks_turn_origin() {
+    async fn continuing_an_interrupted_turn_sends_one_prompt_and_marks_its_origin() {
         let dir = tempfile::tempdir().unwrap();
         let workspace_path = dir.path().join("workspace.sqlite3");
         let mut workspace = Workspace::open(&workspace_path).unwrap();
@@ -9178,6 +9221,28 @@ mod tests {
                 &serde_json::json!({ "permission": "full" }).to_string(),
             )
             .unwrap();
+        workspace
+            .record_chat_observations(
+                &chat.id,
+                vec![
+                    ChatObservation::TurnStarted {
+                        turn_id: "quit-turn".to_owned(),
+                        native_turn_id: None,
+                        origin: None,
+                    },
+                    ChatObservation::TurnEnded {
+                        turn_id: "quit-turn".to_owned(),
+                        state: ChatTurnState::Interrupted,
+                        detail: None,
+                        ending: Some("stopped_by_ticketd:quit".to_owned()),
+                        problem: None,
+                        problem_resets_at: None,
+                    },
+                ],
+            )
+            .unwrap();
+        let interrupted = workspace.chat_latest_turn(&chat.id).unwrap().unwrap();
+        workspace.mark_chat_seen(&chat.id).unwrap();
         drop(workspace);
 
         let fake = FakeAdapter::claude();
@@ -9186,7 +9251,15 @@ mod tests {
             vec![Arc::new(fake.clone())],
         )
         .unwrap();
-        host.continue_after_limit(&chat.id).await.unwrap();
+        assert!(
+            host.continue_interrupted(&chat.id, "another-turn")
+                .await
+                .is_err()
+        );
+        host.continue_interrupted(&chat.id, &interrupted.id)
+            .await
+            .unwrap();
+        let _ = host.continue_interrupted(&chat.id, &interrupted.id).await;
         timeout(Duration::from_secs(5), fake.wait_for_submissions(1))
             .await
             .unwrap();
