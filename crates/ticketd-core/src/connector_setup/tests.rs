@@ -17,12 +17,16 @@ const ADDRESS: &str = "https://mcp.linear.app/mcp";
 struct MemoryKeychain {
     entries: Mutex<HashMap<Uuid, Vec<u8>>>,
     locked: Mutex<bool>,
+    fail_put: Mutex<bool>,
 }
 
 impl Keychain for MemoryKeychain {
     fn put(&self, id: Uuid, value: &[u8]) -> Result<(), KeychainError> {
         if *self.locked.lock().unwrap() {
             return Err(KeychainError::Locked);
+        }
+        if *self.fail_put.lock().unwrap() {
+            return Err(KeychainError::Failed);
         }
         self.entries.lock().unwrap().insert(id, value.to_vec());
         Ok(())
@@ -398,3 +402,5 @@ fn browser_grant() -> BrowserGrant {
         expires_at: Some(1_900_000_000),
     }
 }
+
+mod renewal;
