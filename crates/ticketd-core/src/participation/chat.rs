@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    Asked, ChatFollowUp, MEMORY_SECTION, NEW_DISCUSSION, defaults_section, follow_up_exclusions,
-    held, input_of, profile_section, stored,
+    Asked, ChatFollowUp, MEMORY_SECTION, defaults_section, follow_up_exclusions, held, input_of,
+    profile_section, stored,
 };
 use crate::chats::addressing::ParticipantKey;
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
