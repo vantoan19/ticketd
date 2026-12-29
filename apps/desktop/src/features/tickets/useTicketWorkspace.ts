@@ -371,9 +371,9 @@ export function useTicketWorkspace(
       ? statusKept
       : "");
   const statusMissing =
-    statusNeedsScope && statusScopeReady && savedStatusName
+    statusScopeReady && statusFilter && !status
       ? {
-          name: savedStatusName,
+          name: savedStatusName ?? "Saved status",
           reason: "Unavailable in this view",
         }
       : undefined;
