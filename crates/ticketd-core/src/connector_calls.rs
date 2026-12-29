@@ -1,12 +1,14 @@
 //! Connector command and call records. Service answers stay in the desktop.
 
-mod changes;
+pub(crate) mod changes;
 mod history;
+pub(crate) mod policy;
 pub use changes::{
     ChangeEnd, ChangeOwner, ChangeRecord, ChangeStart, ConnectorApproval, ConnectorApprovalPreview,
     NewChange,
 };
 pub(crate) use changes::{attach_later_notes, read_later_notes, settle_later_notes};
+pub use policy::{ConnectorToolKey, ConnectorToolSetting, ReviewedConnectorTool, ToolChoice};
 
 pub use history::{
     ConnectorCallSummary, ConnectorChangeReceipt, ConnectorOutcome, RecentConnectorCall,
@@ -60,6 +62,7 @@ pub(crate) const STORAGE: Storage = Storage {
         },
         changes::MIGRATION,
         changes::LATER_NOTES_MIGRATION,
+        policy::MIGRATION,
         history::MIGRATION,
     ],
 };

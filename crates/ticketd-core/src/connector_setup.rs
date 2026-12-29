@@ -190,7 +190,9 @@ pub struct ToolShape {
 #[serde(rename_all = "snake_case")]
 pub enum ToolKind {
     Read,
+    Send,
     Change,
+    Delete,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -618,6 +620,7 @@ impl Workspace {
                 },
                 None,
             )?;
+            crate::connector_calls::policy::forget(tx, "linear")?;
             Ok((
                 PluginConnector::linear(PluginConnectorStatus::Disconnected, None, false),
                 current.reference.into_iter().collect(),

@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
-use super::{CHANGE_STEP_RECORD, CallState, CallStep};
+use super::{CHANGE_STEP_RECORD, CallState, CallStep, ConnectorToolKey, ToolChoice, policy};
 use crate::{
     ChatObservation, ChatOwner, ChatToolState, Error, Workspace,
     chats::journal::workspace_generation,
@@ -133,6 +133,12 @@ pub struct ConnectorApproval {
     pub preview: Option<ConnectorApprovalPreview>,
     pub exact: String,
     pub prior_uncertain: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prior_uncertain_call: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_review: Option<ConnectorToolKey>,
+    #[serde(default)]
+    pub always_allow: bool,
 }
 
 impl ConnectorApproval {
@@ -168,6 +174,7 @@ pub struct NewChange {
     pub advice_lead_chat_id: Option<String>,
     pub connector: &'static str,
     pub tool: &'static str,
+    pub review: ConnectorToolKey,
     pub fingerprint: [u8; 32],
     pub place: String,
     pub target: String,
@@ -175,7 +182,10 @@ pub struct NewChange {
 }
 
 pub enum ChangeStart {
-    Opened { prior_uncertain: bool },
+    Opened {
+        prior_uncertain: Option<Uuid>,
+        choice: ToolChoice,
+    },
     Reused,
     Blocked,
     Unavailable,
@@ -185,6 +195,10 @@ pub enum ChangeStart {
 pub enum ChangeEnd {
     Made {
         link: Option<String>,
+    },
+    Blocked {
+        why: Cow<'static, str>,
+        next: &'static str,
     },
     NotMade {
         why: Cow<'static, str>,
@@ -213,6 +227,7 @@ impl Workspace {
     pub fn open_connector_change(
         &mut self,
         call: &NewChange,
+        shape_changed: bool,
         still_current: impl FnOnce() -> bool,
     ) -> Result<ChangeStart, Error> {
         self.chat_write(|db| {
@@ -263,17 +278,25 @@ impl Workspace {
                 &format!("INSERT INTO connector_calls
                     (id, connector, tool, kind, chat_id, turn_id, participant_id, run_id, agent_id,
                      advice_lead_chat_id, state, target, started_at, generation, fingerprint, place)
-                    VALUES (?1, ?2, ?3, 'change', ?4, ?5, ?6, ?7, ?8, ?9, 'waiting', ?10, {NOW}, ?11, ?12, ?13)"),
+                    VALUES (?1, ?2, ?3, ?14, ?4, ?5, ?6, ?7, ?8, ?9, 'waiting', ?10, {NOW}, ?11, ?12, ?13)"),
                 params![id, call.connector, call.tool, call.owner.chat_id, call.turn_id,
                         call.participant_id, call.owner.run_id, call.agent_id, call.advice_lead_chat_id,
-                        call.target, call.owner.generation, call.fingerprint, call.place],
+                        call.target, call.owner.generation, call.fingerprint, call.place, call.review.kind.name()],
             )?;
-            let prior_uncertain = blocked_at(db, &id, call.connector, &call.place, false)?;
-            if prior_uncertain && call.owner.run_id.is_some() {
+            let choice = policy::current_choice(db, &call.review)?;
+            if shape_changed || choice == ToolChoice::Block {
+                finish(db, &id, &Terminal::from(ChangeEnd::Blocked {
+                    why: "This tool is blocked in Settings → Plugins.".into(),
+                    next: "The person can review its tool settings.",
+                }))?;
+                return Ok(ChangeStart::Blocked);
+            }
+            let prior_uncertain = latest_uncertain(db, call)?;
+            if prior_uncertain.is_some() && call.owner.run_id.is_some() {
                 finish(db, &id, &Terminal::blocked())?;
                 return Ok(ChangeStart::Blocked);
             }
-            Ok(ChangeStart::Opened { prior_uncertain })
+            Ok(ChangeStart::Opened { prior_uncertain, choice })
         })
     }
 
@@ -282,6 +305,7 @@ impl Workspace {
         &mut self,
         call: &NewChange,
         approval: &ConnectorApproval,
+        asked_person: bool,
         still_current: impl FnOnce() -> bool,
     ) -> Result<bool, Error> {
         self.chat_write(|db| {
@@ -290,21 +314,32 @@ impl Workspace {
                 return Ok(false);
             }
             let id = call.id.to_string();
-            let approved_input = serde_json::to_string(approval)?;
-            let approved: bool = db.query_row(
-                "SELECT EXISTS (SELECT 1 FROM chat_interactions WHERE id = ?1
-                  AND chat_id = ?2 AND kind = 'connector_approval'
-                  AND state = 'answered' AND response = 'allow' AND reason = ?3)",
-                params![approval.interaction_id(), call.owner.chat_id, approved_input],
-                |row| row.get(0),
-            )?;
-            if approval.call_id != call.id || !approved {
+            let selected = policy::current_choice(db, &call.review)?;
+            if selected == ToolChoice::Block {
+                finish(db, &id, &Terminal::from(ChangeEnd::Blocked {
+                    why: "This tool was blocked before dispatch.".into(),
+                    next: "The person can review its tool settings.",
+                }))?;
                 return Ok(false);
             }
-            if !approval.prior_uncertain && blocked_at(db, &id, call.connector, &call.place, true)? {
+            let prior = latest_uncertain(db, call)?;
+            if prior != approval.prior_uncertain_call {
                 finish(db, &id, &Terminal::blocked())?;
                 return Ok(false);
             }
+            if approval.call_id != call.id || approval.tool_review.as_ref() != Some(&call.review) {
+                return Ok(false);
+            }
+            let approved = if asked_person {
+                approval_is_current(db, &call.owner.chat_id, approval, selected)?
+            } else {
+                selected == ToolChoice::Allow && prior.is_none()
+            };
+            if !approved {
+                return Ok(false);
+            }
+            // The requested input is diagnostic history. Service replies stay in memory.
+            let approved_input = serde_json::to_string(approval)?;
             Ok(db.execute(
                 &format!("UPDATE connector_calls SET state = 'sending', sent_at = {NOW}, approved_input = ?8
                           WHERE id = ?1 AND generation = ?2 AND fingerprint = ?3 AND state = 'waiting'
@@ -499,20 +534,84 @@ fn ensure_generation(db: &Connection, owner: &ChangeOwner) -> Result<(), Error> 
     Ok(())
 }
 
-fn blocked_at(
+fn latest_uncertain(db: &Connection, call: &NewChange) -> Result<Option<Uuid>, Error> {
+    let prior = db
+        .query_row(
+            "SELECT id FROM connector_calls
+         WHERE connector = ?1 AND tool = ?2 AND place = ?3 AND id <> ?4
+           AND state IN ('not_confirmed', 'sending')
+         ORDER BY state = 'sending' DESC, ended_at DESC, rowid DESC LIMIT 1",
+            params![call.connector, call.tool, call.place, call.id.to_string()],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?;
+    prior
+        .map(|id| Uuid::parse_str(&id).map_err(|error| Error::Chat(error.to_string())))
+        .transpose()
+}
+
+fn approval_is_current(
     db: &Connection,
-    id: &str,
-    connector: &str,
-    place: &str,
-    include_sending: bool,
+    chat: &str,
+    approval: &ConnectorApproval,
+    selected: ToolChoice,
 ) -> Result<bool, Error> {
     Ok(db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM connector_calls
-            WHERE connector = ?1 AND place = ?2 AND id <> ?3
-              AND (state = 'not_confirmed' OR (?4 AND state = 'sending')))",
-        params![connector, place, id, include_sending],
+        "SELECT EXISTS (SELECT 1 FROM chat_interactions WHERE id = ?1 AND chat_id = ?2
+           AND kind = 'connector_approval' AND state = 'answered' AND reason = ?3
+           AND (response = 'allow' OR (?4 AND response = 'always_allow')))",
+        params![
+            approval.interaction_id(),
+            chat,
+            serde_json::to_string(approval)?,
+            approval.always_allow && selected == ToolChoice::Allow
+        ],
         |row| row.get(0),
     )?)
+}
+
+impl Workspace {
+    pub fn connector_read_allowed(
+        &self,
+        key: &ConnectorToolKey,
+        chat: &str,
+        approval: Option<&ConnectorApproval>,
+    ) -> Result<bool, Error> {
+        let selected = self.connector_tool_choice(key)?;
+        match (selected, approval) {
+            (ToolChoice::Allow, _) => Ok(true),
+            (ToolChoice::Ask, Some(approval)) if approval.tool_review.as_ref() == Some(key) => {
+                approval_is_current(&self.connection, chat, approval, selected)
+            }
+            _ => Ok(false),
+        }
+    }
+}
+
+pub(crate) fn remember_approval(
+    db: &Connection,
+    chat: &str,
+    interaction: &str,
+) -> Result<bool, Error> {
+    let payload = db
+        .query_row(
+            "SELECT reason FROM chat_interactions WHERE id = ?1 AND chat_id = ?2
+          AND kind = 'connector_approval' AND state = 'pending'",
+            params![interaction, chat],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?;
+    let Some(approval) = payload
+        .map(|payload| serde_json::from_str::<ConnectorApproval>(&payload))
+        .transpose()?
+        .filter(|approval| approval.always_allow && !approval.prior_uncertain)
+    else {
+        return Ok(false);
+    };
+    match approval.tool_review {
+        Some(key) => policy::remember_chat_allow(db, &key),
+        None => Ok(false),
+    }
 }
 
 struct Terminal {
@@ -541,6 +640,14 @@ impl From<ChangeEnd> for Terminal {
                 link,
                 why: None,
                 next: None,
+            },
+            ChangeEnd::Blocked { why, next } => Self {
+                state: CallState::Blocked,
+                answer: None,
+                link: None,
+                truncated: false,
+                why: Some(why),
+                next: Some(next),
             },
             ChangeEnd::NotMade { why, next } => Self {
                 state: CallState::NotMade,
