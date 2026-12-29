@@ -93,7 +93,7 @@ pub fn run(
                 Err(Error::NotFound(_)) => TodayTarget::Text {
                     words: words_or_reference,
                 },
-                Err(error) => return Err(error),
+                Err(error) => return Err(error.into()),
             };
             TodayAction::Add {
                 target,
