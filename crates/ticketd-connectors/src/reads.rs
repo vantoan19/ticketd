@@ -209,6 +209,16 @@ pub trait ReadServer: Send + Sync {
         Ok(None)
     }
 
+    fn allows_automation_setting(&self, _tool: &str) -> bool {
+        true
+    }
+
+    fn comparison_tool(&self, connector: &str, name: &str) -> Option<ReadTool> {
+        self.tools()
+            .into_iter()
+            .find(|tool| tool.connector == connector && tool.tool == name)
+    }
+
     fn searchable_tools(&self) -> Vec<ReadTool> {
         self.tools()
     }

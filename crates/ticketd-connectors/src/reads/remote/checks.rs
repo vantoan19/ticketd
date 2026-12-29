@@ -37,17 +37,26 @@ impl RemoteRead {
             return vec![check.finding(None, CheckState::Fix,
                 "Match every declared tool and its comparison read to the server's live inventory. Check the input fields of any comparison read.")];
         }
-        if binding.tools().iter().any(|shape| {
-            !verified_tool(&shape.name, shape, inventory)
-                || inventory
+        let has_added_tools = self.adapter.folder().is_some()
+            && inventory.iter().any(|tool| {
+                !binding
+                    .tools()
                     .iter()
-                    .find(|tool| tool.name == shape.name.as_str())
-                    .is_some_and(|tool| {
-                        self.adapter
-                            .classify_live(tool)
-                            .is_some_and(|kind| kind != shape.kind)
-                    })
-        }) {
+                    .any(|saved| tool.name == saved.name.as_str())
+            });
+        if has_added_tools
+            || binding.tools().iter().any(|shape| {
+                !verified_tool(&shape.name, shape, inventory)
+                    || inventory
+                        .iter()
+                        .find(|tool| tool.name == shape.name.as_str())
+                        .is_some_and(|tool| {
+                            self.adapter
+                                .classify_live(tool)
+                                .is_some_and(|kind| kind != shape.kind)
+                        })
+            })
+        {
             return vec![check.finding(None, CheckState::Fix,
                 "The live tools changed. Review the server's tool list and reconnect in Settings → Plugins.")];
         }
@@ -67,8 +76,7 @@ impl RemoteRead {
             .into_iter()
             .filter(|(tool, shape)| {
                 let wire = self.adapter.wire_tool(&tool.tool);
-                !wire.starts_with("tickets_")
-                    && !wire.starts_with('_')
+                !wire.starts_with('_')
                     && self.adapter.session_probe() != Some(wire)
                     && empty_input(&shape.input)
                     && self

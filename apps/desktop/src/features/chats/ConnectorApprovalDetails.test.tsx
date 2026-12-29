@@ -99,6 +99,25 @@ test("a delete names the irreversible consequence and shows the exact target", (
   expect(screen.getByText('{"id":"note-12"}')).toBeTruthy();
 });
 
+test("a delete retains its warning when a comparison is available", () => {
+  render(
+    <Review
+      approval={{
+        place: "Release notes",
+        before: null,
+        exact: '{"id":"note-12"}',
+        irreversible: true,
+        preview: {
+          kind: "comparison",
+          passages: [{ before: "Current title", after: "Proposed input" }],
+        },
+      }}
+    />,
+  );
+  expect(screen.getByText("This delete can’t be undone.")).toBeTruthy();
+  expect(screen.getByText("Current title")).toBeTruthy();
+});
+
 test("an edit lists each old passage and its replacement independently of Exact text", async () => {
   const user = userEvent.setup();
   const exact = '{"edits":[{"id":"one"},{"id":"two"}]}';

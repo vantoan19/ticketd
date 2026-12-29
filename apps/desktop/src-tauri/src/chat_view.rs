@@ -288,6 +288,9 @@ pub struct ConnectorApprovalView {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preview: Option<ConnectorApprovalPreviewView>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub irreversible: Option<bool>,
 }
 
 impl From<ticketd_core::connector_calls::ConnectorApproval> for ConnectorApprovalView {
@@ -297,6 +300,10 @@ impl From<ticketd_core::connector_calls::ConnectorApproval> for ConnectorApprova
             before: approval.before,
             exact: approval.exact,
             preview: approval.preview.map(Into::into),
+            irreversible: approval
+                .tool_review
+                .is_some_and(|key| key.kind == ticketd_core::connector_setup::ToolKind::Delete)
+                .then_some(true),
         }
     }
 }
@@ -4343,6 +4350,47 @@ mod tests {
     };
     use ticketd_core::{BackgroundTaskKind, ChatSessionOrigin};
     use ticketd_core::{ChatItem, ChatOwner, ChatTurnStarter};
+
+    #[test]
+    fn delete_approval_exports_its_warning_alongside_the_comparison() {
+        use ticketd_core::{
+            connector_calls::{
+                ConnectorApproval, ConnectorApprovalPreview, ConnectorChangePassage,
+                ConnectorToolKey,
+            },
+            connector_setup::ToolKind,
+        };
+
+        let approval = super::ConnectorApprovalView::from(ConnectorApproval {
+            call_id: uuid::Uuid::nil(),
+            asker: "An agent".into(),
+            service: "Fixture Service".into(),
+            action: "Delete a page".into(),
+            tool_label: None,
+            place: "Fixture page".into(),
+            before: None,
+            exact: r#"{"id":"page-1"}"#.into(),
+            preview: Some(ConnectorApprovalPreview::Comparison {
+                passages: vec![ConnectorChangePassage {
+                    before: "Existing page".into(),
+                    after: String::new(),
+                }],
+            }),
+            prior_uncertain: false,
+            prior_uncertain_call: None,
+            tool_review: Some(ConnectorToolKey {
+                connector: "fixture".into(),
+                tool: "delete_page".into(),
+                revision: "fixture-review".into(),
+                kind: ToolKind::Delete,
+            }),
+            always_allow: false,
+        });
+        let view = serde_json::to_value(approval).unwrap();
+        assert_eq!(view["irreversible"], true);
+        assert_eq!(view["preview"]["kind"], "comparison");
+        assert_eq!(view["preview"]["passages"][0]["before"], "Existing page");
+    }
 
     /// U16, U21: work before the session's first turn runs is the session opening.
     #[test]

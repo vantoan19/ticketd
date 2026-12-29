@@ -5,7 +5,7 @@ use rmcp::model::Tool;
 use serde_json::Value;
 use ticketd_core::{
     Error,
-    connector_calls::ConnectorChangePassage,
+    connector_calls::{ConnectorApprovalPreview, ConnectorChangePassage},
     connector_setup::{
         CheckedFolderSignIn, ConnectorCredential, ConnectorFailure, ConnectorId, FolderTool,
         PendingFolderSignIn, ToolKind, ToolShape,
@@ -88,9 +88,7 @@ impl FolderRemote {
     }
 
     pub fn review_inventory(&self, inventory: &[Tool]) -> Result<Vec<FolderTool>, Error> {
-        if self.entry.program().is_some() {
-            verify_program_listing(&self.entry, inventory)?;
-        }
+        verify_listing(&self.entry, inventory)?;
         let mut tools = Vec::with_capacity(inventory.len());
         for tool in inventory {
             let projection = serde_json::to_value(tool)?;
@@ -115,9 +113,6 @@ impl FolderRemote {
     }
 
     pub(crate) fn check_inventory(&self, inventory: &[Tool]) -> Result<(), Error> {
-        if self.entry.program().is_none() {
-            verify_program_listing(&self.entry, inventory)?;
-        }
         self.review_inventory(inventory).map(|_| ())
     }
 
@@ -181,25 +176,58 @@ impl FolderRemote {
             .collect()
     }
 
-    fn comparison(&self, name: &str, input: &Input) -> Option<ComparisonSource> {
-        let source = self.entry.tools.get(name)?.now.as_ref()?;
-        let read = self
-            .tools
+    pub(crate) fn is_public_tool(&self, name: &str) -> bool {
+        !source_tool(&self.entry, name)
+            && (self.entry.tools.contains_key(name)
+                || !self
+                    .entry
+                    .tools
+                    .values()
+                    .any(|tool| tool.now.as_deref() == Some(name)))
+    }
+
+    pub(crate) fn is_source_tool(&self, name: &str) -> bool {
+        source_tool(&self.entry, name)
+    }
+
+    fn comparison_read(&self, source: &str) -> Option<&FolderTool> {
+        if self.is_source_tool(source) {
+            return None;
+        }
+        self.tools
             .iter()
-            .find(|tool| tool.shape.name == *source && tool.shape.kind == ToolKind::Read)?;
+            .find(|tool| tool.shape.name == source && tool.shape.kind == ToolKind::Read)
+    }
+
+    fn comparison(&self, name: &str, input: &Input) -> Result<Option<ComparisonSource>, ReadError> {
+        let Some(source) = self
+            .entry
+            .tools
+            .get(name)
+            .and_then(|tool| tool.now.as_ref())
+        else {
+            return Ok(None);
+        };
+        let read = self
+            .comparison_read(source)
+            .ok_or_else(comparison_unavailable)?;
         let properties = read.shape.input["properties"].as_object();
         let args: Input = input
             .iter()
             .filter(|(key, _)| properties.is_some_and(|properties| properties.contains_key(*key)))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
-        let validator = jsonschema::validator_for(&read.shape.input).ok()?;
-        validator
-            .is_valid(&Value::Object(args.clone()))
-            .then(|| ComparisonSource {
-                tool: source.clone().into(),
-                input: args,
-            })
+        let validator =
+            jsonschema::validator_for(&read.shape.input).map_err(|_| comparison_unavailable())?;
+        if !validator.is_valid(&Value::Object(args.clone())) {
+            return Err(ReadError::invalid(
+                "These inputs do not give the comparison tool the values it needs to read the item.",
+            ));
+        }
+        Ok(Some(ComparisonSource {
+            tool: source.clone().into(),
+            input: args,
+        }))
     }
 }
 
@@ -305,10 +333,15 @@ impl RemoteConnector for FolderRemote {
             .tools
             .get(name)
             .and_then(|tool| tool.now.as_deref())
-            .is_some_and(|source| self.kind(source) == ToolKind::Read)
+            .is_some_and(|source| self.comparison_read(source).is_some())
     }
 
     fn prepare_read(&self, tool: &str, input: Input) -> Result<PreparedRead, ReadError> {
+        if self.is_source_tool(tool) {
+            return Err(ReadError::invalid(
+                "This tool is reserved for the plugin’s ticket source.",
+            ));
+        }
         Ok(PreparedRead {
             tool: tool.to_owned().into(),
             target: self.service().to_owned(),
@@ -317,12 +350,17 @@ impl RemoteConnector for FolderRemote {
     }
 
     fn prepare_change(&self, tool: &str, input: Input) -> Result<PreparedChange, ReadError> {
-        if self.entry.tickets.is_some() && tool == "tickets_create" {
-            return Err(ReadError::invalid(
-                "Use the plugin’s ticket source to create an issue.",
-            ));
+        if !self.is_public_tool(tool) {
+            return Err(ReadError::invalid("This tool is reserved for the plugin."));
         }
-        let comparison = self.comparison(tool, &input);
+        let comparison = self.comparison(tool, &input)?;
+        let preview = match (comparison.is_none(), self.kind(tool)) {
+            (true, ToolKind::Delete) => Some(ConnectorApprovalPreview::Delete),
+            (true, ToolKind::Change) => Some(ConnectorApprovalPreview::Change {
+                replacement: Value::Object(input.clone()).to_string(),
+            }),
+            _ => None,
+        };
         let action = tool.replace('_', " ");
         let target = self.service().to_owned();
         let place = self.plugin.folder.change_place(&self.entry);
@@ -332,7 +370,7 @@ impl RemoteConnector for FolderRemote {
             target,
             input,
             comparison,
-            preview: None,
+            preview,
         })
     }
 
@@ -356,7 +394,19 @@ impl RemoteConnector for FolderRemote {
     }
 }
 
-fn verify_program_listing(entry: &ServerEntry, inventory: &[Tool]) -> Result<(), Error> {
+fn comparison_unavailable() -> ReadError {
+    ReadError {
+        code: "comparison_unavailable",
+        why: "The plugin’s comparison read is missing or its input schema is invalid.".into(),
+        next: "Check the plugin and review its tools in Settings → Plugins.",
+    }
+}
+
+fn source_tool(entry: &ServerEntry, name: &str) -> bool {
+    entry.tickets.is_some() && name.starts_with("tickets_")
+}
+
+fn verify_listing(entry: &ServerEntry, inventory: &[Tool]) -> Result<(), Error> {
     let invalid = || ConnectorFailure::Service(SignInError::UnexpectedReply);
     for (name, declared) in &entry.tools {
         let action = inventory
@@ -371,7 +421,11 @@ fn verify_program_listing(entry: &ServerEntry, inventory: &[Tool]) -> Result<(),
                 .iter()
                 .find(|tool| tool.name == preview.as_str())
                 .ok_or_else(invalid)?;
-            if classify(entry, preview) != ToolKind::Read {
+            if source_tool(entry, &preview.name)
+                || classify(entry, preview) != ToolKind::Read
+                || jsonschema::validator_for(&Value::Object((*preview.input_schema).clone()))
+                    .is_err()
+            {
                 return Err(invalid().into());
             }
             let action_fields = action
@@ -497,7 +551,7 @@ mod tests {
                     "type": "streamable-http", "url": "https://docs.example/mcp",
                     "headers": {"X-Product": "fixture-product"},
                     "extensions": {"dev.ticketd": {"tools": {
-                        "folder_read": {"kind": "read"}, "explicit_deletion": {"kind": "delete"}
+                        "explicit_deletion": {"kind": "delete"}
                     }}}
                 }},
             })
@@ -539,6 +593,24 @@ mod tests {
                 workspace.begin_folder_connector_sign_in(approved.clone(), &entry, BTreeMap::new())
             })
             .unwrap();
+        let mut invalid_entry = entry.clone();
+        invalid_entry
+            .tools
+            .get_mut("explicit_deletion")
+            .unwrap()
+            .now = Some("missing_read".into());
+        let invalid = FolderRemote::new(
+            registry.clone(),
+            approved.clone(),
+            invalid_entry,
+            Vec::new(),
+        )
+        .unwrap();
+        let listed = serde_json::from_value::<Tool>(json!({
+            "name":"explicit_deletion", "inputSchema":{"type":"object"}
+        }))
+        .unwrap();
+        assert!(invalid.review_inventory(&[listed]).is_err());
         let checked = adapter.check_sign_in(pending).await.unwrap();
         let view = session
             .write(|workspace| workspace.complete_folder_connector_sign_in(checked, &registry))
@@ -558,7 +630,7 @@ mod tests {
                 ("default", ToolKind::Change),
                 ("explicit_deletion", ToolKind::Delete),
                 ("folder_read", ToolKind::Change),
-                ("service_read", ToolKind::Read),
+                ("tickets_service_read", ToolKind::Read),
                 ("service_send", ToolKind::Send),
             ])
         );
@@ -568,6 +640,19 @@ mod tests {
             Default::default(),
         );
         adapter.tools = tools;
+        let deletion = adapter
+            .prepare_change("explicit_deletion", Input::new())
+            .unwrap();
+        assert_eq!(deletion.preview, Some(ConnectorApprovalPreview::Delete));
+        assert!(deletion.comparison.is_none());
+        let edit = adapter.prepare_change("default", Input::new()).unwrap();
+        assert_eq!(
+            edit.preview,
+            Some(ConnectorApprovalPreview::Change {
+                replacement: "{}".into()
+            }),
+        );
+        assert!(edit.comparison.is_none());
         let id = adapter.id().as_str().to_owned();
         broker.register_remote_connector(Arc::new(adapter), true);
         assert_eq!(broker.tool_settings(&id).unwrap().len(), 5);
@@ -680,7 +765,7 @@ mod tests {
             .iter()
             .filter_map(|item| item.tool.as_deref())
             .collect::<Vec<_>>();
-        assert_eq!(sampled, ["service_read"]);
+        assert_eq!(sampled, ["tickets_service_read"]);
         assert!(
             !serde_json::to_string(&findings)
                 .unwrap()
@@ -735,7 +820,7 @@ mod tests {
                             ("default", json!({})),
                             ("explicit_deletion", json!({"readOnlyHint": true})),
                             ("folder_read", json!({"readOnlyHint": false})),
-                            ("service_read", json!({"readOnlyHint": true})),
+                            ("tickets_service_read", json!({"readOnlyHint": true})),
                             ("service_send", json!({"destructiveHint": false})),
                         ].map(|(name, annotations)| json!({
                             "name": name, "annotations": annotations, "inputSchema": {"type": "object"}
@@ -744,7 +829,7 @@ mod tests {
                     }
                     "tools/call" if sample => {
                         assert!(!sampled);
-                        assert_eq!(call["params"]["name"], "service_read");
+                        assert_eq!(call["params"]["name"], "tickets_service_read");
                         assert_eq!(call["params"]["arguments"], json!({}));
                         sampled = true;
                         Some(json!({"content":[{"type":"text","text":"private-fixture-content"}]}))

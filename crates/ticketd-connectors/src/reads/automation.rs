@@ -59,6 +59,11 @@ impl ReadBroker {
             let tools: Vec<_> = workspace
                 .review_connector_tools(id, &inventory)?
                 .into_iter()
+                .filter(|tool| {
+                    servers
+                        .get(id)
+                        .is_none_or(|server| server.allows_automation_setting(&tool.key.tool))
+                })
                 .map(|tool| {
                     let enabled = choices.iter().any(|choice| {
                         choice.connector == id
@@ -132,7 +137,12 @@ impl ReadBroker {
             }
             let inventory = self.reviewed_inventory(&workspace, connector);
             let tools = workspace.review_connector_tools(connector, &inventory)?;
-            if enabled && !tools.iter().any(|tool| tool.key == key) {
+            if enabled
+                && (!tools.iter().any(|tool| tool.key == key)
+                    || self
+                        .server(connector)
+                        .is_some_and(|server| !server.allows_automation_setting(&key.tool)))
+            {
                 return Err(Error::Chat(
                     "This connector tool changed. Open the editor again.".into(),
                 ));

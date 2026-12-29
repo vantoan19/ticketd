@@ -304,7 +304,21 @@ impl RemoteRead {
             .collect()
     }
 
-    pub(super) fn change_tools(&self) -> Vec<ReadTool> {
+    fn tool_is_public(&self, tool: &str) -> bool {
+        self.adapter
+            .folder()
+            .is_none_or(|folder| folder.is_public_tool(tool))
+    }
+
+    fn reviewed_reads(&self) -> Vec<ReadTool> {
+        self.adapter
+            .read_tools()
+            .into_iter()
+            .filter(|tool| self.adapter.kind(&tool.tool) == ToolKind::Read)
+            .collect()
+    }
+
+    fn reviewed_changes(&self) -> Vec<ReadTool> {
         self.adapter
             .change_tools()
             .into_iter()
@@ -312,8 +326,15 @@ impl RemoteRead {
             .collect()
     }
 
+    pub(super) fn change_tools(&self) -> Vec<ReadTool> {
+        self.reviewed_changes()
+            .into_iter()
+            .filter(|tool| self.tool_is_public(&tool.tool))
+            .collect()
+    }
+
     pub(super) fn change_policy(&self, workspace: &Workspace) -> Vec<ReviewedConnectorTool> {
-        self.policy(workspace, self.change_tools())
+        self.policy(workspace, self.reviewed_changes())
     }
 
     async fn credentials(&self) -> Result<Arc<ConnectorCredentials>, ReadError> {
@@ -609,7 +630,7 @@ impl RemoteRead {
         let offered = if call.is_none() {
             self.searchable_tools()
         } else {
-            self.tools()
+            self.reviewed_reads()
         };
         let tools = self.live(offered, &pin.binding, &inventory);
         let Some(call) = call else {
@@ -805,11 +826,33 @@ impl ReadServer for RemoteRead {
     }
 
     fn tools(&self) -> Vec<ReadTool> {
-        self.adapter
-            .read_tools()
+        self.reviewed_reads()
             .into_iter()
-            .filter(|tool| self.adapter.kind(&tool.tool) == ToolKind::Read)
+            .filter(|tool| self.tool_is_public(&tool.tool))
             .collect()
+    }
+
+    fn allows_automation_setting(&self, tool: &str) -> bool {
+        // Publication through the ticket workflow needs a separate Automation grant.
+        self.tool_is_public(tool)
+            || (tool == "tickets_create"
+                && self
+                    .adapter
+                    .folder()
+                    .is_some_and(|folder| folder.is_source_tool(tool)))
+    }
+
+    fn comparison_tool(&self, connector: &str, name: &str) -> Option<ReadTool> {
+        if self
+            .adapter
+            .folder()
+            .is_some_and(|folder| folder.is_source_tool(name))
+        {
+            return None;
+        }
+        self.reviewed_reads()
+            .into_iter()
+            .find(|tool| tool.connector == connector && tool.tool == name)
     }
 
     fn searchable_tools(&self) -> Vec<ReadTool> {
@@ -821,7 +864,7 @@ impl ReadServer for RemoteRead {
     }
 
     fn policy_tools(&self, workspace: &Workspace) -> Vec<ReviewedConnectorTool> {
-        self.policy(workspace, self.tools())
+        self.policy(workspace, self.reviewed_reads())
     }
 
     fn validate_policy_input(
