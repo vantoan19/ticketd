@@ -50,11 +50,7 @@ async fn process_request(
         }
     };
 
-    if let Err(error) = caller.check() {
-        return AppReply::error(error.code(), error.to_string());
-    }
-
-    let response = match action {
+    answer_while_admitted(&caller, || match action {
         TerminalIpcAction::List => {
             let terminals: Vec<TerminalSummary> = registry
                 .list_for_owners(&allowed_owners)
@@ -105,7 +101,17 @@ async fn process_request(
                 }
             }
         }
-    };
+    })
+}
+
+fn answer_while_admitted(
+    caller: &ticketd_chat_host::CallerAdmission,
+    lookup: impl FnOnce() -> AppReply,
+) -> AppReply {
+    if let Err(error) = caller.check() {
+        return AppReply::error(error.code(), error.to_string());
+    }
+    let response = lookup();
     // Registry and session locks may have blocked while the person pressed Stop.
     // Return the output only if the admission for this request still holds.
     match caller.check() {
@@ -180,4 +186,70 @@ fn resolve_allowed_owners(
         }
     }
     Ok(owners)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use std::time::Duration;
+    use ticketd_chat_host::{ChatHost, SendMode};
+    use ticketd_core::{NewChat, WorkspaceSession, app_channel::CallerClaims};
+    use ticketd_test_support::chat::FakeAdapter;
+    use tokio::sync::oneshot;
+    use tokio::time::timeout;
+
+    #[tokio::test]
+    async fn a_terminal_reply_cannot_leave_after_stop_during_its_registry_read() {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = WorkspaceSession::for_file(&root.path().join("workspace.sqlite3")).unwrap();
+        let chat = workspace
+            .workspace()
+            .unwrap()
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: root.path().to_string_lossy().into_owned(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let fake = FakeAdapter::codex();
+        let host = ChatHost::new(
+            Arc::new(move || workspace.workspace()),
+            vec![Arc::new(fake.clone())],
+        )
+        .unwrap();
+        host.send(&chat.id, None, "Read terminal output", SendMode::Auto)
+            .await
+            .unwrap();
+        let limit = Duration::from_secs(5);
+        timeout(limit, fake.wait_for_submissions(1)).await.unwrap();
+        let admission = host
+            .admit_caller(fake.opens()[0].secret, &CallerClaims::default())
+            .unwrap();
+
+        let (started, lookup_started) = oneshot::channel();
+        let (release, resume_lookup) = oneshot::channel();
+        let reply = tokio::task::spawn_blocking(move || {
+            answer_while_admitted(&admission, || {
+                started.send(()).unwrap();
+                resume_lookup.blocking_recv().unwrap();
+                AppReply::Success {
+                    output: serde_json::json!("read output belongs only to the initial caller"),
+                }
+            })
+        });
+        timeout(limit, lookup_started).await.unwrap().unwrap();
+        timeout(limit, host.stop(&chat.id)).await.unwrap().unwrap();
+        release.send(()).unwrap();
+
+        assert!(matches!(
+            timeout(limit, reply).await.unwrap().unwrap(),
+            AppReply::Error { code, .. } if code == "inactive_session"
+        ));
+    }
 }
