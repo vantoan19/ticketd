@@ -1104,7 +1104,7 @@ test("opens the exact ticket from the compact result row in the Chat inspector",
 
   const card = screen.getByRole("button", { name: "Open T-UB692" });
   expect(within(card).getByText("Guard dev workspace DB")).toBeTruthy();
-  expect(within(card).getByText("In progress → In review")).toBeTruthy();
+  expect(within(card).getByText("Todo → In review")).toBeTruthy();
   fireEvent.click(card);
   const panel = await screen.findByRole("complementary", {
     name: "Tabs",

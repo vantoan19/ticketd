@@ -188,10 +188,8 @@ export function ReceiptRow({
   const cardsSayIt =
     rest === 0 &&
     shown.length > 0 &&
-    shown.every(
-      ({ change }) =>
-        (change.kind === "status" || change.kind === "update") && !change.gone,
-    );
+    shown.length === ticketCards.length &&
+    shown.every(({ change }) => change.kind === "status" && !change.gone);
   return (
     <div className="chat-records-group">
       {!cardsSayIt && (first || rest > 0) && (
