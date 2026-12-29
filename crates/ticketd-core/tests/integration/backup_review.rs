@@ -1,11 +1,9 @@
 use rusqlite::Connection;
 use ticketd_core::FORMAT_VERSION;
 use ticketd_core::{
-    BackupCheck, ChatAttachmentContent, ChatInputChange, ChatLink, ChatLinkKind, DocumentPatch,
-    Error, EvidenceInput, EvidenceKind, NewChat, SafetyBackupKind, Workspace, WorkspaceSummary,
+    BackupCheck, DocumentPatch, Error, EvidenceInput, EvidenceKind, SafetyBackupKind, Workspace,
+    WorkspaceSummary,
 };
-
-use crate::support::old_workspace;
 
 // Clippy only exempts #[test] functions from the unwrap lint, not their helpers.
 #[allow(clippy::unwrap_used)]
@@ -100,123 +98,47 @@ fn document_counts_and_changes_are_visible_in_backup_review() {
 #[test]
 fn attachment_preview_backups_inspect_and_restore_with_their_chat_data() {
     let dir = tempfile::tempdir().unwrap();
-    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
-    let document = workspace
-        .create_document(Some("Context"), "Kept body")
-        .unwrap();
-    let chat = workspace
-        .create_chat(
-            None,
-            NewChat {
-                title: None,
-                harness: "codex".into(),
-                execution_folder: dir.path().display().to_string(),
-                folder_managed: false,
-                links: Vec::new(),
-            },
-        )
-        .unwrap();
-    let change = ChatInputChange::Link(vec![ChatLink {
-        kind: ChatLinkKind::Document,
-        id: document.id.clone(),
-    }]);
-    let file = ChatAttachmentContent::from_data_url(
-        "snapshot.bin",
-        "data:application/octet-stream;base64,AAH/",
-        100,
-    )
-    .unwrap();
-    let (queued, _) = workspace
-        .save_chat_input_with_change(None, &chat.id, "Queued", &[file], Some(&change))
-        .unwrap();
-    let held = workspace
-        .save_chat_input(None, &chat.id, "Held input")
-        .unwrap();
-    workspace
-        .confirm_chat_queue_edit(&chat.id, &held.id, "hold")
-        .unwrap();
-    let source = dir.path().join("full-backup.sqlite3");
-    assert!(workspace.backup(&source).unwrap());
+    let workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
 
     for version in 101..=103 {
         let backup = dir.path().join(format!("preview-{version}.sqlite3"));
-        std::fs::copy(&source, &backup).unwrap();
+        // Attachment preview builds had the next numbered format's Chat schema,
+        // before Document summaries were added.
+        ticketd_core::create_workspace_at_format_version(&backup, version + 1).unwrap();
         let fixture = Connection::open(&backup).unwrap();
         fixture
-            .execute_batch(
-                "DROP TABLE workspace_migrations;
-                 DROP TABLE note_links;
-                 DROP TABLE note_chat_origins;
-                 DROP TABLE note_tags;
-                 DROP TABLE chat_input_notes;
-                 DROP TABLE chat_boards;
-                 DROP TABLE notes;
-                 DROP TABLE boards;
-                 DROP TABLE ticket_field_values;
-                 DROP TABLE ticket_field_options;
-                 DROP TABLE project_fields;
-                 DROP TABLE ticket_fields;
-                 DROP TABLE chat_artifact_versions;
-                 DROP TABLE chat_ticket_starts;
-                 DROP TABLE artifact_favorites;
-                 DROP TABLE artifact_attempt_parts;
-                 DROP TABLE artifact_attempt_files;
-                 DROP TABLE artifact_attempts;
-                 DROP TABLE artifact_releases;
-                 DROP TABLE artifact_awaited_payloads;
-                 DROP TABLE artifact_acceptances;
-                 DROP TABLE artifact_choices;
-                 DROP TABLE artifact_kept_aside;
-                 DROP TABLE artifact_contenders;
-                 DROP TABLE artifact_references;
-                 DROP TABLE artifact_grouping_undos;
-                 DROP TABLE artifact_grouping_keeps;
-                 DROP TABLE artifact_retired;
-                 DROP TABLE artifact_grouping_items;
-                 DROP TABLE artifact_groupings;
-                 DROP TABLE artifact_tags;
-                 DROP TABLE artifact_members;
-                 DROP TABLE artifact_versions;
-                 DROP TABLE artifacts;
-                 ALTER TABLE source_connection_status DROP COLUMN retry_attempt_at;
-                 DROP VIEW active_attachment_merges;
-                 DROP TABLE attachment_merges;
-                 DROP TABLE attachment_revisions;
-                 ALTER TABLE evidence DROP COLUMN versions;
-                 ALTER TABLE plan_evidence DROP COLUMN versions;
-                 DROP TABLE chat_observation_receipts;
-                 DROP TABLE chat_workspace_generation;
-                 DROP VIEW visible_ticket_history;
-                 DROP VIEW portable_record_origins;
-                 DROP INDEX history_by_origin;
-                 DROP TABLE record_origins;
-                 DROP TABLE ticket_work_attempts;
-                 ALTER TABLE ticket_history DROP COLUMN sync_snapshot;
-                 ALTER TABLE ticket_history DROP COLUMN origin_id;
-                 ALTER TABLE chat_record_writes DROP COLUMN explicit_work;",
+            .execute(
+                "INSERT INTO chats (id, harness, execution_folder) VALUES ('chat', 'codex', ?1)",
+                [dir.path().to_str().unwrap()],
             )
             .unwrap();
-        old_workspace::remove_ticket_tag_group_schema(&fixture).unwrap();
-        old_workspace::remove_chat_custom_title(&fixture).unwrap();
-        old_workspace::remove_github_integration(&fixture);
-        old_workspace::remove_workspace_instructions(&fixture).unwrap();
         fixture
             .execute_batch(
-                "DROP TRIGGER backlink_passages_activity_delete;
-                 DROP TABLE backlink_passages;
-                 DROP TABLE attachment_pdf_pages;
-                 DROP TABLE attachment_opens;
-                 ALTER TABLE documents DROP COLUMN summary;",
+                "ALTER TABLE documents DROP COLUMN summary;
+                 INSERT INTO entities (id, kind) VALUES ('context', 'document');
+                 INSERT INTO documents (id, title, body) VALUES ('context', 'Context', 'Kept body');
+                 INSERT INTO chat_links (chat_id, kind, target_id) VALUES ('chat', 'document', 'context');
+                 INSERT INTO chat_messages (id, chat_id, position, role, text, complete) VALUES
+                     ('queued', 'chat', 1, 'user', 'Queued', 1),
+                     ('held', 'chat', 2, 'user', 'Held input', 1);
+                 INSERT INTO chat_changes (sequence, chat_id, kind, subject_id) VALUES
+                     (1, 'chat', 'message', 'queued'),
+                     (2, 'chat', 'message', 'held');
+                 INSERT INTO chat_attachments (id, message_id, position, name, media_type, bytes)
+                     VALUES ('snapshot', 'queued', 0, 'snapshot.bin', 'application/octet-stream', X'0001FF');",
             )
             .unwrap();
-        if version < 103 {
+        if version >= 102 {
             fixture
-                .execute_batch("ALTER TABLE chat_messages DROP COLUMN requires_link_context")
+                .execute("UPDATE chat_messages SET editing = 1 WHERE id = 'held'", [])
                 .unwrap();
         }
-        if version < 102 {
+        if version >= 103 {
             fixture
-                .execute_batch("ALTER TABLE chat_messages DROP COLUMN editing")
+                .execute(
+                    "UPDATE chat_messages SET requires_link_context = 1 WHERE id = 'queued'",
+                    [],
+                )
                 .unwrap();
         }
         fixture
@@ -236,28 +158,28 @@ fn attachment_preview_backups_inspect_and_restore_with_their_chat_data() {
         let target = dir.path().join(format!("restored-{version}.sqlite3"));
         Workspace::restore(&target, &backup).unwrap();
         let mut restored = Workspace::open(&target).unwrap();
-        assert!(restored.chat(&chat.id).unwrap().queue_paused);
-        let queue = restored.chat_queue(&chat.id).unwrap();
+        assert!(restored.chat("chat").unwrap().queue_paused);
+        let queue = restored.chat_queue("chat").unwrap();
         assert_eq!(
             queue
                 .iter()
                 .map(|message| message.id.as_str())
                 .collect::<Vec<_>>(),
-            [queued.id.as_str(), held.id.as_str()]
+            ["queued", "held"]
         );
         assert!(!queue[0].editing);
         assert_eq!(queue[0].requires_link_context, version >= 103);
         assert_eq!(queue[1].editing, version >= 102);
         let file = restored
-            .chat_message_attachment_contents(&chat.id, &queued.id)
+            .chat_message_attachment_contents("chat", "queued")
             .unwrap();
         assert_eq!(file[0].bytes(), &[0, 1, 255]);
-        let recovered = restored.show_document(&document.id).unwrap();
-        assert_eq!(recovered.body, document.body);
+        let recovered = restored.show_document("context").unwrap();
+        assert_eq!(recovered.body, "Kept body");
         assert_eq!(recovered.summary, None);
         let updated = restored
             .change_document(
-                &document.id,
+                "context",
                 DocumentPatch {
                     summary: Some(Some("Restored summary".into())),
                     ..Default::default()
