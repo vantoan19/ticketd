@@ -186,7 +186,7 @@ impl ChangeServer {
     fn tools(&self) -> Vec<ReadTool> {
         match self {
             Self::Development(adapter) => adapter.tools(),
-            Self::Remote(adapter) => adapter.adapter.change_tools(),
+            Self::Remote(adapter) => adapter.change_tools(),
         }
     }
 
@@ -554,6 +554,7 @@ impl ReadBroker {
                     Err(error) => unsent(error),
                     Ok(()) => {
                         let binding = pin.as_ref().map(|pin| pin.binding.clone());
+                        let kind = call.review.kind;
                         let first_permit = permit.clone();
                         let store = store.clone();
                         let first_effect = move |effect: &mut dyn FnMut()| {
@@ -615,11 +616,12 @@ impl ReadBroker {
                             }
                             (ChangeServer::Development(adapter), None) => {
                                 let sent = tokio::task::spawn_blocking(move || {
-                                    let reviewed = adapter.tools().iter().any(|current| {
-                                        current.connector == shape.connector
-                                            && current.tool == shape.tool
-                                            && current.input == shape.input
-                                    });
+                                    let reviewed = adapter.kind(shape.tool) == kind
+                                        && adapter.tools().iter().any(|current| {
+                                            current.connector == shape.connector
+                                                && current.tool == shape.tool
+                                                && current.input == shape.input
+                                        });
                                     if !reviewed {
                                         return Err(changed_tool());
                                     }

@@ -28,6 +28,7 @@ const TOKEN_TIMEOUT: Duration = Duration::from_secs(15);
 pub enum BrowserConnector {
     Linear,
     Notion,
+    Atlassian,
 }
 
 impl BrowserConnector {
@@ -36,6 +37,7 @@ impl BrowserConnector {
             PluginConnectorId::Github => Err(ConnectorFailure::UseGithubCli.into()),
             PluginConnectorId::Linear => Ok(Self::Linear),
             PluginConnectorId::Notion => Ok(Self::Notion),
+            PluginConnectorId::Atlassian => Ok(Self::Atlassian),
             PluginConnectorId::Development => Err(ConnectorFailure::NoSignIn.into()),
         }
     }
@@ -44,6 +46,7 @@ impl BrowserConnector {
         match self {
             Self::Linear => crate::Linear.prepare_browser().await,
             Self::Notion => crate::Notion.prepare_browser().await,
+            Self::Atlassian => crate::Atlassian.prepare_browser().await,
         }
     }
 
@@ -55,6 +58,7 @@ impl BrowserConnector {
         match self {
             Self::Linear => crate::Linear.check_browser(pending, grant).await,
             Self::Notion => crate::Notion.check_browser(pending, grant).await,
+            Self::Atlassian => crate::Atlassian.check_browser(pending, grant).await,
         }
     }
 }
@@ -252,6 +256,9 @@ impl BrowserSignIn {
                 | "consent_required"
                 | "interaction_required"
                 | "unauthorized_client" => BrowserSignInError::Denied,
+                "organization_policy_denied" if grant.resource == crate::Atlassian::ADDRESS => {
+                    BrowserSignInError::AdministratorApproval
+                }
                 _ => BrowserSignInError::UnexpectedReply,
             });
         }

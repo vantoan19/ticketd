@@ -51,8 +51,8 @@ impl GuardedClient {
         }
         let changed = self.inventory_changed.clone();
         stream
-            .map(move |event| {
-                if let Ok(event) = &event
+            .inspect(move |event| {
+                if let Ok(event) = event
                     && let Some(data) = &event.data
                     && let Ok(message) = serde_json::from_str::<RpcEnvelope<'_>>(data)
                     && let Some(method) = message.method
@@ -61,7 +61,6 @@ impl GuardedClient {
                 {
                     changed.store(true, Ordering::Release);
                 }
-                event
             })
             .boxed()
     }
@@ -183,6 +182,7 @@ impl StreamableHttpClient for GuardedClient {
                 Ok(response)
             }
             StreamableHttpPostResponse::Accepted => Ok(response),
+            _ => Err(std::io::Error::other(changed_tool()).into()),
         }
     }
 
@@ -263,7 +263,7 @@ pub(in crate::reads) struct WriteDispatch {
     status: Mutex<Option<(&'static str, Input)>>,
 }
 
-pub(in crate::reads) enum DispatchState {
+enum DispatchState {
     Waiting(FirstEffect),
     Started,
     Rejected(ReadError),

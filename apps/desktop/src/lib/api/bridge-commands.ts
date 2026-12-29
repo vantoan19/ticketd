@@ -550,6 +550,7 @@ export type BridgeCommand =
   | "set_ticket_document"
   | "set_ticket_tag_group_value"
   | "set_trashed"
+  | "share_linear_source_sign_in"
   | "show_document"
   | "show_note"
   | "show_plan"

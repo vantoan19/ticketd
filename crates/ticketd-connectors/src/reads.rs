@@ -1,5 +1,6 @@
 //! Authenticated Connector discovery, dispatch, and result pickup.
 
+pub(crate) mod atlassian;
 mod automation;
 pub use automation::AutomationConnector;
 mod changes;
@@ -681,11 +682,16 @@ impl ReadBroker {
             again,
             id,
         } = request;
-        let canonical = connector.trim().to_ascii_lowercase();
+        let requested = connector.trim();
+        let canonical = if self.servers.contains_key(requested) {
+            Cow::Borrowed(requested)
+        } else {
+            Cow::Owned(requested.to_ascii_lowercase())
+        };
         if let Some(shape) = self.changes.shape(&canonical, tool.trim()) {
             return self.change(admission, shape, id, input, set, again).await;
         }
-        let Some((connector, server)) = self.servers.get_key_value(canonical.as_str()) else {
+        let Some((connector, server)) = self.servers.get_key_value(canonical.as_ref()) else {
             admission.refuse(
                 "Connector",
                 "call",
@@ -920,7 +926,7 @@ impl ReadBroker {
             started_at,
             step: CallStep {
                 blocked: outcome.state == CallState::Blocked,
-                connector: shape.connector.into_owned(),
+                connector: shape.connector.to_string(),
                 tool: prepared.tool.into(),
                 target,
                 why: outcome.error.as_ref().map(|error| error.why.to_string()),
@@ -969,28 +975,22 @@ impl ReadBroker {
         id: Uuid,
         generation: String,
     ) -> Result<ReadPolicy, ReadError> {
-        let store = self.open_workspace.clone();
+        let broker = self.clone();
         let caller = admission.caller.clone();
         let server_snapshot = server.clone();
-        let broker = self.clone();
         let name = tool.tool;
         let connector = tool.connector.clone();
         let connector_name = connector.clone();
         let input = call.input.clone();
         let (setting, shape, asker) = tokio::task::spawn_blocking(move || {
-            let mut workspace = store().map_err(|_| ReadError::stopped())?;
-            let inventory = broker.reviewed_inventory(&workspace, &connector);
-            let mut settings = workspace
-                .review_connector_tools(&connector, &inventory)
-                .map_err(|_| ReadError::stopped())?;
-            let shape = inventory
-                .into_iter()
-                .find(|shape| shape.tool == name && shape.kind == ToolKind::Read)
+            let mut workspace = (broker.open_workspace)().map_err(|_| ReadError::stopped())?;
+            let (setting, shape) = broker
+                .review_selection(&mut workspace, &connector, name)
+                .map_err(|_| ReadError::stopped())?
                 .ok_or_else(|| server_snapshot.unavailable_policy(&workspace))?;
-            let setting = settings
-                .drain(..)
-                .find(|setting| setting.key.tool == name)
-                .ok_or_else(changed_tool)?;
+            if setting.key.kind != ToolKind::Read {
+                return Err(changed_tool());
+            }
             if caller.run_id.is_some()
                 && !caller
                     .automation_allowed(&workspace, &setting.key)
@@ -1021,7 +1021,7 @@ impl ReadBroker {
                     asker,
                     service: match connector_name.as_ref() {
                         linear::CONNECTOR => "Linear",
-                        _ => connector,
+                        _ => connector_name.as_ref(),
                     }
                     .into(),
                     action: format!("read with {}", name.replace('_', " ")),

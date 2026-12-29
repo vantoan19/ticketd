@@ -382,6 +382,7 @@ const automationConnectorToolSchema = automationConnectorToolKeySchema.extend({
   enabled: z.boolean(),
   blocked: z.boolean(),
   can_read_back: z.boolean(),
+  requested: z.boolean(),
 });
 const automationConnectorsSchema = z.array(
   z.object({
@@ -396,6 +397,8 @@ const automationConnectorsSchema = z.array(
       "unavailable",
     ]),
     selected: z.boolean(),
+    allowed_here: z.boolean(),
+    unavailable_tools: z.array(z.string()),
     tools: z.array(automationConnectorToolSchema),
   }),
 );
@@ -417,12 +420,14 @@ export const automationsClient = {
     connector: string,
     enabled: boolean,
     tool?: AutomationConnectorToolKey,
+    hereOnly = false,
   ): Promise<AutomationConnector[]> {
     return automationConnectorsSchema.parse(
       await invoke("automation_agent_choose_connector", {
         id,
         connector,
         enabled,
+        hereOnly,
         ...(tool && { tool: automationConnectorToolKeySchema.parse(tool) }),
       }),
     );

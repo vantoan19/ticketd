@@ -497,7 +497,15 @@ async fn a_hanging_read_leaves_the_workspace_and_other_connector_free() {
         .await
         .unwrap()
         .unwrap();
-    assert!(matches!(reply, AppReply::Success { output } if output["state"] == "not_made"));
+    assert!(
+        matches!(
+            &reply,
+            AppReply::Success { output }
+                if output["state"] == "not_made"
+                    && output["why"] == "The connection changed during this read."
+        ),
+        "unexpected disconnect result: {reply:?}"
+    );
 }
 
 async fn serve(listener: TcpListener, service: Arc<Service>) {

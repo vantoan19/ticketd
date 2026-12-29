@@ -94,6 +94,7 @@ pub struct ConnectorCredentials {
     reference: Uuid,
     browser: bool,
     tools: Vec<ToolShape>,
+    browser_workspace_id: Option<String>,
 }
 
 pub type LinearCredentials = ConnectorCredentials;
@@ -158,6 +159,7 @@ impl Workspace {
             reference,
             browser: saved.browser,
             tools,
+            browser_workspace_id: binding.browser_account.map(|account| account.workspace_id),
         })
     }
 }
@@ -169,6 +171,30 @@ impl ConnectorCredentials {
 
     pub fn tools(&self) -> &[ToolShape] {
         &self.tools
+    }
+
+    pub fn browser_workspace_id(&self) -> Option<&str> {
+        self.browser_workspace_id.as_deref()
+    }
+
+    /// An authenticated session probe proved that this grant can no longer be
+    /// used. Do not retire a replacement installed during the probe.
+    pub fn end_browser_sign_in(
+        &self,
+        previous: &ConnectorCredential,
+    ) -> Result<(), ConnectorCredentialError> {
+        if !self.browser || previous.reference != self.reference {
+            return Err(ConnectorCredentialError::SignInAgain);
+        }
+        let _entry = keys::lock_entry(&self.workspace, self.reference, Duration::from_secs(20))
+            .map_err(|_| RETRY_LATER)?;
+        self.check_current()?;
+        let mut stored = StoredBrowserGrant::parse(&self.keys.read(self.reference)?)?;
+        if previous.access_token() != stored.grant.access_token {
+            return Err(RETRY_LATER);
+        }
+        stored.ended = true;
+        self.store(&stored)
     }
 
     pub fn revision(&self) -> Uuid {

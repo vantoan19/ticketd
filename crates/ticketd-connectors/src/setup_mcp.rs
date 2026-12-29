@@ -37,6 +37,7 @@ pub(crate) async fn check_browser<T>(
         .await
         .map_err(|_| BrowserSignInError::Timeout)?
         .map_err(|error| match error {
+            SignInError::AdministratorApproval => BrowserSignInError::AdministratorApproval,
             SignInError::Refused => BrowserSignInError::Denied,
             SignInError::Timeout => BrowserSignInError::Timeout,
             SignInError::Unavailable | SignInError::RateLimited => BrowserSignInError::Unavailable,
