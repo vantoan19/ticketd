@@ -72,7 +72,7 @@ export function TodayPlanningConversation({
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      if (active && turn?.id === active.claim && !working) {
+      if (active?.claim && turn?.id === active.claim && !working) {
         setActive(undefined);
         if (turn?.state !== "finished" && turn?.state !== "dismissed") {
           setText((draft) => draft || active.draft.text);
