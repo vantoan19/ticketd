@@ -396,6 +396,7 @@ fn order_by(
         TicketOrder::Workflow => crate::statuses::workflow_order_sql(
             connection,
             filter.project.as_deref(),
+            filter.unlinked,
             &sorted.order,
         )?,
     })

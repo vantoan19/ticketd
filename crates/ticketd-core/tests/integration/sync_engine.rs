@@ -4589,7 +4589,8 @@ fn a_desktop_that_knows_no_status_field_or_agent_keeps_their_entries_through_its
     devices.settle([2, 0, 1]);
 
     let (_, written) = devices.remote_text(RemoteKind::Ticket, &id);
-    assert!(written.contains("\nformat: 20\n"), "{written}");
+    // An unlinked ticket may be holding a Workspace status that has not arrived yet.
+    assert!(written.contains("\nformat: 21\n"), "{written}");
     for line in ENTRIES.lines() {
         assert!(
             written.contains(&format!("\n{line}\n")),
@@ -4708,7 +4709,7 @@ fn the_two_status_lines_go_to_review_together() {
 }
 
 #[test]
-fn a_ticket_split_into_pages_says_format_20_when_it_has_entries() {
+fn a_ticket_split_into_pages_protects_an_unlinked_status_id() {
     let mut devices = Devices::new(&["Writer", "Reader"]);
     let writer = &mut devices.workspaces[0];
     let ticket = writer.create_ticket("Large verification report").unwrap();
@@ -4732,8 +4733,8 @@ fn a_ticket_split_into_pages_says_format_20_when_it_has_entries() {
     devices.sync(0);
 
     let (_, root) = devices.remote_text(RemoteKind::Ticket, &ticket.id);
-    // An older ticketd reads pages under format 13 only; this one it leaves alone.
-    assert!(root.starts_with("---\nkind: ticket\nformat: 20\n---\n"));
+    // Protect the root too, so an older ticketd cannot unpack and replace its record.
+    assert!(root.starts_with("---\nkind: ticket\nformat: 21\n---\n"));
     assert!(root.len() < 10_000);
     assert_eq!(devices.sync(1).skipped, 0);
     devices.workspaces[1]
@@ -4741,7 +4742,7 @@ fn a_ticket_split_into_pages_says_format_20_when_it_has_entries() {
         .unwrap();
     devices.sync(1);
     let (_, root) = devices.remote_text(RemoteKind::Ticket, &ticket.id);
-    assert!(root.starts_with("---\nkind: ticket\nformat: 20\n---\n"));
+    assert!(root.starts_with("---\nkind: ticket\nformat: 21\n---\n"));
 }
 
 #[test]

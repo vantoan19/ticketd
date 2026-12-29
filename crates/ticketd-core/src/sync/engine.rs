@@ -133,7 +133,7 @@ fn execute_remote_upload(
             remote,
             folder,
             payload.kind,
-            payload.local.has_ticket_entries(),
+            payload.local.ticket_entries_format(),
             &payload.text,
         )?
     {

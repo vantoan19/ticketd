@@ -4,7 +4,7 @@
 
 use ticketd_core::{
     FieldType, MarkdownExportSource, ProjectStatus, ProjectStatusEdit, ProjectStatuses, Status,
-    StatusPlace, SyncKind, SyncValue, TicketPatch, TicketTagColor, Workspace,
+    StatusPlace, SyncKind, SyncRecord, SyncValue, TicketPatch, TicketTagColor, Workspace,
     sync::{
         SyncChoice, SyncResolution,
         remote::{RemoteKey, RemoteKind, RemoteStorage},
@@ -455,6 +455,162 @@ fn a_ticket_that_arrives_before_its_status_shows_its_kind_and_waits() {
         .unwrap();
     two.settle(FIRST);
     two.assert_same(&[(&ticket, is(Status::InProgress, "Drafting"))]);
+}
+
+#[test]
+fn workspace_status_files_protect_explicit_ids_and_reconcile_out_of_order() {
+    let mut two = two();
+    let ws = &mut two.devices.workspaces[0];
+    let plain = ws.create_ticket("Implicit default").unwrap();
+    ws.add_workspace_status("Drafting", Status::InProgress, TicketTagColor::Teal, None)
+        .unwrap();
+    let statuses = ws
+        .add_workspace_status("Awaiting", Status::InReview, TicketTagColor::Purple, None)
+        .unwrap();
+    let ticket = ws.create_ticket("Explicit status").unwrap();
+    ws.change_ticket(&ticket.reference, named("Drafting"))
+        .unwrap();
+    two.devices.sync(0);
+
+    let key = RemoteKey::new(RemoteKind::Ticket, &ticket.id);
+    let (version, bytes) = two.devices.desks.file(&key);
+    let written = String::from_utf8(bytes).unwrap();
+    assert!(written.contains("\nformat: 21\n"), "{written}");
+    assert!(written.contains("\nstatus: \"In progress\"\n"), "{written}");
+    assert!(written.contains("\nproject_status: "), "{written}");
+    assert!(!written.contains("\nproject: "), "{written}");
+    let (_, bytes) = two
+        .devices
+        .desks
+        .file(&RemoteKey::new(RemoteKind::Ticket, &plain.id));
+    assert!(String::from_utf8(bytes).unwrap().contains("\nformat: 1\n"));
+
+    let definition_keys: Vec<_> = statuses
+        .statuses
+        .into_iter()
+        .filter_map(|status| status.id)
+        .map(|id| RemoteKey::new(RemoteKind::ProjectStatus, id))
+        .collect();
+    for definition in &definition_keys {
+        let (_, bytes) = two.devices.desks.file(definition);
+        let definition = String::from_utf8(bytes).unwrap();
+        assert!(definition.contains("\nformat: 21\n"), "{definition}");
+        assert!(definition.contains("\nworkspace: true\n"), "{definition}");
+        assert!(!definition.contains("\nproject: "), "{definition}");
+    }
+    two.devices.remote.omit_from_next_listing(&definition_keys);
+    assert_eq!(two.devices.sync(1).uploaded, 0);
+    assert_eq!(two.shown(1, &ticket.reference), (Status::InProgress, None));
+    two.devices.sync(1);
+    assert_eq!(
+        two.shown(1, &ticket.reference),
+        is(Status::InProgress, "Drafting")
+    );
+    assert_eq!(two.devices.desks.file(&key).0, version);
+
+    let handwritten = written
+        .lines()
+        .filter(|line| !line.starts_with("project_status: "))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replace("status: \"In progress\"", "status: aWaItInG");
+    two.devices
+        .remote
+        .write(
+            &two.devices.folder,
+            &key,
+            "Explicit status.md",
+            Some(&version),
+            &mut std::io::Cursor::new(handwritten),
+        )
+        .unwrap();
+    two.settle([1, 0]);
+    assert_eq!(
+        two.shown(0, &ticket.reference),
+        is(Status::InReview, "Awaiting")
+    );
+    assert_eq!(
+        two.shown(1, &ticket.reference),
+        is(Status::InReview, "Awaiting")
+    );
+}
+
+#[test]
+fn legacy_statuses_without_a_project_stay_dormant() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let ticket = workspace.create_ticket("Unlinked ticket").unwrap();
+    let file = "---\nkind: project_status\nformat: 1\nid: \"b2fea2ab-1292-4124-9b17-8b8a57b8ab10\"\nname: \"Draft\"\nstatus_kind: \"Todo\"\ncolor: \"teal\"\nposition: \"1\"\ndefault: true\ntrashed: false\n---\n";
+    let legacy = SyncRecord::parse(file).unwrap();
+    workspace.apply_sync_record(&legacy).unwrap();
+    assert!(!workspace.workspace_statuses().unwrap().own);
+    assert!(
+        workspace
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .project_status
+            .is_none()
+    );
+    let malformed = file.replace(
+        "format: 1",
+        "format: 21\nworkspace: true\nproject: \"bad-project-id\"",
+    );
+    assert!(SyncRecord::parse(&malformed).is_err());
+    let conflicting = malformed.replace("bad-project-id", "b3dbc4f4-cbc0-4fa5-9609-a57aef750592");
+    assert!(SyncRecord::parse(&conflicting).is_err());
+}
+
+#[test]
+fn restored_workspace_statuses_keep_their_ids_and_export_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&database).unwrap();
+    let statuses = workspace
+        .add_workspace_status("Drafting", Status::InProgress, TicketTagColor::Teal, None)
+        .unwrap();
+    let id = statuses
+        .statuses
+        .into_iter()
+        .find(|status| status.name == "Drafting")
+        .unwrap()
+        .id
+        .unwrap();
+    let ticket = workspace.create_ticket("Film the reel").unwrap();
+    workspace
+        .change_ticket(&ticket.reference, named("Drafting"))
+        .unwrap();
+    let backup = dir.path().join("before-deletion.sqlite3");
+    workspace.backup(&backup).unwrap();
+    workspace
+        .delete_workspace_status("Drafting", Some("In progress"), None)
+        .unwrap();
+    drop(workspace);
+    Workspace::restore(&database, &backup).unwrap();
+    let workspace = Workspace::open(database).unwrap();
+    assert_eq!(
+        workspace
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .project_status
+            .unwrap()
+            .id,
+        id
+    );
+    let export = workspace.export().unwrap();
+    let definition = export["project_statuses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id)
+        .unwrap();
+    assert!(definition["project_id"].is_null());
+    assert_eq!(definition["name"], "Drafting");
+    let markdown = workspace.ticket_export_markdown(&ticket.reference).unwrap();
+    assert!(
+        markdown.contains("project_status: \"Drafting\""),
+        "{markdown}"
+    );
+    assert!(!markdown.contains(&id), "{markdown}");
 }
 
 #[test]

@@ -3,8 +3,8 @@
 #![allow(clippy::unwrap_used)] // Setup that fails must fail the test.
 
 use ticketd_core::{
-    Status, TicketFilter, TicketOrder, TicketPatch, TicketTagColor, Workspace, WriteRequest,
-    WriteResult,
+    ProjectStatusEdit, RecordKind, Status, TicketFilter, TicketOrder, TicketPatch, TicketTagColor,
+    Workspace, WriteRequest, WriteResult,
 };
 
 struct World {
@@ -72,6 +72,169 @@ fn kind(status: Status) -> TicketPatch {
         status: Some(status),
         ..Default::default()
     }
+}
+
+#[test]
+fn workspace_statuses_show_on_unlinked_tickets_and_can_be_filtered() {
+    let mut world = world();
+    let ticket = world.create("Outside", false);
+    world.set(&ticket, kind(Status::InProgress));
+    let before = world.workspace.show_ticket(&ticket).unwrap();
+    let statuses = world
+        .workspace
+        .add_workspace_status("Drafting", Status::InProgress, TicketTagColor::Teal, None)
+        .unwrap();
+    let drafting = statuses
+        .statuses
+        .iter()
+        .find(|status| status.name == "Drafting")
+        .unwrap();
+    let shown = world.workspace.show_ticket(&ticket).unwrap();
+    assert_eq!(shown.updated_at, before.updated_at);
+    assert_eq!(shown.project_status.unwrap().name, "In progress");
+    world.set(
+        &ticket,
+        TicketPatch {
+            project_status: Some("dRaFtInG".into()),
+            ..Default::default()
+        },
+    );
+
+    let mut filter = TicketFilter {
+        unlinked: true,
+        ..Default::default()
+    };
+    world
+        .workspace
+        .filter_status(&mut filter, "Drafting")
+        .unwrap();
+    assert_eq!(
+        world.workspace.find_ticket_rows(&filter).unwrap()[0].reference,
+        ticket
+    );
+    let (counts, by_status) = world.workspace.count_board(&filter).unwrap();
+    assert_eq!(counts.in_progress, 1);
+    assert_eq!(by_status.get(drafting.id.as_ref().unwrap()), Some(&1));
+}
+
+#[test]
+fn workspace_statuses_carry_by_name_across_scopes_and_return_after_restoring() {
+    let mut world = world();
+    let workspace_id = world
+        .workspace
+        .add_workspace_status("Drafting", Status::InProgress, TicketTagColor::Teal, None)
+        .unwrap()
+        .statuses
+        .into_iter()
+        .find(|status| status.name == "Drafting")
+        .unwrap()
+        .id
+        .unwrap();
+    let project_id = world.add("Drafting", Status::InProgress);
+    let ticket = world.create("Film the reel", false);
+    world.set(
+        &ticket,
+        TicketPatch {
+            project_status: Some(workspace_id.clone()),
+            ..Default::default()
+        },
+    );
+    let shown = |world: &World| {
+        world
+            .workspace
+            .show_ticket(&ticket)
+            .unwrap()
+            .project_status
+            .unwrap()
+            .id
+    };
+    let project = world.project.clone();
+    world.set(
+        &ticket,
+        TicketPatch {
+            project_id: Some(Some(project)),
+            ..Default::default()
+        },
+    );
+    assert_eq!(shown(&world), project_id);
+    world.set(
+        &ticket,
+        TicketPatch {
+            project_id: Some(None),
+            ..Default::default()
+        },
+    );
+    assert_eq!(shown(&world), workspace_id);
+
+    world.set(&ticket, kind(Status::Done));
+    let versions = world
+        .workspace
+        .versions(RecordKind::Ticket, &ticket)
+        .unwrap();
+    world.workspace.restore_version(versions[0].id).unwrap();
+    assert_eq!(shown(&world), workspace_id);
+    let canonical = world.create("Film the reel from the brief", false);
+    world
+        .workspace
+        .mark_duplicate(&ticket, &canonical, None)
+        .unwrap();
+    assert_eq!(
+        world.workspace.show_ticket(&ticket).unwrap().status,
+        Status::Duplicate
+    );
+    world.workspace.remove_duplicate(&ticket, None).unwrap();
+    assert_eq!(shown(&world), workspace_id);
+}
+
+#[test]
+fn workspace_default_pins_existing_tickets_and_deletion_moves_trash_too() {
+    let mut world = world();
+    let earlier = world.create("Earlier", false);
+    world
+        .workspace
+        .add_workspace_status("Next", Status::Todo, TicketTagColor::Teal, None)
+        .unwrap();
+    world
+        .workspace
+        .edit_workspace_status(
+            "Next",
+            ProjectStatusEdit {
+                default: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let next = world.create("Next ticket", false);
+    let shown = |world: &World, reference: &str| {
+        world
+            .workspace
+            .show_ticket(reference)
+            .unwrap()
+            .project_status
+            .unwrap()
+            .name
+    };
+    assert_eq!(shown(&world, &earlier), "Todo");
+    assert_eq!(shown(&world, &next), "Next");
+    world.workspace.set_trashed(&next, true, None).unwrap();
+    let preview = world
+        .workspace
+        .preview_workspace_status_delete("Next", Some("Todo"))
+        .unwrap();
+    assert_eq!((preview.tickets, preview.trashed_tickets), (1, 1));
+    let removal = world
+        .workspace
+        .delete_workspace_status("Next", Some("Todo"), None)
+        .unwrap();
+    assert!(
+        world
+            .workspace
+            .undo_workspace_status_removal(&removal)
+            .unwrap()
+            .is_empty()
+    );
+    world.workspace.set_trashed(&next, false, None).unwrap();
+    assert_eq!(shown(&world, &next), "Next");
 }
 
 #[test]

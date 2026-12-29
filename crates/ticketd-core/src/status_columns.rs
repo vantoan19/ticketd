@@ -43,7 +43,7 @@ pub(crate) fn condition(
         let found = read
             .query_row([id], |row| {
                 Ok((
-                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, bool>(2)?,
                 ))
@@ -54,11 +54,15 @@ pub(crate) fn condition(
         };
         // A ticket that names only its kind shows the kind's default.
         any.push(if default {
-            "(t.status = ? AND t.project_id = ? AND (t.project_status_id = ? OR t.project_status_id IS NULL))"
+            "(t.status = ? AND t.project_id IS ? AND (t.project_status_id = ? OR t.project_status_id IS NULL))"
         } else {
-            "(t.status = ? AND t.project_id = ? AND t.project_status_id = ?)"
+            "(t.status = ? AND t.project_id IS ? AND t.project_status_id = ?)"
         });
-        values.extend([kind.into(), project.into(), id.clone().into()]);
+        values.extend([
+            kind.into(),
+            project.map_or(Value::Null, Value::from),
+            id.clone().into(),
+        ]);
     }
     Ok(match any.as_slice() {
         [] => (" AND 0".into(), values),
@@ -67,17 +71,25 @@ pub(crate) fn condition(
     })
 }
 
-/// Every Project's own statuses in order, by Project.
-fn columns(connection: &Connection) -> Result<BTreeMap<String, Vec<ProjectStatusColumn>>, Error> {
+/// Named status columns in order, by owner. A NULL owner is the Workspace.
+fn columns(
+    connection: &Connection,
+    owner: Option<Option<&str>>,
+) -> Result<BTreeMap<Option<String>, Vec<ProjectStatusColumn>>, Error> {
+    let scope = if owner.is_some() {
+        " AND s.project_id IS ?1"
+    } else {
+        ""
+    };
     let mut statement = connection.prepare_cached(&format!(
         "SELECT s.project_id, s.id, s.name, s.kind, s.color, s.id IS {}
-           FROM project_statuses s WHERE s.trashed = 0 ORDER BY s.project_id, s.position, s.id",
+           FROM project_statuses s WHERE s.trashed = 0{scope} ORDER BY s.project_id, s.position, s.id",
         default_sql("s.project_id", "s.kind")
     ))?;
     let rows = statement
-        .query_map([], |row| {
+        .query_map(params_from_iter(owner), |row| {
             Ok((
-                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, String>(3)?,
@@ -107,7 +119,21 @@ impl Workspace {
     pub fn project_status_columns(
         &self,
     ) -> Result<BTreeMap<String, Vec<ProjectStatusColumn>>, Error> {
-        crate::read_scope::run(&self.connection, columns)
+        crate::read_scope::run(&self.connection, |connection| {
+            Ok(columns(connection, None)?
+                .into_iter()
+                .filter_map(|(owner, rows)| owner.map(|project| (project, rows)))
+                .collect())
+        })
+    }
+
+    /// The Workspace's named statuses, in Board column order.
+    pub fn workspace_status_columns(&self) -> Result<Vec<ProjectStatusColumn>, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            Ok(columns(connection, Some(None))?
+                .remove(&None)
+                .unwrap_or_default())
+        })
     }
 
     /// [`Workspace::count_tickets`], and when the filter names one Project that has its
@@ -118,9 +144,11 @@ impl Workspace {
     ) -> Result<(StatusCounts, BTreeMap<String, u64>), Error> {
         self.read(|workspace| {
             let mut shown = BTreeMap::new();
-            let own = match &filter.project {
-                Some(project) => columns(&workspace.connection)?.remove(project),
-                None => None,
+            let own = if filter.project.is_some() || filter.unlinked {
+                columns(&workspace.connection, Some(filter.project.as_deref()))?
+                    .remove(&filter.project)
+            } else {
+                None
             };
             let Some(own) = own else {
                 return Ok((workspace.count_tickets(filter)?, shown));
@@ -164,17 +192,10 @@ impl Workspace {
             filter.status = Some(kind);
             return Ok(());
         }
-        let own = self.project_status_columns()?;
-        let in_reach = || {
-            own.iter()
-                .filter(|(project, _)| {
-                    filter
-                        .project
-                        .as_ref()
-                        .is_none_or(|wanted| wanted == *project)
-                })
-                .flat_map(|(_, statuses)| statuses)
-        };
+        let owner =
+            (filter.project.is_some() || filter.unlinked).then_some(filter.project.as_deref());
+        let own = columns(&self.connection, owner)?;
+        let in_reach = || own.values().flatten();
         let lower = text.trim().to_lowercase();
         let ids: Vec<String> = in_reach()
             .filter(|status| status.id == text || status.name.to_lowercase() == lower)

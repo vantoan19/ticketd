@@ -1,8 +1,8 @@
-//! Project statuses (ADR 0069): the statuses a Project owns, and the pair a ticket keeps.
+//! Named statuses owned by the Workspace or one Project, and the pair a ticket keeps.
 //!
 //! `tickets.status` is the kind and `tickets.project_status_id` names one of the
-//! Project's statuses of that kind. An empty ID shows the default of the kind, so a
-//! Project's first statuses rewrite no ticket. [`shown_sql`] is the one definition of
+//! statuses of that kind in its scope. An empty ID shows the default of the kind, so
+//! the first statuses in a scope rewrite no ticket. [`shown_sql`] is the one definition of
 //! the status a ticket shows, and [`write`] and [`set_project`] are the two writes that
 //! keep the pair valid. The database refuses any other pair.
 
@@ -15,7 +15,7 @@ use crate::events::{self, Acting};
 use crate::format::named::Migration;
 use crate::format::{ChangeToken::Moves, Storage, Table};
 use crate::ordered_names::{self, GAP};
-use crate::sync_files::{SyncRecord, SyncValue};
+use crate::sync_files::{SyncRecord, SyncValue, WORKSPACE_STATUS_OWNER};
 use crate::write_scope::{self, WriteScope};
 use crate::{
     Error, Status, TicketTagColor, Workspace, automations, history, inbox, projects, source,
@@ -27,6 +27,11 @@ const TICKETS: Table = Table::exported(
     Moves,
 )
 .legacy_export_order(29);
+const DEFINITIONS: Table = Table::exported(
+    "project_statuses",
+    "id, project_id, name, kind, color, position, is_default, trashed",
+    Moves,
+);
 const HISTORY: Table = Table::exported(
     "ticket_history",
     "number, ticket_id, kind, from_value, to_value, timestamp, editing_agent, origin_id, sync_snapshot, from_status_id, to_status_id",
@@ -47,15 +52,7 @@ pub(crate) const STORAGE: Storage = Storage {
             id: "statuses.project-statuses",
             requires: &[],
             apply: migrate,
-            tables: &[
-                Table::exported(
-                    "project_statuses",
-                    "id, project_id, name, kind, color, position, is_default, trashed",
-                    Moves,
-                ),
-                TICKETS,
-                HISTORY,
-            ],
+            tables: &[DEFINITIONS, TICKETS, HISTORY],
         },
         Migration {
             id: "statuses.sync",
@@ -68,6 +65,12 @@ pub(crate) const STORAGE: Storage = Storage {
             requires: &["statuses.project-statuses"],
             apply: migrate_origin_ids,
             tables: &[ORIGINS],
+        },
+        Migration {
+            id: "statuses.workspace-statuses",
+            requires: &["statuses.record-origin-ids", "statuses.sync"],
+            apply: migrate_workspace_statuses,
+            tables: &[DEFINITIONS],
         },
     ],
 };
@@ -100,8 +103,12 @@ fn migrate_origin_ids(connection: &Transaction<'_>) -> Result<(), Error> {
 /// The default status of `kind` in `project`, both SQL expressions: empty when the
 /// Project has none, so the built-in status applies.
 pub(crate) fn default_sql(project: &str, kind: &str) -> String {
+    default_in_scope_sql(project, kind, "IS")
+}
+
+fn default_in_scope_sql(project: &str, kind: &str, comparison: &str) -> String {
     format!(
-        "(SELECT ps_d.id FROM project_statuses ps_d WHERE ps_d.project_id = {project} \
+        "(SELECT ps_d.id FROM project_statuses ps_d WHERE ps_d.project_id {comparison} {project} \
          AND ps_d.kind = {kind} AND ps_d.trashed = 0 \
          ORDER BY ps_d.is_default DESC, ps_d.position, ps_d.id LIMIT 1)"
     )
@@ -130,16 +137,15 @@ pub(crate) fn ref_sql(row: &str) -> String {
 pub(crate) fn workflow_order_sql(
     connection: &Connection,
     project: Option<&str>,
+    unlinked: bool,
     inside_kind: &str,
 ) -> Result<String, Error> {
-    let own = match project {
-        Some(project) => connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM project_statuses WHERE project_id = ?1 AND trashed = 0)",
+    let own = (project.is_some() || unlinked)
+        && connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM project_statuses WHERE project_id IS ?1 AND trashed = 0)",
             [project],
             |row| row.get(0),
-        )?,
-        None => false,
-    };
+        )?;
     let inside = if own {
         let shown = shown_sql("t");
         format!(
@@ -175,9 +181,65 @@ fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
     ] {
         crate::format::add_column_if_missing(connection, table, column, "TEXT")?;
     }
+    migrate_ticket_rules(connection, false)?;
+    connection.execute_batch(
+        "DROP VIEW IF EXISTS visible_ticket_history;
+         CREATE VIEW visible_ticket_history AS
+         SELECT h.number, h.ticket_id, h.kind, h.from_value, h.to_value, h.timestamp,
+                h.editing_agent, CASE WHEN h.sync_snapshot = 0 THEN h.origin_id END AS origin_id,
+                h.from_status_id, h.to_status_id
+           FROM ticket_history h
+          WHERE h.sync_snapshot = 0 OR NOT EXISTS (
+                SELECT 1 FROM record_origins o WHERE o.id = h.origin_id AND o.kind = 'status'
+                 AND o.ticket_id = h.ticket_id AND o.to_status = h.to_value)
+         UNION ALL
+         SELECT -o.rowid, o.ticket_id, 'status', o.from_status, o.to_status, o.created_at,
+                NULL, o.id, NULL, NULL
+           FROM record_origins o WHERE o.kind = 'status'
+            AND NOT EXISTS (SELECT 1 FROM ticket_history h WHERE h.origin_id = o.id AND h.sync_snapshot = 0);",
+    )?;
+    // The upload mark names every ticket column.
+    crate::sync::capture::migrate_unchanged_tickets(connection)?;
+    Ok(())
+}
+
+fn migrate_workspace_statuses(connection: &Transaction<'_>) -> Result<(), Error> {
+    connection.execute_batch(
+        "DROP TRIGGER ticket_status_pair_insert;
+         DROP TRIGGER ticket_status_pair_update;
+         DROP TRIGGER workspace_event_ticket_status_changed;
+         DROP TRIGGER record_version_ticket;
+         CREATE TABLE workspace_and_project_statuses (
+            id TEXT NOT NULL PRIMARY KEY,
+            project_id TEXT,
+            name TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK (kind IN ('Todo', 'In progress', 'In review', 'Done', 'Canceled')),
+            color TEXT NOT NULL,
+            position INTEGER NOT NULL,
+            is_default INTEGER NOT NULL DEFAULT 0,
+            trashed INTEGER NOT NULL DEFAULT 0);
+         INSERT INTO workspace_and_project_statuses (id, project_id, name, kind, color, position, is_default, trashed)
+         SELECT id, project_id, name, kind, color, position, is_default, trashed FROM project_statuses;
+         DROP TABLE project_statuses;
+         ALTER TABLE workspace_and_project_statuses RENAME TO project_statuses;
+         CREATE INDEX project_statuses_by_kind ON project_statuses(project_id, kind);",
+    )?;
+    crate::sync::migrate_project_status_capture(connection)?;
+    migrate_ticket_rules(connection, true)
+}
+
+fn migrate_ticket_rules(connection: &Transaction<'_>, workspace: bool) -> Result<(), Error> {
     // A move within a kind is a change too; writing the ID a ticket already shows, and
     // the ID a Project move gives it, are not.
-    let (old, new) = (shown_sql("OLD"), shown_sql("NEW"));
+    let shown = |row: &str| {
+        if workspace {
+            return shown_sql(row);
+        }
+        let default =
+            default_in_scope_sql(&format!("{row}.project_id"), &format!("{row}.status"), "=");
+        format!("COALESCE({row}.project_status_id, {default})")
+    };
+    let (old, new) = (shown("OLD"), shown("NEW"));
     let moved = format!("(OLD.project_id IS NEW.project_id AND {old} IS NOT {new})");
     let status = format!("(OLD.status IS NOT NEW.status OR {moved})");
     let values = |row: &str, shown: &str| {
@@ -218,25 +280,8 @@ fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
                  || CASE WHEN {status} THEN 'status ' ELSE '' END
                  || CASE WHEN OLD.trashed IS NOT NEW.trashed THEN 'trashed' ELSE '' END),
                  OLD.title, OLD.body, OLD.status, {old}, OLD.trashed, (SELECT origin FROM sync_capture));
-         END;
-
-         DROP VIEW IF EXISTS visible_ticket_history;
-         CREATE VIEW visible_ticket_history AS
-         SELECT h.number, h.ticket_id, h.kind, h.from_value, h.to_value, h.timestamp,
-                h.editing_agent, CASE WHEN h.sync_snapshot = 0 THEN h.origin_id END AS origin_id,
-                h.from_status_id, h.to_status_id
-           FROM ticket_history h
-          WHERE h.sync_snapshot = 0 OR NOT EXISTS (
-                SELECT 1 FROM record_origins o WHERE o.id = h.origin_id AND o.kind = 'status'
-                 AND o.ticket_id = h.ticket_id AND o.to_status = h.to_value)
-         UNION ALL
-         SELECT -o.rowid, o.ticket_id, 'status', o.from_status, o.to_status, o.created_at,
-                NULL, o.id, NULL, NULL
-           FROM record_origins o WHERE o.kind = 'status'
-            AND NOT EXISTS (SELECT 1 FROM ticket_history h WHERE h.origin_id = o.id AND h.sync_snapshot = 0);"
+         END;"
     ))?;
-    // The upload mark names every ticket column.
-    crate::sync::capture::migrate_unchanged_tickets(connection)?;
     Ok(())
 }
 
@@ -288,6 +333,16 @@ pub struct ProjectStatusRemovalPreview {
     /// The Automations on this computer that the deletion would switch off.
     pub automations: u64,
     pub suggested: Option<ProjectStatusRef>,
+}
+
+/// Tickets and Automations affected by an edit or deletion of a named status.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StatusChangePreview {
+    /// All affected tickets, including those in Trash.
+    pub tickets: u64,
+    pub trashed_tickets: u64,
+    pub automations: u64,
+    pub target: Option<ProjectStatusRef>,
 }
 
 /// A deleted status and the tickets it moved: what Undo needs.
@@ -343,10 +398,10 @@ struct Row {
 }
 
 /// The Project's own statuses, in order.
-fn rows(connection: &Connection, project_id: &str) -> Result<Vec<Row>, Error> {
+fn rows(connection: &Connection, project_id: Option<&str>) -> Result<Vec<Row>, Error> {
     let mut statement = connection.prepare_cached(
         "SELECT id, name, kind, color, position, is_default FROM project_statuses
-          WHERE project_id = ?1 AND trashed = 0 ORDER BY position, id",
+          WHERE project_id IS ?1 AND trashed = 0 ORDER BY position, id",
     )?;
     let rows = statement
         .query_map([project_id], |row| {
@@ -475,9 +530,6 @@ pub(crate) fn carried(
     project_id: Option<&str>,
     kind: Status,
 ) -> Result<Option<String>, Error> {
-    let Some(project_id) = project_id else {
-        return Ok(None);
-    };
     let name = match from {
         Some(from) => connection
             .prepare_cached("SELECT name FROM project_statuses WHERE id = ?1")?
@@ -495,7 +547,7 @@ pub(crate) fn carried(
         .or_else(|| own.iter().find(|row| row.name.to_lowercase() == name));
     match same {
         Some(row) => Ok(Some(row.id.clone())),
-        None => default_of(connection, Some(project_id), kind),
+        None => default_of(connection, project_id, kind),
     }
 }
 
@@ -561,10 +613,7 @@ pub(crate) fn resolve(
     project_id: Option<&str>,
     text: &str,
 ) -> Result<Named, Error> {
-    let own = match project_id {
-        Some(project_id) => rows(connection, project_id)?,
-        None => Vec::new(),
-    };
+    let own = rows(connection, project_id)?;
     if let Some(row) = find(&own, text)? {
         return Ok(Named::Status {
             id: row.id.clone(),
@@ -595,9 +644,6 @@ pub(crate) fn named(
     project_id: Option<&str>,
     name: &str,
 ) -> Result<Option<String>, Error> {
-    let Some(project_id) = project_id else {
-        return Ok(None);
-    };
     Ok(find(&rows(connection, project_id)?, name)?.map(|row| row.id.clone()))
 }
 
@@ -630,26 +676,33 @@ fn find<'a>(rows: &'a [Row], text: &str) -> Result<Option<&'a Row>, Error> {
     Ok(first)
 }
 
-fn required<'a>(rows: &'a [Row], text: &str) -> Result<&'a Row, Error> {
+fn required<'a>(rows: &'a [Row], text: &str, project_id: Option<&str>) -> Result<&'a Row, Error> {
     find(rows, text)?.ok_or_else(|| {
         let choices: Vec<_> = rows.iter().map(|row| row.name.as_str()).collect();
         let choices = choices.join(", ");
-        // The list shows the built-in status of a kind the Project has none of.
+        let owner = if project_id.is_some() { "this Project" } else { "the Workspace" };
+        // A kind with no definition uses its built-in status.
         if let Some(kind) = Status::parse_loose(text.trim())
             && rows.iter().all(|row| row.kind != kind)
         {
             return Error::ProjectStatus(format!(
-                "'{kind}' is built in, so it isn't one of this Project's own statuses; choose one of: {choices}"
+                "'{kind}' is built in, so it isn't one of {owner}'s own statuses; choose one of: {choices}"
             ));
         }
         Error::ProjectStatus(format!(
-            "'{text}' is not a status of this Project; choose one of: {choices}"
+            "'{text}' is not a status of {owner}; choose one of: {choices}"
         ))
     })
 }
 
 /// The trimmed name, if a status of `kind` other than `id` may have it.
-fn valid_name(rows: &[Row], id: &str, name: &str, kind: Status) -> Result<String, Error> {
+fn valid_name(
+    rows: &[Row],
+    id: &str,
+    name: &str,
+    kind: Status,
+    project_id: Option<&str>,
+) -> Result<String, Error> {
     let refuse = |why: String| Err(Error::ProjectStatus(why));
     let name = ordered_names::trimmed("status", name, None).map_err(Error::ProjectStatus)?;
     if let Some(other) = Status::parse_loose(name).filter(|other| *other != kind) {
@@ -662,9 +715,37 @@ fn valid_name(rows: &[Row], id: &str, name: &str, kind: Status) -> Result<String
         .iter()
         .any(|row| row.id != id && row.name.to_lowercase() == lower)
     {
-        return refuse(format!("this Project already has a status named '{name}'"));
+        let owner = if project_id.is_some() {
+            "this Project"
+        } else {
+            "the Workspace"
+        };
+        return refuse(format!("{owner} already has a status named '{name}'"));
     }
     Ok(name.to_owned())
+}
+
+fn edit_values(
+    all: &[Row],
+    row: &Row,
+    edit: &ProjectStatusEdit,
+    project_id: Option<&str>,
+) -> Result<(Status, String), Error> {
+    let kind = edit.kind.unwrap_or(row.kind);
+    valid_kind(kind)?;
+    // A status whose name another desktop also gave stays editable.
+    let name = if edit.name.is_none() && kind == row.kind {
+        row.name.clone()
+    } else {
+        valid_name(
+            all,
+            &row.id,
+            edit.name.as_deref().unwrap_or(&row.name),
+            kind,
+            project_id,
+        )?
+    };
+    Ok((kind, name))
 }
 
 fn valid_kind(kind: Status) -> Result<(), Error> {
@@ -678,7 +759,7 @@ fn valid_kind(kind: Status) -> Result<(), Error> {
 
 fn insert(
     connection: &Connection,
-    project_id: &str,
+    project_id: Option<&str>,
     row: &Row,
     on_conflict: &str,
 ) -> Result<(), Error> {
@@ -713,8 +794,11 @@ const BUILT_IN: [(Status, TicketTagColor); 5] = [
 
 /// The ID of one of the four statuses a first change creates: the same on every
 /// desktop, so that two that customize one Project apart make the same rows.
-fn first_id(project_id: &str, kind: Status) -> String {
-    let name = format!("project_status:{project_id}:{kind}");
+fn first_id(project_id: Option<&str>, kind: Status) -> String {
+    let name = match project_id {
+        Some(project_id) => format!("project_status:{project_id}:{kind}"),
+        None => format!("workspace_status:{kind}"),
+    };
     Uuid::new_v5(&Uuid::NAMESPACE_OID, name.as_bytes()).to_string()
 }
 
@@ -722,8 +806,11 @@ fn first_id(project_id: &str, kind: Status) -> String {
 /// common ancestor of two desktops that each made it.
 pub(crate) fn first_record(local: &SyncRecord) -> Option<SyncRecord> {
     let text = |value: &str| SyncValue::Text(value.to_owned());
-    let project = match local.fields.get("project") {
-        Some(SyncValue::Text(project)) => project,
+    let (project, owner) = match local.fields.get("project") {
+        Some(SyncValue::Text(project)) => (Some(project.as_str()), ("project", text(project))),
+        None if local.fields.get(WORKSPACE_STATUS_OWNER) == Some(&SyncValue::Flag(true)) => {
+            (None, (WORKSPACE_STATUS_OWNER, SyncValue::Flag(true)))
+        }
         _ => return None,
     };
     let row = first_rows(project)
@@ -733,7 +820,6 @@ pub(crate) fn first_record(local: &SyncRecord) -> Option<SyncRecord> {
         kind: local.kind,
         id: row.id,
         fields: [
-            ("project", text(project)),
             ("name", text(&row.name)),
             ("status_kind", text(&row.kind.to_string())),
             ("color", text(row.color.as_str())),
@@ -742,6 +828,7 @@ pub(crate) fn first_record(local: &SyncRecord) -> Option<SyncRecord> {
             ("trashed", SyncValue::Flag(false)),
         ]
         .into_iter()
+        .chain([owner])
         .map(|(name, value)| (name.to_owned(), value))
         .collect(),
         parts: Vec::new(),
@@ -749,7 +836,7 @@ pub(crate) fn first_record(local: &SyncRecord) -> Option<SyncRecord> {
 }
 
 /// The four statuses a Project's first change gives it.
-fn first_rows(project_id: &str) -> Vec<Row> {
+fn first_rows(project_id: Option<&str>) -> Vec<Row> {
     (1..)
         .zip(BUILT_IN.into_iter().take(4))
         .map(|(index, (kind, color))| Row {
@@ -764,8 +851,10 @@ fn first_rows(project_id: &str) -> Vec<Row> {
 }
 
 /// The Project's statuses, creating them first if this is its first change.
-fn own_rows(connection: &Connection, project_id: &str) -> Result<Vec<Row>, Error> {
-    projects::ensure_active(connection, project_id)?;
+fn own_rows(connection: &Connection, project_id: Option<&str>) -> Result<Vec<Row>, Error> {
+    if let Some(project_id) = project_id {
+        projects::ensure_active(connection, project_id)?;
+    }
     let existing = rows(connection, project_id)?;
     if !existing.is_empty() {
         return Ok(existing);
@@ -788,7 +877,7 @@ fn own_rows(connection: &Connection, project_id: &str) -> Result<Vec<Row>, Error
 /// The position beside another status.
 fn position_at(
     connection: &Connection,
-    project_id: &str,
+    project_id: Option<&str>,
     moving: &str,
     place: StatusPlace<'_>,
 ) -> Result<i64, Error> {
@@ -798,7 +887,7 @@ fn position_at(
         StatusPlace::Before(name) => (name, false),
         StatusPlace::After(name) => (name, true),
     };
-    let target = &required(&others, name)?.id;
+    let target = &required(&others, name, project_id)?.id;
     let index = others
         .iter()
         .position(|row| &row.id == target)
@@ -819,11 +908,11 @@ fn position_at(
 
 /// Write the ID that tickets naming only `kind` show now, before something changes which
 /// status that is.
-fn pin(connection: &Connection, project_id: &str, kind: Status) -> Result<(), Error> {
-    if let Some(shown) = default_of(connection, Some(project_id), kind)? {
+fn pin(connection: &Connection, project_id: Option<&str>, kind: Status) -> Result<(), Error> {
+    if let Some(shown) = default_of(connection, project_id, kind)? {
         connection.execute(
             "UPDATE tickets SET project_status_id = ?1
-              WHERE project_id = ?2 AND status = ?3 AND project_status_id IS NULL",
+              WHERE project_id IS ?2 AND status = ?3 AND project_status_id IS NULL",
             params![shown, project_id, kind.to_string()],
         )?;
     }
@@ -831,8 +920,12 @@ fn pin(connection: &Connection, project_id: &str, kind: Status) -> Result<(), Er
 }
 
 /// Mark the status that is the default of `kind`, so that reordering cannot change it.
-fn keep_default(connection: &Connection, project_id: &str, kind: Status) -> Result<(), Error> {
-    if let Some(id) = default_of(connection, Some(project_id), kind)? {
+fn keep_default(
+    connection: &Connection,
+    project_id: Option<&str>,
+    kind: Status,
+) -> Result<(), Error> {
+    if let Some(id) = default_of(connection, project_id, kind)? {
         connection.execute(
             "UPDATE project_statuses SET is_default = 1 WHERE id = ?1",
             [id],
@@ -876,7 +969,7 @@ fn last_status_change(connection: &Connection, ticket_id: &str) -> Result<i64, E
 /// A Project keeps a status of the kinds Todo and Done.
 fn keep_one(
     connection: &Connection,
-    project_id: &str,
+    project_id: Option<&str>,
     all: &[Row],
     row: &Row,
 ) -> Result<(), Error> {
@@ -887,7 +980,10 @@ fn keep_one(
     {
         return Err(Error::ProjectStatus(format!(
             "{} needs one {} status.",
-            projects::find(connection, project_id)?.name,
+            match project_id {
+                Some(project_id) => projects::find(connection, project_id)?.name,
+                None => "The Workspace".into(),
+            },
             row.kind
         )));
     }
@@ -920,7 +1016,11 @@ fn suggested(all: &[Row], row: &Row) -> Option<ProjectStatusRef> {
 }
 
 /// The tickets showing a status, those in Trash included.
-fn showing(connection: &Connection, project_id: &str, row: &Row) -> Result<Vec<String>, Error> {
+fn showing(
+    connection: &Connection,
+    project_id: Option<&str>,
+    row: &Row,
+) -> Result<Vec<(String, bool)>, Error> {
     // Until a Project has statuses of its own, every ticket of a kind shows the built-in one.
     let (filter, value) = if rows(connection, project_id)?.is_empty() {
         ("t.status = ?2".into(), row.kind.to_string())
@@ -929,16 +1029,31 @@ fn showing(connection: &Connection, project_id: &str, row: &Row) -> Result<Vec<S
     };
     Ok(connection
         .prepare(&format!(
-            "SELECT t.reference FROM tickets t WHERE t.project_id = ?1 AND {filter} ORDER BY t.number"
+            "SELECT t.reference, t.trashed FROM tickets t WHERE t.project_id IS ?1 AND {filter} ORDER BY t.number"
         ))?
-        .query_map(params![project_id, value], |ticket| ticket.get(0))?
+        .query_map(params![project_id, value], |ticket| Ok((ticket.get(0)?, ticket.get(1)?)))?
         .collect::<Result<_, _>>()?)
+}
+
+fn status_impact(
+    connection: &Connection,
+    project_id: Option<&str>,
+    row: &Row,
+    target: Option<ProjectStatusRef>,
+) -> Result<StatusChangePreview, Error> {
+    let tickets = showing(connection, project_id, row)?;
+    Ok(StatusChangePreview {
+        tickets: tickets.len() as u64,
+        trashed_tickets: tickets.iter().filter(|(_, trashed)| *trashed).count() as u64,
+        automations: automations::enabled_using_status(connection, &row.id)?.len() as u64,
+        target,
+    })
 }
 
 /// Move a status to another kind, and every ticket showing it with it.
 fn change_kind(
     scope: &WriteScope<'_>,
-    project_id: &str,
+    project_id: Option<&str>,
     row: &Row,
     kind: Status,
 ) -> Result<(), Error> {
@@ -949,7 +1064,7 @@ fn change_kind(
             .any(|other| other.id != row.id && other.kind == wanted)
     };
     keep_one(scope, project_id, &others, row)?;
-    if default_of(scope, Some(project_id), row.kind)?.as_deref() == Some(&row.id) {
+    if default_of(scope, project_id, row.kind)?.as_deref() == Some(&row.id) {
         pin(scope, project_id, row.kind)?;
     }
     scope.execute(
@@ -976,13 +1091,15 @@ fn change_kind(
     keep_default(scope, project_id, kind)
 }
 
-fn list(connection: &Connection, project_id: &str) -> Result<ProjectStatuses, Error> {
-    projects::find(connection, project_id)?;
+fn list(connection: &Connection, project_id: Option<&str>) -> Result<ProjectStatuses, Error> {
+    if let Some(project_id) = project_id {
+        projects::find(connection, project_id)?;
+    }
     let own = rows(connection, project_id)?;
     let counts = connection
         .prepare(&format!(
             "SELECT {}, t.status, COUNT(*) FROM tickets t
-              WHERE t.project_id = ?1 AND t.trashed = 0 GROUP BY 1, 2",
+              WHERE t.project_id IS ?1 AND t.trashed = 0 GROUP BY 1, 2",
             shown_sql("t")
         ))?
         .query_map([project_id], |row| {
@@ -1009,8 +1126,7 @@ fn list(connection: &Connection, project_id: &str) -> Result<ProjectStatuses, Er
             name: row.name.clone(),
             kind: row.kind,
             color: row.color,
-            default: default_of(connection, Some(project_id), row.kind)?.as_deref()
-                == Some(&row.id),
+            default: default_of(connection, project_id, row.kind)?.as_deref() == Some(&row.id),
             tickets: count(Some(&row.id), row.kind),
         });
     }
@@ -1047,7 +1163,14 @@ impl Workspace {
 
     /// The statuses a Project uses, in order.
     pub fn project_statuses(&self, project_id: &str) -> Result<ProjectStatuses, Error> {
-        crate::read_scope::run(&self.connection, |connection| list(connection, project_id))
+        crate::read_scope::run(&self.connection, |connection| {
+            list(connection, Some(project_id))
+        })
+    }
+
+    /// The statuses tickets without a Project use, in order.
+    pub fn workspace_statuses(&self) -> Result<ProjectStatuses, Error> {
+        crate::read_scope::run(&self.connection, |connection| list(connection, None))
     }
 
     /// Add a status at the end of the order, or beside another one.
@@ -1059,11 +1182,33 @@ impl Workspace {
         color: TicketTagColor,
         place: Option<StatusPlace<'_>>,
     ) -> Result<ProjectStatuses, Error> {
+        self.add_status(Some(project_id), name, kind, color, place)
+    }
+
+    /// Add a Workspace status at the end or beside another.
+    pub fn add_workspace_status(
+        &mut self,
+        name: &str,
+        kind: Status,
+        color: TicketTagColor,
+        place: Option<StatusPlace<'_>>,
+    ) -> Result<ProjectStatuses, Error> {
+        self.add_status(None, name, kind, color, place)
+    }
+
+    fn add_status(
+        &mut self,
+        project_id: Option<&str>,
+        name: &str,
+        kind: Status,
+        color: TicketTagColor,
+        place: Option<StatusPlace<'_>>,
+    ) -> Result<ProjectStatuses, Error> {
         write_scope::run(&self.connection, |scope| {
             valid_kind(kind)?;
             let existing = own_rows(scope, project_id)?;
             let id = Uuid::new_v4().to_string();
-            let name = valid_name(&existing, &id, name, kind)?;
+            let name = valid_name(&existing, &id, name, kind, project_id)?;
             let position = match place {
                 Some(place) => position_at(scope, project_id, &id, place)?,
                 None => existing.iter().map(|row| row.position).max().unwrap_or(0) + GAP,
@@ -1092,18 +1237,28 @@ impl Workspace {
         status: &str,
         edit: ProjectStatusEdit,
     ) -> Result<ProjectStatuses, Error> {
+        self.edit_status(Some(project_id), status, edit)
+    }
+
+    /// Change a Workspace status.
+    pub fn edit_workspace_status(
+        &mut self,
+        status: &str,
+        edit: ProjectStatusEdit,
+    ) -> Result<ProjectStatuses, Error> {
+        self.edit_status(None, status, edit)
+    }
+
+    fn edit_status(
+        &mut self,
+        project_id: Option<&str>,
+        status: &str,
+        edit: ProjectStatusEdit,
+    ) -> Result<ProjectStatuses, Error> {
         write_scope::run(&self.connection, |scope| {
             let existing = own_rows(scope, project_id)?;
-            let row = required(&existing, status)?;
-            let kind = edit.kind.unwrap_or(row.kind);
-            valid_kind(kind)?;
-            // A status whose name another desktop also gave stays editable.
-            let name = if edit.name.is_none() && kind == row.kind {
-                row.name.clone()
-            } else {
-                let name = edit.name.as_deref().unwrap_or(&row.name);
-                valid_name(&existing, &row.id, name, kind)?
-            };
+            let row = required(&existing, status, project_id)?;
+            let (kind, name) = edit_values(&existing, row, &edit, project_id)?;
             scope.execute(
                 "UPDATE project_statuses SET name = ?1, color = ?2 WHERE id = ?3",
                 params![name, edit.color.unwrap_or(row.color).as_str(), row.id],
@@ -1112,12 +1267,12 @@ impl Workspace {
                 change_kind(scope, project_id, row, kind)?;
             }
             if edit.default {
-                if default_of(scope, Some(project_id), kind)?.as_deref() != Some(&row.id) {
+                if default_of(scope, project_id, kind)?.as_deref() != Some(&row.id) {
                     pin(scope, project_id, kind)?;
                 }
                 scope.execute(
                     "UPDATE project_statuses SET is_default = (id = ?1)
-                      WHERE project_id = ?2 AND kind = ?3 AND trashed = 0",
+                      WHERE project_id IS ?2 AND kind = ?3 AND trashed = 0",
                     params![row.id, project_id, kind.to_string()],
                 )?;
             }
@@ -1131,19 +1286,82 @@ impl Workspace {
         project_id: &str,
         status: &str,
     ) -> Result<ProjectStatusRemovalPreview, Error> {
+        let preview = self.status_removal(Some(project_id), status, None)?;
+        Ok(ProjectStatusRemovalPreview {
+            tickets: preview.tickets,
+            automations: preview.automations,
+            suggested: preview.target,
+        })
+    }
+
+    /// Preview deleting a Workspace status, including tickets in Trash.
+    pub fn preview_workspace_status_delete(
+        &self,
+        status: &str,
+        to: Option<&str>,
+    ) -> Result<StatusChangePreview, Error> {
+        self.status_removal(None, status, to)
+    }
+
+    fn status_removal(
+        &self,
+        project_id: Option<&str>,
+        status: &str,
+        to: Option<&str>,
+    ) -> Result<StatusChangePreview, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            projects::find(connection, project_id)?;
+            if let Some(project_id) = project_id {
+                projects::find(connection, project_id)?;
+            }
             let mut all = rows(connection, project_id)?;
             if all.is_empty() {
                 all = first_rows(project_id);
             }
-            let row = required(&all, status)?;
+            let row = required(&all, status, project_id)?;
             keep_one(connection, project_id, &all, row)?;
-            Ok(ProjectStatusRemovalPreview {
-                tickets: showing(connection, project_id, row)?.len() as u64,
-                automations: automations::enabled_using_status(connection, &row.id)?.len() as u64,
-                suggested: suggested(&all, row),
-            })
+            let target = match to {
+                Some(to) => {
+                    let others: Vec<_> = all
+                        .iter()
+                        .filter(|other| other.id != row.id)
+                        .cloned()
+                        .collect();
+                    Some(required(&others, to, project_id)?.reference())
+                }
+                None => suggested(&all, row),
+            };
+            status_impact(connection, project_id, row, target)
+        })
+    }
+
+    /// Preview changing the kind of a Workspace status, including tickets in Trash.
+    pub fn preview_workspace_status_edit(
+        &self,
+        status: &str,
+        edit: &ProjectStatusEdit,
+    ) -> Result<StatusChangePreview, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            let mut all = rows(connection, None)?;
+            if all.is_empty() {
+                all = first_rows(None);
+            }
+            let row = required(&all, status, None)?;
+            let (kind, name) = edit_values(&all, row, edit, None)?;
+            let target = Some(ProjectStatusRef {
+                id: row.id.clone(),
+                name,
+                color: edit.color.unwrap_or(row.color),
+            });
+            if kind == row.kind {
+                return Ok(StatusChangePreview {
+                    tickets: 0,
+                    trashed_tickets: 0,
+                    automations: 0,
+                    target,
+                });
+            }
+            keep_one(connection, None, &all, row)?;
+            status_impact(connection, None, row, target)
         })
     }
 
@@ -1156,16 +1374,36 @@ impl Workspace {
         to: Option<&str>,
         agent: Option<&str>,
     ) -> Result<RemovedProjectStatus, Error> {
+        self.delete_status(Some(project_id), status, to, agent)
+    }
+
+    /// Delete a Workspace status and move its tickets in one step.
+    pub fn delete_workspace_status(
+        &mut self,
+        status: &str,
+        to: Option<&str>,
+        agent: Option<&str>,
+    ) -> Result<RemovedProjectStatus, Error> {
+        self.delete_status(None, status, to, agent)
+    }
+
+    fn delete_status(
+        &mut self,
+        project_id: Option<&str>,
+        status: &str,
+        to: Option<&str>,
+        agent: Option<&str>,
+    ) -> Result<RemovedProjectStatus, Error> {
         write_scope::run(&self.connection, |scope| {
             let existing = own_rows(scope, project_id)?;
-            let row = required(&existing, status)?;
+            let row = required(&existing, status, project_id)?;
             keep_one(scope, project_id, &existing, row)?;
             let others: Vec<_> = existing
                 .iter()
                 .filter(|other| other.id != row.id)
                 .cloned()
                 .collect();
-            let target = to.map(|to| required(&others, to)).transpose()?;
+            let target = to.map(|to| required(&others, to, project_id)).transpose()?;
             let references = showing(scope, project_id, row)?;
             keep_default(scope, project_id, row.kind)?;
             let switched_off = automations::enabled_using_status(scope, &row.id)?;
@@ -1184,7 +1422,7 @@ impl Workspace {
             }
             // A ticket that names only its kind shows the default. Write this one down, so
             // that its move counts as a change, then delete, so that no other one shows it.
-            if default_of(scope, Some(project_id), row.kind)?.as_deref() == Some(row.id.as_str()) {
+            if default_of(scope, project_id, row.kind)?.as_deref() == Some(row.id.as_str()) {
                 pin(scope, project_id, row.kind)?;
             }
             scope.execute(
@@ -1198,7 +1436,7 @@ impl Workspace {
             let own_actor = events::actor(scope)?;
             events::set_actor(scope, Some(Acting::StatusSetup))?;
             let mut tickets = Vec::new();
-            for reference in references {
+            for (reference, _) in references {
                 let from = (Some(row.id.as_str()), row.kind);
                 let history_number = move_ticket(scope, &reference, from, to, agent)?;
                 tickets.push(RemovedStatusTicket {
@@ -1209,7 +1447,7 @@ impl Workspace {
             events::set_actor(scope, own_actor)?;
             keep_default(scope, project_id, row.kind)?;
             Ok(RemovedProjectStatus {
-                project_id: project_id.to_owned(),
+                project_id: project_id.unwrap_or_default().to_owned(),
                 status: row.reference(),
                 target: target.map(Row::reference),
                 tickets,
@@ -1225,14 +1463,36 @@ impl Workspace {
         &mut self,
         removal: &RemovedProjectStatus,
     ) -> Result<Vec<String>, Error> {
-        let project_id = removal.project_id.as_str();
+        self.undo_status_removal(Some(&removal.project_id), removal)
+    }
+
+    /// Restore a deleted Workspace status using its removal receipt.
+    pub fn undo_workspace_status_removal(
+        &mut self,
+        removal: &RemovedProjectStatus,
+    ) -> Result<Vec<String>, Error> {
+        if !removal.project_id.is_empty() {
+            return Err(Error::ProjectStatus(
+                "this removal belongs to a Project".into(),
+            ));
+        }
+        self.undo_status_removal(None, removal)
+    }
+
+    fn undo_status_removal(
+        &mut self,
+        project_id: Option<&str>,
+        removal: &RemovedProjectStatus,
+    ) -> Result<Vec<String>, Error> {
         let id = removal.status.id.as_str();
         write_scope::run(&self.connection, |scope| {
-            projects::ensure_active(scope, project_id)?;
+            if let Some(project_id) = project_id {
+                projects::ensure_active(scope, project_id)?;
+            }
             let (name, kind, default): (String, String, bool) = scope
                 .query_row(
                     "SELECT name, kind, is_default FROM project_statuses
-                      WHERE id = ?1 AND project_id = ?2 AND trashed = 1",
+                      WHERE id = ?1 AND project_id IS ?2 AND trashed = 1",
                     params![id, project_id],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
@@ -1272,7 +1532,7 @@ impl Workspace {
                 )?;
             }
             // What a ticket that names only the kind shows now.
-            let unnamed = default_of(scope, Some(project_id), kind)?;
+            let unnamed = default_of(scope, project_id, kind)?;
             scope.execute(
                 "UPDATE project_statuses SET trashed = 0, is_default = 0 WHERE id = ?1",
                 [id],
@@ -1288,7 +1548,7 @@ impl Workspace {
                         "SELECT t.id, t.reference, t.status, t.project_status_id FROM ticket_history h
                            JOIN tickets t ON t.id = h.ticket_id
                           WHERE h.number = ?1 AND h.from_status_id = ?2
-                            AND t.project_id = ?3 AND t.project_status_id IS h.to_status_id",
+                            AND t.project_id IS ?3 AND t.project_status_id IS h.to_status_id",
                         params![ticket.history_number, id, project_id],
                         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                     )
@@ -1319,7 +1579,7 @@ impl Workspace {
                 // Tickets naming only the kind stay where they are.
                 pin(scope, project_id, kind)?;
                 scope.execute(
-                    "UPDATE project_statuses SET is_default = (id = ?1) WHERE project_id = ?2 AND kind = ?3",
+                    "UPDATE project_statuses SET is_default = (id = ?1) WHERE project_id IS ?2 AND kind = ?3",
                     params![id, project_id, kind.to_string()],
                 )?;
             }
@@ -1337,9 +1597,27 @@ impl Workspace {
         status: &str,
         place: StatusPlace<'_>,
     ) -> Result<ProjectStatuses, Error> {
+        self.move_status(Some(project_id), status, place)
+    }
+
+    /// Put a Workspace status before or after another.
+    pub fn move_workspace_status(
+        &mut self,
+        status: &str,
+        place: StatusPlace<'_>,
+    ) -> Result<ProjectStatuses, Error> {
+        self.move_status(None, status, place)
+    }
+
+    fn move_status(
+        &mut self,
+        project_id: Option<&str>,
+        status: &str,
+        place: StatusPlace<'_>,
+    ) -> Result<ProjectStatuses, Error> {
         write_scope::run(&self.connection, |scope| {
             let existing = own_rows(scope, project_id)?;
-            let id = required(&existing, status)?.id.clone();
+            let id = required(&existing, status, project_id)?.id.clone();
             let position = position_at(scope, project_id, &id, place)?;
             scope.execute(
                 "UPDATE project_statuses SET position = ?1 WHERE id = ?2",

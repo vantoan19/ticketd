@@ -223,7 +223,7 @@ pub use status_columns::ProjectStatusColumn;
 mod statuses;
 pub use statuses::{
     ProjectStatus, ProjectStatusEdit, ProjectStatusRef, ProjectStatusRemovalPreview,
-    ProjectStatuses, RemovedProjectStatus, RemovedStatusTicket, StatusPlace,
+    ProjectStatuses, RemovedProjectStatus, RemovedStatusTicket, StatusChangePreview, StatusPlace,
 };
 mod search;
 pub use search::{

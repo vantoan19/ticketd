@@ -196,9 +196,10 @@ const FILE_FORMAT_WITH_ARTIFACT_DISCUSSIONS: i64 = 18;
 const FILE_FORMAT_WITH_WHITEBOARD_INSTRUCTIONS: i64 = 19;
 /// A ticket file that carries `project_status`, `assigned_agent` or `fields`.
 pub(crate) const FILE_FORMAT_WITH_TICKET_ENTRIES: i64 = 20;
+pub(crate) const FILE_FORMAT_WITH_WORKSPACE_STATUS: i64 = 21;
 /// The highest format this version reads. A file that says a higher number
 /// is left alone until this desktop runs a ticketd that reads it.
-const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_TICKET_ENTRIES;
+const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_WORKSPACE_STATUS;
 
 pub(crate) const PROJECT_STATUS: &str = "project_status";
 pub(crate) const DUPLICATE_RESTORE_PROJECT_STATUS: &str = "duplicate_restore_project_status";
@@ -676,7 +677,7 @@ const NOTE: &[Field] = &[
     ("connects", Type::Ids, false),
     ("trashed_at", Type::Time, false),
 ];
-/// One status of a Project. A file without a Project is kept and shown nowhere.
+/// One named status. Legacy files without an owner are kept and shown nowhere.
 const PROJECT_STATUS_RECORD: &[Field] = &[
     ("project", Type::Id, false),
     ("name", Type::Name, true),
@@ -946,7 +947,10 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         Block::Part(SyncPartKind::ArtifactGrouping) => (ARTIFACT_GROUPING, false),
         Block::Part(SyncPartKind::ArtifactRelease) => (ARTIFACT_RELEASE, false),
     };
-    let versioned_fields = match block {
+    let versioned_fields: &[Field] = match block {
+        Block::Record(SyncKind::ProjectStatus) if format >= FILE_FORMAT_WITH_WORKSPACE_STATUS => {
+            &[(WORKSPACE_STATUS_OWNER, Type::Flag, false)]
+        }
         Block::Record(SyncKind::Ticket) if format < FILE_FORMAT_WITH_TYPED_SOURCE => {
             SOURCE_STATE_V1
         }
@@ -1436,6 +1440,28 @@ fn quote(text: &str) -> String {
 /// Ticket GUID to Ticket reference, written as a comment beside the GUID for readers.
 type Labels = BTreeMap<String, String>;
 
+pub(crate) const WORKSPACE_STATUS_OWNER: &str = "workspace";
+
+fn workspace_status_fence(kind: SyncKind, fields: &Fields) -> bool {
+    match kind {
+        SyncKind::ProjectStatus => {
+            fields.get(WORKSPACE_STATUS_OWNER) == Some(&SyncValue::Flag(true))
+        }
+        SyncKind::Ticket => {
+            !fields.contains_key("project")
+                && [PROJECT_STATUS, DUPLICATE_RESTORE_PROJECT_STATUS]
+                    .into_iter()
+                    .any(|field| fields.contains_key(field))
+        }
+        _ => false,
+    }
+}
+
+fn status_owner(fields: &Fields) -> Option<&str> {
+    (!workspace_status_fence(SyncKind::ProjectStatus, fields))
+        .then(|| text(fields, "project").unwrap_or_default())
+}
+
 fn write_block(
     out: &mut String,
     block: Block,
@@ -1449,6 +1475,9 @@ fn write_block(
             .keys()
             .any(|field| ticket_tags::group_id(field).is_some());
     let format = match block {
+        Block::Record(kind) if workspace_status_fence(kind, fields) => {
+            FILE_FORMAT_WITH_WORKSPACE_STATUS
+        }
         Block::Record(SyncKind::Document)
             if text(fields, "role")
                 == Some(DocumentRole::Instructions(InstructionTopic::Whiteboards).as_str()) =>
@@ -2042,8 +2071,17 @@ impl SyncRecord {
                 }))
     }
 
-    pub(crate) fn has_ticket_entries(&self) -> bool {
-        self.kind == SyncKind::Ticket && self.fields.keys().any(|name| is_ticket_entry(name))
+    pub(crate) fn ticket_entries_format(&self) -> Option<i64> {
+        if self.kind != SyncKind::Ticket {
+            return None;
+        }
+        if workspace_status_fence(self.kind, &self.fields) {
+            return Some(FILE_FORMAT_WITH_WORKSPACE_STATUS);
+        }
+        self.fields
+            .keys()
+            .any(|name| is_ticket_entry(name))
+            .then_some(FILE_FORMAT_WITH_TICKET_ENTRIES)
     }
 
     /// The record's file text. The same record always gives the same bytes.
@@ -2168,6 +2206,11 @@ impl SyncRecord {
                         && format >= FILE_FORMAT_WITH_TICKET_ENTRIES
                         && matches!(take(SCOPED_TAGS_LINE), Some(Raw::Flag(true)));
                     let (id, mut fields) = typed(block, format, entries, body)?;
+                    if kind == SyncKind::ProjectStatus
+                        && fields.get(WORKSPACE_STATUS_OWNER) == Some(&SyncValue::Flag(false))
+                    {
+                        fields.remove(WORKSPACE_STATUS_OWNER);
+                    }
                     if kind == SyncKind::Project && format < FILE_FORMAT_WITH_PROJECT_ARCHIVE {
                         // The merge base must agree with the Active value stored in the Workspace.
                         fields.insert("archived".into(), SyncValue::Flag(false));
@@ -2299,6 +2342,12 @@ impl SyncRecord {
 
     /// Check a record built or merged in code the way a parsed file is checked.
     pub fn validate(&self) -> Result<(), Error> {
+        if self.kind == SyncKind::ProjectStatus
+            && workspace_status_fence(self.kind, &self.fields)
+            && self.fields.contains_key("project")
+        {
+            return Err(bad("a Workspace status cannot also name a Project"));
+        }
         if self.kind == SyncKind::WorkspaceInstructions && self.id != instructions::SETTINGS_ID {
             return Err(bad(
                 "the workspace_instructions file must use the Workspace setting GUID",
@@ -2970,7 +3019,7 @@ fn read_record_before_source_presentation(
             &["name", "body", "archived", "spec"],
         )],
         SyncKind::ProjectStatus => &[(
-            "SELECT NULLIF(project_id, ''), name, kind, color, CAST(position AS TEXT), is_default, trashed FROM project_statuses WHERE id = ?1",
+            "SELECT NULLIF(project_id, ''), name, kind, color, CAST(position AS TEXT), is_default, trashed, CASE WHEN project_id IS NULL THEN 1 END FROM project_statuses WHERE id = ?1",
             &[
                 "project",
                 "name",
@@ -2979,6 +3028,7 @@ fn read_record_before_source_presentation(
                 "position",
                 "default",
                 "trashed",
+                WORKSPACE_STATUS_OWNER,
             ],
         )],
         SyncKind::TicketField => &[(
@@ -3550,9 +3600,10 @@ impl Apply<'_> {
             SyncKind::ProjectStatus => {
                 c.execute(
                     "INSERT INTO project_statuses (id, project_id, name, kind, color, position)
-                     VALUES (?1, '', ?2, ?3, ?4, 0)",
+                     VALUES (?1, ?2, ?3, ?4, ?5, 0)",
                     params![
                         id,
+                        status_owner(fields),
                         text(fields, "name"),
                         text(fields, "status_kind"),
                         text(fields, "color")
@@ -3858,8 +3909,8 @@ impl Apply<'_> {
             }
             (SyncKind::Ticket, "body") => put(c, table, field, id, &value.unwrap_or(""))?,
             (SyncKind::Plan, "body") => put(c, table, "purpose", id, &value.unwrap_or(""))?,
-            (SyncKind::ProjectStatus, "project") => {
-                put(c, table, "project_id", id, &value.unwrap_or(""))?;
+            (SyncKind::ProjectStatus, "project" | WORKSPACE_STATUS_OWNER) => {
+                put(c, table, "project_id", id, &status_owner(fields))?;
             }
             (SyncKind::ProjectStatus, "name") => {
                 if value.is_some_and(|name| name.chars().count() > crate::ordered_names::MAX_NAME) {
@@ -4659,7 +4710,7 @@ mod tests {
                 .fields
                 .insert(PROJECT_STATUS.into(), SyncValue::Text(ID.into()));
             let with = record.to_markdown();
-            assert!(with.contains("\nformat: 20\n"), "{with}");
+            assert!(with.contains("\nformat: 21\n"), "{with}");
             let mut read = SyncRecord::parse(&with).unwrap();
             assert_eq!(read, record, "format {format}");
             read.fields.remove(PROJECT_STATUS);
@@ -4817,7 +4868,11 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
                 "to_status work_action from_status_id to_status_id\n",
             );
         assert_ne!(format_20, format_19);
-        assert_eq!(LATEST_FILE_FORMAT, 20);
+        let format_21 = format_20.replace(
+            "project_status: project name status_kind color position default trashed\n",
+            "project_status: project name status_kind color position default trashed workspace\n",
+        );
+        assert_eq!(LATEST_FILE_FORMAT, 21);
         for (format, expected) in [
             (1, FORMAT_1),
             (2, FORMAT_1),
@@ -4839,6 +4894,7 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             (18, format_18.as_str()),
             (19, format_19.as_str()),
             (20, format_20.as_str()),
+            (21, format_21.as_str()),
         ] {
             let parts = [
                 SyncPartKind::Activity,
