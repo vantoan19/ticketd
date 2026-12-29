@@ -946,6 +946,140 @@ fn past_keeps_completed_snapshots_and_upcoming_keeps_empty_and_distant_days() {
     assert_eq!(upcoming[6].rows[0].source.title, "Later");
 }
 #[test]
+fn a_due_reminder_moves_once_and_can_be_reordered_and_undone() {
+    use chrono::Local;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("work.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let ticket = workspace.create_ticket("Check the proofs").unwrap();
+    let day = workspace.today_day(Local::now()).unwrap();
+    let at = |hour| {
+        day.and_hms_opt(hour, 0, 0)
+            .unwrap()
+            .and_local_timezone(Local)
+            .single()
+            .unwrap()
+    };
+    let row = change(
+        &mut workspace,
+        "call",
+        TodayAction::Add {
+            target: TodayTarget::Text {
+                words: "Call the printer".into(),
+            },
+            note: None,
+            day: Some(TodayBucket::Date(day)),
+            tomorrow: false,
+        },
+    );
+    workspace
+        .set_reminder(&ticket.reference, Some(&at(12).to_rfc3339()))
+        .unwrap();
+    let rows = workspace
+        .today_desktop_rows(TodayBucket::Date(day), true, at(13))
+        .unwrap();
+    assert!(rows[0].reminder.as_ref().unwrap().standalone);
+    change(
+        &mut workspace,
+        "reorder due",
+        TodayAction::Reorder {
+            row: rows[0].todo.id.clone(),
+            day,
+            before: None,
+            after: Some(row.todo.id.clone()),
+        },
+    );
+    drop(workspace);
+    let mut workspace = Workspace::open(&path).unwrap();
+    let rows = workspace
+        .today_desktop_rows(TodayBucket::Date(day), true, at(13))
+        .unwrap();
+    assert_eq!(rows[0].todo.id, row.todo.id);
+    assert!(rows[1].reminder.as_ref().unwrap().due);
+
+    change(
+        &mut workspace,
+        "restore reminder place",
+        TodayAction::Undo {
+            request_id: "reorder due".into(),
+        },
+    );
+    let rows = workspace
+        .today_desktop_rows(TodayBucket::Date(day), true, at(13))
+        .unwrap();
+    assert!(rows[0].reminder.as_ref().unwrap().standalone);
+    workspace
+        .set_reminder(&ticket.reference, Some(&at(14).to_rfc3339()))
+        .unwrap();
+    let rows = workspace
+        .today_desktop_rows(TodayBucket::Date(day), true, at(15))
+        .unwrap();
+    assert_eq!(
+        rows[0].reminder.as_ref().unwrap().due_at,
+        at(14)
+            .with_timezone(&chrono::Utc)
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    );
+    workspace.dismiss_reminder(&ticket.reference).unwrap();
+    assert_eq!(
+        workspace
+            .today_desktop_rows(TodayBucket::Date(day), true, at(15))
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn past_keeps_the_completed_day_for_an_unlisted_ticket_reopened_later() {
+    use chrono::Local;
+    use ticketd_core::{Status, TicketPatch};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("work.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let ticket = workspace.create_ticket("Publish the article").unwrap();
+    let today = workspace.today_day(Local::now()).unwrap();
+    let yesterday = today.pred_opt().unwrap();
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                status: Some(Status::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let completed_at = yesterday
+        .and_hms_opt(14, 0, 0)
+        .unwrap()
+        .and_local_timezone(Local)
+        .single()
+        .unwrap()
+        .to_rfc3339();
+    let fixture = rusqlite::Connection::open(&path).unwrap();
+    fixture
+        .execute(
+            "UPDATE ticket_history SET timestamp = ?1 WHERE ticket_id = ?2 AND to_value = 'Done'",
+            (&completed_at, &ticket.id),
+        )
+        .unwrap();
+    drop(fixture);
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                status: Some(Status::Todo),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let past = workspace.today_past(today, 0, 3).unwrap();
+    assert_eq!(past[0].day, yesterday);
+    assert!(past[0].rows.is_empty());
+    assert_eq!(past[0].completed_tickets[0].reference, ticket.reference);
+}
+
+#[test]
 fn today_joins_same_day_reminders_and_moves_or_restores_both_in_one_request() {
     use ticketd_core::today::TodayReminderChange;
 

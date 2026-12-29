@@ -329,14 +329,15 @@ pub(crate) fn insert_sync_snapshot(
     Ok(())
 }
 
-/// Record a new review cycle even when the earlier status change stayed on the
-/// other desktop. The origin supplies the exact history once it arrives.
-pub(crate) fn observe_synced_review(
+/// Record a new review or completion cycle even when an intervening status stayed
+/// on the other desktop. The origin supplies the exact history once it arrives.
+pub(crate) fn observe_synced_status(
     connection: &Connection,
     ticket_id: &str,
+    kind: &str,
     origin: &str,
 ) -> Result<(), Error> {
-    if current_status_origin(connection, ticket_id, "In review")?.as_deref() == Some(origin) {
+    if current_status_origin(connection, ticket_id, kind)?.as_deref() == Some(origin) {
         return Ok(());
     }
     connection.execute(
@@ -347,11 +348,11 @@ pub(crate) fn observe_synced_review(
               AND h.kind = 'status' AND h.to_value = t.status AND h.from_value <> h.to_value
               ORDER BY h.number DESC LIMIT 1),
            'Todo'), t.status, 1, ?2
-         FROM tickets t WHERE t.id = ?1 AND t.status = 'In review'
+         FROM tickets t WHERE t.id = ?1 AND t.status = ?3
            AND NOT EXISTS (SELECT 1 FROM record_origins o WHERE o.id = ?2 AND
              (o.kind <> 'status' OR o.ticket_id IS NOT t.id OR o.to_status IS NOT t.status
               OR o.from_status IS t.status))",
-        params![ticket_id, origin],
+        params![ticket_id, origin, kind],
     )?;
     Ok(())
 }

@@ -10,6 +10,7 @@ import {
   type TodayPastDay,
   type TodayUpcomingDay,
   type TodayRecordTarget,
+  type TodayTarget,
 } from "@/lib/api/today";
 import { TodayPictures } from "./TodayPictures";
 import { formatDate, nextDate } from "./today-date";
@@ -228,9 +229,40 @@ function PastDay({
   const [busy, setBusy] = useState(false);
   const status = useStatusLine();
   const wrote = useWrote();
-  const rows = expanded ? group.rows : group.rows.slice(0, 5);
+  const completed = group.completed_tickets ?? [];
+  const records = [
+    ...group.rows.map(({ todo, source }) => {
+      const { target } = todo;
+      const { reference } = source;
+      const open =
+        source.missing || source.trashed || target.type !== "record"
+          ? undefined
+          : reference && onOpenTicket
+            ? () => onOpenTicket(reference)
+            : onOpenRecord
+              ? () => onOpenRecord(target)
+              : undefined;
+      return {
+        id: todo.id,
+        target,
+        title: source.title,
+        note: todo.note,
+        agent: todo.delegation?.agent_label,
+        open,
+      };
+    }),
+    ...completed.map(({ reference, title, agent }) => ({
+      id: reference,
+      target: { type: "record", kind: "ticket", id: reference } as const,
+      title,
+      note: null,
+      agent,
+      open: onOpenTicket ? () => onOpenTicket(reference) : undefined,
+    })),
+  ];
+  const rows = expanded ? records : records.slice(0, 5);
 
-  async function add(row: TodayPastDay["rows"][number]) {
+  async function add(target: TodayTarget, note: string | null) {
     const requestId = crypto.randomUUID();
     setBusy(true);
     setError(undefined);
@@ -238,10 +270,9 @@ function PastDay({
       await todayClient.write(
         {
           operation: "add",
-          target: row.todo.target,
+          target,
           day: { date: day },
-          ...(row.todo.target.type === "text" &&
-            row.todo.note && { note: row.todo.note }),
+          ...(target.type === "text" && note && { note }),
         },
         requestId,
       );
@@ -274,30 +305,23 @@ function PastDay({
               day: "numeric",
             })
       }
-      count={group.rows.length}
+      count={records.length}
     >
-      <TodayPictures rows={group.rows} expanded={expanded} />
+      <TodayPictures
+        rows={group.rows}
+        completed={completed.map(({ reference }) => reference)}
+        expanded={expanded}
+      />
       <ul aria-label="Done">
-        {rows.map((row) => {
-          const { target } = row.todo;
-          const { source } = row;
-          const { reference } = source;
-          const open =
-            source.missing || source.trashed || target.type !== "record"
-              ? undefined
-              : reference && onOpenTicket
-                ? () => onOpenTicket(reference)
-                : onOpenRecord
-                  ? () => onOpenRecord(target)
-                  : undefined;
+        {rows.map(({ id, target, title, note, agent, open }) => {
           return (
             <ContextMenuTarget
-              key={row.todo.id}
-              label={`${source.title} actions`}
+              key={id}
+              label={`${title} actions`}
               menu={() => (
                 <ContextMenuItem
                   disabled={Boolean(disabledReason) || busy}
-                  onSelect={() => void add(row)}
+                  onSelect={() => void add(target, note)}
                 >
                   Add to Today
                 </ContextMenuItem>
@@ -310,26 +334,24 @@ function PastDay({
                   className="min-w-0 rounded-sm py-2 text-left text-sm wrap-anywhere focus-visible:ring-2 focus-visible:ring-ring"
                   onClick={open}
                 >
-                  {source.title}
+                  {title}
                 </button>
-                {row.todo.delegation && (
-                  <span className="text-xs text-muted-foreground">
-                    {row.todo.delegation.agent_label}
-                  </span>
+                {agent && (
+                  <span className="text-xs text-muted-foreground">{agent}</span>
                 )}
               </li>
             </ContextMenuTarget>
           );
         })}
       </ul>
-      {group.rows.length > 5 && (
+      {records.length > 5 && (
         <Button
           variant="ghost"
           size="sm"
           aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
         >
-          {expanded ? "Show less" : `Show ${group.rows.length - 5} more`}
+          {expanded ? "Show less" : `Show ${records.length - 5} more`}
         </Button>
       )}
       {error && (

@@ -64,6 +64,26 @@ pub(crate) const STORAGE: Storage = Storage {
         planning::MIGRATION,
         conversation::MIGRATION,
         conversation::SUGGESTION_REVISIONS,
+        Migration {
+            id: "today.reminder_order",
+            requires: &["today-todos"],
+            apply: |tx| {
+                tx.execute_batch(
+                    "CREATE TABLE today_reminder_order (
+                        ticket_id TEXT PRIMARY KEY REFERENCES tickets(id) ON DELETE CASCADE,
+                        due_at TEXT NOT NULL,
+                        rank INTEGER NOT NULL, revision TEXT NOT NULL,
+                        promoted INTEGER NOT NULL DEFAULT 0
+                    );",
+                )?;
+                Ok(())
+            },
+            tables: &[Table::omitted(
+                "today_reminder_order",
+                "ordering of this computer's reminder occurrences",
+                ChangeToken::Unchanged,
+            )],
+        },
     ],
 };
 
@@ -519,19 +539,28 @@ impl Workspace {
                 before,
                 after,
             } => {
-                let mut previous = self.find_todo(&row)?;
                 if before.is_some() == after.is_some() {
                     return Err(invalid("choose either before or after"));
                 }
-                let rows = open_today_todos(connection, day)?;
-                let mut todo = previous.clone();
-                let source = self.today_source(&todo.target)?;
+                let now = Local::now();
+                let mut rows: Vec<_> = self
+                    .today_desktop_rows(TodayBucket::Date(day), true, now)?
+                    .into_iter()
+                    .filter(|row| !row.tick.as_ref().is_some_and(|tick| tick.done))
+                    .map(|row| row.todo)
+                    .collect();
+                let row = if row.starts_with("reminder:") {
+                    row
+                } else {
+                    self.find_todo(&row)?.id
+                };
                 let old_index = rows
                     .iter()
-                    .position(|item| item.id == todo.id)
+                    .position(|item| item.id == row)
                     .ok_or_else(|| invalid("the to-do is no longer open on this day"))?;
-                let mut rows = rows;
-                rows.remove(old_index);
+                let mut previous = rows.remove(old_index);
+                let mut todo = previous.clone();
+                let source = self.today_source(&todo.target)?;
                 let index = insertion_index(&rows, before.as_deref(), after.as_deref())?;
                 if index != old_index {
                     let (rank, renumbered) = rank_at(connection, &mut rows, index)?;
@@ -543,6 +572,12 @@ impl Workspace {
                         previous.rank = rank_between(prior, next)
                             .ok_or_else(|| invalid("the list cannot be reordered"))?;
                     }
+                }
+                if todo.id.starts_with("reminder:") {
+                    if todo.rank != previous.rank {
+                        touch_reminder_rank(connection, &mut todo)?;
+                    }
+                    return Ok(Self::today_change(todo, Some(previous), None, None, source));
                 }
                 Self::today_change(todo, Some(previous), None, None, source)
             }
@@ -752,6 +787,24 @@ impl Workspace {
 
     fn restore_today_change(&self, change: TodayChange) -> Result<TodayChange, Error> {
         let connection = &self.connection;
+        if change.todo.id.starts_with("reminder:") {
+            let current = self
+                .today_reminder_rows(Local::now())?
+                .into_iter()
+                .map(|(_, row)| row.todo)
+                .find(|todo| todo.id == change.todo.id && todo.revision == change.todo.revision)
+                .ok_or(Error::TodayUndoChanged)?;
+            let mut previous = change.previous_todo.ok_or(Error::TodayUndoChanged)?;
+            touch_reminder_rank(connection, &mut previous)?;
+            let source = self.today_source(&previous.target)?;
+            return Ok(Self::today_change(
+                previous,
+                Some(current),
+                None,
+                None,
+                source,
+            ));
+        }
         let Some(current) = load_todo(connection, &change.todo.id)? else {
             return Err(Error::TodayUndoChanged);
         };
@@ -1090,6 +1143,8 @@ pub struct TodayReminder {
     pub due_at: String,
     pub standalone: bool,
     pub due: bool,
+    #[serde(skip)]
+    promoted: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -1156,19 +1211,23 @@ impl Workspace {
             .and_then(|start| zone.from_local_datetime(&start).earliest())
             .ok_or_else(|| invalid("the day starts at an invalid local time"))?;
         let mut statement = self.connection.prepare_cached(
-            "SELECT t.reference, t.title, h.timestamp, h.editing_agent
+            "SELECT t.reference, t.title, COALESCE(origin.created_at, h.timestamp),
+                    COALESCE(origin.actor, h.editing_agent)
              FROM tickets t JOIN ticket_history h ON h.number = (
                  SELECT h2.number FROM ticket_history h2
                  WHERE h2.ticket_id = t.id AND h2.kind = 'status' AND h2.from_value <> h2.to_value
                  ORDER BY h2.number DESC LIMIT 1
              )
+             LEFT JOIN record_origins origin ON origin.id = h.origin_id
+                AND origin.kind = 'status' AND origin.ticket_id = t.id AND origin.to_status = h.to_value
              WHERE t.trashed = 0 AND t.status = 'Done' AND h.to_value = 'Done'
-               AND julianday(h.timestamp) >= julianday(?1)
+               AND (h.sync_snapshot = 0 OR h.origin_id IS NULL OR origin.id IS NOT NULL)
+               AND julianday(COALESCE(origin.created_at, h.timestamp)) >= julianday(?1)
                AND NOT EXISTS (
                    SELECT 1 FROM external_ownership o
                    WHERE o.ticket_id = t.id AND o.authority = 'external'
                )
-             ORDER BY julianday(h.timestamp) DESC, t.reference",
+             ORDER BY julianday(COALESCE(origin.created_at, h.timestamp)) DESC, t.reference",
         )?;
         let rows = statement.query_map([midnight.to_rfc3339()], |row| {
             Ok((
@@ -1197,18 +1256,55 @@ impl Workspace {
         carry: bool,
         now: DateTime<impl TimeZone>,
     ) -> Result<Vec<TodayRow>, Error> {
-        self.read(|_| {
+        let current = today_date(now.naive_local())?;
+        let promote = carry && bucket == TodayBucket::Date(current);
+        let load = |connection: &Connection| {
             let mut rows = self.read_today(bucket, carry)?;
             if let TodayBucket::Date(day) = bucket {
-                for (date, reminder) in self.today_reminder_rows(now)? {
-                    if date == day || (carry && date < day) {
-                        join_reminder(&mut rows, reminder);
+                let reminders = self.today_reminder_rows(now)?;
+                let mut first_rank = rows
+                    .iter()
+                    .map(|row| row.todo.rank)
+                    .chain(reminders.iter().filter_map(|(_, row)| {
+                        (row.todo.revision != row.todo.origin.created_at).then_some(row.todo.rank)
+                    }))
+                    .min()
+                    .unwrap_or_default();
+                for (date, mut reminder) in reminders {
+                    if date != day && !(carry && date < day) {
+                        continue;
                     }
+                    let due = reminder
+                        .reminder
+                        .as_ref()
+                        .is_some_and(|reminder| reminder.due && !reminder.promoted);
+                    if promote && due {
+                        first_rank = first_rank.saturating_sub(RANK_STEP);
+                        reminder.todo.rank = first_rank;
+                        touch_reminder_rank(connection, &mut reminder.todo)?;
+                        connection.execute(
+                            "UPDATE today_reminder_order SET promoted = 1 WHERE revision = ?1",
+                            [&reminder.todo.revision],
+                        )?;
+                        if let Some(joined) = joined_reminder(&mut rows, &reminder) {
+                            joined.todo.rank = first_rank;
+                            touch_todo(connection, &mut joined.todo)?;
+                        }
+                    }
+                    join_reminder(&mut rows, reminder);
                 }
-                rows.sort_by_key(|row| !row.reminder.as_ref().is_some_and(|reminder| reminder.due));
+                rows.sort_by_key(|row| row.todo.rank);
+                if !carry {
+                    rows.sort_by_key(|row| row.reminder.is_none());
+                }
             }
             Ok(rows)
-        })
+        };
+        if promote {
+            write_scope::run(&self.connection, |scope| load(scope))
+        } else {
+            self.read(|_| load(&self.connection))
+        }
     }
 
     fn today_reminder_rows(
@@ -1216,17 +1312,25 @@ impl Workspace {
         now: DateTime<impl TimeZone>,
     ) -> Result<Vec<(NaiveDate, TodayRow)>, Error> {
         let mut statement = self.connection.prepare_cached(
-            "SELECT t.id, r.due_at FROM ticket_reminders r JOIN tickets t ON t.id = r.ticket_id
+            "SELECT t.id, r.due_at, COALESCE(o.rank, 0), COALESCE(o.revision, r.due_at), COALESCE(o.promoted, 0)
+             FROM ticket_reminders r JOIN tickets t ON t.id = r.ticket_id
+             LEFT JOIN today_reminder_order o ON o.ticket_id = t.id AND o.due_at = r.due_at
              WHERE r.person = ?1 AND t.trashed = 0 ORDER BY julianday(r.due_at), t.id",
         )?;
         let reminders = statement
             .query_map([crate::inbox::LOCAL_PERSON], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get(4)?,
+                ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
         reminders
             .into_iter()
-            .map(|(id, due_at)| {
+            .map(|(id, due_at, rank, revision, promoted)| {
                 let parsed = DateTime::parse_from_rfc3339(&due_at)
                     .map_err(|_| invalid("the reminder time is invalid"))?;
                 let date = today_date(parsed.with_timezone(&now.timezone()).naive_local())?;
@@ -1242,7 +1346,7 @@ impl Workspace {
                             source_title: Some(source.title.clone()),
                             note: None,
                             bucket: TodayBucket::Date(date),
-                            rank: 0,
+                            rank,
                             origin: RecordOrigin {
                                 id,
                                 created_at: due_at.clone(),
@@ -1255,7 +1359,7 @@ impl Workspace {
                             },
                             delegation: None,
                             updated_at: due_at.clone(),
-                            revision: due_at.clone(),
+                            revision,
                             deleted_at: None,
                         },
                         tick: None,
@@ -1264,6 +1368,7 @@ impl Workspace {
                             due: parsed.with_timezone(&now.timezone()) <= now,
                             due_at,
                             standalone: true,
+                            promoted,
                         }),
                     },
                 ))
@@ -1325,12 +1430,16 @@ impl Workspace {
     }
 }
 
-fn join_reminder(rows: &mut Vec<TodayRow>, reminder: TodayRow) {
-    if let Some(row) = rows.iter_mut().find(|row| {
+fn joined_reminder<'a>(rows: &'a mut [TodayRow], reminder: &TodayRow) -> Option<&'a mut TodayRow> {
+    rows.iter_mut().find(|row| {
         row.todo.target == reminder.todo.target
             && row.todo.bucket == reminder.todo.bucket
             && !row.tick.as_ref().is_some_and(|tick| tick.done)
-    }) {
+    })
+}
+
+fn join_reminder(rows: &mut Vec<TodayRow>, reminder: TodayRow) {
+    if let Some(row) = joined_reminder(rows, &reminder) {
         row.reminder = reminder.reminder.map(|reminder| TodayReminder {
             standalone: false,
             ..reminder
@@ -1338,6 +1447,25 @@ fn join_reminder(rows: &mut Vec<TodayRow>, reminder: TodayRow) {
     } else {
         rows.push(reminder);
     }
+}
+
+fn touch_reminder_rank(connection: &Connection, todo: &mut TodayTodo) -> Result<(), Error> {
+    let TodayTarget::Record {
+        kind: TodayRecordKind::Ticket,
+        id,
+    } = &todo.target
+    else {
+        return Err(invalid("a reminder must name a ticket"));
+    };
+    todo.revision = Uuid::new_v4().to_string();
+    connection.execute(
+        "INSERT INTO today_reminder_order (ticket_id, due_at, rank, revision) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(ticket_id) DO UPDATE SET due_at = excluded.due_at, rank = excluded.rank,
+             revision = excluded.revision,
+             promoted = CASE WHEN today_reminder_order.due_at = excluded.due_at THEN promoted ELSE 0 END",
+        params![id, todo.origin.created_at, todo.rank, todo.revision],
+    )?;
+    Ok(())
 }
 
 fn today_date(local: chrono::NaiveDateTime) -> Result<NaiveDate, Error> {
@@ -1351,6 +1479,7 @@ fn today_date(local: chrono::NaiveDateTime) -> Result<NaiveDate, Error> {
 pub struct TodayPastDay {
     pub day: NaiveDate,
     pub rows: Vec<TodayRow>,
+    pub completed_tickets: Vec<TodayCompletedTicket>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1376,32 +1505,69 @@ impl Workspace {
         limit: u32,
     ) -> Result<Vec<TodayPastDay>, Error> {
         self.read(|_| {
-            let mut statement = self.connection.prepare_cached(
-                "SELECT payload FROM today_ticks WHERE day IN (
-                    SELECT DISTINCT day FROM today_ticks WHERE day < ?1
-                    AND json_extract(payload, '$.done') = 1
-                    ORDER BY day DESC LIMIT ?2 OFFSET ?3
-                ) AND json_extract(payload, '$.done') = 1
-                ORDER BY day DESC, json_extract(payload, '$.snapshot.rank'), todo_id",
-            )?;
-            let ticks: Vec<TodayTick> =
-                decode_rows(&mut statement, params![before.to_string(), limit, offset])?;
-            let mut days: Vec<TodayPastDay> = Vec::new();
-            for tick in ticks {
-                let day = tick.day;
-                if days.last().is_none_or(|group| group.day != day) {
-                    days.push(TodayPastDay {
-                        day,
-                        rows: Vec::new(),
-                    });
-                }
-                if let Some(group) = days.last_mut() {
-                    group
-                        .rows
-                        .push(self.today_row(tick.snapshot.clone(), Some(tick))?);
+            let cutoff = before
+                .and_time(today_boundary())
+                .and_local_timezone(Local)
+                .earliest()
+                .ok_or_else(|| invalid("the day starts at an invalid local time"))?;
+            let sql = "SELECT t.reference, t.title, h.timestamp, COALESCE(h.editing_agent, o.actor), h.to_value
+                       FROM visible_ticket_history h
+                       JOIN tickets t ON t.id = h.ticket_id
+                       LEFT JOIN record_origins o ON o.id = h.origin_id AND o.ticket_id = t.id
+                       WHERE h.kind = 'status' AND h.from_value <> h.to_value
+                         AND julianday(h.timestamp) < julianday(?1) AND t.trashed = 0
+                         AND NOT EXISTS (SELECT 1 FROM external_ownership e
+                                         WHERE e.ticket_id = t.id AND e.authority = 'external')
+                       ORDER BY julianday(h.timestamp) DESC, h.origin_id DESC, h.number DESC";
+            let mut statement = self.connection.prepare_cached(sql)?;
+            let transitions = statement.query_map([cutoff.to_rfc3339()], |row| {
+                Ok((
+                    TodayCompletedTicket {
+                        reference: row.get(0)?,
+                        title: row.get(1)?,
+                        agent: row.get(3)?,
+                    },
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(4)?,
+                ))
+            })?;
+            let mut days = std::collections::BTreeMap::new();
+            let mut seen = std::collections::HashSet::new();
+            for transition in transitions {
+                let (ticket, timestamp, status) = transition?;
+                let instant = DateTime::parse_from_rfc3339(&timestamp)
+                    .map_err(|_| invalid("the completion time is invalid"))?;
+                let day = today_date(instant.with_timezone(&Local).naive_local())?;
+                if seen.insert((day, ticket.reference.clone())) && status == "Done" {
+                    days.entry(day).or_insert_with(Vec::new).push(ticket);
                 }
             }
-            Ok(days)
+            let mut statement = self.connection.prepare_cached(
+                "SELECT DISTINCT day FROM today_ticks WHERE day < ?1
+                 AND json_extract(payload, '$.done') = 1",
+            )?;
+            for day in statement.query_map([before.to_string()], |row| row.get::<_, String>(0))? {
+                days.entry(parse_day(&day?)?).or_default();
+            }
+            let mut statement = self.connection.prepare_cached(
+                "SELECT payload FROM today_ticks WHERE day = ?1 AND json_extract(payload, '$.done') = 1
+                 ORDER BY json_extract(payload, '$.snapshot.rank'), todo_id",
+            )?;
+            days.into_iter()
+                .rev()
+                .skip(offset as usize)
+                .take(limit as usize)
+                .map(|(day, mut completed_tickets)| {
+                    let ticks: Vec<TodayTick> = decode_rows(&mut statement, [day.to_string()])?;
+                    let rows = ticks.into_iter()
+                        .map(|tick| self.today_row(tick.snapshot.clone(), Some(tick)))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let references: std::collections::HashSet<_> = rows.iter()
+                        .filter_map(|row| row.source.reference.as_deref()).collect();
+                    completed_tickets.retain(|ticket| !references.contains(ticket.reference.as_str()));
+                    Ok(TodayPastDay { day, rows, completed_tickets })
+                })
+                .collect()
         })
     }
 
@@ -1676,7 +1842,11 @@ fn rank_at(
     for (offset, other) in rows.iter_mut().enumerate() {
         let slot = offset + usize::from(offset >= index);
         other.rank = slot as i64 * RANK_STEP;
-        touch_todo(connection, other)?;
+        if other.id.starts_with("reminder:") {
+            touch_reminder_rank(connection, other)?;
+        } else {
+            touch_todo(connection, other)?;
+        }
     }
     Ok((index as i64 * RANK_STEP, true))
 }

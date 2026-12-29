@@ -470,6 +470,10 @@ fn store_reminder(
         params![LOCAL_PERSON, ticket_id],
         |row| row.get(0),
     )?;
+    scope.execute(
+        "DELETE FROM today_reminder_order WHERE ticket_id = ?1",
+        [ticket_id],
+    )?;
     // Snoozing or dismissing answers the reminder already delivered, so it
     // must not keep claiming to be due in the inbox.
     scope.execute(

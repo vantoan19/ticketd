@@ -405,6 +405,115 @@ test("keeps the old day while a field is focused and rolls forward on blur", asy
   expect(await screen.findByText("Wednesday")).toBeTruthy();
 });
 
+test("Upcoming offers Give and keeps the date until the Chat starts", async () => {
+  const day = "2026-12-29";
+  const bucket = { date: "2026-12-30" };
+  bridge.list.mockResolvedValue({ day, rows: [] });
+  bridge.upcoming.mockResolvedValue([
+    {
+      bucket,
+      runs: [],
+      rows: [
+        {
+          todo: {
+            id: "print",
+            target: { type: "text", words: "Call the printer" },
+            bucket,
+            origin: { actor: null },
+            note: null,
+          },
+          source: { title: "Call the printer" },
+          tick: null,
+        },
+      ],
+    },
+  ]);
+  bridge.give.mockResolvedValue({
+    chat_id: "new-chat",
+    row: "print",
+    notice: null,
+  });
+  bridge.giveStatus.mockResolvedValue({ state: "starting" });
+  renderTodayGiving();
+  fireEvent.click(screen.getByRole("tab", { name: "Upcoming" }));
+  const give = await screen.findByRole("button", {
+    name: "Give Call the printer to an agent",
+  });
+  fireEvent.keyDown(give, { key: "Enter" });
+  const codex = await screen.findByRole("menuitem", { name: "Codex" });
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(codex);
+    await act(async () => vi.advanceTimersByTimeAsync(5_500));
+    expect(bridge.give).toHaveBeenCalledWith(
+      expect.objectContaining({ row: "print" }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Call the printer" }),
+    ).toBeTruthy();
+    expect(bridge.write).not.toHaveBeenCalled();
+    bridge.upcoming.mockResolvedValue([{ bucket, runs: [], rows: [] }]);
+    bridge.giveStatus.mockResolvedValue({ state: "started" });
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+    expect(
+      screen.queryByRole("button", { name: "Call the printer" }),
+    ).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("edits an opened text row in place and keeps the draft after a failed Enter", async () => {
+  const day = "2026-12-29";
+  bridge.list.mockResolvedValue({
+    day,
+    rows: [
+      {
+        todo: {
+          id: "print",
+          target: { type: "text", words: "Call the printer" },
+          bucket: { date: day },
+          origin: { actor: null },
+          note: null,
+        },
+        source: { title: "Call the printer" },
+        tick: null,
+      },
+    ],
+  });
+  bridge.write.mockRejectedValueOnce(new Error("Disk full"));
+  render(<Today />, { wrapper: TestReads });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Call the printer" }),
+  );
+  const title = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit Call the printer",
+  });
+  expect(title).toBe(document.activeElement);
+  expect(title.rows).toBe(1);
+  expect(screen.queryByRole("button", { name: "Call the printer" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Save Call the printer" }),
+  ).toBeNull();
+  fireEvent.change(title, { target: { value: "Call the designer" } });
+  expect(
+    screen.getByRole("button", { name: "Save Call the printer" }),
+  ).toBeTruthy();
+  await act(async () => fireEvent.keyDown(title, { key: "Enter" }));
+  expect(bridge.write.mock.calls[0]?.[0]).toMatchObject({
+    operation: "change",
+    row: "print",
+    words: "Call the designer",
+  });
+  expect(title.value).toBe("Call the designer");
+  expect(title).toBe(document.activeElement);
+  fireEvent.keyDown(title, { key: "Escape" });
+  const restored = await screen.findByRole("button", {
+    name: "Call the printer",
+  });
+  await waitFor(() => expect(document.activeElement).toBe(restored));
+});
+
 test("Upcoming puts a selected date on a new to-do", async () => {
   bridge.list.mockResolvedValue({ day: "2026-12-29", rows: [] });
   bridge.upcoming.mockResolvedValue([

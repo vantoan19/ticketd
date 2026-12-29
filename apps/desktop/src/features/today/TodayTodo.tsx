@@ -134,6 +134,44 @@ export function TodayTodo({
       : null;
   const device = todo.origin.device_label;
   const sourceDescription = useId();
+  const editId = useId();
+  const titleEditor = useRef<HTMLTextAreaElement>(null);
+  const noteEditor = useRef<HTMLTextAreaElement>(null);
+  const editable = expanded && !reminder?.standalone;
+  const currentWords =
+    todo.target.type === "text" ? todo.target.words : undefined;
+  const [draft, setDraft] = useState<{
+    initialWords: string | undefined;
+    initialNote: string;
+    words: string;
+    note: string;
+  }>();
+  if (editable && !draft) {
+    const note = todo.note ?? "";
+    setDraft({
+      initialWords: currentWords,
+      initialNote: note,
+      words: currentWords ?? "",
+      note,
+    });
+  } else if (!editable && draft) {
+    setDraft(undefined);
+  }
+  const editingTitle = editable && draft?.initialWords !== undefined;
+  const canEdit = !disabled && !finished;
+  const dirty = Boolean(
+    draft &&
+    ((draft.initialWords !== undefined &&
+      draft.words.trim() !== draft.initialWords) ||
+      draft.note.trim() !== draft.initialNote),
+  );
+  const invalidTitle = editingTitle && !draft?.words.trim();
+  useEffect(() => {
+    if (editable && canEdit)
+      (titleEditor.current ?? noteEditor.current)?.focus({
+        preventScroll: true,
+      });
+  }, [editable, canEdit]);
   let unavailable: string | null = null;
   if (source.missing && todo.target.type === "record") {
     unavailable =
@@ -255,63 +293,82 @@ export function TodayTodo({
               <DesktopIcon name={finished ? "CheckSquare" : "Square"} />
             </Button>
           )}
-          <button
-            type="button"
-            className="min-w-0 rounded-sm py-2 text-left text-sm focus-visible:ring-2 focus-visible:ring-ring"
-            ref={titleRef}
-            aria-label={title}
-            aria-describedby={unavailable ? sourceDescription : undefined}
-            aria-expanded={expanded}
-            aria-keyshortcuts="ArrowUp ArrowDown Space Alt+ArrowUp Alt+ArrowDown Escape"
-            onClick={onToggle}
-            onKeyDown={onKeyDown}
-            draggable={
-              !reminder?.standalone &&
-              !finished &&
-              !disabled &&
-              !busy &&
-              !expanded
-            }
-            onDragStart={onDragStart}
-            onDragEnd={onDragEnd}
-          >
-            <span
-              className={
-                expanded
-                  ? "block whitespace-pre-wrap wrap-anywhere"
-                  : "line-clamp-2 wrap-anywhere"
+          {editingTitle && draft ? (
+            <textarea
+              ref={titleEditor}
+              form={editId}
+              aria-label={`Edit ${title}`}
+              className="min-w-0 resize-none rounded-sm bg-transparent py-2 text-sm focus-visible:ring-2 focus-visible:ring-ring"
+              rows={Math.min(4, draft.words.split("\n").length)}
+              value={draft.words}
+              readOnly={!canEdit}
+              onChange={(event) =>
+                setDraft({ ...draft, words: event.currentTarget.value })
               }
+              onKeyDown={(event) => {
+                if (
+                  event.key !== "Enter" ||
+                  event.shiftKey ||
+                  event.nativeEvent.isComposing
+                )
+                  return;
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }}
+            />
+          ) : (
+            <button
+              type="button"
+              className="min-w-0 rounded-sm py-2 text-left text-sm focus-visible:ring-2 focus-visible:ring-ring"
+              ref={titleRef}
+              aria-label={title}
+              aria-describedby={unavailable ? sourceDescription : undefined}
+              aria-expanded={expanded}
+              aria-keyshortcuts="ArrowUp ArrowDown Space Alt+ArrowUp Alt+ArrowDown Escape"
+              onClick={onToggle}
+              onKeyDown={onKeyDown}
+              draggable={!finished && !disabled && !busy && !expanded}
+              onDragStart={onDragStart}
+              onDragEnd={onDragEnd}
             >
-              {title}
-            </span>
-            {unavailable && (
               <span
-                id={sourceDescription}
-                className="block text-xs text-muted-foreground"
+                className={
+                  expanded
+                    ? "block whitespace-pre-wrap wrap-anywhere"
+                    : "line-clamp-2 wrap-anywhere"
+                }
               >
-                {unavailable}
+                {title}
               </span>
-            )}
-            {(sourceLabel ||
-              carry ||
-              reminderTime ||
-              attribution ||
-              remoteAnswer ||
-              (todo.note && !expanded)) && (
-              <span className="block truncate text-xs text-muted-foreground">
-                {[
-                  sourceLabel,
-                  carry,
-                  reminderTime ? `Reminder at ${reminderTime}` : null,
-                  attribution,
-                  remoteAnswer,
-                  expanded ? null : todo.note,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </span>
-            )}
-          </button>
+              {unavailable && (
+                <span
+                  id={sourceDescription}
+                  className="block text-xs text-muted-foreground"
+                >
+                  {unavailable}
+                </span>
+              )}
+              {(sourceLabel ||
+                carry ||
+                reminderTime ||
+                attribution ||
+                remoteAnswer ||
+                (todo.note && !expanded)) && (
+                <span className="block truncate text-xs text-muted-foreground">
+                  {[
+                    sourceLabel,
+                    carry,
+                    reminderTime ? `Reminder at ${reminderTime}` : null,
+                    attribution,
+                    remoteAnswer,
+                    expanded ? null : todo.note,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              )}
+            </button>
+          )}
           <div className="flex items-center gap-2">
             {give && !expanded && <div className="hidden sm:block">{give}</div>}
             {!planned && !finished && !expanded && (
@@ -354,7 +411,7 @@ export function TodayTodo({
                 Open link
               </Button>
             )}
-            {!reminder?.standalone && !finished && !disabled && !expanded && (
+            {!finished && !disabled && !expanded && (
               <span
                 className="today-row-handle text-muted-foreground"
                 draggable={!busy}
@@ -383,14 +440,48 @@ export function TodayTodo({
             {source.reference && !source.trashed && !source.missing && (
               <TodayTicketDetails reference={source.reference} />
             )}
-            {!reminder?.standalone && (
-              <TodayEdit
-                row={row}
-                disabled={disabled || finished}
-                busy={busy}
-                onEdit={onEdit}
-                onClose={onClose}
-              />
+            {draft && editable && (
+              <form
+                id={editId}
+                className="space-y-2"
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  if (!canEdit || busy || invalidTitle) return;
+                  const words = draft.words.trim();
+                  const fields = {
+                    ...(draft.initialWords !== undefined &&
+                      words !== draft.initialWords && { words }),
+                    ...(draft.note.trim() !== draft.initialNote && {
+                      note: draft.note,
+                    }),
+                  };
+                  if (!dirty || (await onEdit(fields))) onClose();
+                }}
+              >
+                <textarea
+                  ref={noteEditor}
+                  aria-label={`Note for ${title}`}
+                  className="block w-full resize-y rounded-sm border border-border bg-(--surface) px-2 py-1 text-sm focus-visible:ring-2 focus-visible:ring-ring"
+                  rows={1}
+                  placeholder="Add a note"
+                  value={draft.note}
+                  readOnly={!canEdit}
+                  onChange={(event) =>
+                    setDraft({ ...draft, note: event.currentTarget.value })
+                  }
+                />
+                {canEdit && dirty && (
+                  <Button
+                    type="submit"
+                    size="sm"
+                    variant="outline"
+                    aria-label={`Save ${title}`}
+                    aria-disabled={busy || invalidTitle}
+                  >
+                    Save
+                  </Button>
+                )}
+              </form>
             )}
             <div className="mt-2 flex flex-wrap items-center gap-2">
               {give}
@@ -535,85 +626,5 @@ export function TodayTodo({
         )}
       </li>
     </ContextMenuTarget>
-  );
-}
-
-function TodayEdit({
-  row,
-  disabled,
-  busy,
-  onEdit,
-  onClose,
-}: {
-  row: TodayRow;
-  disabled: boolean;
-  busy: boolean;
-  onEdit: (fields: Edit) => Promise<boolean>;
-  onClose: () => void;
-}) {
-  const {
-    todo,
-    source: { title },
-  } = row;
-  const original = todo.target.type === "text" ? todo.target.words : undefined;
-  const [initial] = useState(() => ({
-    words: original,
-    note: todo.note ?? "",
-  }));
-  const [words, setWords] = useState(initial.words ?? "");
-  const [note, setNote] = useState(initial.note);
-  const editor = useRef<HTMLFormElement>(null);
-  useEffect(() => {
-    if (!disabled)
-      editor.current?.querySelector("textarea")?.focus({ preventScroll: true });
-  }, [disabled]);
-  return (
-    <form
-      ref={editor}
-      className="space-y-2"
-      onSubmit={async (event) => {
-        event.preventDefault();
-        if (disabled || busy) return;
-        const changedWords = words.trim();
-        const fields = {
-          ...(original !== undefined &&
-            changedWords &&
-            changedWords !== initial.words && { words: changedWords }),
-          ...(note.trim() !== initial.note && { note }),
-        };
-        if (!Object.keys(fields).length || (await onEdit(fields))) onClose();
-      }}
-    >
-      {original !== undefined && (
-        <textarea
-          aria-label={`Edit ${title}`}
-          className="block w-full resize-y rounded-sm border border-border bg-(--surface) px-2 py-1 text-sm focus-visible:ring-2 focus-visible:ring-ring"
-          rows={2}
-          value={words}
-          readOnly={disabled}
-          onChange={(event) => setWords(event.target.value)}
-        />
-      )}
-      <textarea
-        aria-label={`Note for ${title}`}
-        className="block w-full resize-y rounded-sm border border-border bg-(--surface) px-2 py-1 text-sm focus-visible:ring-2 focus-visible:ring-ring"
-        rows={1}
-        placeholder="Add a note"
-        value={note}
-        readOnly={disabled}
-        onChange={(event) => setNote(event.target.value)}
-      />
-      {!disabled && (
-        <Button
-          type="submit"
-          size="sm"
-          variant="outline"
-          aria-label={`Save ${title}`}
-          aria-disabled={busy}
-        >
-          Save
-        </Button>
-      )}
-    </form>
   );
 }

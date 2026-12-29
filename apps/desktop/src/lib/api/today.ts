@@ -93,6 +93,13 @@ const ticketWorkSchema = lazySchema(() =>
 );
 export type TodayTicketWork = z.infer<typeof ticketWorkSchema>;
 
+const completedTicketSchema = lazySchema(() =>
+  z.object({
+    reference: z.string(),
+    title: z.string(),
+    agent: z.string().nullish(),
+  }),
+);
 const listSchema = lazySchema(() =>
   z.object({
     day: z.iso.date(),
@@ -100,20 +107,16 @@ const listSchema = lazySchema(() =>
     device_id: z.string().optional(),
     device_label: z.string().nullable().optional(),
     ticket_work: z.array(ticketWorkSchema).optional(),
-    completed_tickets: z
-      .array(
-        z.object({
-          reference: z.string(),
-          title: z.string(),
-          agent: z.string().nullish(),
-        }),
-      )
-      .optional(),
+    completed_tickets: z.array(completedTicketSchema).optional(),
     rows: z.array(rowSchema),
   }),
 );
 const pastDaySchema = lazySchema(() =>
-  z.object({ day: z.iso.date(), rows: z.array(rowSchema) }),
+  z.object({
+    day: z.iso.date(),
+    rows: z.array(rowSchema),
+    completed_tickets: z.array(completedTicketSchema).optional(),
+  }),
 );
 const upcomingDaySchema = lazySchema(() =>
   z.object({

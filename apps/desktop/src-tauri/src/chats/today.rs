@@ -106,10 +106,20 @@ impl Chats {
                 false
             }
         };
+        let starts = workspace.today_chat_rows().unwrap_or_default();
         for chat in rows.iter().chain(trashed) {
             let Some(row) = chat.today_todo_id.as_deref() else {
                 continue;
             };
+            if chat.retention == "active"
+                && (starts.get(&chat.id).is_some_and(|(_, spoken)| *spoken)
+                    || chat.activity == "waiting")
+            {
+                match workspace.confirm_today_delegation(row, &chat.id) {
+                    Ok(updated) => changed |= updated,
+                    Err(error) => tracing::warn!(?error, "could not move delegated to-do"),
+                }
+            }
             if !chat.turn_running && chat.today_answer.is_none() && chat.retention != "trashed" {
                 continue;
             }
@@ -502,13 +512,16 @@ impl Chats {
     }
 
     pub(crate) fn today_start_status(&self, chat_id: &str) -> Outcome<TodayStartStatus> {
-        let workspace = self.workspace()?;
+        let mut workspace = self.workspace()?;
         let starts = workspace.today_chat_rows()?;
-        let (_, spoken) = starts
+        let (row, spoken) = starts
             .get(chat_id)
             .ok_or_else(|| failed("This start is unavailable."))?;
         let live = self.live(chat_id);
         if *spoken || live.activity == Activity::WaitingForYou {
+            if workspace.confirm_today_delegation(row, chat_id)? {
+                crate::wake::CHANGED.notify();
+            }
             return Ok(TodayStartStatus::Started);
         }
         if let Some(problem) = &live.problem {

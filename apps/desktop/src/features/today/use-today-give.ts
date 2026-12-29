@@ -114,6 +114,7 @@ export function useTodayGive() {
           fail(key, attempt, new Error(outcome.value.message));
         } else if (outcome.value.state === "started") {
           forget(key);
+          void wrote();
         } else {
           pending = true;
         }
@@ -125,7 +126,7 @@ export function useTodayGive() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [attempts]);
+  }, [attempts, wrote]);
 
   return {
     attempts,

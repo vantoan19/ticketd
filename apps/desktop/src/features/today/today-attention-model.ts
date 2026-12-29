@@ -1,6 +1,12 @@
 import type { ChatSummary } from "@/features/chats/client";
 import { needsYou as chatNeedsYou } from "@/features/chats/model";
-import { olderReview } from "@/features/tickets/inboxModel";
+import {
+  askingChat as asking,
+  chatTicketReferences as chatTickets,
+  delegatedAnswer,
+  olderReview,
+} from "@/features/tickets/inboxModel";
+export { asking, chatTickets };
 import type { Attention } from "@/features/tickets/use-inbox-attention";
 import type { Entry } from "@/lib/api/inbox";
 
@@ -15,10 +21,6 @@ const excludedProblems = new Set([
   "sign_in_unknown",
 ]);
 
-export const asking = (chat: ChatSummary) =>
-  chat.status.rank === "approval" ||
-  (chat.status.rank === "question" && chat.problem !== "uncertain_delivery");
-
 export const activeWork = (chat: ChatSummary, now: number) =>
   chat.retention === "active" &&
   !chat.sub_agent &&
@@ -29,13 +31,6 @@ export const activeWork = (chat: ChatSummary, now: number) =>
     (chat.problem === "usage_limit" &&
       (Boolean(chat.continue_at) ||
         (chat.limit_resets_at ?? 0) * 1_000 > now)));
-
-export function chatTickets(chat: ChatSummary) {
-  return new Set([
-    ...chat.tickets.map(({ reference }) => reference),
-    ...(chat.first_ticket ? [chat.first_ticket] : []),
-  ]);
-}
 
 export function attentionTickets(row: TodayAttentionRow) {
   switch (row.kind) {
@@ -146,17 +141,12 @@ export function attentionRows(
     if (tiedReview && !tiedReview.problem) tiedReview.problem = chat;
     else waiting.push(row);
   }
+  const completed: TodayAttentionRow[] = [];
   for (const chat of attention.chats) {
+    const answer = delegatedAnswer(chat, now);
     if (
-      chat.retention !== "active" ||
-      chat.planning ||
-      chat.sub_agent ||
-      !chat.today_answer ||
-      (!chat.today_todo_id && !chat.tracked_main_turn) ||
-      now - Date.parse(chat.today_answer.ended_at) >= 7 * 86_400_000 ||
-      chat.tickets.some(({ status }) =>
-        ["Done", "Canceled", "Duplicate", "In review"].includes(status),
-      ) ||
+      !answer ||
+      waiting.some((row) => row.key === `chat:${chat.id}`) ||
       [...chatTickets(chat)].some(
         (reference) => occupied.has(reference) || reviewed.has(reference),
       )
@@ -166,10 +156,10 @@ export function attentionRows(
       key: "chat:" + chat.id,
       kind: "chat",
       chat,
-      waitingSince: chat.today_answer.ended_at,
+      waitingSince: answer.ended_at,
     } as const;
     if (deferred(row)) continue;
-    waiting.push(row);
+    completed.push(row);
     for (const reference of chatTickets(chat)) occupied.add(reference);
   }
   waiting.push(
@@ -180,7 +170,7 @@ export function attentionRows(
   waiting.sort((a, b) => Date.parse(waitingAt(a)) - Date.parse(waitingAt(b)));
   return [
     ...waiting,
-    ...[...reviews.values()].sort(
+    ...[...reviews.values(), ...completed].sort(
       (a, b) => Date.parse(waitingAt(b)) - Date.parse(waitingAt(a)),
     ),
   ];

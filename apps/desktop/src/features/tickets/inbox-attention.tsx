@@ -36,7 +36,7 @@ import {
 } from "@/lib/api/describe-failure";
 import {
   waitingChats,
-  countAttentionEntries,
+  projectInboxAttention,
   sameTransition,
 } from "./inboxModel";
 
@@ -406,9 +406,11 @@ export function InboxAttentionProvider({
     [summaries, listError, retryChat],
   );
 
-  const needsCount =
-    state.waitingChats.length +
-    countAttentionEntries(state.entries, state, new Date(now));
+  const projection = useMemo(
+    () => projectInboxAttention(state, now),
+    [state, now],
+  );
+  const { needsCount } = projection;
   const reload = useSteady(() => setAttempt((value) => value + 1));
   const readLatest = useSteady(async (isCurrentVisit: () => boolean) => {
     const [ticket, chat] = await Promise.all([
@@ -418,9 +420,7 @@ export function InboxAttentionProvider({
     const fresh = combineInboxRead(ticket, chat);
     return {
       ...fresh,
-      needsCount:
-        fresh.waitingChats.length +
-        countAttentionEntries(fresh.entries, fresh, new Date()),
+      ...projectInboxAttention(fresh, Date.now()),
       reload,
     };
   });
@@ -458,8 +458,8 @@ export function InboxAttentionProvider({
     },
   );
   const badge = useMemo(
-    () => ({ entries: state.entries, needsCount, reload }),
-    [state.entries, needsCount, reload],
+    () => ({ entries: projection.entries, needsCount, reload }),
+    [projection.entries, needsCount, reload],
   );
   const attention = useMemo(
     () => ({ ...state, needsCount, reload, readLatest, restoreReview }),

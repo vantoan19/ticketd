@@ -234,6 +234,43 @@ impl Workspace {
         })
     }
 
+    /// A future to-do moves only after its current local Chat starts responding.
+    pub fn confirm_today_delegation(&mut self, row: &str, chat_id: &str) -> Result<bool, Error> {
+        self.in_write_scope(|workspace| {
+            let latest = workspace.latest_today_chat_start(row)?;
+            if latest.and_then(|launch| launch.chat_id).as_deref() != Some(chat_id) {
+                return Ok(false);
+            }
+            let Some(todo) = super::load_todo(&workspace.connection, row)?
+                .filter(|todo| todo.deleted_at.is_none())
+            else {
+                return Ok(false);
+            };
+            let device = workspace_generation(&workspace.connection)?;
+            if todo
+                .delegation
+                .as_ref()
+                .is_none_or(|owner| owner.device_id != device)
+            {
+                return Ok(false);
+            }
+            let today = workspace.today_day(chrono::Local::now())?;
+            if matches!(todo.bucket, super::TodayBucket::Date(day) if day <= today) {
+                return Ok(false);
+            }
+            workspace.apply_today(TodayAction::Change {
+                row: row.to_owned(),
+                words: None,
+                note: None,
+                day: Some(super::TodayBucket::Date(today)),
+                tomorrow: false,
+                before: None,
+                after: None,
+            })?;
+            Ok(true)
+        })
+    }
+
     pub fn record_today_delegation(
         &mut self,
         request: Uuid,
@@ -256,7 +293,8 @@ impl Workspace {
             .delegation
             .as_ref()
             .is_some_and(|previous| {
-                previous.agent_id == delegation.agent_id
+                !previous.answered
+                    && previous.agent_id == delegation.agent_id
                     && previous.agent_label == delegation.agent_label
                     && previous.device_id == delegation.device_id
             })

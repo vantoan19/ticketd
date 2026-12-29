@@ -79,7 +79,7 @@ type TodayProps = {
 export function Today(props: TodayProps) {
   const shellLine = useContext(StatusLineContext);
   const openAutomation = useContext(AutomationNavigation);
-  const planningRecipients = useTodayRecipients(!props.disabledReason);
+  const recipients = useTodayRecipients(!props.disabledReason);
   const result = useRead(todayRead, null);
   const [tab, setTab] = useState<(typeof tabs)[number]>("Today");
   const tabId = useId();
@@ -126,7 +126,7 @@ export function Today(props: TodayProps) {
             />
             <TodayPlanning
               day={list.day}
-              recipients={planningRecipients ?? []}
+              recipients={recipients ?? []}
               place={
                 tab === "Today" ? "today" : tab === "Past" ? "past" : "upcoming"
               }
@@ -143,6 +143,7 @@ export function Today(props: TodayProps) {
                     <CurrentDay
                       {...props}
                       list={list}
+                      recipients={recipients}
                       suggestions={suggestions}
                       onSeeTomorrow={() => setTab("Upcoming")}
                     />
@@ -163,6 +164,7 @@ export function Today(props: TodayProps) {
                           }
                           list={{ ...list, rows: group.rows }}
                           bucket={group.bucket}
+                          recipients={recipients}
                         />
                       )}
                     </UpcomingDays>
@@ -226,6 +228,7 @@ const tabs = ["Past", "Today", "Upcoming"] as const;
 function CurrentDay(
   props: TodayProps & {
     list: TodayList;
+    recipients: GiveChoice[] | undefined;
     suggestions: ReactNode;
     onSeeTomorrow: () => void;
   },
@@ -282,6 +285,7 @@ function TodayListContent({
   migrationHint,
   suggestions,
   bucket,
+  recipients,
   attention,
   occupied,
   occupiedTodos,
@@ -291,6 +295,7 @@ function TodayListContent({
   onSeeTomorrow,
 }: TodayProps & {
   list: TodayList;
+  recipients: GiveChoice[] | undefined;
   bucket?: TodayBucket;
   suggestions?: ReactNode;
   attention?: (giveToAnother: (chat: ChatSummary) => void) => ReactNode;
@@ -305,9 +310,6 @@ function TodayListContent({
   const destination = bucket ?? { date: day };
   const workDay = typeof destination === "object" ? destination.date : day;
   const giving = useTodayGive();
-  const recipients = useTodayRecipients(
-    !disabledReason && bucket === undefined,
-  );
   const [handoff, setHandoff] = useState<ChatSummary>();
   const open = rows.filter(
     (row) =>
@@ -672,8 +674,6 @@ function TodayListContent({
     const from = open.findIndex(({ todo }) => todo.id === source);
     const to = open.findIndex(({ todo }) => todo.id === target);
     if (from < 0 || to < 0 || from === to) return;
-    if (open[from]?.reminder?.standalone || open[to]?.reminder?.standalone)
-      return;
     const position = from < to ? { after: target } : { before: target };
     void save(
       destination === "later"
@@ -756,7 +756,6 @@ function TodayListContent({
     const reminder = row.reminder;
     const attempt = giving.attempts[id];
     const delegatable =
-      bucket === undefined &&
       !reminder?.standalone &&
       !row.tick?.done &&
       !source.trashed &&
@@ -855,7 +854,7 @@ function TodayListContent({
         onToggle={() => setExpanded((value) => (value === id ? undefined : id))}
         onClose={() => {
           setExpanded(undefined);
-          focusRow(id);
+          requestAnimationFrame(() => focusRow(id));
         }}
         onKeyDown={(event) => rowKey(event, row)}
         onTick={() => void tick(row)}
@@ -1040,7 +1039,12 @@ function TodayListContent({
         !workingCount &&
         !open.length &&
         !needsCount &&
-        done.length > 0 && <TodayPictures rows={done} />}
+        doneCount > 0 && (
+          <TodayPictures
+            rows={done}
+            completed={completed.map(({ reference }) => reference)}
+          />
+        )}
       {onSeeTomorrow &&
         !workingCount &&
         !open.length &&

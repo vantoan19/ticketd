@@ -6,7 +6,7 @@ import { progressBrief } from "./progress-brief";
 export type { Entry } from "@/lib/api/inbox";
 import type { Entry } from "@/lib/api/inbox";
 import type { Ticket } from "@/lib/api/client";
-import type { ChatStatus } from "@/features/chats/client";
+import type { ChatStatus, ChatSummary } from "@/features/chats/client";
 import { needsYou as chatNeedsYou } from "@/features/chats/model";
 
 /**
@@ -146,6 +146,124 @@ export function olderReview(entry: Entry, now: Date) {
     !!entry.review_cycle &&
     now.getTime() - Date.parse(entry.timestamp) > WEEK_MS
   );
+}
+
+export const askingChat = (chat: ChatSummary) =>
+  chat.status.rank === "approval" ||
+  (chat.status.rank === "question" && chat.problem !== "uncertain_delivery");
+
+export function chatTicketReferences(chat: ChatSummary) {
+  return new Set([
+    ...chat.tickets.map(({ reference }) => reference),
+    ...(chat.first_ticket ? [chat.first_ticket] : []),
+  ]);
+}
+
+export function delegatedAnswer(chat: ChatSummary, now: number) {
+  return chat.retention === "active" &&
+    !chat.planning &&
+    !chat.sub_agent &&
+    chat.today_answer &&
+    (chat.today_todo_id || chat.tracked_main_turn) &&
+    now - Date.parse(chat.today_answer.ended_at) < WEEK_MS &&
+    !chat.tickets.some(({ status }) =>
+      ["Done", "Canceled", "Duplicate", "In review"].includes(status),
+    )
+    ? chat.today_answer
+    : undefined;
+}
+
+type InboxProjection = AttentionContext & {
+  entries: Entry[];
+  waitingChats: ChatSummary[];
+  chats: ChatSummary[];
+};
+
+export function projectInboxAttention(attention: InboxProjection, now: number) {
+  const waiting = attention.waitingChats.filter(
+    (chat) =>
+      chat.retention !== "trashed" &&
+      (!chat.planning || chat.status.rank === "approval") &&
+      !["probe_failed", "not_subscription", "sign_in_unknown"].includes(
+        chat.problem ?? "",
+      ) &&
+      !(
+        chat.problem === "usage_limit" &&
+        (chat.continue_at || (chat.limit_resets_at ?? 0) * 1000 > now)
+      ),
+  );
+  const questions = new Set(
+    waiting
+      .filter(askingChat)
+      .flatMap((chat) => [...chatTicketReferences(chat)]),
+  );
+  const busy = new Set(
+    attention.chats
+      .filter(
+        (chat) =>
+          chat.retention === "active" &&
+          !chat.planning &&
+          !chat.sub_agent &&
+          !askingChat(chat) &&
+          (chat.status.rank === "working" ||
+            chat.status.rank === "monitoring" ||
+            (chat.problem === "usage_limit" &&
+              (chat.continue_at || (chat.limit_resets_at ?? 0) * 1000 > now))),
+      )
+      .flatMap((chat) => [...chatTicketReferences(chat)]),
+  );
+  const reviews = new Set(
+    attention.entries
+      .filter(
+        (entry) =>
+          entry.review_cycle &&
+          !questions.has(entry.reference) &&
+          !busy.has(entry.reference) &&
+          !olderReview(entry, new Date(now)),
+      )
+      .map(({ reference }) => reference),
+  );
+  const entries = attention.entries.filter((entry) => {
+    if (
+      (!entry.review_cycle || olderReview(entry, new Date(now))) &&
+      !entry.run_needs_you
+    )
+      return true;
+    return (
+      !questions.has(entry.reference) &&
+      !busy.has(entry.reference) &&
+      (!entry.run_needs_you || !reviews.has(entry.reference))
+    );
+  });
+  const mergedProblems = new Set<string>();
+  const waitingChats = waiting.filter((chat) => {
+    if (askingChat(chat)) return true;
+    const tickets = [...chatTicketReferences(chat)];
+    if (tickets.some((reference) => busy.has(reference))) return false;
+    const review = tickets.find(
+      (reference) => reviews.has(reference) && !mergedProblems.has(reference),
+    );
+    if (!review) return true;
+    mergedProblems.add(review);
+    return false;
+  });
+  const occupied = new Set([...questions, ...busy, ...reviews]);
+  const waitingIds = new Set(waitingChats.map(({ id }) => id));
+  for (const chat of attention.chats) {
+    if (!delegatedAnswer(chat, now) || waitingIds.has(chat.id)) continue;
+    const references = [...chatTicketReferences(chat)];
+    if (references.some((reference) => occupied.has(reference))) continue;
+    waitingChats.push(chat);
+    waitingIds.add(chat.id);
+    for (const reference of references) occupied.add(reference);
+  }
+  return {
+    entries,
+    waitingChats,
+    needsCount:
+      waitingChats.length +
+      countAttentionEntries(entries, attention, new Date(now)),
+  };
 }
 
 export function countAttentionEntries(

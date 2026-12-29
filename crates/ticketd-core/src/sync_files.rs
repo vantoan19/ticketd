@@ -3680,7 +3680,11 @@ impl Apply<'_> {
             None => None,
         };
         if old_project == project && old_kind == new_kind && old_status == status {
-            return Ok(());
+            return if kind == Status::Done && self.status_origin.is_some() {
+                crate::today::reconcile_today_ticket(c, id)
+            } else {
+                Ok(())
+            };
         }
         let shown = statuses::of_ticket(c, id)?.1;
         c.execute(

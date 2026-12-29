@@ -2992,13 +2992,14 @@ impl Workspace {
                 kind == SyncKind::Ticket
                     && merged.fields.get("status") == remote.fields.get("status")
             });
-            // A review can leave and return between syncs. Its new origin is the
-            // only change the other desktop can see when the status stays the same.
+            // Review or Done can leave and return between syncs. The new origin
+            // is the only evidence when the status reaches the same kind again.
             if let Some(origin) = accepted_origin
                 && stored.status_origin.as_deref() != Some(origin)
-                && crate::sync_files::text(&merged.fields, "status") == Some("In review")
+                && let Some(kind @ ("In review" | "Done")) =
+                    crate::sync_files::text(&merged.fields, "status")
             {
-                crate::history::observe_synced_review(&workspace.connection, id, origin)?;
+                crate::history::observe_synced_status(&workspace.connection, id, kind, origin)?;
             }
             let missing =
                 workspace.apply_sync_record_with_status_origin(&merged, accepted_origin)?;

@@ -182,7 +182,8 @@ pub(super) fn available_ticket_sql() -> String {
                    AND NOT EXISTS(SELECT 1 FROM today_todos x
                                   WHERE json_extract(x.payload, '$.target.kind') = 'ticket'
                                     AND json_extract(x.payload, '$.target.id') = t.id AND json_extract(x.payload, '$.deleted_at') IS NULL
-                                    AND json_extract(x.payload, '$.delegation.answered') = 0)",
+                                    AND json_type(x.payload, '$.delegation') = 'object'
+                                    AND COALESCE(json_extract(x.payload, '$.delegation.answered'), 0) = 0)",
         crate::source::held_sql("t.id"),
         readiness::unresolved_sql("b.status"),
     )

@@ -81,6 +81,8 @@ import {
   attentionGroup,
   needsYou,
   countAttentionEntries,
+  projectInboxAttention,
+  delegatedAnswer,
   olderReview,
   snoozeChoices,
   snoozeInstant,
@@ -121,6 +123,42 @@ import { Count } from "@/components/ui/count";
 const PAGE_SIZE = 50;
 const MARK_BATCH = 100;
 const OLDER_REVIEWS = "Reviews older than seven days";
+
+function mergeWaitingChats(
+  entries: (Entry | SyncEntry)[],
+  chats: ChatSummary[],
+  now: number,
+): (Entry | SyncEntry | { chat: ChatSummary })[] {
+  const ordered = [
+    ...entries.map((entry) => ({
+      entry,
+      priority:
+        "summary" in entry
+          ? 0
+          : entry.kind === "reminder"
+            ? 2
+            : entry.kind === "status"
+              ? 1
+              : 0,
+      time: Date.parse(entry.timestamp),
+    })),
+    ...chats.map((chat) => {
+      const answer = delegatedAnswer(chat, now);
+      return {
+        entry: { chat },
+        priority: answer ? 1 : 0,
+        time: Date.parse(answer?.ended_at ?? chat.updated_at),
+      };
+    }),
+  ];
+  return ordered
+    .sort(
+      (left, right) =>
+        left.priority - right.priority ||
+        (left.priority === 0 ? left.time - right.time : right.time - left.time),
+    )
+    .map(({ entry }) => entry);
+}
 
 function reviewsByPlan(entries: readonly Entry[]) {
   const groups = new Map<string, Entry[]>();
@@ -650,7 +688,12 @@ function InboxContent({
   selected?: string | null;
 }) {
   const { entries: sourceEntries } = useSources();
-  const attention = useInboxAttention()!;
+  const rawAttention = useInboxAttention()!;
+  const liveNow = useNow();
+  const attention = {
+    ...rawAttention,
+    ...projectInboxAttention(rawAttention, liveNow),
+  };
   const triage = useInboxTriage();
   const [held, setHeld] = useState<Attention | null>(null);
   const [heldSync, setHeldSync] = useState<SyncEntry[] | null>(null);
@@ -681,7 +724,6 @@ function InboxContent({
     : snapshot;
   const chats = useChatClient();
   const chatFeature = useChatRequests();
-  const liveNow = useNow();
   const now = heldTime ?? liveNow;
   const [pages, setPages] = useState(1);
   // Attention never disappears behind update paging, even when its event is old.
@@ -1401,6 +1443,96 @@ function InboxContent({
     arriving.current = null;
     first.focus();
   }, [shownRows.length]);
+  function renderWaitingChat(heldChat: ChatSummary) {
+    const chat = currentChat(heldChat);
+    const answer = delegatedAnswer(chat, now);
+    const turn = chat.status.attention_turn ?? answer?.turn;
+    const open = () =>
+      triage
+        ? openSelection({ kind: "chat", chat })
+        : chatFeature.requestChat({
+            kind: "open",
+            chatId: chat.id,
+            retention: chat.retention,
+          });
+    const resume = !!(
+      turn &&
+      chat.status.can_continue &&
+      chats.continueInterrupted
+    );
+    return (
+      <InboxRow
+        key={`chat:${chat.id}`}
+        arriving={arrivals.has(`chat:${chat.id}`)}
+        reference={null}
+        title={
+          <>
+            {chat.title}
+            <span className="sr-only">, {chat.harness_name},</span>
+          </>
+        }
+        summary={
+          answer ? (
+            "Answered"
+          ) : (
+            <ChatStatus status={chat.status} activity={chat.activity} />
+          )
+        }
+        icon={
+          <HarnessMark
+            harness={chat.harness_id ?? ""}
+            name={chat.harness_name}
+            decorative
+          />
+        }
+        read={!chatUnseen(chat)}
+        timestamp={answer?.ended_at ?? chat.updated_at}
+        current={
+          triage?.selection?.kind === "chat" &&
+          triage.selection.chat.id === chat.id
+        }
+        markLabel={`Mark ${chat.title} ${chatUnseen(chat) ? "read" : "unread"}`}
+        disabledReason={blocked}
+        onMark={() => void markChat(chat)}
+        onOpen={open}
+        action={
+          turn && (
+            <Button
+              data-inbox-primary
+              variant="outline"
+              size="sm"
+              disabled={resume && (pending || !!blocked)}
+              onClick={() =>
+                resume
+                  ? void perform("Chat continued", () =>
+                      chats.continueInterrupted!(chat.id, turn),
+                    )
+                  : open()
+              }
+            >
+              {answer ? "Read answer" : resume ? "Continue" : "Fix"}
+            </Button>
+          )
+        }
+        {...(turn &&
+          chats.dismissTurnAttention && {
+            onDismiss: () =>
+              void perform("Dismissed", async () => {
+                await chats.dismissTurnAttention!(chat.id, turn);
+                setHeld(
+                  (value) =>
+                    value && {
+                      ...value,
+                      waitingChats: value.waitingChats.filter(
+                        ({ id }) => id !== chat.id,
+                      ),
+                    },
+                );
+              }),
+          })}
+      />
+    );
+  }
   return (
     <div
       className="inbox"
@@ -1602,101 +1734,13 @@ function InboxContent({
               id={group === OLDER_REVIEWS ? "older-review-rows" : undefined}
               hidden={group === OLDER_REVIEWS && !olderOpen}
             >
-              {group === "Needs you" &&
-                projection.waitingChats.map((heldChat) => {
-                  const chat = currentChat(heldChat);
-                  const turn = chat.status.attention_turn;
-                  const open = () =>
-                    triage
-                      ? openSelection({ kind: "chat", chat })
-                      : chatFeature.requestChat({
-                          kind: "open",
-                          chatId: chat.id,
-                          retention: chat.retention,
-                        });
-                  const resume = !!(
-                    turn &&
-                    chat.status.can_continue &&
-                    chats.continueInterrupted
-                  );
-                  return (
-                    <InboxRow
-                      key={`chat:${chat.id}`}
-                      arriving={arrivals.has(`chat:${chat.id}`)}
-                      reference={null}
-                      title={
-                        <>
-                          {chat.title}
-                          <span className="sr-only">
-                            , {chat.harness_name},
-                          </span>
-                        </>
-                      }
-                      summary={
-                        <ChatStatus
-                          status={chat.status}
-                          activity={chat.activity}
-                        />
-                      }
-                      icon={
-                        <HarnessMark
-                          harness={chat.harness_id ?? ""}
-                          name={chat.harness_name}
-                          decorative
-                        />
-                      }
-                      read={!chatUnseen(chat)}
-                      timestamp={chat.updated_at}
-                      current={
-                        triage?.selection?.kind === "chat" &&
-                        triage.selection.chat.id === chat.id
-                      }
-                      markLabel={`Mark ${chat.title} ${chatUnseen(chat) ? "read" : "unread"}`}
-                      disabledReason={blocked}
-                      onMark={() => void markChat(chat)}
-                      onOpen={open}
-                      action={
-                        turn && (
-                          <Button
-                            data-inbox-primary
-                            variant="outline"
-                            size="sm"
-                            disabled={resume && (pending || !!blocked)}
-                            onClick={() =>
-                              resume
-                                ? void perform("Chat continued", () =>
-                                    chats.continueInterrupted!(chat.id, turn),
-                                  )
-                                : open()
-                            }
-                          >
-                            {resume ? "Continue" : "Fix"}
-                          </Button>
-                        )
-                      }
-                      {...(turn &&
-                        chats.dismissTurnAttention && {
-                          onDismiss: () =>
-                            void perform("Dismissed", async () => {
-                              await chats.dismissTurnAttention!(chat.id, turn);
-                              setHeld(
-                                (value) =>
-                                  value && {
-                                    ...value,
-                                    waitingChats: value.waitingChats.filter(
-                                      ({ id }) => id !== chat.id,
-                                    ),
-                                  },
-                              );
-                            }),
-                        })}
-                    />
-                  );
-                })}
-              {(group === CONFLICT_GROUP && !allConflicts
-                ? items.slice(0, GROUPED_CONFLICTS)
-                : items
+              {(group === "Needs you"
+                ? mergeWaitingChats(items, projection.waitingChats, now)
+                : group === CONFLICT_GROUP && !allConflicts
+                  ? items.slice(0, GROUPED_CONFLICTS)
+                  : items
               ).map((e) => {
+                if ("chat" in e) return renderWaitingChat(e.chat);
                 if ("summary" in e)
                   return (
                     <SyncRow

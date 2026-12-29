@@ -35,9 +35,11 @@ const artifactPictures = read({
 
 export function TodayPictures({
   rows,
+  completed = [],
   expanded = false,
 }: {
   rows: TodayRow[];
+  completed?: string[];
   expanded?: boolean;
 }) {
   const [showAll, setShowAll] = useState(false);
@@ -46,14 +48,14 @@ export function TodayPictures({
     file: Attachment;
     opener: HTMLElement;
   }>();
-  const tickets = useReadMany(
-    ticketPictures,
-    rows.flatMap(({ source }) =>
+  const tickets = useReadMany(ticketPictures, [
+    ...rows.flatMap(({ source }) =>
       source.reference && !source.missing && !source.trashed
         ? [source.reference]
         : [],
     ),
-  );
+    ...completed,
+  ]);
   const outputs = useReadMany(
     artifactPictures,
     rows.flatMap(({ todo, source }) =>
@@ -66,14 +68,15 @@ export function TodayPictures({
   );
   const pictures = [
     ...new Map(
-      rows
-        .flatMap(({ todo, source }) => {
+      [
+        ...rows.flatMap(({ todo, source }) => {
           if (source.reference) return tickets.value(source.reference) ?? [];
           if (todo.target.type === "record" && todo.target.kind === "artifact")
             return outputs.value(todo.target.id) ?? [];
           return [];
-        })
-        .map((file) => [file.id, file]),
+        }),
+        ...completed.flatMap((reference) => tickets.value(reference) ?? []),
+      ].map((file) => [file.id, file]),
     ).values(),
   ];
   if (!pictures.length && !selected) return null;
