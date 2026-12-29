@@ -461,8 +461,8 @@ function UserMessage({
   );
   const shared = notes?.get(item.id);
   const asked = useAskedAgent(item.id);
-  const { homeAgentId, paused } = useAgentChat();
-  const named = asked && asked.id !== homeAgentId ? asked : undefined;
+  const { homeAgent, paused } = useAgentChat();
+  const named = asked && asked.id !== homeAgent?.id ? asked : undefined;
   const canSendNow = useCanSendQueued(chat);
   // An unsent message is still in the queue: its actions act on it there, so
   // nothing is ever sent twice.
@@ -790,7 +790,7 @@ function ReplyActions({
           })
       : undefined;
   // An Agent's own Chat keeps an answer's actions behind one control.
-  if (agent.discussion || agent.homeAgentId) {
+  if (agent.discussion || agent.homeAgent) {
     const { results } = agent;
     const menu = (
       <AgentReplyMenu

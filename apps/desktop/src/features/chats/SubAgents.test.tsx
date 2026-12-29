@@ -87,11 +87,24 @@ async function open(
 const row = (name: RegExp | string) =>
   screen.getByRole("button", { name: name });
 
+function findFoldedTurn(details: RegExp) {
+  // The descriptive label names the work. Elapsed time and counts are announced
+  // as its description until the person expands it.
+  return screen
+    .getAllByRole("button")
+    .find(
+      (button) =>
+        button.getAttribute("aria-expanded") === "false" &&
+        details.test(
+          button.getAttribute("aria-description") ?? button.textContent ?? "",
+        ),
+    );
+}
+
 const expandFoldedTurn = () => {
-  const fold = screen.queryByRole("button", {
-    name: /Worked for|Stopped after|Failed after|Contact lost after/,
-    expanded: false,
-  });
+  const fold = findFoldedTurn(
+    /Worked for|Stopped after|Failed after|Contact lost after/,
+  );
   if (fold) fireEvent.click(fold);
 };
 
@@ -178,11 +191,9 @@ test("a Chat shows one row per direct sub-agent, with its state, and none of its
       name: "Sub-agent Find limiter bypasses, finished, 2m 40s",
     }),
   ).toBeNull();
-  const fold = screen.getByRole("button", {
-    name: /Claude Code · Worked for .* · 3 sub-agents/,
-  });
-  expect(fold.getAttribute("aria-expanded")).toBe("false");
-  fireEvent.click(fold);
+  const fold = findFoldedTurn(/Claude Code · Worked for .* · 3 sub-agents/);
+  expect(fold?.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(fold!);
   expect(row("Sub-agent Find limiter bypasses, finished, 2m 40s")).toBeTruthy();
   expect(
     row("Sub-agent Check limiter test coverage, finished, 4m"),

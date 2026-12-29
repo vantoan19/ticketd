@@ -532,13 +532,14 @@ export function HomeSuggestions({
       {memories
         .filter((memory) => memory.status === "suggested")
         .map((memory) => (
-          <span key={memory.id} className="agent-home-actions">
+          <span key={memory.id} className="agent-home-suggestion">
             <span>
               {name} suggests remembering “{memory.text}” (
               {scopeName(memory.scope, projects)}).
             </span>
             <Button
               size="control"
+              variant="secondary"
               onClick={() => void accept(change, memory.id)}
             >
               Save
