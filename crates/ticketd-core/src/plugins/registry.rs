@@ -404,12 +404,12 @@ impl PluginRegistry {
         }
         Ok(ApprovedPlugin {
             folder,
-            origin: record.origin,
             installed: if record.development && !changes_pending {
                 record.origin.clone()
             } else {
                 installed
             },
+            origin: record.origin,
             revision: record.revision,
             development: record.development,
             changes_pending,
