@@ -332,7 +332,7 @@ test("a stopped plugin starts review on Cancel and displays only the changes", a
   let announce: EventCallback<unknown> | undefined;
   vi.mocked(listen).mockImplementation(async (name, callback) => {
     if (name === "plugin-folder-request") announce = callback;
-    return vi.fn();
+    return vi.fn<() => void>();
   });
   let requestedFolder: string | null = null;
   let paused = true;
