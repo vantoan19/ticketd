@@ -4,7 +4,7 @@ use crate::atlassian::mcp_payload;
 pub(super) fn read(call: &PreparedRead, result: Value) -> Result<ReadAnswer, ReadError> {
     let payload = mcp_payload(&result).ok_or_else(unexpected)?;
     let site = value_text(call.input.get("cloudId")).ok_or_else(unexpected)?;
-    let (value, target) = match call.tool {
+    let (value, target) = match call.tool.as_ref() {
         JIRA_SEARCH => (
             search(&payload, "issues", |item| jira_summary(site, item))?,
             None,
@@ -38,7 +38,7 @@ pub(super) fn read(call: &PreparedRead, result: Value) -> Result<ReadAnswer, Rea
         ),
         _ => return Err(unexpected()),
     };
-    let link = match call.tool {
+    let link = match call.tool.as_ref() {
         JIRA_SEARCH | CONFLUENCE_SEARCH => None,
         _ => Some(call.target.clone()),
     };

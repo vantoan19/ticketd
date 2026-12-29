@@ -689,7 +689,7 @@ async fn call_once(
 
 async fn complete_call(
     line: &RunningService<RoleClient, InventoryClient>,
-    tool: &'static str,
+    tool: &str,
     input: Input,
 ) -> Result<(bool, Value), Fault> {
     let result = line
