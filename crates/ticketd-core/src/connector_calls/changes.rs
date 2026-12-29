@@ -307,9 +307,11 @@ impl Workspace {
             let choice = policy::current_choice(db, &call.review)?;
             let prior_uncertain = latest_uncertain(db, call)?;
             let automation = call.owner.run_id.is_some();
-            let why = if shape_changed || choice == ToolChoice::Block {
+            let why = if shape_changed {
+                Some("This tool is new or its reviewed shape changed.")
+            } else if choice == ToolChoice::Block {
                 Some("This tool is blocked in Settings → Plugins.")
-            } else if automation && !automation_allowed(db, call)? {
+            } else if automation && !automation_allowed(db, call, &call.review)? {
                 Some("This tool is not allowed for this Automation agent.")
             } else if automation && prior_uncertain.is_some() {
                 Some(AUTOMATION_UNCERTAIN)
@@ -319,7 +321,8 @@ impl Workspace {
             if let Some(why) = why {
                 finish(db, &id, &Terminal::from(ChangeEnd::Blocked {
                     why: why.into(),
-                    next: "Review the earlier call or the Automation agent’s connector choices.",
+                    next: if automation { "Review the earlier call or the Automation agent’s connector choices." }
+                          else { "The person can review its tool settings." },
                 }))?;
                 return Ok(ChangeStart::Blocked { why });
             }
@@ -332,7 +335,8 @@ impl Workspace {
     pub fn claim_connector_change(
         &mut self,
         call: &NewChange,
-        approval: Option<&ConnectorApproval>,
+        approval: &ConnectorApproval,
+        asked_person: bool,
         still_current: impl FnOnce() -> bool,
     ) -> Result<bool, Error> {
         self.chat_write(|db| {
@@ -349,11 +353,20 @@ impl Workspace {
                 }))?;
                 return Ok(false);
             }
+            let sending: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM connector_calls
+                 WHERE connector = ?1 AND place = ?2 AND id <> ?3 AND state = 'sending')",
+                params![call.connector, call.place, id],
+                |row| row.get(0),
+            )?;
             let prior = latest_uncertain(db, call)?;
+            if approval.call_id != call.id || approval.tool_review.as_ref() != Some(&call.review) {
+                return Ok(false);
+            }
             let approved = if call.owner.run_id.is_some() {
-                let why = if !automation_allowed(db, call)? {
+                let why = if !automation_allowed(db, call, &call.review)? {
                     Some("This tool is no longer allowed for this Automation agent.")
-                } else if prior.is_some() {
+                } else if prior.is_some() || sending {
                     Some(AUTOMATION_UNCERTAIN)
                 } else {
                     None
@@ -364,34 +377,83 @@ impl Workspace {
                         next: "Review the earlier call or the Automation agent’s connector choices.",
                     }))?;
                 }
-                approval.is_none() && why.is_none()
+                !asked_person && why.is_none()
             } else {
-                if prior != approval.and_then(|approval| approval.prior_uncertain_call) {
+                if sending || prior != approval.prior_uncertain_call {
                     finish(db, &id, &Terminal::blocked())?;
                     return Ok(false);
                 }
-                match approval {
-                    Some(approval) if approval.call_id == call.id
-                        && approval.tool_review.as_ref() == Some(&call.review) =>
-                    {
-                        approval_is_current(db, &call.owner.chat_id, approval, selected)?
-                    }
-                    None => selected == ToolChoice::Allow && prior.is_none(),
-                    _ => false,
+                if asked_person {
+                    approval_is_current(db, &call.owner.chat_id, approval, selected)?
+                } else {
+                    selected == ToolChoice::Allow && prior.is_none()
                 }
             };
             if !approved {
                 return Ok(false);
             }
+            // The requested input is diagnostic history. Service replies stay in memory.
+            let approved_input = serde_json::to_string(approval)?;
             Ok(db.execute(
-                &format!("UPDATE connector_calls SET state = 'sending', sent_at = {NOW}
+                &format!("UPDATE connector_calls SET state = 'sending', sent_at = {NOW}, approved_input = ?8
                           WHERE id = ?1 AND generation = ?2 AND fingerprint = ?3 AND state = 'waiting'
                             AND chat_id = ?4 AND run_id IS ?5 AND connector = ?6 AND place = ?7
                             AND EXISTS(SELECT 1 FROM chats WHERE id = ?4 AND NOT trashed)"),
                 params![id, call.owner.generation, call.fingerprint, call.owner.chat_id,
-                    call.owner.run_id, call.connector, call.place],
+                    call.owner.run_id, call.connector, call.place, approved_input],
             )? == 1)
         })
+    }
+
+    /// The claim is already durable. Fence permission changes during the first
+    /// request effect without letting transport hold the Workspace open.
+    pub fn dispatch_connector_change<T>(
+        &mut self,
+        call: &NewChange,
+        approval: Option<&ConnectorApproval>,
+        comparison: Option<&ConnectorToolKey>,
+        effect: impl FnOnce() -> T,
+    ) -> Result<Option<T>, Error> {
+        let mut dispatched = None;
+        let checked = self.chat_write(|db| {
+            ensure_generation(db, &call.owner)?;
+            let selected = policy::current_choice(db, &call.review)?;
+            let automation = call.owner.run_id.is_some();
+            let allowed = if automation {
+                approval.is_none()
+                    && automation_allowed(db, call, &call.review)?
+                    && latest_uncertain(db, call)?.is_none()
+            } else {
+                match (selected, approval) {
+                    (ToolChoice::Block, _) => false,
+                    (_, Some(approval)) => {
+                        approval_is_current(db, &call.owner.chat_id, approval, selected)?
+                    }
+                    (ToolChoice::Allow, None) => true,
+                    (ToolChoice::Ask, None) => false,
+                }
+            };
+            let sending: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM connector_calls WHERE id = ?1
+                 AND generation = ?2 AND state = 'sending')",
+                params![call.id.to_string(), call.owner.generation],
+                |row| row.get(0),
+            )?;
+            let comparison_allowed = match comparison {
+                Some(key) if automation => automation_allowed(db, call, key)?,
+                Some(key) => policy::current_choice(db, key)? == ToolChoice::Allow,
+                None => true,
+            };
+            if allowed && sending && comparison_allowed {
+                dispatched = Some(effect());
+            }
+            Ok(())
+        });
+        // A failed fence release cannot erase a reply future after the first effect.
+        match dispatched {
+            Some(reply) => Ok(Some(reply)),
+            None => checked.map(|()| None),
+        }
     }
 
     pub fn finish_connector_change(
@@ -580,11 +642,15 @@ fn ensure_generation(db: &Connection, owner: &ChangeOwner) -> Result<(), Error> 
 const AUTOMATION_UNCERTAIN: &str =
     "An earlier change at this place was not confirmed. This Automation cannot change it again.";
 
-fn automation_allowed(db: &Connection, call: &NewChange) -> Result<bool, Error> {
+fn automation_allowed(
+    db: &Connection,
+    call: &NewChange,
+    key: &ConnectorToolKey,
+) -> Result<bool, Error> {
     let Some((run, agent)) = call.owner.run_id.as_deref().zip(call.agent_id.as_deref()) else {
         return Ok(false);
     };
-    automation::allowed(db, &call.owner.chat_id, run, agent, &call.review)
+    automation::allowed(db, &call.owner.chat_id, run, agent, key)
 }
 
 fn latest_uncertain(db: &Connection, call: &NewChange) -> Result<Option<Uuid>, Error> {
@@ -592,8 +658,8 @@ fn latest_uncertain(db: &Connection, call: &NewChange) -> Result<Option<Uuid>, E
         .query_row(
             "SELECT id FROM connector_calls
          WHERE connector = ?1 AND place = ?2 AND id <> ?3
-           AND state IN ('not_confirmed', 'sending')
-         ORDER BY state = 'sending' DESC, ended_at DESC, rowid DESC LIMIT 1",
+           AND state = 'not_confirmed'
+         ORDER BY ended_at DESC, rowid DESC LIMIT 1",
             params![call.connector, call.place, call.id.to_string()],
             |row| row.get::<_, String>(0),
         )
@@ -630,14 +696,34 @@ impl Workspace {
         chat: &str,
         approval: Option<&ConnectorApproval>,
     ) -> Result<bool, Error> {
-        let selected = self.connector_tool_choice(key)?;
-        match (selected, approval) {
-            (ToolChoice::Allow, _) => Ok(true),
-            (ToolChoice::Ask, Some(approval)) if approval.tool_review.as_ref() == Some(key) => {
-                approval_is_current(&self.connection, chat, approval, selected)
-            }
-            _ => Ok(false),
+        read_allowed(&self.connection, key, chat, approval)
+    }
+
+    pub fn dispatch_connector_read<T>(
+        &mut self,
+        key: &ConnectorToolKey,
+        chat: &str,
+        approval: Option<&ConnectorApproval>,
+        effect: impl FnOnce() -> T,
+    ) -> Result<Option<T>, Error> {
+        self.chat_write(|db| Ok(read_allowed(db, key, chat, approval)?.then(effect)))
+    }
+}
+
+fn read_allowed(
+    db: &Connection,
+    key: &ConnectorToolKey,
+    chat: &str,
+    approval: Option<&ConnectorApproval>,
+) -> Result<bool, Error> {
+    let selected = policy::current_choice(db, key)?;
+    match (selected, approval) {
+        (ToolChoice::Block, _) => Ok(false),
+        (ToolChoice::Allow, None) => Ok(true),
+        (_, Some(approval)) if approval.tool_review.as_ref() == Some(key) => {
+            approval_is_current(db, chat, approval, selected)
         }
+        _ => Ok(false),
     }
 }
 
@@ -744,6 +830,7 @@ fn finish(db: &Connection, id: &str, end: &Terminal) -> Result<(), Error> {
         return Ok(());
     };
     let step = CallStep {
+        blocked: end.state == CallState::Blocked,
         connector,
         tool,
         target,

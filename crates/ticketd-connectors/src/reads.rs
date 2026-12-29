@@ -25,8 +25,8 @@ use ticketd_core::WorkspaceGuard;
 use ticketd_core::app_channel::{AppCommand, AppReply};
 pub use ticketd_core::connector_calls::CallState;
 use ticketd_core::connector_calls::{
-    CallPage, CallStep, ConnectorAction, ConnectorApproval, FinishedRead, MAX_INPUT_BYTES,
-    ReadRecovery, ReviewedConnectorTool, ToolChoice,
+    CallPage, CallStep, ConnectorAction, ConnectorApproval, ConnectorToolKey, FinishedRead,
+    MAX_INPUT_BYTES, ReadRecovery, ReviewedConnectorTool, ToolChoice,
 };
 use ticketd_core::connector_setup::ToolKind;
 use tokio::sync::{Semaphore, watch};
@@ -112,18 +112,40 @@ pub struct ReadPermit {
 
 impl ReadPermit {
     pub fn check(&self) -> Result<(), ReadError> {
-        self.while_current(|| ())
+        if let Some(policy) = &self.policy {
+            drop(policy.check(&self.admission.caller)?);
+        }
+        self.with_stop_marks(|| ())
     }
 
     /// The effect must be synchronous and nonblocking.
     pub fn while_current<T>(&self, effect: impl FnOnce() -> T) -> Result<T, ReadError> {
-        // The Workspace stays open through the adapter’s first effect. Only
-        // this synchronous check and effect run under the original Stop marks.
-        let _workspace = self
-            .policy
-            .as_ref()
-            .map(|policy| policy.check(&self.admission.caller))
-            .transpose()?;
+        let Some(policy) = &self.policy else {
+            return self.with_stop_marks(effect);
+        };
+        let caller = &self.admission.caller;
+        let mut workspace = policy.check(caller)?;
+        let write = || self.with_stop_marks(effect);
+        if let Some(run) = caller.run_id.as_deref() {
+            let agent = caller.agent_id.as_deref().ok_or_else(automation_blocked)?;
+            workspace
+                .dispatch_automation_connector_read(&caller.chat_id, run, agent, &policy.key, write)
+                .map_err(|_| ReadError::stopped())?
+                .ok_or_else(automation_blocked)?
+        } else {
+            workspace
+                .dispatch_connector_read(
+                    &policy.key,
+                    &caller.chat_id,
+                    policy.approval.as_ref(),
+                    write,
+                )
+                .map_err(|_| ReadError::stopped())?
+                .ok_or_else(blocked_tool)?
+        }
+    }
+
+    fn with_stop_marks<T>(&self, effect: impl FnOnce() -> T) -> Result<T, ReadError> {
         let mut result = None;
         let mut effect = Some(effect);
         let active = (self.admission.while_current)(&mut || {
@@ -170,6 +192,15 @@ pub trait ReadServer: Send + Sync {
             .iter()
             .map(|tool| tool.reviewed(ToolKind::Read))
             .collect()
+    }
+
+    fn validate_policy_input(
+        &self,
+        _: &ticketd_core::Workspace,
+        _: &Input,
+        _: &str,
+    ) -> Result<(), ReadError> {
+        Ok(())
     }
 
     fn unavailable_policy(&self, _: &ticketd_core::Workspace) -> ReadError {
@@ -226,7 +257,7 @@ impl ReadError {
                 | "session_ended"
                 | "connection_unavailable"
                 | "connection_changed"
-                | "automation_access_revoked"
+                | "dispatch_access_revoked"
         )
     }
 
@@ -885,6 +916,7 @@ impl ReadBroker {
             state: outcome.state,
             started_at,
             step: CallStep {
+                blocked: outcome.state == CallState::Blocked,
                 connector: shape.connector.into(),
                 tool: prepared.tool.into(),
                 target,
@@ -939,6 +971,7 @@ impl ReadBroker {
         let server_snapshot = server.clone();
         let name = tool.tool;
         let connector = tool.connector;
+        let input = call.input.clone();
         let (setting, shape, asker) = tokio::task::spawn_blocking(move || {
             let mut workspace = store().map_err(|_| ReadError::stopped())?;
             let inventory = server_snapshot.policy_tools(&workspace);
@@ -959,6 +992,9 @@ impl ReadBroker {
                     .map_err(|_| ReadError::stopped())?
             {
                 return Err(automation_blocked());
+            }
+            if setting.choice != ToolChoice::Block {
+                server_snapshot.validate_policy_input(&workspace, &input, name)?;
             }
             let asker = caller
                 .agent_id
@@ -1019,7 +1055,11 @@ impl ReadBroker {
         permit: &ReadPermit,
         shutdown: &mut watch::Receiver<bool>,
     ) -> Result<ReadAnswer, ReadError> {
-        if !server.tools().iter().any(|current| current == shape) {
+        if !server.tools().iter().any(|current| {
+            current.connector == shape.connector
+                && current.tool == shape.tool
+                && current.input == shape.input
+        }) {
             return Err(changed_tool());
         }
         let mut permit = permit.clone();

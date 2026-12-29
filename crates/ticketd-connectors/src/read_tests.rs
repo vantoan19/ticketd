@@ -214,6 +214,7 @@ async fn an_interrupted_command_leaves_one_paged_read_and_one_record_in_its_own_
     assert_eq!(
         serde_json::from_str::<CallStep>(&step.input).unwrap(),
         CallStep {
+            blocked: false,
             connector: "fixture".into(),
             tool: "read_note".into(),
             target: "Release note".into(),
@@ -303,4 +304,34 @@ async fn an_unavailable_workspace_is_distinct_from_a_chat_without_an_active_turn
         AppReply::Error { code, .. } if code == "no_active_chat"
     ));
     assert_eq!(service.reads.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn blocking_a_read_while_it_waits_prevents_the_transport_effect() {
+    use ticketd_core::{connector_calls::ToolChoice, connector_setup::ToolKind};
+
+    let (_folder, workspace, chat, service, broker) = setup();
+    let pending = tokio::spawn(
+        broker
+            .clone()
+            .answers(admission(&chat), read_call("fixture")),
+    );
+    tokio::time::timeout(Duration::from_secs(5), service.arrived.notified())
+        .await
+        .unwrap();
+    broker
+        .choose_tools("fixture", ToolKind::Read, None, ToolChoice::Block)
+        .unwrap();
+    service.release.add_permits(1);
+
+    assert_eq!(page(pending.await.unwrap()).state, CallState::Blocked);
+    assert_eq!(service.reads.load(Ordering::SeqCst), 0);
+    let history = workspace.chat_snapshot(&chat, 20).unwrap();
+    assert!(
+        history
+            .items
+            .iter()
+            .any(|item| matches!(item, ChatItem::Tool(tool)
+        if serde_json::from_str::<CallStep>(&tool.input).is_ok_and(|step| step.blocked)))
+    );
 }

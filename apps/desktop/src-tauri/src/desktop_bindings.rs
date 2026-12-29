@@ -220,6 +220,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::GithubPullRequestWatch,
         core::GithubPullRequestRead,
         core::connector_setup::PluginConnector,
+        core::connector_calls::RecentConnectorCall,
         plugin_connector_commands::BrowserConnectorPrompt,
         core::source::GithubIntegration,
         core::source::GithubHost,

@@ -402,6 +402,7 @@ impl Workspace {
         crate::source::forget_connections(&restored)?;
         crate::source::retain_connections(&mut restored, &current)?;
         crate::keys::retain(&mut restored, &current)?;
+        crate::connector_calls::policy::retain_local(&mut restored, &current)?;
         crate::connector_calls::automation::retain(&mut restored, &current)?;
         if let Some(record) = Self::read_last_backup(&current).ok().flatten()
             && backup::table_exists(&restored, "last_backup")?

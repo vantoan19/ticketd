@@ -257,14 +257,36 @@ impl ReadServer for LinearRead {
             .collect()
     }
 
-    fn policy_tools(&self, workspace: &ticketd_core::Workspace) -> Vec<super::ReviewedConnectorTool> {
+    fn policy_tools(
+        &self,
+        workspace: &ticketd_core::Workspace,
+    ) -> Vec<super::ReviewedConnectorTool> {
         let Ok(Some(tools)) = workspace.linear_tool_inventory(&self.address) else {
             return Vec::new();
         };
-        READS.iter().filter_map(|tool| {
-            let saved = tools.iter().find(|saved| saved.name == tool.name && saved.kind == ToolKind::Read)?;
-            Some(tool.offered(saved.input.clone()).reviewed(ToolKind::Read))
-        }).collect()
+        READS
+            .iter()
+            .filter_map(|tool| {
+                let saved = tools
+                    .iter()
+                    .find(|saved| saved.name == tool.name && saved.kind == ToolKind::Read)?;
+                Some(tool.offered(saved.input.clone()).reviewed(ToolKind::Read))
+            })
+            .collect()
+    }
+
+    fn validate_policy_input(
+        &self,
+        workspace: &ticketd_core::Workspace,
+        input: &Input,
+        name: &str,
+    ) -> Result<(), ReadError> {
+        let schema = workspace
+            .linear_tool_inventory(&self.address)
+            .map_err(|_| unavailable())?
+            .and_then(|tools| tools.into_iter().find(|tool| tool.name == name))
+            .ok_or_else(changed)?;
+        validate_input(&schema.input, &Value::Object(input.clone()))
     }
 
     fn unavailable_policy(&self, workspace: &ticketd_core::Workspace) -> ReadError {
@@ -435,6 +457,19 @@ fn reviewed(credentials: &LinearCredentials, mut live: Vec<Tool>) -> Vec<ReadToo
         .collect()
 }
 
+fn validate_input(schema: &Value, input: &Value) -> Result<(), ReadError> {
+    let valid = jsonschema::validator_for(schema)
+        .map_err(|_| changed())?
+        .is_valid(input);
+    if valid {
+        Ok(())
+    } else {
+        Err(ReadError::invalid(
+            "The input does not match the reviewed Linear tool schema.",
+        ))
+    }
+}
+
 async fn dispatch(
     line: &RunningService<RoleClient, InventoryClient>,
     tools: Vec<ReadTool>,
@@ -451,19 +486,9 @@ async fn dispatch(
         return Err(withheld().into());
     }
     let schema = tool.input.clone();
-    let valid = tokio::task::spawn_blocking(move || {
-        jsonschema::validator_for(&schema)
-            .map(|validator| validator.is_valid(&input))
-            .map_err(|_| changed())
-    })
-    .await
-    .map_err(|_| unavailable())??;
-    if !valid {
-        return Err(ReadError::invalid(
-            "The input does not match the reviewed Linear tool schema.",
-        )
-        .into());
-    }
+    tokio::task::spawn_blocking(move || validate_input(&schema, &input))
+        .await
+        .map_err(|_| unavailable())??;
     let response = line
         .call_tool_once(CallToolRequestParams::new(tool.tool).with_arguments(call.input.clone()))
         .await

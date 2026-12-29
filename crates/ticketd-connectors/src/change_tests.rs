@@ -556,6 +556,15 @@ async fn lead_stop_refuses_a_queued_adviser_but_records_the_send_that_left() {
 }
 
 fn approve(workspace: &mut Workspace, chat: &str, approval: &ConnectorApproval) {
+    answer_approval(workspace, chat, approval, "allow");
+}
+
+fn answer_approval(
+    workspace: &mut Workspace,
+    chat: &str,
+    approval: &ConnectorApproval,
+    response: &str,
+) {
     let id = approval.interaction_id();
     workspace
         .record_chat_observations(
@@ -574,7 +583,7 @@ fn approve(workspace: &mut Workspace, chat: &str, approval: &ConnectorApproval) 
                 ChatObservation::InteractionResolved {
                     interaction_id: id,
                     state: ChatInteractionState::Answered,
-                    response: Some("allow".into()),
+                    response: Some(response.into()),
                 },
             ],
         )
@@ -863,9 +872,11 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
     let review = fixture
         .broker()
         .tool_settings(DEVELOPMENT_CONNECTOR)
-        .unwrap()[0]
-        .key
-        .clone();
+        .unwrap()
+        .into_iter()
+        .find(|tool| tool.key.tool == "update_note")
+        .unwrap()
+        .key;
     let open = |fingerprint, place: &str| NewChange {
         id: Uuid::new_v4(),
         owner: owner.clone(),
@@ -910,7 +921,7 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
     };
     assert!(
         !workspace
-            .claim_connector_change(&sending, Some(&approval), || true)
+            .claim_connector_change(&sending, &approval, true, || true)
             .unwrap()
     );
     approve(&mut workspace, &fixture.chat, &approval);
@@ -920,17 +931,17 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
     };
     assert!(
         !workspace
-            .claim_connector_change(&sending, Some(&changed), || true)
+            .claim_connector_change(&sending, &changed, true, || true)
             .unwrap()
     );
     assert!(
         workspace
-            .claim_connector_change(&sending, Some(&approval), || true)
+            .claim_connector_change(&sending, &approval, true, || true)
             .unwrap()
     );
     assert!(
         !workspace
-            .claim_connector_change(&sending, Some(&approval), || true)
+            .claim_connector_change(&sending, &approval, true, || true)
             .unwrap()
     );
 
@@ -952,7 +963,7 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
         );
         assert!(
             !workspace
-                .claim_connector_change(call, Some(&approval), || true)
+                .claim_connector_change(call, &approval, true, || true)
                 .unwrap()
         );
     }
@@ -1083,6 +1094,14 @@ async fn a_busy_workspace_does_not_lose_a_received_change_confirmation() {
     let owner = fixture.owner(&fixture.chat);
     let (locked, wait_locked) = tokio::sync::oneshot::channel();
     let (release, wait_release) = std::sync::mpsc::channel();
+    let review = fixture
+        .broker()
+        .tool_settings(DEVELOPMENT_CONNECTOR)
+        .unwrap()
+        .into_iter()
+        .find(|tool| tool.key.tool == "update_note")
+        .unwrap()
+        .key;
     let lock = tokio::task::spawn_blocking(move || {
         let mut workspace = Workspace::open(&path).unwrap();
         let contender = NewChange {
@@ -1094,6 +1113,7 @@ async fn a_busy_workspace_does_not_lose_a_received_change_confirmation() {
             advice_lead_chat_id: None,
             connector: DEVELOPMENT_CONNECTOR,
             tool: "update_note",
+            review,
             fingerprint: [0; 32],
             place: "competing place".into(),
             target: "Competing call".into(),
@@ -1101,7 +1121,7 @@ async fn a_busy_workspace_does_not_lose_a_received_change_confirmation() {
         };
         assert!(matches!(
             workspace
-                .open_connector_change(&contender, || {
+                .open_connector_change(&contender, false, || {
                     locked.send(()).unwrap();
                     wait_release.recv().unwrap();
                     false
@@ -1201,6 +1221,294 @@ async fn a_permanent_completion_failure_is_reported_without_retrying_transport()
         .unwrap()
         .unwrap();
     assert_eq!(record.state, CallState::Waiting);
+}
+
+#[tokio::test]
+async fn a_chat_grant_can_be_taken_back_and_never_skips_an_uncertain_place() {
+    use ticketd_core::{connector_calls::ToolChoice, connector_setup::ToolKind};
+
+    let fixture = Fixture::new();
+    let broker = fixture.broker();
+    let mut asker = fixture.caller(&fixture.chat);
+    let path = fixture.path.clone();
+    let chat = fixture.chat.clone();
+    asker.change_approval.as_mut().unwrap().ask = Arc::new(move |approval| {
+        let path = path.clone();
+        let chat = chat.clone();
+        Box::pin(async move {
+            assert!(approval.always_allow);
+            answer_approval(
+                &mut Workspace::open(path).unwrap(),
+                &chat,
+                &approval,
+                "always_allow",
+            );
+            Some(true)
+        })
+    });
+    let first = page(
+        broker
+            .clone()
+            .answers(asker, request("development", "one", "okay", true))
+            .await,
+    );
+    assert_eq!(first.state, CallState::Made);
+    let chosen = broker
+        .tool_settings(DEVELOPMENT_CONNECTOR)
+        .unwrap()
+        .into_iter()
+        .find(|tool| tool.key.tool == "update_note")
+        .unwrap();
+    assert_eq!(chosen.choice, ToolChoice::Allow);
+    assert!(chosen.always_at.is_some());
+
+    let no_prompt = caller(&fixture.chat);
+    let uncertain = page(
+        broker
+            .clone()
+            .answers(
+                no_prompt.clone(),
+                request("development", "one", "lost reply", true),
+            )
+            .await,
+    );
+    assert_eq!(uncertain.state, CallState::NotConfirmed);
+    let denied_without_prompt = page(
+        broker
+            .clone()
+            .answers(
+                no_prompt.clone(),
+                request("development", "one", "new words", true),
+            )
+            .await,
+    );
+    assert_eq!(denied_without_prompt.state, CallState::NotMade);
+    assert_eq!(fixture.sends(), 2);
+
+    let mut confirm = fixture.caller(&fixture.chat);
+    let path = fixture.path.clone();
+    let chat = fixture.chat.clone();
+    confirm.change_approval.as_mut().unwrap().ask = Arc::new(move |approval| {
+        let path = path.clone();
+        let chat = chat.clone();
+        Box::pin(async move {
+            assert_eq!(approval.prior_uncertain_call, Some(uncertain.id));
+            assert!(!approval.always_allow);
+            approve(&mut Workspace::open(path).unwrap(), &chat, &approval);
+            Some(true)
+        })
+    });
+    assert_eq!(
+        page(
+            broker
+                .clone()
+                .answers(
+                    confirm,
+                    request("development", "one", "another wording", true)
+                )
+                .await
+        )
+        .state,
+        CallState::Made
+    );
+    broker
+        .choose_tools(
+            DEVELOPMENT_CONNECTOR,
+            ToolKind::Change,
+            Some(chosen.key),
+            ToolChoice::Block,
+        )
+        .unwrap();
+    let blocked = page(
+        broker
+            .clone()
+            .answers(no_prompt, request("development", "two", "blocked", true))
+            .await,
+    );
+    assert_eq!(blocked.state, CallState::Blocked);
+    assert_eq!(fixture.sends(), 3);
+    assert!(
+        broker
+            .tool_settings(DEVELOPMENT_CONNECTOR)
+            .unwrap()
+            .into_iter()
+            .find(|tool| tool.key.tool == "update_note")
+            .unwrap()
+            .always_at
+            .is_none()
+    );
+}
+
+#[test]
+fn approving_an_earlier_uncertain_result_does_not_cover_a_newer_one() {
+    use ticketd_core::connector_calls::ChangeEnd;
+
+    let fixture = Fixture::new();
+    let review = fixture
+        .broker()
+        .tool_settings(DEVELOPMENT_CONNECTOR)
+        .unwrap()
+        .into_iter()
+        .find(|tool| tool.key.tool == "update_note")
+        .unwrap()
+        .key;
+    let mut workspace = fixture.workspace();
+    let turn = workspace
+        .chat(&fixture.chat)
+        .unwrap()
+        .active_turn
+        .unwrap()
+        .id;
+    let owner = fixture.owner(&fixture.chat);
+    let invocation = |fingerprint| NewChange {
+        id: Uuid::new_v4(),
+        owner: owner.clone(),
+        turn_id: turn.clone(),
+        participant_id: None,
+        agent_id: None,
+        advice_lead_chat_id: None,
+        connector: DEVELOPMENT_CONNECTOR,
+        tool: "update_note",
+        review: review.clone(),
+        fingerprint: [fingerprint; 32],
+        place: "same note".into(),
+        target: "Same note".into(),
+        again: true,
+    };
+    let first = invocation(1);
+    let waiting = invocation(2);
+    let newer = invocation(3);
+    let unclear = ChangeEnd::NotConfirmed {
+        why: "service did not confirm".into(),
+    };
+    workspace
+        .open_connector_change(&first, false, || true)
+        .unwrap();
+    workspace
+        .finish_connector_change(first.id, &owner, unclear.clone())
+        .unwrap();
+    let start = workspace
+        .open_connector_change(&waiting, false, || true)
+        .unwrap();
+    assert!(
+        matches!(start, ChangeStart::Opened { prior_uncertain: Some(id), .. } if id == first.id)
+    );
+
+    let stale_approval = ConnectorApproval {
+        call_id: waiting.id,
+        asker: "Agent".into(),
+        service: "Development Connector".into(),
+        action: "change the note".into(),
+        place: waiting.place.clone(),
+        before: None,
+        preview: None,
+        exact: "{}".into(),
+        prior_uncertain: true,
+        prior_uncertain_call: Some(first.id),
+        tool_review: Some(review),
+        always_allow: false,
+    };
+    approve(&mut workspace, &fixture.chat, &stale_approval);
+    workspace
+        .open_connector_change(&newer, false, || true)
+        .unwrap();
+    workspace
+        .finish_connector_change(newer.id, &owner, unclear)
+        .unwrap();
+
+    assert!(
+        !workspace
+            .claim_connector_change(&waiting, &stale_approval, true, || true)
+            .unwrap()
+    );
+    let outcome = workspace
+        .connector_change_result(&owner, waiting.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(outcome.state, CallState::Blocked);
+}
+
+#[tokio::test]
+async fn receipt_and_recent_activity_reopen_from_saved_calls() {
+    use ticketd_core::connector_calls::ConnectorOutcome;
+
+    let fixture = Fixture::new();
+    let command = request(
+        DEVELOPMENT_CONNECTOR,
+        "one",
+        "keep this reply out of the Workspace",
+        false,
+    );
+    let id = command.id;
+    let result = page(
+        fixture
+            .broker()
+            .answers(fixture.caller(&fixture.chat), command)
+            .await,
+    );
+    assert_eq!(result.state, CallState::Made);
+    assert_eq!(result.answer.as_deref(), Some(UNPRINTED_REPLY));
+
+    let first = fixture.workspace();
+    let turn = first.chat(&fixture.chat).unwrap().active_turn.unwrap().id;
+    let receipt = first
+        .connector_change_receipt(&fixture.chat, &turn, id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt.summary.outcome, ConnectorOutcome::Made);
+    assert_eq!(receipt.summary.target, "Fixture note");
+    assert_eq!(
+        receipt.summary.link.as_deref(),
+        Some("https://fixture.example.test/note"),
+    );
+    assert!(receipt.allowed_at.is_some());
+    let input = receipt.approved_input.as_ref().unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&input.exact).unwrap(),
+        json!({"id": "one", "text": "keep this reply out of the Workspace"}),
+    );
+    assert!(!format!("{receipt:?}").contains(UNPRINTED_REPLY));
+    drop(first);
+
+    let reopened = fixture.workspace();
+    assert_eq!(
+        reopened
+            .connector_change_receipt(&fixture.chat, &turn, id)
+            .unwrap(),
+        Some(receipt.clone()),
+    );
+    assert!(
+        reopened
+            .connector_change_receipt("another-chat", &turn, id)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        reopened
+            .connector_change_receipt(&fixture.chat, "another-turn", id)
+            .unwrap()
+            .is_none()
+    );
+    let recent = reopened
+        .recent_connector_calls(DEVELOPMENT_CONNECTOR)
+        .unwrap();
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].id, id.to_string());
+    assert_eq!(recent[0].chat_id, fixture.chat);
+    assert_eq!(recent[0].summary, receipt.summary);
+    assert_eq!(
+        reopened
+            .connector_last_used_at(DEVELOPMENT_CONNECTOR)
+            .unwrap()
+            .as_deref(),
+        Some(recent[0].started_at.as_str()),
+    );
+    assert!(
+        reopened
+            .recent_connector_calls("linear")
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]

@@ -3508,9 +3508,15 @@ pub(crate) fn observe(
                 )));
             }
             if response.as_deref() == Some("always_allow")
-                && !crate::connector_calls::changes::remember_approval(connection, chat_id, &interaction_id)?
+                && !crate::connector_calls::changes::remember_approval(
+                    connection,
+                    chat_id,
+                    &interaction_id,
+                )?
             {
-                return Err(invalid("The connector's tool settings changed. Ask for approval again."));
+                return Err(invalid(
+                    "The connector's tool settings changed. Ask for approval again.",
+                ));
             }
             connection.execute(
                 &format!("UPDATE chat_interactions SET state = ?2, response = ?3, resolved_at = {NOW} WHERE id = ?1"),

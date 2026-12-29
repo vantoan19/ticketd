@@ -353,7 +353,9 @@ test("Run again asks the person to review confirmed and unclear connector change
   expect(within(review).getByText("MOR-119")).toBeTruthy();
   expect(within(review).getByText("Not confirmed")).toBeTruthy();
   expect(runs).toHaveLength(1);
-  fireEvent.click(within(review).getByRole("button", { name: "Run again" }));
+  const confirm = within(review).getByRole("button", { name: "Run again" });
+  await waitFor(() => expect(confirm.hasAttribute("aria-busy")).toBe(false));
+  fireEvent.click(confirm);
   await waitFor(() =>
     expect(runs.map(({ id }) => id)).toEqual(["run-2", "run-1"]),
   );

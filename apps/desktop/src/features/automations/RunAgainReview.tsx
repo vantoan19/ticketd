@@ -63,6 +63,7 @@ export function RunAgainReview({
             trailing={
               effect.link?.startsWith("https://") && (
                 <Button
+                  type="button"
                   size="compact"
                   variant="outline"
                   aria-label={`Open ${effect.target}`}

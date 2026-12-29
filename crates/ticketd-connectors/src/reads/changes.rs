@@ -286,8 +286,10 @@ impl ReadBroker {
                     target,
                     again,
                 };
-                let start =
-                    workspace.open_connector_change(&call, prepared_shape != reviewed, || {
+                let start = workspace.open_connector_change(
+                    &call,
+                    prepared_shape != reviewed || setting.review.is_some(),
+                    || {
                         ReadPermit {
                             admission: permit_admission,
                             shutdown,
@@ -295,7 +297,8 @@ impl ReadBroker {
                         }
                         .check()
                         .is_ok()
-                    })?;
+                    },
+                )?;
                 Ok(Some((start, call, asker)))
             })
             .await
@@ -308,46 +311,50 @@ impl ReadBroker {
                 )
             })?;
             let generation = call.owner.generation.clone();
-            let reused =
-                match start {
-                    ChangeStart::Unavailable => return Err(unavailable()),
-                    ChangeStart::Reused => true,
-                    ChangeStart::Blocked { why } => {
-                        worker_admission.refuse(shape.connector, shape.tool, why);
-                        false
-                    }
-                    ChangeStart::Opened {
-                        prior_uncertain,
-                        choice,
-                    } => {
-                        let approval = (choice == ToolChoice::Ask || prior_uncertain.is_some())
-                            .then(|| ConnectorApproval {
-                                call_id: call.id,
-                                asker,
-                                service: "Development Connector".into(),
-                                action: prepared.action.clone(),
-                                place: format!("{} ({})", prepared.target, prepared.place),
-                                before: None,
-                                preview: prepared.preview.clone(),
-                                exact: serde_json::to_string_pretty(&prepared.input)
-                                    .unwrap_or_else(|_| {
-                                        Value::Object(prepared.input.clone()).to_string()
-                                    }),
-                                prior_uncertain: prior_uncertain.is_some(),
-                                prior_uncertain_call: prior_uncertain,
-                                tool_review: Some(call.review.clone()),
-                                always_allow: call.review.kind != ToolKind::Delete
-                                    && prior_uncertain.is_none(),
-                            });
-                        tokio::spawn(async move {
-                            let _active = active;
-                            broker
-                                .run_change(worker_admission, lane, shape, call, prepared, approval)
-                                .await;
-                        });
-                        false
-                    }
-                };
+            let reused = match start {
+                ChangeStart::Unavailable => return Err(unavailable()),
+                ChangeStart::Reused => true,
+                ChangeStart::Blocked { why } => {
+                    worker_admission.refuse(shape.connector, shape.tool, why);
+                    false
+                }
+                ChangeStart::Opened {
+                    prior_uncertain,
+                    choice,
+                } => {
+                    let asked_person = choice == ToolChoice::Ask || prior_uncertain.is_some();
+                    let approval = ConnectorApproval {
+                        call_id: call.id,
+                        asker,
+                        service: "Development Connector".into(),
+                        action: prepared.action.clone(),
+                        place: format!("{} ({})", prepared.target, prepared.place),
+                        before: None,
+                        preview: prepared.preview.clone(),
+                        exact: serde_json::to_string_pretty(&prepared.input)
+                            .unwrap_or_else(|_| Value::Object(prepared.input.clone()).to_string()),
+                        prior_uncertain: prior_uncertain.is_some(),
+                        prior_uncertain_call: prior_uncertain,
+                        tool_review: Some(call.review.clone()),
+                        always_allow: call.review.kind != ToolKind::Delete
+                            && prior_uncertain.is_none(),
+                    };
+                    tokio::spawn(async move {
+                        let _active = active;
+                        broker
+                            .run_change(
+                                worker_admission,
+                                lane,
+                                shape,
+                                call,
+                                prepared,
+                                (approval, asked_person),
+                            )
+                            .await;
+                    });
+                    false
+                }
+            };
             Ok((generation, reused))
         })
         .await;
@@ -368,7 +375,7 @@ impl ReadBroker {
         shape: ReadTool,
         call: NewChange,
         prepared: PreparedChange,
-        mut approval: Option<ConnectorApproval>,
+        (mut approval, asked_person): (ConnectorApproval, bool),
     ) {
         let id = call.id;
         let automation = admission.clone();
@@ -380,17 +387,20 @@ impl ReadBroker {
         let comparison = self
             .prepare_comparison(&admission, &call, &prepared, lane.server.as_ref())
             .await;
-        let decision = match (&comparison, &mut approval) {
-            (Err(_), _) => None,
-            (Ok(comparison), Some(approval)) => {
+        let decision = match &comparison {
+            Err(_) => None,
+            Ok(comparison) => {
                 if let Some(comparison) = comparison {
                     approval.preview = Some(ConnectorApprovalPreview::Comparison {
                         passages: comparison.passages.clone(),
                     });
                 }
-                self.decide(&admission, approval).await
+                if asked_person {
+                    self.decide(&admission, &approval).await
+                } else {
+                    Some(true)
+                }
             }
-            (Ok(_), None) => Some(true),
         };
         let lane_permit = if decision == Some(true) {
             tokio::select! {
@@ -405,9 +415,7 @@ impl ReadBroker {
             (Err(error), _) => Ok(Ok(Err(error))),
             (Ok(comparison), Some(_)) => {
                 let mut admission = admission;
-                if approval.is_some()
-                    && let Some(capability) = &admission.change_approval
-                {
+                if asked_person && let Some(capability) = &admission.change_approval {
                     admission.while_current = capability.while_current.clone();
                 }
                 let store = store.clone();
@@ -416,6 +424,9 @@ impl ReadBroker {
                     shutdown,
                     policy: None,
                 };
+                let comparison_key = comparison
+                    .as_ref()
+                    .map(|comparison| comparison.policy.key.clone());
                 if let Err(error) = self
                     .verify_comparison(
                         comparison,
@@ -429,8 +440,11 @@ impl ReadBroker {
                     Ok(Ok(Err(error)))
                 } else {
                     tokio::task::spawn_blocking(move || {
-                        let reviewed = lane.server.tools().iter().any(|current| current == &shape)
-                            && lane.server.kind(shape.tool) == call.review.kind;
+                        let reviewed = lane.server.tools().iter().any(|current| {
+                            current.connector == shape.connector
+                                && current.tool == shape.tool
+                                && current.input == shape.input
+                        }) && lane.server.kind(shape.tool) == call.review.kind;
                         if !reviewed {
                             return Ok(Err(changed_tool()));
                         }
@@ -446,9 +460,12 @@ impl ReadBroker {
                         if refreshed != prepared {
                             return Ok(Err(target_changed()));
                         }
-                        if !workspace.claim_connector_change(&call, approval.as_ref(), || {
-                            permit.check().is_ok()
-                        })? {
+                        if !workspace.claim_connector_change(
+                            &call,
+                            &approval,
+                            asked_person,
+                            || permit.check().is_ok(),
+                        )? {
                             let refusal = workspace
                                 .connector_change_result(&call.owner, call.id)?
                                 .filter(|record| record.state == CallState::Blocked)
@@ -461,22 +478,29 @@ impl ReadBroker {
                                 }
                             })));
                         }
-                        if call.owner.run_id.is_some()
-                            && !permit
-                                .admission
-                                .caller
-                                .automation_allowed(&workspace, &call.review)?
-                        {
-                            return Ok(Err(ReadError {
-                                code: "automation_access_revoked",
-                                ..automation_blocked()
-                            }));
-                        }
                         // Keep the Workspace guard through the first effect so restore cannot
                         // replace its generation between claim and dispatch.
-                        let sent = permit
-                            .while_current(|| lane.server.send_once(prepared))
-                            .and_then(|result| result);
+                        let sent = workspace
+                            .dispatch_connector_change(
+                                &call,
+                                asked_person.then_some(&approval),
+                                comparison_key.as_ref(),
+                                || {
+                                    permit
+                                        .while_current(|| lane.server.send_once(prepared))
+                                        .and_then(|result| result)
+                                },
+                            )?
+                            .unwrap_or_else(|| {
+                                Err(ReadError {
+                                    code: "dispatch_access_revoked",
+                                    ..if call.owner.run_id.is_some() {
+                                        automation_blocked()
+                                    } else {
+                                        blocked_tool()
+                                    }
+                                })
+                            });
                         drop(workspace);
                         Ok::<_, ticketd_core::Error>(sent)
                     })

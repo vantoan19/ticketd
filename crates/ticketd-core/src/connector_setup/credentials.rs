@@ -97,9 +97,14 @@ impl Workspace {
     /// Saved, checked schema for tool policy. This does not load a key.
     pub fn linear_tool_inventory(&self, address: &str) -> Result<Option<Vec<ToolShape>>, Error> {
         let saved = storage::linear(&self.connection)?;
-        Ok(saved.binding
+        Ok(saved
+            .binding
             .filter(|_| saved.address.as_deref() == Some(address) && saved.reference.is_some())
-            .and_then(|binding| binding.browser_tools.or_else(|| binding.sign_in.map(|sign_in| sign_in.tools))))
+            .and_then(|binding| {
+                binding
+                    .browser_tools
+                    .or_else(|| binding.sign_in.map(|sign_in| sign_in.tools))
+            }))
     }
 
     pub fn linear_credentials(

@@ -141,6 +141,23 @@ impl Workspace {
     ) -> Result<bool, Error> {
         allowed(&self.connection, chat, run, agent, key)
     }
+    pub fn dispatch_automation_connector_read<T>(
+        &mut self,
+        chat: &str,
+        run: &str,
+        agent: &str,
+        key: &ConnectorToolKey,
+        effect: impl FnOnce() -> T,
+    ) -> Result<Option<T>, Error> {
+        let mut dispatched = None;
+        let checked = self.chat_write(|db| {
+            if allowed(db, chat, run, agent, key)? {
+                dispatched = Some(effect());
+            }
+            Ok(())
+        });
+        dispatched.map_or_else(|| checked.map(|()| None), |reply| Ok(Some(reply)))
+    }
 }
 
 pub(crate) fn effects(db: &Connection, run: &str) -> Result<Vec<AutomationConnectorEffect>, Error> {

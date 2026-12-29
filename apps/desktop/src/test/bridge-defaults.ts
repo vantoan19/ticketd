@@ -233,6 +233,7 @@ export function bridgeDefault(
     case "list_trash":
     case "source_configuration_summary":
     case "list_plugin_connectors":
+    case "list_recent_connector_calls":
     case "list_sources": // no built-in source unless a test supplies one
     case "terminal_list":
     case "terminal_running_for_owner":

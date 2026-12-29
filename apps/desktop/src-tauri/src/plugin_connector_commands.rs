@@ -7,9 +7,10 @@ use std::{
 use serde::Serialize;
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
-use ticketd_connectors::{BrowserSignIn, Linear, check_sign_in};
+use ticketd_connectors::{BrowserSignIn, Linear, check_sign_in, reads::ReadBroker};
+use ticketd_core::connector_calls::{ConnectorToolKey, ConnectorToolSetting, RecentConnectorCall, ToolChoice};
 use ticketd_core::connector_setup::{
-    BrowserSignInError, PendingBrowserSignIn, PluginConnector, PluginConnectorId,
+    BrowserSignInError, PendingBrowserSignIn, PluginConnector, PluginConnectorId, ToolKind,
 };
 use tokio::sync::Notify;
 use uuid::Uuid;
@@ -24,10 +25,62 @@ fn list_plugin_connectors(
     sources: State<'_, SourceRegistry>,
     github: State<'_, GithubReadinessChecks>,
 ) -> Result<Vec<PluginConnector>, BridgeFailure> {
-    let linear = open_workspace()?.linear_connector()?;
+    let linear = {
+        let workspace = open_workspace()?;
+        let mut linear = workspace.linear_connector()?;
+        linear.last_used_at = workspace.connector_last_used_at("linear")?;
+        linear
+    };
     let engine = sources.engine().map_err(ticketd_core::Error::from)?;
     let readiness = github.check(&engine, "github.com", false)?;
-    Ok(vec![PluginConnector::github(readiness), linear])
+    let connectors = vec![PluginConnector::github(readiness), linear];
+    #[cfg(debug_assertions)]
+    let connectors = {
+        let mut connectors = connectors;
+        let mut development = PluginConnector::development();
+        development.last_used_at = open_workspace()?.connector_last_used_at(policy_connector(development.id))?;
+        connectors.push(development);
+        connectors
+    };
+    Ok(connectors)
+}
+
+fn policy_connector(id: PluginConnectorId) -> &'static str {
+    match id {
+        PluginConnectorId::Linear => "linear",
+        PluginConnectorId::Development => ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR,
+        PluginConnectorId::Github => "github",
+    }
+}
+
+#[tauri::command]
+fn list_connector_tool_settings(
+    connector_id: PluginConnectorId,
+    broker: State<'_, Arc<ReadBroker>>,
+) -> Result<Vec<ConnectorToolSetting>, BridgeFailure> {
+    broker
+        .tool_settings(policy_connector(connector_id))
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+fn choose_connector_tool_settings(
+    connector_id: PluginConnectorId,
+    kind: ToolKind,
+    tool: Option<ConnectorToolKey>,
+    choice: ToolChoice,
+    broker: State<'_, Arc<ReadBroker>>,
+) -> Result<Vec<ConnectorToolSetting>, BridgeFailure> {
+    broker
+        .choose_tools(policy_connector(connector_id), kind, tool, choice)
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+fn list_recent_connector_calls(
+    connector_id: PluginConnectorId,
+) -> Result<Vec<RecentConnectorCall>, BridgeFailure> {
+    Ok(open_workspace()?.recent_connector_calls(policy_connector(connector_id))?)
 }
 
 #[tauri::command]
@@ -254,6 +307,9 @@ fn cancel_plugin_connector_browser(
 
 command_family![
     list_plugin_connectors: blocking,
+    list_connector_tool_settings: blocking,
+    choose_connector_tool_settings: blocking,
+    list_recent_connector_calls: blocking,
     connect_plugin_connector,
     disconnect_plugin_connector: blocking,
     prepare_plugin_connector_browser,

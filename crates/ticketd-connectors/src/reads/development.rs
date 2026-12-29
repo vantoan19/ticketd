@@ -129,7 +129,11 @@ impl ReadServer for Development {
             let text = if call.tool == "search_notes" {
                 let search: SearchNotes = serde_json::from_value(json!(call.input))
                     .map_err(|_| ReadError::invalid("Give a search query."))?;
-                if self.note()?.to_ascii_lowercase().contains(&search.query) {
+                if permit
+                    .while_current(|| self.note())??
+                    .to_ascii_lowercase()
+                    .contains(&search.query)
+                {
                     json!([{"id": NOTE_ID, "title": TITLE}]).to_string()
                 } else {
                     "[]".into()
@@ -301,6 +305,7 @@ mod tests {
         let permit = ReadPermit {
             admission,
             shutdown: watch::channel(false).0,
+            policy: None,
         };
         let server = Development::default();
         let input = json!({"id": NOTE_ID, "text": "€".repeat(4096)});
