@@ -1,0 +1,314 @@
+// @vitest-environment jsdom
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
+import { afterEach, expect, test, vi } from "vitest";
+import { PluginFolderRequest } from "@/features/settings/plugins/PluginFolderRequest";
+import { PluginsPage } from "./PluginsPage";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
+
+afterEach(() => {
+  cleanup();
+  vi.resetAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const origin = "/fixtures/harbor";
+const directory = {
+  folder: {
+    name: "harbor",
+    display_name: "Harbor",
+    publisher: "Harbor Software",
+    version: "1.2.0",
+    warnings: [],
+    servers: [
+      {
+        name: "crm",
+        type: "streamable-http",
+        hosts: ["mcp.harbor.test"],
+        address: "https://mcp.harbor.test/team",
+        sign_in: [],
+        sign_in_fields: [],
+        tools: { read_customer: { kind: "read" } },
+        tickets: null,
+        program: null,
+      },
+    ],
+  },
+  origin,
+  revision: "revision-one",
+};
+const connectorId = "plugin:harbor:crm";
+const connector = {
+  id: connectorId,
+  name: "Harbor CRM",
+  description: "Look up customers",
+  sign_in: "none_required",
+  sign_in_fields: [],
+  status: "disconnected",
+  plugin_name: "harbor",
+  plugin_display_name: "Harbor",
+  host: "mcp.harbor.test",
+  opens: "",
+  reads: "",
+  asks: "",
+  uses_browser: false,
+  account: null,
+  last_used_at: null,
+};
+
+test("choosing a folder discloses its publisher, address and tools before approval, then requires explicit Connect", async () => {
+  let added = false;
+  vi.mocked(open).mockResolvedValue(origin);
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "list_plugin_connectors":
+        return added ? [connector] : [];
+      case "list_plugin_folders":
+        return added ? [directory] : [];
+      case "plugin_folder_prepare":
+        return { ...directory, id: "preview-one" };
+      case "plugin_folder_approve":
+        added = true;
+        return directory;
+      case "connect_folder_connector":
+        return { ...connector, status: "connected" };
+      case "disconnect_plugin_connector":
+        return connector;
+      case "list_connector_tool_settings":
+      case "list_recent_connector_calls":
+        return [];
+      default:
+        throw new Error(command);
+    }
+  });
+
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Choose folder…" }),
+  );
+  const review = within(
+    await screen.findByRole("dialog", { name: "Add Harbor?" }),
+  );
+  expect(review.getByText(/Harbor Software/)).toBeTruthy();
+  expect(review.getByText("https://mcp.harbor.test/team")).toBeTruthy();
+  expect(review.getByText("read_customer")).toBeTruthy();
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      review.getByRole("button", { name: "Cancel" }),
+    ),
+  );
+  expect(invoke).toHaveBeenCalledWith("plugin_folder_prepare", {
+    folder: origin,
+  });
+  expect(invoke).not.toHaveBeenCalledWith(
+    "plugin_folder_approve",
+    expect.anything(),
+  );
+  fireEvent.click(review.getByRole("button", { name: "Add plugin" }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("plugin_folder_approve", {
+      id: "preview-one",
+    }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const connect = await screen.findByRole("button", {
+    name: "Connect Harbor CRM",
+  });
+  expect(invoke).not.toHaveBeenCalledWith(
+    "connect_folder_connector",
+    expect.anything(),
+  );
+  fireEvent.click(connect);
+  const signIn = within(
+    screen.getByRole("dialog", { name: "Connect Harbor CRM" }),
+  );
+  fireEvent.click(signIn.getByRole("button", { name: "Connect" }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("connect_folder_connector", {
+      connectorId,
+      values: {},
+    }),
+  );
+  expect(await screen.findByText("Comes with")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect…" }));
+  const disconnect = within(
+    screen.getByRole("dialog", { name: "Disconnect Harbor CRM?" }),
+  );
+  fireEvent.click(disconnect.getByRole("button", { name: "Disconnect" }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("disconnect_plugin_connector", {
+      connectorId,
+    }),
+  );
+  expect(
+    await screen.findByRole("button", { name: "Connect Harbor CRM" }),
+  ).toBeTruthy();
+});
+
+test("a queued CLI request shows program facts and cancels without approving", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  vi.mocked(listen).mockResolvedValue(vi.fn());
+  const folder = {
+    ...directory.folder,
+    name: "postbox",
+    display_name: "Postbox",
+    warnings: ["demo-skill: ticketd doesn’t use skills from a plugin."],
+    servers: [
+      {
+        ...directory.folder.servers[0],
+        name: "postbox",
+        type: "stdio",
+        address: null,
+        tools: {},
+        program: {
+          command: "npx",
+          args: ["-y", "postbox-mcp@1.0", "one argument"],
+          cwd: "/fixtures/postbox workspace",
+          downloads_code: true,
+        },
+      },
+    ],
+  };
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "take_plugin_folder_request":
+        expect(listen).toHaveBeenCalledWith(
+          "plugin-folder-request",
+          expect.any(Function),
+        );
+        return "/fixtures/postbox";
+      case "plugin_folder_prepare":
+        return { id: "cli-preview", origin: "/fixtures/postbox", folder };
+      case "plugin_folder_cancel":
+        return null;
+      default:
+        throw new Error(command);
+    }
+  });
+
+  const onAdded = vi.fn();
+  const command = render(<PluginFolderRequest paused onAdded={onAdded} />);
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("take_plugin_folder_request"),
+  );
+  expect(invoke).not.toHaveBeenCalledWith(
+    "plugin_folder_prepare",
+    expect.anything(),
+  );
+  command.rerender(<PluginFolderRequest onAdded={onAdded} />);
+  const review = within(
+    await screen.findByRole("dialog", { name: "Add Postbox?" }),
+  );
+  expect(review.getByText(/A command asked to add this plugin/)).toBeTruthy();
+  expect(
+    review.getByText(/with access to your files and the network/),
+  ).toBeTruthy();
+  expect(review.getByText(/A command downloads code/)).toBeTruthy();
+  expect(
+    review.getByText('"npx" "-y" "postbox-mcp@1.0" "one argument"'),
+  ).toBeTruthy();
+  expect(review.getByText("/fixtures/postbox workspace")).toBeTruthy();
+  expect(review.getByText(/demo-skill/)).toBeTruthy();
+  fireEvent.click(review.getByRole("button", { name: "Cancel" }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("plugin_folder_cancel", {
+      id: "cli-preview",
+    }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(invoke).not.toHaveBeenCalledWith(
+    "plugin_folder_approve",
+    expect.anything(),
+  );
+  expect(onAdded).not.toHaveBeenCalled();
+});
+
+test("a larger directory can filter packages and search for a connector before entering its sign-in fields", async () => {
+  const withFields = {
+    ...connector,
+    sign_in: "api_key",
+    sign_in_fields: [
+      {
+        key: "address",
+        title: "Address",
+        help: "Where Harbor runs.",
+        secret: false,
+      },
+      {
+        key: "token",
+        title: "Token",
+        help: "Get this from your Harbor profile.",
+        secret: true,
+      },
+    ],
+  };
+  const otherConnectors = Array.from({ length: 7 }, (_, index) => ({
+    ...connector,
+    id: `plugin:fixture-${index}:server`,
+    name: `Fixture ${index}`,
+    plugin_name: `fixture-${index}`,
+    plugin_display_name: `Fixture plugin ${index}`,
+  }));
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "list_plugin_connectors":
+        return [...otherConnectors, withFields];
+      case "list_plugin_folders":
+        return [directory];
+      case "connect_folder_connector":
+        return { ...withFields, status: "connected" };
+      case "list_connector_tool_settings":
+      case "list_recent_connector_calls":
+        return [];
+      default:
+        throw new Error(command);
+    }
+  });
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  const search = await screen.findByRole("searchbox", {
+    name: "Search connectors and plugins",
+  });
+  fireEvent.change(search, { target: { value: "Harbor" } });
+  fireEvent.click(screen.getByRole("radio", { name: "Plugins" }));
+  expect(screen.getByRole("button", { name: "Open Harbor" })).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: "Connect Harbor CRM" }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: "Connectors" }));
+  expect(screen.queryByRole("button", { name: "Open Harbor" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Connect Harbor CRM" }));
+  const dialog = within(
+    screen.getByRole("dialog", { name: "Connect Harbor CRM" }),
+  );
+  const address = dialog.getByRole<HTMLInputElement>("textbox", {
+    name: "Address",
+  });
+  const token = dialog.getByLabelText<HTMLInputElement>("Token");
+  expect(address.type).toBe("text");
+  expect(token.type).toBe("password");
+  const connect = dialog.getByRole<HTMLButtonElement>("button", {
+    name: "Connect",
+  });
+  expect(connect.disabled).toBe(true);
+  fireEvent.change(address, { target: { value: "https://harbor.test/team" } });
+  fireEvent.change(token, { target: { value: "fake-harbor-key" } });
+  fireEvent.click(connect);
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("connect_folder_connector", {
+      connectorId,
+      values: { address: "https://harbor.test/team", token: "fake-harbor-key" },
+    }),
+  );
+});
