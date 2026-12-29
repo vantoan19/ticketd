@@ -296,9 +296,10 @@ impl WriteDispatch {
                 return Poll::Ready(Err(std::io::Error::other(changed_tool()).into()));
             }
         };
+        // The SDK supplies envelope metadata like progressToken. Its arguments
+        // must still be byte-for-byte equivalent as structured JSON.
         if call.name != self.tool
             || call.arguments.as_ref() != Some(&self.input)
-            || call.meta.is_some()
             || call.input_responses.is_some()
             || call.request_state.is_some()
             || inventory_changed.load(Ordering::Acquire)
