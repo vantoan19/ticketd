@@ -983,7 +983,6 @@ function TodayListContent({
       <TodayComposer
         inputRef={form}
         initialOpen={bucket === undefined && open.length === 0}
-        compact={bucket !== undefined}
         busy={busy}
         disabled={Boolean(disabledReason)}
         onAdd={add}

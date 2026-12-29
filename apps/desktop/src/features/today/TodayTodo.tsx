@@ -299,10 +299,19 @@ export function TodayTodo({
             )}
           </button>
           <div className="flex items-center gap-2">
-            {give && (
-              <div className={expanded ? undefined : "hidden sm:block"}>
-                {give}
-              </div>
+            {give && !expanded && <div className="hidden sm:block">{give}</div>}
+            {!planned && !finished && !expanded && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="hidden shrink-0 text-muted-foreground lg:inline-flex"
+                disabled={disabled || busy}
+                onClick={() => onSchedule({ date: primaryDay })}
+                aria-label={`Do ${title} tomorrow`}
+              >
+                Do tomorrow
+              </Button>
             )}
             {planned && !finished && (
               <Button
@@ -370,6 +379,7 @@ export function TodayTodo({
               />
             )}
             <div className="mt-2 flex flex-wrap items-center gap-2">
+              {give}
               {onRestore && (
                 <Button
                   size="sm"
@@ -390,14 +400,6 @@ export function TodayTodo({
                 >
                   Open {recordLabel === "Ticket" ? "ticket" : recordLabel}
                 </Button>
-              )}
-              {onDeleteReminder && (
-                <ContextMenuItem
-                  disabled={disabled || busy}
-                  onSelect={onDeleteReminder}
-                >
-                  Delete reminder
-                </ContextMenuItem>
               )}
               {!finished && (
                 <>

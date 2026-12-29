@@ -615,3 +615,42 @@ test("keeps focus on a working Chat when another Chat is added ahead of it", asy
   expect(document.activeElement).toBe(selected);
   expect(working.getAllByRole("listitem")[0]?.contains(selected)).toBe(true);
 });
+
+test("offers the chooser beside quick add and moves a collapsed to-do directly to tomorrow", async () => {
+  const day = "2026-12-29";
+  const words = "Call the framer";
+  bridge.list.mockResolvedValue({
+    day,
+    rows: [
+      {
+        todo: {
+          id: "f",
+          target: { type: "text", words },
+          bucket: { date: day },
+          origin: { actor: null },
+          note: null,
+        },
+        source: { title: words },
+        tick: null,
+      },
+    ],
+  });
+  render(<Today />, { wrapper: TestReads });
+  const field = await screen.findByRole("textbox", { name: "Add a to-do" });
+  expect(
+    within(field.closest("form")!).getByRole("button", {
+      name: "Choose tickets",
+    }),
+  ).toBeTruthy();
+  bridge.list.mockResolvedValue({ day, rows: [] });
+  await act(async () =>
+    fireEvent.click(
+      screen.getByRole("button", { name: "Do Call the framer tomorrow" }),
+    ),
+  );
+  expect(bridge.write.mock.calls[0]?.[0]).toEqual({
+    operation: "change",
+    row: "f",
+    day: { date: "2026-12-30" },
+  });
+});
