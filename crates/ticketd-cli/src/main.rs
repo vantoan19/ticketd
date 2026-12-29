@@ -1275,8 +1275,11 @@ enum Command {
         #[arg(long, requires = "context")]
         page: Vec<String>,
     },
-    /// Print the workspace path and format versions as JSON, without creating or migrating it
-    Workspace,
+    /// Inspect the Workspace or configure its named statuses
+    Workspace {
+        #[command(subcommand)]
+        command: Option<WorkspaceCommand>,
+    },
     /// Show a ticket by its reference
     Show { reference: String },
     /// Connect and configure ticket sources
@@ -2163,59 +2166,133 @@ enum StatusCommand {
     /// Add a status, at the end unless placed
     Add {
         project: String,
-        name: String,
-        /// Todo, In progress, In review, Done or Canceled
-        #[arg(long, value_parser = parse_status)]
-        kind: Status,
-        #[arg(long, value_parser = parse_color, default_value = "neutral")]
-        color: TicketTagColor,
-        /// Put it before this status
-        #[arg(long, conflicts_with = "after")]
-        before: Option<String>,
-        /// Put it after this status
-        #[arg(long)]
-        after: Option<String>,
+        #[command(flatten)]
+        args: StatusAdd,
     },
     /// Rename or color a status, change its kind, or make it its kind's default
     Edit {
         project: String,
-        /// The status's name or ID
-        status: String,
-        #[arg(long)]
-        name: Option<String>,
-        /// Its tickets move to this kind with it
-        #[arg(long, value_parser = parse_status)]
-        kind: Option<Status>,
-        #[arg(long, value_parser = parse_color)]
-        color: Option<TicketTagColor>,
-        /// Use it when only its kind is named
-        #[arg(long)]
-        default: bool,
+        #[command(flatten)]
+        args: StatusEdit,
     },
     /// Put a status before or after another one
     #[command(group(clap::ArgGroup::new("place").required(true).args(["before", "after"])))]
     Move {
         project: String,
-        /// The status's name or ID
-        status: String,
-        #[arg(long)]
-        before: Option<String>,
-        #[arg(long)]
-        after: Option<String>,
+        #[command(flatten)]
+        args: StatusMove,
     },
     /// Delete a status and move its tickets, those in Trash too
     Delete {
         project: String,
-        /// The status's name or ID
-        status: String,
-        /// The status its tickets move to; needed when it has tickets, except for the
-        /// last Canceled status
-        #[arg(long)]
-        to: Option<String>,
-        /// The agent deleting it; omit for the person
-        #[arg(long)]
-        agent: Option<String>,
+        #[command(flatten)]
+        args: StatusDelete,
     },
+}
+
+#[derive(Subcommand)]
+enum WorkspaceCommand {
+    /// List the statuses tickets without a Project use, in order
+    Statuses,
+    /// Add or change the Workspace's own statuses
+    Status {
+        #[command(subcommand)]
+        command: WorkspaceStatusCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum WorkspaceStatusCommand {
+    /// Add a status, at the end unless placed
+    Add(StatusAdd),
+    /// Rename or color a status, change its kind, or make it its kind's default
+    Edit {
+        #[command(flatten)]
+        args: StatusEdit,
+        /// Show the effect of changing the status kind
+        #[arg(long, requires = "kind")]
+        preview: bool,
+    },
+    /// Put a status before or after another one
+    #[command(group(clap::ArgGroup::new("place").required(true).args(["before", "after"])))]
+    Move(StatusMove),
+    /// Delete a status and move its tickets, those in Trash too
+    Delete {
+        #[command(flatten)]
+        args: StatusDelete,
+        /// Show how many tickets would move and where
+        #[arg(long)]
+        preview: bool,
+    },
+}
+
+#[derive(Args)]
+struct StatusAdd {
+    name: String,
+    /// Todo, In progress, In review, Done or Canceled
+    #[arg(long, value_parser = parse_status)]
+    kind: Status,
+    #[arg(long, value_parser = parse_color, default_value = "neutral")]
+    color: TicketTagColor,
+    /// Put it before this status
+    #[arg(long, conflicts_with = "after")]
+    before: Option<String>,
+    /// Put it after this status
+    #[arg(long)]
+    after: Option<String>,
+}
+
+#[derive(Args)]
+struct StatusEdit {
+    /// The status's name or ID
+    status: String,
+    #[arg(long)]
+    name: Option<String>,
+    /// Its tickets move to this kind with it
+    #[arg(long, value_parser = parse_status)]
+    kind: Option<Status>,
+    #[arg(long, value_parser = parse_color)]
+    color: Option<TicketTagColor>,
+    /// Use it when only its kind is named
+    #[arg(long)]
+    default: bool,
+}
+
+#[derive(Args)]
+struct StatusMove {
+    /// The status's name or ID
+    status: String,
+    #[arg(long)]
+    before: Option<String>,
+    #[arg(long)]
+    after: Option<String>,
+}
+
+#[derive(Args)]
+struct StatusDelete {
+    /// The status's name or ID
+    status: String,
+    /// The status its tickets move to; needed when it has tickets, except for the
+    /// last Canceled status
+    #[arg(long)]
+    to: Option<String>,
+    /// The agent deleting it; omit for the person
+    #[arg(long)]
+    agent: Option<String>,
+}
+
+impl StatusEdit {
+    fn into_edit(self) -> (String, ProjectStatusEdit) {
+        (
+            self.status,
+            ProjectStatusEdit {
+                name: self.name,
+                kind: self.kind,
+                color: self.color,
+                default: self.default,
+            },
+        )
+    }
 }
 
 #[derive(Clone, ValueEnum)]
@@ -2576,6 +2653,14 @@ fn field_values(
         }
     }
     Ok(values)
+}
+
+fn workspace_status_json(statuses: ticketd_core::ProjectStatuses) -> serde_json::Result<String> {
+    serde_json::to_string(&serde_json::json!({
+        "owner": "workspace",
+        "own": statuses.own,
+        "statuses": statuses.statuses,
+    }))
 }
 
 fn status_place<'a>(
@@ -3010,7 +3095,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
     }
     // A status probe reads the file as it is. Opening the workspace would create
     // a missing one or migrate an older one past the version the desktop app supports.
-    if matches!(command, Command::Workspace) {
+    if matches!(command, Command::Workspace { command: None }) {
         let file = match ticketd_core::test_workspace_env() {
             Some(workspace) => ticketd_core::workspace_file(workspace)?,
             None => ticketd_core::default_workspace_file()?,
@@ -3691,11 +3776,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             ProjectCommand::Status { command } => match command {
                 StatusCommand::Add {
                     project,
-                    name,
-                    kind,
-                    color,
-                    before,
-                    after,
+                    args: StatusAdd { name, kind, color, before, after },
                 } => serde_json::to_string(&workspace.add_project_status(
                     &project,
                     &name,
@@ -3703,39 +3784,20 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     color,
                     status_place(&before, &after),
                 )?)?,
-                StatusCommand::Edit {
-                    project,
-                    status,
-                    name,
-                    kind,
-                    color,
-                    default,
-                } => serde_json::to_string(&workspace.edit_project_status(
-                    &project,
-                    &status,
-                    ProjectStatusEdit {
-                        name,
-                        kind,
-                        color,
-                        default,
-                    },
-                )?)?,
+                StatusCommand::Edit { project, args } => {
+                    let (status, edit) = args.into_edit();
+                    serde_json::to_string(&workspace.edit_project_status(&project, &status, edit)?)?
+                }
                 StatusCommand::Move {
                     project,
-                    status,
-                    before,
-                    after,
+                    args: StatusMove { status, before, after },
                 } => {
                     let place = status_place(&before, &after).ok_or("name a place")?;
-                    serde_json::to_string(
-                        &workspace.move_project_status(&project, &status, place)?,
-                    )?
+                    serde_json::to_string(&workspace.move_project_status(&project, &status, place)?)?
                 }
                 StatusCommand::Delete {
                     project,
-                    status,
-                    to,
-                    agent,
+                    args: StatusDelete { status, to, agent },
                 } => serde_json::to_string(&workspace.delete_project_status(
                     &project,
                     &status,
@@ -4407,7 +4469,46 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 )?
             }
         }
-        Command::Workspace => return Err("workspace status was not printed".into()),
+        Command::Workspace { command } => match command {
+            Some(WorkspaceCommand::Statuses) => workspace_status_json(workspace.workspace_statuses()?)?,
+            Some(WorkspaceCommand::Status { command }) => match command {
+                WorkspaceStatusCommand::Add(StatusAdd { name, kind, color, before, after }) => {
+                    workspace_status_json(workspace.add_workspace_status(
+                        &name,
+                        kind,
+                        color,
+                        status_place(&before, &after),
+                    )?)?
+                }
+                WorkspaceStatusCommand::Edit { args, preview } => {
+                    let (status, edit) = args.into_edit();
+                    if preview {
+                        serde_json::to_string(&workspace.preview_workspace_status_edit(&status, &edit)?)?
+                    } else {
+                        workspace_status_json(workspace.edit_workspace_status(&status, edit)?)?
+                    }
+                }
+                WorkspaceStatusCommand::Move(StatusMove { status, before, after }) => {
+                    let place = status_place(&before, &after).ok_or("name a place")?;
+                    workspace_status_json(workspace.move_workspace_status(&status, place)?)?
+                }
+                WorkspaceStatusCommand::Delete {
+                    args: StatusDelete { status, to, agent },
+                    preview,
+                } => {
+                    if preview {
+                        serde_json::to_string(&workspace.preview_workspace_status_delete(&status, to.as_deref())?)?
+                    } else {
+                        serde_json::to_string(&workspace.delete_workspace_status(
+                            &status,
+                            to.as_deref(),
+                            agent.as_deref(),
+                        )?)?
+                    }
+                }
+            },
+            None => return Err("workspace status was not printed".into()),
+        },
         Command::Show { reference } => serde_json::to_string(&workspace.show_ticket(&reference)?)?,
         Command::Source {
             command: SourceCommand::ReconcileGithub { reference, issue },

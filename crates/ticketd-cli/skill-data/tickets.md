@@ -132,11 +132,23 @@ handle or ID, and `--clear-assigned-agent` removes it. JSON writes take
 with the Agent's name and whether it is still available. Assigning starts no
 work by itself: `--agent` still names who makes the change.
 
-## Project statuses
+## Workspace and Project statuses
 
-A Project can have its own statuses, each with one of the kinds above except
-Duplicate. Ticket output keeps `status` as the kind and adds
-`project_status` when the Project has its own.
+The Workspace owns the named statuses of tickets without a Project. A Project
+can have its own statuses. Each has one of the kinds above except Duplicate.
+Ticket output keeps `status` as the kind and adds `project_status` for any
+named status, including one owned by the Workspace.
+
+```sh
+ticketd workspace statuses
+ticketd workspace status add Drafting --kind "In progress" --color teal
+ticketd workspace status edit Drafting --kind "In review" --preview
+ticketd workspace status move Drafting --before "In review"
+ticketd workspace status delete Drafting --to "In progress" --preview
+```
+
+Previewing a kind change or deletion reports affected tickets, including those
+in Trash. Run the same command without `--preview` to apply it.
 
 ```sh
 ticketd project statuses PROJECT_ID
