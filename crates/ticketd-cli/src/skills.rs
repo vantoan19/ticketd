@@ -78,7 +78,7 @@ const GUIDES: &[Guide] = &[
     },
     Guide {
         name: "connectors",
-        description: "Discover connector tools, call a read, and pick up a late result",
+        description: "Discover connector tools, make a call, and pick up a late result",
         content: include_str!("../skill-data/connectors.md"),
     },
     Guide {

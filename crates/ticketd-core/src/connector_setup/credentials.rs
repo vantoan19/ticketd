@@ -1,0 +1,354 @@
+use std::{
+    path::PathBuf,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use rusqlite::{Connection, OpenFlags};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{
+    Workspace,
+    keys::{self, KeychainError, Keys},
+};
+
+use super::{BrowserGrant, ToolShape, connector_workspace_path, storage};
+
+pub(super) mod oauth;
+
+const RETRY_LATER: ConnectorCredentialError =
+    ConnectorCredentialError::NotNow("Could not renew the browser sign-in. Try again shortly.");
+const BINDING_UNAVAILABLE: ConnectorCredentialError =
+    ConnectorCredentialError::NotNow("Could not read the saved connection. Try again.");
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum ConnectorCredentialError {
+    #[error("Connect this service in Settings → Plugins.")]
+    Disconnected,
+    #[error("Sign in again in Settings → Plugins.")]
+    SignInAgain,
+    #[error("{0}")]
+    NotNow(&'static str),
+}
+
+impl From<KeychainError> for ConnectorCredentialError {
+    fn from(error: KeychainError) -> Self {
+        match error {
+            KeychainError::Missing => Self::SignInAgain,
+            _ => Self::NotNow(error.guidance()),
+        }
+    }
+}
+
+/// The credential for one call. Retain it with its transport until all calls
+/// already using that transport have completed.
+pub struct ConnectorCredential {
+    reference: Uuid,
+    value: CredentialValue,
+}
+
+enum CredentialValue {
+    Pasted(String),
+    Browser(BrowserGrant),
+}
+
+impl ConnectorCredential {
+    pub fn access_token(&self) -> &str {
+        match &self.value {
+            CredentialValue::Pasted(key) => key,
+            CredentialValue::Browser(grant) => &grant.access_token,
+        }
+    }
+
+    pub fn browser(&self) -> bool {
+        matches!(&self.value, CredentialValue::Browser(_))
+    }
+
+    /// Include every secret in answer rejection and transport redaction.
+    pub fn secrets(&self) -> impl Iterator<Item = &str> {
+        let (refresh, client) = match &self.value {
+            CredentialValue::Pasted(_) => (None, None),
+            CredentialValue::Browser(grant) => (
+                grant.refresh_token.as_deref(),
+                grant.client_secret.as_deref(),
+            ),
+        };
+        [Some(self.access_token()), refresh, client]
+            .into_iter()
+            .flatten()
+    }
+}
+
+/// An address-bound state captured under the Workspace guard. Keychain and
+/// provider I/O must happen after dropping that guard.
+pub struct LinearCredentials {
+    keys: Keys,
+    workspace: PathBuf,
+    address: String,
+    revision: Uuid,
+    reference: Uuid,
+    browser: bool,
+    tools: Vec<ToolShape>,
+}
+
+impl Workspace {
+    pub fn linear_credentials(
+        &self,
+        address: &str,
+    ) -> Result<LinearCredentials, ConnectorCredentialError> {
+        let saved = storage::linear(&self.connection).map_err(|_| BINDING_UNAVAILABLE)?;
+        let reference = saved
+            .reference
+            .ok_or(ConnectorCredentialError::Disconnected)?;
+        if saved.address.as_deref() != Some(address) {
+            return Err(ConnectorCredentialError::SignInAgain);
+        }
+        let binding = saved.binding.ok_or(BINDING_UNAVAILABLE)?;
+        if binding.key_refused {
+            return Err(ConnectorCredentialError::SignInAgain);
+        }
+        let tools = binding
+            .browser_tools
+            .or_else(|| binding.sign_in.map(|sign_in| sign_in.tools))
+            .ok_or(BINDING_UNAVAILABLE)?;
+        Ok(LinearCredentials {
+            keys: self.keys.clone(),
+            workspace: connector_workspace_path(&self.connection)
+                .map_err(|_| BINDING_UNAVAILABLE)?,
+            address: address.into(),
+            revision: binding.revision,
+            reference,
+            browser: saved.browser,
+            tools,
+        })
+    }
+}
+
+impl LinearCredentials {
+    pub fn tools(&self) -> &[ToolShape] {
+        &self.tools
+    }
+
+    pub fn revision(&self) -> Uuid {
+        self.revision
+    }
+
+    /// Recheck the revision and destination before dispatch or retry.
+    pub fn check_current(&self) -> Result<(), ConnectorCredentialError> {
+        let lock =
+            crate::workspace_lock::lock_file(&self.workspace).map_err(|_| BINDING_UNAVAILABLE)?;
+        fs2::FileExt::try_lock_shared(&lock).map_err(|_| BINDING_UNAVAILABLE)?;
+        let db = Connection::open_with_flags(&self.workspace, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|_| BINDING_UNAVAILABLE)?;
+        db.busy_timeout(Duration::ZERO)
+            .map_err(|_| BINDING_UNAVAILABLE)?;
+        let current = storage::linear(&db).map_err(|_| BINDING_UNAVAILABLE)?;
+        if self.matches(&current) {
+            Ok(())
+        } else {
+            Err(ConnectorCredentialError::SignInAgain)
+        }
+    }
+
+    /// Runs on a blocking thread so cancellation cannot discard a rotation.
+    pub fn read(&self) -> Result<ConnectorCredential, ConnectorCredentialError> {
+        self.read_after(None)
+    }
+
+    /// Called after proven transport authentication refusal. A caller may
+    /// retry a read once with the result. A change must never be retried here.
+    pub fn refused(
+        &self,
+        previous: &ConnectorCredential,
+    ) -> Result<ConnectorCredential, ConnectorCredentialError> {
+        if previous.reference != self.reference {
+            return Err(ConnectorCredentialError::SignInAgain);
+        }
+        if !self.browser {
+            self.refuse_pasted_key()?;
+            return Err(ConnectorCredentialError::SignInAgain);
+        }
+        self.read_after(Some(previous.access_token()))
+    }
+
+    fn matches(&self, current: &super::Snapshot) -> bool {
+        current.reference == Some(self.reference)
+            && current.address.as_deref() == Some(&self.address)
+            && current
+                .binding
+                .as_ref()
+                .is_some_and(|binding| binding.revision == self.revision && !binding.key_refused)
+    }
+
+    fn refuse_pasted_key(&self) -> Result<(), ConnectorCredentialError> {
+        let guard = crate::MigrationGuard::from_environment();
+        let workspace = Workspace::open_within(
+            &self.workspace,
+            crate::OpenOptions {
+                create: false,
+                keys: self.keys.clone(),
+                ..crate::OpenOptions::new(&guard)
+            },
+        )
+        .map_err(|_| BINDING_UNAVAILABLE)?;
+        let db = &workspace.connection;
+        let _writer = keys::lock_writer(db).map_err(|_| BINDING_UNAVAILABLE)?;
+        crate::write_scope::run(db, |tx| {
+            let current = storage::linear(tx)?;
+            if self.matches(&current) {
+                let mut binding = current.binding.ok_or(super::ConnectorFailure::Damaged)?;
+                binding.key_refused = true;
+                binding.revision = Uuid::new_v4();
+                // The same pasted credential may belong to a ticket source.
+                // Refusal retires the connector's approval, not the entry.
+                storage::replace_linear(
+                    tx,
+                    &self.address,
+                    &binding,
+                    Some((super::API_KEY, self.reference)),
+                )?;
+            }
+            Ok(())
+        })
+        .map_err(|_| BINDING_UNAVAILABLE)
+    }
+
+    fn read_after(
+        &self,
+        refused: Option<&str>,
+    ) -> Result<ConnectorCredential, ConnectorCredentialError> {
+        self.check_current()?;
+        let result = if self.browser {
+            self.read_browser(refused).map(CredentialValue::Browser)
+        } else {
+            self.keys
+                .read(self.reference)
+                .map(CredentialValue::Pasted)
+                .map_err(Into::into)
+        };
+        // Catch Disconnect or replacement while waiting on the keychain or
+        // provider, including when the old keychain reference disappeared.
+        self.check_current()?;
+        result.map(|value| ConnectorCredential {
+            reference: self.reference,
+            value,
+        })
+    }
+
+    fn read_browser(
+        &self,
+        refused: Option<&str>,
+    ) -> Result<BrowserGrant, ConnectorCredentialError> {
+        // Until keychain replacement has been verified on each platform,
+        // serialize reads with in-place replacement as well as renewal.
+        let _entry = keys::lock_entry(&self.workspace, self.reference, Duration::from_secs(20))
+            .map_err(|_| {
+                ConnectorCredentialError::NotNow(
+                    "Another ticketd may be updating the browser sign-in. Try again.",
+                )
+            })?;
+        self.check_current()?;
+        let stored = StoredBrowserGrant::parse(&self.keys.read(self.reference)?)?;
+        if stored.ended {
+            return Err(ConnectorCredentialError::SignInAgain);
+        }
+        let mut grant = stored.grant;
+        let still_valid = |now| access_valid_for(&grant, now, 0);
+        match refused {
+            Some(previous) if previous != grant.access_token && still_valid(unix_now()) => {
+                return Ok(grant);
+            }
+            None if access_valid_for(&grant, unix_now(), 60) => return Ok(grant),
+            _ => (),
+        }
+        if grant.refresh_token.is_none() {
+            if refused.is_none() && still_valid(unix_now()) {
+                return Ok(grant);
+            }
+            if refused.is_some() {
+                self.end_grant(grant)?;
+            }
+            return Err(ConnectorCredentialError::SignInAgain);
+        }
+        match oauth::refresh(&self.address, &grant) {
+            Ok(rotated) => {
+                grant.access_token = rotated.access_token;
+                if let Some(refresh_token) = rotated.refresh_token {
+                    grant.refresh_token = Some(refresh_token);
+                }
+                grant.expires_at = rotated
+                    .expires_in
+                    .and_then(|lifetime| unix_now().checked_add(lifetime));
+                self.store(&grant)?;
+                if refused.is_some_and(|previous| previous == grant.access_token)
+                    || !access_valid_for(&grant, unix_now(), 0)
+                {
+                    return Err(RETRY_LATER);
+                }
+                Ok(grant)
+            }
+            Err(oauth::RefreshError::InvalidGrant) => {
+                self.keys.delete(self.reference)?;
+                Err(ConnectorCredentialError::SignInAgain)
+            }
+            Err(oauth::RefreshError::InvalidClient) => {
+                self.end_grant(grant)?;
+                Err(ConnectorCredentialError::SignInAgain)
+            }
+            Err(oauth::RefreshError::Temporary) if refused.is_none() && still_valid(unix_now()) => {
+                Ok(grant)
+            }
+            Err(oauth::RefreshError::Temporary) => Err(RETRY_LATER),
+        }
+    }
+
+    fn store(&self, grant: &BrowserGrant) -> Result<(), ConnectorCredentialError> {
+        self.replace(serde_json::to_string(grant).map_err(|_| RETRY_LATER)?)
+    }
+
+    fn end_grant(&self, grant: BrowserGrant) -> Result<(), ConnectorCredentialError> {
+        self.replace(
+            serde_json::to_string(&StoredBrowserGrant { grant, ended: true })
+                .map_err(|_| RETRY_LATER)?,
+        )
+    }
+
+    fn replace(&self, value: String) -> Result<(), ConnectorCredentialError> {
+        if value.len() > ticketd_source_sdk::VALUE_LIMIT {
+            return Err(RETRY_LATER);
+        }
+        self.keys.replace(self.reference, value).map_err(Into::into)
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+pub(super) struct StoredBrowserGrant {
+    #[serde(flatten)]
+    pub(super) grant: BrowserGrant,
+    #[serde(default)]
+    ended: bool,
+}
+
+impl StoredBrowserGrant {
+    pub(super) fn parse(value: &str) -> Result<Self, ConnectorCredentialError> {
+        serde_json::from_str(value).map_err(|_| BINDING_UNAVAILABLE)
+    }
+
+    pub(super) fn needs_sign_in(&self) -> bool {
+        self.ended
+            || (self.grant.refresh_token.is_none() && !access_valid_for(&self.grant, unix_now(), 0))
+    }
+}
+
+fn access_valid_for(grant: &BrowserGrant, now: u64, seconds: u64) -> bool {
+    grant
+        .expires_at
+        .is_none_or(|end| end > now.saturating_add(seconds))
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}

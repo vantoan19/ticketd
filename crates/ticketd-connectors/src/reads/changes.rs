@@ -1,0 +1,387 @@
+//! A change outlives its command. The Workspace grants exactly one dispatch.
+
+use std::sync::Condvar;
+
+use ticketd_core::connector_calls::{ChangeEnd, ChangeOwner, ChangeRecord, ChangeStart, NewChange};
+
+use super::*;
+
+const REUSED: &str = "Reused the original change. Nothing was sent by this command.";
+
+pub type ChangeReply =
+    Pin<Box<dyn Future<Output = Result<ReadAnswer, ReadError>> + Send + 'static>>;
+
+pub struct PreparedChange {
+    pub place: String,
+    pub target: String,
+    pub input: Input,
+}
+
+/// Only the explicitly registered development Connector can use this approval.
+/// Preparing a call has no side effects. Dispatch performs the first synchronous,
+/// nonblocking service effect and hands back a future that only awaits the reply.
+pub trait DevelopmentChanges: Send + Sync {
+    fn tools(&self) -> Vec<ReadTool>;
+    fn prepare(&self, tool: &str, input: Input) -> Result<PreparedChange, ReadError>;
+
+    /// A synchronous error proves that the first effect did not occur.
+    /// Any error after handing off a reply future leaves delivery uncertain.
+    fn send_once(&self, call: PreparedChange) -> Result<ChangeReply, ReadError>;
+}
+
+#[derive(Clone)]
+struct Lane {
+    server: Arc<dyn DevelopmentChanges>,
+    dispatch: Arc<Semaphore>,
+}
+
+pub(super) struct Changes {
+    lane: Option<Lane>,
+    completed: watch::Sender<()>,
+    active: Arc<Active>,
+}
+
+#[derive(Default)]
+struct Active {
+    count: Mutex<usize>,
+    idle: Condvar,
+}
+
+struct ActiveChange(Arc<Active>);
+
+impl Drop for ActiveChange {
+    fn drop(&mut self) {
+        let mut count = self.0.count.lock().unwrap_or_else(PoisonError::into_inner);
+        *count -= 1;
+        if *count == 0 {
+            self.0.idle.notify_all();
+        }
+    }
+}
+
+impl Default for Changes {
+    fn default() -> Self {
+        Self {
+            lane: None,
+            completed: watch::channel(()).0,
+            active: Arc::default(),
+        }
+    }
+}
+
+impl Changes {
+    fn enter(&self) -> ActiveChange {
+        *self
+            .active
+            .count
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) += 1;
+        ActiveChange(self.active.clone())
+    }
+
+    pub(super) fn wait_for_shutdown(&self) {
+        let count = self
+            .active
+            .count
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let _idle = self
+            .active
+            .idle
+            .wait_timeout_while(count, Duration::from_secs(10), |count| *count != 0);
+    }
+
+    pub(super) fn tools(&self) -> Vec<ReadTool> {
+        self.lane
+            .as_ref()
+            .map_or_else(Vec::new, |lane| lane.server.tools())
+    }
+}
+
+fn owner(caller: &ReadCaller, generation: String) -> ChangeOwner {
+    ChangeOwner {
+        chat_id: caller.chat_id.clone(),
+        run_id: caller.run_id.clone(),
+        generation,
+    }
+}
+
+impl ReadBroker {
+    #[cfg(debug_assertions)]
+    pub fn with_development_changes(mut self, server: Arc<dyn DevelopmentChanges>) -> Self {
+        self.changes.lane = Some(Lane {
+            server,
+            dispatch: Arc::new(Semaphore::new(1)),
+        });
+        self
+    }
+
+    pub(super) async fn change(
+        self: Arc<Self>,
+        admission: ReadAdmission,
+        shape: ReadTool,
+        id: Uuid,
+        input: Input,
+        set: Vec<String>,
+        again: bool,
+    ) -> AppReply {
+        let Some(lane) = self.changes.lane.clone() else {
+            return unavailable();
+        };
+        let prepared = match fill_input(&shape.input, input, set)
+            .and_then(|input| lane.server.prepare(shape.tool, input))
+        {
+            Ok(prepared) => prepared,
+            Err(error) => return app_error(error),
+        };
+        // Spawn before opening a durable row. Losing this command's waiter cannot
+        // strand an admitted change between the commit and worker startup.
+        let active = self.changes.enter();
+        let broker = self.clone();
+        let worker_admission = admission.clone();
+        let opened = tokio::spawn(async move {
+            let store = broker.open_workspace.clone();
+            let caller = worker_admission.caller.clone();
+            let permit_admission = worker_admission.clone();
+            let shutdown = broker.shutdown.clone();
+            let fingerprint = fingerprint(shape.connector, shape.tool, &prepared.input);
+            let place = prepared.place.clone();
+            let target = prepared.target.clone();
+            let (start, call) = tokio::task::spawn_blocking(move || {
+                let mut workspace = store()?;
+                let chat = workspace.chat(&caller.chat_id)?;
+                let Some(turn) = chat.active_turn.filter(|_| !chat.trashed) else {
+                    return Ok::<_, ticketd_core::Error>(None);
+                };
+                let call = NewChange {
+                    id,
+                    owner: owner(&caller, workspace.chat_change_cursor()?.0),
+                    turn_id: turn.id,
+                    participant_id: caller.participant_id,
+                    agent_id: caller.agent_id,
+                    advice_lead_chat_id: caller.advice_lead_chat_id,
+                    connector: shape.connector,
+                    tool: shape.tool,
+                    fingerprint,
+                    place,
+                    target,
+                    again,
+                };
+                let start = workspace.open_connector_change(&call, || {
+                    ReadPermit {
+                        admission: &permit_admission,
+                        shutdown: &shutdown,
+                    }
+                    .check()
+                    .is_ok()
+                })?;
+                Ok(Some((start, call)))
+            })
+            .await
+            .map_err(|_| workspace_error())?
+            .map_err(|_| workspace_error())?
+            .ok_or_else(|| {
+                AppReply::error(
+                    "no_active_chat",
+                    "An active Chat turn is required to make a connector change.",
+                )
+            })?;
+            let generation = call.owner.generation.clone();
+            let reused = match start {
+                ChangeStart::Unavailable => return Err(unavailable()),
+                ChangeStart::Reused => true,
+                ChangeStart::Blocked => false,
+                ChangeStart::Opened => {
+                    tokio::spawn(async move {
+                        let _active = active;
+                        broker
+                            .run_change(worker_admission, lane, shape, call, prepared)
+                            .await;
+                    });
+                    false
+                }
+            };
+            Ok((generation, reused))
+        })
+        .await;
+        let (generation, reused) = match opened {
+            Ok(Ok(opened)) => opened,
+            Ok(Err(error)) => return error,
+            Err(_) => return workspace_error(),
+        };
+        self.wait_change(&admission, generation, id, 0, reused)
+            .await
+    }
+
+    async fn run_change(
+        self: Arc<Self>,
+        admission: ReadAdmission,
+        lane: Lane,
+        shape: ReadTool,
+        call: NewChange,
+        prepared: PreparedChange,
+    ) {
+        let id = call.id;
+        let owner = call.owner.clone();
+        let store = self.open_workspace.clone();
+        let shutdown = self.shutdown.clone();
+        let mut quitting = shutdown.subscribe();
+        let lane_permit = tokio::select! {
+            biased;
+            _ = quitting.wait_for(|ended| *ended) => None,
+            permit = lane.dispatch.acquire_owned() => permit.ok(),
+        };
+        let result = if lane_permit.is_some() {
+            let store = store.clone();
+            tokio::task::spawn_blocking(move || {
+                let permit = ReadPermit {
+                    admission: &admission,
+                    shutdown: &shutdown,
+                };
+                let reviewed = lane.server.tools().iter().any(|current| {
+                    current.connector == shape.connector
+                        && current.tool == shape.tool
+                        && current.input == shape.input
+                });
+                if !reviewed {
+                    return Ok(Err(ReadError {
+                        code: "tool_changed",
+                        why: "The connector's reviewed tool changed before dispatch.",
+                        next: "Review the connector's tool settings before calling it again.",
+                    }));
+                }
+                let mut workspace = store()?;
+                if !workspace.claim_connector_change(&call, || permit.check().is_ok())? {
+                    return Ok(Err(ReadError::stopped()));
+                }
+                // The claim committed. Keep the Workspace guard through the first effect
+                // so a restore cannot replace its generation between claim and dispatch.
+                // Stop's admission lock is held only while this nonblocking effect runs.
+                let sent = permit
+                    .while_current(|| lane.server.send_once(prepared))
+                    .and_then(|result| result);
+                drop(workspace);
+                Ok::<_, ticketd_core::Error>(sent)
+            })
+            .await
+        } else {
+            Ok(Ok(Err(ReadError::stopped())))
+        };
+
+        let end = match result {
+            Ok(Ok(Ok(reply))) => reply_outcome(reply).await,
+            Ok(Ok(Err(error))) => ChangeEnd::NotMade {
+                why: error.why,
+                next: error.next,
+            },
+            // A blocking task can panic after the synchronous effect. Treat loss
+            // of its completion as uncertain, just like a lost service reply.
+            Err(_) => ChangeEnd::NotConfirmed {
+                why: "The dispatch ended without confirming this change.",
+            },
+            Ok(Err(_)) => ChangeEnd::NotMade {
+                why: "The Workspace could not claim this connector change.",
+                next: "Check the Workspace before making a new call.",
+            },
+        };
+        let save =
+            tokio::task::spawn_blocking(move || store()?.finish_connector_change(id, &owner, end))
+                .await;
+        match save {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::warn!(
+                call_id = %id, error_kind = error.kind().code(), "could not save connector change outcome"
+            ),
+            Err(_) => tracing::warn!(call_id = %id, "could not save connector change outcome"),
+        }
+        drop(lane_permit);
+        self.changes.completed.send_replace(());
+    }
+
+    pub(super) async fn wait_change(
+        &self,
+        admission: &ReadAdmission,
+        generation: String,
+        id: Uuid,
+        from: usize,
+        reused: bool,
+    ) -> AppReply {
+        let owner = owner(&admission.caller, generation);
+        let mut completed = self.changes.completed.subscribe();
+        let mut shutdown = self.shutdown.subscribe();
+        let result = async {
+            loop {
+                let store = self.open_workspace.clone();
+                let owner = owner.clone();
+                let result = tokio::task::spawn_blocking(move || {
+                    store()?.connector_change_result(&owner, id)
+                })
+                .await;
+                if !admission.is_current() || *self.shutdown.borrow() {
+                    return app_error(ReadError::stopped());
+                }
+                match result {
+                    Ok(Ok(Some(record))) if record.state != CallState::Waiting => {
+                        return reply(change_page(record, from, reused, id));
+                    }
+                    Ok(Ok(Some(_))) => {}
+                    Ok(Ok(None)) => return unavailable(),
+                    _ => return workspace_error(),
+                }
+                if completed.changed().await.is_err() {
+                    return workspace_error();
+                }
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = shutdown.wait_for(|ended| *ended) => app_error(ReadError::stopped()),
+            outcome = tokio::time::timeout(WAIT_FOR_RESULT, result) => {
+                outcome.unwrap_or_else(|_| reply(CallPage::waiting(id)))
+            }
+        }
+    }
+}
+
+async fn reply_outcome(reply: ChangeReply) -> ChangeEnd {
+    match tokio::time::timeout(READ_DEADLINE, reply).await {
+        Ok(Ok(ReadAnswer { text, link })) => {
+            let outcome = CallOutcome::made(Uuid::nil(), text, link);
+            ChangeEnd::Made {
+                answer: outcome.answer.unwrap_or_default(),
+                link: outcome.link,
+                truncated: outcome.truncated,
+            }
+        }
+        Ok(Err(_)) => ChangeEnd::NotConfirmed {
+            why: "The service did not confirm this change.",
+        },
+        Err(_) => ChangeEnd::NotConfirmed {
+            why: "The service did not confirm this change within five minutes.",
+        },
+    }
+}
+
+fn change_page(record: ChangeRecord, from: usize, reused: bool, requested: Uuid) -> CallPage {
+    let (answer, more) = page_answer(record.answer.as_deref(), from);
+    CallPage {
+        id: record.id,
+        state: record.state,
+        link: record.link,
+        more,
+        truncated: record.truncated.then_some(true),
+        why: record.why,
+        next: record.next.or_else(|| {
+            more.map(|offset| format!("ticketd connector result {} --from {offset}", record.id))
+        }),
+        reused: (reused || requested != record.id).then(|| REUSED.into()),
+        answer,
+    }
+}
+
+fn workspace_error() -> AppReply {
+    AppReply::error(
+        "workspace_error",
+        "Open the Workspace to retrieve this connector change by its command ID.",
+    )
+}

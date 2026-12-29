@@ -271,7 +271,13 @@ test("browser sign-in discloses the discovered host, can open again, and ends in
   );
   fireEvent.click(success.getByRole("button", { name: "Close", exact: true }));
   expect(await screen.findByText("Browser", { exact: true })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Disconnect…" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect…" }));
+  const confirm = within(
+    screen.getByRole("dialog", { name: "Disconnect Linear?" }),
+  );
+  expect(
+    confirm.getByText(/remove ticketd in your Linear account’s connected app settings/),
+  ).toBeTruthy();
 });
 
 test.each(["denied", "cancelled"])(

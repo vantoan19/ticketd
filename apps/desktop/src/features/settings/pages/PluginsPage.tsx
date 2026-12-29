@@ -280,9 +280,7 @@ function ConnectorActions({
   return (
     <>
       <Item onSelect={onOpen}>
-        <DesktopIcon
-          name={openLabel === "Connect…" ? "Plus" : "ArrowUpRight"}
-        />
+        <DesktopIcon name={openIcon} />
         {openLabel}
       </Item>
       {onDisconnect && (
