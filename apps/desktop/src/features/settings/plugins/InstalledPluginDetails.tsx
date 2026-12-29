@@ -30,11 +30,11 @@ import { workspaceClient } from "@/lib/api/workspace";
 import {
   PluginFolderContents,
   PluginProgramWarning,
-  programCommand,
 } from "./PluginFolderContents";
 import { PluginRemovalDialog } from "./PluginRemovalDialog";
 import { folderConnectorRecovery } from "./folder-connector-recovery";
 import { pluginByline } from "./plugin-folder-byline";
+import { programCommand } from "./plugin-program-command";
 
 type Review = { development: boolean } | { update: PluginUpdateReview };
 

@@ -760,7 +760,7 @@ test.each(["add", "update"])(
             changes: { changed_files: reviewCount, servers: [] },
           };
         case "plugin_folder_approve": {
-          if (args?.id !== available)
+          if (!args || !("id" in args) || args.id !== available)
             throw new Error("Review the folder again");
           available = null;
           if (reviewCount === 1)

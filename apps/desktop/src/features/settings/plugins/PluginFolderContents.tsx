@@ -12,6 +12,7 @@ import type {
 } from "@/lib/api/plugin-folders";
 
 import { pluginByline } from "./plugin-folder-byline";
+import { programCommand } from "./plugin-program-command";
 
 export function PluginFolderContents({
   folder,
@@ -206,12 +207,6 @@ function ServerFacts({
       )}
     </>
   );
-}
-
-export function programCommand(program: PluginProgram) {
-  return [program.command, ...program.args]
-    .map((argument) => JSON.stringify(argument))
-    .join(" ");
 }
 
 function CodeText({ children }: { children: string }) {
