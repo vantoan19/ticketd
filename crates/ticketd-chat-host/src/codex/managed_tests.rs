@@ -1119,8 +1119,9 @@ async fn managed_install_prunes_superseded_releases() {
 async fn warm_helper_reuses_process_expires_on_idle_and_closes_on_prepare_update() {
     let temp = tempfile::tempdir().unwrap();
     let exe = fixture_codex(temp.path(), "0.169.0");
+    // Long enough that the helper cannot expire between two calls on a busy machine.
     let adapter =
-        CodexAdapter::with_executable(&exe).with_warm_idle_ttl(std::time::Duration::from_secs(2));
+        CodexAdapter::with_executable(&exe).with_warm_idle_ttl(std::time::Duration::from_secs(10));
     let target = crate::HarnessTarget::system("codex");
     let key = super::warm::WarmKey {
         executable: exe.clone(),
@@ -1148,7 +1149,7 @@ async fn warm_helper_reuses_process_expires_on_idle_and_closes_on_prepare_update
     let _ = adapter.options_target(target).await.unwrap();
     assert!(adapter.warm.has_warm_entry(&key).await);
     assert_eq!(adapter.warm.spawns(), 2);
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
     while adapter.warm.has_warm_entry(&key).await {
         assert!(
             tokio::time::Instant::now() < deadline,

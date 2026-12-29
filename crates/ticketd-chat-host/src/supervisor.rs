@@ -12,9 +12,13 @@ mod permissions;
 mod sub_agents;
 mod views;
 
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use journal::raise_input_checkout_timeout;
+
 #[cfg(test)]
 use link_context::MAX_PENDING_CONTEXTS;
 use link_context::{ContextRefreshScope, LinkContext, SessionContext};
+use sub_agents::lost_work_note;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::{Future, pending};
@@ -25,9 +29,9 @@ use std::time::Duration;
 
 use ticketd_core::{
     AddressedInput, Addressing, Chat, ChatAttachmentContent, ChatBackgroundTaskRuns,
-    ChatContextRecord, ChatInputChange, ChatInputReceipt, ChatInteractionKind,
+    ChatContextRecord, ChatDispatch, ChatInputChange, ChatInputReceipt, ChatInteractionKind,
     ChatInteractionState, ChatItem, ChatMessage, ChatMessageNote, ChatMessageNoteKind,
-    ChatObservation, ChatObservationBatch, ChatOwner, ChatRole, ChatSessionOrigin, ChatSubAgent,
+    ChatObservation, ChatObservationBatch, ChatOwner, ChatSessionOrigin, ChatSubAgent,
     ChatSubAgentInputOutcome, ChatSubAgentState, ChatSubAgentStopper, ChatSubmissionIntent,
     ChatToolState, ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter, ChatTurnState,
     ContextSectionKind, Error, FailureKind, SessionModel,
@@ -193,6 +197,8 @@ pub(crate) enum Command {
     Changed,
     #[cfg(test)]
     StallNextClaimedWrite(Box<dyn FnOnce() + Send + Sync>),
+    #[cfg(test)]
+    BeforeNextNoteWrite(Box<dyn FnOnce() + Send + Sync>),
     /// The Chat's links were changed; the session is given the new context.
     LinksChanged,
     /// Stop the runtime and report unconfirmed cleanup. An unresolved permission
@@ -1467,6 +1473,8 @@ impl Supervisor {
             Command::StallNextClaimedWrite(stall) => {
                 self.journal.before_claimed_write = Some(stall)
             }
+            #[cfg(test)]
+            Command::BeforeNextNoteWrite(hook) => self.journal.before_note_write = Some(hook),
             Command::Shutdown(..) => {}
         }
     }
@@ -1595,7 +1603,7 @@ impl Supervisor {
                         return;
                     }
                     self.views.remember_snapshot(&snapshot, committed, |id| {
-                        self.interactions.contains_key(id)
+                        self.interactions.contains_key(id) || self.journal.resolution_pending(id)
                     });
                     Ok(*snapshot)
                 }
@@ -3871,6 +3879,12 @@ impl Supervisor {
             || !self.sub_agents.is_empty()
             || self.has_pending_sub_agent_start();
         let turn_context = self.turn_context.clone();
+        let resume = self
+            .adapter
+            .as_ref()
+            .is_some_and(|adapter| adapter.harness().sub_agents.resume);
+        #[cfg(test)]
+        let before_note_write = self.journal.before_note_write.take();
         let recorded = self
             .write_input_off_task(Duration::ZERO, move |core| {
                 let chat = &prepare_chat;
@@ -3943,28 +3957,28 @@ impl Supervisor {
                         address,
                     )?;
                 }
-                let message = if let Some(agent) = unattended {
-                    let Some(message) = core.record_automation_chat_submission(
-                        chat,
-                        &agent.settings.run_id,
-                        message_id,
-                        attempt,
-                    )?
-                    else {
-                        return Ok(PreparedDispatch::Skipped);
-                    };
-                    message
-                } else if resend {
-                    core.record_chat_resubmission(chat, message_id, attempt)?
-                } else if from_queue {
-                    let Some(message) =
-                        core.try_record_chat_queue_submission(chat, message_id, attempt, intent)?
-                    else {
-                        return Ok(PreparedDispatch::Skipped);
-                    };
-                    message
+                let (dispatch, note) = if let Some(agent) = &unattended {
+                    (ChatDispatch::Automation(&agent.settings.run_id), None)
                 } else {
-                    core.record_chat_submission(chat, message_id, attempt, intent)?
+                    let dispatch = if resend {
+                        ChatDispatch::Resend
+                    } else if from_queue {
+                        ChatDispatch::Queued(intent)
+                    } else {
+                        ChatDispatch::Direct(intent)
+                    };
+                    (dispatch, lost_work_note(core, chat, resume)?)
+                };
+                #[cfg(test)]
+                if note.is_some()
+                    && let Some(before_write) = before_note_write
+                {
+                    before_write();
+                }
+                let Some(receipt) =
+                    core.record_chat_dispatch(chat, message_id, attempt, dispatch, note.as_ref())?
+                else {
+                    return Ok(PreparedDispatch::Skipped);
                 };
                 let guide = if needs_guide {
                     core.chat_workflow_guide(chat)
@@ -3985,10 +3999,10 @@ impl Supervisor {
                     Ok(None)
                 };
                 Ok(PreparedDispatch::Ready((
-                    message,
+                    receipt.message,
                     attachments,
                     shared,
-                    guide,
+                    receipt.note.and(guide),
                     agent,
                     address,
                 )))
@@ -4042,14 +4056,7 @@ impl Supervisor {
         };
         // Settle a recorded attempt as unsent if its context cannot be prepared.
         // Anything this input would have used stays for the next one.
-        let context = match guide.and_then(|guide| Ok((guide, agent?))) {
-            Ok((guide, agent)) => self
-                .lost_sub_agents_note(&message)
-                .await
-                .map(|note| (guide, agent, note)),
-            Err(error) => Err(HostError::Core(error)),
-        };
-        let (guide, agent, note) = match context {
+        let (guide, agent) = match guide.and_then(|guide| Ok((guide, agent?))) {
             Ok(context) => context,
             Err(error) => {
                 let detail = format!("ticketd could not record what it tells the harness: {error}");
@@ -4058,17 +4065,19 @@ impl Supervisor {
                     attempt_id: attempt,
                     detail: Some(detail.clone()),
                 }]);
-                if let HostError::Core(error) = error {
-                    if is_refusal(&error) {
-                        self.notice(format!("A message was not sent: {detail}"));
-                        let _ = self.stage_pause();
-                    } else {
-                        self.mark_storage_failed(&error);
-                    }
+                if is_refusal(&error) {
+                    self.notice(format!("A message was not sent: {detail}"));
+                    let _ = self.stage_pause();
+                } else {
+                    self.mark_storage_failed(&error);
                 }
                 return DispatchProgress::Finished;
             }
         };
+        let note = message.note.clone();
+        if note.is_some() {
+            self.views.history_changed();
+        }
         let expected_turn = match &kind {
             SubmissionKind::StartTurn => None,
             SubmissionKind::Steer { expected_turn } => Some(expected_turn),
@@ -4262,7 +4271,7 @@ impl Supervisor {
             } => self
                 .views
                 .on_history_read(cursor, committed, result, &self.text, |id| {
-                    self.interactions.contains_key(id)
+                    self.interactions.contains_key(id) || self.journal.resolution_pending(id)
                 }),
             Done::Dispatched {
                 attempt_id,
@@ -5784,7 +5793,7 @@ impl Supervisor {
         };
         self.views
             .publish(live, progress, history, self.shutting_down, |id| {
-                self.interactions.contains_key(id)
+                self.interactions.contains_key(id) || self.journal.resolution_pending(id)
             });
     }
 }
@@ -6631,7 +6640,7 @@ mod tests {
             .unwrap()
             .chat_receipt_reader();
         let persistence = Persistence::new(
-            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+            crate::test_hooks::warm_opener(&path),
             lifecycle.clone(),
             reader,
             store,
@@ -8818,6 +8827,73 @@ mod tests {
         assert!(supervisor.interactions.is_empty());
     }
 
+    /// The order a busy computer produces: the person answers, a history read finishes,
+    /// and only then is the answer admitted to the journal.
+    #[tokio::test]
+    async fn a_history_read_before_the_answer_is_admitted_keeps_its_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
+        let generation = open(&mut supervisor, &chat).await;
+        let asked = EventKind::InteractionRequested(InteractionRequest {
+            request: NativeRequestId::new("ask"),
+            turn: Some(NativeTurnId::new("turn")),
+            owner: None,
+            item: None,
+            kind: InteractionKind::Approval {
+                description: "cargo test".to_owned(),
+                reason: None,
+                decisions: vec![ApprovalDecision::Allow],
+            },
+            detail: None,
+        });
+        let started = EventKind::TurnStarted {
+            turn: NativeTurnId::new("turn"),
+            origin: None,
+        };
+        for kind in [started, asked] {
+            supervisor.on_event(Some(RuntimeEvent { generation, kind }));
+        }
+        supervisor.wait_for_save().await.unwrap();
+        while supervisor.awaiting_confirmation() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        supervisor.publish();
+        let mut stored = supervisor
+            .core(|core| core.chat_snapshot(&chat.id, 100))
+            .unwrap();
+
+        supervisor.on_event(Some(RuntimeEvent {
+            generation,
+            kind: EventKind::InteractionResolved {
+                request: NativeRequestId::new("ask"),
+                resolution: InteractionResolution::Answered,
+            },
+        }));
+        let cursor = supervisor.views.cursor();
+        let committed = supervisor.journal.confirmation().committed;
+        supervisor.on_done(Done::HistoryRead {
+            cursor,
+            committed,
+            result: Ok(ticketd_core::ChatCatchUp::Changes {
+                changes: Vec::new(),
+                sequence: cursor,
+                more: false,
+            }),
+        });
+        supervisor.wait_for_save().await.unwrap();
+
+        supervisor.views.overlay(&mut stored, std::iter::empty());
+        let states: Vec<_> = stored
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                ChatItem::Interaction(request) => Some(request.state),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(states, [ChatInteractionState::Answered]);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_wake_the_paused_queue_blocks_is_not_work_in_progress() {
         let dir = tempfile::tempdir().unwrap();
@@ -9046,10 +9122,7 @@ mod tests {
 
         let fake = FakeAdapter::claude();
         let host = crate::test_hooks::chat_host_with_durable_pending_bytes(
-            Arc::new({
-                let path = path.clone();
-                move || WorkspaceSession::for_file(&path)?.workspace()
-            }),
+            crate::test_hooks::warm_opener(&path),
             vec![Arc::new(fake.clone())],
             2048,
         )
@@ -9182,7 +9255,7 @@ mod tests {
 
         let fake = FakeAdapter::claude();
         let host = crate::ChatHost::new(
-            Arc::new(move || WorkspaceSession::for_file(&workspace_path)?.workspace()),
+            crate::test_hooks::warm_opener(&workspace_path),
             vec![Arc::new(fake.clone())],
         )
         .unwrap();
@@ -9279,7 +9352,7 @@ mod tests {
 
         let fake = FakeAdapter::claude();
         let host = crate::ChatHost::new(
-            Arc::new(move || WorkspaceSession::for_file(&workspace_path)?.workspace()),
+            crate::test_hooks::warm_opener(&workspace_path),
             vec![Arc::new(fake.clone())],
         )
         .unwrap();

@@ -311,6 +311,13 @@ export function bridgeDefault(
         recovery: null,
         first_sync: null,
       };
+    case "sync_settings":
+      return {
+        desktop_name: "Laptop",
+        device_code: "KQ",
+        poll_interval_secs: 60,
+        attachment_download: "automatic",
+      };
     case "get_github_repositories":
       return {
         id: idleGithub.id,

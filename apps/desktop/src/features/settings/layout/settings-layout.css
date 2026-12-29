@@ -1,6 +1,20 @@
 @import "../../../components/ui/surface-roles/settings-layout-settings-layout.css";
 /* Settings page shell, section, list and row. Geometry from the Settings
    boards; every color, radius and shadow is a token from styles.css. */
+/* One Settings spacing scale: 28 between groups, 20 under the page title,
+   8 from a heading to its list, 12 inside a list's edge, 10 above and below
+   a two-line row, 6 around a one-line row. */
+.settings-page,
+.settings-shell,
+.settings-nav {
+  --set-group: 28px;
+  --set-top: 20px;
+  --set-head: 8px;
+  --set-inset: 12px;
+  --set-row: 10px;
+  --set-line: 6px;
+}
+
 .settings-shell {
   display: flex;
   flex-direction: column;
@@ -73,9 +87,9 @@
 .settings-page-column {
   flex: 1;
   width: 100%;
-  max-width: 832px;
+  max-width: 768px;
   margin-inline: auto;
-  padding: 64px 32px 80px;
+  padding: 24px 32px 48px;
   container: cfg-column / inline-size;
 }
 .settings-page-header {
@@ -84,8 +98,8 @@
   gap: 12px;
 }
 .settings-page-header [data-slot="icon-tile"] {
-  width: 40px;
-  height: 40px;
+  width: 36px;
+  height: 36px;
 }
 .settings-page-header-action {
   margin-inline-start: auto;
@@ -106,6 +120,7 @@
 }
 .settings-page-title-line h1 {
   margin: 0;
+  line-height: 28px;
   overflow-wrap: anywhere;
 }
 /* The title takes focus when a page opens; that is not a keyboard stop. */
@@ -117,7 +132,7 @@
   margin-top: 8px;
 }
 .settings-page-lede {
-  margin: 4px 0 0;
+  margin: 0;
   text-wrap: pretty;
   overflow-wrap: anywhere;
 }
@@ -125,16 +140,26 @@
 .settings-section,
 .settings-page-column > .settings-list,
 .settings-page-header + [role="status"] {
-  margin-top: 48px;
+  margin-top: var(--set-group);
 }
-.settings-page-header + :is(.settings-section, .shortcut-filter) {
-  margin-top: 40px;
+.settings-page-header
+  + :is(.settings-section, .shortcut-filter, .settings-list) {
+  margin-top: var(--set-top);
+}
+.settings-section .settings-section {
+  margin-top: 12px;
+}
+/* An action beside a heading never pushes the caption down. */
+.settings-section
+  > [data-slot="section-header"]
+  > [data-slot="section-header-actions"] {
+  margin-block: -4px;
 }
 .settings-section > [data-slot="section-header"] {
   min-height: 20px;
-  gap: 2px 8px;
+  gap: 0 8px;
   align-items: center;
-  margin-bottom: 12px;
+  margin-block-end: var(--set-head);
 }
 .settings-section > [data-slot="section-header"] > small {
   margin: 0;
@@ -148,23 +173,30 @@
 .settings-list-row {
   display: flex;
   align-items: center;
-  gap: 16px;
-  min-height: 52px;
-  padding: 14px 16px;
+  gap: 12px;
+  min-height: 40px;
+  padding: var(--set-row) var(--set-inset);
 }
 .settings-list-row > [data-slot="icon-tile"] {
   width: 24px;
   height: 24px;
 }
-/* A row with only a name is 48 high, whatever control it carries. */
+.settings-list-row.settings-logo-row > [data-slot="icon-tile"] {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  color: var(--foreground);
+}
+/* A row with only a name is 40 high, whatever control it carries. */
 .settings-list-row:is(
   [data-tight],
   [data-variant="center"]:not(:has(.settings-list-row-description))
 ) {
-  padding-block: 8px;
+  padding-block: var(--set-line);
 }
 .settings-list-row:has(.shortcut-keys):has(.settings-list-row-description) {
-  padding-block: 12px;
+  padding-block: 8px;
 }
 .settings-list-row[data-variant="top"] {
   align-items: flex-start;
@@ -179,15 +211,29 @@
 .settings-list-row[data-variant="stacked"] {
   flex-direction: column;
   align-items: stretch;
-  gap: 12px;
+  gap: 8px;
 }
 .settings-list-row-main {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
   overflow-wrap: anywhere;
+}
+.settings-list-row-main > * {
+  line-height: var(--text-ui-line);
+}
+.settings-list-row-main
+  :is(
+    code,
+    .cli-code,
+    .location-mono,
+    .agent-skill-path,
+    .ui-path-text,
+    .ui-path-text *
+  ) {
+  line-height: var(--text-ui-line);
 }
 .settings-list-row[data-variant="stacked"] .settings-list-row-main {
   flex: none;
@@ -204,7 +250,7 @@
   margin: 0;
 }
 .settings-list-row-title + .settings-list-row-description {
-  margin-top: 4px;
+  margin-top: 0;
 }
 .settings-list-row-trailing {
   flex: none;
@@ -233,7 +279,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 16px;
+  padding: 8px var(--set-inset);
 }
 .settings-list-footer-text {
   flex: 1 1 230px;
@@ -310,7 +356,7 @@
 }
 @media (max-width: 767px) {
   .settings-page .settings-page-column {
-    padding: 24px 16px 32px;
+    padding: 16px 16px 32px;
   }
   .settings-panel-bar
     > .ui-button:first-child:not([data-responsive-navigation]) {
@@ -380,8 +426,8 @@
     padding-inline: 12px;
   }
   .settings-page
-    [data-slot="choice-tiles"]
-    > [data-slot="choice-tile"]:not(.mgmt-theme-tiles *) {
+    [data-slot="choice-tiles"]:not([data-variant="preview"])
+    > [data-slot="choice-tile"] {
     padding-inline: 12px;
   }
   .settings-page .cli-details :is(dt, dd) {

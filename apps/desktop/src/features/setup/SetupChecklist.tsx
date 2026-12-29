@@ -16,6 +16,7 @@ import {
 import { homeRelative } from "@/lib/paths";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { useSettingsState } from "@/features/settings/use-settings-state";
+import { AgentChain } from "@/features/settings/pictures";
 import { installForAgents } from "@/features/setup/install-agents";
 import { SetupActionsContext } from "@/features/setup/setup-actions";
 import {
@@ -97,6 +98,7 @@ function useNewestReadyTicket(needed: boolean) {
 function AgentsStep({ step, state }: { step: SetupStep; state: SetupState }) {
   const { openPage, refreshIndicators } = useSettingsState();
   const action: AgentsAction | undefined = step.agentsAction;
+  const found = action?.kind === "install" ? action.skills : [];
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [skillFailures, setSkillFailures] = useState<
@@ -170,14 +172,24 @@ function AgentsStep({ step, state }: { step: SetupStep; state: SetupState }) {
             variant={current ? "default" : "ghost"}
             busy={busy}
             onClick={() => void run(action)}
+            aria-label={!busy ? action.label : undefined}
           >
-            {busy ? "Installing…" : action.label}
+            {busy ? "Installing…" : "Install"}
           </Button>
         )
       }
     >
-      {(failure || skillFailures.length > 0) && (
+      {(failure ||
+        skillFailures.length > 0 ||
+        (current && found.length > 0)) && (
         <>
+          {current && found.length > 0 && (
+            <AgentChain
+              agents={found}
+              skill={false}
+              command={action?.kind === "install" && !action.fix}
+            />
+          )}
           {failure && (
             <FailureAlert
               size="compact"

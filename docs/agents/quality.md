@@ -46,6 +46,8 @@ Choose the smallest boundary that can expose the defect. For example, test exact
 
 Keep fixtures independent, synthetic and deterministic. Use events or controlled time unless elapsed time is the subject. Assert the result, error or durable state that rules out a plausible wrong outcome. Avoid private call sequences and broad snapshots. Use narrow CLI snapshots only for output contracts.
 
+On Tokio's paused clock a save runs on a blocking thread and, if the Workspace or journal is busy, is retried after a timer, so sleeping 1 ms can look too early. In Chat host tests use `settle` (`tests/integration/settle.rs`; `HostScript::settle` in scripted tests), which also waits out a save still pending, but not a queue read that is retried after 250 ms. It advances time in 125 ms steps while saves are pending. When holding a lock, waiting for a queue read or checking what has not happened yet, await the event itself.
+
 ### Run a focused check
 
 From the repository root, confirm the expected tests ran. A successful command can select zero cases. If the boundary changed, also exercise the affected integration path.

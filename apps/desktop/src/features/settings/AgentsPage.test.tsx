@@ -1103,3 +1103,35 @@ test("CodexInstallation Check again waits for checkAgain before refetching and a
   await act(async () => secondRecheck.resolve());
   await waitFor(() => expect(infoCalls).toBe(2));
 });
+
+test("the nav hides individual Chat apps until Chat apps or one of its pages is open", async () => {
+  const client = spied();
+  render(<Settings client={client} initial="appearance" />);
+  await settled();
+  const nav = within(screen.getByRole("complementary", { name: "Settings" }));
+  expect(nav.getByRole("button", { name: /^Chat apps/ })).toBeTruthy();
+  expect(nav.queryByRole("button", { name: /^Claude Code/ })).toBeNull();
+  expect(nav.queryByRole("button", { name: /^Codex/ })).toBeNull();
+  expect(nav.queryByRole("button", { name: /^Antigravity/ })).toBeNull();
+
+  // Opening Chat apps expands the harness entries under it.
+  fireEvent.click(nav.getByRole("button", { name: /^Chat apps/ }));
+  expect(await nav.findByRole("button", { name: /^Claude Code/ })).toBeTruthy();
+  expect(nav.getByRole("button", { name: /^Codex/ })).toBeTruthy();
+  expect(nav.getByRole("button", { name: /^Antigravity/ })).toBeTruthy();
+
+  // Opening a specific Chat app keeps the sub-items expanded and selects it.
+  fireEvent.click(nav.getByRole("button", { name: /^Codex/ }));
+  await screen.findByRole("heading", { level: 1, name: "Codex" });
+  expect(
+    nav.getByRole("button", { name: /^Codex/ }).getAttribute("aria-current"),
+  ).toBe("page");
+  expect(nav.getByRole("button", { name: /^Claude Code/ })).toBeTruthy();
+
+  // Navigating away collapses the harness sub-items again.
+  fireEvent.click(nav.getByRole("button", { name: /^Appearance/ }));
+  await screen.findByRole("heading", { level: 1, name: "Appearance" });
+  expect(nav.queryByRole("button", { name: /^Claude Code/ })).toBeNull();
+  expect(nav.queryByRole("button", { name: /^Codex/ })).toBeNull();
+  expect(nav.queryByRole("button", { name: /^Antigravity/ })).toBeNull();
+});

@@ -1,77 +1,360 @@
 /* Sync: layout only. Colours, radii and type sizes are tokens from styles.css. */
 
-/* Settings › Workspace sync, for Google Drive: the setup stages as one row of steps. Numbered,
-   a check once done, the current one in primary; no status colour. */
-.sync-track {
-  display: flex;
+/* Workspace sync: one surface, the picture then the rail. */
+.settings-sync {
+  margin-top: var(--set-top);
+}
+.settings-sync:has(> .sync-rail) > .sync-block {
+  margin-top: 0;
+  padding: 10px var(--set-inset);
+  background: var(--surface);
+  box-shadow:
+    -1px 0 0 var(--border),
+    1px 0 0 var(--border);
+}
+.settings-sync:has(> .sync-rail) > .sync-block > .ui-notice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
-  margin: 48px 0 0;
+  column-gap: 12px;
   padding: 0;
-  list-style: none;
-  counter-reset: sync-step;
 }
-/* Each step is as wide as its label and the joining lines share the rest, so
-   the longest label ("Choose a workspace") is never cut by an equal share. */
-.sync-track li {
-  display: flex;
-  flex: 1 1 auto;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  color: var(--muted-foreground);
-  counter-increment: sync-step;
+.settings-sync:has(> .sync-rail) > .sync-block > .ui-notice > * {
+  grid-column: 1;
+  margin: 0;
 }
-.sync-track li:last-child {
-  flex: none;
+.settings-sync:has(> .sync-rail)
+  > .sync-block
+  > .ui-notice
+  > [data-slot="alert-actions"] {
+  grid-area: 1 / 2 / span 2;
 }
-.sync-track li::before {
-  content: counter(sync-step);
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: var(--radius-pill);
+
+.sync-map {
+  position: relative;
+  display: grid;
+  grid-template-columns:
+    minmax(96px, max-content) minmax(28px, 1fr) minmax(88px, max-content)
+    minmax(28px, 1fr) minmax(96px, max-content);
+  align-items: start;
+  padding: 16px 24px 12px;
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
   background: var(--recessed);
-  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 1px var(--border);
 }
-/* A thin line joins each step to the next. */
-.sync-track li:not(:last-child)::after {
-  content: "";
-  flex: 1 1 8px;
-  min-width: 8px;
-  height: 1px;
-  background: var(--group-hairline);
+.map-node {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  max-width: 168px;
 }
-.sync-track li[data-state="done"]::before {
-  content: "✓";
+.map-node > :first-child {
+  margin-bottom: 6px;
 }
-.sync-track li[data-state="now"]::before {
-  background: var(--primary);
-  box-shadow: none;
-  color: var(--primary-foreground);
-}
-.sync-track li:is([data-state="done"], [data-state="now"]) {
-  color: var(--foreground);
-}
-.sync-track-label {
-  flex: 0 1 auto;
-  min-width: 0;
+.map-name {
+  display: block;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
 }
+.map-note {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.map-node[data-waiting] .map-name {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.map-tile {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-block: 2px;
+  border-radius: var(--radius-card);
+  background: var(--background);
+  box-shadow: 0 0 0 1px var(--control-boundary);
+  color: var(--icon-foreground);
+}
+.map-storage[data-on] .map-tile {
+  color: var(--foreground);
+}
+.sync-map > .map-link {
+  margin: 23px 12px 0;
+}
+/* Every computer has its own line from the storage. */
+.map-others {
+  --branch: var(--disabled-foreground);
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  margin-top: 6px;
+}
+.map-others[data-state="on"] {
+  --branch: var(--icon-positive);
+}
+.map-others ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.map-others li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 45px minmax(0, 170px);
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  margin-inline-start: 20px;
+}
+.map-others li > span {
+  min-width: 0;
+}
+.map-others li::before {
+  content: "";
+  position: absolute;
+  inset: 17px auto auto -20px;
+  width: 14px;
+  height: 2px;
+  background: var(--branch);
+}
+.map-others li + li::before {
+  inset: -25px auto auto -20px;
+  height: 44px;
+  background: none;
+  border: solid var(--branch);
+  border-width: 0 0 2px 2px;
+  border-end-start-radius: var(--radius);
+}
+.sync-map:has(.map-others) > .map-link:nth-of-type(2) {
+  margin-inline-end: 0;
+}
+.map-others .pic-screen {
+  width: 45px;
+  height: 30px;
+}
+
+.sync-rail {
+  margin: 0;
+  padding: 4px var(--set-inset);
+  list-style: none;
+  border-radius: 0 0 var(--radius-panel) var(--radius-panel);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.rail-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 10px;
+  padding-block: 6px;
+  min-height: 40px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+/* One unbroken line: each stop draws it down to the next, and it turns green as the stop is done. */
+.rail-step:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  inset: 20px auto -20px 11px;
+  width: 2px;
+  background: linear-gradient(var(--icon-positive), var(--icon-positive)) top /
+    100% 0% no-repeat var(--border);
+  transition: background-size var(--spring-smooth-t) var(--spring-smooth);
+}
+.rail-step[data-state="done"]:not(:last-child)::before {
+  background-size: 100% 100%;
+}
+.rail-mark {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(var(--recessed), var(--recessed)), var(--surface);
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.rail-mark > svg {
+  width: 14px;
+  height: 14px;
+}
+.rail-step[data-state="now"] > .rail-mark {
+  align-self: start;
+  margin-top: 2px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: 500;
+}
+.rail-step[data-state="done"] > .rail-mark {
+  background:
+    linear-gradient(var(--positive-surface), var(--positive-surface)),
+    var(--surface);
+  color: var(--icon-positive);
+}
+.rail-step[data-state="attention"] > .rail-mark {
+  background:
+    linear-gradient(var(--caution-surface), var(--caution-surface)),
+    var(--surface);
+  color: var(--icon-caution);
+  font-weight: 600;
+}
+/* A stop that needs nothing is one line: what it is, then the answer. */
+.rail-words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  min-width: 0;
+}
+/* In everyday use the answers share one edge. */
+.rail-step[data-icon] > .rail-words {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+}
+.rail-step[data-state="attention"] > .rail-words {
+  display: block;
+}
+.rail-title,
+.rail-answer {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.rail-title {
+  font-weight: 500;
+}
+.rail-step[data-state="next"] .rail-title {
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+.rail-answer {
+  color: var(--muted-foreground);
+}
+.rail-action {
+  display: flex;
+  gap: 8px;
+}
+.rail-action .ui-button[data-variant="ghost"] {
+  color: var(--muted-foreground);
+  margin-inline-end: -8px;
+  padding-inline: 8px;
+}
+.rail-action .ui-button[data-variant="ghost"]:hover {
+  color: var(--foreground);
+}
+.rail-below {
+  grid-column: 2 / -1;
+}
+.rail-below:empty {
+  display: none;
+}
+.rail-open {
+  grid-column: 2 / -1;
+  padding-block: 4px 8px;
+}
+/* The next stop opens where the last one closed. */
+@media (prefers-reduced-motion: no-preference) {
+  .rail-step:not(:first-child) > .rail-open {
+    animation:
+      enter-fade var(--dur-enter) var(--ease-out) backwards,
+      enter-rise var(--spring-smooth-t) var(--spring-smooth) backwards;
+  }
+}
+.rail-open :is(.settings-section, .sync-block) {
+  margin-top: 0;
+}
+.rail-open .settings-section > [data-slot="section-header"] {
+  margin-bottom: 8px;
+}
+.rail-open
+  .settings-section:not(:has(> :nth-child(2)))
+  > [data-slot="section-header"] {
+  margin-bottom: 0;
+}
+.rail-open > .sync-block {
+  margin-top: 8px;
+}
+.rail-open > .sync-block:first-child {
+  margin-top: 0;
+}
+.rail-open .sync-footer {
+  margin-top: 8px;
+}
+.rail-open .sync-footer .settings-list-footer-text {
+  max-width: none;
+}
+.rail-open .sync-footer .settings-list {
+  box-shadow: none;
+  border-radius: 0;
+  overflow: visible;
+  background: none;
+}
+.rail-open .sync-footer .settings-list-footer {
+  background: none;
+  box-shadow: none;
+  padding: 0;
+}
+.rail-open > .sync-block:first-child .settings-list {
+  box-shadow: none;
+  border-radius: 0;
+  background: none;
+}
+.rail-open > .sync-block:first-child .settings-list-row {
+  min-height: 0;
+  padding: 0;
+}
+.rail-open > .sync-block:first-child .settings-list-footer {
+  background: none;
+  box-shadow: none;
+  padding: 6px 0 0;
+}
+.rail-open
+  > .sync-block:first-child
+  .settings-list-row
+  > [data-slot="icon-tile"] {
+  display: none;
+}
+/* The map draws the progress; this one is for a screen reader. */
+.rail-open
+  > .sync-block:first-child
+  .settings-list-row
+  > .settings-list-row-trailing:has([role="progressbar"]) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.settings-sync
+  .sync-stack
+  > [data-slot="choice-tiles"][data-variant="default"] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.settings-sync
+  [data-slot="choice-tile"]
+  > span:last-child:has(> [data-slot="choice-tile-radio"]) {
+  gap: 8px;
+}
+
 @container cfg-column (width < 600px) {
-  .sync-track li:not(:last-child)::after {
-    min-width: 4px;
-  }
-  .sync-track-label {
-    white-space: normal;
-  }
   .settings-page .settings-sync .settings-list-row:has(.sync-field) {
     flex-wrap: wrap;
     gap: 8px;
@@ -85,85 +368,6 @@
   .settings-page .settings-sync .sync-field-control {
     flex-wrap: wrap;
   }
-}
-@container cfg-column (width < 485px) {
-  .settings-page .sync-track {
-    display: grid;
-    grid-template-columns: 1fr 1.55fr 1fr 1fr;
-    align-items: start;
-    gap: 8px;
-  }
-  .settings-page .sync-track li {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
-    overflow-wrap: anywhere;
-  }
-  .settings-page .sync-track li::after {
-    display: none;
-  }
-  .settings-page .sync-track li::before {
-    width: 18px;
-    height: 18px;
-  }
-}
-@media (max-width: 515px) {
-  .settings-page .sync-track {
-    margin-top: 24px;
-  }
-}
-.settings-sync
-  [data-slot="choice-tiles"][aria-label]
-  [data-slot="choice-tile"] {
-  min-height: 56px;
-  padding: 12px 16px;
-}
-.settings-sync
-  [data-slot="choice-tiles"][aria-label]
-  [data-slot="choice-tile"]:first-child {
-  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
-}
-.settings-sync
-  [data-slot="choice-tiles"][aria-label]
-  [data-slot="choice-tile"]:last-child {
-  border-radius: 0 0 var(--radius-panel) var(--radius-panel);
-}
-.settings-sync [data-slot="choice-tiles"]:not([data-variant="rows"]) {
-  gap: 12px;
-}
-.settings-sync
-  [data-slot="choice-tiles"]:not([data-variant="rows"])
-  [data-slot="choice-tile"] {
-  min-width: 0;
-  gap: 8px;
-  padding: 14px 16px;
-  border-radius: var(--radius-card);
-  background: var(--background);
-  box-shadow: inset 0 0 0 1px var(--border);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.settings-sync
-  [data-slot="choice-tiles"]:not([data-variant="rows"])
-  [data-slot="choice-tile"]
-  :is(.font-medium, .text-xs) {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.settings-sync
-  [data-slot="choice-tiles"]:not([data-variant="rows"])
-  [data-slot="choice-tile"]
-  .text-xs {
-  margin-top: 4px;
-}
-.settings-sync
-  [data-slot="choice-tiles"]:not([data-variant="rows"])
-  [data-slot="choice-tile"][data-state="checked"] {
-  background: var(--recessed);
-  box-shadow: inset 0 0 0 1px var(--foreground);
-}
-.settings-sync [data-slot="choice-tile"] .attachments-facts {
-  font-weight: 400;
 }
 .sync-block {
   margin-top: 24px;
@@ -243,11 +447,6 @@
   line-height: var(--text-ui-line);
   color: var(--muted-foreground);
 }
-.sync-safety-path {
-  display: flex;
-  min-width: 0;
-  margin-top: 4px;
-}
 .sync-summary {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
@@ -307,6 +506,55 @@
   }
 }
 @container cfg-column (width < 560px) {
+  .sync-map {
+    padding: 12px;
+    grid-template-columns: minmax(0, 1fr) 24px minmax(0, 1fr) 24px minmax(
+        0,
+        1fr
+      );
+  }
+  .sync-map > .map-link {
+    min-width: 0;
+    margin-inline: 0;
+  }
+  .map-name,
+  .map-node .map-note {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .sync-map:has(.map-others) {
+    grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr);
+  }
+  .sync-map:has(.map-others) > .map-link:nth-of-type(2) {
+    display: none;
+  }
+  .map-others {
+    grid-column: 1 / -1;
+    justify-self: stretch;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+  }
+  .map-others li {
+    grid-template-columns: 45px minmax(0, 1fr);
+    height: auto;
+    min-height: 36px;
+    margin-inline-start: 0;
+  }
+  .map-others li::before {
+    display: none;
+  }
+  .rail-step > .rail-mark {
+    align-self: start;
+    margin-top: 2px;
+  }
+  .rail-step[data-icon] > .rail-words {
+    display: flex;
+  }
+  .rail-step[data-state="attention"] .rail-action {
+    grid-column: 2 / -1;
+    margin-top: 4px;
+  }
   .sync-footer .settings-list-footer-actions {
     justify-content: flex-end;
     width: 100%;

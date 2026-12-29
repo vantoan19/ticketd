@@ -240,18 +240,18 @@ async function instructionsLayout(page) {
   const topics = named(instructions, "region", "For specific work");
   const guideBounds = await box(guide);
   const topicBounds = await box(topics);
-  pixels(header.width, 768, "Settings content measure");
+  pixels(header.width, 704, "Settings content measure");
   pixels(
     header.x + header.width / 2,
     (await box(scroller)).x + contentWidth / 2,
     "Settings column centre in the scroll area",
   );
   const panelBar = await box(instructions.locator(".settings-panel-bar"));
-  pixels(header.y - panelBar.y - panelBar.height, 64, "Settings top padding");
-  pixels(guideBounds.y - header.y - header.height, 40, "Guide section gap");
+  pixels(header.y - panelBar.y - panelBar.height, 24, "Settings top padding");
+  pixels(guideBounds.y - header.y - header.height, 20, "Guide section gap");
   pixels(
     topicBounds.y - guideBounds.y - guideBounds.height,
-    48,
+    28,
     "Topics section gap",
   );
   for (const section of [guide, topics]) {
@@ -264,19 +264,19 @@ async function instructionsLayout(page) {
     pixels(list.width, header.width, "Settings list measure");
     pixels(
       list.y - sectionBounds.y - sectionBounds.height,
-      12,
+      8,
       "Settings list gap",
     );
   }
   pixels(
     (await box(guide.locator(".settings-list-row"))).height,
-    70,
+    56,
     "Guide row height",
   );
   const topicRows = topics.locator(".settings-list-row");
   assert.equal(await topicRows.count(), 7);
   for (const row of await topicRows.all()) {
-    pixels((await box(row)).height, 70, "Topic row height");
+    pixels((await box(row)).height, 56, "Topic row height");
   }
 }
 
@@ -315,7 +315,7 @@ async function windowsCaption(page, capture) {
   await capture("windows-caption");
   if (narrow) await button(page, "Back to Chats").click();
   // Files has no sidebar row: it opens from the command palette.
-  await page.keyboard.press("Control+k");
+  await page.keyboard.press("ControlOrMeta+k");
   await page.getByRole("option", { name: "Files", exact: true }).click();
   const files = page.locator(".attachment-list-pane header");
   const bar = await box(files);
