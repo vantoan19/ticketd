@@ -372,9 +372,7 @@ The item and the fact can arrive in either order.
 | `to_status_id`   | GUID of the Project status it moved to                                                            |
 | `today_day`      | Effective Today calendar date on the originating device for a transition into or out of Done      |
 
-A status origin without either Project status ID or `today_day` uses format 1. Project status IDs raise the format to 20, and `today_day` raises it to 22 even when the origin also names Project statuses. Earlier readers leave a format 22 origin alone.
-
-A status origin with a Project status uses format 20, so an older ticketd leaves it alone. A move between two statuses of one kind has equal `from_status` and `to_status`. An origin without the two IDs stays format 1.
+A status origin uses format 22 when it carries `today_day`, including when it also names Project statuses. Without `today_day`, a status origin uses format 20 if either Project status ID is present and format 1 otherwise. Older readers leave an origin alone if they do not support its format. A move between two statuses of one kind has equal `from_status` and `to_status`.
 
 These files have no body. Labels have at most 80 characters, with no path separators or
 control characters. Older versions skip the separate record kind and ignore the status
