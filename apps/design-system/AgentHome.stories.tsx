@@ -105,7 +105,7 @@ export const FirstMessage: Story = {
       name: "Permissions: Ask before edits",
     });
     await userEvent.click(permissions);
-    const menu = await page.findByRole("menu");
+    const menu = within(await page.findByRole("menu"));
     await expect(
       menu.getByRole("menuitemradio", { name: /^Ask before edits/ }),
     ).toHaveAttribute("aria-checked", "true");
