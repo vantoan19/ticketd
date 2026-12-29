@@ -194,7 +194,7 @@ mod tests {
     use super::*;
     use std::time::Duration;
     use ticketd_chat_host::{ChatHost, SendMode};
-    use ticketd_core::{NewChat, WorkspaceSession, app_channel::CallerClaims};
+    use ticketd_core::{NewChat, Workspace, WorkspaceSession, app_channel::CallerClaims};
     use ticketd_test_support::chat::FakeAdapter;
     use tokio::sync::oneshot;
     use tokio::time::timeout;
@@ -202,9 +202,8 @@ mod tests {
     #[tokio::test]
     async fn a_terminal_reply_cannot_leave_after_stop_during_its_registry_read() {
         let root = tempfile::tempdir().unwrap();
-        let workspace = WorkspaceSession::for_file(&root.path().join("workspace.sqlite3")).unwrap();
-        let chat = workspace
-            .workspace()
+        let path = root.path().join("workspace.sqlite3");
+        let chat = Workspace::open(&path)
             .unwrap()
             .create_chat(
                 None,
@@ -217,6 +216,7 @@ mod tests {
                 },
             )
             .unwrap();
+        let workspace = WorkspaceSession::for_file(&path).unwrap();
         let fake = FakeAdapter::codex();
         let host = ChatHost::new(
             Arc::new(move || workspace.workspace()),
