@@ -3,6 +3,7 @@ import type { ChatSummary, Rank } from "@/features/chats/client";
 import type { Attention } from "@/features/tickets/use-inbox-attention";
 import type { Entry } from "@/lib/api/inbox";
 import { attentionRows, attentionTickets } from "./today-attention-model";
+import { projectInboxAttention } from "@/features/tickets/inboxModel";
 
 const day = "2026-12-29";
 const now = Date.parse(`${day}T10:00:00Z`);
@@ -139,6 +140,44 @@ describe("Today attention precedence", () => {
     ).toMatchObject({ key: "chat:limited" });
   });
 });
+test("both attention surfaces preserve two questions and hide the displaced review and run", () => {
+  const question = chat("question", "question", "T-AB1");
+  const permission = chat("permission", "approval", "T-AB1");
+  const run = {
+    ...review(1, "T-AB1"),
+    id: -1,
+    kind: "automation_run",
+    run_needs_you: true,
+  };
+  delete run.review_cycle;
+  const answer = {
+    ...chat("answer", "idle", "T-AB2"),
+    tickets: [{ reference: "T-AB2", status: "In progress" as const }],
+    today_todo_id: "row-id",
+    today_answer: {
+      turn: "reply",
+      ended_at: earlier,
+      background_failed: false,
+    },
+  };
+  const model = attention(
+    [review(1, "T-AB1"), run],
+    [question, permission],
+    [question, permission, answer],
+  );
+  const inbox = projectInboxAttention(model, now);
+  expect(inbox.entries).toEqual([]);
+  expect(inbox.waitingChats.map(({ id }) => id)).toEqual([
+    "question",
+    "permission",
+    "answer",
+  ]);
+  expect(inbox.needsCount).toBe(3);
+  expect(
+    attentionRows(model, day, now, () => false).map(({ key }) => key),
+  ).toEqual(["chat:question", "chat:permission", "chat:answer"]);
+});
+
 test("keeps a delegated answer after reading it, then lets it age out", () => {
   const completed = {
     ...chat("answer", "idle", "T-AB1"),

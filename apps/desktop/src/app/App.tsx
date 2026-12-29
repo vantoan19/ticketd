@@ -1303,6 +1303,9 @@ function AppContent() {
     onOpenChats: () => {
       openView("chats");
     },
+    onOpenInbox: () => {
+      openView("inbox");
+    },
     onOpenSettings: (section) => {
       openView("settings");
       setSettingsSection(resolveSettingsPage(section));

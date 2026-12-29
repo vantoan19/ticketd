@@ -6,7 +6,7 @@ use uuid::Uuid;
 use super::{TodayAction, TodayDelegation, TodayRecordKind, TodayTarget, TodayTodo, invalid};
 use crate::chats::journal::workspace_generation;
 use crate::format::{ChangeToken, Table, named::Migration};
-use crate::{ChatTurnState, Error, Workspace, WriteRequest, provenance};
+use crate::{ChatTurnState, Error, Workspace, provenance};
 
 pub(super) const MIGRATION: Migration = Migration {
     id: "today.chat_starts",
@@ -28,15 +28,54 @@ pub(super) const MIGRATION: Migration = Migration {
     )],
 };
 
+pub(super) const REVISIONS: Migration = Migration {
+    id: "today.chat_start_revisions",
+    requires: &["today.chat_starts"],
+    apply: |tx| {
+        tx.execute(
+            "ALTER TABLE today_chat_starts ADD COLUMN row_revision TEXT",
+            [],
+        )?;
+        Ok(())
+    },
+    tables: &[],
+};
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct TodayChatStart {
     pub todo_id: String,
     pub chat_id: Option<String>,
+    pub row_revision: Option<String>,
     /// The desktop's frozen launch arguments, for idempotent Chat creation.
     pub plan: String,
 }
 
 impl Workspace {
+    pub fn today_reply_pending(&self, row: &str, ended_at: &str) -> Result<bool, Error> {
+        let Some(todo) =
+            super::load_todo(&self.connection, row)?.filter(|todo| todo.deleted_at.is_none())
+        else {
+            return Ok(false);
+        };
+        let source = self.today_source(&todo.target)?;
+        if source.missing
+            || source.trashed
+            || source.archived
+            || source.status.is_some_and(|status| {
+                !matches!(status, crate::Status::Todo | crate::Status::InProgress)
+            })
+        {
+            return Ok(false);
+        }
+        Ok(!self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM today_ticks WHERE todo_id = ?1
+               AND json_extract(payload, '$.done') = 1
+               AND julianday(json_extract(payload, '$.updated_at')) >= julianday(?2))",
+            params![row, ended_at],
+            |row| row.get::<_, bool>(0),
+        )?)
+    }
+
     pub fn today_todo_for_start(&self, row: &str) -> Result<TodayTodo, Error> {
         let todo = self.find_todo(row)?;
         let source = self.today_source(&todo.target)?;
@@ -75,16 +114,29 @@ impl Workspace {
         Ok(todo)
     }
 
+    pub fn check_today_start_revision(
+        &self,
+        row: &str,
+        revision: Option<&str>,
+    ) -> Result<TodayTodo, Error> {
+        let todo = self.today_todo_for_start(row)?;
+        if revision.is_some_and(|revision| revision != todo.revision) {
+            return Err(invalid("the to-do changed before it could be given"));
+        }
+        Ok(todo)
+    }
+
     pub fn today_chat_start(&self, request: Uuid) -> Result<Option<TodayChatStart>, Error> {
         self.connection
             .query_row(
-                "SELECT todo_id, chat_id, plan FROM today_chat_starts WHERE request_id = ?1",
+                "SELECT todo_id, chat_id, plan, row_revision FROM today_chat_starts WHERE request_id = ?1",
                 [request.to_string()],
                 |row| {
                     Ok(TodayChatStart {
                         todo_id: row.get(0)?,
                         chat_id: row.get(1)?,
                         plan: row.get(2)?,
+                        row_revision: row.get(3)?,
                     })
                 },
             )
@@ -96,7 +148,7 @@ impl Workspace {
     pub fn latest_today_chat_start(&self, row: &str) -> Result<Option<TodayChatStart>, Error> {
         self.connection
             .query_row(
-                "SELECT s.todo_id, s.chat_id, s.plan FROM today_chat_starts s
+                "SELECT s.todo_id, s.chat_id, s.plan, s.row_revision FROM today_chat_starts s
              JOIN chats c ON c.id = s.chat_id WHERE s.todo_id = ?1 AND c.trashed = 0
              ORDER BY s.rowid DESC LIMIT 1",
                 [row],
@@ -105,6 +157,7 @@ impl Workspace {
                         todo_id: row.get(0)?,
                         chat_id: row.get(1)?,
                         plan: row.get(2)?,
+                        row_revision: row.get(3)?,
                     })
                 },
             )
@@ -117,12 +170,13 @@ impl Workspace {
         request: Uuid,
         row: &str,
         plan: &str,
+        revision: &str,
     ) -> Result<(), Error> {
         self.in_write_scope(|workspace| {
-            workspace.today_todo_for_start(row)?;
+            workspace.check_today_start_revision(row, Some(revision))?;
             workspace.connection.execute(
-                "INSERT INTO today_chat_starts (request_id, todo_id, plan) VALUES (?1, ?2, ?3)",
-                params![request.to_string(), row, plan],
+                "INSERT INTO today_chat_starts (request_id, todo_id, plan, row_revision) VALUES (?1, ?2, ?3, ?4)",
+                params![request.to_string(), row, plan, revision],
             )?;
             Ok(())
         })
@@ -267,6 +321,13 @@ impl Workspace {
                 before: None,
                 after: None,
             })?;
+            if let TodayTarget::Record {
+                kind: TodayRecordKind::Ticket,
+                id,
+            } = &todo.target
+            {
+                super::reconcile_today_ticket(&workspace.connection, id)?;
+            }
             Ok(true)
         })
     }
@@ -278,38 +339,45 @@ impl Workspace {
         agent_id: Option<String>,
         agent_label: &str,
     ) -> Result<(), Error> {
-        let delegation = TodayDelegation {
-            agent_id,
-            agent_label: agent_label.to_owned(),
-            device_id: workspace_generation(&self.connection)?,
-            device_label: crate::sync::known_desktop_name(&self.connection)?
-                .unwrap_or_else(|| "This computer".into()),
-            since: provenance::now(&self.connection)?,
-            answered: false,
-        };
-        // A retry must preserve the original time of delegation.
-        if self
-            .find_todo(row)?
-            .delegation
-            .as_ref()
-            .is_some_and(|previous| {
+        self.in_immediate_write(|workspace| {
+            let Some(start) = workspace.today_chat_start(request)? else {
+                return Err(Error::RequestConflict(request.to_string()));
+            };
+            let todo = workspace.find_todo(row)?;
+            if start.todo_id != todo.id
+                || start
+                    .row_revision
+                    .as_ref()
+                    .is_some_and(|saved| saved != &todo.revision)
+            {
+                return Err(invalid("the to-do changed while the Chat was starting"));
+            }
+            let delegation = TodayDelegation {
+                agent_id,
+                agent_label: agent_label.to_owned(),
+                device_id: workspace_generation(&workspace.connection)?,
+                device_label: crate::sync::known_desktop_name(&workspace.connection)?
+                    .unwrap_or_else(|| "This computer".into()),
+                since: provenance::now(&workspace.connection)?,
+                answered: false,
+            };
+            if todo.delegation.as_ref().is_some_and(|previous| {
                 !previous.answered
                     && previous.agent_id == delegation.agent_id
                     && previous.agent_label == delegation.agent_label
                     && previous.device_id == delegation.device_id
-            })
-        {
-            return Ok(());
-        }
-        self.write(
-            Some(&format!("{request}:today_delegate")),
-            WriteRequest::Today {
-                action: TodayAction::Delegate {
-                    row: row.to_owned(),
-                    delegation: Some(delegation),
-                },
-            },
-        )?;
-        Ok(())
+            }) {
+                return Ok(());
+            }
+            let change = workspace.apply_today(TodayAction::Delegate {
+                row: row.to_owned(),
+                delegation: Some(delegation),
+            })?;
+            workspace.connection.execute(
+                "UPDATE today_chat_starts SET row_revision = ?2 WHERE request_id = ?1",
+                params![request.to_string(), change.todo.revision],
+            )?;
+            Ok(())
+        })
     }
 }

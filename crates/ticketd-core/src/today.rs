@@ -61,6 +61,7 @@ pub(crate) const STORAGE: Storage = Storage {
         },
         sync::MIGRATION,
         chat_starts::MIGRATION,
+        chat_starts::REVISIONS,
         planning::MIGRATION,
         conversation::MIGRATION,
         conversation::SUGGESTION_REVISIONS,

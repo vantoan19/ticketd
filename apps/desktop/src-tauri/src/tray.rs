@@ -28,6 +28,7 @@ const MENU_NEW_DOCUMENT: &str = "tray-new-document";
 #[cfg(target_os = "macos")]
 const MENU_CAPTURE_SCREENSHOT: &str = "tray-capture-screenshot";
 const MENU_CHAT_STATUS: &str = "tray-chat-status";
+const MENU_INBOX_STATUS: &str = "tray-inbox-status";
 const MENU_OPEN: &str = "tray-open";
 const MENU_SETTINGS: &str = "tray-settings";
 const MENU_QUIT: &str = "tray-quit";
@@ -55,6 +56,7 @@ pub enum QuickCaptureIntent {
 #[serde(tag = "kind", rename_all = "kebab-case")]
 enum OpenDestination {
     Chats,
+    Inbox,
     Settings { section: &'static str },
 }
 
@@ -102,7 +104,10 @@ pub fn should_show_tray(
 
 /// Tooltip shown when hovering the tray icon.
 pub fn tooltip_text(overview: &Overview, main_hidden: bool) -> String {
-    if overview.needs_you > 0 || overview.working > 0 || main_hidden {
+    if overview.tray_attention.unwrap_or(overview.needs_you) > 0
+        || overview.working > 0
+        || main_hidden
+    {
         tray_tooltip(overview)
     } else {
         "ticketd".to_owned()
@@ -111,7 +116,15 @@ pub fn tooltip_text(overview: &Overview, main_hidden: bool) -> String {
 
 /// Optional live Chat status row shown inside the native right-click tray menu.
 pub fn chat_status_label(overview: &Overview) -> Option<String> {
-    match (overview.needs_you, overview.working) {
+    match overview.tray_attention {
+        Some(1) => return Some("1 item needs you · Open Inbox".to_owned()),
+        Some(count) if count > 1 => return Some(format!("{count} items need you · Open Inbox")),
+        _ => {}
+    }
+    match (
+        overview.tray_attention.unwrap_or(overview.needs_you),
+        overview.working,
+    ) {
         (1, _) => Some("1 Chat needs you · Open Chats".to_owned()),
         (n, _) if n > 1 => Some(format!("{n} Chats need you · Open Chats")),
         (0, 1) => Some("1 Chat working · Open Chats".to_owned()),
@@ -146,8 +159,13 @@ fn build_menu(
         MenuItemBuilder::with_id(MENU_CAPTURE_SCREENSHOT, "Capture Screenshot…").build(app)?;
 
     let sep_capture = PredefinedMenuItem::separator(app)?;
+    let status_id = if overview.tray_attention.is_some_and(|count| count > 0) {
+        MENU_INBOX_STATUS
+    } else {
+        MENU_CHAT_STATUS
+    };
     let chat_status = chat_status_label(overview)
-        .map(|label| MenuItemBuilder::with_id(MENU_CHAT_STATUS, label).build(app))
+        .map(|label| MenuItemBuilder::with_id(status_id, label).build(app))
         .transpose()?;
     let open = MenuItemBuilder::with_id(MENU_OPEN, "Open ticketd").build(app)?;
     let settings = MenuItemBuilder::with_id(MENU_SETTINGS, "Settings…")
@@ -195,6 +213,10 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
         MENU_CHAT_STATUS => {
             show_main_window(app);
             let _ = app.emit_to("main", OPEN_DESTINATION_EVENT, OpenDestination::Chats);
+        }
+        MENU_INBOX_STATUS => {
+            show_main_window(app);
+            let _ = app.emit_to("main", OPEN_DESTINATION_EVENT, OpenDestination::Inbox);
         }
         MENU_OPEN => show_main_window(app),
         MENU_SETTINGS => {

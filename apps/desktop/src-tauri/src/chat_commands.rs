@@ -250,6 +250,8 @@ pub fn watch_overview(app: &AppHandle) {
         let mut labels = LabelWatch::new(None);
         let mut sub_agent_links = SubAgentLinkWatch::new(None);
         let mut notifier = Notifier::default();
+        let mut native_overview = None;
+        let mut next_attention_read = Instant::now() + Duration::from_secs(60);
         let mut project_retry = chats
             .refresh_projects()
             .err()
@@ -261,8 +263,7 @@ pub fn watch_overview(app: &AppHandle) {
             chats.settle_today_delegations(&rows, &trashed);
             notify(&app, &chats, &mut notifier, &rows);
             shown = Some((rows, trashed));
-            set_badge(&app, overview.app_icon);
-            tray::update_chat_overview(&app, &overview);
+            publish_native_attention(&app, &mut native_overview, &overview);
             Some(emit_overview(&app, overview, current.as_ref()))
         } else {
             None
@@ -292,7 +293,11 @@ pub fn watch_overview(app: &AppHandle) {
                 () = sleep_until(label_retry) => true,
                 () = sleep_until(sub_link_retry) => true,
                 () = sleep_until(quiet) => false,
+                () = sleep_until(Some(next_attention_read)) => true,
             };
+            if next_attention_read <= Instant::now() {
+                next_attention_read = Instant::now() + Duration::from_secs(60);
+            }
             let projects_changed = refresh_projects
                 && match chats.refresh_projects() {
                     Ok(changed) => {
@@ -305,6 +310,11 @@ pub fn watch_overview(app: &AppHandle) {
                     }
                 };
             if refresh_projects && !projects_changed {
+                if let Some((rows, _)) = &shown
+                    && let Ok(overview) = chats.inbox_overview(rows)
+                {
+                    publish_native_attention(&app, &mut native_overview, &overview);
+                }
                 // A credited write on a ticket can bring an agent onto its label with no
                 // Chat record changing, and a sub-agent link change can happen without
                 // changing parent Chat summaries.
@@ -361,8 +371,7 @@ pub fn watch_overview(app: &AppHandle) {
             let mut sent = None;
             if shown.as_ref() != Some(&digest) || announced {
                 shown = Some(digest);
-                tray::update_chat_overview(&app, &overview);
-                set_badge(&app, overview.app_icon);
+                publish_native_attention(&app, &mut native_overview, &overview);
                 sent = Some(emit_overview(&app, overview, current.as_ref()));
             }
             labels.after_overview(current, sent);
@@ -389,6 +398,15 @@ pub struct ChatOverview<T> {
     #[serde(flatten)]
     counts: Overview,
     ticket_agents: Option<T>,
+}
+
+fn publish_native_attention(app: &AppHandle, previous: &mut Option<Overview>, overview: &Overview) {
+    if previous.as_ref() == Some(overview) {
+        return;
+    }
+    tray::update_chat_overview(app, overview);
+    set_badge(app, overview.app_icon);
+    *previous = Some(overview.clone());
 }
 
 fn emit_overview(app: &AppHandle, counts: Overview, ticket_agents: Option<&LabelDigest>) -> bool {

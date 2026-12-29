@@ -547,8 +547,10 @@ pub struct Overview {
     pub needs_you: usize,
     /// Chats with an unseen outcome that does not wait for the person.
     pub unread: usize,
-    /// Waiting Chats that are not muted: the app-icon count.
+    /// Inbox attention excluding muted Chats: the app-icon count.
     pub app_icon: usize,
+    #[serde(skip)]
+    pub(crate) tray_attention: Option<usize>,
     /// Chats running without waiting on the person: no Chat is in both counts.
     pub working: usize,
 }
@@ -2310,6 +2312,7 @@ impl Chats {
             let live = live.get(&chat.id).cloned().unwrap_or_else(ChatLive::idle);
             let mut summary = self.summary(workspace, chat, projects, &live, Some(tickets))?;
             summary.today_todo_id = today.get(&chat.id).map(|(row, _)| row.clone());
+            today::hide_answer_for_finished_todo(workspace, &mut summary)?;
             summaries.push(summary);
         }
         Ok(summaries)
@@ -2478,7 +2481,11 @@ impl Chats {
             projects,
             rows: kept,
         };
-        Ok((overview_of(&rows), rows, trashed))
+        Ok((inbox_overview(&workspace, &rows)?, rows, trashed))
+    }
+
+    pub(crate) fn inbox_overview(&self, rows: &[Summary]) -> Outcome<Overview> {
+        inbox_overview(&self.workspace()?, rows)
     }
 
     /// The agents at work on one ticket (the ticket's label), in the order it reads them.
@@ -2729,7 +2736,7 @@ impl Chats {
         self: &Arc<Self>,
         input: NewChatInput,
         follows: Option<participation::Follows>,
-        today: Option<(uuid::Uuid, Option<String>)>,
+        today: Option<today::TodayDispatch<'_>>,
     ) -> Outcome<Created> {
         let generation = lock(&self.restore_state).generation;
         let host = self.host()?;
@@ -3046,11 +3053,12 @@ impl Chats {
         if let Some(board) = &input.board {
             self.workspace()?.set_chat_board(&chat.id, board)?;
         }
-        if let Some((request, agent)) = &today {
+        if let Some(today) = &today {
             let mut workspace = self.workspace()?;
-            workspace.bind_today_chat_start(*request, &chat.id)?;
+            workspace.bind_today_chat_start(today.request, &chat.id)?;
+            workspace.check_today_start_revision(today.row, today.revision)?;
             if follows.is_none()
-                && let Some(agent) = agent
+                && let Some(agent) = today.agent
             {
                 workspace.prepare_chat_input(&first, &chat.id, Some(agent), &[])?;
             }
@@ -3104,6 +3112,10 @@ impl Chats {
             host.start_with(&chat.id, picks)
                 .await
                 .map_err(ChatFailure::from)?;
+        }
+        if let Some(today) = &today {
+            self.workspace()?
+                .check_today_start_revision(today.row, today.revision)?;
         }
         let sent = host
             .send_with_attachments(
@@ -5659,7 +5671,15 @@ fn file_in(folder: &Path, path: &str) -> Outcome<PathBuf> {
     Err(gone())
 }
 
-/// The counts the sidebar and the app icon show, from the rows outside the trash.
+fn inbox_overview(workspace: &Workspace, rows: &[Summary]) -> Outcome<Overview> {
+    let mut overview = overview_of(rows);
+    let (tray, icon) = today::inbox_badges(workspace, rows)?;
+    overview.tray_attention = Some(tray);
+    overview.app_icon = icon;
+    Ok(overview)
+}
+
+/// Chat overview counts before projecting the Inbox and system badge.
 pub fn overview_of(rows: &[Summary]) -> Overview {
     let mut overview = Overview::default();
     for row in rows {
@@ -5715,7 +5735,15 @@ pub fn quit_action(stopping: Stopping, confirmed: bool) -> QuitAction {
 /// The tray icon's tooltip while the window is hidden. A Chat that needs the person
 /// (an approval or question, a failure, uncertain delivery) is named before work.
 pub fn tray_tooltip(overview: &Overview) -> String {
-    match (overview.needs_you, overview.working) {
+    match overview.tray_attention {
+        Some(1) => return "ticketd: 1 item needs you".to_owned(),
+        Some(count) if count > 1 => return format!("ticketd: {count} items need you"),
+        _ => {}
+    }
+    match (
+        overview.tray_attention.unwrap_or(overview.needs_you),
+        overview.working,
+    ) {
         (0, 0) => "ticketd is running in the background".to_owned(),
         (0, _) => "ticketd: Chats are still working".to_owned(),
         (1, _) => "ticketd: 1 Chat needs you".to_owned(),
