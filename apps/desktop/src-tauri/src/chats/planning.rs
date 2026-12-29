@@ -332,21 +332,24 @@ impl Chats {
                 return Ok(());
             }
             let outcome = match action {
-                PlanningAction::Give { row, to } => {
+                PlanningAction::Give { row, revision, to } => {
                     let to = match to {
                         PlanningHelper::Agent { id } => Recipient::Agent { id },
                         PlanningHelper::App { id } => Recipient::App { id },
                     };
                     match self
-                        .give_today(TodayGiveInput {
-                            request_id: id,
-                            row: Some(row),
-                            earlier_chat: None,
-                            to,
-                            model: None,
-                            effort: None,
-                            permission: None,
-                        })
+                        .give_today_checked(
+                            TodayGiveInput {
+                                request_id: id,
+                                row: Some(row),
+                                earlier_chat: None,
+                                to,
+                                model: None,
+                                effort: None,
+                                permission: None,
+                            },
+                            Some(revision),
+                        )
                         .await
                     {
                         Ok(_) => "Queued a to-do for an agent",

@@ -611,6 +611,9 @@ export function TodayPlanning({
           compact
         />
       }
+      responder={
+        choices.find((choice) => same(turn?.helper, choice.to)) ?? helper
+      }
       speaker={planningFace(
         choices.find((choice) => same(turn?.helper, choice.to)) ?? helper,
       )}

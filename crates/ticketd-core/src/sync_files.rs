@@ -211,7 +211,8 @@ const FILE_FORMAT_WITH_WHITEBOARD_INSTRUCTIONS: i64 = 19;
 pub(crate) const FILE_FORMAT_WITH_TICKET_ENTRIES: i64 = 20;
 /// The highest format this version reads. A file that says a higher number
 /// is left alone until this desktop runs a ticketd that reads it.
-const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_TICKET_ENTRIES;
+const FILE_FORMAT_WITH_TODAY_INSTRUCTIONS: i64 = 21;
+const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_TODAY_INSTRUCTIONS;
 
 pub(crate) const PROJECT_STATUS: &str = "project_status";
 pub(crate) const DUPLICATE_RESTORE_PROJECT_STATUS: &str = "duplicate_restore_project_status";
@@ -1469,6 +1470,12 @@ fn write_block(
             .keys()
             .any(|field| ticket_tags::group_id(field).is_some());
     let format = match block {
+        Block::Record(SyncKind::Document)
+            if text(fields, "role")
+                == Some(DocumentRole::Instructions(InstructionTopic::Today).as_str()) =>
+        {
+            FILE_FORMAT_WITH_TODAY_INSTRUCTIONS
+        }
         Block::Record(SyncKind::Document)
             if text(fields, "role")
                 == Some(DocumentRole::Instructions(InstructionTopic::Whiteboards).as_str()) =>
@@ -4866,7 +4873,7 @@ review_decision: dismissed changed_at deferred_until
                 "to_status work_action from_status_id to_status_id\n",
             );
         assert_ne!(format_20, format_19);
-        assert_eq!(LATEST_FILE_FORMAT, 20);
+        assert_eq!(LATEST_FILE_FORMAT, 21);
         for (format, expected) in [
             (1, FORMAT_1),
             (2, FORMAT_1),
@@ -4888,6 +4895,7 @@ review_decision: dismissed changed_at deferred_until
             (18, format_18.as_str()),
             (19, format_19.as_str()),
             (20, format_20.as_str()),
+            (21, format_20.as_str()),
         ] {
             let parts = [
                 SyncPartKind::Activity,

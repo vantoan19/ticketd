@@ -180,7 +180,9 @@ test("shows saved edits with one guarded Undo and opens the full Chat", async ()
   ).toBeTruthy();
   expect(undo).toHaveBeenCalledWith("chat", "claim");
   fireEvent.click(screen.getByRole("button", { name: "Close planning reply" }));
-  expect(screen.queryByText("I only have two hours")).toBeNull();
+  expect(
+    screen.queryByText("Moved the paper order to Monday. Removed the draft."),
+  ).toBeNull();
   expect(field.getByRole("textbox", { name: "Message to Codex" })).toBe(
     document.activeElement,
   );
@@ -216,7 +218,10 @@ test("keeps the composer when the offer is hidden and sends a chosen answer as t
   vi.useFakeTimers();
   fireEvent.click(screen.getByRole("button", { name: "Half a day" }));
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(4_999);
+    await vi.advanceTimersByTimeAsync(1);
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(4_998);
   });
   expect(message).not.toHaveBeenCalled();
   await act(async () => {
@@ -251,7 +256,7 @@ test("preserves queued messages in order and restores a failed draft for another
     fireEvent.click(
       screen.getByRole("button", { name: "Send planning message" }),
     );
-  input.focus();
+  act(() => input.focus());
   expect(screen.getByRole("button", { name: "What can wait?" })).toBeTruthy();
   fireEvent.change(input, { target: { value: "Please move the paper order" } });
   send();
@@ -265,6 +270,9 @@ test("preserves queued messages in order and restores a failed draft for another
   expect(message).not.toHaveBeenCalled();
   fireEvent.change(input, { target: { value: "" } });
   view.rerender(<ConversationHarness data={{ ...data, turn: reply }} />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1);
+  });
   await act(async () => {
     await vi.advanceTimersByTimeAsync(5_001);
   });

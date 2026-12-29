@@ -33,6 +33,7 @@ export function TodayPlanningConversation({
   place,
   picker,
   speaker,
+  responder = helper,
   onOpenChat,
   refresh,
 }: {
@@ -42,6 +43,7 @@ export function TodayPlanningConversation({
   place: PlanningPlace;
   picker: ReactNode;
   speaker: ReactNode;
+  responder?: PlanningChoice;
   onOpenChat: (() => void) | undefined;
   refresh: () => Promise<void>;
 }) {
@@ -176,7 +178,8 @@ export function TodayPlanningConversation({
   }
 
   function choose(label: string, option: number | null) {
-    if (turn) queue(label, helper, { kind: "choice", claim: turn.id, option });
+    if (turn)
+      queue(label, responder, { kind: "choice", claim: turn.id, option });
   }
 
   async function undo() {
@@ -264,6 +267,31 @@ export function TodayPlanningConversation({
                   Ask {replacement.name}
                 </Button>
               )}
+              {onOpenChat && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  title="Open Chat"
+                  aria-label="Open Chat"
+                  onClick={onOpenChat}
+                >
+                  <DesktopIcon name="ArrowUpRight" size={14} />
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Close send failure"
+                onClick={() => {
+                  setFailure(undefined);
+                  setDismissed(turn?.id);
+                  field.current?.focus();
+                }}
+              >
+                <DesktopIcon name="X" size={14} />
+              </Button>
             </div>
           ) : (
             showReply && (

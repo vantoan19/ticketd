@@ -278,7 +278,7 @@ impl Workspace {
     }
 
     pub fn latest_planning_turn(&self, day: NaiveDate) -> Result<Option<PlanningTurn>, Error> {
-        Ok(self.connection.query_row(
+        let record = self.connection.query_row(
             "SELECT t.id, t.chat_id, t.state, t.started_at, t.question,
                 EXISTS(SELECT 1 FROM today_suggestions s WHERE s.turn_id = t.id), c.helper, m.message
              FROM today_planning_turns t JOIN today_planning_chats c ON c.chat_id = t.chat_id
@@ -288,12 +288,23 @@ impl Workspace {
                 row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?,
                 row.get(5)?, row.get::<_, String>(6)?, row.get(7)?,
             )),
-        ).optional()?.map(|(id, chat_id, state, started_at, question, suggested, helper, message)| {
-            Ok(PlanningTurn {
-                id, chat_id, state, started_at, question, suggested,
-                helper: serde_json::from_str(&helper)?, message,
-            })
-        }).transpose()?)
+        ).optional()?;
+        record
+            .map(
+                |(id, chat_id, state, started_at, question, suggested, helper, message)| {
+                    Ok(PlanningTurn {
+                        id,
+                        chat_id,
+                        state,
+                        started_at,
+                        question,
+                        suggested,
+                        helper: serde_json::from_str(&helper)?,
+                        message,
+                    })
+                },
+            )
+            .transpose()
     }
 
     pub fn working_planning_turn(&self, chat: &str) -> Result<Option<String>, Error> {

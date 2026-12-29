@@ -54,6 +54,7 @@ pub(crate) const MIGRATION: Migration = Migration {
 pub enum PlanningAction {
     Give {
         row: String,
+        revision: String,
         to: PlanningHelper,
     },
     Answer {
@@ -486,7 +487,7 @@ impl Workspace {
                             && aliases.iter().any(|alias| same_words(recipient, alias))
                         });
                     if allowed {
-                        workspace.save_planning_action(claim, id, &PlanningAction::Give { row: todo.id, to })?;
+                        workspace.save_planning_action(claim, id, &PlanningAction::Give { row: todo.id, revision: todo.revision, to })?;
                         return Ok(true);
                     }
                 }
@@ -647,6 +648,10 @@ impl Workspace {
                 result.restored += 1;
             }
             for change in todos.into_iter().rev() {
+                if change.previous_todo.is_none() && workspace.latest_tick(&change.todo)?.is_some() {
+                    result.skipped += 1;
+                    continue;
+                }
                 match workspace.restore_today_change(change) {
                     Ok(_) => result.restored += 1,
                     Err(Error::TodayUndoChanged) => result.skipped += 1,
