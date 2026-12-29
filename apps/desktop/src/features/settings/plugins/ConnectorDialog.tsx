@@ -330,7 +330,9 @@ export function ConnectorDialog({
             : connector.status === "unavailable" ||
                 connector.status === "keychain_locked"
               ? "This disconnects the service now. ticketd removes the saved key when this computer’s keychain is available."
-              : "This removes the connector’s sign-in from this computer. The API key stays active at the service."
+              : connector.id === "linear"
+                ? "Agents can’t use Linear anymore, and their tool choices are forgotten. Tickets from Linear keep coming in."
+                : "This removes the connector’s sign-in from this computer. The API key stays active at the service."
       }
       size={connecting ? "md" : "sm"}
       primaryLabel={
@@ -504,7 +506,7 @@ export function ConnectorDialog({
   );
 }
 
-function Disclosure({
+export function Disclosure({
   icon,
   heading,
   children,

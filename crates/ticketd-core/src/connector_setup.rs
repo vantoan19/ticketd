@@ -3,6 +3,7 @@
 mod credentials;
 mod notion;
 pub use notion::{NotionTool, notion_tool};
+mod shared_linear;
 mod storage;
 
 use credentials::StoredBrowserGrant;
@@ -10,6 +11,7 @@ pub use credentials::oauth::{BrowserRevocation, secure_browser_endpoint};
 pub use credentials::{
     ConnectorCredential, ConnectorCredentialError, ConnectorCredentials, LinearCredentials,
 };
+pub use shared_linear::{CheckedLinearSourceSignIn, LinearSourceChoice, PendingLinearSourceSignIn};
 
 use std::{
     borrow::Cow, collections::BTreeMap, future::Future, path::PathBuf, pin::Pin, time::Duration,
@@ -398,6 +400,10 @@ pub enum ConnectorFailure {
     NoSignIn,
     #[error("The connection changed. Open it again and try again")]
     Changed,
+    #[error("The Linear ticket source changed or its saved key is no longer available. Choose the ticket source again")]
+    LinearSourceChanged,
+    #[error("This key signs in to a different Linear account or workspace. Reconnect the ticket source before sharing it")]
+    LinearSourceAccount,
     #[error("Could not read the saved connection. Try again")]
     Damaged,
     #[error("{0}")]
@@ -413,6 +419,8 @@ impl ConnectorFailure {
             Self::Browser(error) => error.browser_sign_in_code(),
             Self::UseGithubCli | Self::UseBrowser | Self::NoSignIn => "unsupported",
             Self::Changed => "connector_changed",
+            Self::LinearSourceChanged => "linear_source_changed",
+            Self::LinearSourceAccount => "linear_source_account_changed",
             Self::Damaged => "connector_damaged",
             Self::KeychainLocked(_) => "keychain_locked",
             Self::KeychainUnavailable(_) => "keychain_unavailable",

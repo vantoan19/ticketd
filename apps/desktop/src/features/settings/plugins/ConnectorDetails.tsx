@@ -38,12 +38,16 @@ export function ConnectorDetails({
   onRefresh,
   onReconnect,
   onDisconnect,
+  onOpenTicketSources,
+  onShareLinear,
 }: {
   connector: PluginConnector;
   onBack: () => void;
   onRefresh: () => Promise<void>;
   onReconnect: (button: HTMLButtonElement) => void;
   onDisconnect: (button: HTMLButtonElement) => void;
+  onOpenTicketSources?: () => void;
+  onShareLinear?: (button: HTMLButtonElement) => void;
 }) {
   const { status } = connector;
   const [refreshing, setRefreshing] = useState(false);
@@ -54,6 +58,7 @@ export function ConnectorDetails({
       : [];
   const canRefresh = status === "keychain_locked" || status === "unavailable";
   const reconnect = status === "sign_in_again";
+  const disconnected = status === "disconnected";
   const statusLabel = {
     disconnected: "Disconnected",
     connected: "Connected",
@@ -94,7 +99,11 @@ export function ConnectorDetails({
       label={connector.name}
       icon={Plug}
       iconContent={<ConnectorMark id={connector.id} />}
-      lede={connector.description}
+      lede={
+        disconnected && onShareLinear
+          ? "You’re signed in to Linear for tickets. Agents can use the same sign-in."
+          : connector.description
+      }
       titleAccessory={
         <StatusLabel
           tone={status === "connected" ? "positive" : "attention"}
@@ -114,13 +123,15 @@ export function ConnectorDetails({
             Check again
           </Button>
         ) : (
-          reconnect && (
+          (reconnect || disconnected) && (
             <Button
               type="button"
               size="sm"
-              onClick={(event) => onReconnect(event.currentTarget)}
+              onClick={(event) =>
+                (onShareLinear ?? onReconnect)(event.currentTarget)
+              }
             >
-              Sign in again
+              {onShareLinear ? "Let agents use it" : reconnect ? "Sign in again" : "Connect"}
             </Button>
           )
         )
@@ -129,6 +140,16 @@ export function ConnectorDetails({
       scrollTitleIntoView
     >
       {failure && <FailureAlert size="compact" failure={failure} />}
+      {onShareLinear && (disconnected || reconnect) && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={(event) => onReconnect(event.currentTarget)}
+        >
+          Use another sign-in
+        </Button>
+      )}
       <ConnectorPermissions connectorId={connector.id} />
       {connector.uses_browser &&
         examples.length > 0 &&
@@ -142,6 +163,17 @@ export function ConnectorDetails({
           </SettingsSection>
         )}
       <RecentConnectorCalls connector={connector} />
+      {onOpenTicketSources && (
+        <SettingsSection title="Ticket source">
+          <SettingsList>
+            <SettingsRow
+              title="Linear issues can come in as tickets"
+              openText="Ticket sources"
+              onOpen={onOpenTicketSources}
+            />
+          </SettingsList>
+        </SettingsSection>
+      )}
       <SettingsSection title="Details">
         <SettingsList>
           {connector.account && (
@@ -158,13 +190,13 @@ export function ConnectorDetails({
           ) : (
             <SettingsRow
               title="Sign-in method"
-              description={connector.uses_browser ? "Browser" : "API key"}
+              description={disconnected && onShareLinear ? "The sign-in your tickets use" : connector.uses_browser ? "Browser" : "API key"}
             />
           )}
           {connector.host && (
             <SettingsRow title="Connects to" description={connector.host} />
           )}
-          {connector.sign_in !== "none_required" && (
+          {connector.sign_in !== "none_required" && !disconnected && (
             <SettingsListFooter
               actions={
                 <Button

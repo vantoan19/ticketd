@@ -17,6 +17,7 @@ import {
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import { ConnectorDetails } from "@/features/settings/plugins/ConnectorDetails";
+import { ShareLinearSignInDialog } from "@/features/settings/plugins/ShareLinearSignInDialog";
 import { ConnectorRecoveryCard } from "@/features/settings/plugins/ConnectorRecoveryCard";
 import { ConnectorDialog } from "@/features/settings/plugins/ConnectorDialog";
 import {
@@ -43,18 +44,29 @@ type Directory =
 type RowAction = RefObject<HTMLButtonElement | null>;
 type Dialog = {
   connector: PluginConnector;
-  action: "connect" | "disconnect";
+  action: "connect" | "disconnect" | "share";
   open: boolean;
 };
 
 export function PluginsPage({
   onOpenSourceControl,
+  onOpenTicketSources,
+  initialLinear = false,
+  onBackToPlugins,
 }: {
   onOpenSourceControl: () => void;
+  onOpenTicketSources?: () => void;
+  initialLinear?: boolean;
+  onBackToPlugins?: () => void;
 }) {
   const [directory, setDirectory] = useState<Directory | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [detailId, setDetailId] = useState<PluginConnector["id"] | null>(null);
+  const [detailId, setDetailId] = useState<PluginConnector["id"] | null>(
+    initialLinear ? "linear" : null,
+  );
+  const [linearSources, setLinearSources] = useState<
+    Awaited<ReturnType<typeof pluginsClient.linearSourceSignIns>>
+  >([]);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const dialogOpener = useRef<HTMLButtonElement>(null);
   const directoryOpener = useRef<RowAction | null>(null);
@@ -69,6 +81,12 @@ export function PluginsPage({
         if (current)
           setDirectory({ failure: describeFailure(reason, "load connectors") });
       },
+    );
+    void pluginsClient.linearSourceSignIns().then(
+      (sources) => {
+        if (current) setLinearSources(sources);
+      },
+      () => undefined,
     );
     return () => {
       current = false;
@@ -165,7 +183,11 @@ export function PluginsPage({
                       onOpenSourceControl();
                     } else {
                       directoryOpener.current = button;
-                      if (hasSavedSignIn(connector)) setDetailId(connector.id);
+                      if (
+                        hasSavedSignIn(connector) ||
+                        (connector.id === "linear" && linearSources.length > 0)
+                      )
+                        setDetailId(connector.id);
                       else openDialog(connector, "connect", button.current);
                     }
                   }}
@@ -190,6 +212,10 @@ export function PluginsPage({
             );
           }}
           onBack={() => {
+            if (initialLinear) {
+              onBackToPlugins?.();
+              if (onBackToPlugins) return;
+            }
             setDetailId(null);
             requestAnimationFrame(() =>
               directoryOpener.current?.current?.focus(),
@@ -197,9 +223,27 @@ export function PluginsPage({
           }}
           onReconnect={(button) => openDialog(detail, "connect", button)}
           onDisconnect={(button) => openDialog(detail, "disconnect", button)}
+          {...(detail.id === "linear" && {
+            ...(onOpenTicketSources && { onOpenTicketSources }),
+            ...(linearSources.length > 0 && {
+              onShareLinear: (button: HTMLButtonElement) =>
+                openDialog(detail, "share", button),
+            }),
+          })}
         />
       )}
-      {dialog && (
+      {dialog?.action === "share" && (
+        <ShareLinearSignInDialog
+          connector={dialog.connector}
+          sources={linearSources}
+          open={dialog.open}
+          returnFocus={dialogOpener}
+          onClose={closeDialog}
+          onExitComplete={finishDialog}
+          onSaved={saveConnector}
+        />
+      )}
+      {dialog && dialog.action !== "share" && (
         <ConnectorDialog
           action={dialog.action}
           connector={dialog.connector}

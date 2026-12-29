@@ -43,6 +43,18 @@ const browserPromptSchema = lazySchema(() =>
 
 const connectorsSchema = lazySchema(() => z.array(connectorSchema));
 
+const linearSourcesSchema = lazySchema(() =>
+  z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      account: z.string(),
+      revision: z.string(),
+    }),
+  ),
+);
+export type LinearSourceChoice = z.infer<typeof linearSourcesSchema>[number];
+
 const toolSettingsSchema = lazySchema(() =>
   z.array(
     z.object({
@@ -107,6 +119,17 @@ export const pluginsClient = {
   },
   async list(): Promise<PluginConnector[]> {
     return connectorsSchema.parse(await invoke("list_plugin_connectors"));
+  },
+  async linearSourceSignIns(): Promise<LinearSourceChoice[]> {
+    return linearSourcesSchema.parse(await invoke("list_linear_source_sign_ins"));
+  },
+  async shareLinearSourceSignIn(source: LinearSourceChoice): Promise<PluginConnector> {
+    return connectorSchema.parse(
+      await invoke("share_linear_source_sign_in", {
+        sourceId: source.id,
+        revision: source.revision,
+      }),
+    );
   },
   async recentCalls(
     connectorId: PluginConnector["id"],

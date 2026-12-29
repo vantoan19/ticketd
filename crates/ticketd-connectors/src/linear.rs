@@ -2,8 +2,8 @@ use reqwest::{Client, StatusCode, header};
 use serde::Deserialize;
 use serde_json::json;
 use ticketd_core::connector_setup::{
-    BrowserGrant, BrowserSignInError, CheckedConnectorSignIn, PendingBrowserSignIn,
-    PluginConnectorId, validate_pasted_api_key,
+    BrowserGrant, BrowserSignInError, CheckedConnectorSignIn, CheckedLinearSourceSignIn,
+    PendingBrowserSignIn, PendingLinearSourceSignIn, PluginConnectorId, validate_pasted_api_key,
 };
 
 use crate::{Account, BrowserSignIn, Server, SignIn, SignInError, ToolKind, ToolShape, setup_mcp};
@@ -28,6 +28,15 @@ impl Server for Linear {
 }
 
 impl Linear {
+    pub async fn check_source_sign_in(
+        &self,
+        pending: PendingLinearSourceSignIn,
+    ) -> Result<CheckedLinearSourceSignIn, ticketd_core::Error> {
+        pending
+            .check(self, |server, key| Box::pin(server.sign_in(key)))
+            .await
+    }
+
     pub async fn prepare_browser(&self) -> Result<BrowserSignIn, BrowserSignInError> {
         // No Client ID Metadata Document has been published for ticketd.
         BrowserSignIn::prepare(MCP, None).await

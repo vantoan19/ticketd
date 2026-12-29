@@ -14,7 +14,8 @@ use ticketd_core::connector_calls::{
     ConnectorToolKey, ConnectorToolSetting, RecentConnectorCall, ToolChoice,
 };
 use ticketd_core::connector_setup::{
-    BrowserSignInError, PendingBrowserSignIn, PluginConnector, PluginConnectorId, ToolKind,
+    BrowserSignInError, LinearSourceChoice, PendingBrowserSignIn, PluginConnector,
+    PluginConnectorId, ToolKind,
 };
 use tokio::sync::Notify;
 use uuid::Uuid;
@@ -91,6 +92,31 @@ async fn connect_plugin_connector(
             .await??;
     let checked = check_sign_in(pending, &Linear).await?;
     blocking(move || open_workspace()?.complete_plugin_connector_sign_in(checked))
+        .await?
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+fn list_linear_source_sign_ins(
+    sources: State<'_, SourceRegistry>,
+) -> Result<Vec<LinearSourceChoice>, BridgeFailure> {
+    Ok(open_workspace()?.linear_source_sign_in_choices(&sources)?)
+}
+
+#[tauri::command]
+async fn share_linear_source_sign_in(
+    sources: State<'_, SourceRegistry>,
+    source_id: String,
+    revision: String,
+) -> Result<PluginConnector, BridgeFailure> {
+    let registry = sources.inner().clone();
+    let pending = blocking(move || {
+        open_workspace()?.begin_linear_source_sign_in(&registry, &source_id, &revision)
+    })
+    .await??;
+    let checked = Linear.check_source_sign_in(pending).await?;
+    let registry = sources.inner().clone();
+    blocking(move || open_workspace()?.complete_linear_source_sign_in(&registry, checked))
         .await?
         .map_err(Into::into)
 }
@@ -312,6 +338,8 @@ command_family![
     choose_connector_tool_settings: blocking,
     list_recent_connector_calls: blocking,
     connect_plugin_connector,
+    list_linear_source_sign_ins: blocking,
+    share_linear_source_sign_in,
     disconnect_plugin_connector: blocking,
     prepare_plugin_connector_browser,
     open_plugin_connector_browser: blocking,
