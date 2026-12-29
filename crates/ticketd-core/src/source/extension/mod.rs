@@ -34,6 +34,7 @@ pub(super) use registry::{ApprovalRejection, ExtensionApprovals, RegistryApprova
 pub use registry::{
     ExtensionConsent, ExtensionRegistry, ExtensionState, PreparedExtension, RegisteredExtension,
 };
+pub(crate) use registry::{RESERVED_IDS, inherited_env, valid_id};
 
 /// The published JSON Schema generated from the types that encode and decode
 /// messages on the process boundary.

@@ -1,0 +1,108 @@
+use std::{
+    fs,
+    io::{self, Read},
+    path::{Path, PathBuf},
+};
+
+fn link(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const REPARSE_POINT: u32 = 0x400;
+        meta.file_attributes() & REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.is_symlink()
+    }
+}
+
+fn inside(root: &Path, relative: &Path) -> io::Result<PathBuf> {
+    let path = root.join(relative);
+    #[cfg(windows)]
+    {
+        let mut current = root.to_path_buf();
+        for part in relative.components() {
+            current.push(part);
+            if link(&current.symlink_metadata()?) {
+                return Err(io::Error::other("Windows links are unsupported"));
+            }
+        }
+    }
+    let resolved = path.canonicalize()?;
+    if !resolved.starts_with(root) {
+        return Err(io::Error::other("link leads outside the plugin folder"));
+    }
+    Ok(resolved)
+}
+
+pub(super) fn document(root: &Path, file: &str) -> io::Result<Vec<u8>> {
+    let path = inside(root, Path::new(file))?;
+    if !path.metadata()?.is_file() {
+        return Err(io::Error::other("use a regular file"));
+    }
+    const LIMIT: u64 = 1024 * 1024;
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(io::Error::other("reduce the file to 1 MiB or less"));
+    }
+    Ok(bytes)
+}
+
+pub(super) fn omissions(root: &Path) -> io::Result<Vec<String>> {
+    let mut warnings = Vec::new();
+    let mut pending = vec![PathBuf::new()];
+    while let Some(parent) = pending.pop() {
+        for entry in fs::read_dir(root.join(&parent))? {
+            let entry = entry?;
+            let relative = parent.join(entry.file_name());
+            let meta = entry.metadata()?;
+            if link(&meta) {
+                if let Err(reason) = inside(root, &relative) {
+                    warnings.push(format!("Skipped link {relative:?}. {reason}."));
+                }
+            } else if meta.is_dir() {
+                pending.push(relative.clone());
+            }
+            if relative == Path::new("skills") || relative == Path::new("hooks.json") {
+                warnings.push(format!("Skipped {relative:?}. ticketd does not use it."));
+            }
+        }
+    }
+    warnings.sort();
+    Ok(warnings)
+}
+
+fn relative(path: &str) -> bool {
+    !path.starts_with('/')
+        && !path.contains(['\\', ':', '\0'])
+        && !path.split('/').any(|part| part == "..")
+}
+
+pub(super) fn command(root: &Path, command: &str) -> bool {
+    if let Some(path) = command.strip_prefix("./") {
+        relative(path) && inside(root, Path::new(path)).is_ok_and(|p| p.is_file())
+    } else {
+        relative(command)
+            && !command.contains('/')
+            && !command.contains("${")
+            && !matches!(command, "." | "..")
+    }
+}
+
+pub(super) fn cwd(root: &Path, dir: &str) -> bool {
+    if dir == "${PLUGIN_DATA}" || dir == "${PLUGIN_ROOT}" {
+        return true;
+    }
+    if let Some(path) = dir.strip_prefix("${PLUGIN_DATA}/") {
+        return relative(path);
+    }
+    dir.strip_prefix("./")
+        .or_else(|| dir.strip_prefix("${PLUGIN_ROOT}/"))
+        .is_some_and(|path| {
+            relative(path) && inside(root, Path::new(path)).is_ok_and(|p| p.is_dir())
+        })
+}

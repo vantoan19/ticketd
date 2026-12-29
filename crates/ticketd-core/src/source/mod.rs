@@ -120,6 +120,7 @@ pub use extension::{
     PendingConsent, PendingExtensions, PreparedExtension, RegisteredExtension,
     check_extension_folder, contract_schema,
 };
+pub(crate) use extension::{RESERVED_IDS, inherited_env, valid_id};
 pub use freshness::{SourceHealth, SourceStatus, SourceUnavailable};
 pub(crate) use github::{
     issue_id_site as github_issue_id_site, issue_site_from_url as github_issue_site_from_url,

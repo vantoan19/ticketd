@@ -243,17 +243,7 @@ pub(super) struct Manifest {
 
 impl Manifest {
     fn validate(&self) -> Result<(), SourceError> {
-        let reserved = [
-            "local",
-            "list",
-            "add",
-            "publish",
-            "resolve",
-            "take-ownership",
-            "extension",
-            "conformance",
-        ];
-        if !valid_id(&self.id) || reserved.contains(&self.id.as_str()) {
+        if !valid_id(&self.id) || RESERVED_IDS.contains(&self.id.as_str()) {
             return Err(SourceError::Protocol(
                 "the manifest needs a unique lower-case provider ID made of letters, digits and hyphens".into()
             ));
@@ -519,6 +509,10 @@ fn allowed_env(name: &OsStr, declared: &[String]) -> bool {
     if upper.starts_with("TICKETD_") {
         return false;
     }
+    inherited_env(&upper) || declared_env(name, declared)
+}
+
+pub(crate) fn inherited_env(upper: &str) -> bool {
     let allowed = [
         "HOME",
         "USER",
@@ -535,10 +529,7 @@ fn allowed_env(name: &OsStr, declared: &[String]) -> bool {
         "WINDIR",
         "USERPROFILE",
     ];
-    upper.starts_with("LC_")
-        || allowed.contains(&upper.as_str())
-        || proxy_env(&upper)
-        || declared_env(name, declared)
+    upper.starts_with("LC_") || allowed.contains(&upper) || proxy_env(upper)
 }
 
 fn proxy_env(upper: &str) -> bool {
@@ -589,6 +580,15 @@ impl Engine {
 }
 
 impl ExtensionRegistry {
+    /// Check only the shared record name. A static check must not load or start a source.
+    pub(crate) fn registration_exists(&self, id: &str) -> io::Result<bool> {
+        match self.folder.join(format!("{id}.json")).symlink_metadata() {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
     /// The device's registry sits beside its default Workspace file.
     pub fn device() -> Result<Self, crate::Error> {
         let workspace = crate::default_workspace_path()?;
@@ -1342,7 +1342,18 @@ fn decode_record(id: Option<&str>, bytes: &[u8]) -> Result<Record, SourceError> 
     Ok(record)
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) const RESERVED_IDS: &[&str] = &[
+    "local",
+    "list",
+    "add",
+    "publish",
+    "resolve",
+    "take-ownership",
+    "extension",
+    "conformance",
+];
+
+pub(crate) fn valid_id(id: &str) -> bool {
     id.len() <= 64
         && id.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
         && id

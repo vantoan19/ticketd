@@ -1,0 +1,276 @@
+use std::{fs, path::Path};
+
+use crate::source::ExtensionRegistry;
+use serde::Serialize;
+use serde_json::Value;
+
+#[derive(Debug, Serialize)]
+pub struct Folder {
+    pub name: String,
+    pub display_name: String,
+    pub servers: Vec<ServerEntry>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ServerEntry {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub transport: String,
+    pub hosts: Vec<String>,
+    pub sign_in: Vec<String>,
+    pub tools: std::collections::BTreeMap<String, Tool>,
+    pub tickets: Option<Tickets>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Tool {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub now: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Tickets {
+    pub id: String,
+    pub place: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum FolderError {
+    #[error("plugin.json: {0}")]
+    Refused(String),
+    #[error("No usable server in mcp.json. {0}")]
+    NothingToUse(String),
+}
+
+fn document<T: serde::de::DeserializeOwned>(root: &Path, file: &str) -> Result<T, String> {
+    let bytes = super::paths::document(root, file).map_err(|e| e.to_string())?;
+    serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+}
+
+pub fn read(folder: &Path, registry: &ExtensionRegistry) -> Result<Folder, FolderError> {
+    use FolderError::*;
+    let root = fs::canonicalize(folder)
+        .map_err(|e| Refused(format!("cannot open folder {folder:?}. {e}")))?;
+    let folder = root.as_path();
+    let plugin = document(folder, "plugin.json").map_err(Refused)?;
+    let mut warnings = Vec::new();
+    manifest(&plugin, &mut warnings).map_err(Refused)?;
+
+    let name = plugin["name"]
+        .as_str()
+        .ok_or_else(|| Refused("provide a name".into()))?;
+    let id = name.replace('.', "-");
+    if crate::source::RESERVED_IDS.contains(&id.as_str()) || builtin(&id) {
+        return Err(Refused(format!(
+            "The name {name:?} is reserved. Choose another plugin name."
+        )));
+    }
+    if registry.registration_exists(&id).map_err(|error| {
+        Refused(format!(
+            "Cannot check name {name:?} in the registry. {error}"
+        ))
+    })? {
+        return Err(Refused(format!(
+            "A plugin or ticket source already uses {name:?}. Choose another name."
+        )));
+    }
+    warnings.extend(
+        super::paths::omissions(folder)
+            .map_err(|e| Refused(format!("cannot inspect folder {folder:?}. {e}")))?,
+    );
+    let mut report = Folder {
+        name: name.into(),
+        display_name: plugin["displayName"]
+            .as_str()
+            .filter(|s| !builtin(s))
+            .unwrap_or(name)
+            .into(),
+        servers: Vec::new(),
+        warnings,
+    };
+    let servers = mcp(folder)
+        .map_err(|reason| NothingToUse(format!("{reason}. {}", report.warnings.join(" "))))?;
+
+    let mut has_tickets = false;
+    for (name, server) in servers {
+        match super::server::entry(folder, &name, &server, &id) {
+            Ok(mut server) => {
+                if server.tickets.is_some() {
+                    let reason = if server.transport != "stdio" {
+                        Some("only a stdio program can bring tickets")
+                    } else if !crate::source::valid_id(&id) || id.contains("--") {
+                        Some(
+                            "start the plugin name with a letter and use single separators for a ticket source ID",
+                        )
+                    } else if has_tickets {
+                        Some("only the first ticket source is used")
+                    } else {
+                        None
+                    };
+                    if let Some(reason) = reason {
+                        report
+                            .warnings
+                            .push(format!("Skipped tickets for {name:?}. {reason}."));
+                        server.tickets = None;
+                    } else {
+                        has_tickets = true;
+                    }
+                }
+                report.servers.push(server);
+            }
+            Err(reason) => report
+                .warnings
+                .push(format!("Skipped server {name:?}. {reason}.")),
+        }
+    }
+    if report.servers.is_empty() {
+        return Err(NothingToUse(format!(
+            "Add a usable entry to mcpServers. {}",
+            report.warnings.join(" ")
+        )));
+    }
+    Ok(report)
+}
+
+const PLUGIN_SCHEMA: &str = "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json";
+
+pub(super) fn extensions(value: &Value) -> bool {
+    value.as_object().is_some_and(|namespaces| {
+        namespaces.iter().all(|(namespace, data)| {
+            namespace.contains('.')
+                && namespace.split('.').all(|part| !part.is_empty())
+                && data.is_object()
+        })
+    })
+}
+
+fn manifest(plugin: &Value, warnings: &mut Vec<String>) -> Result<(), String> {
+    if plugin["$schema"] != PLUGIN_SCHEMA {
+        return Err(format!("set $schema to {PLUGIN_SCHEMA}"));
+    }
+    let name = plugin["name"].as_str().unwrap_or_default();
+    if !(1..=64).contains(&name.len())
+        || name.starts_with(['.', '-'])
+        || name.ends_with(['.', '-'])
+        || name.contains("--")
+        || name.contains("..")
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-'))
+    {
+        return Err("use a name of 1–64 lowercase letters or digits with single dots or hyphens between them".into());
+    }
+    for (key, value) in plugin.as_object().ok_or("expected an object")? {
+        let expected = match key.as_str() {
+            "$schema" | "name" => continue,
+            "version" | "displayName" | "description" | "homepage" | "repository" | "license"
+            | "privacyPolicyUrl" | "termsOfServiceUrl" => {
+                if value.is_string() {
+                    continue;
+                }
+                "a string"
+            }
+            "keywords" => {
+                if value
+                    .as_array()
+                    .is_some_and(|values| values.iter().all(Value::is_string))
+                {
+                    continue;
+                }
+                "a list of strings"
+            }
+            "author" => {
+                if value.as_object().is_some_and(|author| {
+                    author.iter().all(|(key, value)| {
+                        matches!(key.as_str(), "name" | "email" | "url") && value.is_string()
+                    })
+                }) {
+                    continue;
+                }
+                "an object with only name, email or url strings"
+            }
+            "extensions" => {
+                if extensions(value) {
+                    continue;
+                }
+                "objects keyed by reverse-domain namespace"
+            }
+            _ => {
+                warnings.push(format!("plugin.json ignores the unknown field {key:?}."));
+                continue;
+            }
+        };
+        return Err(format!("{key} must be {expected}"));
+    }
+    Ok(())
+}
+
+const MCP_SCHEMA: &str = "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json";
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Mcp {
+    #[serde(rename = "$schema")]
+    schema: Value,
+    #[serde(rename = "mcpServers", deserialize_with = "ordered_servers")]
+    servers: Vec<(String, Value)>,
+}
+
+// The first usable ticket source wins. serde_json::Value can sort its keys.
+fn ordered_servers<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<(String, Value)>, D::Error> {
+    struct Servers;
+    impl<'de> serde::de::Visitor<'de> for Servers {
+        type Value = Vec<(String, Value)>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("an mcpServers object")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut entries = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            while let Some((name, server)) = map.next_entry::<String, Value>()? {
+                if !seen.insert(name.clone()) {
+                    return Err(serde::de::Error::custom(format!(
+                        "duplicate server {name:?}"
+                    )));
+                }
+                entries.push((name, server));
+            }
+            Ok(entries)
+        }
+    }
+    deserializer.deserialize_map(Servers)
+}
+
+fn mcp(folder: &Path) -> Result<Vec<(String, Value)>, String> {
+    let bytes = super::paths::document(folder, "mcp.json").map_err(|e| e.to_string())?;
+    // Check syntax first so malformed JSON cannot echo a partial field as a diagnostic.
+    serde_json::from_slice::<serde::de::IgnoredAny>(&bytes).map_err(|e| e.to_string())?;
+    let config: Mcp = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    if config.schema != MCP_SCHEMA {
+        return Err(format!("set $schema to {MCP_SCHEMA}"));
+    }
+    Ok(config.servers)
+}
+
+fn builtin(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "ticketd"
+            | "github"
+            | "notion"
+            | "linear"
+            | "atlassian"
+            | "jira"
+            | "confluence"
+            | "jira and confluence"
+            | "jira-and-confluence"
+    )
+}
