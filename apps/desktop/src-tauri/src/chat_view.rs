@@ -4007,13 +4007,33 @@ fn asking(chat: &Chat, live: &ChatLive, tracker: &Tracker, harness: &str) -> Vec
         .collect()
 }
 
+fn quota_ready(chat: &Chat, tracker: &Tracker, problem: Option<&Problem>, now: i64) -> bool {
+    if chat.archived || chat.trashed || chat.continue_at.is_some() {
+        return false;
+    }
+    if let Some(turn) = tracker.last_turn.as_ref()
+        && let Some(TurnEnding::Failed {
+            kind: ProblemKind::QuotaExhausted,
+            resets_at,
+            ..
+        }) = TurnEnding::of(turn)
+    {
+        return turn.position > chat.attention_dismissed_through
+            && resets_at.is_none_or(|reset| reset <= now);
+    }
+    problem.is_some_and(|problem| {
+        problem.kind == ChatProblemKind::UsageLimit
+            && problem.resets_at.is_none_or(|reset| reset <= now)
+    })
+}
+
 pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroundings) -> Summary {
     let first_change = tracker.first_change();
     let activity = activity(live, tracker);
-    let problem = problem(chat, live, tracker, around);
+    let mut problem = problem(chat, live, tracker, around);
     let harness = harness_name(&chat.harness);
     let asking = asking(chat, live, tracker, harness);
-    let status = attention::status(&Facts {
+    let mut status = attention::status(&Facts {
         asking: &asking,
         chat,
         harness,
@@ -4033,6 +4053,37 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         stopped_sub_agents: tracker.stopped_sub_agents(),
         background_tasks: &tracker.background_tasks,
     });
+    if status.rank == Rank::Idle
+        && quota_ready(
+            chat,
+            tracker,
+            problem.as_ref(),
+            chrono::Utc::now().timestamp(),
+        )
+    {
+        let quota = problem.get_or_insert_with(|| {
+            harness_problem(&chat.harness, ProblemKind::QuotaExhausted, None)
+        });
+        if quota.kind == ChatProblemKind::UsageLimit {
+            status.rank = Rank::Blocked;
+            status.word = "Usage limit reached".to_owned();
+            status.label = status.word.clone();
+            status.detail = None;
+            status.attention_turn = tracker
+                .last_turn
+                .as_ref()
+                .filter(|turn| {
+                    matches!(
+                        TurnEnding::of(turn),
+                        Some(TurnEnding::Failed {
+                            kind: ProblemKind::QuotaExhausted,
+                            ..
+                        })
+                    )
+                })
+                .map(|turn| turn.id.clone());
+        }
+    }
     let interruption = match tracker.last_turn.as_ref().and_then(TurnEnding::of) {
         _ if activity != "interrupted" => None,
         _ if live.stop == Some(StopState::Unconfirmed) => Some("unconfirmed"),
@@ -4271,6 +4322,23 @@ mod tests {
         let storage = state.storage_problem.unwrap();
         assert_eq!(storage.kind, ChatProblemKind::Failed);
         assert!(storage.message.unwrap().contains("Could not write history"));
+    }
+
+    #[test]
+    fn quota_attention_waits_for_the_reset_and_for_unscheduled_work() {
+        let mut chat = chat(None);
+        let tracker = Tracker::default();
+        let mut problem = super::Problem {
+            kind: ChatProblemKind::UsageLimit,
+            resets_at: Some(100),
+            ..super::Problem::default()
+        };
+        assert!(!super::quota_ready(&chat, &tracker, Some(&problem), 99));
+        assert!(super::quota_ready(&chat, &tracker, Some(&problem), 100));
+        problem.resets_at = None;
+        assert!(super::quota_ready(&chat, &tracker, Some(&problem), 99));
+        chat.continue_at = Some("2099-01-01T00:00:00Z".to_owned());
+        assert!(!super::quota_ready(&chat, &tracker, Some(&problem), 100));
     }
 
     fn chat(active_turn: Option<&str>) -> Chat {

@@ -72,15 +72,10 @@ export function attentionRows(
     string,
     Extract<TodayAttentionRow, { kind: "review" }>
   >();
-  const waitingChats = new Map(
-    attention.waitingChats.map((chat) => [chat.id, chat]),
-  );
-  for (const chat of attention.chats)
-    if (chat.problem === "usage_limit") waitingChats.set(chat.id, chat);
-  for (const chat of waitingChats.values()) {
+  for (const chat of attention.waitingChats) {
     if (chat.retention !== "active" || activeWork(chat, now)) continue;
     if (chat.problem && excludedProblems.has(chat.problem)) continue;
-    if (!chatNeedsYou(chat.status) && chat.problem !== "usage_limit") continue;
+    if (!chatNeedsYou(chat.status)) continue;
     if (asking(chat)) {
       const row = {
         key: `chat:${chat.id}`,

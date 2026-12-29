@@ -3879,8 +3879,8 @@ async fn a_typed_failure_notices_and_reported_settings_reach_a_view_opened_after
         submissions: Vec::new(),
     })
     .await;
-    // A usage limit ends by itself, so it waits for nobody.
-    assert_eq!(f.chats.overview().unwrap().needs_you, 0);
+    // With no reset time, the Chat needs a decision in the Inbox and on Today.
+    assert_eq!(f.chats.overview().unwrap().needs_you, 1);
 
     let (opened, _) = f.open(&id).await;
     let shown = opened.snapshot.chat.problem.unwrap();
@@ -3894,14 +3894,15 @@ async fn a_typed_failure_notices_and_reported_settings_reach_a_view_opened_after
     assert!(permissions.contains("model m-1") && permissions.contains("permission mode default"));
     assert_eq!(
         f.chats.overview().unwrap().needs_you,
-        0,
-        "nor does opening it"
+        1,
+        "opening the Chat keeps its unresolved quota row"
     );
     f.chats.close(opened.subscription);
 
     // A sign-in failure that stopped a turn keeps asking after it is seen.
     f.chats.send(&id, "again", SendMode::Auto).await.unwrap();
     settle().await;
+    assert_eq!(f.chats.overview().unwrap().needs_you, 0);
     f.emit(EventKind::TurnEnded {
         turn: NativeTurnId::new("turn-2"),
         outcome: TurnOutcome::Failed(problem(ProblemKind::LoginRequired)),
@@ -3920,10 +3921,16 @@ async fn a_typed_failure_notices_and_reported_settings_reach_a_view_opened_after
     assert_eq!(f.chats.overview().unwrap().needs_you, 1);
     let latest = f.core().chat_latest_turn(&id).unwrap().unwrap();
     f.chats
-        .dismiss_turn_attention(&id, latest.id)
+        .dismiss_turn_attention(&id, latest.id.clone())
         .await
         .unwrap();
     assert_eq!(f.chats.overview().unwrap().needs_you, 0);
+    f.chats
+        .change_turn_attention(&id, latest.id, Some(true))
+        .await
+        .unwrap();
+    assert_eq!(f.chats.overview().unwrap().needs_you, 1);
+    assert_eq!(f.chats.overview().unwrap().app_icon, 0);
 }
 
 #[tokio::test(start_paused = true)]

@@ -121,7 +121,7 @@ describe("Today attention precedence", () => {
     expect([...attentionTickets(rows[0]!)]).toEqual(["T-AB2"]);
   });
 
-  test("a usage limit needs you once its reset arrives or when the reset is unknown", () => {
+  test("takes usage-limit attention from the shared Inbox projection", () => {
     const limited = {
       ...chat("limited", "idle", "T-AB1"),
       problem: "usage_limit" as const,
@@ -130,15 +130,12 @@ describe("Today attention precedence", () => {
     expect(
       attentionRows(attention([], [], [opensLater]), day, now, () => false),
     ).toEqual([]);
-    const ready = attentionRows(
-      attention([], [], [opensLater]),
-      day,
-      now + 60_000,
-      () => false,
-    );
-    expect(ready[0]).toMatchObject({ key: "chat:limited" });
+    const ready = {
+      ...limited,
+      status: { ...limited.status, rank: "blocked" as const },
+    };
     expect(
-      attentionRows(attention([], [], [limited]), day, now, () => false)[0],
+      attentionRows(attention([], [ready]), day, now, () => false)[0],
     ).toMatchObject({ key: "chat:limited" });
   });
 });

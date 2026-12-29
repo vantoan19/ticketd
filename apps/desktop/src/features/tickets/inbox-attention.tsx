@@ -384,6 +384,19 @@ export function InboxAttentionProvider({
   );
   const { summaries, listError } = chatRead.state;
   const retryChat = useSteady(() => setChatAttempt((value) => value + 1));
+  const reachedQuota = (summaries?.active ?? [])
+    .filter(
+      (chat) =>
+        chat.problem === "usage_limit" &&
+        chat.status.rank === "idle" &&
+        chat.limit_resets_at !== undefined &&
+        chat.limit_resets_at * 1_000 <= now,
+    )
+    .map(({ id, limit_resets_at }) => `${id}:${limit_resets_at}`)
+    .join(",");
+  useEffect(() => {
+    if (reachedQuota) retryChat();
+  }, [reachedQuota, retryChat]);
   const chatList = useMemo(
     () => ({
       summaries,
