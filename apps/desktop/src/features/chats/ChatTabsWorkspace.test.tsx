@@ -932,7 +932,7 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
       const layout = document.querySelector(".chat-layout") as HTMLElement;
       resize(layout, 1400);
 
-      // Attachment link in response -> opens italic preview tab, keep it
+      // Attachment link in response -> opens preview tab, keep it
       const transcript = document.querySelector(".chat-scroll") as HTMLElement;
       await user.click(
         await within(transcript).findByRole("button", {
@@ -944,7 +944,9 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
         name: "Notes",
         selected: true,
       });
+      notesTab.focus();
       fireEvent.doubleClick(notesTab);
+      expect(document.activeElement).toBe(notesTab);
       expect(notesTab.closest(".tabs-tab")?.classList.contains("preview")).toBe(
         false,
       );
@@ -964,23 +966,36 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
 
       // Command output step inside Worked fold -> opens output tab
       const workedBtn = within(mainPane).getByRole("button", {
-        name: /Worked/i,
+        name: "Ran 1 command",
       });
       if (workedBtn.getAttribute("aria-expanded") !== "true") {
         await user.click(workedBtn);
       }
-      await user.click(
-        within(mainPane).getByRole("button", { name: "Ran Run unit tests" }),
-      );
-      await user.click(
-        within(mainPane).getByRole("button", { name: "Open in tab" }),
-      );
-      expect(
-        within(panel).getByRole("tab", { selected: true }).textContent,
-      ).toContain("npm test");
+      const commandClip = vi
+        .spyOn(HTMLElement.prototype, "scrollHeight", "get")
+        .mockReturnValue(320);
+      const commandViewport = vi
+        .spyOn(HTMLElement.prototype, "clientHeight", "get")
+        .mockReturnValue(200);
+      try {
+        await user.click(
+          within(mainPane).getByRole("button", { name: "Ran Run unit tests" }),
+        );
+        await user.click(
+          within(mainPane).getByRole("button", { name: "Open in tab" }),
+        );
+        expect(
+          within(panel).getByRole("tab", { selected: true }).textContent,
+        ).toContain("npm test");
+      } finally {
+        commandViewport.mockRestore();
+        commandClip.mockRestore();
+      }
 
       // Open diff from Details, add a review comment, verify ReviewBatchBar sends into Composer
-      await user.click(screen.getByRole("button", { name: /^Details/ }));
+      await user.click(
+        screen.getByRole("button", { name: /^Details/, pressed: false }),
+      );
       const details = await screen.findByRole("complementary", {
         name: "Chat details",
       });

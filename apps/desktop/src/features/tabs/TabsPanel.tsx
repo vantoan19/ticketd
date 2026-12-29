@@ -477,11 +477,15 @@ export function TabsPanel({
             const hasOthers = tabs.length > 1;
             const hasRight = index < tabs.length - 1;
             const previewHelp = tab.preview && presentation === "chat";
+            const fullTitle = tab.tooltip ?? tab.title;
+            // Keeping a Chat preview changes the tooltip but keeps the focused trigger.
             const tooltip = previewHelp ? (
               <>
-                <div>{tab.tooltip ?? tab.title}</div>
+                <div>{fullTitle}</div>
                 <div>{PREVIEW_HELP}</div>
               </>
+            ) : presentation === "chat" ? (
+              fullTitle
             ) : (
               tab.tooltip
             );
