@@ -102,6 +102,13 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
   Secret Service. For a pasted Linear key, the connector shows the verified
   account and workspace. Disconnect removes the local sign-in. A locked
   keychain can delay deletion of the unlinked key until startup.
+- **Reads in a Chat:** Agents can find and call reviewed Linear tools for
+  issues, comments, projects and teams without an approval. ticketd checks
+  the saved connection and live tool before each read. A missing or ended
+  sign-in offers a recovery action in the Chat. An ended sign-in also appears
+  at the top of Settings › Plugins. Chat Steps show the service and read
+  outcome. Service replies are data and cannot authorize a call or change a
+  choice.
 - **Portability:** Connector credentials and sign-in details stay out of sync,
   exports and portable backups. Local safety snapshots may retain references
   and sign-in details. The key stays in the credential store. Restoring a

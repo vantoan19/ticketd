@@ -171,6 +171,24 @@ test.each([
   ).toBeTruthy();
 });
 
+test("an ended Linear sign-in can be renewed from the top of Plugins", async () => {
+  vi.mocked(invoke).mockResolvedValueOnce([
+    github,
+    { ...linear, status: "sign_in_again" },
+  ]);
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  const action = await screen.findByRole("button", { name: "Sign in again" });
+  const directory = screen.getByRole("list", { name: "Connectors" });
+  expect(
+    action.compareDocumentPosition(directory) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  fireEvent.click(action);
+  expect(
+    screen.getByRole("dialog", { name: "Sign in again to Linear" }),
+  ).toBeTruthy();
+});
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason: unknown) => void;

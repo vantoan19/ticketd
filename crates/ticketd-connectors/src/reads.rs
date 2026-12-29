@@ -386,10 +386,15 @@ impl ReadBroker {
             let permit = permit.clone();
             discoveries.spawn(async move { server.discover(&permit).await });
         }
-        let mut matches: Vec<_> = self.changes.tools().into_iter().filter_map(|tool| {
-            let score = matches_query(&tool, &query);
-            (score > 0 || query.is_empty()).then_some((score, tool))
-        }).collect();
+        let mut matches: Vec<_> = self
+            .changes
+            .tools()
+            .into_iter()
+            .filter_map(|tool| {
+                let score = matches_query(&tool, &query);
+                (score > 0 || query.is_empty()).then_some((score, tool))
+            })
+            .collect();
         let mut failure = None;
         while let Some(result) = discoveries.join_next().await {
             match result {

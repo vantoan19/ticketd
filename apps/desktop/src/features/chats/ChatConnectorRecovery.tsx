@@ -36,7 +36,10 @@ export function ChatConnectorRecovery({
     try {
       const connectors = await pluginsClient.list();
       const connector = connectors.find(({ id }) => id === linear.id);
-      if (connector?.status === "connected" || connector?.status === "session_only") {
+      if (
+        connector?.status === "connected" ||
+        connector?.status === "session_only"
+      ) {
         showConnected();
       } else if (connector) {
         setDialog({ connector, open: true });
@@ -59,9 +62,14 @@ export function ChatConnectorRecovery({
   }
 
   return (
-    <div className="chat-connector-recovery">
+    <div className="ms-6">
       {connected && !dialog ? (
-        <p className="text-sm text-muted-foreground" role="status" tabIndex={-1} ref={connectedMessage}>
+        <p
+          className="text-sm text-muted-foreground"
+          role="status"
+          tabIndex={-1}
+          ref={connectedMessage}
+        >
           Connected to Linear. Ask your agent to continue when you’re ready.
         </p>
       ) : (

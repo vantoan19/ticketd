@@ -1,5 +1,7 @@
 //! Durable ownership of a connector change, independent of the command awaiting it.
 
+use std::borrow::Cow;
+
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
@@ -121,11 +123,11 @@ pub enum ChangeEnd {
         truncated: bool,
     },
     NotMade {
-        why: &'static str,
+        why: Cow<'static, str>,
         next: &'static str,
     },
     NotConfirmed {
-        why: &'static str,
+        why: Cow<'static, str>,
     },
 }
 
@@ -355,7 +357,7 @@ struct Terminal {
     answer: Option<String>,
     link: Option<String>,
     truncated: bool,
-    why: Option<&'static str>,
+    why: Option<Cow<'static, str>>,
     next: Option<&'static str>,
 }
 
@@ -366,7 +368,7 @@ impl Terminal {
             answer: None,
             link: None,
             truncated: false,
-            why: Some(APPROVAL_WHY),
+            why: Some(APPROVAL_WHY.into()),
             next: Some(UNKNOWN_NEXT),
         }
     }
@@ -444,7 +446,7 @@ fn finish(db: &Connection, id: &str, end: &Terminal) -> Result<(), Error> {
         connector,
         tool,
         target,
-        why: end.why.map(str::to_owned),
+        why: end.why.as_ref().map(ToString::to_string),
         recovery: None,
     };
     crate::chats::observe(
@@ -470,7 +472,7 @@ fn finish(db: &Connection, id: &str, end: &Terminal) -> Result<(), Error> {
         "Connector change ({}) at {}: {label}. {}",
         step.connector,
         step.target,
-        end.why.unwrap_or_default()
+        end.why.as_deref().unwrap_or_default()
     );
     db.execute(
         "INSERT INTO chat_later_notes VALUES (?1, ?2, ?3)",
@@ -490,15 +492,15 @@ fn recover(db: &Connection, restored: bool) -> Result<(), Error> {
     for (id, state) in open {
         let end = if restored {
             ChangeEnd::NotConfirmed {
-                why: "The backup was saved before this change finished.",
+                why: "The backup was saved before this change finished.".into(),
             }
         } else if state == "sending" {
             ChangeEnd::NotConfirmed {
-                why: "ticketd closed before this change was confirmed.",
+                why: "ticketd closed before this change was confirmed.".into(),
             }
         } else {
             ChangeEnd::NotMade {
-                why: "ticketd closed before sending this change.",
+                why: "ticketd closed before sending this change.".into(),
                 next: "Open the Workspace and make a new call if needed.",
             }
         };

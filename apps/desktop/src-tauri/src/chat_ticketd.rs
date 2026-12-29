@@ -109,7 +109,9 @@ pub fn connector_call(step: ticketd_core::connector_calls::CallStep, change: boo
         connector: Some(step.connector),
         recovery: step.recovery.map(|recovery| match recovery {
             ticketd_core::connector_calls::ReadRecovery::Connect => ConnectorRecovery::Connect,
-            ticketd_core::connector_calls::ReadRecovery::SignInAgain => ConnectorRecovery::SignInAgain,
+            ticketd_core::connector_calls::ReadRecovery::SignInAgain => {
+                ConnectorRecovery::SignInAgain
+            }
         }),
     }
 }
@@ -322,7 +324,7 @@ pub fn sentences_with_output(calls: &[Vec<String>], output: Option<&str>) -> Opt
                 .unwrap_or_else(|| Call {
                     verb: "run",
                     connector: None,
-        recovery: None,
+                    recovery: None,
                     words: vec![code(&ticketd_chat_host::step_kind::ticketd_command(args))],
                 })
         })

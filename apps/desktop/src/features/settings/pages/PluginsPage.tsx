@@ -104,14 +104,16 @@ export function PluginsPage({
   return (
     <>
       <SettingsPage {...sectionMeta("plugins")} hidden={Boolean(detail)}>
-        {connectors?.filter((connector) => connector.status === "sign_in_again").map((connector) => (
-          <ConnectorRecoveryCard
-            key={connector.id}
-            connector={connector}
-            recovery="sign_in_again"
-            onConnect={(button) => openDialog(connector, "connect", button)}
-          />
-        ))}
+        {connectors
+          ?.filter((connector) => connector.status === "sign_in_again")
+          .map((connector) => (
+            <ConnectorRecoveryCard
+              key={connector.id}
+              connector={connector}
+              recovery="sign_in_again"
+              onConnect={(button) => openDialog(connector, "connect", button)}
+            />
+          ))}
         {connectors && !connectors.some(hasSavedSignIn) && <PluginsPicture />}
         <SettingsSection
           title="Connectors"

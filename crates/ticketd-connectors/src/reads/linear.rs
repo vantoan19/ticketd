@@ -34,6 +34,7 @@ pub const CONNECTOR: &str = "linear";
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_PAGES: usize = 16;
 const MAX_TOOLS: usize = 2048;
+const MAX_INVENTORY_BYTES: usize = 2 * 1024 * 1024;
 const MAX_RESPONSE: usize = 16 * 1024 * 1024;
 
 struct KnownRead {
@@ -163,17 +164,33 @@ impl LinearRead {
             if !tools.iter().all(|tool| safe_value(tool, secret, previous)) {
                 return Err(withheld().into());
             }
-            Ok((line, reviewed(&credentials, tools)))
+            Ok::<_, Fault>((line, reviewed(&credentials, tools)))
         })
         .await
         .map_err(|_| discovery_timeout())??;
         let outcome = if let Some(call) = call {
-            dispatch(&line, visible, call, secret, previous).await
+            tokio::select! {
+                biased;
+                result = watch_binding(&credentials, permit) => Err(result.into()),
+                result = dispatch(&line, visible, call, secret, previous) => result,
+            }
         } else {
             Ok(Outcome::Tools(visible))
         };
         // Cleanup has its own SDK deadline and must never turn a successful result into a failure.
         let _ = line.cancel().await;
+        if outcome.is_ok() {
+            permit.check()?;
+            let current = tokio::task::spawn_blocking(move || credentials.check_current())
+                .await
+                .map_err(|_| unavailable())?;
+            current.map_err(|error| match error {
+                ConnectorCredentialError::SignInAgain | ConnectorCredentialError::Disconnected => {
+                    connection_changed()
+                }
+                other => credential_error(other),
+            })?;
+        }
         outcome
     }
 
@@ -281,6 +298,35 @@ impl ReadServer for LinearRead {
     }
 }
 
+async fn watch_binding(credentials: &Arc<LinearCredentials>, permit: &ReadPermit) -> ReadError {
+    // Renewal preserves the binding revision, so it does not end a line already
+    // in use. Disconnect and replacement end it even while waiting for a reply.
+    loop {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        if let Err(error) = permit.check() {
+            return error;
+        }
+        let credentials = credentials.clone();
+        match tokio::task::spawn_blocking(move || credentials.check_current()).await {
+            Ok(Err(
+                ConnectorCredentialError::SignInAgain | ConnectorCredentialError::Disconnected,
+            )) => {
+                return connection_changed();
+            }
+            Ok(_) => {}
+            Err(_) => return unavailable(),
+        }
+    }
+}
+
+fn connection_changed() -> ReadError {
+    ReadError {
+        code: "connection_changed",
+        why: "The Linear connection changed during this read.".into(),
+        next: "Check the Plugins page and use --again to request another read.",
+    }
+}
+
 async fn load_credential(
     credentials: Arc<LinearCredentials>,
     refused: Option<Arc<ConnectorCredential>>,
@@ -310,6 +356,7 @@ impl ClientHandler for InventoryClient {
 async fn inventory(line: &RunningService<RoleClient, InventoryClient>) -> Result<Vec<Tool>, Fault> {
     let mut cursor = None;
     let mut tools = Vec::new();
+    let mut bytes = 0;
     for _ in 0..MAX_PAGES {
         let params = cursor
             .take()
@@ -318,6 +365,13 @@ async fn inventory(line: &RunningService<RoleClient, InventoryClient>) -> Result
         if page.tools.len() > MAX_TOOLS - tools.len() {
             return Err(unexpected().into());
         }
+        let size = serde_json::to_vec(&page.tools)
+            .map_err(|_| unexpected())?
+            .len();
+        if size > MAX_INVENTORY_BYTES - bytes {
+            return Err(unexpected().into());
+        }
+        bytes += size;
         tools.extend(page.tools);
         cursor = page.next_cursor;
         if cursor.is_none() {
@@ -371,8 +425,15 @@ async fn dispatch(
     if !safe_value(&input, secret, previous) {
         return Err(withheld().into());
     }
-    let validator = jsonschema::validator_for(&tool.input).map_err(|_| changed())?;
-    if !validator.is_valid(&input) {
+    let schema = tool.input.clone();
+    let valid = tokio::task::spawn_blocking(move || {
+        jsonschema::validator_for(&schema)
+            .map(|validator| validator.is_valid(&input))
+            .map_err(|_| changed())
+    })
+    .await
+    .map_err(|_| unavailable())??;
+    if !valid {
         return Err(ReadError::invalid(
             "The input does not match the reviewed Linear tool schema.",
         )
@@ -629,3 +690,6 @@ fn discovery_timeout() -> ReadError {
         next: "Check the service and use --again to request another read.",
     }
 }
+
+#[cfg(test)]
+mod tests;

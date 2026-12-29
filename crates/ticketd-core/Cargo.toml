@@ -48,6 +48,8 @@ ts-rs = { workspace = true, optional = true }
 desktop-bindings = ["dep:ts-rs", "ticketd-source-sdk/desktop-bindings"]
 # Gives every new Workspace the device code KQ. For tests only: see src/device.rs.
 test-device-code = []
+# Installs a memory keychain only for an explicitly opened synthetic session.
+test-connector-keys = []
 # Builds the in-memory storage that sync tests run against. For tests only.
 fake-remote = []
 # Adds `Workspace::open_with_lock_waits`. For tests only; changes no default.
