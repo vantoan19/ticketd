@@ -79,27 +79,29 @@ pub struct TodayChatStart {
 }
 
 impl Workspace {
-    pub fn today_reply_pending(&self, row: &str, ended_at: &str) -> Result<bool, Error> {
+    /// Keep replies available to the live ticket projection while today's automatic tick can
+    /// be withdrawn by reopening the ticket.
+    pub fn today_reply_available(&self, row: &str, ended_at: &str) -> Result<bool, Error> {
         let Some(todo) =
             super::load_todo(&self.connection, row)?.filter(|todo| todo.deleted_at.is_none())
         else {
             return Ok(false);
         };
         let source = self.today_source(&todo.target)?;
-        if source.missing
-            || source.trashed
-            || source.archived
-            || source.status.is_some_and(|status| {
-                !matches!(status, crate::Status::Todo | crate::Status::InProgress)
-            })
-        {
+        if source.missing || source.trashed || source.archived {
             return Ok(false);
         }
+        let today = if source.status.is_some() {
+            Some(self.today_day(chrono::Local::now())?.to_string())
+        } else {
+            None
+        };
         Ok(!self.connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM today_ticks WHERE todo_id = ?1
                AND json_extract(payload, '$.done') = 1
+               AND (day IS NOT ?3 OR COALESCE(json_extract(payload, '$.automatic'), 0) = 0)
                AND julianday(json_extract(payload, '$.updated_at')) >= julianday(?2))",
-            params![row, ended_at],
+            params![row, ended_at, today],
             |row| row.get::<_, bool>(0),
         )?)
     }
