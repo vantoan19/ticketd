@@ -139,3 +139,25 @@ describe("Today attention precedence", () => {
     ).toMatchObject({ key: "chat:limited" });
   });
 });
+test("keeps a delegated answer after reading it, then lets it age out", () => {
+  const completed = {
+    ...chat("answer", "idle", "T-AB1"),
+    today_todo_id: "delegated",
+    today_answer: {
+      turn: "answer-turn",
+      ended_at: earlier,
+      background_failed: true,
+    },
+    tickets: [{ reference: "T-AB1", status: "In progress" }],
+  };
+  const ordinary = { ...completed, id: "unassigned", today_todo_id: undefined };
+  const model = attention([], [], [completed, ordinary]);
+  expect(
+    attentionRows(model, day, now, () => false).map(({ key }) => key),
+  ).toEqual(["chat:answer"]);
+  expect(attentionRows(model, day, now + 7 * 86_400_000, () => false)).toEqual(
+    [],
+  );
+  completed.tickets[0]!.status = "Done";
+  expect(attentionRows(model, day, now, () => false)).toEqual([]);
+});

@@ -10,7 +10,7 @@ export type ProfileTab = (typeof PROFILE_TABS)[number];
 
 export type AgentRoute =
   | { page: "directory" }
-  | { page: "new" }
+  | { page: "new"; planning?: boolean }
   /** Every change an Agent suggested that waits for the person. */
   | { page: "suggestions" }
   /** Requests from every Agent, or from one, with one of them open. */
@@ -26,9 +26,10 @@ export type OpenAgents = (route: AgentRoute) => void;
 export function agentRouteKey(route: AgentRoute): string {
   switch (route.page) {
     case "directory":
-    case "new":
     case "suggestions":
       return route.page;
+    case "new":
+      return route.planning ? "new/today" : "new";
     case "requests":
       return ["requests", route.agentId ?? "", route.requestId ?? ""].join("/");
     case "profile":
@@ -40,7 +41,9 @@ export function agentRouteKey(route: AgentRoute): string {
 
 export function agentRouteOf(key: string | null): AgentRoute {
   const [page, first, second] = (key ?? "").split("/");
-  if (page === "new" || page === "suggestions") return { page };
+  if (page === "new")
+    return { page, ...(first === "today" && { planning: true }) };
+  if (page === "suggestions") return { page };
   if (page === "requests")
     return {
       page,

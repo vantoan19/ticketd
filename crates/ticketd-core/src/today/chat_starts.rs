@@ -41,6 +41,7 @@ impl Workspace {
         let todo = self.find_todo(row)?;
         let source = self.today_source(&todo.target)?;
         if let Some(owner) = &todo.delegation
+            && !owner.answered
             && owner.device_id != workspace_generation(&self.connection)?
         {
             return Err(invalid(
@@ -143,6 +144,84 @@ impl Workspace {
         rows.collect::<Result<_, _>>().map_err(Error::from)
     }
 
+    /// A stopped Chat may not have spoken and therefore may never appear in the Chat list.
+    pub fn settle_stopped_today_delegations(&mut self) -> Result<bool, Error> {
+        let rows = {
+            let mut statement = self.connection.prepare_cached(
+                "SELECT start.todo_id, start.chat_id FROM today_chat_starts start
+                 JOIN today_todos todo ON todo.id = start.todo_id
+                 JOIN chat_turns turn ON turn.position = (
+                     SELECT latest.position FROM chat_turns latest WHERE latest.chat_id = start.chat_id
+                     ORDER BY latest.position DESC LIMIT 1
+                 ) AND turn.chat_id = start.chat_id
+                 WHERE turn.ending = 'stopped_by_person'
+                   AND json_extract(todo.payload, '$.delegation.device_id') = ?1
+                   AND json_extract(todo.payload, '$.deleted_at') IS NULL",
+            )?;
+            let device = workspace_generation(&self.connection)?;
+            statement
+                .query_map([device], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let mut changed = false;
+        for (row, chat) in rows {
+            changed |= self.settle_today_delegation(&row, &chat, None, true)?;
+        }
+        Ok(changed)
+    }
+
+    /// Publish only the current local start’s outcome, keeping Chat data on this device.
+    pub fn settle_today_delegation(
+        &mut self,
+        row: &str,
+        chat_id: &str,
+        answer_turn: Option<&str>,
+        stopped: bool,
+    ) -> Result<bool, Error> {
+        self.in_write_scope(|workspace| {
+            let newest: Option<String> = workspace.connection.query_row(
+                "SELECT chat_id FROM today_chat_starts WHERE todo_id = ?1 AND chat_id IS NOT NULL ORDER BY rowid DESC LIMIT 1",
+                [row],
+                |stored| stored.get(0),
+            ).optional()?;
+            if newest.as_deref() != Some(chat_id) {
+                return Ok(false);
+            }
+            let Some(todo) = super::load_todo(&workspace.connection, row)?.filter(|todo| todo.deleted_at.is_none()) else {
+                return Ok(false);
+            };
+            let Some(mut owner) = todo.delegation else {
+                return Ok(false);
+            };
+            if owner.device_id != workspace_generation(&workspace.connection)? {
+                return Ok(false);
+            }
+            let chat = workspace.chat(chat_id)?;
+            let turn = workspace.chat_latest_turn(chat_id)?;
+            let returned = chat.trashed || (stopped && chat.active_turn.is_none()
+                && turn.as_ref().is_some_and(|turn| turn.ending.as_deref() == Some("stopped_by_person")));
+            let answered = !returned && answer_turn.is_some_and(|id| {
+                chat.active_turn.is_none() && turn.as_ref().is_some_and(|turn| turn.id == id)
+            });
+            if !returned && !answered && chat.active_turn.is_none() {
+                return Ok(false);
+            }
+            if !returned && owner.answered == answered {
+                return Ok(false);
+            }
+            owner.answered = answered;
+            workspace.write(None, WriteRequest::Today {
+                action: TodayAction::Delegate {
+                    row: row.to_owned(),
+                    delegation: (!returned).then_some(owner),
+                },
+            })?;
+            Ok(true)
+        })
+    }
+
     pub fn record_today_delegation(
         &mut self,
         request: Uuid,
@@ -157,6 +236,7 @@ impl Workspace {
             device_label: crate::sync::known_desktop_name(&self.connection)?
                 .unwrap_or_else(|| "This computer".into()),
             since: provenance::now(&self.connection)?,
+            answered: false,
         };
         // A retry must preserve the original time of delegation.
         if self

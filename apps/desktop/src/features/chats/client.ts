@@ -262,6 +262,13 @@ export const chatSummarySchema = z.object({
   turn_running: z.boolean().optional(),
   tracked_main_turn: z.boolean().optional(),
   today_todo_id: z.string().optional(),
+  today_answer: z
+    .object({
+      turn: z.string(),
+      ended_at: z.string(),
+      background_failed: z.boolean(),
+    })
+    .optional(),
   planning: z.boolean().optional(),
   started_agent_name: z.string().nullish(),
   first_ticket_title: z.string().nullish(),

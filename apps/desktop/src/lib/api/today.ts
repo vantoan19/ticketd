@@ -25,6 +25,7 @@ const delegationSchema = lazySchema(() =>
     agent_label: z.string(),
     device_id: z.string(),
     device_label: z.string(),
+    answered: z.boolean().optional(),
     since: z.string(),
   }),
 );
@@ -99,7 +100,13 @@ const listSchema = lazySchema(() =>
     device_label: z.string().nullable().optional(),
     ticket_work: z.array(ticketWorkSchema).optional(),
     completed_tickets: z
-      .array(z.object({ reference: z.string(), title: z.string() }))
+      .array(
+        z.object({
+          reference: z.string(),
+          title: z.string(),
+          agent: z.string().nullish(),
+        }),
+      )
       .optional(),
     rows: z.array(rowSchema),
   }),
@@ -203,6 +210,8 @@ const planningSettingsSchema = lazySchema(() =>
     weekday: z.boolean(),
     weekday_minute: z.number().int(),
     hidden: z.boolean(),
+    start_on_today: z.boolean().optional(),
+    migration_hint_day: z.string().nullable().optional(),
   }),
 );
 const planningViewSchema = lazySchema(() =>
@@ -286,6 +295,14 @@ export const planningClient = {
   async settings(settings?: PlanningSettings) {
     return planningSettingsSchema.parse(
       await invoke("today_planning_settings", { settings }),
+    );
+  },
+  async migrationHint(dismiss = false) {
+    return planningSettingsSchema.parse(
+      await invoke("today_planning_settings", {
+        prepareHint: !dismiss,
+        dismissHint: dismiss,
+      }),
     );
   },
   async start(temporaryHelper?: TodayRecipient) {

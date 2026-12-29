@@ -553,3 +553,228 @@ test("counts and opens an unlisted ticket completed today", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Print labels" }));
   expect(open).toHaveBeenCalledWith("T-AB42");
 });
+
+test("keeps focus on a working Chat when another Chat is added ahead of it", async () => {
+  const day = "2026-12-29";
+  const recent = "2026-12-29T09:30:00Z";
+  bridge.list.mockResolvedValue({ day, rows: [] });
+  const first = {
+    id: "first",
+    title: "Print labels",
+    harness_name: "Codex",
+    retention: "active",
+    activity: "working",
+    needs_you: false,
+    muted: false,
+    created_at: recent,
+    updated_at: recent,
+    tickets: [{ reference: "T-AB42", status: "In progress" }],
+    status: { rank: "working", unseen: false, word: "Working" },
+  } as const;
+  const model: Attention = {
+    chats: [{ ...first, tickets: [...first.tickets] }],
+    waitingChats: [],
+    entries: [],
+    loading: false,
+    error: null,
+    needsCount: 0,
+    statuses: new Map(),
+    reminders: new Map(),
+    latestStatusChanges: new Map(),
+    reload() {},
+  };
+  const widget = (value: Attention) => (
+    <InboxAttentionContext value={value}>
+      <Today />
+    </InboxAttentionContext>
+  );
+  const view = render(widget(model), { wrapper: TestReads });
+  const working = within(
+    await screen.findByRole("list", { name: "Working now" }),
+  );
+  const selected = working.getByRole("button", { name: "Print labels" });
+  act(() => selected.focus());
+  view.rerender(
+    widget({
+      ...model,
+      chats: [
+        ...model.chats,
+        {
+          ...first,
+          id: "next",
+          title: "Check output",
+          harness_name: "Claude Code",
+          created_at: "2026-12-29T09:35:00Z",
+          tickets: [...first.tickets],
+        },
+      ],
+    }),
+  );
+  expect(working.getAllByRole("listitem")).toHaveLength(2);
+  expect(working.getByRole("button", { name: "Check output" })).toBeTruthy();
+  expect(document.activeElement).toBe(selected);
+  expect(working.getAllByRole("listitem")[0]?.contains(selected)).toBe(true);
+});
+
+test("offers the chooser beside quick add and moves a collapsed to-do directly to tomorrow", async () => {
+  const day = "2026-12-29";
+  const words = "Call the framer";
+  bridge.list.mockResolvedValue({
+    day,
+    rows: [
+      {
+        todo: {
+          id: "f",
+          target: { type: "text", words },
+          bucket: { date: day },
+          origin: { actor: null },
+          note: null,
+        },
+        source: { title: words },
+        tick: null,
+      },
+    ],
+  });
+  render(<Today />, { wrapper: TestReads });
+  const field = await screen.findByRole("textbox", { name: "Add a to-do" });
+  expect(
+    within(field.closest("form")!).getByRole("button", {
+      name: "Choose tickets",
+    }),
+  ).toBeTruthy();
+  bridge.list.mockResolvedValue({ day, rows: [] });
+  await act(async () =>
+    fireEvent.click(
+      screen.getByRole("button", { name: "Do Call the framer tomorrow" }),
+    ),
+  );
+  expect(bridge.write.mock.calls[0]?.[0]).toEqual({
+    operation: "change",
+    row: "f",
+    day: { date: "2026-12-30" },
+  });
+});
+
+test("queues a message from a working row after the Undo window", async () => {
+  const time = "2026-12-29T09:30:00Z";
+  bridge.list.mockResolvedValue({ day: "2026-12-29", rows: [] });
+  const running = {
+    id: "working-chat",
+    title: "Check the receipts",
+    today_todo_id: "delegated",
+    harness_name: "Codex",
+    retention: "active",
+    activity: "working",
+    needs_you: false,
+    muted: false,
+    created_at: time,
+    updated_at: time,
+    tickets: [],
+    status: { rank: "working", unseen: false, word: "Working" },
+  } as const;
+  const inbox: Attention = {
+    chats: [{ ...running, tickets: [] }],
+    waitingChats: [],
+    entries: [],
+    loading: false,
+    error: null,
+    needsCount: 0,
+    statuses: new Map(),
+    reminders: new Map(),
+    latestStatusChanges: new Map(),
+    reload() {},
+  };
+  const queue = vi.fn(async () => {});
+  const send = vi.fn(async () => {});
+  const stop = vi.fn(() => new Promise<void>(() => {}));
+  render(
+    <ChatClientContext
+      value={{
+        ...unavailableChatClient,
+        harnesses: async () => [],
+        queue,
+        send,
+        stop,
+      }}
+    >
+      <InboxAttentionContext value={inbox}>
+        <Today />
+      </InboxAttentionContext>
+    </ChatClientContext>,
+    { wrapper: TestReads },
+  );
+  fireEvent.click(await screen.findByRole("button", { name: running.title }));
+  const message = screen.getByRole("textbox", { name: "Message Codex" });
+  vi.useFakeTimers();
+  try {
+    fireEvent.change(message, { target: { value: "Check May as well" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4_999);
+    });
+    expect(queue).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    });
+    expect((message as HTMLTextAreaElement).value).toBe("Check May as well");
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(queue).toHaveBeenCalledExactlyOnceWith(
+      running.id,
+      "Check May as well",
+    );
+    fireEvent.change(message, {
+      target: { value: "Use the corrected invoice" },
+    });
+    fireEvent.keyDown(message, { key: "Enter", ctrlKey: true });
+    await act(async () => {});
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      running.id,
+      "Use the corrected invoice",
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Stop " + running.title }),
+    );
+    expect(stop).toHaveBeenCalledExactlyOnceWith(running.id);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(screen.getByText(/Hasn’t confirmed that it stopped/)).toBeTruthy();
+    expect(
+      screen.getAllByRole("button", { name: "Open Chat" }).length,
+    ).toBeGreaterThan(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+test("returns an answered delegation from the other computer to the to-do list", async () => {
+  bridge.list.mockResolvedValue({
+    day: "2026-12-29",
+    device_id: "laptop",
+    rows: [
+      {
+        todo: {
+          id: "remote",
+          target: { type: "text", words: "Check receipts" },
+          bucket: { date: "2026-12-29" },
+          origin: {},
+          delegation: {
+            agent_label: "Reviewer",
+            device_id: "studio",
+            device_label: "Studio Mac",
+            since: "2026-12-29T09:30:00Z",
+            answered: true,
+          },
+        },
+        source: { title: "Check receipts" },
+        tick: null,
+      },
+    ],
+  });
+  render(<Today />, { wrapper: TestReads });
+  const todos = await screen.findByRole("list", { name: "To-dos" });
+  expect(within(todos).getByText("Answer on Studio Mac")).toBeTruthy();
+  expect(screen.queryByRole("list", { name: "Working now" })).toBeNull();
+});

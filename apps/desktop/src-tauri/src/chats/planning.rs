@@ -288,6 +288,8 @@ impl Chats {
             };
             let state = match result {
                 Ok(TurnEnd::Finished) => "finished",
+                Ok(TurnEnd::Stopped(Some(ticketd_chat_host::StopReason::Quit)))
+                | Err(HostError::Quitting) => "interrupted",
                 Ok(TurnEnd::TakenOver | TurnEnd::Stopped(_)) => "stopped",
                 Err(HostError::Harness(problem)) if problem.kind == ProblemKind::QuotaExhausted => {
                     "limit"

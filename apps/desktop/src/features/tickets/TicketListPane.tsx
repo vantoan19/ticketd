@@ -448,10 +448,11 @@ function TicketListBody({
     menu: filtersMenu,
   };
   const anchorReference = selected ?? selectedOverride;
+  const allTickets = !trash && navigation.project === "all" && !navigation.plan;
   const availabilityShortcuts = !trash &&
-    navigation.kind === "all" &&
+    (allTickets || navigation.kind === "all") &&
     !navigation.plan &&
-    !bare && (
+    (!bare || (allTickets && Boolean(workspace.queueCounts?.total))) && (
       <div
         role="group"
         aria-label="Availability"
@@ -459,7 +460,22 @@ function TicketListBody({
       >
         {(
           [
-            { name: "Ready", icon: "CirclePlay", count: workspace.readyCount },
+            {
+              name: "Ready",
+              icon: "CirclePlay",
+              count: allTickets
+                ? (workspace.queueCounts?.ready ?? workspace.readyCount)
+                : workspace.readyCount,
+            },
+            ...(allTickets
+              ? ([
+                  {
+                    name: "In progress",
+                    icon: "CircleDot",
+                    count: workspace.queueCounts?.in_progress,
+                  },
+                ] as const)
+              : []),
             {
               name: "Blocked",
               icon: "LockKeyhole",
@@ -467,7 +483,10 @@ function TicketListBody({
             },
           ] as const
         ).map(({ name, icon, count }) => {
-          const pressed = availability === name;
+          const pressed =
+            name === "In progress"
+              ? navigation.kind === "progress"
+              : availability === name;
           return (
             <Button
               key={name}
@@ -480,7 +499,17 @@ function TicketListBody({
               }
               aria-pressed={pressed}
               onClick={() => {
-                workspace.setAvailability(pressed ? "" : name);
+                if (allTickets && name !== "Blocked") {
+                  workspace.scope(
+                    pressed ? "all" : name === "Ready" ? "ready" : "progress",
+                  );
+                  if (pressed) workspace.setAvailability("");
+                  return;
+                }
+                if (allTickets && navigation.kind !== "all")
+                  workspace.scope("all");
+                if (name !== "In progress")
+                  workspace.setAvailability(pressed ? "" : name);
                 resetPaging();
               }}
             >
@@ -648,7 +677,7 @@ function TicketListBody({
       {planHeader}
       {!scopedPlan && (
         <PaneHeader
-          title={scopeName}
+          title={allTickets ? "All tickets" : scopeName}
           titleId="tickets-heading"
           variant={availabilityShortcuts ? "responsive" : "default"}
           leadingActions={availabilityShortcuts}

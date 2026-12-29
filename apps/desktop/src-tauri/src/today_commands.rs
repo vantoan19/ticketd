@@ -199,13 +199,24 @@ fn today_planning(
 #[tauri::command]
 fn today_planning_settings(
     settings: Option<ticketd_core::today::PlanningSettings>,
+    prepare_hint: Option<bool>,
+    dismiss_hint: Option<bool>,
 ) -> Result<ticketd_core::today::PlanningSettings, BridgeFailure> {
     let mut workspace = open_workspace()?;
-    if let Some(settings) = settings {
+    let mut current = workspace.planning_settings()?;
+    if let Some(mut settings) = settings {
+        settings.migration_hint_day = current.migration_hint_day;
         workspace.set_planning_settings(&settings)?;
         crate::wake::CHANGED.notify();
+        current = settings;
+    } else if dismiss_hint.unwrap_or(false) {
+        current.migration_hint_day = Some(String::new());
+        workspace.set_planning_settings(&current)?;
+    } else if prepare_hint.unwrap_or(false) && current.migration_hint_day.is_none() {
+        current.migration_hint_day = Some(workspace.today_day(Local::now())?.to_string());
+        workspace.set_planning_settings(&current)?;
     }
-    Ok(workspace.planning_settings()?)
+    Ok(current)
 }
 
 #[tauri::command]

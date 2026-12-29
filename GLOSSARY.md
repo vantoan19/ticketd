@@ -202,7 +202,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 ### Today
 
-**Today** is the daily work list. Its day starts at 04:00 on the local computer.
+**Today** is the daily work list and the first Destination. Its day starts at 04:00 on the local computer. **Ready** and **In progress** are counted filters of All tickets.
 
 A **to-do** is a dated or Later item on that list. It can contain the person's own words or point to an existing record.
 
@@ -213,6 +213,8 @@ A **to-do** is a dated or Later item on that list. It can contain the person's o
 **Planning turn** is a request in a Planning Chat. The person can write to change the list. A suggestion turn started by ticketd can offer suggestions and ask for clarification.
 
 **Working now** shows active agent work on Today. One Chat has one row even when it covers several tickets. Work on another computer names the computer and uses the last activity ticketd knows about.
+
+A **delegated answer** is a completed Chat turn from work given away on Today, or from a Chat that started its own ticket work. It waits on Today while the ticket or to-do is open. On another computer the list shows where the answer arrived.
 
 **Past** shows days with completed work. **Upcoming** shows work scheduled for future Today days. **Later** holds to-dos without a day.
 

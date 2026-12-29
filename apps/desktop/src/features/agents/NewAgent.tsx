@@ -12,6 +12,7 @@ import { AgentFace } from "@/features/agents/AgentFace";
 import { AgentPage } from "@/features/agents/AgentPage";
 import {
   agentsClient,
+  type Agent,
   type AgentChanges,
   type AgentTemplate,
 } from "@/features/agents/client";
@@ -76,15 +77,21 @@ type Held = typeof EMPTY;
 export function NewAgent({
   projects,
   go,
+  onPlanningAgent,
 }: {
   projects?: readonly Project[] | undefined;
   go: OpenAgents;
+  onPlanningAgent?: ((agent: Agent) => Promise<void>) | undefined;
 }) {
   const client = useChatClient();
   const [templates, setTemplates] = useState<AgentTemplate[]>([]);
   const [unread, setUnread] = useState<FailureDescription>();
   const [held, hold] = useKept(DRAFT_KEY, EMPTY);
   const [drafting, setDrafting] = useState(false);
+  const [selection, setSelection] = useState<{
+    agent: Agent;
+    failure: FailureDescription;
+  }>();
   useEffect(() => {
     let current = true;
     agentsClient.templates().then(
@@ -106,6 +113,17 @@ export function NewAgent({
       from,
       ...(held.from !== from && { profile, version: held.version + 1 }),
     });
+
+  async function choosePlanningAgent(agent: Agent) {
+    try {
+      await onPlanningAgent?.(agent);
+    } catch (reason) {
+      setSelection({
+        agent,
+        failure: describeFailure(reason, "select the planning Agent"),
+      });
+    }
+  }
 
   if (drafting)
     return (
@@ -133,6 +151,20 @@ export function NewAgent({
       back={{ label: "Agents", onClick: () => go({ page: "directory" }) }}
       title={<strong>New Agent</strong>}
     >
+      {selection && (
+        <FailureAlert
+          failure={selection.failure}
+          actions={
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void choosePlanningAgent(selection.agent)}
+            >
+              Retry
+            </Button>
+          }
+        />
+      )}
       {held.reviewing ? (
         <ReviewProfile
           key={held.version}
@@ -140,9 +172,10 @@ export function NewAgent({
           onEdit={(profile) => hold({ ...held, profile })}
           onBack={() => hold({ ...held, reviewing: false })}
           onCancel={discard}
-          onSaved={(agentId) => {
+          onSaved={(agent) => {
             discard();
-            go({ page: "overview", agentId });
+            if (onPlanningAgent) void choosePlanningAgent(agent);
+            else go({ page: "overview", agentId: agent.id });
           }}
         />
       ) : (
@@ -337,7 +370,7 @@ function ReviewProfile({
   onEdit: (profile: AgentChanges) => void;
   onBack: () => void;
   onCancel: () => void;
-  onSaved: (agentId: string) => void;
+  onSaved: (agent: Agent) => void;
 }) {
   const form = useProfileDraft(null, initial);
   const { value: agents } = useRead(agentsRead, null);
@@ -357,7 +390,7 @@ function ReviewProfile({
         section="new"
         onEdit={onEdit}
         onCancel={onCancel}
-        onSaved={(saved) => onSaved(saved.agent.id)}
+        onSaved={(saved) => onSaved(saved.agent)}
       />
     </>
   );

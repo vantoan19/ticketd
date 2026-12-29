@@ -59,6 +59,7 @@ import { TodayPlanning } from "./TodayPlanning";
 import { TodayTodo } from "./TodayTodo";
 import { TodayWorking } from "./TodayWorking";
 import { TodayAttention } from "./TodayAttention";
+import { TodayFinishedNotices } from "./TodayFinishedNotices";
 import { useTodayAttention } from "./use-today-attention";
 import { TodayPlaces, todayRead, type TodayPlace } from "./today-context";
 import "./today.css";
@@ -118,6 +119,11 @@ export function Today(props: TodayProps) {
           <TodayPlaces.Provider
             value={{ projects: props.projects, plans: props.plans }}
           >
+            <TodayFinishedNotices
+              day={list.day}
+              visible={tab === "Today"}
+              onLook={() => setTab("Today")}
+            />
             <TodayPlanning
               day={list.day}
               recipients={planningRecipients ?? []}
@@ -257,6 +263,7 @@ function CurrentDay(
         <TodayAttention
           model={attention}
           day={props.list.day}
+          todos={props.list.rows}
           {...props}
           onGiveChatToAnotherAgent={
             props.onGiveChatToAnotherAgent ?? giveToAnother
@@ -758,6 +765,7 @@ function TodayListContent({
       (row.todo.target.type === "text" || row.todo.target.kind === "ticket");
     return (
       <TodayTodo
+        deviceId={list.device_id}
         key={id}
         row={row}
         day={day}
@@ -1012,7 +1020,6 @@ function TodayListContent({
       <TodayComposer
         inputRef={form}
         initialOpen={bucket === undefined && open.length === 0}
-        compact={bucket !== undefined}
         busy={busy}
         disabled={Boolean(disabledReason)}
         onAdd={add}
@@ -1064,7 +1071,7 @@ function TodayListContent({
           {doneOpen && (
             <ul aria-label="Done">
               {done.map(renderRow)}
-              {completed.map(({ reference, title }) => (
+              {completed.map(({ reference, title, agent }) => (
                 <li
                   key={reference}
                   className="flex min-h-10 items-center gap-2 border-b border-border last:border-b-0"
@@ -1080,6 +1087,11 @@ function TodayListContent({
                     </Button>
                   ) : (
                     <span className="wrap-anywhere text-sm">{title}</span>
+                  )}
+                  {agent && (
+                    <span className="text-xs text-muted-foreground">
+                      {agent}
+                    </span>
                   )}
                 </li>
               ))}
