@@ -621,7 +621,7 @@ mod tests {
         )
         .unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        adapter.endpoint = format!("http://{}/mcp", listener.local_addr().unwrap());
+        adapter.endpoint = Some(format!("http://{}/mcp", listener.local_addr().unwrap()));
         let discovery = tokio::spawn(serve_fixture(listener, false));
         let pending = session
             .read(|workspace| {
@@ -638,7 +638,7 @@ mod tests {
             .unwrap();
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        adapter.endpoint = format!("http://{}/mcp", listener.local_addr().unwrap());
+        adapter.endpoint = Some(format!("http://{}/mcp", listener.local_addr().unwrap()));
         let server = tokio::spawn(serve_fixture(listener, true));
         let id = adapter.id().as_str().to_owned();
         let broker = crate::reads::ReadBroker::new(
