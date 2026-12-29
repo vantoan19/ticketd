@@ -13,6 +13,10 @@ export type TicketFilter = { query: string, project: string | null, unlinked: bo
  */
 workspace_status_scope: boolean, plan: string | null, status: Status | null,
 /**
+ * Keep only tickets of the selected kind outside the Board's named status groups.
+ */
+board_unmapped_status: boolean,
+/**
  * Project statuses by ID; a ticket passes with the kind above or one of these.
  */
 project_statuses: Array<string>, tags: Array<string>,
