@@ -3,7 +3,7 @@
 //! sync run that ties them together.
 
 pub(crate) mod artifacts;
-mod attachments;
+pub(super) mod attachments;
 pub(crate) mod capture;
 pub(crate) mod engine;
 #[cfg(feature = "fake-remote")]
@@ -32,7 +32,7 @@ pub use setup::{
     AttachmentDownload, ExistingWorkspace, FirstSync, MIN_POLL_INTERVAL_SECS, S3Binding,
     SetupOptions, SyncBinding, SyncConnection, SyncCounts, SyncDevice, SyncDirection, SyncFolder,
     SyncItem, SyncProvider, SyncRecovery, SyncRecoveryAction, SyncSettings, SyncState, SyncStatus,
-    s3_service_changed,
+    SyncStatusFingerprint, s3_service_changed,
 };
 pub(crate) use setup::{
     google_sign_in_of, known_desktop_name, other_google_account, sync_folder_of,

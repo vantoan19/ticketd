@@ -372,3 +372,24 @@ pub(crate) fn mark_dirty(connection: &Connection, kind: RecordKind, id: &str) ->
     )?;
     Ok(())
 }
+
+/// Mark a batch of records with a single capture mark inside the caller's transaction.
+pub(crate) fn mark_dirty_many(
+    connection: &Connection,
+    items: &[(RecordKind, &str)],
+) -> Result<(), Error> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    let mark: i64 = connection
+        .prepare_cached("UPDATE sync_capture SET marks = marks + 1 RETURNING marks")?
+        .query_row([], |row| row.get(0))?;
+    let mut statement = connection.prepare_cached(
+        "INSERT INTO sync_dirty (kind, id, mark) VALUES (?1, ?2, ?3)
+         ON CONFLICT(kind, id) DO UPDATE SET mark = excluded.mark",
+    )?;
+    for (kind, id) in items {
+        statement.execute(params![kind.as_str(), id, mark])?;
+    }
+    Ok(())
+}

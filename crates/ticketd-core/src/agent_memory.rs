@@ -579,18 +579,28 @@ fn forget_everywhere(connection: &Connection, id: &str) -> Result<(), Error> {
 pub(crate) fn forget_deleted_agents(connection: &Connection) -> Result<(), Error> {
     const GONE: &str = "agent_id IN (SELECT id FROM automation_agents WHERE trashed = 1)";
     let memories = connection
-        .prepare(&format!(
+        .prepare_cached(&format!(
             "SELECT id FROM agent_memories WHERE forgotten = 0 AND {GONE}"
         ))?
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
+    let has_suggestions: bool = connection
+        .prepare_cached(&format!(
+            "SELECT EXISTS(SELECT 1 FROM agent_memory_suggestions WHERE {GONE})"
+        ))?
+        .query_row([], |row| row.get(0))?;
+    if memories.is_empty() && !has_suggestions {
+        return Ok(());
+    }
     for id in memories {
         forget_everywhere(connection, &id)?;
     }
-    connection.execute(
-        &format!("DELETE FROM agent_memory_suggestions WHERE {GONE}"),
-        [],
-    )?;
+    if has_suggestions {
+        connection.execute(
+            &format!("DELETE FROM agent_memory_suggestions WHERE {GONE}"),
+            [],
+        )?;
+    }
     Ok(())
 }
 

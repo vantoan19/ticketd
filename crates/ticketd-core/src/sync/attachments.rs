@@ -67,7 +67,7 @@ struct Entry {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct Manifest {
+pub(super) struct Manifest {
     #[serde(default)]
     attachments: BTreeMap<String, Entry>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -91,9 +91,6 @@ pub enum AttachmentAvailabilityState {
     Downloading,
     NotDownloaded,
 }
-
-/// The state, progress, size and whether runs gave up, as one query reads them.
-type AvailabilityRow = (Option<String>, Option<u64>, Option<u64>, bool);
 
 /// Whether an Attachment's bytes are on this device.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -344,19 +341,23 @@ fn hex(hash: Sha256) -> String {
         .collect()
 }
 
+pub(super) fn published_from_manifest(manifest: &Manifest) -> (BTreeSet<String>, BTreeSet<String>) {
+    let mut payloads: BTreeSet<String> = manifest.attachments.keys().cloned().collect();
+    for history in manifest.histories.values() {
+        if let Some(history) = history.readable() {
+            payloads.extend(history.stored_payloads().map(str::to_owned));
+        }
+    }
+    (manifest.attachments.keys().cloned().collect(), payloads)
+}
+
 impl Workspace {
     /// The Files the shared manifest lists, and the payloads it says are stored.
     pub(super) fn published_attachments(
         &self,
     ) -> Result<(BTreeSet<String>, BTreeSet<String>), Error> {
         let manifest = self.cached_attachment_manifest()?;
-        let mut payloads: BTreeSet<String> = manifest.attachments.keys().cloned().collect();
-        for history in manifest.histories.values() {
-            if let Some(history) = history.readable() {
-                payloads.extend(history.stored_payloads().map(str::to_owned));
-            }
-        }
-        Ok((manifest.attachments.into_keys().collect(), payloads))
+        Ok(published_from_manifest(&manifest))
     }
 
     /// Upload the bytes of Attachments the storage does not hold, then bring
@@ -368,7 +369,7 @@ impl Workspace {
         remote: &dyn RemoteStorage,
         folder: &str,
         manifest: Option<&str>,
-    ) -> Result<(), Error> {
+    ) -> Result<Manifest, Error> {
         let marks: Vec<_> = self
             .dirty_records()?
             .into_iter()
@@ -380,77 +381,133 @@ impl Workspace {
         for id in &changed {
             let name: Option<String> = self
                 .connection
-                .query_row(
-                    "SELECT display_name FROM attachments WHERE id = ?1",
-                    [id],
-                    |row| row.get(0),
-                )
+                .prepare_cached("SELECT display_name FROM attachments WHERE id = ?1")?
+                .query_row([id], |row| row.get(0))
                 .optional()?;
             renamed.extend(name.map(|name| ((*id).to_owned(), name)));
         }
 
-        let histories = self.upload_attachment_histories(remote, folder, manifest)?;
+        let initial_manifest: Manifest =
+            self.shared_file(remote, folder, MANIFEST, manifest, &mut |_| false)?;
+        let histories =
+            self.upload_attachment_histories(remote, folder, manifest, Some(&initial_manifest))?;
         let local_merges = merge::all(&self.connection)?
             .into_iter()
             .map(|merge| Ok((merge_key(&merge), serde_json::to_value(&merge)?)))
             .collect::<Result<Vec<_>, Error>>()?;
         let mut uploaded = BTreeSet::new();
-        for attachment in awaiting_upload(&self.connection)? {
-            // Keep the selected original locator even if Replace moves the current row.
-            let id = &attachment.id;
-            let readable = attachments::validate_attachment_bytes(&self.connection, &attachment)
-                .and_then(|path| Ok(File::open(path)?))
-                .and_then(|mut file| {
-                    let (sha256, _) = digest(&mut file)?;
-                    Ok((file, sha256))
-                });
-            let (mut file, sha256) = match readable {
-                Ok(readable) => readable,
-                // Bytes that are missing or damaged here cannot be offered to
-                // other devices. That is this one Attachment's trouble: it is
-                // reported once and tried again by each run, without holding
-                // up the rest or counting as an upload that is on its way.
-                Err(error) => {
-                    mark_upload_unreadable(&self.connection, id)?;
-                    notify(
-                        &self.connection,
-                        &format!("attachment-here:{id}"),
-                        &SyncNoticeKind::UnreadableFile {
-                            path: format!("attachments/{}", attachment.original_filename),
-                            reason: error.to_string(),
-                        },
-                    )?;
-                    continue;
+        let pending = awaiting_upload(&self.connection)?;
+        if !pending.is_empty() {
+            let root = self.attachment_directory()?;
+            enum UploadOutcome {
+                Stored { sha256: String, version: String },
+                Unreadable(String),
+            }
+            for chunk in pending.chunks(super::engine::transfers::BATCH) {
+                let batch_items: Vec<Attachment> = chunk.to_vec();
+                let mut completed: Vec<(Attachment, UploadOutcome)> =
+                    Vec::with_capacity(batch_items.len());
+                let batch_result = super::engine::transfers::run_batch(
+                    batch_items,
+                    |attachment| {
+                        // Keep the selected original locator even if Replace moves the current row.
+                        let readable = crate::attachment_previews::open_retained_snapshot_in(
+                            &root, attachment,
+                        )
+                        .map_err(|error| Error::Attachment(error.message))
+                        .and_then(|(_, mut file)| {
+                            let (sha256, _) = digest(&mut file)?;
+                            Ok((file, sha256))
+                        });
+                        let (mut file, sha256) = match readable {
+                            Ok(readable) => readable,
+                            // Bytes that are missing or damaged here cannot be offered to
+                            // other devices. Report once without blocking the batch.
+                            Err(error) => return Ok(UploadOutcome::Unreadable(error.to_string())),
+                        };
+                        let key = RemoteKey::new(RemoteKind::Attachment, attachment.id.clone());
+                        let stored = match remote.write(
+                            folder,
+                            &key,
+                            &attachment.original_filename,
+                            None,
+                            &mut file,
+                        ) {
+                            Ok(stored) => stored,
+                            // Already there, from an interrupted run or another device.
+                            Err(RemoteError::PreconditionFailed {
+                                current: Some(stored),
+                            }) => *stored,
+                            Err(error) => return Err(error.into()),
+                        };
+                        Ok(UploadOutcome::Stored {
+                            sha256,
+                            version: stored.version,
+                        })
+                    },
+                    |attachment, outcome| {
+                        completed.push((attachment, outcome?));
+                        Ok(())
+                    },
+                );
+                // Commit every upload that finished in this batch even if a later one failed.
+                if !completed.is_empty() {
+                    crate::write_scope::run(&self.connection, |scope| {
+                        let mut stored_any = false;
+                        let mut upsert = scope.prepare_cached(
+                            "INSERT INTO sync_attachments (id, sha256, version, state) VALUES (?1, ?2, ?3, 'downloaded')
+                             ON CONFLICT(id) DO UPDATE SET sha256 = excluded.sha256, version = excluded.version, failed = NULL",
+                        )?;
+                        for (attachment, outcome) in completed {
+                            match outcome {
+                                UploadOutcome::Stored { sha256, version } => {
+                                    upsert.execute(params![attachment.id, sha256, version])?;
+                                    uploaded.insert(attachment.id);
+                                    stored_any = true;
+                                }
+                                UploadOutcome::Unreadable(reason) => {
+                                    mark_upload_unreadable(scope, &attachment.id)?;
+                                    notify(
+                                        scope,
+                                        &format!("attachment-here:{}", attachment.id),
+                                        &SyncNoticeKind::UnreadableFile {
+                                            path: format!(
+                                                "attachments/{}",
+                                                attachment.original_filename
+                                            ),
+                                            reason,
+                                        },
+                                    )?;
+                                }
+                            }
+                        }
+                        if stored_any {
+                            touch(scope)?;
+                        }
+                        Ok(())
+                    })?;
                 }
-            };
-            let key = RemoteKey::new(RemoteKind::Attachment, id.clone());
-            let stored =
-                match remote.write(folder, &key, &attachment.original_filename, None, &mut file) {
-                    Ok(stored) => stored,
-                    // Already there, from an interrupted run or another device.
-                    Err(RemoteError::PreconditionFailed {
-                        current: Some(stored),
-                    }) => *stored,
-                    Err(error) => return Err(error.into()),
-                };
-            self.connection.execute(
-                "INSERT INTO sync_attachments (id, sha256, version, state) VALUES (?1, ?2, ?3, 'downloaded')
-                 ON CONFLICT(id) DO UPDATE SET sha256 = excluded.sha256, version = excluded.version, failed = NULL",
-                params![id, sha256, stored.version],
-            )?;
-            touch(&self.connection)?;
-            uploaded.insert(attachment.id);
+                batch_result?;
+            }
         }
 
-        let mut statement = self.connection.prepare(
-            "SELECT a.id, a.display_name, a.original_filename, a.size_bytes, s.sha256, s.version, a.added_at FROM attachments a JOIN sync_attachments s ON s.id = a.id
-             WHERE s.state = 'downloaded' AND s.version IS NOT NULL AND a.size_bytes IS NOT NULL
-                AND a.locator = a.id || '/bytes/' || a.original_filename",
-        )?;
-        let held: Vec<(String, Entry)> = statement
-            .query_map([], |row| {
-                Ok((
-                    row.get(0)?,
+        let mut held: Vec<(String, Entry)> = Vec::new();
+        {
+            let mut statement = self.connection.prepare_cached(
+                "SELECT a.id, a.display_name, a.original_filename, a.size_bytes, s.sha256, s.version, a.added_at
+                 FROM attachments a JOIN sync_attachments s ON s.id = a.id
+                 WHERE s.state = 'downloaded' AND s.version IS NOT NULL AND a.size_bytes IS NOT NULL
+                    AND a.locator = a.id || '/bytes/' || a.original_filename",
+            )?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                let id: String = row.get(0)?;
+                // Skip Entry allocations when the manifest already matches a non-uploaded row.
+                if initial_manifest.attachments.contains_key(&id) && !uploaded.contains(&id) {
+                    continue;
+                }
+                held.push((
+                    id,
                     Entry {
                         name: row.get(1)?,
                         filename: row.get(2)?,
@@ -460,151 +517,236 @@ impl Workspace {
                         added_at: row.get(6)?,
                         other: BTreeMap::new(),
                     },
-                ))
-            })?
-            .collect::<Result<_, _>>()?;
-        drop(statement);
-        let manifest: Manifest = self.shared_file(
-            remote,
-            folder,
-            MANIFEST,
-            manifest,
-            &mut |manifest: &mut Manifest| {
-                let mut written = false;
-                for (id, history) in &histories {
-                    if let Some(entry) = history.index_entry(id)
-                        && !manifest.attachments.contains_key(id)
-                    {
-                        manifest.attachments.insert(id.clone(), entry.clone());
-                        written = true;
-                    }
-                    written |= history.publish(id, manifest);
+                ));
+            }
+        }
+        let needs_manifest_write = histories.iter().any(|(id, history)| {
+            (history.index_entry(id).is_some() && !initial_manifest.attachments.contains_key(id))
+                || {
+                    let mut probe = Manifest {
+                        attachments: BTreeMap::new(),
+                        histories: initial_manifest
+                            .histories
+                            .get(id)
+                            .map(|h| BTreeMap::from([(id.clone(), h.clone())]))
+                            .unwrap_or_default(),
+                        merges: BTreeMap::new(),
+                        other: BTreeMap::new(),
+                    };
+                    history.publish(id, &mut probe)
                 }
-                for (id, entry) in &held {
-                    match manifest.attachments.get_mut(id) {
-                        None => {
+        }) || held.iter().any(|(id, entry)| {
+            match initial_manifest.attachments.get(id) {
+                None => true,
+                Some(listed) => uploaded.contains(id) && listed.version != entry.version,
+            }
+        }) || local_merges.iter().any(|(key, value)| {
+            let Some(merge) = readable_merge(&initial_manifest, value) else {
+                return false;
+            };
+            let existing = initial_manifest.merges.get(key);
+            existing.is_none()
+                || (merge.undone_at.is_some()
+                    && existing
+                        .and_then(|value| readable_merge(&initial_manifest, value))
+                        .is_some_and(|earlier| earlier.undone_at.is_none()))
+        }) || renamed.iter().any(|(id, name)| {
+            initial_manifest
+                .attachments
+                .get(id)
+                .is_some_and(|listed| listed.name != *name)
+        });
+        let manifest: Manifest = if needs_manifest_write {
+            self.shared_file(
+                remote,
+                folder,
+                MANIFEST,
+                manifest,
+                &mut |manifest: &mut Manifest| {
+                    let mut written = false;
+                    for (id, history) in &histories {
+                        if let Some(entry) = history.index_entry(id)
+                            && !manifest.attachments.contains_key(id)
+                        {
                             manifest.attachments.insert(id.clone(), entry.clone());
                             written = true;
                         }
-                        Some(listed) => {
-                            // Only the device that just wrote the bytes knows better
-                            // than the manifest where they are.
-                            if uploaded.contains(id) && listed.version != entry.version {
-                                listed.version.clone_from(&entry.version);
-                                listed.sha256.clone_from(&entry.sha256);
+                        written |= history.publish(id, manifest);
+                    }
+                    for (id, entry) in &held {
+                        match manifest.attachments.get_mut(id) {
+                            None => {
+                                manifest.attachments.insert(id.clone(), entry.clone());
                                 written = true;
+                            }
+                            Some(listed) => {
+                                // Only the device that just wrote the bytes knows better
+                                // than the manifest where they are.
+                                if uploaded.contains(id) && listed.version != entry.version {
+                                    listed.version.clone_from(&entry.version);
+                                    listed.sha256.clone_from(&entry.sha256);
+                                    written = true;
+                                }
                             }
                         }
                     }
-                }
-                for (key, value) in &local_merges {
-                    let Some(merge) = readable_merge(manifest, value) else {
-                        continue;
-                    };
-                    let existing = manifest.merges.get(key);
-                    if existing.is_none()
-                        || (merge.undone_at.is_some()
-                            && existing
-                                .and_then(|value| readable_merge(manifest, value))
-                                .is_some_and(|earlier| earlier.undone_at.is_none()))
-                    {
-                        manifest.merges.insert(key.clone(), value.clone());
-                        written = true;
+                    for (key, value) in &local_merges {
+                        let Some(merge) = readable_merge(manifest, value) else {
+                            continue;
+                        };
+                        let existing = manifest.merges.get(key);
+                        if existing.is_none()
+                            || (merge.undone_at.is_some()
+                                && existing
+                                    .and_then(|value| readable_merge(manifest, value))
+                                    .is_some_and(|earlier| earlier.undone_at.is_none()))
+                        {
+                            manifest.merges.insert(key.clone(), value.clone());
+                            written = true;
+                        }
                     }
-                }
-                // A rename is published whether or not the bytes are here.
-                for (id, name) in &renamed {
-                    if let Some(listed) = manifest.attachments.get_mut(id)
-                        && listed.name != *name
-                    {
-                        listed.name.clone_from(name);
-                        written = true;
+                    // A rename is published whether or not the bytes are here.
+                    for (id, name) in &renamed {
+                        if let Some(listed) = manifest.attachments.get_mut(id)
+                            && listed.name != *name
+                        {
+                            listed.name.clone_from(name);
+                            written = true;
+                        }
                     }
-                }
-                written
-            },
-        )?;
+                    written
+                },
+            )?
+        } else {
+            initial_manifest
+        };
 
-        self.applying_incoming(None, |workspace| {
-            let connection = &workspace.connection;
-            for (id, entry) in &manifest.attachments {
-                if !usable(id, entry) {
-                    continue;
-                }
-                let local: Option<String> = connection
-                    .prepare_cached("SELECT display_name FROM attachments WHERE id = ?1")?
-                    .query_row([id], |row| row.get(0))
-                    .optional()?;
-                let history = manifest.histories.get(id).and_then(revisions::ManifestHistory::readable);
-                match local {
-                    None => {
-                        connection.execute(
-                            "INSERT INTO attachments (id, display_name, original_filename, size_bytes, kind, locator, added_at) VALUES (?1, ?2, ?3, ?4, 'local_snapshot', ?5, ?6)",
-                            params![
-                                id,
-                                entry.name,
-                                entry.filename,
-                                entry.size,
-                                format!("{id}/bytes/{}", entry.filename),
-                                entry.added_at
-                            ],
-                        )?;
-                        connection.execute(
-                            "INSERT INTO sync_attachments (id, sha256, version, state) VALUES (?1, ?2, ?3, 'not_downloaded')",
-                            params![id, entry.sha256, entry.version],
-                        )?;
+        // Read-only diff against local rows so idle sync runs never acquire a SQLite write lock.
+        let mut local_rows: std::collections::HashMap<
+            String,
+            (String, Option<String>, Option<String>),
+        > = std::collections::HashMap::new();
+        {
+            let mut statement = self.connection.prepare_cached(
+                "SELECT a.id, a.display_name, s.state, s.version
+                 FROM attachments a LEFT JOIN sync_attachments s ON s.id = a.id",
+            )?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                local_rows.insert(row.get(0)?, (row.get(1)?, row.get(2)?, row.get(3)?));
+            }
+        }
+        let mut to_insert: Vec<(&str, &Entry)> = Vec::new();
+        let mut to_rename: Vec<(&str, &str)> = Vec::new();
+        let mut to_update_version: Vec<(&str, &Entry)> = Vec::new();
+        for (id, entry) in &manifest.attachments {
+            if !usable(id, entry) {
+                continue;
+            }
+            let has_history = manifest
+                .histories
+                .get(id)
+                .and_then(revisions::ManifestHistory::readable)
+                .is_some();
+            match local_rows.get(id.as_str()) {
+                None => to_insert.push((id.as_str(), entry)),
+                Some((name, state, version)) => {
+                    if *name != entry.name && !changed.contains(id.as_str()) {
+                        to_rename.push((id.as_str(), entry.name.as_str()));
                     }
-                    Some(name) => {
-                        if name != entry.name && !changed.contains(id.as_str()) {
-                            connection.execute(
-                                "UPDATE attachments SET display_name = ?2 WHERE id = ?1",
-                                params![id, entry.name],
-                            )?;
-                        }
-                        if history.is_none() {
-                            connection
-                                .prepare_cached(
-                                    "UPDATE sync_attachments SET version = ?2, sha256 = ?3, state = 'not_downloaded',
-                                        progress = 0, attempts = 0, failed = NULL
-                                     WHERE id = ?1 AND state != 'downloaded' AND version IS NOT ?2",
-                                )?
-                                .execute(params![id, entry.version, entry.sha256])?;
-                        }
+                    if !has_history
+                        && state.as_deref() != Some("downloaded")
+                        && version.as_deref() != Some(entry.version.as_str())
+                    {
+                        to_update_version.push((id.as_str(), entry));
                     }
                 }
             }
-            let mut changed = BTreeSet::new();
-            let mut undone = Vec::new();
-            for merge in manifest.merges.values().filter_map(|value| readable_merge(&manifest, value)) {
-                if !attachment_exists(connection, &merge.source.id)? || !attachment_exists(connection, &merge.target_id)? {
-                    continue;
+        }
+        if !to_insert.is_empty()
+            || !to_rename.is_empty()
+            || !to_update_version.is_empty()
+            || !manifest.merges.is_empty()
+            || !manifest.histories.is_empty()
+        {
+            self.applying_incoming(None, |workspace| {
+                let connection = &workspace.connection;
+                for (id, entry) in &to_insert {
+                    connection
+                        .prepare_cached(
+                            "INSERT OR IGNORE INTO attachments (id, display_name, original_filename, size_bytes, kind, locator, added_at) VALUES (?1, ?2, ?3, ?4, 'local_snapshot', ?5, ?6)",
+                        )?
+                        .execute(params![
+                            id,
+                            entry.name,
+                            entry.filename,
+                            entry.size,
+                            format!("{id}/bytes/{}", entry.filename),
+                            entry.added_at
+                        ])?;
+                    connection
+                        .prepare_cached(
+                            "INSERT OR IGNORE INTO sync_attachments (id, sha256, version, state) VALUES (?1, ?2, ?3, 'not_downloaded')",
+                        )?
+                        .execute(params![id, entry.sha256, entry.version])?;
                 }
-                if merge.store(connection)? {
-                    changed.insert(merge.source.id.clone());
-                    if merge.undone_at.is_some() {
-                        undone.push(merge);
-                    }
+                for (id, name) in &to_rename {
+                    connection
+                        .prepare_cached("UPDATE attachments SET display_name = ?2 WHERE id = ?1")?
+                        .execute(params![id, name])?;
                 }
-            }
-            for source in changed {
-                if merge::active(connection, &source)?.is_some() {
-                    merge::clear_tags(connection, &source)?;
-                } else if let Some(last) = undone.iter()
-                    .filter(|merge| merge.source.id == source)
-                    .max_by_key(|merge| (&merge.created_at, &merge.revision_id))
+                for (id, entry) in &to_update_version {
+                    connection
+                        .prepare_cached(
+                            "UPDATE sync_attachments SET version = ?2, sha256 = ?3, state = 'not_downloaded',
+                                progress = 0, attempts = 0, failed = NULL
+                             WHERE id = ?1 AND state != 'downloaded' AND version IS NOT ?2",
+                        )?
+                        .execute(params![id, entry.version, entry.sha256])?;
+                }
+                let mut changed_merges = BTreeSet::new();
+                let mut undone = Vec::new();
+                for merge in manifest
+                    .merges
+                    .values()
+                    .filter_map(|value| readable_merge(&manifest, value))
                 {
-                    merge::restore_tags(connection, last)?;
+                    if !attachment_exists(connection, &merge.source.id)?
+                        || !attachment_exists(connection, &merge.target_id)?
+                    {
+                        continue;
+                    }
+                    if merge.store(connection)? {
+                        changed_merges.insert(merge.source.id.clone());
+                        if merge.undone_at.is_some() {
+                            undone.push(merge);
+                        }
+                    }
                 }
-            }
-            for (id, history) in &manifest.histories {
-                if manifest.attachments.get(id).is_some_and(|entry| usable(id, entry))
-                    && let Some(history) = history.readable()
-                {
-                    history.apply(connection, id)?;
+                for source in changed_merges {
+                    if merge::active(connection, &source)?.is_some() {
+                        merge::clear_tags(connection, &source)?;
+                    } else if let Some(last) = undone
+                        .iter()
+                        .filter(|merge| merge.source.id == source)
+                        .max_by_key(|merge| (&merge.created_at, &merge.revision_id))
+                    {
+                        merge::restore_tags(connection, last)?;
+                    }
                 }
-            }
-            Ok(())
-        })?;
+                for (id, history) in &manifest.histories {
+                    if manifest
+                        .attachments
+                        .get(id)
+                        .is_some_and(|entry| usable(id, entry))
+                        && let Some(history) = history.readable()
+                    {
+                        history.apply(connection, id)?;
+                    }
+                }
+                Ok(())
+            })?;
+        }
         for mark in &marks {
             // An Attachment the manifest does not list gets its entry, with the
             // name it has then, when its bytes upload.
@@ -616,7 +758,7 @@ impl Workspace {
                 self.clear_dirty(mark)?;
             }
         }
-        Ok(())
+        Ok(manifest)
     }
 
     /// Fetch every Attachment not downloaded yet. One whose bytes are missing
@@ -627,8 +769,9 @@ impl Workspace {
         &mut self,
         remote: &dyn RemoteStorage,
         folder: &str,
+        manifest: &Manifest,
     ) -> Result<(), Error> {
-        let mut statement = self.connection.prepare(
+        let mut statement = self.connection.prepare_cached(
             "SELECT id FROM sync_attachments WHERE state = 'not_downloaded' AND version IS NOT NULL AND failed IS NOT version ORDER BY id",
         )?;
         let waiting: Vec<String> = statement
@@ -654,7 +797,7 @@ impl Workspace {
                 Err(error) => return Err(error),
             }
         }
-        self.download_attachment_histories(remote, folder)?;
+        self.download_attachment_histories(remote, folder, manifest)?;
         failed.map_or(Ok(()), Err)
     }
 
@@ -696,54 +839,78 @@ impl Workspace {
         &self,
         ids: &[String],
     ) -> Result<Vec<AttachmentAvailability>, Error> {
-        let mut found = Vec::new();
-        for id in ids {
-            let row: Option<AvailabilityRow> = self
-                .connection
-                .query_row(
-                    "SELECT s.state, s.progress, a.size_bytes, s.failed IS NOT NULL FROM attachments a LEFT JOIN sync_attachments s ON s.id = a.id WHERE a.id = ?1",
-                    [id],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                )
-                .optional()?;
-            let Some((state, progress, size, gave_up)) = row else {
-                continue;
-            };
-            let state = match state.as_deref() {
-                Some("downloading") => AttachmentAvailabilityState::Downloading,
-                Some("not_downloaded") => AttachmentAvailabilityState::NotDownloaded,
-                // An Attachment added here, or one that sync does not carry.
-                _ => AttachmentAvailabilityState::Downloaded,
-            };
-            let progress = match (state, progress, size) {
-                (AttachmentAvailabilityState::Downloading, Some(received), Some(size)) => {
-                    Some((received.saturating_mul(100) / size.max(1)).min(100) as u8)
-                }
-                _ => None,
-            };
-            // The reason is the one told in the Inbox when the runs gave up.
-            let failure = if gave_up && state == AttachmentAvailabilityState::NotDownloaded {
-                let reason: Option<String> = self
-                    .connection
-                    .query_row(
-                        "SELECT json_extract(notice, '$.reason') FROM sync_notices WHERE cause = 'attachment-save:' || ?1 OR cause LIKE 'attachment:' || ?1 || ':%' OR cause LIKE 'attachment-fetch:' || ?1 || ':%' ORDER BY rowid DESC LIMIT 1",
-                        [id],
-                        |row| row.get(0),
-                    )
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids_json = serde_json::to_string(ids)?;
+        let mut statement = self.connection.prepare_cached(
+            "SELECT a.id, s.state, s.progress, a.size_bytes, s.failed IS NOT NULL
+             FROM json_each(?1) j
+             JOIN attachments a ON a.id = j.value
+             LEFT JOIN sync_attachments s ON s.id = a.id
+             ORDER BY j.key",
+        )?;
+        let rows = statement
+            .query_map([&ids_json], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<u64>>(2)?,
+                    row.get::<_, Option<u64>>(3)?,
+                    row.get::<_, bool>(4)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(statement);
+        let failed_ids: Vec<&str> = rows
+            .iter()
+            .filter(|(_, state, _, _, gave_up)| {
+                *gave_up && state.as_deref() == Some("not_downloaded")
+            })
+            .map(|(id, ..)| id.as_str())
+            .collect();
+        let mut failures: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        if !failed_ids.is_empty() {
+            let mut notice_stmt = self.connection.prepare_cached(
+                "SELECT json_extract(notice, '$.reason') FROM sync_notices
+                 WHERE cause = 'attachment-save:' || ?1
+                    OR (cause >= 'attachment:' || ?1 || ':' AND cause < 'attachment:' || ?1 || ';')
+                    OR (cause >= 'attachment-fetch:' || ?1 || ':' AND cause < 'attachment-fetch:' || ?1 || ';')
+                 ORDER BY rowid DESC LIMIT 1",
+            )?;
+            for id in failed_ids {
+                let reason: Option<String> = notice_stmt
+                    .query_row([id], |row| row.get(0))
                     .optional()?
                     .flatten();
-                Some(reason.unwrap_or_default())
-            } else {
-                None
-            };
-            found.push(AttachmentAvailability {
-                id: id.clone(),
-                state,
-                progress,
-                failure,
-            });
+                failures.insert(id.to_owned(), reason.unwrap_or_default());
+            }
         }
-        Ok(found)
+        Ok(rows
+            .into_iter()
+            .map(|(id, state, progress, size, gave_up)| {
+                let state = match state.as_deref() {
+                    Some("downloading") => AttachmentAvailabilityState::Downloading,
+                    Some("not_downloaded") => AttachmentAvailabilityState::NotDownloaded,
+                    _ => AttachmentAvailabilityState::Downloaded,
+                };
+                let progress = match (state, progress, size) {
+                    (AttachmentAvailabilityState::Downloading, Some(received), Some(size)) => {
+                        Some((received.saturating_mul(100) / size.max(1)).min(100) as u8)
+                    }
+                    _ => None,
+                };
+                let failure = (gave_up && state == AttachmentAvailabilityState::NotDownloaded)
+                    .then(|| failures.get(&id).cloned().unwrap_or_default());
+                AttachmentAvailability {
+                    id,
+                    state,
+                    progress,
+                    failure,
+                }
+            })
+            .collect())
     }
 
     /// Wait while another connection fetches an Attachment's bytes.

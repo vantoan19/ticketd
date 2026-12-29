@@ -311,6 +311,33 @@ pub struct S3Binding {
     pub endpoint: Option<String>,
 }
 
+/// Lightweight fingerprint for skipping full `sync_status()` scans during idle polling.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncStatusFingerprint {
+    pub token: i64,
+    pub marks: i64,
+    pub dirty_count: i64,
+    pub pending_attachment_downloads: i64,
+    pub conflict_count: i64,
+    pub unread_notice_count: i64,
+    pub provider: Option<String>,
+    pub connection: Option<String>,
+    pub account: Option<String>,
+    pub folder: Option<String>,
+    pub folder_name: Option<String>,
+    pub last_synced_at: Option<String>,
+    pub recovery: Option<String>,
+    pub recovery_message: Option<String>,
+    pub attachment_download: Option<String>,
+    pub first_sync: Option<String>,
+    pub first_total: Option<i64>,
+    pub s3_bucket: Option<String>,
+    pub s3_prefix: Option<String>,
+    pub aws_profile: Option<String>,
+    pub aws_cli_path: Option<String>,
+    pub s3_endpoint: Option<String>,
+}
+
 /// [`Workspace::sync_google_sign_in`] on a connection, for a check made inside a write lock.
 pub(crate) fn google_sign_in_of(
     connection: &Connection,
@@ -1836,6 +1863,67 @@ impl Workspace {
         Ok(())
     }
 
+    /// Read the minimal token/count/state fingerprint without scanning attachments or pending items.
+    pub fn sync_status_fingerprint(&self) -> Result<Option<SyncStatusFingerprint>, Error> {
+        let token: i64 = self
+            .connection
+            .prepare_cached("SELECT token FROM workspace_changes")?
+            .query_row([], |row| row.get(0))?;
+        let marks: i64 = self
+            .connection
+            .prepare_cached("SELECT marks FROM sync_capture")?
+            .query_row([], |row| row.get(0))?;
+        let dirty_count: i64 = self
+            .connection
+            .prepare_cached("SELECT COUNT(*) FROM sync_dirty")?
+            .query_row([], |row| row.get(0))?;
+        let pending_attachment_downloads: i64 = self
+            .connection
+            .prepare_cached("SELECT COUNT(*) FROM sync_attachments WHERE state != 'downloaded'")?
+            .query_row([], |row| row.get(0))?;
+        let conflict_count: i64 = self
+            .connection
+            .prepare_cached("SELECT COUNT(*) FROM sync_conflicts")?
+            .query_row([], |row| row.get(0))?;
+        let unread_notice_count: i64 = self
+            .connection
+            .prepare_cached("SELECT COUNT(*) FROM sync_notices WHERE read = 0")?
+            .query_row([], |row| row.get(0))?;
+        let state = self
+            .connection
+            .prepare_cached(
+                "SELECT provider, connection, account, folder, folder_name, last_synced_at, recovery, recovery_message, attachment_download, first_sync, first_total, s3_bucket, s3_prefix, aws_profile, aws_cli_path, s3_endpoint FROM sync_state",
+            )?
+            .query_row([], |row| {
+                Ok(SyncStatusFingerprint {
+                    token,
+                    marks,
+                    dirty_count,
+                    pending_attachment_downloads,
+                    conflict_count,
+                    unread_notice_count,
+                    provider: row.get(0)?,
+                    connection: row.get(1)?,
+                    account: row.get(2)?,
+                    folder: row.get(3)?,
+                    folder_name: row.get(4)?,
+                    last_synced_at: row.get(5)?,
+                    recovery: row.get(6)?,
+                    recovery_message: row.get(7)?,
+                    attachment_download: row.get(8)?,
+                    first_sync: row.get(9)?,
+                    first_total: row.get(10)?,
+                    s3_bucket: row.get(11)?,
+                    s3_prefix: row.get(12)?,
+                    aws_profile: row.get(13)?,
+                    aws_cli_path: row.get(14)?,
+                    s3_endpoint: row.get(15)?,
+                })
+            })
+            .optional()?;
+        Ok(state)
+    }
+
     fn conclude(&mut self, outcome: Result<(), Error>) -> Result<SyncStatus, Error> {
         let before = state(&self.connection)?;
         let retry_after = match &outcome {
@@ -1861,15 +1949,13 @@ impl Workspace {
             },
         };
         self.connection.execute(
-            "UPDATE sync_state SET recovery = ?1, recovery_message = ?2",
+            &format!(
+                "UPDATE sync_state SET recovery = ?1, recovery_message = ?2,
+                 first_sync = CASE WHEN ?1 IS NULL THEN NULL ELSE first_sync END,
+                 last_synced_at = CASE WHEN ?1 IS NULL THEN {NOW} ELSE last_synced_at END"
+            ),
             params![recovery.map(label).transpose()?, message],
         )?;
-        if recovery.is_none() {
-            self.connection.execute(
-                &format!("UPDATE sync_state SET first_sync = NULL, last_synced_at = {NOW}"),
-                [],
-            )?;
-        }
         // Whatever else the run changed moved the change token as it happened.
         // The time of the last sync alone does not: a view that shows it reads
         // the status on its own clock.
@@ -1978,7 +2064,7 @@ impl Workspace {
         let register_ms = crate::elapsed_ms(register_started);
         // Bytes go up before any record that names them.
         let attach_records_started = Instant::now();
-        self.sync_attachment_records(remote, folder, manifest.as_deref())?;
+        let manifest = self.sync_attachment_records(remote, folder, manifest.as_deref())?;
         if first_download {
             update_first_download_total(&self.connection, records)?;
         }
@@ -1987,7 +2073,14 @@ impl Workspace {
         self.expire_attachment_revisions(None, None)?;
         let expire_revisions_ms = crate::elapsed_ms(expire_started);
         let records_started = Instant::now();
-        let uploaded = self.sync_listed(remote, folder, &device_name, listing, observe)?;
+        let uploaded = self.sync_listed(
+            remote,
+            folder,
+            &device_name,
+            listing,
+            Some(&manifest),
+            observe,
+        )?;
         if uploaded > 0 {
             let now: String = self
                 .connection
@@ -2011,7 +2104,7 @@ impl Workspace {
         // Last, so that a download that fails takes nothing else with it.
         let attach_downloads_started = Instant::now();
         if state.attachment_download == AttachmentDownload::Automatic {
-            self.download_attachments(remote, folder)?;
+            self.download_attachments(remote, folder, &manifest)?;
             self.download_artifact_payloads(remote, folder)?;
         }
         self.settle_awaited_payloads()?;

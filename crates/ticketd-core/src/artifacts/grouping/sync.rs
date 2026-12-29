@@ -343,7 +343,7 @@ pub(super) fn reconcile(connection: &Connection, id: &str) -> Result<(), Error> 
 /// undone Artifact is looked at again after records arrive.
 pub(crate) fn reconcile_all(connection: &Connection) -> Result<(), Error> {
     let ids = connection
-        .prepare("SELECT DISTINCT artifact_id FROM artifact_grouping_undos")?
+        .prepare_cached("SELECT DISTINCT artifact_id FROM artifact_grouping_undos")?
         .query_map([], |row| row.get(0))?
         .collect::<Result<Vec<String>, _>>()?;
     for id in ids {

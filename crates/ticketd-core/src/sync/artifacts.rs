@@ -739,6 +739,21 @@ pub(crate) fn stored_payloads(
     Ok(stored)
 }
 
+/// Build [`StoredPayloads`] directly from an already-parsed run manifest without re-reading SQLite.
+pub(super) fn stored_payloads_from_manifest(
+    manifest: &super::attachments::Manifest,
+    listing: &[RemoteFile],
+) -> StoredPayloads {
+    let (published_files, ids) = super::attachments::published_from_manifest(manifest);
+    let mut stored = StoredPayloads {
+        published_files,
+        ids,
+        complete: false,
+    };
+    stored.add(listing);
+    stored
+}
+
 /// Names the notice that a version's stored contents could not be fetched.
 fn skipped_cause(payload_id: &str) -> String {
     format!("artifact-download:{payload_id}")

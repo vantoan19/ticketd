@@ -274,8 +274,9 @@ impl Workspace {
         remote: &dyn RemoteStorage,
         folder: &str,
         listed: Option<&str>,
+        known_manifest: Option<&Manifest>,
     ) -> Result<BTreeMap<String, History>, Error> {
-        let mut statement = self.connection.prepare(
+        let mut statement = self.connection.prepare_cached(
             "SELECT DISTINCT a.id FROM attachment_revisions r JOIN attachments a ON a.id = r.attachment_id
              WHERE (r.payload_id != a.id OR r.label IS NOT NULL) AND a.kind = 'local_snapshot'
                AND a.quarantined = 0 AND a.purge_state = 'retained'",
@@ -287,8 +288,15 @@ impl Workspace {
         if ids.is_empty() {
             return Ok(BTreeMap::new());
         }
-        let previous: Manifest =
-            self.shared_file(remote, folder, MANIFEST, listed, &mut |_| false)?;
+        let fetched_manifest;
+        let previous: &Manifest = match known_manifest {
+            Some(manifest) => manifest,
+            None => {
+                fetched_manifest =
+                    self.shared_file(remote, folder, MANIFEST, listed, &mut |_| false)?;
+                &fetched_manifest
+            }
+        };
         let mut histories = BTreeMap::new();
         'files: for id in ids {
             let listed = previous.histories.get(&id);
@@ -438,8 +446,11 @@ impl Workspace {
         &self,
         remote: &dyn RemoteStorage,
         folder: &str,
+        manifest: &Manifest,
     ) -> Result<(), Error> {
-        let manifest = self.cached_attachment_manifest()?;
+        if manifest.histories.is_empty() {
+            return Ok(());
+        }
         for (id, listed) in &manifest.histories {
             let Some(history) = listed.readable() else {
                 continue;

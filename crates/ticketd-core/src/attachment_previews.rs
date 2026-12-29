@@ -1621,6 +1621,27 @@ fn retained_snapshot<T>(
     attachment: &Attachment,
     inspect: impl Fn(&Path) -> Result<T, SnapshotFailure>,
 ) -> Result<T, SnapshotFailure> {
+    let root = crate::attachments::attachment_directory(connection)
+        .map_err(|error| SnapshotFailure::new(PreviewStatus::Unavailable, error.to_string()))?;
+    retained_snapshot_in(&root, attachment, inspect)
+}
+
+pub(crate) fn open_retained_snapshot_in(
+    root: &Path,
+    attachment: &Attachment,
+) -> Result<(PathBuf, File), SnapshotFailure> {
+    retained_snapshot_in(root, attachment, |path| {
+        let file = File::open(path).map_err(snapshot_io)?;
+        verify_snapshot_size(&file.metadata().map_err(snapshot_io)?, attachment)?;
+        Ok((path.to_owned(), file))
+    })
+}
+
+fn retained_snapshot_in<T>(
+    root: &Path,
+    attachment: &Attachment,
+    inspect: impl Fn(&Path) -> Result<T, SnapshotFailure>,
+) -> Result<T, SnapshotFailure> {
     let invalid = || {
         SnapshotFailure::new(
             PreviewStatus::Unavailable,
@@ -1629,14 +1650,12 @@ fn retained_snapshot<T>(
     };
     let directory =
         crate::attachment_revisions::managed_directory(attachment).ok_or_else(invalid)?;
-    let root = crate::attachments::attachment_directory(connection)
-        .map_err(|error| SnapshotFailure::new(PreviewStatus::Unavailable, error.to_string()))?;
     // Reject links/reparse points in every managed component, including the root.
-    let mut path = root.clone();
+    let mut path = root.to_path_buf();
     reject_link(&path)?;
     path.push(directory);
     reject_link(&path)?;
-    let canonical_root = fs::canonicalize(&root).map_err(snapshot_io)?;
+    let canonical_root = fs::canonicalize(root).map_err(snapshot_io)?;
     let open_at = |directory: &str| {
         let mut candidate = path.clone();
         for component in [directory, &attachment.original_filename] {
