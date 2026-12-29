@@ -207,10 +207,18 @@ impl Workspace {
         }
         let sql = "INSERT INTO today_clock(id, day) VALUES (1, ?1)
                    ON CONFLICT(id) DO UPDATE SET day = MAX(day, excluded.day) RETURNING day";
-        let saved: String = self
+        match self
             .connection
-            .query_row(sql, [day.to_string()], |row| row.get(0))?;
-        parse_day(&saved)
+            .query_row(sql, [day.to_string()], |row| row.get::<_, String>(0))
+        {
+            Ok(saved) => parse_day(&saved),
+            Err(rusqlite::Error::SqliteFailure(failure, _))
+                if failure.code == rusqlite::ErrorCode::ReadOnly =>
+            {
+                Ok(day)
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 
     /// Read explicitly scheduled items and the ticks recorded for that day.
