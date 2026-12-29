@@ -2093,6 +2093,7 @@ fn record_verified_account(
             .into(),
         );
     }
+    crate::dispatch::before_authority_change(connection)?;
     connection.execute(
         "UPDATE source_connections SET account_key = ?2 WHERE id = ?1",
         params![source.saved.id, actual.account_key()],

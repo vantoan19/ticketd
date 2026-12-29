@@ -130,6 +130,60 @@ mod tests {
     }
 
     #[test]
+    fn connector_read_orders_block_and_allows_unrelated_workspace_writes() {
+        use crate::{
+            FailureKind,
+            connector_calls::{ReviewedConnectorTool, ToolChoice},
+            connector_setup::ToolKind,
+        };
+
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("workspace.db");
+        let mut dispatcher = Workspace::open(&path).unwrap();
+        let mut contender = Workspace::open(&path).unwrap();
+        contender.connection.busy_timeout(Duration::ZERO).unwrap();
+        let setting = dispatcher
+            .review_connector_tools(
+                "test",
+                &[ReviewedConnectorTool::new(
+                    "test",
+                    "read_record",
+                    "Read a record",
+                    ToolKind::Read,
+                    &serde_json::json!({"type": "object"}),
+                )],
+            )
+            .unwrap()
+            .remove(0);
+        let keys = std::slice::from_ref(&setting.key);
+        contender
+            .choose_connector_tools(keys, true, ToolChoice::Allow)
+            .unwrap();
+
+        let outcome = dispatcher
+            .dispatch_connector_read(&setting.key, "test-chat", None, || {
+                contender.create_ticket("Unrelated local ticket").unwrap();
+                let blocked = contender
+                    .choose_connector_tools(keys, true, ToolChoice::Block)
+                    .unwrap_err();
+                assert_eq!(blocked.kind(), FailureKind::WorkspaceLocked);
+                "sent once"
+            })
+            .unwrap();
+        assert_eq!(outcome, Some("sent once"));
+
+        contender
+            .choose_connector_tools(keys, true, ToolChoice::Block)
+            .unwrap();
+        let outcome = dispatcher
+            .dispatch_connector_read(&setting.key, "test-chat", None, || {
+                panic!("tool bytes escaped after Block")
+            })
+            .unwrap();
+        assert_eq!(outcome, None::<()>);
+    }
+
+    #[test]
     fn dispatch_never_invokes_the_effect_after_a_failed_commit() {
         let temp = tempfile::tempdir().unwrap();
         let db = Connection::open(temp.path().join("workspace.db")).unwrap();

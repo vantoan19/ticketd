@@ -1131,6 +1131,16 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
             .unwrap()
     );
 
+    let mut contender = fixture.workspace();
+    let checked = workspace
+        .dispatch_connector_change(&sending, Some(&approval), None, || {
+            contender.try_chat_write(|workspace| workspace.create_ticket("Separate write"))
+        })
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(checked.title, "Separate write");
+
     let backup = fixture._folder.path().join("open.backup");
     workspace.backup(&backup).unwrap();
     workspace.recover_connector_changes().unwrap();
