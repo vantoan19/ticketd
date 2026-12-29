@@ -60,8 +60,9 @@ Keys deletes a shared key only after the last reference is removed.
 The Workspace records the approved plugin name when it saves a plugin source
 connection. Approval refuses to claim a provider used by another saved source.
 Older saved rows without a recorded plugin owner stay on the device, including
-their credentials, when a plugin is removed. To use such a row with a plugin,
-add a new plugin source connection with its own verified sign-in.
+their credentials, when a plugin is removed. To reconnect the same account
+through a plugin, remove the old connection in Ticket sources and verify a new
+sign-in.
 
 Removing a saved plugin source connection blocks new starts for that connection
 and waits for its program lease to be released before forgetting its key. Other

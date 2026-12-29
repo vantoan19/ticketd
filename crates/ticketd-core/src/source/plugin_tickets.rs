@@ -290,7 +290,7 @@ impl PluginSource {
     pub(super) fn sign_in(&self, by: Asking<'_>) -> Result<ProgramSignIn, SourceError> {
         if !by.connection.plugin_owner_matches(&self.plugin) {
             return Err(SourceError::Unavailable(
-                "This saved connection has no verified ownership for this plugin. Add a new connection in Ticket sources.".into(),
+                "This plugin cannot verify ownership of the saved connection. Remove it and connect again in Ticket sources.".into(),
             ));
         }
         let settings = self.plain(by.settings);
