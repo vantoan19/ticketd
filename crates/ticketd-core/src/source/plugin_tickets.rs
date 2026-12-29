@@ -148,7 +148,7 @@ impl PluginSource {
     }
 
     pub(in crate::source) fn retry_program(&self, connection_id: &str) {
-        self.registry.end_wait(
+        self.registry.retry_wait(
             &self.plugin,
             &self.server.name,
             Purpose::TicketSource(connection_id.to_owned()),

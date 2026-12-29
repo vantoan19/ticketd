@@ -340,12 +340,12 @@ fn retry_of_saved_plugin_source_restarts_its_paused_program() {
         .registry
         .retry(&workspace, &engine, &saved.id)
         .unwrap();
+    assert!(!engine.plugin_source_program_stopped(PROVIDER, &saved.id));
     let resumed = workspace
         .refresh_connection(&engine, &saved.id, &options)
         .unwrap();
     assert!(resumed.failures.is_empty());
     assert_eq!(resumed.imported.len(), 1);
-    assert!(!engine.plugin_source_program_stopped(PROVIDER, &saved.id));
     assert!(
         tools
             .call_wait("agent_ping", Map::new(), Duration::from_secs(2))
