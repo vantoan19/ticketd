@@ -143,6 +143,7 @@ function check(writeCommands) {
       ...functionCodes(`${core}/failure.rs`, "code"),
       ...functionCodes(`${core}/failure.rs`, "bridge_code"),
       ...functionCodes(`${core}/connector_setup.rs`, "sign_in_code"),
+      ...functionCodes(`${core}/connector_setup.rs`, "browser_sign_in_code"),
       ...functionCodes(`${core}/connector_setup.rs`, "code"),
       ...functionCodes(`${core}/source/contract.rs`, "as_str"),
       ...functionCodes(`${core}/source/contract.rs`, "desktop_code"),

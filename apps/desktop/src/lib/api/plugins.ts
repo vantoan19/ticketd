@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { BrowserConnectorPrompt } from "@/lib/api/bindings/BrowserConnectorPrompt";
 import type { PluginConnector } from "@/lib/api/bindings/PluginConnector";
 import { invoke } from "@/lib/api/bridge-failure";
 import { lazySchema } from "@/lib/api/lazy-schema";
@@ -47,7 +48,9 @@ export const pluginsClient = {
       await invoke("connect_plugin_connector", { connectorId, key }),
     );
   },
-  async prepareBrowser(connectorId: PluginConnector["id"]) {
+  async prepareBrowser(
+    connectorId: PluginConnector["id"],
+  ): Promise<BrowserConnectorPrompt> {
     return browserPromptSchema.parse(
       await invoke("prepare_plugin_connector_browser", { connectorId }),
     );

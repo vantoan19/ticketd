@@ -80,8 +80,9 @@ enum BrowserPhase {
     Cancelled,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
-struct BrowserConnectorPrompt {
+pub(crate) struct BrowserConnectorPrompt {
     attempt_id: String,
     host: String,
 }
