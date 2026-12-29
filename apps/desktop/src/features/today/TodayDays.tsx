@@ -4,6 +4,7 @@ import { ContextMenuItem } from "@/components/ui/context-menu";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useStatusLine } from "@/components/ui/use-status-line";
+import { formatTime } from "@/lib/format";
 import { describeFailure } from "@/lib/api/describe-failure";
 import {
   todayClient,
@@ -155,7 +156,8 @@ export function UpcomingDays({
                     <div className="min-w-0 py-2 text-sm">
                       <p className="wrap-anywhere">{run.name}</p>
                       <p className="text-xs text-muted-foreground">
-                        Starts at {run.time.slice(0, 5)}
+                        Starts at{" "}
+                        {formatTime(new Date(`2000-01-15T${run.time}`))}
                       </p>
                     </div>
                     {onOpenAutomation && (

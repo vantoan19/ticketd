@@ -813,6 +813,25 @@ test("Upcoming puts a selected date on a new to-do", async () => {
     day: { date: "2026-12-30" },
   });
 });
+
+test("Upcoming shows an Automation's start time in the local clock format", async () => {
+  bridge.list.mockResolvedValue({ day: "2026-12-29", rows: [] });
+  bridge.upcoming.mockResolvedValue([
+    {
+      bucket: { date: "2026-12-30" },
+      rows: [],
+      runs: [{ id: "proofs", name: "Publish proofs", time: "15:07:00" }],
+    },
+  ]);
+  render(<Today />, { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("tab", { name: "Upcoming" }));
+  const startTime = new Intl.DateTimeFormat(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(2026, 11, 30, 15, 7));
+  expect(await screen.findByText(`Starts at ${startTime}`)).toBeTruthy();
+});
+
 test("Past opens three completed days and shows seven additional days", async () => {
   const day = "2026-12-29";
   bridge.list.mockResolvedValue({ day, rows: [] });
