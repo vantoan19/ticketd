@@ -72,6 +72,7 @@ mod ticket_agents;
 mod ticket_commands;
 mod ticket_credit;
 mod ticket_record_commands;
+mod today_commands;
 mod tray;
 mod trusted_navigation;
 mod updates;

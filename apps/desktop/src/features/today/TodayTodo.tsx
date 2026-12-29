@@ -1,0 +1,354 @@
+import {
+  useEffect,
+  useRef,
+  useState,
+  type DragEventHandler,
+  type KeyboardEventHandler,
+  type RefCallback,
+} from "react";
+import { Button } from "@/components/ui/button";
+import { ContextMenuItem } from "@/components/ui/context-menu";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { browserClient } from "@/lib/api/browser";
+import type { TodayRow } from "@/lib/api/today";
+
+type Edit = { words?: string; note?: string };
+
+export function TodayTodo({
+  row,
+  day,
+  expanded,
+  disabled,
+  busy,
+  error,
+  titleRef,
+  onToggle,
+  onClose,
+  onKeyDown,
+  onTick,
+  onEdit,
+  onRemove,
+  onTomorrow,
+  onLater,
+  onOpenTicket,
+  onDragStart,
+  onDragEnd,
+  onDragOver,
+  onDrop,
+}: {
+  row: TodayRow;
+  day: string;
+  expanded: boolean;
+  disabled: boolean;
+  busy: boolean;
+  error: string | undefined;
+  titleRef: RefCallback<HTMLButtonElement>;
+  onToggle: () => void;
+  onClose: () => void;
+  onKeyDown: KeyboardEventHandler<HTMLButtonElement>;
+  onTick: () => void;
+  onEdit: (fields: Edit) => Promise<boolean>;
+  onRemove: () => void;
+  onTomorrow: () => void;
+  onLater: () => void;
+  onOpenTicket: (() => void) | undefined;
+  onDragStart: DragEventHandler;
+  onDragEnd: DragEventHandler;
+  onDragOver: DragEventHandler<HTMLLIElement>;
+  onDrop: DragEventHandler<HTMLLIElement>;
+}) {
+  const { todo, source, tick } = row;
+  const title = source.title;
+  const finished = Boolean(tick?.done);
+  const date = typeof todo.bucket === "object" ? todo.bucket.date : null;
+  const carry =
+    date && date < day && !finished
+      ? `Left from ${new Intl.DateTimeFormat(undefined, { weekday: "long", timeZone: "UTC" }).format(new Date(`${date}T12:00:00Z`))}`
+      : null;
+  const actor = todo.origin.actor;
+  const attribution = actor && actor !== "Person" ? `Added by ${actor}` : null;
+  const link = title
+    .match(/https?:\/\/[^\s<>"\u201c\u201d]+/i)?.[0]
+    ?.replace(/[.,;!?]+$/, "");
+  const [linkError, setLinkError] = useState(false);
+  const remove = todo.target.type === "text" ? "Delete" : "Take off Today";
+
+  function rowKeys(event: React.KeyboardEvent<HTMLLIElement>) {
+    if (event.key === "Escape" && expanded) {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    }
+  }
+
+  return (
+    <ContextMenuTarget
+      label={`${title} actions`}
+      menu={() => (
+        <>
+          <ContextMenuItem onSelect={onToggle}>
+            {expanded ? "Close to-do" : "Open to-do"}
+          </ContextMenuItem>
+          <ContextMenuItem disabled={disabled || busy} onSelect={onTick}>
+            {finished ? "Untick" : "Tick"}
+          </ContextMenuItem>
+          {!finished && (
+            <>
+              <ContextMenuItem
+                disabled={disabled || busy}
+                onSelect={onTomorrow}
+              >
+                Do tomorrow
+              </ContextMenuItem>
+              <ContextMenuItem disabled={disabled || busy} onSelect={onLater}>
+                Later
+              </ContextMenuItem>
+              <ContextMenuItem disabled={disabled || busy} onSelect={onRemove}>
+                {remove}
+              </ContextMenuItem>
+            </>
+          )}
+        </>
+      )}
+    >
+      <li
+        className="border-b border-border"
+        data-arrive="row"
+        onKeyDown={rowKeys}
+        onDragOver={finished ? undefined : onDragOver}
+        onDrop={finished ? undefined : onDrop}
+      >
+        <div className="today-row-main">
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            role="checkbox"
+            aria-checked={finished}
+            aria-label={`${finished ? "Untick" : "Tick"} ${title}`}
+            aria-disabled={disabled || busy}
+            onClick={() => {
+              if (!disabled && !busy) onTick();
+            }}
+          >
+            <DesktopIcon name={finished ? "CheckSquare" : "Square"} />
+          </Button>
+          <button
+            type="button"
+            className="min-w-0 rounded-sm py-2 text-left text-sm focus-visible:ring-2 focus-visible:ring-ring"
+            ref={titleRef}
+            aria-label={title}
+            aria-expanded={expanded}
+            aria-keyshortcuts="ArrowUp ArrowDown Space Alt+ArrowUp Alt+ArrowDown Escape"
+            onClick={onToggle}
+            onKeyDown={onKeyDown}
+            draggable={!finished && !disabled && !busy && !expanded}
+            onDragStart={onDragStart}
+            onDragEnd={onDragEnd}
+          >
+            <span
+              className={
+                expanded
+                  ? "block whitespace-pre-wrap wrap-anywhere"
+                  : "line-clamp-2 wrap-anywhere"
+              }
+            >
+              {title}
+            </span>
+            {(carry || attribution || (todo.note && !expanded)) && (
+              <span className="block truncate text-xs text-muted-foreground">
+                {[carry, attribution, expanded ? null : todo.note]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            )}
+          </button>
+          <div className="flex items-center gap-2">
+            {link && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-label={`Open link in ${title}`}
+                onClick={() => {
+                  setLinkError(false);
+                  void browserClient
+                    .openExternalUrl(link)
+                    .catch(() => setLinkError(true));
+                }}
+              >
+                Open link
+              </Button>
+            )}
+            {!finished && !disabled && !expanded && (
+              <span
+                className="today-row-handle text-muted-foreground"
+                draggable={!busy}
+                onDragStart={onDragStart}
+                onDragEnd={onDragEnd}
+              >
+                <DesktopIcon name="GripVertical" size={14} />
+              </span>
+            )}
+            <button
+              type="button"
+              className="rounded-sm p-1 text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              aria-label={`${expanded ? "Close" : "Open"} ${title}`}
+              aria-expanded={expanded}
+              onClick={onToggle}
+            >
+              <DesktopIcon
+                name={expanded ? "ChevronUp" : "ChevronDown"}
+                size={14}
+              />
+            </button>
+          </div>
+        </div>
+        {expanded && (
+          <div className="today-row-details pb-3">
+            <TodayEdit
+              row={row}
+              disabled={disabled || finished}
+              busy={busy}
+              onEdit={onEdit}
+              onClose={onClose}
+            />
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              {onOpenTicket && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={onOpenTicket}
+                  aria-label={`Open ticket for ${title}`}
+                >
+                  Open ticket
+                </Button>
+              )}
+              {!finished && (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={disabled || busy}
+                    onClick={onTomorrow}
+                    aria-label={`Do ${title} tomorrow`}
+                  >
+                    Do tomorrow
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={disabled || busy}
+                    onClick={onLater}
+                    aria-label={`Move ${title} to Later`}
+                  >
+                    Later
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="ml-auto"
+                    disabled={disabled || busy}
+                    onClick={onRemove}
+                    aria-label={`${remove} ${title}`}
+                  >
+                    {remove}
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+        {(error || linkError) && (
+          <p
+            role="alert"
+            className="today-row-details pb-2 text-sm text-destructive"
+          >
+            {error ?? "Couldn’t open the link."}
+          </p>
+        )}
+      </li>
+    </ContextMenuTarget>
+  );
+}
+
+function TodayEdit({
+  row,
+  disabled,
+  busy,
+  onEdit,
+  onClose,
+}: {
+  row: TodayRow;
+  disabled: boolean;
+  busy: boolean;
+  onEdit: (fields: Edit) => Promise<boolean>;
+  onClose: () => void;
+}) {
+  const {
+    todo,
+    source: { title },
+  } = row;
+  const original = todo.target.type === "text" ? todo.target.words : undefined;
+  const [words, setWords] = useState(original ?? "");
+  const [note, setNote] = useState(todo.note ?? "");
+  const editor = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (!disabled)
+      editor.current?.querySelector("textarea")?.focus({ preventScroll: true });
+  }, [disabled]);
+  return (
+    <form
+      ref={editor}
+      className="space-y-2"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (disabled || busy) return;
+        const changedWords = words.trim();
+        const fields = {
+          ...(original !== undefined &&
+            changedWords &&
+            changedWords !== original && { words: changedWords }),
+          ...(note.trim() !== (todo.note ?? "") && { note }),
+        };
+        if (!Object.keys(fields).length || (await onEdit(fields))) onClose();
+      }}
+    >
+      {original !== undefined && (
+        <textarea
+          aria-label={`Edit ${title}`}
+          className="block w-full resize-y rounded-sm border border-border bg-(--surface) px-2 py-1 text-sm focus-visible:ring-2 focus-visible:ring-ring"
+          rows={2}
+          value={words}
+          readOnly={disabled}
+          onChange={(event) => setWords(event.target.value)}
+        />
+      )}
+      <textarea
+        aria-label={`Note for ${title}`}
+        className="block w-full resize-y rounded-sm border border-border bg-(--surface) px-2 py-1 text-sm focus-visible:ring-2 focus-visible:ring-ring"
+        rows={1}
+        placeholder="Add a note"
+        value={note}
+        readOnly={disabled}
+        onChange={(event) => setNote(event.target.value)}
+      />
+      {!disabled && (
+        <Button
+          type="submit"
+          size="sm"
+          variant="outline"
+          aria-label={`Save ${title}`}
+          aria-disabled={busy}
+        >
+          Save
+        </Button>
+      )}
+    </form>
+  );
+}

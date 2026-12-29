@@ -36,6 +36,8 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
 - The Today day starts at 04:00 in local time. The displayed day stays put when the clock moves back. Unfinished to-dos keep their date until someone moves them.
 - A linked record has one to-do at a time. Moving it preserves the linked record and its reminders. Ticking it records personal completion for the selected day.
 
+- People can write, annotate and order daily to-dos without an agent. Deleting a written to-do removes it from the list. The desktop offers ten seconds to undo a write, and the core restores a prior value only while the affected to-do or tick is unchanged.
+
 ### Context management
 
 - **Documents:** Stable-identity Markdown records with optional title and optional author-written one-line summary (never auto-generated). Linkable from multiple tickets, Plans, and Documents without duplication. `Current work` classifies ordinary Documents by active Plan or open non-trashed ticket links, keeps Workflow guides, Workspace topics and active Project topic Instructions in an **Instructions** group, and loads finished (including archived Projects' topics) and unlinked groups on demand.

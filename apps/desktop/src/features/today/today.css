@@ -1,0 +1,38 @@
+.today-list {
+  max-width: 784px;
+}
+
+.today-date {
+  -webkit-text-fill-color: transparent;
+  -webkit-text-stroke: 1px currentColor;
+  letter-spacing: var(--tracking-tight);
+}
+
+.today-date-ink {
+  position: absolute;
+  inset: 0;
+  -webkit-text-fill-color: currentColor;
+}
+
+.today-row-main {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  column-gap: 12px;
+  align-items: center;
+  min-height: 44px;
+}
+
+.today-row-details {
+  padding-inline-start: 36px;
+}
+
+.today-row-handle {
+  display: none;
+}
+
+@media (min-width: 680px) {
+  .today-row-handle {
+    display: block;
+    cursor: grab;
+  }
+}
