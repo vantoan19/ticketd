@@ -603,6 +603,18 @@ pub(crate) fn legacy_state(provider: &str, state: &str, reason: Option<&str>) ->
     }
 }
 
+fn cache_description(
+    connection: &Connection,
+    provider: &str,
+    description: &str,
+) -> Result<(), Error> {
+    connection.execute(
+        "INSERT INTO source_presentations (provider, description) VALUES (?1, ?2) ON CONFLICT(provider) DO UPDATE SET description = excluded.description",
+        params![provider, description],
+    )?;
+    Ok(())
+}
+
 /// Describes a provider from the device-local cache, or its built-in
 /// registration when the cache has never been filled.
 pub(crate) fn cached_description(
@@ -809,7 +821,17 @@ impl Workspace {
     }
 
     pub fn source_connection(&self, id: &str) -> Result<SavedSource, Error> {
-        self.saved_source(id)?.ok_or_else(|| unknown_connection(id))
+        Ok(self.source_connection_with_revision(id)?.0)
+    }
+
+    /// Capture the revision together with the settings before asking for credentials.
+    pub fn source_connection_with_revision(
+        &self,
+        id: &str,
+    ) -> Result<(SavedSource, String), Error> {
+        let source =
+            configured_source(&self.connection, id)?.ok_or_else(|| unknown_connection(id))?;
+        Ok((source.saved, source.revision))
     }
 
     /// Inspect the connection without starting an extension or resolving its credentials.
@@ -1206,7 +1228,8 @@ impl Workspace {
             return Err(stale_source());
         }
         let provider = &previous.saved.provider;
-        let schema = engine.descriptor(provider)?.schema;
+        let description = engine.description(provider)?;
+        let schema = &description.descriptor.schema;
         for key in secrets.keys() {
             if !schema
                 .field(key)
@@ -1236,7 +1259,8 @@ impl Workspace {
             .connection;
         previous.verify_account(&verified)?;
         let env_id = credentials::env_id(id, previous.permitted_env.namespace.as_deref());
-        let (_, staged) = stage_credentials(&schema, &env_id, normalized)?;
+        let (_, staged) = stage_credentials(schema, &env_id, normalized)?;
+        let description = serde_json::to_string(&description)?;
         let approval = engine.lock_extension_approval(provider, Some(id))?;
         let outcome = crate::write_scope::run(&self.connection, |transaction| {
             let current =
@@ -1252,6 +1276,7 @@ impl Workspace {
                 current.permitted_env.namespace.as_deref(),
             )?;
             reserve_credential_environment(transaction, id, &names)?;
+            cache_description(transaction, provider, &description)?;
             credentials::store_references(transaction, id, &staged.references)?;
             record_verified_account(transaction, &current, &verified)?;
             transaction.execute(
@@ -1417,12 +1442,9 @@ impl Workspace {
                 )?;
             }
             reserve_credential_environment(transaction, id, &names)?;
+            cache_description(transaction, provider, &description)?;
             credentials::store_references(transaction, id, &staged.references)?;
             clear_source_auth_error(transaction, id)?;
-            transaction.execute(
-                "INSERT INTO source_presentations (provider, description) VALUES (?1, ?2) ON CONFLICT(provider) DO UPDATE SET description = excluded.description",
-                params![provider, description],
-            )?;
             let source = configured_source(transaction, id)?
                 .ok_or_else(|| unknown_connection(id))?
                 .saved;

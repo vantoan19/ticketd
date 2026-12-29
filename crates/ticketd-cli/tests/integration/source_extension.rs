@@ -692,6 +692,93 @@ fn an_old_shell_cannot_supply_credentials_after_an_address_change() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn sign_in_does_not_send_stdin_credentials_to_a_concurrently_edited_address() {
+    use std::{
+        io::{ErrorKind, Write},
+        os::{fd::OwnedFd, unix::net::UnixStream},
+        process::Stdio,
+        time::Duration,
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let registry = directory.path().join("extensions");
+    let workspace = directory.path().join("workspace.sqlite3");
+    ExtensionRegistry::new(registry.clone())
+        .link(
+            &Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../ticketd-core/tests/fixtures/source-extension"),
+        )
+        .unwrap();
+    let command = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ticketd"));
+        command
+            .env("TICKETD_TEST_WORKSPACE", &workspace)
+            .env("TICKETD_SOURCE_EXTENSIONS_DIR", &registry)
+            .env_remove("TICKETD_SOURCE_SCRIPTED_FIXTURE_KEY")
+            .env_remove("TICKETD_SOURCE_SCRIPTED_FIXTURE_KEY_COMMAND")
+            .arg("source")
+            .args(args);
+        command
+    };
+    // The fixture rejects any credential on the first request with "tracker refused".
+    assert!(
+        command(&[
+            "add",
+            "scripted",
+            "--set",
+            "mode=secret_error",
+            "--set",
+            "address=one.example",
+        ])
+        .output()
+        .unwrap()
+        .status
+        .success()
+    );
+
+    // Fill stdin before launch. Writing again can only succeed once sign-in has
+    // read the connection and started draining stdin. Hold EOF until after edit.
+    let (reader, mut input) = UnixStream::pair().unwrap();
+    input.set_nonblocking(true).unwrap();
+    let padding = [b' '; 4096];
+    loop {
+        match input.write(&padding) {
+            Ok(written) => assert!(written > 0),
+            Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+            Err(error) => panic!("could not fill stdin: {error}"),
+        }
+    }
+    input.set_nonblocking(false).unwrap();
+    input
+        .set_write_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+    let child = command(&["scripted", "sign-in", "--config-file", "-"])
+        .stdin(Stdio::from(OwnedFd::from(reader)))
+        .stderr(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    input.write_all(&padding).unwrap();
+    assert!(
+        command(&["scripted", "edit", "--set", "address=two.example"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    input
+        .write_all(br#"{"fixture_key":"private-first"}"#)
+        .unwrap();
+    drop(input);
+    let output = child.wait_with_output().unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(!error.contains("tracker refused"), "{error}");
+    assert!(error.contains("connection changed"), "{error}");
+}
+
 #[test]
 fn a_hidden_environment_override_blocks_an_address_change() {
     let directory = tempfile::tempdir().unwrap();

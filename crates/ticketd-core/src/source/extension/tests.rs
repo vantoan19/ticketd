@@ -1284,6 +1284,42 @@ fn an_unsaved_address_change_requires_the_key_again() {
 }
 
 #[test]
+fn signing_in_after_an_extension_adds_a_key_shows_its_override_names() {
+    let scratch = tempfile::tempdir().unwrap();
+    let registry = ExtensionRegistry::new(scratch.path().join("extensions"));
+    install_fixture(&registry, &fixture_folder());
+    let path = scratch.path().join("workspace.sqlite3");
+    let mut workspace = crate::Workspace::open(&path).unwrap();
+    let saved = workspace
+        .add_source_connection(
+            &registry.engine().unwrap(),
+            "scripted",
+            None,
+            None,
+            &configuration("valid"),
+        )
+        .unwrap()
+        .source;
+
+    let replacement = scratch.path().join("replacement");
+    package_for(&replacement, "scripted");
+    fixture_arguments(&replacement, json!(["driver.mjs", "extra-key"]));
+    install_fixture(&registry, &replacement);
+    let mut secrets = ConfigValues::new();
+    secrets.insert("extra_key".into(), "private-new".into());
+    workspace
+        .update_source_credentials(&registry.engine().unwrap(), &saved.id, &secrets)
+        .unwrap();
+    drop(workspace);
+    let mut reopened = crate::Workspace::open(path).unwrap();
+    let details = reopened.source_connection_details(&saved.id).unwrap();
+    let names = &details.credential_overrides["extra_key"];
+    assert_eq!(names.variable, "TICKETD_SOURCE_SCRIPTED_EXTRA_KEY");
+    assert_eq!(names.command, "TICKETD_SOURCE_SCRIPTED_EXTRA_KEY_COMMAND");
+    reopened.remove_source_connection(&saved.id).unwrap();
+}
+
+#[test]
 fn credentials_for_an_earlier_connection_revision_never_reach_the_provider() {
     let scratch = tempfile::tempdir().unwrap();
     let registry = ExtensionRegistry::new(scratch.path().join("extensions"));

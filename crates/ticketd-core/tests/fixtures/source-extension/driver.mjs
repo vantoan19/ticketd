@@ -72,6 +72,9 @@ const schema = {
     },
   ],
 };
+if (process.argv[2] === "extra-key") {
+  schema.fields.push({ key: "extra_key", label: "Extra key", type: "secret" });
+}
 if (process.argv[2] === "future-field") {
   schema.fields[0].type = "future_field";
 }

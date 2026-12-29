@@ -4236,7 +4236,7 @@ fn run_source_connection(
     output: &mut impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use ticketd_core::source::RefreshOptions;
-    let saved = workspace.source_connection(connection)?;
+    let (saved, revision) = workspace.source_connection_with_revision(connection)?;
     let open_engine = || -> Result<_, Box<dyn std::error::Error>> {
         // The registry owns the process host used by the engine.
         let registry = ExtensionRegistry::device()?;
@@ -4305,7 +4305,13 @@ fn run_source_connection(
                     set: Vec::new(),
                 },
             )?;
-            let updated = workspace.update_source_credentials(&engine, connection, &values)?;
+            let updated = workspace.update_source_credentials_for_revision(
+                &engine,
+                &saved.provider,
+                connection,
+                &revision,
+                &values,
+            )?;
             source_credential_notice(&updated);
             serde_json::to_string(&updated)?
         }
