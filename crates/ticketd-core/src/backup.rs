@@ -506,6 +506,9 @@ fn save_snapshot_packed_inner(
         crate::backup_archive::follow_undo(&mut files)?;
         drop(barrier);
         let barrier_ms = crate::elapsed_ms(barrier_started);
+        // Undo can make both entries point at the same file. Sort after releasing writers.
+        files.sort_unstable();
+        files.dedup_by(|a, b| a.0 == b.0);
         // The copy saved before a migration is made while the migration holds the Workspace
         // exclusively (see `Workspace::open_within`).
         let copy_started = Instant::now();

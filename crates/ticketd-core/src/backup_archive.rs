@@ -208,10 +208,9 @@ pub(crate) fn retained_file_inventory(root: &Path) -> Result<Vec<(String, PathBu
     Ok(files)
 }
 
-/// Points each file an Undo has restored since the inventory was captured at its new place,
-/// and drops the second entry of one the walk listed in both.
+/// Points each file an Undo has restored since the inventory was captured at its new place.
 /// The caller holds the upload lock and the database writer barrier.
-pub(crate) fn follow_undo(files: &mut Vec<(String, PathBuf)>) -> Result<(), Error> {
+pub(crate) fn follow_undo(files: &mut [(String, PathBuf)]) -> Result<(), Error> {
     for (relative, source) in files.iter_mut() {
         if relative.contains("/quarantine/") {
             let retained = open_retained(source, relative)?;
@@ -221,8 +220,6 @@ pub(crate) fn follow_undo(files: &mut Vec<(String, PathBuf)>) -> Result<(), Erro
             }
         }
     }
-    files.sort_unstable();
-    files.dedup_by(|a, b| a.0 == b.0);
     Ok(())
 }
 
