@@ -433,7 +433,7 @@ async fn hosted_session_reuses_the_line_with_each_callers_current_stop_mark() {
         .clone()
         .answers(first_caller, read_issue("PROJ-13"))
         .await;
-    assert!(matches!(stopped_call, AppReply::Success { output } if output["state"] != "made"));
+    assert!(matches!(stopped_call, AppReply::Error { code, .. } if code == "inactive_session"));
     assert_eq!(fixture.service.called.load(Ordering::SeqCst), 1);
 
     let mut second_caller = fixture.caller.clone();
