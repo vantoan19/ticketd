@@ -1,0 +1,878 @@
+use chrono::{DateTime, Local, NaiveDate, TimeZone};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use uuid::Uuid;
+
+use crate::format::{ChangeToken, Storage, Table, named::Migration};
+use crate::{Error, RecordOrigin, Status, Workspace, WriteResult, provenance, write_scope};
+
+pub(crate) const STORAGE: Storage = Storage {
+    baseline: &[],
+    migrations: &[Migration {
+        id: "today-todos",
+        requires: &[],
+        apply: |tx| {
+            tx.execute_batch(
+                "CREATE TABLE today_todos (id TEXT NOT NULL PRIMARY KEY, payload TEXT NOT NULL);
+                 CREATE INDEX today_todo_bucket ON today_todos (json_extract(payload, '$.bucket.date'));
+                 CREATE TABLE today_ticks (
+                     todo_id TEXT NOT NULL, day TEXT NOT NULL, payload TEXT NOT NULL,
+                     PRIMARY KEY(todo_id, day)
+                 );
+                 CREATE INDEX today_ticks_by_day ON today_ticks (day);
+                 CREATE TABLE today_clock (id INTEGER PRIMARY KEY CHECK (id = 1), day TEXT NOT NULL);
+                 CREATE TABLE today_write_turns (request_id TEXT NOT NULL PRIMARY KEY, chat_id TEXT NOT NULL, turn_id TEXT NOT NULL);
+                 CREATE INDEX today_writes_by_turn ON today_write_turns (chat_id, turn_id);",
+            )?;
+            Ok(())
+        },
+        tables: &[
+            Table::exported("today_todos", "id, payload", ChangeToken::Moves),
+            Table::exported("today_ticks", "todo_id, day, payload", ChangeToken::Moves),
+            Table::omitted(
+                "today_write_turns",
+                "device-local associations between Today writes and Chat Turns",
+                ChangeToken::Unchanged,
+            ),
+            Table::omitted(
+                "today_clock",
+                "the last day shown on this computer",
+                ChangeToken::Unchanged,
+            ),
+        ],
+    }],
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TodayBucket {
+    Date(NaiveDate),
+    Later,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TodayRecordKind {
+    Ticket,
+    Plan,
+    Document,
+    Artifact,
+    Whiteboard,
+    Chat,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TodayTarget {
+    Text { words: String },
+    Record { kind: TodayRecordKind, id: String },
+}
+
+impl TodayTarget {
+    pub fn ticket(reference: impl Into<String>) -> Self {
+        Self::Record {
+            kind: TodayRecordKind::Ticket,
+            id: reference.into(),
+        }
+    }
+
+    fn todo_id(&self) -> Result<String, Error> {
+        const TODAY_NAMESPACE: Uuid = Uuid::from_u128(0x0faa197a_b400_449a_977f_eacf07da840a);
+        Ok(match self {
+            Self::Text { .. } => Uuid::new_v4(),
+            Self::Record { .. } => Uuid::new_v5(&TODAY_NAMESPACE, &serde_json::to_vec(self)?),
+        }
+        .to_string())
+    }
+}
+
+/// Ownership travels with the to-do, even when its Chat is on another computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TodayDelegation {
+    pub agent_id: Option<String>,
+    pub agent_label: String,
+    pub device_id: String,
+    pub device_label: String,
+    pub since: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TodayTodo {
+    pub id: String,
+    pub target: TodayTarget,
+    pub note: Option<String>,
+    pub bucket: TodayBucket,
+    pub rank: i64,
+    pub origin: RecordOrigin,
+    pub delegation: Option<TodayDelegation>,
+    pub updated_at: String,
+    pub revision: String,
+    pub deleted_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TodayTick {
+    pub todo_id: String,
+    pub day: NaiveDate,
+    pub done: bool,
+    pub updated_at: String,
+    pub revision: String,
+    /// Retains Done on a past day when this to-do is moved or added again.
+    pub snapshot: TodayTodo,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TodaySource {
+    pub title: String,
+    pub reference: Option<String>,
+    pub trashed: bool,
+    pub missing: bool,
+    pub status: Option<Status>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TodayRow {
+    pub todo: TodayTodo,
+    pub tick: Option<TodayTick>,
+    pub source: TodaySource,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TodayChange {
+    pub todo: TodayTodo,
+    pub tick: Option<TodayTick>,
+    pub previous_todo: Option<TodayTodo>,
+    pub previous_tick: Option<TodayTick>,
+    pub source: TodaySource,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "operation", rename_all = "snake_case")]
+pub enum TodayAction {
+    Add {
+        target: TodayTarget,
+        note: Option<String>,
+        day: Option<TodayBucket>,
+        #[serde(default)]
+        tomorrow: bool,
+    },
+    Change {
+        row: String,
+        words: Option<String>,
+        /// An empty note clears it.
+        note: Option<String>,
+        day: Option<TodayBucket>,
+        #[serde(default)]
+        tomorrow: bool,
+        before: Option<String>,
+        after: Option<String>,
+    },
+    Done {
+        row: String,
+        day: Option<TodayBucket>,
+        undo: bool,
+    },
+    Remove {
+        row: String,
+    },
+    Delegate {
+        row: String,
+        delegation: Option<TodayDelegation>,
+    },
+    Undo {
+        request_id: String,
+    },
+}
+
+impl Workspace {
+    /// Convert a supplied local clock reading at the 04:00 wall-clock boundary.
+    /// A persisted high-water mark also covers restarts, travel and clock rollback.
+    pub fn today_day(&self, local: DateTime<impl TimeZone>) -> Result<NaiveDate, Error> {
+        let wall_time = local.naive_local();
+        let day = wall_time
+            .checked_sub_signed(chrono::TimeDelta::hours(4))
+            .ok_or_else(|| invalid("the local date is out of range"))?
+            .date();
+        let saved: Option<String> = self
+            .connection
+            .query_row("SELECT day FROM today_clock WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        if let Some(saved) = saved {
+            let saved = parse_day(&saved)?;
+            if saved >= day {
+                return Ok(saved);
+            }
+        }
+        let sql = "INSERT INTO today_clock(id, day) VALUES (1, ?1)
+                   ON CONFLICT(id) DO UPDATE SET day = MAX(day, excluded.day) RETURNING day";
+        let saved: String = self
+            .connection
+            .query_row(sql, [day.to_string()], |row| row.get(0))?;
+        parse_day(&saved)
+    }
+
+    /// Read explicitly scheduled items and the ticks recorded for that day.
+    pub fn today_list(&self, bucket: TodayBucket) -> Result<Vec<TodayRow>, Error> {
+        crate::read_scope::run(&self.connection, |_| self.read_today(bucket, false))
+    }
+
+    /// Read Today's scheduled and carried to-dos and its completed items.
+    pub fn today_list_through(&self, day: NaiveDate) -> Result<Vec<TodayRow>, Error> {
+        crate::read_scope::run(&self.connection, |_| {
+            self.read_today(TodayBucket::Date(day), true)
+        })
+    }
+
+    fn read_today(&self, bucket: TodayBucket, carry: bool) -> Result<Vec<TodayRow>, Error> {
+        let connection = &self.connection;
+        let mut todos = read_todos(connection, bucket, carry)?;
+        let TodayBucket::Date(day) = bucket else {
+            return todos
+                .into_iter()
+                .map(|todo| self.today_row(todo, None))
+                .collect();
+        };
+        let mut statement = connection.prepare_cached(
+            "SELECT payload FROM today_ticks WHERE day = ?1 AND json_extract(payload, '$.done') = 1",
+        )?;
+        let ticks: Vec<TodayTick> = decode_rows(&mut statement, [day.to_string()])?;
+        for tick in &ticks {
+            if !todos.iter().any(|todo| todo.id == tick.todo_id) {
+                todos.push(tick.snapshot.clone());
+            }
+        }
+        let ticks: std::collections::HashMap<_, _> = ticks
+            .into_iter()
+            .map(|tick| (tick.todo_id.clone(), tick))
+            .collect();
+        todos.sort_by(|a, b| (a.rank, &a.id).cmp(&(b.rank, &b.id)));
+        todos
+            .into_iter()
+            .map(|todo| {
+                let tick = ticks.get(&todo.id).cloned();
+                self.today_row(todo, tick)
+            })
+            .collect()
+    }
+
+    fn today_row(&self, todo: TodayTodo, tick: Option<TodayTick>) -> Result<TodayRow, Error> {
+        let source = self.today_source(&todo.target)?;
+        Ok(TodayRow { todo, tick, source })
+    }
+
+    /// Outcomes actually written by this planning Turn, in write order.
+    pub fn today_changes_for_turn(
+        &self,
+        chat_id: &str,
+        turn_id: &str,
+    ) -> Result<Vec<(String, TodayChange)>, Error> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT r.id, r.outcome FROM today_write_turns w
+             JOIN request_outcomes r ON r.id = w.request_id
+             WHERE w.chat_id = ?1 AND w.turn_id = ?2 ORDER BY w.rowid",
+        )?;
+        statement
+            .query_map(params![chat_id, turn_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .map(|row| {
+                let (id, outcome) = row?;
+                let WriteResult::Today(change) = serde_json::from_str(&outcome)? else {
+                    return Err(invalid("the receipt did not change Today"));
+                };
+                Ok((id, change))
+            })
+            .collect()
+    }
+
+    pub(crate) fn remember_today_write(&self, request_id: &str) -> Result<(), Error> {
+        let Some((chat_id, Some(turn_id))) = crate::chats::writer(&self.connection)? else {
+            return Ok(());
+        };
+        self.connection.execute(
+            "INSERT INTO today_write_turns(request_id, chat_id, turn_id) VALUES (?1, ?2, ?3)",
+            params![request_id, chat_id, turn_id],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn apply_today(&self, action: TodayAction) -> Result<TodayChange, Error> {
+        let connection = &self.connection;
+        let mut result = match action {
+            TodayAction::Add {
+                target,
+                note,
+                day,
+                tomorrow,
+            } => {
+                let day = self.resolve_today_bucket(day, tomorrow)?;
+                let target = match target {
+                    TodayTarget::Text { words } => TodayTarget::Text {
+                        words: title(&words)?,
+                    },
+                    TodayTarget::Record {
+                        kind: TodayRecordKind::Ticket,
+                        id,
+                    } => TodayTarget::ticket(self.today_ticket_id(&id)?),
+                    target => target,
+                };
+                let source = self.today_source(&target)?;
+                if source.missing || source.trashed {
+                    return Err(invalid("the source record is unavailable"));
+                }
+                let id = target.todo_id()?;
+                let previous = load_todo(connection, &id)?;
+                let note = note.map(|note| note_value(&note)).transpose()?;
+                let mut todo = match previous.clone() {
+                    Some(todo) if todo.bucket == day && todo.deleted_at.is_none() => {
+                        return Ok(Self::today_change(
+                            todo.clone(),
+                            Some(todo),
+                            None,
+                            None,
+                            source,
+                        ));
+                    }
+                    Some(todo) => todo,
+                    None => {
+                        let time = provenance::now(connection)?;
+                        TodayTodo {
+                            id,
+                            target,
+                            note: None,
+                            bucket: day,
+                            rank: 0,
+                            origin: provenance::RecordOrigin::capture(
+                                connection,
+                                time.clone(),
+                                None,
+                                None,
+                            )?,
+                            delegation: None,
+                            revision: String::new(),
+                            updated_at: time,
+                            deleted_at: None,
+                        }
+                    }
+                };
+                if let Some(note) = note {
+                    todo.note = note;
+                }
+                todo.bucket = day;
+                todo.rank = position(connection, day, &todo.id, None, None)?;
+                todo.deleted_at = None;
+                Self::today_change(todo, previous, None, None, source)
+            }
+            TodayAction::Change {
+                row,
+                words,
+                note,
+                day,
+                tomorrow,
+                before,
+                after,
+            } => {
+                let previous = self.find_todo(&row)?;
+                let mut todo = previous.clone();
+                if let Some(words) = words {
+                    match &mut todo.target {
+                        TodayTarget::Text { words: current } => *current = title(&words)?,
+                        TodayTarget::Record { .. } => {
+                            return Err(invalid("rename the source record to change its title"));
+                        }
+                    }
+                }
+                if let Some(note) = note {
+                    todo.note = note_value(&note)?;
+                }
+                if day.is_some() || tomorrow {
+                    todo.bucket = self.resolve_today_bucket(day, tomorrow)?;
+                }
+                if before.is_some() && after.is_some() {
+                    return Err(invalid("choose either before or after"));
+                }
+                if todo.bucket != previous.bucket || before.is_some() || after.is_some() {
+                    let before = before
+                        .map(|row| self.find_todo(&row).map(|todo| todo.id))
+                        .transpose()?;
+                    let after = after
+                        .map(|row| self.find_todo(&row).map(|todo| todo.id))
+                        .transpose()?;
+                    todo.rank = position(
+                        connection,
+                        todo.bucket,
+                        &todo.id,
+                        before.as_deref(),
+                        after.as_deref(),
+                    )?;
+                }
+                let source = self.today_source(&todo.target)?;
+                Self::today_change(todo, Some(previous), None, None, source)
+            }
+            TodayAction::Done { row, day, undo } => {
+                let todo = self.find_todo(&row)?;
+                let day = match day {
+                    Some(TodayBucket::Date(day)) => day,
+                    Some(TodayBucket::Later) => {
+                        return Err(invalid("choose a date to record a tick"));
+                    }
+                    None if undo => self
+                        .latest_tick(&todo)?
+                        .unwrap_or(self.today_day(Local::now())?),
+                    None => self.today_day(Local::now())?,
+                };
+                let previous_tick = load_tick(connection, &todo.id, day)?;
+                let tick = if let Some(existing) = previous_tick
+                    .as_ref()
+                    .filter(|existing| existing.done != undo)
+                {
+                    existing.clone()
+                } else {
+                    TodayTick {
+                        todo_id: todo.id.clone(),
+                        day,
+                        done: !undo,
+                        updated_at: provenance::now(connection)?,
+                        revision: Uuid::new_v4().to_string(),
+                        snapshot: todo.clone(),
+                    }
+                };
+                if Some(&tick) != previous_tick.as_ref() {
+                    save_tick(connection, &tick)?;
+                }
+                let source = self.today_source(&todo.target)?;
+                return Ok(Self::today_change(
+                    todo.clone(),
+                    Some(todo),
+                    Some(tick),
+                    previous_tick,
+                    source,
+                ));
+            }
+            TodayAction::Remove { row } => {
+                let previous = self.find_todo(&row)?;
+                let mut todo = previous.clone();
+                todo.deleted_at = Some(provenance::now(connection)?);
+                let source = self.today_source(&todo.target)?;
+                Self::today_change(todo, Some(previous), None, None, source)
+            }
+            TodayAction::Delegate { row, delegation } => {
+                let previous = self.find_todo(&row)?;
+                let mut todo = previous.clone();
+                if !matches!(
+                    todo.target,
+                    TodayTarget::Text { .. }
+                        | TodayTarget::Record {
+                            kind: TodayRecordKind::Ticket,
+                            ..
+                        }
+                ) {
+                    return Err(invalid("only a ticket or a written to-do can be delegated"));
+                }
+                if let Some(owner) = &delegation {
+                    for label in [&owner.agent_label, &owner.device_label] {
+                        if provenance::label(label).as_deref() != Some(label) {
+                            return Err(invalid("use a short agent and computer name"));
+                        }
+                    }
+                    if Uuid::parse_str(&owner.device_id).is_err() {
+                        return Err(invalid("the delegation needs a computer ID"));
+                    }
+                    DateTime::parse_from_rfc3339(&owner.since)
+                        .map_err(|_| invalid("the delegation needs a start time"))?;
+                }
+                todo.delegation = delegation;
+                let source = self.today_source(&todo.target)?;
+                Self::today_change(todo, Some(previous), None, None, source)
+            }
+            TodayAction::Undo { request_id } => return self.undo_today(&request_id),
+        };
+        if result.previous_todo.as_ref() != Some(&result.todo) {
+            touch_todo(connection, &mut result.todo)?;
+        }
+        Ok(result)
+    }
+
+    fn resolve_today_bucket(
+        &self,
+        day: Option<TodayBucket>,
+        tomorrow: bool,
+    ) -> Result<TodayBucket, Error> {
+        match (day, tomorrow) {
+            (Some(_), true) => Err(invalid("choose either a date or tomorrow")),
+            (Some(bucket), false) => Ok(bucket),
+            (None, tomorrow) => {
+                let today = self.today_day(Local::now())?;
+                if tomorrow {
+                    return today
+                        .succ_opt()
+                        .map(TodayBucket::Date)
+                        .ok_or_else(|| invalid("tomorrow is out of range"));
+                }
+                Ok(TodayBucket::Date(today))
+            }
+        }
+    }
+
+    fn today_change(
+        todo: TodayTodo,
+        previous_todo: Option<TodayTodo>,
+        tick: Option<TodayTick>,
+        previous_tick: Option<TodayTick>,
+        source: TodaySource,
+    ) -> TodayChange {
+        TodayChange {
+            todo,
+            tick,
+            previous_todo,
+            previous_tick,
+            source,
+        }
+    }
+
+    fn today_ticket_id(&self, id_or_reference: &str) -> Result<String, Error> {
+        self.connection
+            .query_row(
+                "SELECT id FROM tickets WHERE id = ?1 OR reference = ?1",
+                [id_or_reference],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| Error::NotFound(id_or_reference.into()))
+    }
+
+    fn find_todo(&self, row: &str) -> Result<TodayTodo, Error> {
+        let found = load_todo(&self.connection, row)?;
+        let todo = match found {
+            Some(todo) => Some(todo),
+            None => {
+                let id = self.today_ticket_id(row)?;
+                load_todo(&self.connection, &TodayTarget::ticket(id).todo_id()?)?
+            }
+        };
+        todo.filter(|todo| todo.deleted_at.is_none())
+            .ok_or_else(|| Error::NotFound(row.into()))
+    }
+
+    fn latest_tick(&self, todo: &TodayTodo) -> Result<Option<NaiveDate>, Error> {
+        let day: Option<String> = self.connection.query_row(
+            "SELECT day FROM today_ticks WHERE todo_id = ?1 AND json_extract(payload, '$.done') = 1
+             ORDER BY day DESC LIMIT 1", [&todo.id], |row| row.get(0),
+        ).optional()?;
+        day.as_deref().map(parse_day).transpose()
+    }
+
+    fn undo_today(&self, request_id: &str) -> Result<TodayChange, Error> {
+        let connection = &self.connection;
+        let Some((_, saved)) = write_scope::request_outcome(connection, request_id)? else {
+            return Err(Error::NotFound(request_id.into()));
+        };
+        let WriteResult::Today(change) = serde_json::from_str(&saved)? else {
+            return Err(invalid("the request did not change Today"));
+        };
+        let Some(current) = load_todo(connection, &change.todo.id)? else {
+            return Err(Error::TodayUndoChanged);
+        };
+        let source = self.today_source(&current.target)?;
+        if let Some(tick) = change.tick {
+            let current_tick = load_tick(connection, &tick.todo_id, tick.day)?;
+            if current_tick.as_ref().map(|current| &current.revision) != Some(&tick.revision) {
+                return Err(Error::TodayUndoChanged);
+            }
+            if change.previous_tick.as_ref() == Some(&tick) {
+                return Ok(Self::today_change(
+                    current.clone(),
+                    Some(current),
+                    Some(tick),
+                    current_tick,
+                    source,
+                ));
+            }
+            let mut restored = change.previous_tick.unwrap_or_else(|| TodayTick {
+                done: false,
+                ..tick
+            });
+            restored.updated_at = provenance::now(connection)?;
+            restored.revision = Uuid::new_v4().to_string();
+            save_tick(connection, &restored)?;
+            return Ok(Self::today_change(
+                current.clone(),
+                Some(current),
+                Some(restored),
+                current_tick,
+                source,
+            ));
+        }
+        if current.revision != change.todo.revision {
+            return Err(Error::TodayUndoChanged);
+        }
+        let mut restored = change.previous_todo.unwrap_or_else(|| TodayTodo {
+            deleted_at: Some(current.updated_at.clone()),
+            ..current.clone()
+        });
+        if restored != current {
+            touch_todo(connection, &mut restored)?;
+        }
+        let source = self.today_source(&restored.target)?;
+        Ok(Self::today_change(
+            restored,
+            Some(current),
+            None,
+            None,
+            source,
+        ))
+    }
+
+    fn today_source(&self, target: &TodayTarget) -> Result<TodaySource, Error> {
+        let mut source = TodaySource {
+            title: String::new(),
+            reference: None,
+            trashed: false,
+            missing: false,
+            status: None,
+        };
+        let (kind, id) = match target {
+            TodayTarget::Text { words } => {
+                source.title = words.clone();
+                return Ok(source);
+            }
+            TodayTarget::Record { kind, id } => (*kind, id),
+        };
+        if kind == TodayRecordKind::Ticket {
+            let saved = self
+                .connection
+                .query_row(
+                    "SELECT title, reference, trashed, status FROM tickets WHERE id = ?1",
+                    [id],
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get::<_, String>(3)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            if let Some((title, reference, trashed, status)) = saved {
+                return Ok(TodaySource {
+                    title,
+                    reference: Some(reference),
+                    trashed,
+                    missing: false,
+                    status: Some(
+                        status
+                            .parse()
+                            .map_err(|_| invalid("the ticket status is unrecognized"))?,
+                    ),
+                });
+            }
+            source.title = "Ticket".into();
+            source.missing = true;
+            return Ok(source);
+        }
+        let (sql, label) = match kind {
+            TodayRecordKind::Plan => ("SELECT name, 0 FROM plans WHERE id = ?1", "Plan"),
+            TodayRecordKind::Document => (
+                "SELECT title, trashed FROM documents WHERE id = ?1",
+                "Document",
+            ),
+            TodayRecordKind::Artifact => {
+                ("SELECT title, 0 FROM artifacts WHERE id = ?1", "Artifact")
+            }
+            TodayRecordKind::Whiteboard => (
+                "SELECT name, trashed FROM boards WHERE id = ?1",
+                "Whiteboard",
+            ),
+            TodayRecordKind::Chat => ("SELECT title, trashed FROM chats WHERE id = ?1", "Chat"),
+            TodayRecordKind::Ticket => return Err(invalid("expected a non-ticket record")),
+        };
+        let saved: Option<(Option<String>, bool)> = self
+            .connection
+            .query_row(sql, [id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .optional()?;
+        source.missing = saved.is_none();
+        let (title, trashed) = saved.unwrap_or_default();
+        source.title = title.unwrap_or_else(|| label.into());
+        source.trashed = trashed;
+        Ok(source)
+    }
+}
+
+fn parse_day(value: &str) -> Result<NaiveDate, Error> {
+    value
+        .parse()
+        .map_err(|_| invalid("expected a date in YYYY-MM-DD format"))
+}
+
+fn invalid(message: &str) -> Error {
+    Error::InvalidToday(message.into())
+}
+
+fn title(words: &str) -> Result<String, Error> {
+    let words = words.trim();
+    if words.is_empty() || words.chars().count() > 1000 || words.contains('\0') {
+        return Err(invalid("write between 1 and 1,000 characters"));
+    }
+    Ok(words.into())
+}
+
+fn note_value(note: &str) -> Result<Option<String>, Error> {
+    let note = note.trim();
+    if note.contains('\0') {
+        return Err(invalid("the note contains a null character"));
+    }
+    Ok((!note.is_empty()).then(|| note.into()))
+}
+
+fn decode_rows<T: DeserializeOwned>(
+    statement: &mut rusqlite::Statement<'_>,
+    params: impl rusqlite::Params,
+) -> Result<Vec<T>, Error> {
+    statement
+        .query_map(params, |row| row.get::<_, String>(0))?
+        .map(|row| Ok(serde_json::from_str(&row?)?))
+        .collect()
+}
+
+fn read_todos(
+    connection: &Connection,
+    bucket: TodayBucket,
+    carry: bool,
+) -> Result<Vec<TodayTodo>, Error> {
+    let (day, sql) = match bucket {
+        TodayBucket::Date(day) if carry => (
+            Some(day),
+            "
+            SELECT t.payload FROM today_todos t
+            WHERE json_extract(t.payload, '$.deleted_at') IS NULL
+              AND json_extract(t.payload, '$.bucket.date') <= ?1
+              AND NOT EXISTS (
+                SELECT 1 FROM today_ticks k WHERE k.todo_id = t.id AND k.day < ?1
+                AND k.day >= json_extract(t.payload, '$.bucket.date')
+                AND json_extract(k.payload, '$.done') = 1
+              )",
+        ),
+        TodayBucket::Date(day) => (
+            Some(day),
+            "
+            SELECT payload FROM today_todos WHERE json_extract(payload, '$.deleted_at') IS NULL
+            AND json_extract(payload, '$.bucket.date') = ?1",
+        ),
+        TodayBucket::Later => (
+            None,
+            "
+            SELECT payload FROM today_todos WHERE json_extract(payload, '$.deleted_at') IS NULL
+            AND json_extract(payload, '$.bucket.date') IS ?1",
+        ),
+    };
+    let mut statement = connection.prepare_cached(sql)?;
+    let mut rows: Vec<TodayTodo> = decode_rows(&mut statement, [day.map(|day| day.to_string())])?;
+    rows.sort_by(|a, b| (a.rank, &a.id).cmp(&(b.rank, &b.id)));
+    Ok(rows)
+}
+
+fn load_todo(connection: &Connection, id: &str) -> Result<Option<TodayTodo>, Error> {
+    connection
+        .query_row(
+            "SELECT payload FROM today_todos WHERE id = ?1",
+            [id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+        .map(|row| serde_json::from_str(&row).map_err(Error::from))
+        .transpose()
+}
+
+fn touch_todo(connection: &Connection, todo: &mut TodayTodo) -> Result<(), Error> {
+    todo.updated_at = provenance::now(connection)?;
+    todo.revision = Uuid::new_v4().to_string();
+    save_todo(connection, todo)
+}
+
+fn save_todo(connection: &Connection, todo: &TodayTodo) -> Result<(), Error> {
+    connection.execute(
+        "INSERT INTO today_todos(id, payload) VALUES (?1, ?2)
+         ON CONFLICT(id) DO UPDATE SET payload = excluded.payload",
+        params![todo.id, serde_json::to_string(todo)?],
+    )?;
+    Ok(())
+}
+
+fn load_tick(
+    connection: &Connection,
+    id: &str,
+    day: NaiveDate,
+) -> Result<Option<TodayTick>, Error> {
+    connection
+        .query_row(
+            "SELECT payload FROM today_ticks WHERE todo_id = ?1 AND day = ?2",
+            params![id, day.to_string()],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+        .map(|row| serde_json::from_str(&row).map_err(Error::from))
+        .transpose()
+}
+
+fn save_tick(connection: &Connection, tick: &TodayTick) -> Result<(), Error> {
+    connection.execute(
+        "INSERT INTO today_ticks(todo_id, day, payload) VALUES (?1, ?2, ?3)
+         ON CONFLICT(todo_id, day) DO UPDATE SET payload = excluded.payload",
+        params![
+            tick.todo_id,
+            tick.day.to_string(),
+            serde_json::to_string(tick)?
+        ],
+    )?;
+    Ok(())
+}
+
+const RANK_STEP: i64 = 1024;
+
+fn position(
+    connection: &Connection,
+    bucket: TodayBucket,
+    id: &str,
+    before: Option<&str>,
+    after: Option<&str>,
+) -> Result<i64, Error> {
+    let mut rows = read_todos(connection, bucket, false)?;
+    rows.retain(|todo| todo.id != id);
+    let index = match before.or(after) {
+        Some(anchor) => {
+            rows.iter()
+                .position(|todo| todo.id == anchor)
+                .ok_or_else(|| invalid("choose another to-do on the same day"))?
+                + usize::from(after.is_some())
+        }
+        None => rows.len(),
+    };
+    let lower = index
+        .checked_sub(1)
+        .and_then(|prior| rows.get(prior))
+        .map(|todo| todo.rank);
+    let upper = rows.get(index).map(|todo| todo.rank);
+    let rank = match (lower, upper) {
+        (Some(lower), Some(upper)) if lower < upper.saturating_sub(1) => {
+            Some(lower.midpoint(upper))
+        }
+        (Some(lower), None) => lower.checked_add(RANK_STEP),
+        (None, Some(upper)) => upper.checked_sub(RANK_STEP),
+        (None, None) => Some(0),
+        _ => None,
+    };
+    if let Some(rank) = rank {
+        return Ok(rank);
+    }
+
+    // With no integer gap, renumber this bucket while leaving the visible order intact.
+    for (offset, other) in rows.iter_mut().enumerate() {
+        let slot = offset + usize::from(offset >= index);
+        other.rank = slot as i64 * RANK_STEP;
+        touch_todo(connection, other)?;
+    }
+    Ok(index as i64 * RANK_STEP)
+}

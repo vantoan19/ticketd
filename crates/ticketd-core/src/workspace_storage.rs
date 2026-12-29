@@ -107,6 +107,7 @@ const RECORDS: &[Storage] = &[
     crate::sync::ticket_tags::STORAGE,
     crate::tags::STORAGE,
     crate::ticket_documents::STORAGE,
+    crate::today::STORAGE,
     crate::ticket_tag_group_organizing::STORAGE,
     crate::ticket_tag_groups::STORAGE,
     crate::ticket_tag_moves::undo_guards::STORAGE,

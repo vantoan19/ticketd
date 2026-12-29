@@ -31,6 +31,11 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
 - **Trash is recoverable:** Tickets and Documents are trashed rather than permanently deleted. Trashed tickets cannot be edited until restored (except visible tickets detaching links, following, or reminders), keep their relationships intact, and do not change whether prerequisites are satisfied.
 - **Scoped tag groups:** Tags share one Workspace vocabulary (name, color, icon, description). A tag group enforces zero-or-one selection only within its scoped collections (Tickets, Documents, Files); outside that scope each tag stays independently assignable.
 
+### Today
+
+- The Today day starts at 04:00 in local time. The displayed day stays put when the clock moves back. Unfinished to-dos keep their date until someone moves them.
+- A linked record has one to-do at a time. Moving it preserves the linked record and its reminders. Ticking it records personal completion for the selected day.
+
 ### Context management
 
 - **Documents:** Stable-identity Markdown records with optional title and optional author-written one-line summary (never auto-generated). Linkable from multiple tickets, Plans, and Documents without duplication. `Current work` classifies ordinary Documents by active Plan or open non-trashed ticket links, keeps Workflow guides, Workspace topics and active Project topic Instructions in an **Instructions** group, and loads finished (including archived Projects' topics) and unlinked groups on demand.
