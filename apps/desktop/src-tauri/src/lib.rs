@@ -809,7 +809,10 @@ pub fn run() -> Result<(), tauri::Error> {
                                 .ok_or(ticketd_chat_host::CallerError::Inactive)?
                                 .admit_caller(proof, claims)
                         }),
-                        vec![terminal::ipc::part(terminal_registry.clone())],
+                        vec![
+                            terminal::ipc::part(terminal_registry.clone()),
+                            advice_commands::part(terminal_registry.open_workspace_fn()),
+                        ],
                     ) {
                         Ok(server) => {
                             tauri::Manager::manage(app, server);

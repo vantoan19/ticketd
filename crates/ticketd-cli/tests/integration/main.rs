@@ -3,6 +3,7 @@
 //! Keeping integration tests in one binary avoids linking hundreds of near-identical
 //! test executables on every build while keeping each suite in its own module.
 
+mod advice_command;
 mod agent_command;
 mod argument_validation;
 mod artifact_command;

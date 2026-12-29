@@ -155,6 +155,11 @@ impl CallerAdmission {
         &self.identity
     }
 
+    /// The Chat this adviser is answering for on the admitted input.
+    pub fn advice_lead_chat_id(&self) -> Option<&str> {
+        self.marks.advice_lead_chat_id()
+    }
+
     pub fn check(&self) -> Result<(), CallerError> {
         self.with_admission(|| ())
     }

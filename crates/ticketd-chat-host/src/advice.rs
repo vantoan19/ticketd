@@ -88,6 +88,10 @@ pub(crate) struct DispatchMarks {
 }
 
 impl DispatchMarks {
+    pub(crate) fn advice_lead_chat_id(&self) -> Option<&str> {
+        self.lead.as_ref().map(|(lead, _)| lead.as_str())
+    }
+
     fn still_current(&self, stops: &AdviceStops, chat: &str) -> bool {
         stops.epoch(chat) == self.epoch
             && self

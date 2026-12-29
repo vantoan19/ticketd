@@ -267,6 +267,15 @@ impl Workspace {
     /// Save a lead's question for one of its allowed advisers. Accepted only while the
     /// lead is answering in that Chat. Nothing is sent here.
     pub fn request_advice(&mut self, request: NewAdvice) -> Result<Advice, Error> {
+        self.request_advice_checked(request, || Ok(()))
+    }
+
+    /// Recheck a live command's admission after acquiring the Workspace write lock.
+    pub fn request_advice_checked(
+        &mut self,
+        request: NewAdvice,
+        check: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<Advice, Error> {
         let question = request.question.trim().to_owned();
         if question.is_empty() || question.chars().count() > QUESTION_CHARS {
             return Err(refused(format!(
@@ -274,6 +283,7 @@ impl Workspace {
             )));
         }
         self.in_immediate_write(|workspace| {
+            check()?;
             let adviser = workspace.find_agent(&request.adviser)?;
             if let Some(known) =
                 stored(&workspace.connection, "r.id = ?1", &request.request_id)?.pop()
@@ -594,8 +604,32 @@ impl Workspace {
 
     /// Ask again, as a new attempt. Only the new one can supply the advice.
     pub fn retry_advice(&mut self, id: &str) -> Result<Advice, Error> {
+        self.retry_advice_checked(id, None, || Ok(()))
+    }
+
+    /// Ask again from the Chat that owns the request, with a live admission
+    /// rechecked after acquiring the Workspace write lock.
+    pub fn retry_advice_in_chat(
+        &mut self,
+        id: &str,
+        lead_chat_id: &str,
+        check: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<Advice, Error> {
+        self.retry_advice_checked(id, Some(lead_chat_id), check)
+    }
+
+    fn retry_advice_checked(
+        &mut self,
+        id: &str,
+        lead_chat_id: Option<&str>,
+        check: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<Advice, Error> {
         self.in_immediate_write(|workspace| {
+            check()?;
             let request = one(&workspace.connection, id)?;
+            if lead_chat_id.is_some_and(|chat_id| chat_id != request.advice.lead_chat_id) {
+                return Err(refused("that request for advice is unknown"));
+            }
             if !matches!(request.state.as_str(), "timed_out" | "failed") {
                 return Err(refused(
                     "only advice that timed out or failed can be retried",
@@ -825,11 +859,7 @@ impl Workspace {
     }
 
     /// What a lead is told about its advisers, in the Chat it is answering in.
-    pub(crate) fn adviser_guide(
-        &self,
-        chat_id: &str,
-        lead: &Agent,
-    ) -> Result<Option<String>, Error> {
+    pub(crate) fn adviser_guide(&self, lead: &Agent) -> Result<Option<String>, Error> {
         let agents = self.agents()?;
         let (direct, askable): (Vec<&Agent>, Vec<&Agent>) = agents
             .iter()
@@ -844,8 +874,8 @@ impl Workspace {
             // Writing to a String cannot fail.
             let _ = write!(
                 text,
-                "You may ask these Agents for advice: {}. Run `ticketd advice ask @handle --chat \
-                 {chat_id} --question \"…\"`, then `ticketd advice wait <id>`. Send only the \
+                "You may ask these Agents for advice: {}. Run `ticketd advice ask @handle \
+                 --question \"…\"`, then `ticketd advice wait <id>`. Send only the \
                  question; ticketd adds the approved excerpts. You stay responsible for the \
                  answer. If no advice comes, say what is missing.",
                 names.join(", ")
@@ -880,7 +910,7 @@ impl Workspace {
                 .sections
                 .iter()
                 .any(|section| section.kind == ContextSectionKind::AgentDefaults);
-            if carries_defaults && let Some(guide) = workspace.adviser_guide(chat_id, &lead)? {
+            if carries_defaults && let Some(guide) = workspace.adviser_guide(&lead)? {
                 address.sections.push(ContextSection::new(
                     format!("agent:{}:advisers", lead.id),
                     ContextSectionKind::AgentDefaults,
