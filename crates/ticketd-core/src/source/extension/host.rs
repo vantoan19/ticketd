@@ -460,12 +460,14 @@ impl Host {
         call: Call<'_>,
         refresh: Option<&RefreshControl>,
         secrets: &[&str],
-        deadline: Option<std::time::Instant>,
+        send: Option<super::super::publication::PublicationSend>,
     ) -> Result<T, SourceError> {
+        let (deadline, fence) = send.map_or((None, None), |send| (send.deadline, send.fence));
         if let Some(refresh) = refresh {
             refresh.check()?;
         }
-        let request = self.encode(call, deadline)?;
+        let mut request = self.encode(call, deadline)?;
+        request.fence = fence;
         let publishing = request.publishing;
         let endpoint = self.endpoint(definition, id)?;
         let explain_close = |fallback| {
@@ -528,6 +530,7 @@ impl Host {
             frame: frame.0,
             deadline,
             publishing,
+            fence: None,
         })
     }
 
@@ -703,6 +706,7 @@ impl Drop for Host {
 }
 
 struct EncodedRequest {
+    fence: Option<super::super::publication::PublicationFence>,
     id: u64,
     frame: Vec<u8>,
     deadline: Option<std::time::Instant>,
@@ -875,6 +879,7 @@ async fn session(
                         deadline: request.deadline.map(Instant::from_std),
                         source_id: child.id.as_deref(),
                         approval: definition.approval.as_ref(),
+                        fence: request.fence.as_ref(),
                         sent: false,
                     };
                     let session_limits = read_limits();

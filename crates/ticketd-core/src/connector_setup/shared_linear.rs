@@ -5,7 +5,7 @@ use crate::source::{ExtensionRegistry, LinearSourceSignIn, linear_source_sign_in
 use super::*;
 
 const PROVIDER: &str = "linear";
-#[derive(Clone, Serialize)]
+#[derive(Serialize)]
 pub struct LinearSourceChoice {
     pub id: String,
     pub name: String,
@@ -30,6 +30,9 @@ pub struct CheckedLinearSourceSignIn {
 
 /// The create-issue choice and exact bindings to recheck before publication.
 pub struct LinearPublicationTool {
+    pub(crate) account_id: String,
+    pub(crate) workspace_id: String,
+    pub(crate) key_reference: Uuid,
     pub setting: crate::connector_calls::ConnectorToolSetting,
     pub connector_revision: Uuid,
     pub source_revision: String,
@@ -77,45 +80,59 @@ impl Workspace {
         let (_approval, _) = registry
             .lock_bundled_source(PROVIDER)?
             .ok_or(ConnectorFailure::LinearSourceChanged)?;
-        let source = linear_source_sign_ins(&self.connection, Some(source_id))?
-            .pop()
-            .ok_or(ConnectorFailure::LinearSourceChanged)?;
-        let saved = storage::read(&self.connection, &PluginConnectorId::Linear.into())?;
-        let binding = saved
-            .binding
-            .filter(|binding| {
-                !binding.key_refused
-                    && saved.address.as_deref() == Some(LINEAR_MCP_ADDRESS)
-                    && !saved.browser
-                    && saved.reference == Some(source.reference)
-            })
-            .ok_or(ConnectorFailure::LinearSourceAccount)?;
-        let sign_in = binding
-            .sign_in
-            .filter(|signed| {
-                signed.account.id == source.account_id && signed.account.workspace_id == source.site
-            })
-            .ok_or(ConnectorFailure::LinearSourceAccount)?;
-        let tool = linear_change_tool(LINEAR_CREATE_ISSUE).ok_or(ConnectorFailure::Damaged)?;
-        let shape = sign_in
-            .tools
-            .iter()
-            .find(|shape| {
-                shape.name == tool.wire && shape.kind == tool.kind && tool.supports(&shape.input)
-            })
-            .ok_or(ConnectorFailure::LinearPublicationUnavailable)?;
-        let setting = crate::connector_calls::policy::setting_for_review(
-            &self.connection,
-            &tool.reviewed(shape),
-        )?
-        .ok_or(ConnectorFailure::LinearPublicationUnavailable)?;
-        Ok(LinearPublicationTool {
-            setting,
-            connector_revision: binding.revision,
-            source_revision: source.revision,
-        })
+        linear_publication_tool_on(&self.connection, source_id)
     }
+}
 
+pub(crate) fn linear_publication_enabled(db: &rusqlite::Connection) -> Result<bool, Error> {
+    let saved = storage::read(db, &PluginConnectorId::Linear.into())?;
+    Ok(saved.binding.is_some() || saved.reference.is_some() || saved.browser)
+}
+
+pub(crate) fn linear_publication_tool_on(
+    db: &rusqlite::Connection,
+    source_id: &str,
+) -> Result<LinearPublicationTool, Error> {
+    let source = linear_source_sign_ins(db, Some(source_id))?
+        .pop()
+        .ok_or(ConnectorFailure::LinearSourceChanged)?;
+    let saved = storage::read(db, &PluginConnectorId::Linear.into())?;
+    let binding = saved
+        .binding
+        .filter(|binding| {
+            !binding.key_refused
+                && saved.address.as_deref() == Some(LINEAR_MCP_ADDRESS)
+                && !saved.browser
+                && saved.reference == Some(source.reference)
+        })
+        .ok_or(ConnectorFailure::LinearSourceAccount)?;
+    let sign_in = binding
+        .sign_in
+        .filter(|signed| {
+            signed.account.id == source.account_id && signed.account.workspace_id == source.site
+        })
+        .ok_or(ConnectorFailure::LinearSourceAccount)?;
+    let tool = linear_change_tool(LINEAR_CREATE_ISSUE).ok_or(ConnectorFailure::Damaged)?;
+    let shape = sign_in
+        .tools
+        .iter()
+        .find(|shape| {
+            shape.name == tool.wire && shape.kind == tool.kind && tool.supports(&shape.input)
+        })
+        .ok_or(ConnectorFailure::LinearPublicationUnavailable)?;
+    let setting = crate::connector_calls::policy::setting_for_review(db, &tool.reviewed(shape))?
+        .ok_or(ConnectorFailure::LinearPublicationUnavailable)?;
+    Ok(LinearPublicationTool {
+        account_id: source.account_id,
+        workspace_id: source.site,
+        key_reference: source.reference,
+        setting,
+        connector_revision: binding.revision,
+        source_revision: source.revision,
+    })
+}
+
+impl Workspace {
     pub fn linear_source_sign_in_choices(
         &self,
         registry: &ExtensionRegistry,

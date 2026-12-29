@@ -45,7 +45,7 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
     Moves,
 ).legacy_export_order(53)]);
 
-use std::{collections::BTreeMap, fs::File};
+use std::{collections::BTreeMap, fs::File, sync::Arc};
 
 use fs2::FileExt;
 use pulldown_cmark::{Event, Parser, Tag};
@@ -61,8 +61,18 @@ use super::{
 };
 use crate::{Error, Status, Ticket, Workspace, activities, history};
 
+mod command;
 #[path = "configured_storage/publication.rs"]
 mod target;
+pub use command::{CommandPublication, PublicationCaller, PublicationCommand, PublicationStart};
+
+pub(super) type PublicationFence =
+    Arc<dyn Fn(&mut dyn FnMut()) -> Result<(), SourceError> + Send + Sync>;
+
+pub(super) struct PublicationSend {
+    pub(super) deadline: Option<std::time::Instant>,
+    pub(super) fence: Option<PublicationFence>,
+}
 pub(crate) use target::{
     awaited_by_open_attempt, migrate_destination_host, migrate_destination_sites,
 };
@@ -1105,9 +1115,19 @@ impl Workspace {
         reference: &str,
         options: &PublishOptions,
     ) -> Result<PublishOutcome, Error> {
+        self.publish_ticket_with_access(engine, reference, options, command::Access::Window)
+    }
+
+    fn publish_ticket_with_access(
+        &mut self,
+        engine: &Engine,
+        reference: &str,
+        options: &PublishOptions,
+        access: command::Access,
+    ) -> Result<PublishOutcome, Error> {
         // `Err` from the scope's operation is an attempt that already published the
         // ticket: it is replayed.
-        let (started, provider_name) = match crate::write_scope::run(
+        let (started, provider_name, fence) = match crate::write_scope::run(
             &self.connection,
             |transaction| {
                 let ticket = subject(transaction, reference)?;
@@ -1222,8 +1242,15 @@ impl Workspace {
                         .into());
                     }
                 };
+                let request = PublishRequest {
+                    title: ticket.title.clone(),
+                    body: ticket.body.clone(),
+                    destination,
+                };
+                access.check(transaction, engine, target, &request)?;
+                let destination = &request.destination;
                 let destination_host =
-                    target::required_destination_site(&scoped, provider, &destination)?;
+                    target::required_destination_site(&scoped, provider, destination)?;
                 let now = clock(transaction, options.now.as_deref())?;
                 let attempt_id = Uuid::new_v4().to_string();
                 transaction.execute(
@@ -1252,15 +1279,12 @@ impl Workspace {
                     attempt_id,
                     reference: ticket.reference,
                     ticket_id: ticket.id,
-                    request: PublishRequest {
-                        title: ticket.title,
-                        body: ticket.body,
-                        destination,
-                    },
+                    request,
                     source: target.clone(),
                     agent: options.agent.clone(),
                 };
-                Ok(Ok((started, descriptor.name)))
+                let fence = access.fence(transaction, engine, &started)?;
+                Ok(Ok((started, descriptor.name, fence)))
             },
         )? {
             Ok(started) => started,
@@ -1276,7 +1300,7 @@ impl Workspace {
         // The dispatch guard protects this attempt while other processes can
         // continue reading and writing the Workspace.
         let _dispatch_guard;
-        let (result, sent) = match started.source.check(engine) {
+        let (result, sent) = match access.source_for_send(&started.source).check(engine) {
             Ok((scoped, checked)) => {
                 let claim = if destination_refusal(
                     &checked.derived.publication,
@@ -1315,12 +1339,15 @@ impl Workspace {
                 };
                 match claim {
                     Ok(deadline) => (
-                        scoped.publish_before(
+                        scoped.publish_fenced_before(
                             &started.source.saved.provider,
                             &started.source.saved.config,
                             &started.request,
                             &started.attempt_id,
-                            Some(deadline),
+                            PublicationSend {
+                                deadline: Some(deadline),
+                                fence,
+                            },
                         ),
                         true,
                     ),
