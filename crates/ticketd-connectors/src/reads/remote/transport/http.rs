@@ -47,9 +47,9 @@ use super::{Headers, HttpError, ReadError, ToolFence};
 const SESSION_ID: HeaderName = HeaderName::from_static("mcp-session-id");
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
-pub(super) type ToolConnector = HttpsConnector<HttpConnector>;
+pub(in crate::reads::remote) type ToolConnector = HttpsConnector<HttpConnector>;
 
-pub(super) fn platform_connector() -> io::Result<ToolConnector> {
+pub(in crate::reads::remote) fn platform_connector() -> io::Result<ToolConnector> {
     // Use the same provider selection and trust store as reqwest.
     let provider = crypto::CryptoProvider::get_default()
         .cloned()

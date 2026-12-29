@@ -318,6 +318,9 @@ impl ToolFence {
         } else {
             None
         };
+        if self.client.inventory_changed.load(Ordering::Acquire) {
+            return Poll::Ready(Err(io::Error::other(changed_tool())));
+        }
         let check_and_send = |deadline: Option<Instant>| {
             if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
                 return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
@@ -325,7 +328,7 @@ impl ToolFence {
             if self.client.inventory_changed.load(Ordering::Acquire) {
                 return Poll::Ready(Err(io::Error::other(changed_tool())));
             }
-            send(cx)
+            send(cx).map_err(|error| io::Error::other(TransportWriteError(error)))
         };
         if let ToolDispatch::Change(write) = &self.dispatch {
             return write.poll_write(&self.call, check_and_send);
@@ -360,8 +363,13 @@ pub(in crate::reads) struct WriteDispatch {
 enum DispatchState {
     Waiting(FirstEffect),
     Started,
+    Uncertain,
     Rejected(ReadError),
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error(transparent)]
+struct TransportWriteError(io::Error);
 
 struct AllowedStatus {
     request: Option<(&'static str, Input)>,
@@ -416,8 +424,18 @@ impl WriteDispatch {
             }
         });
         if let Some(result) = result {
-            if matches!(result, Poll::Ready(Ok(count)) if count > 0) {
-                *state = DispatchState::Started;
+            match &result {
+                Poll::Ready(Ok(count)) if *count > 0 => *state = DispatchState::Started,
+                Poll::Ready(Err(error))
+                    if error
+                        .get_ref()
+                        .is_some_and(|cause| cause.is::<TransportWriteError>()) =>
+                {
+                    // A TLS write can accept application bytes and then fail
+                    // while flushing encrypted records. Treat that as uncertain.
+                    *state = DispatchState::Uncertain;
+                }
+                _ => {}
             }
             return result;
         }
@@ -482,7 +500,7 @@ impl WriteDispatch {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         match &*state {
-            DispatchState::Started => (true, None),
+            DispatchState::Started | DispatchState::Uncertain => (true, None),
             DispatchState::Rejected(error) => (false, Some(error.clone())),
             DispatchState::Waiting(_) => {
                 *state = DispatchState::Rejected(ReadError::stopped());
