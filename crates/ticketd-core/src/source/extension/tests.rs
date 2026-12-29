@@ -2613,6 +2613,29 @@ fn a_folder_that_cannot_be_added_says_why_before_anything_is_shown() {
 }
 
 #[test]
+fn preparing_an_oversized_manifest_identifies_the_file_and_size_limit() {
+    let scratch = tempfile::tempdir().unwrap();
+    let registry = ExtensionRegistry::new(scratch.path().join("extensions"));
+    let package = scratch.path().join("package");
+    std::fs::create_dir(&package).unwrap();
+    let mut manifest =
+        br#"{ "id": "paper-trail", "version": "1.0.0", "executable": "node" }"#.to_vec();
+    manifest.resize(64 * 1024, b' ');
+    std::fs::write(package.join("ticketd-source.json"), manifest).unwrap();
+
+    let Err(error) = registry.prepare_add(&package) else {
+        panic!("an oversized manifest cannot be added");
+    };
+    let message = error.to_string();
+    assert!(
+        message.contains("ticketd-source.json")
+            && message.contains("size limit")
+            && !message.contains("approval"),
+        "{message}"
+    );
+}
+
+#[test]
 fn built_in_ids_are_reserved_before_an_extension_can_run() {
     let scratch = tempfile::tempdir().unwrap();
     let registry = ExtensionRegistry::new(scratch.path().join("extensions"));

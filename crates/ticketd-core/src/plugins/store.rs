@@ -271,7 +271,9 @@ pub(crate) fn read_limited(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     File::open(path)?.take(limit + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
-        return Err(io::Error::other("approval file exceeds the size limit"));
+        return Err(io::Error::other(format!(
+            "file exceeds the size limit of {limit} bytes"
+        )));
     }
     Ok(bytes)
 }
