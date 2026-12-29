@@ -4,12 +4,12 @@ use std::sync::Arc;
 
 const SAMPLE_TIME: Duration = Duration::from_secs(8);
 
-type BeforeSend = dyn Fn(&mut dyn FnMut()) -> Result<(), String> + Send + Sync;
+type BeforeSend = dyn Fn(&mut dyn FnMut() -> bool) -> Result<(), String> + Send + Sync;
 
 pub async fn check_ticket_reads(
     program: &Program,
     connector: &str,
-    before_send: impl Fn(&mut dyn FnMut()) -> Result<(), String> + Send + Sync + 'static,
+    before_send: impl Fn(&mut dyn FnMut() -> bool) -> Result<(), String> + Send + Sync + 'static,
 ) -> Vec<CheckFinding> {
     let mut report = Samples {
         program,
