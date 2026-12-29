@@ -135,7 +135,7 @@ impl LinearRead {
             .max_sse_event_size(MAX_RESPONSE)
             .max_error_response_size(0)
             .reinit_on_expired_session(false);
-        config.retry_config = Arc::new(NeverRetry);
+        config.retry_config = Arc::new(NeverRetry::default());
         let client = Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
