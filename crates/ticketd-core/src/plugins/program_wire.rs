@@ -665,13 +665,16 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_pending_program_frame_rechecks_stop_and_continues_only_after_progress() {
-        for first_count in [0, 3] {
+        for (first_count, revoke, expected_checks) in [(0, true, 2), (0, false, 2), (3, true, 1)] {
             let wire = wire();
             let stopped = Arc::new(AtomicBool::new(false));
             let check = Arc::clone(&stopped);
+            let checks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let count = Arc::clone(&checks);
             let pending = admit(
                 &wire,
                 Box::new(move |_, send| {
+                    count.fetch_add(1, Ordering::Relaxed);
                     if check.load(Ordering::Acquire) {
                         return Err("stopped".into());
                     }
@@ -696,13 +699,14 @@ mod tests {
                 let mut cx = Context::from_waker(Waker::noop());
                 assert!(sending.as_mut().poll(&mut cx).is_pending());
                 assert_eq!(bytes.lock().unwrap().len(), first_count);
-                stopped.store(true, Ordering::Release);
+                stopped.store(revoke, Ordering::Release);
                 let result = sending.as_mut().poll(&mut cx);
                 assert!(result.is_ready());
                 matches!(result, Poll::Ready(Ok(())))
             };
-            assert_eq!(completed, first_count != 0);
-            assert_eq!(pending.cancel_before_write(), first_count == 0);
+            assert_eq!(completed, first_count != 0 || !revoke);
+            assert_eq!(pending.cancel_before_write(), !completed);
+            assert_eq!(checks.load(Ordering::Relaxed), expected_checks);
 
             // A later frame cannot flush any part of the stopped request.
             Frame {
