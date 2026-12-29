@@ -1,29 +1,70 @@
 import {
+  createContext,
+  useContext,
   useId,
+  useRef,
   type ComponentProps,
   type KeyboardEvent,
   type ReactNode,
   type Ref,
+  type RefObject,
 } from "react";
-import { PopoverContent } from "@/components/ui/popover";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
+import { setTooltipAutoFocusIntent } from "./tooltip-focus-intent";
+import {
+  compactPopoverRows,
+  compactPopoverRowControl,
+} from "./use-compact-popover-focus";
 import "./compact-popover.css";
 
-const ROW_CONTROL =
-  "[data-slot='compact-popover-primary'], [data-slot='disclosure'][data-variant='compact-list'] > button";
+const KeyboardActivation = createContext<RefObject<boolean> | null>(null);
+
+export function CompactPopover(props: ComponentProps<typeof Popover>) {
+  const keyboard = useRef(false);
+  return (
+    <KeyboardActivation value={keyboard}>
+      <Popover {...props} />
+    </KeyboardActivation>
+  );
+}
+
+export function CompactPopoverTrigger({
+  onClick,
+  ...props
+}: ComponentProps<typeof PopoverTrigger>) {
+  const keyboardRef = useContext(KeyboardActivation);
+  return (
+    <PopoverTrigger
+      {...props}
+      onClick={(event) => {
+        onClick?.(event);
+        if (keyboardRef) {
+          // Native Enter and Space activation dispatch a click without a pointer count.
+          keyboardRef.current =
+            !event.defaultPrevented &&
+            event.detail === 0 &&
+            event.currentTarget.getAttribute("aria-expanded") === "false";
+        }
+      }}
+    />
+  );
+}
 
 function moveBetweenRows(event: KeyboardEvent<HTMLDivElement>) {
   const direction =
     event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
   if (!direction) return;
-  const rows = [
-    ...event.currentTarget.querySelectorAll<HTMLElement>(ROW_CONTROL),
-  ].filter((row) => !row.closest("[inert]"));
+  const rows = compactPopoverRows(event.currentTarget);
   const active = document.activeElement;
   const current =
     active
       ?.closest("[data-slot='compact-popover-row']")
-      ?.querySelector(ROW_CONTROL) ?? active;
+      ?.querySelector(compactPopoverRowControl) ?? active;
   const at = rows.indexOf(current as HTMLElement);
   const next = rows[at + direction];
   if (!next || at < 0) return;
@@ -34,10 +75,12 @@ function moveBetweenRows(event: KeyboardEvent<HTMLDivElement>) {
 /** A grouped, independently scrolling list beside a compact trigger. */
 export function CompactPopoverContent({
   wide = false,
+  onOpenAutoFocus,
   ...props
 }: Omit<ComponentProps<typeof PopoverContent>, "variant" | "onKeyDown"> & {
   wide?: boolean;
 }) {
+  const keyboardRef = useContext(KeyboardActivation);
   return (
     <PopoverContent
       side="top"
@@ -46,6 +89,14 @@ export function CompactPopoverContent({
       variant="compact-activity"
       data-compact-rows={wide ? "wide" : ""}
       onKeyDown={moveBetweenRows}
+      onOpenAutoFocus={(event) => {
+        const keyboardOpen = keyboardRef?.current;
+        if (keyboardRef) keyboardRef.current = false;
+        onOpenAutoFocus?.(event);
+        if (!event.defaultPrevented && event.target instanceof HTMLElement) {
+          setTooltipAutoFocusIntent(event.target, keyboardOpen ?? false);
+        }
+      }}
       {...props}
     />
   );

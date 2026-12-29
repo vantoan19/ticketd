@@ -22,11 +22,12 @@ import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
 import { ChangedFileRows } from "./chat-menus";
 import { useChatMenuActions } from "./chat-menu-actions";
-import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import {
+  CompactPopover,
   CompactPopoverContent,
   CompactPopoverGroup,
   CompactPopoverRow,
+  CompactPopoverTrigger,
 } from "@/components/ui/compact-popover";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useCopy } from "@/components/ui/use-copy";
@@ -265,8 +266,8 @@ export function PlanPill({ item }: { item: ItemOf<"plan"> }) {
   const count = planCount(item.steps);
   const now = currentStep(item.steps);
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
+    <CompactPopover open={open} onOpenChange={setOpen}>
+      <CompactPopoverTrigger asChild>
         {/* An intrinsic-width summary in the dock (DESIGN: plan pill). */}
         <button
           type="button"
@@ -290,7 +291,7 @@ export function PlanPill({ item }: { item: ItemOf<"plan"> }) {
             </>
           )}
         </button>
-      </PopoverTrigger>
+      </CompactPopoverTrigger>
       <CompactPopoverContent
         aria-label={`Plan, ${count.text}`}
         onOpenAutoFocus={(event) => {
@@ -321,7 +322,7 @@ export function PlanPill({ item }: { item: ItemOf<"plan"> }) {
           ))}
         </CompactPopoverGroup>
       </CompactPopoverContent>
-    </Popover>
+    </CompactPopover>
   );
 }
 

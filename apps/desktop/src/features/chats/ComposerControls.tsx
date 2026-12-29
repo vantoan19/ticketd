@@ -1244,6 +1244,8 @@ function PermissionPicker({
         sideOffset={gap}
         collisionBoundary={[]}
         collisionPadding={8}
+        data-menu-inset="tight"
+        data-chat-permission-menu=""
         className="w-80 min-w-0 max-w-(--radix-dropdown-menu-content-available-width) max-h-(--radix-dropdown-menu-content-available-height)!"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -1275,12 +1277,9 @@ function PermissionPicker({
                 }
               >
                 {option.permission === "full_access" ? (
-                  <ShieldOff
-                    aria-hidden="true"
-                    className="mt-0.5 text-icon-caution"
-                  />
+                  <ShieldOff aria-hidden="true" className="text-icon-caution" />
                 ) : (
-                  <Shield aria-hidden="true" className="mt-0.5" />
+                  <Shield aria-hidden="true" />
                 )}
                 <OptionLine
                   option={before ? { ...option, is_default: false } : option}

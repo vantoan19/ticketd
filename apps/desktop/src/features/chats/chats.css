@@ -1861,7 +1861,8 @@ button.web-source-pill {
   height: 16px;
 }
 .chat-pick-note {
-  padding: 6px 8px;
+  padding: 4px 8px;
+  text-wrap: pretty;
 }
 /* The question before Full access: the 48px head and 16px body of a drawn picker. */
 .ui-popover[data-slot="popover-content"]:has(> .chat-full-access) {

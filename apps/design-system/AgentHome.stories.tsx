@@ -100,6 +100,25 @@ export const FirstMessage: Story = {
     ).toBeVisible();
     await userEvent.keyboard("{Escape}");
     await expect(draft).toHaveFocus();
+
+    const permissions = canvas.getByRole("button", {
+      name: "Permissions: Ask before edits",
+    });
+    await userEvent.click(permissions);
+    const menu = await page.findByRole("menu");
+    await expect(
+      menu.getByRole("menuitemradio", { name: /^Ask before edits/ }),
+    ).toHaveAttribute("aria-checked", "true");
+    await expect(
+      menu.getByText(`This Chat only. ${args.name}’s settings are unchanged.`),
+    ).toBeVisible();
+    const accept = menu.getByRole("menuitemradio", { name: /^Accept edits/ });
+    await userEvent.click(accept);
+    await expect(
+      canvas.getByRole("button", { name: "Permissions: Accept edits" }),
+    ).toBeVisible();
+    await expect(draft).toHaveFocus();
+    await expect(draft).toHaveValue("What could go wrong with this spec? ");
   },
 };
 
