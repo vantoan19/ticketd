@@ -20,11 +20,6 @@
 
 [data-chat-results] .chat-artifact-cover {
   justify-content: flex-start;
-  padding: 14px 14px 6px;
-}
-
-[data-chat-results] .chat-artifact-cover.is-screens {
-  height: auto;
 }
 
 [data-chat-results] .chat-artifact-line {
