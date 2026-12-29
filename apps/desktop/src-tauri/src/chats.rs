@@ -1082,41 +1082,142 @@ const SKIPPED_FOLDERS: [&str; 6] = [
 const FILES_VISITED: usize = 20_000;
 const FILES_FOUND: usize = 20;
 
+fn join_relative(relative: &str, name: &str) -> String {
+    if relative.is_empty() {
+        name.to_owned()
+    } else {
+        let mut out = String::with_capacity(relative.len() + 1 + name.len());
+        out.push_str(relative);
+        out.push('/');
+        out.push_str(name);
+        out
+    }
+}
+
+fn slice_contains_ascii_icase(haystack: &[u8], needle_lower: &[u8]) -> bool {
+    let Some((&first, rest)) = needle_lower.split_first() else {
+        return true;
+    };
+    let n = needle_lower.len();
+    if n > haystack.len() {
+        return false;
+    }
+    for start in 0..=haystack.len() - n {
+        if haystack[start].to_ascii_lowercase() == first
+            && haystack[start + 1..start + n]
+                .iter()
+                .zip(rest)
+                .all(|(h, &target)| h.to_ascii_lowercase() == target)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Checks whether a match for `needle_lower` crosses the `'/'` boundary between
+/// ASCII `prefix` and ASCII `name`.
+fn joined_boundary_contains_ascii_icase(prefix: &[u8], name: &[u8], needle_lower: &[u8]) -> bool {
+    let n = needle_lower.len();
+    let total = prefix.len() + 1 + name.len();
+    if n == 0 || n > total {
+        return n == 0;
+    }
+    let start_min = prefix.len().saturating_sub(n - 1);
+    let start_max = prefix.len().min(total - n);
+    let first = needle_lower[0];
+    let byte_at = |idx: usize| -> u8 {
+        if idx < prefix.len() {
+            prefix[idx]
+        } else if idx == prefix.len() {
+            b'/'
+        } else {
+            name[idx - prefix.len() - 1]
+        }
+    };
+    for start in start_min..=start_max {
+        if byte_at(start).to_ascii_lowercase() == first
+            && (1..n)
+                .all(|offset| byte_at(start + offset).to_ascii_lowercase() == needle_lower[offset])
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Files and folders under `root` whose path contains `query` (case-insensitive),
 /// shallowest first, then by path. Hidden entries and `SKIPPED_FOLDERS` are left out.
 pub fn folder_files(root: &Path, query: &str) -> Vec<FolderFile> {
     let needle = query.trim().to_lowercase();
+    let ascii_needle = needle.is_ascii().then_some(needle.as_bytes());
     let mut found = Vec::new();
     let mut visited = 0;
-    let mut level = vec![PathBuf::new()];
+    let mut level = vec![(root.to_path_buf(), String::new())];
     while !level.is_empty() && visited < FILES_VISITED {
         let mut next = Vec::new();
         let mut matches = Vec::new();
-        for relative in level {
-            let Ok(entries) = std::fs::read_dir(root.join(&relative)) else {
+        for (dir_path, relative) in level {
+            let Ok(entries) = std::fs::read_dir(&dir_path) else {
                 continue;
+            };
+            let relative_is_ascii = relative.is_ascii();
+            let prefix_matches = match ascii_needle {
+                Some(needle_bytes) if relative_is_ascii => {
+                    needle_bytes.is_empty()
+                        || (!relative.is_empty()
+                            && slice_contains_ascii_icase(relative.as_bytes(), needle_bytes))
+                }
+                _ => needle.is_empty(),
             };
             for entry in entries.flatten() {
                 visited += 1;
-                let name = entry.file_name().to_string_lossy().into_owned();
-                let folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
-                if name.starts_with('.') || (folder && SKIPPED_FOLDERS.contains(&name.as_str())) {
+                let file_name = entry.file_name();
+                let name = file_name.to_string_lossy();
+                if name.starts_with('.') {
                     continue;
                 }
-                let path = relative.join(&name);
-                let shown = path
-                    .components()
-                    .map(|part| part.as_os_str().to_string_lossy())
-                    .collect::<Vec<_>>()
-                    .join("/");
-                if shown.to_lowercase().contains(&needle) {
-                    matches.push(FolderFile {
-                        path: shown,
-                        folder,
-                    });
+                let folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+                if folder && SKIPPED_FOLDERS.contains(&name.as_ref()) {
+                    continue;
                 }
-                if folder {
-                    next.push(path);
+                let mut shown_buf: Option<String> = None;
+                let matched = if prefix_matches {
+                    true
+                } else if let Some(needle_bytes) = ascii_needle
+                    && relative_is_ascii
+                    && name.is_ascii()
+                {
+                    let name_bytes = name.as_bytes();
+                    slice_contains_ascii_icase(name_bytes, needle_bytes)
+                        || (!relative.is_empty()
+                            && joined_boundary_contains_ascii_icase(
+                                relative.as_bytes(),
+                                name_bytes,
+                                needle_bytes,
+                            ))
+                } else {
+                    let shown = join_relative(&relative, &name);
+                    let is_match = shown.to_lowercase().contains(&needle);
+                    shown_buf = Some(shown);
+                    is_match
+                };
+                if matched || folder {
+                    let shown = shown_buf.unwrap_or_else(|| join_relative(&relative, &name));
+                    if matched && folder {
+                        matches.push(FolderFile {
+                            path: shown.clone(),
+                            folder: true,
+                        });
+                        next.push((entry.path(), shown));
+                    } else if matched {
+                        matches.push(FolderFile {
+                            path: shown,
+                            folder: false,
+                        });
+                    } else {
+                        next.push((entry.path(), shown));
+                    }
                 }
             }
         }
@@ -1125,7 +1226,7 @@ pub fn folder_files(root: &Path, query: &str) -> Vec<FolderFile> {
         if found.len() >= FILES_FOUND {
             break;
         }
-        next.sort();
+        next.sort_by(|a, b| a.1.cmp(&b.1));
         level = next;
     }
     found.truncate(FILES_FOUND);
@@ -1195,12 +1296,20 @@ fn list_surroundings(
 fn surroundings(
     workspace: &Workspace,
     chat: &Chat,
+    projects: Option<&[Project]>,
     checked_turn: Option<String>,
     live: &ChatLive,
     missing_folders: &Mutex<HashSet<String>>,
 ) -> Result<Surroundings, ticketd_core::Error> {
-    let projects = workspace.list_projects()?;
-    let base = base_surroundings(workspace, chat, &projects, checked_turn, missing_folders)?;
+    let loaded;
+    let projects = match projects {
+        Some(projects) => projects,
+        None => {
+            loaded = workspace.list_projects()?;
+            &loaded
+        }
+    };
+    let base = base_surroundings(workspace, chat, projects, checked_turn, missing_folders)?;
     let shared_with = workspace
         .chat_folder_peers(chat)?
         .into_iter()
@@ -1211,7 +1320,7 @@ fn surroundings(
         })
         .collect();
     let linked_records = workspace.chat_linked_records(&chat.id)?;
-    let chat_links = links_from_records(workspace, chat, &projects, &linked_records)?;
+    let chat_links = links_from_records(workspace, chat, projects, &linked_records)?;
     let trashed_links = linked_records
         .into_iter()
         .filter(|record| record.trashed)
@@ -1233,7 +1342,7 @@ fn surroundings(
                     let source_records =
                         workspace.chat_linked_records(source_id).unwrap_or_default();
                     let source_links =
-                        links_from_records(workspace, &source, &projects, &source_records)
+                        links_from_records(workspace, &source, projects, &source_records)
                             .unwrap_or_default();
                     let source_around = Surroundings {
                         links: source_links,
@@ -1532,6 +1641,7 @@ struct View {
     /// Last known Workspace data, also used to project live state during contention.
     around: Surroundings,
     around_stale: bool,
+    branch_stale: bool,
     saving: Saving,
 }
 
@@ -1573,6 +1683,7 @@ struct BuiltRows {
     workspace: String,
     sequence: i64,
     projects: Arc<Vec<Project>>,
+    users: Arc<Vec<Chat>>,
     rows: HashMap<String, BuiltRow>,
     row_ids: Vec<String>,
     trashed_ids: Vec<String>,
@@ -1699,7 +1810,7 @@ impl Drop for RestoreAdmission<'_> {
     }
 }
 
-type OverviewDigestParts = (Overview, Vec<Summary>, Vec<Summary>, Option<Vec<Chat>>);
+type OverviewDigestParts = (Overview, Vec<Summary>, Vec<Summary>, Option<Arc<Vec<Chat>>>);
 
 impl Chats {
     #[cfg(test)]
@@ -1826,6 +1937,40 @@ impl Chats {
         self.host_with_generation().map(|(host, _)| host)
     }
 
+    fn started_host_with_generation(&self) -> Option<Outcome<(ChatHost, u64)>> {
+        let restore = lock(&self.restore_state);
+        if restore.replacing {
+            return Some(Err(failed(RESTORING_WORKSPACE)));
+        }
+        let generation = restore.generation;
+        let host = lock(&self.host);
+        host.as_ref().map(|host| Ok((host.clone(), generation)))
+    }
+
+    async fn host_with_generation_async(self: &Arc<Self>) -> Outcome<(ChatHost, u64)> {
+        if let Some(result) = self.started_host_with_generation() {
+            return result;
+        }
+        let chats = Arc::clone(self);
+        blocking(move || chats.host_with_generation())
+            .await
+            .map_err(|error| failed(error.to_string()))?
+    }
+
+    /// Async-safe host accessor: takes the fast path when already initialized and
+    /// offloads cold-start SQLite/replay initialization to the blocking pool.
+    pub(crate) async fn host_async(self: &Arc<Self>) -> Outcome<ChatHost> {
+        self.host_with_generation_async()
+            .await
+            .map(|(host, _)| host)
+    }
+
+    fn cached_projects(&self) -> Option<Arc<Vec<Project>>> {
+        self.projects_loaded
+            .load(Ordering::Acquire)
+            .then(|| self.projects.borrow().clone())
+    }
+
     fn host_with_generation(&self) -> Outcome<(ChatHost, u64)> {
         self.automation_host_with_generation()
             .map_err(|error| match error {
@@ -1946,6 +2091,7 @@ impl Chats {
 
     /// Whether any Automation is on for this device. One that is keeps ticketd in the
     /// tray when the window closes, since Automations run only in this process.
+    #[cfg(test)]
     pub fn automations_on(&self) -> bool {
         self.workspace()
             .is_ok_and(|workspace| workspace.any_automation_on().unwrap_or(false))
@@ -1953,9 +2099,45 @@ impl Chats {
 
     /// Whether any non-trashed user Chat waits to continue after a usage limit resets.
     /// Keeps ticketd in the tray when the window closes, just like an Automation that is on.
+    #[cfg(test)]
     pub fn continues_scheduled(&self) -> bool {
         self.workspace()
             .is_ok_and(|workspace| workspace.any_chat_continue_scheduled().unwrap_or(false))
+    }
+
+    /// Reads what closing the window needs in a single Workspace checkout:
+    /// `(stopping, automations_on, continues_scheduled)`.
+    pub fn close_check(&self) -> (Stopping, bool, bool) {
+        let mut live = self.live_states();
+        // A background task keeps running with the Chat idle; Quit stops it, so it counts.
+        live.retain(|_, live| live.activity != Activity::Idle || live.background_tasks > 0);
+        let (going, automations_on, continues_scheduled) = self
+            .workspace()
+            .ok()
+            .map(|workspace| {
+                let going = workspace.running_automation_runs().unwrap_or_default();
+                let automations = workspace.any_automation_on().unwrap_or(false);
+                let continues = workspace.any_chat_continue_scheduled().unwrap_or(false);
+                (going, automations, continues)
+            })
+            .unwrap_or_default();
+        for chat_id in &going.chat_ids {
+            live.remove(chat_id);
+        }
+        (
+            Stopping {
+                chats: live.len(),
+                runs: going.runs,
+            },
+            automations_on,
+            continues_scheduled,
+        )
+    }
+
+    /// The last overview counts built, without touching SQLite.
+    pub fn cached_overview(&self) -> Option<Overview> {
+        let built = lock(&self.built_rows);
+        built.valid.then(|| built.overview.clone())
     }
 
     /// Stops running Chats and refuses requests from existing clones of the host.
@@ -2145,8 +2327,8 @@ impl Chats {
     }
 
     /// Tells the Chat's views to read its state again.
-    async fn reread(&self, chat_id: &str) -> Outcome<()> {
-        Ok(self.host()?.notify_changed(chat_id).await?)
+    async fn reread(self: &Arc<Self>, chat_id: &str) -> Outcome<()> {
+        Ok(self.host_async().await?.notify_changed(chat_id).await?)
     }
 
     pub fn notifies(&self) -> bool {
@@ -2165,7 +2347,7 @@ impl Chats {
         Ok(workspace.try_mark_chat_seen(chat_id)?)
     }
 
-    async fn publish_seen(&self, chat_id: &str, seen: Outcome<Option<Chat>>) {
+    async fn publish_seen(self: &Arc<Self>, chat_id: &str, seen: Outcome<Option<Chat>>) {
         let result = match seen {
             Ok(Some(_)) => self.reread(chat_id).await,
             Ok(None) => Ok(()),
@@ -2490,7 +2672,7 @@ impl Chats {
         let ticket_agents = (|| -> Outcome<TicketAgentDigest> {
             let chats = match maybe_users {
                 Some(users) => users,
-                None => folder_users(&workspace)?,
+                None => Arc::new(folder_users(&workspace)?),
             };
             let summary_by_id: HashMap<&str, &Summary> =
                 rows.iter().map(|row| (row.id.as_str(), row)).collect();
@@ -2569,7 +2751,12 @@ impl Chats {
                     .iter()
                     .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
                     .collect();
-                return Ok((built.overview.clone(), rows, trashed, None));
+                return Ok((
+                    built.overview.clone(),
+                    rows,
+                    trashed,
+                    Some(Arc::clone(&built.users)),
+                ));
             }
             let prev_rows = if built.workspace == generation {
                 built.rows.clone()
@@ -2643,6 +2830,7 @@ impl Chats {
         let rows = users.iter().map(&mut row).collect::<Outcome<Vec<_>>>()?;
         let trashed = trashed.iter().map(&mut row).collect::<Outcome<Vec<_>>>()?;
         let overview = overview_of(&rows);
+        let users = Arc::new(users);
         let mut built = lock(&self.built_rows);
         if built.workspace != generation || sequence >= built.sequence {
             *built = BuiltRows {
@@ -2650,6 +2838,7 @@ impl Chats {
                 workspace: generation,
                 sequence,
                 projects,
+                users: Arc::clone(&users),
                 rows: kept,
                 row_ids,
                 trashed_ids,
@@ -2696,19 +2885,28 @@ impl Chats {
         } else {
             Arc::new(workspace.list_projects()?)
         };
-        let tickets_by_chat: std::cell::RefCell<HashMap<&str, Vec<ChatListTicket>>> =
-            std::cell::RefCell::new(if chats.is_empty() {
-                HashMap::new()
-            } else {
-                workspace
-                    .chat_list_tickets(&chats)?
-                    .into_iter()
-                    .zip(chats.iter())
-                    .map(|(tickets, chat)| (chat.id.as_str(), tickets))
-                    .collect()
-            });
+        let tickets_by_chat: std::cell::RefCell<Option<HashMap<&str, Vec<ChatListTicket>>>> =
+            std::cell::RefCell::new(None);
         let summarize = |chat: &Chat, live: &ChatLive| {
-            let tickets = tickets_by_chat.borrow_mut().remove(chat.id.as_str());
+            let mut slot = tickets_by_chat.borrow_mut();
+            let map = match slot.as_mut() {
+                Some(map) => map,
+                None => {
+                    let loaded = if chats.is_empty() {
+                        HashMap::new()
+                    } else {
+                        workspace
+                            .chat_list_tickets(&chats)?
+                            .into_iter()
+                            .zip(chats.iter())
+                            .map(|(tickets, chat)| (chat.id.as_str(), tickets))
+                            .collect()
+                    };
+                    slot.insert(loaded)
+                }
+            };
+            let tickets = map.remove(chat.id.as_str());
+            drop(slot);
             self.summary(workspace, chat, &projects, live, tickets)
         };
         read(&mut ticket_agents::Reader::new(
@@ -2756,14 +2954,16 @@ impl Chats {
     }
 
     pub async fn read_usage(
-        &self,
+        self: &Arc<Self>,
         harness_id: &str,
         account_id: Option<uuid::Uuid>,
         force: bool,
     ) -> Outcome<ticketd_chat_host::HarnessUsage> {
-        let (_, host, target) = self.resolve_harness_target(harness_id, account_id, || {
-            "Could not read agent usage.".to_owned()
-        })?;
+        let (_, host, target) = self
+            .resolve_harness_target_async(harness_id, account_id, || {
+                "Could not read agent usage.".to_owned()
+            })
+            .await?;
         if host.monitor().adapter(target.harness_id).is_none() {
             return Err(failed("Could not read agent usage."));
         }
@@ -2814,7 +3014,7 @@ impl Chats {
     /// efforts and its permission modes, as it reported them. Cached and coalesced
     /// per target in `HarnessMonitor`; nothing is sent to a model.
     pub async fn chat_options(
-        &self,
+        self: &Arc<Self>,
         harness_id: &str,
         account: Option<uuid::Uuid>,
     ) -> Outcome<HarnessOptionsView> {
@@ -2822,13 +3022,14 @@ impl Chats {
     }
 
     pub async fn chat_options_with(
-        &self,
+        self: &Arc<Self>,
         harness_id: &str,
         account: Option<uuid::Uuid>,
         force: bool,
     ) -> Outcome<HarnessOptionsView> {
-        let (descriptor, host, target) =
-            self.resolve_harness_target(harness_id, account, || self.unavailable(harness_id))?;
+        let (descriptor, host, target) = self
+            .resolve_harness_target_async(harness_id, account, || self.unavailable(harness_id))
+            .await?;
         if host.monitor().adapter(target.harness_id).is_none() {
             return Err(failed(self.unavailable(harness_id)));
         }
@@ -2841,7 +3042,7 @@ impl Chats {
     }
 
     #[cfg(test)]
-    pub async fn options(&self, harness_id: &str) -> Outcome<HarnessOptionsView> {
+    pub async fn options(self: &Arc<Self>, harness_id: &str) -> Outcome<HarnessOptionsView> {
         self.chat_options_with(harness_id, None, false).await
     }
 
@@ -2852,8 +3053,9 @@ impl Chats {
         account_id: Option<uuid::Uuid>,
         force: bool,
     ) -> Outcome<Vec<ticketd_chat_host::HarnessSkill>> {
-        let (_, host, target) =
-            self.resolve_harness_target(harness_id, account_id, || self.unavailable(harness_id))?;
+        let (_, host, target) = self
+            .resolve_harness_target_async(harness_id, account_id, || self.unavailable(harness_id))
+            .await?;
         if host.monitor().adapter(target.harness_id).is_none() {
             return Err(failed(self.unavailable(harness_id)));
         }
@@ -3678,7 +3880,7 @@ impl Chats {
         load_earlier: bool,
         sink: Sink,
     ) -> Outcome<Opened> {
-        let (host, restore_generation) = self.host_with_generation()?;
+        let (host, restore_generation) = self.host_with_generation_async().await?;
         let projects = self.projects.subscribe();
         let workspace_changes = crate::wake::CHANGED.subscribe();
         let (attached, subscription) = host
@@ -3706,14 +3908,17 @@ impl Chats {
                 Err(failure) => return Err(failure.clone()),
             };
             let around_stale = stored.is_none();
+            let branch_stale = stored.is_none();
             // The Steps sub-agents ran before this history only add to counts, so the feed reads
             // them once the view has its answer.
             tracker.steps_unread_before = history_start
                 .filter(|_| attached.snapshot.earlier && !attached.snapshot.sub_agents.is_empty());
             let around = if let Some(workspace) = stored {
+                let cached_projects = chats.cached_projects();
                 let mut around = surroundings(
                     workspace,
                     &chat,
+                    cached_projects.as_deref().map(Vec::as_slice),
                     chats.checked(&chat_id_owned),
                     &attached.live,
                     &chats.missing_folders,
@@ -3806,6 +4011,7 @@ impl Chats {
                 sent,
                 around,
                 around_stale,
+                branch_stale,
                 saving,
             };
             let snapshot = Snapshot {
@@ -3849,7 +4055,7 @@ impl Chats {
         subscription: u64,
         before: i64,
     ) -> Outcome<()> {
-        let (_, generation) = self.host_with_generation()?;
+        let (_, generation) = self.host_with_generation_async().await?;
         let sender = lock(&self.feeds)
             .get(&subscription)
             .filter(|feed| feed.chat_id == chat_id)
@@ -3954,6 +4160,7 @@ impl Chats {
             .iter()
             .any(|item| matches!(item, Item::Records { .. }));
         let needs_around = view.around_stale && !view.live.saving;
+        let probe_branch = needs_around && view.branch_stale;
         if needs_gone_items || needs_gone_pending || needs_around {
             let chats = Arc::clone(self);
             let chat_snapshot = needs_around.then(|| view.chat.clone());
@@ -3969,17 +4176,22 @@ impl Chats {
                     let refreshed_around = if let (Some(chat_snapshot), Some(live_snapshot)) =
                         (chat_snapshot, live_snapshot)
                     {
+                        let cached_projects = chats.cached_projects();
                         surroundings(
                             &workspace,
                             &chat_snapshot,
+                            cached_projects.as_deref().map(Vec::as_slice),
                             chats.checked(&chat_snapshot.id),
                             &live_snapshot,
                             &chats.missing_folders,
                         )
                         .ok()
                         .map(|mut around| {
-                            around.branch =
-                                folder_probe::branch(Path::new(&chat_snapshot.execution_folder));
+                            if probe_branch {
+                                around.branch = folder_probe::branch(Path::new(
+                                    &chat_snapshot.execution_folder,
+                                ));
+                            }
                             around
                         })
                     } else {
@@ -3993,7 +4205,12 @@ impl Chats {
             {
                 items = updated_items;
                 pending_changes = updated_pending;
-                if let Some(around) = refreshed_around {
+                if let Some(mut around) = refreshed_around {
+                    if !probe_branch {
+                        around.branch = view.around.branch.take();
+                    } else {
+                        view.branch_stale = false;
+                    }
                     view.around = around;
                     view.around_stale = false;
                 }
@@ -4201,6 +4418,7 @@ impl Chats {
                 Update::Workspace => {
                     // Autonomous links can change what surrounds the Chat.
                     view.around_stale = true;
+                    view.branch_stale = true;
                     refresh_while_saving = true;
                     Vec::new()
                 }
@@ -4239,6 +4457,7 @@ impl Chats {
                                 }
                                 view.chat = chat;
                                 view.around_stale = true;
+                                view.branch_stale = true;
                                 refresh_while_saving = true;
                             }
                             ChatRecord::Item(mut item) => {
@@ -4261,9 +4480,17 @@ impl Chats {
                                         view.chat.active_turn = None;
                                     }
                                 }
-                                // A tool call leaves the surroundings as they were; input,
-                                // turns and the rest can move the queue or the branch.
-                                if !matches!(item, ChatItem::Tool(_)) {
+                                // Only turns, user input, and interactions can affect
+                                // `Surroundings` (queue, editable targets, first line).
+                                if matches!(
+                                    &item,
+                                    ChatItem::Turn(_)
+                                        | ChatItem::Interaction(_)
+                                        | ChatItem::Message(ChatMessage {
+                                            role: ChatRole::User,
+                                            ..
+                                        })
+                                ) {
                                     view.around_stale = true;
                                     refresh_while_saving = true;
                                 }
@@ -4358,9 +4585,19 @@ impl Chats {
                     if context_only {
                         Vec::new()
                     } else {
-                        // While observations wait to save, use the surroundings already
-                        // shown. Committed changes can refresh them when storage returns.
-                        if !view.live.saving {
+                        // An identical Live frame is only sent after `Command::Changed`
+                        // (`invalidate_live()`), e.g., on focus return or an explicit reread,
+                        // which must refresh surroundings and the git branch. For normal
+                        // live transitions, only sending/problem changes affect surroundings.
+                        if before == view.live {
+                            if !view.live.saving {
+                                view.around_stale = true;
+                                view.branch_stale = true;
+                            }
+                        } else if !view.live.saving
+                            && (before.sending != view.live.sending
+                                || before.problem != view.live.problem)
+                        {
                             view.around_stale = true;
                         }
                         // Whether a stored request can still be answered is live state.
@@ -4482,21 +4719,31 @@ impl Chats {
                 let chats = Arc::clone(self);
                 let chat_snapshot = view.chat.clone();
                 let live_snapshot = view.live.clone();
-                if let Ok(Ok(around)) = blocking(move || -> Outcome<Surroundings> {
+                let probe_branch = view.branch_stale;
+                if let Ok(Ok(mut around)) = blocking(move || -> Outcome<Surroundings> {
                     let workspace = chats.workspace()?;
+                    let cached_projects = chats.cached_projects();
                     let mut around = surroundings(
                         &workspace,
                         &chat_snapshot,
+                        cached_projects.as_deref().map(Vec::as_slice),
                         chats.checked(&chat_snapshot.id),
                         &live_snapshot,
                         &chats.missing_folders,
                     )?;
-                    around.branch =
-                        folder_probe::branch(Path::new(&chat_snapshot.execution_folder));
+                    if probe_branch {
+                        around.branch =
+                            folder_probe::branch(Path::new(&chat_snapshot.execution_folder));
+                    }
                     Ok(around)
                 })
                 .await
                 {
+                    if !probe_branch {
+                        around.branch = view.around.branch.take();
+                    } else {
+                        view.branch_stale = false;
+                    }
                     view.around = around;
                     view.around_stale = false;
                 }
@@ -4553,7 +4800,10 @@ impl Chats {
         };
         if let ReviewHandoff::Queued { chat_id } = &status {
             let scheduled = async {
-                self.host()?.schedule_review_handoff(chat_id).await?;
+                self.host_async()
+                    .await?
+                    .schedule_review_handoff(chat_id)
+                    .await?;
                 Ok(())
             }
             .await;
@@ -4627,9 +4877,12 @@ impl Chats {
         })
     }
 
-    pub async fn send(&self, chat_id: &str, text: &str, mode: SendMode) -> Outcome<()> {
+    pub async fn send(self: &Arc<Self>, chat_id: &str, text: &str, mode: SendMode) -> Outcome<()> {
         text_argument(text, "The message")?;
-        self.host()?.send(chat_id, None, text, mode).await?;
+        self.host_async()
+            .await?
+            .send(chat_id, None, text, mode)
+            .await?;
         Ok(())
     }
 
@@ -5000,19 +5253,28 @@ impl Chats {
     }
 
     pub async fn reorder_queued(
-        &self,
+        self: &Arc<Self>,
         chat_id: &str,
         expected_order: Vec<String>,
         order: Vec<String>,
     ) -> Outcome<()> {
         Ok(self
-            .host()?
+            .host_async()
+            .await?
             .reorder_queued(chat_id, expected_order, order)
             .await?)
     }
 
-    pub async fn edit_queued(&self, chat_id: &str, message_id: &str) -> Outcome<QueuedDraft> {
-        let (text, attachments) = self.host()?.prepare_queue_edit(chat_id, message_id).await?;
+    pub async fn edit_queued(
+        self: &Arc<Self>,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Outcome<QueuedDraft> {
+        let (text, attachments) = self
+            .host_async()
+            .await?
+            .prepare_queue_edit(chat_id, message_id)
+            .await?;
         Ok(QueuedDraft {
             text,
             attachments: attachments
@@ -5023,7 +5285,7 @@ impl Chats {
     }
 
     pub async fn confirm_queue_edit(
-        &self,
+        self: &Arc<Self>,
         chat_id: &str,
         message_id: &str,
         transfer_id: &str,
@@ -5031,7 +5293,8 @@ impl Chats {
         let transfer_id = uuid::Uuid::parse_str(transfer_id)
             .map_err(|_| failed("the transfer id must be a UUID"))?;
         let held = self
-            .host()?
+            .host_async()
+            .await?
             .confirm_queue_edit(chat_id, message_id, &format!("{transfer_id}:queue-edit"))
             .await?;
         if held {
@@ -5076,26 +5339,39 @@ impl Chats {
         Ok(result)
     }
 
-    pub async fn resume_queue(&self, chat_id: &str) -> Outcome<()> {
+    pub async fn resume_queue(self: &Arc<Self>, chat_id: &str) -> Outcome<()> {
         // Also brings back the advice and discussion requests a quit interrupted.
-        Ok(self.advice(self.host()?).resume(chat_id).await?)
+        Ok(self
+            .advice(self.host_async().await?)
+            .resume(chat_id)
+            .await?)
     }
 
     /// Sends one queued message now, alone; see `ChatHost::send_queued_now`.
-    pub async fn send_queued_now(&self, chat_id: &str, message_id: &str) -> Outcome<()> {
-        Ok(self.host()?.send_queued_now(chat_id, message_id).await?)
+    pub async fn send_queued_now(self: &Arc<Self>, chat_id: &str, message_id: &str) -> Outcome<()> {
+        Ok(self
+            .host_async()
+            .await?
+            .send_queued_now(chat_id, message_id)
+            .await?)
     }
 
-    pub async fn stop(&self, chat_id: &str) -> Outcome<()> {
+    pub async fn stop(self: &Arc<Self>, chat_id: &str) -> Outcome<()> {
         // A Stop wins over a late answer: nothing of this Chat publishes after it.
-        Ok(self.advice(self.host()?).stop(chat_id).await?)
+        Ok(self.advice(self.host_async().await?).stop(chat_id).await?)
     }
 
     /// Sends the person's text to one sub-agent in the live session.
-    pub async fn send_sub_agent(&self, chat_id: &str, sub_agent: &str, text: &str) -> Outcome<()> {
+    pub async fn send_sub_agent(
+        self: &Arc<Self>,
+        chat_id: &str,
+        sub_agent: &str,
+        text: &str,
+    ) -> Outcome<()> {
         text_argument(text, "The message")?;
         Ok(self
-            .host()?
+            .host_async()
+            .await?
             .send_sub_agent(chat_id, sub_agent, text)
             .await?)
     }
@@ -5173,13 +5449,22 @@ impl Chats {
 
     /// The person stops one sub-agent of the Chat, named as the view names it. It no longer
     /// running is a stale view, not a failure.
-    pub async fn stop_sub_agent(&self, chat_id: &str, sub_agent: &str) -> Outcome<()> {
-        Ok(self.host()?.stop_sub_agent(chat_id, sub_agent).await?)
+    pub async fn stop_sub_agent(self: &Arc<Self>, chat_id: &str, sub_agent: &str) -> Outcome<()> {
+        Ok(self
+            .host_async()
+            .await?
+            .stop_sub_agent(chat_id, sub_agent)
+            .await?)
     }
 
     /// Answers a request only while the host holds it as live.
-    pub async fn answer(&self, chat_id: &str, request_id: &str, answer: Answer) -> Outcome<()> {
-        let host = self.host()?;
+    pub async fn answer(
+        self: &Arc<Self>,
+        chat_id: &str,
+        request_id: &str,
+        answer: Answer,
+    ) -> Outcome<()> {
+        let host = self.host_async().await?;
         let live = self.live(chat_id);
         let Some(request) = live
             .interactions
@@ -5311,10 +5596,7 @@ impl Chats {
     /// For harness problems, a readiness probe can clear a past failure or retry a start.
     /// No input is sent by this.
     pub async fn check_again(self: &Arc<Self>, chat_id: &str) -> Outcome<()> {
-        let chats = Arc::clone(self);
-        let host = blocking(move || chats.host())
-            .await
-            .map_err(|error| failed(error.to_string()))??;
+        let host = self.host_async().await?;
         if matches!(
             self.live(chat_id).problem,
             Some(ChatProblem::StorageFailed { .. })
@@ -5553,10 +5835,7 @@ impl Chats {
                 .await?
             }
             Retention::Trash => {
-                let chats = Arc::clone(self);
-                let host = blocking(move || chats.host())
-                    .await
-                    .map_err(|error| failed(error.to_string()))??;
+                let host = self.host_async().await?;
                 return match host.trash(chat_id).await? {
                     None => Ok(()),
                     Some(reason) => Err(failed(format!(
@@ -5921,12 +6200,16 @@ impl Chats {
     /// Asks the live session to use `value` for `setting` from its next turn, and says
     /// where the change stands.
     pub async fn change_setting(
-        &self,
+        self: &Arc<Self>,
         chat_id: &str,
         setting: SettingKey,
         value: &str,
     ) -> Outcome<SettingChangeView> {
-        let state = self.host()?.change_setting(chat_id, setting, value).await?;
+        let state = self
+            .host_async()
+            .await?
+            .change_setting(chat_id, setting, value)
+            .await?;
         Ok(chat_reports::change_view(value, &state))
     }
 

@@ -509,11 +509,11 @@ pub async fn capture_attachment(
         open_workspace()
             .and_then(|mut w| {
                 if let Some(destination) = destination {
-                    let transport = ticketd_core::drive::GoogleTransport::default();
+                    let transport = crate::sync_commands::shared_google_transport();
                     let provider = ticketd_core::drive::GoogleDrive::new(
                         &destination.connection_id,
                         &ticketd_core::drive::PlatformCredentialStore,
-                        &transport,
+                        transport,
                     );
                     return w.upload_drive_bytes(
                         &request_id,
@@ -546,11 +546,11 @@ pub async fn upload_drive_file(
     let (guard, canceled) = start_upload(&request_id)?;
     blocking(move || {
         let _guard = guard;
-        let transport = ticketd_core::drive::GoogleTransport::default();
+        let transport = crate::sync_commands::shared_google_transport();
         let provider = ticketd_core::drive::GoogleDrive::new(
             &destination.connection_id,
             &ticketd_core::drive::PlatformCredentialStore,
-            &transport,
+            transport,
         );
         open_workspace()
             .and_then(|mut w| {

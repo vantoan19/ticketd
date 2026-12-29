@@ -794,7 +794,7 @@ pub async fn quick_capture_submit(
     .map_err(BridgeFailure::from)??;
 
     if !queued.is_empty() {
-        match crate::quick_capture_uploads::enqueue(&app, queued) {
+        match crate::quick_capture_uploads::enqueue(&app, queued).await {
             Ok(()) => {
                 result.queued_for_drive = true;
             }

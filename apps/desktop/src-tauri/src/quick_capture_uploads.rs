@@ -17,9 +17,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use tokio::sync::Notify;
 
-use ticketd_core::drive::{
-    DriveUploadDestination, GoogleDrive, GoogleTransport, PlatformCredentialStore,
-};
+use ticketd_core::drive::{DriveUploadDestination, GoogleDrive, PlatformCredentialStore};
 use ticketd_core::{DocumentPatch, FailureKind, TicketPatch, Workspace, WriteRequest};
 
 const QUEUE_FILE: &str = "quick-capture-uploads.json";
@@ -354,11 +352,11 @@ fn process_one(item: &PendingDriveUpload) -> ItemOutcome {
                 };
             }
         };
-        let transport = GoogleTransport::default();
+        let transport = crate::sync_commands::shared_google_transport();
         let provider = GoogleDrive::new(
             &item.destination.connection_id,
             &PlatformCredentialStore,
-            &transport,
+            transport,
         );
         match crate::open_workspace().and_then(|mut w| {
             w.upload_drive_bytes(
@@ -466,62 +464,76 @@ impl QuickCaptureUploadQueue {
         persist_result
     }
 
-    async fn drain_once(&self) -> bool {
-        let pending = {
-            let Ok(mut guard) = self.inner.lock() else {
-                return false;
-            };
-            if guard.unreadable_on_disk
-                && let Ok(path) = &self.path
-            {
-                match load_queue_status(path) {
-                    LoadQueueOutcome::Loaded(existing) => {
-                        let mut merged = existing;
-                        merge_unique(&mut merged, std::mem::take(&mut guard.items));
-                        guard.items = merged;
-                        guard.unreadable_on_disk = false;
-                        let _ = save_queue(path, &guard.items);
-                    }
-                    LoadQueueOutcome::Missing | LoadQueueOutcome::Corrupt => {
-                        guard.unreadable_on_disk = false;
-                    }
-                    LoadQueueOutcome::ReadError(_) => {}
-                }
-            }
-            guard.items.clone()
+    fn snapshot_pending(&self) -> Vec<PendingDriveUpload> {
+        let Ok(mut guard) = self.inner.lock() else {
+            return Vec::new();
         };
+        if guard.unreadable_on_disk
+            && let Ok(path) = &self.path
+        {
+            match load_queue_status(path) {
+                LoadQueueOutcome::Loaded(existing) => {
+                    let mut merged = existing;
+                    merge_unique(&mut merged, std::mem::take(&mut guard.items));
+                    guard.items = merged;
+                    guard.unreadable_on_disk = false;
+                    let _ = save_queue(path, &guard.items);
+                }
+                LoadQueueOutcome::Missing | LoadQueueOutcome::Corrupt => {
+                    guard.unreadable_on_disk = false;
+                }
+                LoadQueueOutcome::ReadError(_) => {}
+            }
+        }
+        guard.items.clone()
+    }
+
+    fn record_item_outcome(&self, item_id: &str, outcome: ItemOutcome) -> bool {
+        let Ok(mut guard) = self.inner.lock() else {
+            return true;
+        };
+        let remaining = match outcome {
+            ItemOutcome::Done => {
+                guard.items.retain(|entry| entry.id != item_id);
+                false
+            }
+            ItemOutcome::RetryLater {
+                uploaded_attachment_id,
+            } => {
+                if let Some(entry) = guard.items.iter_mut().find(|entry| entry.id == item_id) {
+                    entry.attempts = entry.attempts.saturating_add(1);
+                    if let Some(id) = uploaded_attachment_id {
+                        entry.uploaded_attachment_id = Some(id);
+                    }
+                }
+                true
+            }
+        };
+        if let Err(error) = self.persist_locked(&mut guard) {
+            tracing::warn!(%error, "could not persist quick capture upload queue after worker step");
+        }
+        remaining
+    }
+
+    async fn drain_once(&self) -> bool {
+        let queue = self.clone();
+        let pending = crate::command_dispatch::blocking(move || queue.snapshot_pending())
+            .await
+            .unwrap_or_default();
         if pending.is_empty() {
             return false;
         }
         let mut any_remaining = false;
         for item in pending {
-            let item_clone = item.clone();
-            let outcome = tauri::async_runtime::spawn_blocking(move || process_one(&item_clone))
-                .await
-                .unwrap_or(ItemOutcome::RetryLater {
-                    uploaded_attachment_id: item.uploaded_attachment_id.clone(),
-                });
-            let Ok(mut guard) = self.inner.lock() else {
-                return true;
-            };
-            match outcome {
-                ItemOutcome::Done => {
-                    guard.items.retain(|entry| entry.id != item.id);
-                }
-                ItemOutcome::RetryLater {
-                    uploaded_attachment_id,
-                } => {
-                    any_remaining = true;
-                    if let Some(entry) = guard.items.iter_mut().find(|entry| entry.id == item.id) {
-                        entry.attempts = entry.attempts.saturating_add(1);
-                        if let Some(id) = uploaded_attachment_id {
-                            entry.uploaded_attachment_id = Some(id);
-                        }
-                    }
-                }
-            }
-            if let Err(error) = self.persist_locked(&mut guard) {
-                tracing::warn!(%error, "could not persist quick capture upload queue after worker step");
+            let queue = self.clone();
+            let remaining = crate::command_dispatch::blocking(move || {
+                let outcome = process_one(&item);
+                queue.record_item_outcome(&item.id, outcome)
+            })
+            .await
+            .unwrap_or(true);
+            if remaining {
+                any_remaining = true;
             }
         }
         any_remaining
@@ -579,11 +591,14 @@ pub fn start(app: &AppHandle) {
 
 /// Enqueues local Quick Capture attachments for background Google Drive upload.
 /// Returns `Ok(())` only when the queue was durably persisted to disk.
-pub fn enqueue(app: &AppHandle, items: Vec<PendingDriveUpload>) -> Result<(), String> {
+pub async fn enqueue(app: &AppHandle, items: Vec<PendingDriveUpload>) -> Result<(), String> {
     let Some(queue) = app.try_state::<QuickCaptureUploadQueue>() else {
         return Err("Quick capture upload queue is not initialized".to_owned());
     };
-    queue.enqueue(items)
+    let queue = queue.inner().clone();
+    crate::command_dispatch::blocking(move || queue.enqueue(items))
+        .await
+        .map_err(|error| format!("Could not persist quick capture upload queue: {error}"))?
 }
 
 #[cfg(test)]

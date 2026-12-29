@@ -105,7 +105,8 @@ struct LoginCheck {
 }
 
 impl LoginCheck {
-    fn pause(chats: Arc<Chats>, account_id: Option<Uuid>) -> Self {
+    async fn pause(chats: Arc<Chats>, account_id: Option<Uuid>) -> Self {
+        let _ = chats.host_async().await;
         chats.invalidate_codex_login(account_id, true, false);
         Self {
             chats,
@@ -167,11 +168,16 @@ pub async fn codex_sign_in(
         let accounts = local_accounts()?;
         if let Some(chat_id) = restore_chat_id {
             let chats = bridge.chats();
-            let saved = chats
-                .saved_codex_account(&chat_id)
-                .map_err(|_| "Could not read the original Chat account.")?
-                .filter(|account| account.id == id)
-                .ok_or("This account does not match the saved Chat.")?;
+            let chats_for_read = Arc::clone(&chats);
+            let saved = crate::command_dispatch::blocking(move || {
+                chats_for_read.saved_codex_account(&chat_id)
+            })
+            .await
+            .map_err(|_| "Could not read the original Chat account.".to_owned())?
+            .map_err(|_| "Could not read the original Chat account.")?
+            .filter(|account| account.id == id)
+            .ok_or("This account does not match the saved Chat.")?;
+            let _ = chats.host_async().await;
             chats.invalidate_codex_login(Some(id), true, true);
             let mut check = LoginCheck {
                 chats,
@@ -181,8 +187,17 @@ pub async fn codex_sign_in(
             let result = accounts
                 .restore(&adapter, &saved, cancel, open_browser)
                 .await;
-            check.removed = !matches!(result, Ok(CodexSignIn::SignedIn))
-                && !matches!(accounts.get(id), Ok(Some(_)));
+            let exists = if matches!(result, Ok(CodexSignIn::SignedIn)) {
+                true
+            } else {
+                let accounts_for_check = accounts.clone();
+                crate::command_dispatch::blocking(move || {
+                    matches!(accounts_for_check.get(id), Ok(Some(_)))
+                })
+                .await
+                .unwrap_or(false)
+            };
+            check.removed = !exists;
             if matches!(result, Ok(CodexSignIn::SignedIn)) {
                 bridge
                     .chats()
@@ -192,7 +207,7 @@ pub async fn codex_sign_in(
             }
             return result.map_err(|_| "Could not restore the original Codex account.".to_owned());
         }
-        let _check = LoginCheck::pause(bridge.chats(), Some(id));
+        let _check = LoginCheck::pause(bridge.chats(), Some(id)).await;
         let outcome = accounts
             .sign_in_again(adapter, id, cancel, open_browser)
             .await;
@@ -221,7 +236,7 @@ pub async fn codex_sign_in(
         }
         Ok(outcome)
     } else {
-        let _check = LoginCheck::pause(bridge.chats(), None);
+        let _check = LoginCheck::pause(bridge.chats(), None).await;
         let outcome = adapter.sign_in(cancel, open_browser).await;
         if outcome == CodexSignIn::SignedIn {
             bridge
@@ -290,7 +305,7 @@ pub async fn codex_remove_account(
     let _removing = RemovingLease(&state, account_id);
     let accounts = local_accounts()?;
     let chats = bridge.chats();
-    let mut check = LoginCheck::pause(chats.clone(), Some(account_id));
+    let mut check = LoginCheck::pause(chats.clone(), Some(account_id)).await;
     chats
         .evict_target(ticketd_chat_host::HarnessTarget::profile(
             "codex", account_id,

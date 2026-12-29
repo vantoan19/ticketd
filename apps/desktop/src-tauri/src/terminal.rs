@@ -182,7 +182,7 @@ command_family![
     terminal_close_owner,
     terminal_list,
     terminal_read_output: blocking,
-    terminal_resize,
+    terminal_resize: blocking,
     terminal_resolve_folder: blocking,
     terminal_restart,
     terminal_running_for_owner,

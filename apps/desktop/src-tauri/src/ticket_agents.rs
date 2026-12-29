@@ -265,6 +265,9 @@ pub struct Reader<'a> {
     owners: HashSet<Owner>,
     /// The writers of the tickets [`Reader::all`] is about to ask for, read together.
     writers: HashMap<String, Vec<TicketWritingAgent>>,
+    /// Tickets known by [`Reader::all`] to have running linked sub-agents, so
+    /// [`Reader::agents`] can skip `ticket_linked_sub_agents` for other tickets.
+    has_running_linked_sub_agents: Option<HashSet<String>>,
 }
 
 impl<'a> Reader<'a> {
@@ -306,6 +309,7 @@ impl<'a> Reader<'a> {
             work,
             owners,
             writers: HashMap::new(),
+            has_running_linked_sub_agents: None,
         })
     }
 
@@ -370,8 +374,14 @@ impl<'a> Reader<'a> {
         for agent in writers {
             wanted.push((agent.chat_id, agent.sub_agent));
         }
-        for linked_sub in self.workspace.ticket_linked_sub_agents(ticket_id)? {
-            wanted.push((linked_sub.chat_id, Some(linked_sub.sub_agent_id)));
+        if self
+            .has_running_linked_sub_agents
+            .as_ref()
+            .is_none_or(|tickets| tickets.contains(ticket_id))
+        {
+            for linked_sub in self.workspace.ticket_linked_sub_agents(ticket_id)? {
+                wanted.push((linked_sub.chat_id, Some(linked_sub.sub_agent_id)));
+            }
         }
         for chat_id in linked {
             let Some(chat) = self.chats_by_id.get(chat_id.as_str()).copied() else {
@@ -464,9 +474,13 @@ impl<'a> Reader<'a> {
         for (id, reference) in self.workspace.tickets_with_running_writers()? {
             tickets.insert(id, reference);
         }
-        for (id, reference) in self.workspace.tickets_with_running_linked_sub_agents()? {
+        let running_linked_sub_agents = self.workspace.tickets_with_running_linked_sub_agents()?;
+        let mut has_running_linked = HashSet::with_capacity(running_linked_sub_agents.len());
+        for (id, reference) in running_linked_sub_agents {
+            has_running_linked.insert(id.clone());
             tickets.insert(id, reference);
         }
+        self.has_running_linked_sub_agents = Some(has_running_linked);
         for attempt in &self.work {
             if !tickets.contains_key(&attempt.ticket_id)
                 && let Some(reference) = self.workspace.ticket_reference_of(&attempt.ticket_id)?

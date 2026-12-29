@@ -164,7 +164,7 @@ impl Chats {
     /// gone out, starting again answers with it and sends what is missing.
     pub async fn start_on_ticket(self: &Arc<Self>, input: StartTicketInput) -> Outcome<Created> {
         let _one_at_a_time = self.ticket_starts.lock().await;
-        let host = self.host()?;
+        let host = self.host_async().await?;
         let chats = Arc::clone(self);
         let (new, follows, last) = blocking(move || -> Outcome<_> {
             let workspace = chats.workspace()?;
@@ -284,7 +284,7 @@ impl Chats {
     /// discussion's Chat, then gives the Chat the question like any other input.
     /// Repeating `request_id` cannot send it twice.
     pub async fn request_agent(self: &Arc<Self>, send: AgentSend) -> Outcome<AgentRequest> {
-        let host = self.host()?;
+        let host = self.host_async().await?;
         // An earlier Stop is saved first, so that it cannot take this request with it.
         self.advice(host.clone()).save_stops().await?;
         let chats = Arc::clone(self);
@@ -421,7 +421,7 @@ impl Chats {
         .await
         .map_err(|error| failed(error.to_string()))??;
         if let Some(withdrawn) = withdrawn {
-            let host = self.host()?;
+            let host = self.host_async().await?;
             if withdrawn {
                 host.notify_changed(&request.chat_id).await?;
             } else {

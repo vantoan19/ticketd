@@ -178,8 +178,11 @@ pub(crate) async fn run(runner: AutomationRunner) {
     let first = runner.clone();
     let _ = tauri::async_runtime::spawn_blocking(move || first.start_up()).await;
     let _ = STARTED.set(());
-    let mut seen = 0;
+    let mut wakes = crate::wake::CHANGED.subscribe();
     loop {
+        // Observe the current wake state before `pass()` so any change signaled
+        // during the pass wakes the next wait immediately.
+        wakes.borrow_and_update();
         let busy = {
             let runner = runner.clone();
             // Host recovery and the pass use SQLite: keep both off the async threads.
@@ -189,12 +192,7 @@ pub(crate) async fn run(runner: AutomationRunner) {
                 .unwrap_or(true)
         };
         let wait = if busy { TICK } else { crate::wake::IDLE };
-        seen = tauri::async_runtime::spawn_blocking(move || {
-            crate::wake::CHANGED.wait(&mut seen, wait);
-            seen
-        })
-        .await
-        .unwrap_or(seen);
+        let _ = tokio::time::timeout(wait, wakes.changed()).await;
     }
 }
 

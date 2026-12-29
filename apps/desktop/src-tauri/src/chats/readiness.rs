@@ -93,7 +93,7 @@ impl Chats {
     }
 
     pub async fn harnesses_with(self: &Arc<Self>, force: bool) -> Outcome<Vec<HarnessStatus>> {
-        let host = self.host()?;
+        let host = self.host_async().await?;
         let snapshots = host.monitor().probe_system_harnesses(force).await;
         Ok(self.system_statuses_from_snapshots(&snapshots))
     }
@@ -101,13 +101,13 @@ impl Chats {
     pub(crate) async fn recheck_signed_out_harnesses(
         self: &Arc<Self>,
     ) -> Outcome<Vec<HarnessStatus>> {
-        let host = self.host()?;
+        let host = self.host_async().await?;
         let _ = host.monitor().recheck_on_focus().await;
         self.harnesses_with(false).await
     }
 
     pub async fn force_refresh_harnesses(self: &Arc<Self>) -> Outcome<Vec<HarnessStatus>> {
-        let host = self.host()?;
+        let host = self.host_async().await?;
         let snapshots = host.monitor().force_refresh_all().await;
         self.wake_usage();
         Ok(self.system_statuses_from_snapshots(&snapshots))
@@ -160,6 +160,31 @@ impl Chats {
         Ok((descriptor, host, target))
     }
 
+    pub(crate) async fn resolve_harness_target_async(
+        self: &Arc<Self>,
+        harness_id: &str,
+        account_id: Option<Uuid>,
+        missing_error: impl FnOnce() -> String,
+    ) -> Outcome<(Harness, ChatHost, HarnessTarget)> {
+        let descriptor = self
+            .catalog()
+            .into_iter()
+            .find(|descriptor| descriptor.key.as_str() == harness_id)
+            .ok_or_else(|| failed(missing_error()))?;
+        if account_id.is_some() && !descriptor.supports_profiles {
+            return Err(failed(format!(
+                "Named accounts are not supported by {}.",
+                descriptor.name
+            )));
+        }
+        let host = self.host_async().await?;
+        let target = HarnessTarget {
+            harness_id: descriptor.key.as_str(),
+            profile_id: account_id,
+        };
+        Ok((descriptor, host, target))
+    }
+
     pub async fn refresh_harness_target(
         self: &Arc<Self>,
         harness_id: &str,
@@ -167,8 +192,9 @@ impl Chats {
         force: bool,
         with_usage: bool,
     ) -> Outcome<HarnessSnapshotView> {
-        let (descriptor, host, target) =
-            self.resolve_harness_target(harness_id, account_id, || self.unavailable(harness_id))?;
+        let (descriptor, host, target) = self
+            .resolve_harness_target_async(harness_id, account_id, || self.unavailable(harness_id))
+            .await?;
         if host.monitor().adapter(target.harness_id).is_none() {
             return Ok(self.unavailable_snapshot_view(descriptor, target));
         }
@@ -182,14 +208,16 @@ impl Chats {
     }
 
     pub(crate) async fn installations_for(
-        &self,
+        self: &Arc<Self>,
         harness_id: &'static str,
     ) -> Option<ticketd_chat_host::Installations> {
-        let host = self.host().ok()?;
+        let host = self.host_async().await.ok()?;
         host.monitor().installations(harness_id, false).await
     }
 
-    pub(crate) async fn codex_installation_info(&self) -> Option<ticketd_chat_host::Installations> {
+    pub(crate) async fn codex_installation_info(
+        self: &Arc<Self>,
+    ) -> Option<ticketd_chat_host::Installations> {
         self.installations_for("codex").await
     }
 

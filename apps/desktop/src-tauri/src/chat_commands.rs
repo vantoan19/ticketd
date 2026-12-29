@@ -1463,10 +1463,8 @@ fn page_close_keeps_running(bridge: &ChatBridge, prefs: &QuickCaptureSettings) -
 }
 
 fn chat_close_action(bridge: &ChatBridge) -> CloseAction {
-    close_action(
-        bridge.chats.stopping(),
-        bridge.chats.automations_on() || bridge.chats.continues_scheduled(),
-    )
+    let (stopping, automations_on, continues_scheduled) = bridge.chats.close_check();
+    close_action(stopping, automations_on || continues_scheduled)
 }
 
 /// Fires scheduled usage-limit continuations once they come due (including overdue ones
@@ -1596,19 +1594,32 @@ pub fn on_run_event(app: &AppHandle, event: &RunEvent) {
             ..
         } if label == "main" => {
             let prefs = crate::quick_capture_prefs::current(app);
-            if keeps_running(&bridge, &prefs) {
+            let quit_confirmed = bridge.quit_confirmed.load(Ordering::SeqCst);
+            let chat_close = if quit_confirmed {
+                CloseAction::Exit
+            } else {
+                chat_close_action(&bridge)
+            };
+            if tray::close_decision(&prefs, chat_close, quit_confirmed) == CloseDecision::HideToTray
+            {
                 api.prevent_close();
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.hide();
                 }
                 bridge.chats.notify_usage_activity();
-                let chat_keeps = chat_close_action(&bridge) == CloseAction::KeepRunning;
-                let overview = bridge.chats.overview().unwrap_or(Overview {
+                let chat_keeps = chat_close == CloseAction::KeepRunning;
+                let overview = bridge.chats.cached_overview().unwrap_or(Overview {
                     working: bridge.chats.working(),
                     ..Overview::default()
                 });
-                tray::update_chat_overview(app, &overview);
-                tray::set_main_hidden(app, true, chat_keeps);
+                tray::hide_main_with_overview(app, &overview, chat_keeps);
+                let chats = bridge.chats.clone();
+                let handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(Ok(fresh)) = blocking(move || chats.overview()).await {
+                        tray::update_chat_overview(&handle, &fresh);
+                    }
+                });
             }
         }
         // Coming back to ticketd, perhaps after moving a Chat's folder back into place.

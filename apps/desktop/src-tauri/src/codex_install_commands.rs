@@ -35,11 +35,20 @@ pub async fn codex_installation(
     bridge: State<'_, ChatBridge>,
     installed_version: Option<String>,
 ) -> Result<CodexInstallation, crate::chats::ChatFailure> {
-    let managed = ManagedCodex::local();
-    let recommended_version = managed
-        .as_ref()
-        .and_then(|_| ManagedCodex::recommended_version());
-    let managed_executable = managed.and_then(|managed| managed.active());
+    let (recommended_version, managed_executable) = crate::command_dispatch::blocking(|| {
+        let managed = ManagedCodex::local();
+        let recommended_version = managed
+            .as_ref()
+            .and_then(|_| ManagedCodex::recommended_version());
+        let managed_executable = managed.and_then(|managed| managed.active());
+        (recommended_version, managed_executable)
+    })
+    .await
+    .map_err(|error| crate::chats::ChatFailure {
+        code: "failed",
+        message: error.to_string(),
+        prepared_worktree: None,
+    })?;
     let installations = bridge.chats().codex_installation_info().await;
     Ok(resolve_codex_installation(
         recommended_version,

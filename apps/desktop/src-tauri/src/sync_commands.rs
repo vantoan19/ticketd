@@ -38,7 +38,7 @@ pub struct SyncHost {
     pub started: Instant,
 }
 
-fn transport() -> &'static GoogleTransport {
+pub(crate) fn shared_google_transport() -> &'static GoogleTransport {
     static TRANSPORT: OnceLock<GoogleTransport> = OnceLock::new();
     TRANSPORT.get_or_init(GoogleTransport::default)
 }
@@ -57,7 +57,7 @@ fn drive(connection_id: &str) -> Arc<DriveRemote<'static>> {
     let remote = Arc::new(DriveRemote::new(
         connection_id,
         &PlatformCredentialStore,
-        transport(),
+        shared_google_transport(),
     ));
     *kept = Some((connection_id.to_owned(), Arc::clone(&remote)));
     remote
@@ -1474,7 +1474,7 @@ fn sign_in(app: &tauri::AppHandle) -> Outcome<(String, String)> {
         .map_err(|_| failed("could not open the system browser to sign in to Google Drive"))?;
     let signed_in = session
         .finish(
-            transport(),
+            shared_google_transport(),
             &PlatformCredentialStore,
             &AtomicBool::new(false),
         )

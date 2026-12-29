@@ -4,9 +4,8 @@ use crate::command_dispatch::blocking;
 pub fn drive_uploaded_copy_status(
     id: String,
 ) -> Result<Option<ticketd_core::drive::DriveCopyInspection>, BridgeFailure> {
-    let transport = GoogleTransport::default();
-    let provider =
-        ticketd_core::drive::GoogleDriveCopies::new(&PlatformCredentialStore, &transport);
+    let transport = crate::sync_commands::shared_google_transport();
+    let provider = ticketd_core::drive::GoogleDriveCopies::new(&PlatformCredentialStore, transport);
     open_workspace()
         .and_then(|w| w.inspect_drive_uploaded_copy(&id, &provider))
         .map_err(BridgeFailure::from)
@@ -24,9 +23,7 @@ use tauri_plugin_opener::OpenerExt;
 use ticketd_core::drive::{DriveFolder, DriveUploadDestination, DriveUploadState};
 use ticketd_core::{
     Attachment,
-    drive::{
-        DesktopOAuthClient, GoogleDrive, GoogleTransport, PickerSession, PlatformCredentialStore,
-    },
+    drive::{DesktopOAuthClient, GoogleDrive, PickerSession, PlatformCredentialStore},
 };
 
 #[derive(Serialize)]
@@ -64,11 +61,11 @@ pub fn set_attachment_upload_destination(
     match destination {
         None => workspace.set_local_upload_destination(),
         Some(destination) => {
-            let transport = GoogleTransport::default();
+            let transport = crate::sync_commands::shared_google_transport();
             let provider = GoogleDrive::new(
                 &destination.connection_id,
                 &PlatformCredentialStore,
-                &transport,
+                transport,
             );
             workspace.set_drive_upload_destination_for(&destination, account.as_deref(), &provider)
         }
@@ -107,9 +104,9 @@ pub async fn select_drive_upload_folder(
             .map_err(|_| {
                 "could not open the system browser for Drive folder selection".to_owned()
             })?;
-        let transport = GoogleTransport::default();
+        let transport = crate::sync_commands::shared_google_transport();
         let selection = session
-            .finish(&transport, &PlatformCredentialStore, &cancelled)
+            .finish(transport, &PlatformCredentialStore, &cancelled)
             .map_err(BridgeFailure::from)?;
         let [folder_id] = selection.file_ids.as_slice() else {
             return Err("choose exactly one writable Drive folder".into());
@@ -122,7 +119,7 @@ pub async fn select_drive_upload_folder(
         let provider = GoogleDrive::new(
             &selection.connection_id,
             &PlatformCredentialStore,
-            &transport,
+            transport,
         );
         let folder = open_workspace()
             .and_then(|w| w.validate_drive_upload_destination(&destination, &provider))
@@ -163,11 +160,11 @@ pub async fn check_drive_upload(request_id: String) -> Result<UploadStatus, Brid
         let operation = workspace
             .drive_upload(&request_id)
             .map_err(BridgeFailure::from)?;
-        let transport = GoogleTransport::default();
+        let transport = crate::sync_commands::shared_google_transport();
         let provider = GoogleDrive::new(
             &operation.request.destination.connection_id,
             &PlatformCredentialStore,
-            &transport,
+            transport,
         );
         let operation = workspace
             .check_drive_upload(&request_id, &provider)
@@ -216,11 +213,11 @@ pub async fn check_drive_reference(
         let reference = workspace
             .drive_reference(&id)
             .map_err(BridgeFailure::from)?;
-        let transport = GoogleTransport::default();
+        let transport = crate::sync_commands::shared_google_transport();
         let provider = GoogleDrive::new(
             &reference.connection_id,
             &PlatformCredentialStore,
-            &transport,
+            transport,
         );
         workspace
             .check_drive_reference(&id, &provider)
@@ -263,14 +260,14 @@ pub async fn recover_drive_reference(
         app.opener()
             .open_url(session.authorization_url(), None::<&str>)
             .map_err(|_| "could not open the system browser for Drive recovery".to_owned())?;
-        let transport = GoogleTransport::default();
+        let transport = crate::sync_commands::shared_google_transport();
         let selection = session
-            .finish(&transport, &PlatformCredentialStore, &cancelled)
+            .finish(transport, &PlatformCredentialStore, &cancelled)
             .map_err(BridgeFailure::from)?;
         let provider = GoogleDrive::new(
             &selection.connection_id,
             &PlatformCredentialStore,
-            &transport,
+            transport,
         );
         workspace
             .recover_drive_reference(&id, &selection, &provider)
@@ -339,14 +336,14 @@ pub async fn select_drive_files(
         app.opener()
             .open_url(session.authorization_url(), None::<&str>)
             .map_err(|_| "could not open the system browser for Drive selection".to_owned())?;
-        let transport = GoogleTransport::default();
+        let transport = crate::sync_commands::shared_google_transport();
         let selection = session
-            .finish(&transport, &PlatformCredentialStore, &cancelled)
+            .finish(transport, &PlatformCredentialStore, &cancelled)
             .map_err(BridgeFailure::from)?;
         let provider = GoogleDrive::new(
             &selection.connection_id,
             &PlatformCredentialStore,
-            &transport,
+            transport,
         );
         let mut workspace = open_workspace().map_err(BridgeFailure::from)?;
         let mut files = Vec::new();

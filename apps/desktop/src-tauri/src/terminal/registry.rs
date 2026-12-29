@@ -25,6 +25,9 @@ pub type TerminalEventSink = Arc<dyn Fn(TerminalStreamEvent) -> bool + Send + Sy
 
 const SCROLLBACK_LINES: usize = 5_000;
 const MAX_RAW_REPLAY_BYTES: usize = 512 * 1024;
+const PTY_READ_BUFFER_BYTES: usize = 32 * 1024;
+const PTY_COALESCE_MAX_BYTES: usize = 64 * 1024;
+const PTY_COALESCE_WINDOW: Duration = Duration::from_millis(4);
 const DEFAULT_PAGE_LINES: usize = 200;
 const MAX_PAGE_LINES: usize = 500;
 const MAX_PAGE_BYTES: usize = 64 * 1024;
@@ -99,6 +102,23 @@ pub struct TerminalOutputPage {
     pub status: TerminalStatus,
 }
 
+struct StartsWithNewline(Option<bool>);
+
+impl std::fmt::Write for StartsWithNewline {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        if let Some(&first) = s.as_bytes().first() {
+            self.0 = Some(first == b'\n');
+            return Err(std::fmt::Error);
+        }
+        Ok(())
+    }
+
+    fn write_char(&mut self, c: char) -> std::fmt::Result {
+        self.0 = Some(c == '\n');
+        Err(std::fmt::Error)
+    }
+}
+
 #[derive(Default)]
 struct EmulatorCallbacks {
     title: Option<String>,
@@ -107,7 +127,6 @@ struct EmulatorCallbacks {
     last_scrolled_row_ended_line: bool,
     scroll_capture: vt100::capture::BasicFormattedCaptureState,
     scratch: String,
-    probe: String,
 }
 
 impl vt100::Callbacks for EmulatorCallbacks {
@@ -128,12 +147,13 @@ impl vt100::Callbacks for EmulatorCallbacks {
         self.scrolled_newlines = self
             .scrolled_newlines
             .saturating_add(self.scratch.matches('\n').count() as u64);
-        // `BasicFormattedCaptureState::newline_pending` is private in `vt100`, so probe with a
-        // cloned state because `write_formatted_basic` emits a leading `\n` iff it is set.
-        self.probe.clear();
+        // `BasicFormattedCaptureState::newline_pending` is private in `vt100`, so probe the
+        // first byte with an aborting writer because `write_formatted_basic` emits a leading
+        // `\n` iff it is set.
+        let mut probe = StartsWithNewline(None);
         let mut probe_state = self.scroll_capture.clone();
-        let _ = contents.write_formatted_basic(&mut self.probe, &mut probe_state);
-        self.last_scrolled_row_ended_line = self.probe.starts_with('\n');
+        let _ = contents.write_formatted_basic(&mut probe, &mut probe_state);
+        self.last_scrolled_row_ended_line = probe.0 == Some(true);
     }
 }
 
@@ -208,10 +228,14 @@ impl TerminalEmulator {
     }
 
     fn raw_replay_bytes(&self) -> Vec<u8> {
-        self.raw_replay.iter().copied().collect()
+        let (front, back) = self.raw_replay.as_slices();
+        let mut out = Vec::with_capacity(front.len() + back.len());
+        out.extend_from_slice(front);
+        out.extend_from_slice(back);
+        out
     }
 
-    fn plain_scrollback_snapshot(&self) -> (u64, Vec<String>) {
+    fn plain_scrollback_text(&self) -> (u64, String, bool) {
         let callbacks = self.parser.callbacks();
         let start_line = callbacks
             .scrolled_newlines
@@ -225,16 +249,7 @@ impl TerminalEmulator {
             vt100::capture::BasicFormattedCaptureRange::Full(&mut capture_state),
         );
         let plain: String = vt100::capture::basic_formatted_to_plain(&formatted).collect();
-        let body = if had_leading_newline {
-            plain.strip_prefix('\n').unwrap_or(&plain)
-        } else {
-            &plain
-        };
-        let mut lines: Vec<String> = body.split('\n').map(str::to_owned).collect();
-        while lines.last().is_some_and(String::is_empty) {
-            lines.pop();
-        }
-        (start_line, lines)
+        (start_line, plain, had_leading_newline)
     }
 }
 
@@ -311,6 +326,7 @@ struct TerminalSessionInner {
     order: u64,
     emulator: TerminalEmulator,
     sink: Option<TerminalEventSink>,
+    sink_generation: u64,
     live: Arc<LivePty>,
 }
 
@@ -723,6 +739,7 @@ impl TerminalRegistry {
                 order,
                 emulator: TerminalEmulator::new(cols, rows),
                 sink: Some(sink),
+                sink_generation: 0,
                 live: Arc::clone(&live),
             }),
             emit_lock: Mutex::new(()),
@@ -773,6 +790,7 @@ impl TerminalRegistry {
                 .lock()
                 .map_err(|_| BridgeFailure::plain("Terminal session state was poisoned"))?;
             inner.sink = Some(Arc::clone(&sink));
+            inner.sink_generation = inner.sink_generation.wrapping_add(1);
             (inner.info(), inner.emulator.raw_replay_bytes())
         };
         let _ = sink(TerminalStreamEvent::Title {
@@ -932,6 +950,7 @@ impl TerminalRegistry {
                         inner.status = TerminalStatus::Running;
                         inner.emulator = TerminalEmulator::new(cols, rows);
                         inner.sink = Some(Arc::clone(&sink));
+                        inner.sink_generation = inner.sink_generation.wrapping_add(1);
                         inner.live = Arc::clone(&live);
                         Some(inner.info())
                     }
@@ -1256,8 +1275,19 @@ fn page_from_session(
     offset: Option<u64>,
     limit: Option<u32>,
 ) -> TerminalOutputPage {
-    let (start_line, all_lines) = inner.emulator.plain_scrollback_snapshot();
-    let total_lines = start_line.saturating_add(all_lines.len() as u64);
+    let (start_line, plain, had_leading_newline) = inner.emulator.plain_scrollback_text();
+    let body = if had_leading_newline {
+        plain.strip_prefix('\n').unwrap_or(&plain)
+    } else {
+        &plain
+    };
+    let trimmed = body.trim_end_matches('\n');
+    let line_count = if trimmed.is_empty() {
+        0usize
+    } else {
+        trimmed.bytes().filter(|&b| b == b'\n').count() + 1
+    };
+    let total_lines = start_line.saturating_add(line_count as u64);
     let wanted = offset.unwrap_or(0);
     let served_start = wanted.clamp(start_line, total_lines);
     let max_lines = limit
@@ -1268,8 +1298,8 @@ fn page_from_session(
     let start_idx = usize::try_from(served_start.saturating_sub(start_line)).unwrap_or(usize::MAX);
     let mut selected = Vec::new();
     let mut bytes_used = 0usize;
-    if start_idx < all_lines.len() {
-        for line in &all_lines[start_idx..] {
+    if start_idx < line_count {
+        for line in trimmed.split('\n').skip(start_idx) {
             if selected.len() >= max_lines {
                 break;
             }
@@ -1278,7 +1308,7 @@ fn page_from_session(
                 break;
             }
             bytes_used = bytes_used.saturating_add(added);
-            selected.push(line.clone());
+            selected.push(line.to_owned());
         }
     }
 
@@ -1377,19 +1407,49 @@ fn spawn_claimed_pty(
     })
 }
 
+struct ReaderChunk {
+    bytes: Vec<u8>,
+    title_update: Option<String>,
+    sink: TerminalEventSink,
+    sink_generation: u64,
+    id: String,
+}
+
+fn emit_terminal_chunk(
+    session: &TerminalSession,
+    sink: &TerminalEventSink,
+    id: String,
+    bytes: &[u8],
+    title_update: Option<String>,
+) {
+    let data_base64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let _emit = session
+        .emit_lock
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let sent = sink(TerminalStreamEvent::Output {
+        id: id.clone(),
+        data_base64,
+    });
+    if sent && let Some(title) = title_update {
+        let _ = sink(TerminalStreamEvent::Title { id, title });
+    }
+}
+
 fn start_session_tasks(
     session: Arc<TerminalSession>,
     live: Arc<LivePty>,
     mut reader: Box<dyn Read + Send>,
 ) {
     let (reader_done_tx, reader_done_rx) = tokio::sync::oneshot::channel::<()>();
+    let (chunk_tx, mut chunk_rx) = tokio::sync::mpsc::channel::<ReaderChunk>(16);
     let reader_session = Arc::clone(&session);
     let reader_live = Arc::clone(&live);
 
     let thread_result = std::thread::Builder::new()
         .name("ticketd-pty-reader".into())
         .spawn(move || {
-            let mut buf = [0u8; 8192];
+            let mut buf = vec![0u8; PTY_READ_BUFFER_BYTES];
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
@@ -1407,37 +1467,120 @@ fn start_session_tasks(
                             if let Some(ref title) = title_update {
                                 inner.title = title.clone();
                             }
-                            let sink_and_id = inner
-                                .sink
-                                .as_ref()
-                                .map(|sink| (Arc::clone(sink), inner.id.clone()));
+                            let sink_and_id = inner.sink.as_ref().map(|sink| {
+                                (Arc::clone(sink), inner.sink_generation, inner.id.clone())
+                            });
                             (sink_and_id, title_update)
                         };
-                        if let Some((sink, id)) = sink_and_id {
-                            let data_base64 =
-                                base64::engine::general_purpose::STANDARD.encode(chunk);
-                            let _emit = reader_session
-                                .emit_lock
-                                .lock()
-                                .unwrap_or_else(PoisonError::into_inner);
-                            let sent = sink(TerminalStreamEvent::Output {
-                                id: id.clone(),
-                                data_base64,
-                            });
-                            if sent && let Some(title) = title_update {
-                                let _ = sink(TerminalStreamEvent::Title { id, title });
-                            }
+                        if let Some((sink, sink_generation, id)) = sink_and_id
+                            && chunk_tx
+                                .blocking_send(ReaderChunk {
+                                    bytes: chunk.to_vec(),
+                                    title_update,
+                                    sink,
+                                    sink_generation,
+                                    id,
+                                })
+                                .is_err()
+                        {
+                            break;
                         }
                     }
                 }
             }
-            let _ = reader_done_tx.send(());
         });
 
     if let Err(error) = thread_result {
         tracing::error!(%error, "could not spawn terminal reader thread");
         let _ = live.pty.kill();
     }
+
+    let emitter_session = Arc::clone(&session);
+    tokio::spawn(async move {
+        let mut last_emit: Option<tokio::time::Instant> = None;
+        let mut carryover: Option<ReaderChunk> = None;
+        let mut eof = false;
+        loop {
+            let first = match carryover.take() {
+                Some(chunk) => chunk,
+                None => {
+                    if eof {
+                        break;
+                    }
+                    match chunk_rx.recv().await {
+                        Some(chunk) => chunk,
+                        None => break,
+                    }
+                }
+            };
+            let mut bytes = first.bytes;
+            let mut title_update = first.title_update;
+            let sink = first.sink;
+            let sink_generation = first.sink_generation;
+            let id = first.id;
+
+            let idle = last_emit.is_none_or(|prev| prev.elapsed() >= PTY_COALESCE_WINDOW);
+            if title_update.is_none() && bytes.len() < PTY_COALESCE_MAX_BYTES {
+                if idle {
+                    while bytes.len() < PTY_COALESCE_MAX_BYTES && title_update.is_none() {
+                        match chunk_rx.try_recv() {
+                            Ok(next) => {
+                                if sink_generation == next.sink_generation && id == next.id {
+                                    bytes.extend_from_slice(&next.bytes);
+                                    if next.title_update.is_some() {
+                                        title_update = next.title_update;
+                                        break;
+                                    }
+                                } else {
+                                    carryover = Some(next);
+                                    break;
+                                }
+                            }
+                            Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
+                            Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
+                                eof = true;
+                                break;
+                            }
+                        }
+                    }
+                } else {
+                    let deadline = last_emit
+                        .map(|prev| prev + PTY_COALESCE_WINDOW)
+                        .unwrap_or_else(tokio::time::Instant::now);
+                    let sleep = tokio::time::sleep_until(deadline);
+                    tokio::pin!(sleep);
+                    while bytes.len() < PTY_COALESCE_MAX_BYTES && title_update.is_none() {
+                        tokio::select! {
+                            biased;
+                            next = chunk_rx.recv() => match next {
+                                Some(next) => {
+                                    if sink_generation == next.sink_generation && id == next.id {
+                                        bytes.extend_from_slice(&next.bytes);
+                                        if next.title_update.is_some() {
+                                            title_update = next.title_update;
+                                            break;
+                                        }
+                                    } else {
+                                        carryover = Some(next);
+                                        break;
+                                    }
+                                }
+                                None => {
+                                    eof = true;
+                                    break;
+                                }
+                            },
+                            () = &mut sleep => break,
+                        }
+                    }
+                }
+            }
+
+            emit_terminal_chunk(&emitter_session, &sink, id, &bytes, title_update);
+            last_emit = Some(tokio::time::Instant::now());
+        }
+        let _ = reader_done_tx.send(());
+    });
 
     tokio::spawn(async move {
         let code = live.pty.wait().await.unwrap_or(1);
