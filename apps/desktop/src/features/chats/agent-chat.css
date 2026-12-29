@@ -440,6 +440,9 @@
   font-size: var(--text-conversation);
   line-height: var(--text-conversation-line);
 }
+.agent-issue[data-presentation="advice"] .agent-issue-title > svg {
+  display: none;
+}
 .agent-issue[data-presentation="advice"] > p {
   margin-block: 2px 0;
 }

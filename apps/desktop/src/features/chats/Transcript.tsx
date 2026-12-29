@@ -1384,6 +1384,9 @@ export const StepRow = memo(function StepRow({
       type="button"
       className="chat-steps"
       data-step-row=""
+      data-step-account={
+        running && step.kind === "run" && step.description ? "" : undefined
+      }
       data-step-failed={step.state === "failed" ? "" : undefined}
       {...anchor}
       data-chat-search={step.sourceKeys?.[0]}

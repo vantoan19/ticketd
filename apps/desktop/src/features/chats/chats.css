@@ -1291,10 +1291,23 @@
     padding-block: 0;
   }
   .chat-stretch
-    > .chat-turn-rows:not([data-step-group])
-    > [data-step-row]:not([data-running])
-    + [data-step-row][data-running] {
+    > .chat-turn-rows:not([data-step-group], .chat-current-steps):has(
+      [data-step-row]:not([data-running])
+    )
+    > [data-step-row][data-running] {
     margin-block-start: 10px;
+  }
+  [data-step-account][aria-expanded="false"] .chat-step-words {
+    display: flex;
+    white-space: nowrap;
+  }
+  [data-step-account][aria-expanded="false"] .chat-step-verb {
+    min-width: 0;
+  }
+  [data-step-account][aria-expanded="false"] .ui-shimmer {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }
 .chat-current-steps {
