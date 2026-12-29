@@ -1,5 +1,4 @@
 import { useEffect, useId, useState } from "react";
-import { ChevronRight } from "@/features/settings/icons";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -8,6 +7,11 @@ import { IconTile } from "@/components/ui/icon-tile";
 import { WaitingGate } from "@/components/ui/waiting";
 import type { StatusDotTone } from "@/components/ui/status-dot";
 import type { ProjectSourceSetup } from "@/features/projects/ConnectProjectSource";
+import {
+  SettingsList,
+  SettingsListFooter,
+  SettingsRow,
+} from "@/features/settings/layout/SettingsList";
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import {
   sectionMeta,
@@ -30,7 +34,6 @@ import { useSourceActivity } from "@/features/tickets/source-activity";
 import { useNow } from "@/lib/use-now";
 import { useWaitingDelay } from "@/lib/waiting";
 import type { SavedSource, SourceEntry } from "@/lib/api/sources";
-import "@/features/settings/pages/sources-table.css";
 
 const TONES: Record<SourceRowStatus, StatusDotTone> = {
   Connected: "positive",
@@ -40,7 +43,7 @@ const TONES: Record<SourceRowStatus, StatusDotTone> = {
 };
 
 /**
- * Ticket sources: one table of every source, built in or added, with how it is
+ * Ticket sources: one list of every source, built in or added, with how it is
  * doing. A row opens that source's page in place; connecting, renaming and
  * removing happen there.
  */
@@ -187,43 +190,26 @@ export function SourcesPage({
             </p>
           )}
           <section className="settings-section">
-            <table
-              className="sources-table"
-              aria-busy={loading || checking || undefined}
-            >
-              <caption className="sr-only">Ticket sources</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Source</th>
-                  <th scope="col">Status</th>
-                  <th scope="col" className="sources-table-signs">
-                    Signs in with
-                  </th>
-                  <th scope="col">Brings in</th>
-                  <th scope="col">
-                    <span className="sr-only">Open</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
+            <SettingsList footerTone="recessed">
+              <div
+                role="list"
+                aria-label="Ticket sources"
+                aria-busy={loading || checking || undefined}
+              >
                 {rows.map((row) => (
-                  <SourceTableRow
+                  <SourceListRow
                     key={row.id}
                     row={row}
                     onOpen={onOpen}
                     disabled={actionsBlocked}
                   />
                 ))}
-              </tbody>
-              <tfoot>
-                <tr>
-                  <td colSpan={5}>
-                    Connections stay on this computer. Set them up separately on
-                    other devices.
-                  </td>
-                </tr>
-              </tfoot>
-            </table>
+              </div>
+              <SettingsListFooter>
+                Connections stay on this computer. Set them up separately on
+                other devices.
+              </SettingsListFooter>
+            </SettingsList>
           </section>
           <AddCustomSourceRow
             disabled={actionsBlocked}
@@ -239,7 +225,8 @@ export function SourcesPage({
   );
 }
 
-function SourceTableRow({
+/** A source as a row, like a chat app: its mark, sign-in/what it brings, and state. */
+function SourceListRow({
   row,
   onOpen,
   disabled,
@@ -249,59 +236,49 @@ function SourceTableRow({
   disabled: boolean;
 }) {
   return (
-    <tr onClick={disabled ? undefined : () => onOpen(row.id)}>
-      <th scope="row">
-        <button
-          type="button"
-          className="sources-table-open"
-          disabled={disabled}
-          onClick={(event) => {
-            event.stopPropagation();
-            if (!disabled) onOpen(row.id);
-          }}
-        >
-          <IconTile>
-            {row.entry ? (
-              <SourceIcon
-                svg={row.entry.source.presentation?.icon_svg}
-                size={18}
-              />
-            ) : (
-              <GithubMark />
-            )}
-          </IconTile>
-          <span className="sources-table-name">
-            <span className="sources-table-name-line">
-              {row.name}
-              {row.development && (
-                <Badge variant="experimental">Development</Badge>
-              )}
-            </span>
-            <span className="sources-table-sub">{row.origin}</span>
-          </span>
-        </button>
-      </th>
-      <td>
-        <StatusLabel tone={TONES[row.status]}>{row.status}</StatusLabel>
-      </td>
-      <td className="sources-table-signs">{row.signsInWith}</td>
-      <td>
-        {row.bringsIn ? (
-          <span className="sources-table-brings">
-            {row.bringsIn}
-            {row.refreshed && (
-              <span className="sources-table-sub">{row.refreshed}</span>
-            )}
+    <SettingsRow
+      role="listitem"
+      className="settings-logo-row"
+      leading={
+        <IconTile>
+          {row.entry ? (
+            <SourceIcon
+              svg={row.entry.source.presentation?.icon_svg}
+              size={18}
+            />
+          ) : (
+            <GithubMark />
+          )}
+        </IconTile>
+      }
+      title={
+        row.development ? (
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            {row.name}
+            <Badge variant="experimental">Development</Badge>
           </span>
         ) : (
-          <span className="sources-table-none">Nothing yet</span>
-        )}
-      </td>
-      <td className="sources-table-end">
-        <span className="sources-table-chevron">
-          <ChevronRight size={16} aria-hidden="true" />
-        </span>
-      </td>
-    </tr>
+          row.name
+        )
+      }
+      description={[
+        row.origin,
+        row.signsInWith && row.signsInWith !== row.status
+          ? row.signsInWith
+          : null,
+        row.bringsIn ?? "Nothing yet",
+        row.refreshed,
+      ]
+        .filter(Boolean)
+        .join(" · ")}
+      trailing={
+        <StatusLabel tone={TONES[row.status]} size="caption">
+          {row.status}
+        </StatusLabel>
+      }
+      onOpen={() => onOpen(row.id)}
+      openDisabled={disabled}
+      openLabel={`Open ${row.name}`}
+    />
   );
 }

@@ -13,6 +13,9 @@ import {
   SEARCH_INPUT_ID,
   type SettingsPageId,
 } from "@/features/settings/settings-sections";
+import { SyncStatusContext } from "@/features/sync/sync-status";
+import { notConnected, syncStatus } from "@/features/sync/sync-fixtures";
+import type { SyncStatus } from "@/lib/sync-api";
 import type { SourceEntry } from "@/lib/api/sources";
 import { githubSource } from "@/test/source-fixtures";
 
@@ -25,38 +28,58 @@ let sourceList: SourceEntry[] = [];
 afterEach(() => {
   cleanup();
   sourceList = [];
+  vi.restoreAllMocks();
 });
+
+function onPlatform(platform: string) {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+}
 
 /** The page as the app mounts it: the query is typed in the nav's field, so the test brings one. */
 function Harness({
   openSetting,
   query = "",
   fieldKey = "one",
+  browserSupported,
+  sync = null,
 }: {
   openSetting: (page: SettingsPageId, title: string) => void;
   query?: string;
   /** A new key replaces the field with a new element, as a narrow window moves it into the sheet. */
   fieldKey?: string;
+  browserSupported?: boolean;
+  sync?: SyncStatus | null;
 }) {
   return (
-    <SettingsStateContext.Provider
+    <SyncStatusContext.Provider
       value={{
-        query,
-        setQuery: () => {},
-        openPage: () => {},
-        openSetting,
-        needsSetup: {},
-        refreshIndicators: () => {},
+        status: sync,
+        apply: () => {},
+        refresh: () => Promise.reject(new Error("unused")),
+        openSettings: () => {},
+        openReview: () => {},
       }}
     >
-      <input
-        key={fieldKey}
-        id={SEARCH_INPUT_ID}
-        type="search"
-        aria-label="Search settings"
-      />
-      <SearchPage />
-    </SettingsStateContext.Provider>
+      <SettingsStateContext.Provider
+        value={{
+          query,
+          setQuery: () => {},
+          openPage: () => {},
+          openSetting,
+          needsSetup: {},
+          refreshIndicators: () => {},
+          ...(browserSupported !== undefined && { browserSupported }),
+        }}
+      >
+        <input
+          key={fieldKey}
+          id={SEARCH_INPUT_ID}
+          type="search"
+          aria-label="Search settings"
+        />
+        <SearchPage />
+      </SettingsStateContext.Provider>
+    </SyncStatusContext.Provider>
   );
 }
 
@@ -321,4 +344,179 @@ test("search keeps a saved connection and a colliding unsaved provider on separa
   );
   expect(studioDiscovery?.href).toBe("#settings-source-desk-2");
   expect(nextDiscovery?.href).not.toBe("#settings-source-desk-2");
+});
+
+test("Windows omits macOS-only Screen Recording permission while macOS includes it", () => {
+  onPlatform("Win32");
+  const openSetting = vi.fn();
+  const { unmount } = render(
+    <Harness openSetting={openSetting} query="screen recording" />,
+  );
+  expect(screen.queryByRole("link")).toBeNull();
+  expect(screen.getByText("No settings match “screen recording”")).toBeTruthy();
+  unmount();
+
+  onPlatform("MacIntel");
+  render(<Harness openSetting={openSetting} query="screen recording" />);
+  const link = screen.getByRole("link", {
+    name: /Screen Recording permission/,
+  });
+  fireEvent.click(link);
+  expect(openSetting).toHaveBeenCalledWith(
+    "quick-capture",
+    "Screen Recording permission",
+  );
+});
+
+test("Linux omits Browser settings when browserSupported is false as well as Screen Recording permission", () => {
+  onPlatform("Linux x86_64");
+  const { rerender } = render(
+    <Harness
+      openSetting={() => {}}
+      query="browsing"
+      browserSupported={false}
+    />,
+  );
+  expect(screen.queryByRole("link")).toBeNull();
+
+  rerender(
+    <Harness
+      openSetting={() => {}}
+      query="open links"
+      browserSupported={false}
+    />,
+  );
+  expect(screen.queryByRole("link")).toBeNull();
+
+  rerender(
+    <Harness
+      openSetting={() => {}}
+      query="screen recording"
+      browserSupported={false}
+    />,
+  );
+  expect(screen.queryByRole("link")).toBeNull();
+
+  rerender(
+    <Harness openSetting={() => {}} query="open links" browserSupported />,
+  );
+  expect(screen.getByRole("link", { name: /^Open links/ })).toBeTruthy();
+});
+
+test("unavailable connected-only Workspace sync actions are omitted when sync is not connected", () => {
+  const unavailableStates: [string, SyncStatus | null][] = [
+    ["loading", null],
+    ["not connected", notConnected()],
+    [
+      "choosing",
+      syncStatus({
+        connection: "choosing",
+        folder: null,
+        state: "saved_locally",
+        last_synced_at: null,
+      }),
+    ],
+    [
+      "first sync in progress",
+      syncStatus({
+        first_sync: { direction: "upload", done: 1, total: 5 },
+        recovery: null,
+      }),
+    ],
+  ];
+
+  for (const [label, status] of unavailableStates) {
+    const { unmount } = render(
+      <Harness openSetting={() => {}} query="sync" sync={status} />,
+    );
+    expect(titles(), label).toContain("Workspace sync");
+    expect(titles(), label).not.toContain("Computers");
+    expect(titles(), label).not.toContain("Check for changes every");
+    expect(titles(), label).not.toContain("Files from your other computers");
+    expect(titles(), label).not.toContain("Stop syncing on this computer");
+    unmount();
+
+    const stopView = render(
+      <Harness openSetting={() => {}} query="disconnect" sync={status} />,
+    );
+    expect(screen.queryByRole("link"), `${label}: disconnect`).toBeNull();
+    stopView.unmount();
+  }
+});
+
+test("connected Workspace sync offers Computers, Stop syncing, and sync options for Drive, S3, and recovery", () => {
+  const connectedStates: [string, SyncStatus][] = [
+    ["Google Drive", syncStatus()],
+    [
+      "Amazon S3",
+      syncStatus({
+        provider: "s3",
+        account: "arn:aws:iam::123:user/me",
+        s3: {
+          bucket: "team-bucket",
+          prefix: "ticketd/",
+          profile: "work",
+          aws_cli_path: null,
+        },
+      }),
+    ],
+    [
+      "recovery during first sync",
+      syncStatus({
+        first_sync: { direction: "upload", done: 1, total: 5 },
+        recovery: "offline",
+      }),
+    ],
+  ];
+
+  for (const [label, status] of connectedStates) {
+    const openSetting = vi.fn();
+    const { rerender, unmount } = render(
+      <Harness openSetting={openSetting} query="computers" sync={status} />,
+    );
+    const computersLink = screen.getByRole("link", { name: /^Computers/ });
+    fireEvent.click(computersLink);
+    expect(openSetting, label).toHaveBeenLastCalledWith(
+      "workspace-sync",
+      "Computers",
+    );
+
+    rerender(
+      <Harness openSetting={openSetting} query="stop syncing" sync={status} />,
+    );
+    const stopLink = screen.getByRole("link", {
+      name: /^Stop syncing on this computer/,
+    });
+    fireEvent.click(stopLink);
+    expect(openSetting, label).toHaveBeenLastCalledWith(
+      "workspace-sync",
+      "Stop syncing on this computer",
+    );
+
+    rerender(
+      <Harness
+        openSetting={openSetting}
+        query="check for changes"
+        sync={status}
+      />,
+    );
+    expect(
+      screen.getByRole("link", { name: /^Check for changes every/ }),
+      label,
+    ).toBeTruthy();
+
+    rerender(
+      <Harness
+        openSetting={openSetting}
+        query="files from your other computers"
+        sync={status}
+      />,
+    );
+    expect(
+      screen.getByRole("link", { name: /^Files from your other computers/ }),
+      label,
+    ).toBeTruthy();
+
+    unmount();
+  }
 });

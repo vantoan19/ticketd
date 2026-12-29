@@ -183,7 +183,7 @@ test("Settings renders the registered providers' display data as text and an iso
     await screen.findByRole("button", { name: "Ticket sources" }),
   );
   fireEvent.click(
-    await screen.findByRole("button", { name: /^Beacon Tracker/ }),
+    await screen.findByRole("button", { name: "Open Beacon Tracker" }),
   );
   const heading = await screen.findByRole("heading", {
     name: "Beacon Tracker",
@@ -237,13 +237,15 @@ test("entering Ticket sources checks the registry after an older startup read fi
   expect(
     (
       screen.getByRole("button", {
-        name: /^Beacon Tracker/,
+        name: "Open Beacon Tracker",
       }) as HTMLButtonElement
     ).disabled,
   ).toBe(true);
   await act(async () => afterEntry.resolve([githubWireSource]));
-  await screen.findByRole("row", { name: /^GitHub/ });
-  expect(screen.queryByRole("button", { name: /^Beacon Tracker/ })).toBeNull();
+  await screen.findByRole("button", { name: "Open GitHub" });
+  expect(
+    screen.queryByRole("button", { name: "Open Beacon Tracker" }),
+  ).toBeNull();
   expect(list).toHaveBeenCalledTimes(2);
 });
 
@@ -266,15 +268,17 @@ test("a failed catalog check keeps old source rows unavailable until retry confi
     await screen.findByRole("button", { name: "Ticket sources" }),
   );
   fireEvent.click(
-    await screen.findByRole("button", { name: /^Beacon Tracker/ }),
+    await screen.findByRole("button", { name: "Open Beacon Tracker" }),
   );
   unreadable = true;
   fireEvent.click(
     await screen.findByRole("button", { name: "Back to Ticket sources" }),
   );
   await screen.findByRole("heading", { name: "Ticket sources" });
-  const staleRow = screen.getByRole("row", { name: /^Beacon Tracker/ });
-  const open = within(staleRow).getByRole("button") as HTMLButtonElement;
+  const open = screen.getByRole("button", {
+    name: "Open Beacon Tracker",
+  }) as HTMLButtonElement;
+  const staleRow = open.closest('[role="listitem"]')!;
   const add = screen.getByRole("button", {
     name: "Add a custom source",
   }) as HTMLButtonElement;
@@ -296,7 +300,9 @@ test("a failed catalog check keeps old source rows unavailable until retry confi
     expect(screen.getByRole("alert").textContent).toContain(
       "Couldn't load ticket sources",
     );
-    expect(screen.getByRole("row", { name: /^Beacon Tracker/ })).toBe(staleRow);
+    expect(screen.getByRole("button", { name: "Open Beacon Tracker" })).toBe(
+      open,
+    );
     expect(open.disabled).toBe(true);
     expect(add.disabled).toBe(true);
   } finally {
@@ -308,7 +314,18 @@ test("a failed catalog check keeps old source rows unavailable until retry confi
   listed = [githubWireSource];
   fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(add.disabled).toBe(false));
-  expect(screen.queryByRole("button", { name: /^Beacon Tracker/ })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Open Beacon Tracker" }),
+  ).toBeNull();
+
+  const github = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Open GitHub",
+  });
+  expect(github.disabled).toBe(false);
+  github.focus();
+  expect(document.activeElement).toBe(github);
+  fireEvent.click(github.closest('[role="listitem"]')!);
+  await screen.findByRole("heading", { name: "GitHub", level: 1 });
 });
 
 test.for(["installed", "development", "project setup"])(
@@ -439,12 +456,14 @@ test.for(["installed", "development", "project setup"])(
         expect(
           (
             screen.getByRole("button", {
-              name: /^Beacon Tracker/,
+              name: "Open Beacon Tracker",
             }) as HTMLButtonElement
           ).disabled,
         ).toBe(false),
       );
-      fireEvent.click(screen.getByRole("button", { name: /^Beacon Tracker/ }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Open Beacon Tracker" }),
+      );
       if (!development)
         fireEvent.click(
           await screen.findByRole("button", { name: "Add a connection" }),
@@ -592,11 +611,15 @@ test("returning to Ticket sources shows a saved connection as unavailable after 
   fireEvent.click(
     await screen.findByRole("button", { name: "Ticket sources" }),
   );
-  const before = await screen.findByRole("row", { name: /^Beacon Tracker/ });
-  expect(within(before).getByText("Connected")).toBeTruthy();
-  fireEvent.click(
-    within(before).getByRole("button", { name: /^Beacon Tracker/ }),
-  );
+  const before = await screen.findByRole("button", {
+    name: "Open Beacon Tracker",
+  });
+  expect(
+    within(before.closest<HTMLElement>('[role="listitem"]')!).getByText(
+      "Connected",
+    ),
+  ).toBeTruthy();
+  fireEvent.click(before);
   fireEvent.click(await screen.findByRole("button", { name: "Sync now" }));
   await screen.findByText("Syncing Beacon Tracker…");
 
@@ -621,11 +644,17 @@ test("returning to Ticket sources shows a saved connection as unavailable after 
   fireEvent.click(
     screen.getByRole("button", { name: "Back to Ticket sources" }),
   );
-  const after = await screen.findByRole("row", { name: /^Beacon Tracker/ });
+  const after = await screen.findByRole("button", {
+    name: "Open Beacon Tracker",
+  });
   expect(
-    await within(after).findByText("Unavailable", {}, { timeout: 1_000 }),
+    await within(after.closest<HTMLElement>('[role="listitem"]')!).findByText(
+      "Unavailable",
+      {},
+      { timeout: 1_000 },
+    ),
   ).toBeTruthy();
-  expect(screen.getByRole("row", { name: /^GitHub/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Open GitHub" })).toBeTruthy();
 });
 
 test("a new connection can be configured while the shared source list is refreshing", async () => {
@@ -664,7 +693,7 @@ test("a new connection can be configured while the shared source list is refresh
   );
   // A source with no connection yet is a row like any other; its page connects it.
   fireEvent.click(
-    await screen.findByRole("button", { name: /^Beacon Tracker/ }),
+    await screen.findByRole("button", { name: "Open Beacon Tracker" }),
   );
   fireEvent.change(screen.getByPlaceholderText("e.g. PLATFORM"), {
     target: { value: source.config.team },

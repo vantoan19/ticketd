@@ -47,6 +47,7 @@ export function SettingsRow({
   role,
   tight = false,
   onOpen,
+  openDisabled = false,
   openLabel,
   openText,
   openButtonRef,
@@ -70,6 +71,8 @@ export function SettingsRow({
   tight?: boolean;
   /** Opens what the row stands for, in place. Needs `openLabel`. */
   onOpen?: (button: HTMLButtonElement | null) => void;
+  /** Keeps the opener visible while blocking interaction with the row. */
+  openDisabled?: boolean;
   /** Accessible name of the opener, e.g. "Open Claude Code". */
   openLabel?: string;
   /** Visible label when the opener needs to read as an action. */
@@ -86,20 +89,22 @@ export function SettingsRow({
   );
   const openerProps = {
     type: "button" as const,
+    disabled: openDisabled,
     "aria-label": openLabel,
     ref: openButton,
     onClick: (event: React.MouseEvent<HTMLButtonElement>) =>
       onOpen?.(event.currentTarget),
   };
+  const openRow = openDisabled ? undefined : onOpen;
   return (
     <div
       ref={ref}
       className={cn("settings-list-row", className)}
       data-variant={variant}
       data-tight={tight || undefined}
-      data-openable={onOpen ? "" : undefined}
+      data-openable={openRow ? "" : undefined}
       role={role}
-      {...(onOpen && {
+      {...(openRow && {
         onClick: (event: React.MouseEvent<HTMLElement>) => {
           const target = event.target as Element;
           if (
@@ -108,7 +113,7 @@ export function SettingsRow({
               "button, a, input, select, textarea, label, summary, [role='switch'], [contenteditable]",
             )
           )
-            onOpen(openButton.current);
+            openRow(openButton.current);
         },
       })}
     >

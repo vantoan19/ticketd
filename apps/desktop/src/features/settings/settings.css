@@ -9,9 +9,11 @@
   padding: 0;
   overflow: hidden;
 }
-/* Back row, rows and headings keep the workspace sidebar's rows and edges. */
+/* Compact Settings navigation: every page in sight at 800 high; main workspace sidebar stays 30px. */
 .settings-nav {
-  --cfg-group: 16px;
+  --sidebar-row-height: 28px;
+  --sidebar-row-gap: 0px;
+  --cfg-group: 10px;
   /* One stacking context for every row: the travelling highlight sits under
      all the rows it crosses (Glide). */
   isolation: isolate;
@@ -50,7 +52,7 @@
   flex: none;
   display: flex;
   margin: 0 7px 0 8px;
-  padding: 8px 0;
+  padding: 8px 0 6px;
   background: var(--background);
 }
 .settings-nav > nav:not([hidden]) {
@@ -71,7 +73,7 @@
   height: 16px;
 }
 .settings-nav-search > .ui-search-input > input {
-  height: 32px;
+  height: 28px;
   padding: 0 40px 0 32px;
 }
 .settings-nav-search-key {
@@ -127,17 +129,17 @@
 .settings-nav > nav .settings-nav-heading {
   display: flex;
   align-items: center;
-  height: var(--sidebar-row-height);
+  height: 24px;
   margin: var(--cfg-group) 0 var(--sidebar-row-gap);
   padding: 0 8px;
 }
-/* Like the sidebar, short windows give up space between groups first. */
-@media (max-height: 859px) {
-  .settings-nav {
-    --cfg-group: 12px;
-  }
+.settings-nav > nav > [role="group"]:first-child > .settings-nav-heading {
+  margin-top: 2px;
 }
 @media (pointer: coarse) {
+  .settings-nav {
+    --sidebar-row-height: 44px;
+  }
   .settings-back,
   .settings-nav-row,
   .settings-nav-search > .ui-search-input > input {
@@ -188,7 +190,7 @@
 .cli-details dt,
 .cli-details dd {
   margin: 0;
-  padding: 12px 16px;
+  padding: 9px var(--set-inset);
 }
 .cli-details dd {
   display: flex;
@@ -246,12 +248,12 @@
 /* Choice tiles of every Settings page: a thin ring, the radio beside the title
    and the glyph in the top corner. Theme and row tiles refine these. */
 .settings-page [data-slot="choice-tiles"]:not([data-variant="rows"]) {
-  gap: 12px;
+  gap: 8px;
 }
 .settings-page [data-slot="choice-tile"]:where(:not([data-variant="rows"] *)) {
   gap: 8px;
   min-width: 0;
-  padding: 14px 16px;
+  padding: 10px var(--set-inset);
   border-radius: var(--radius-card);
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--border);
@@ -267,8 +269,11 @@
   [data-slot="choice-tile"]:where(
     :not([data-variant="rows"] *)
   )[data-state="checked"] {
-  background: var(--recessed);
-  box-shadow: inset 0 0 0 1px var(--foreground);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 2px var(--primary);
+}
+.settings-page [data-slot="choice-tiles"] .attachments-facts {
+  margin-top: 0;
 }
 .settings-page [data-slot="choice-tile"] .attachments-facts {
   font-weight: 400;
@@ -304,11 +309,23 @@
   > span:has(> [data-slot="choice-tile-radio"]) {
   gap: 12px;
 }
+.settings-page
+  [data-slot="choice-tile"]
+  [data-slot="choice-tile-radio"]
+  + span {
+  gap: 0;
+}
 .settings-page [data-slot="choice-tile"] .text-xs {
   margin-top: 4px;
   font-size: var(--text-ui);
   font-weight: 400;
   line-height: var(--text-ui-line);
+}
+.settings-page
+  [data-slot="choice-tiles"][data-variant="default"]
+  [data-slot="choice-tile"]
+  .text-xs {
+  margin-top: 0;
 }
 .settings-page
   [data-slot="choice-tiles"]

@@ -12,6 +12,7 @@ import {
 } from "@/features/settings/layout/SettingsList";
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
+import { LinkPicture } from "@/features/settings/pictures";
 import { sectionMeta } from "@/features/settings/settings-sections";
 import {
   browserClient,
@@ -134,34 +135,40 @@ export function BrowserPage({
   return (
     <SettingsPage {...sectionMeta("browser")}>
       <SettingsSection title="Open links" caption={openLinksCaption}>
-        <ChoiceTiles
-          aria-label="Open links"
-          variant="rows"
-          value={browserOpenLinks}
-          onValueChange={(value) => {
-            const saved = setPreference(
-              "browserOpenLinks",
-              value as BrowserOpenLinksPreference,
-            );
-            setSaveFailed(!saved);
-          }}
-        >
-          <ChoiceTile
-            value="ask"
-            title="Ask each time"
-            description="Choose when you click a link."
-          />
-          <ChoiceTile
-            value="in-app"
-            title="In ticketd"
-            description="Opens a Browser tab in the Tabs panel."
-          />
-          <ChoiceTile
-            value="external"
-            title="In your browser"
-            description="Opens your default browser."
-          />
-        </ChoiceTiles>
+        <div className="pic-choices">
+          <ChoiceTiles
+            aria-label="Open links"
+            variant="preview"
+            columns={3}
+            value={browserOpenLinks}
+            onValueChange={(value) => {
+              const saved = setPreference(
+                "browserOpenLinks",
+                value as BrowserOpenLinksPreference,
+              );
+              setSaveFailed(!saved);
+            }}
+          >
+            <ChoiceTile
+              value="ask"
+              title="Ask each time"
+              preview={<LinkPicture opens="ask" />}
+              description="Choose when you click a link."
+            />
+            <ChoiceTile
+              value="in-app"
+              title="In ticketd"
+              preview={<LinkPicture opens="in-app" />}
+              description="Opens in the Tabs panel."
+            />
+            <ChoiceTile
+              value="external"
+              title="In your browser"
+              preview={<LinkPicture opens="external" />}
+              description="Opens your default browser."
+            />
+          </ChoiceTiles>
+        </div>
         {saveFailed && (
           <FailureAlert
             size="compact"

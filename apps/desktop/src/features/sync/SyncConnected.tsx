@@ -8,17 +8,14 @@ import { FailureAlert } from "@/components/ui/failure-alert";
 import { FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Skeleton } from "@/components/ui/skeleton";
-import { StatusLabel } from "@/components/ui/status-label";
 import { useCopy } from "@/components/ui/use-copy";
 import {
   SettingsList,
-  SettingsListFooter,
   SettingsRow,
-  SettingsRowTile,
 } from "@/features/settings/layout/SettingsList";
 import { SettingsLink } from "@/features/settings/layout/SettingsLink";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
+import { StorageMark } from "@/features/settings/pictures";
 import {
   describeFailure,
   type FailureDescription,
@@ -27,13 +24,13 @@ import { s3Api, type S3FolderLinks } from "@/lib/s3-api";
 import {
   SYNC_MIN_POLL_SECS,
   syncApi,
-  type SyncDevice,
   type SyncSettings as Settings,
   type SyncSettingsChange,
   type SyncStatus,
 } from "@/lib/sync-api";
 import { useNow } from "@/lib/use-now";
 import { SyncFailure as Failure } from "./SyncFailure";
+import { RailStep } from "./SyncRail";
 import { storageName } from "./storage-name";
 import {
   recoveryCopy,
@@ -41,7 +38,6 @@ import {
   workspaceSyncNeedsReview,
 } from "./sync-recovery";
 import { useSyncStatus } from "./sync-status";
-import { agoWords, placeOf } from "./sync-words";
 import {
   useOpenSyncFolder,
   workspaceSyncBinding,
@@ -51,43 +47,68 @@ import "@/features/settings/settings.css";
 import "./sync.css";
 
 /**
- * Settings › Workspace sync once this Workspace syncs: the status row (with its one fix
- * when sync stopped), the computers that share it, the options, and a last row that
- * stops syncing on this computer.
+ * Settings › Workspace sync once this Workspace syncs: the four-stop connected rail
+ * (this computer, storage and disconnect, folder/place, and status/recovery) followed by
+ * the sync options.
  */
-export function SyncConnected({ status }: { status: SyncStatus }) {
-  // This computer's name and the options, read once and kept here: Rename… and the
-  // Options both write them.
-  const [settings, setSettings] = useState<Settings | null>(null);
-  const [failure, setFailure] = useState<FailureDescription | null>(null);
-  useEffect(() => {
-    let current = true;
-    syncApi
-      .settings()
-      .then((read) => {
-        if (current) setSettings(read);
-      })
-      .catch((reason: unknown) => {
-        if (current)
-          setFailure(describeFailure(reason, "read the sync settings"));
-      });
-    return () => {
-      current = false;
-    };
-  }, []);
+export function SyncConnected({
+  status,
+  settings,
+  settingsFailure,
+  onSettings,
+}: {
+  status: SyncStatus;
+  settings: Settings | null;
+  settingsFailure: FailureDescription | null;
+  onSettings: (settings: Settings) => void;
+}) {
+  const [renaming, setRenaming] = useState(false);
   return (
     <>
-      <StatusRow status={status} />
-      <Computers
-        settings={settings}
-        syncedAt={status.last_synced_at}
-        onRenamed={setSettings}
-      />
-      <Options settings={settings} onSaved={setSettings} />
-      {failure && (
-        <FailureAlert size="compact" failure={failure} className="mt-3" />
+      <ol className="sync-rail" aria-label="Workspace sync">
+        <RailStep
+          number={1}
+          setting="Computers"
+          state="done"
+          icon={<DesktopIcon name="Monitor" />}
+          title={settings?.desktop_name ?? "This computer"}
+          answer={
+            settings &&
+            `New tickets here are T-${settings.device_code}1, T-${settings.device_code}2…`
+          }
+          action={
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={!settings}
+              onClick={() => setRenaming(true)}
+            >
+              Rename…
+            </Button>
+          }
+        />
+        <StopSyncing status={status} />
+        <Place key={workspaceSyncBinding(status)} status={status} />
+        <StatusRow status={status} />
+      </ol>
+      {renaming && settings && (
+        <RenameDialog
+          settings={settings}
+          onClose={() => setRenaming(false)}
+          onRenamed={(next) => {
+            setRenaming(false);
+            onSettings(next);
+          }}
+        />
       )}
-      <StopSyncing status={status} />
+      {settingsFailure && (
+        <FailureAlert
+          size="compact"
+          failure={settingsFailure}
+          className="mt-3"
+        />
+      )}
+      <Options settings={settings} onSaved={onSettings} />
     </>
   );
 }
@@ -100,7 +121,6 @@ function StatusRow({ status }: { status: SyncStatus }) {
   const [disconnecting, setDisconnecting] = useState(false);
   const row = statusRow(status, now);
   const copy = recoveryCopy(status);
-  const s3 = status.provider === "s3";
   // Retrying cannot help until the profile is changed back, so the way out the message
   // names comes first, and Retry is for a person who did that.
   const moved = status.recovery === "service_changed";
@@ -168,28 +188,52 @@ function StatusRow({ status }: { status: SyncStatus }) {
     </Button>
   );
   return (
-    <div className="sync-block">
-      <SettingsList
-        role={status.recovery ? "alert" : "group"}
-        aria-label="Sync status"
+    <>
+      <RailStep
+        number={4}
+        state={
+          row.tone === "attention"
+            ? "attention"
+            : row.tone === "neutral"
+              ? "quiet"
+              : "done"
+        }
+        {...(row.tone !== "attention" && {
+          icon: (
+            <DesktopIcon
+              name={
+                status.recovery
+                  ? "CloudOff"
+                  : row.tone === "positive"
+                    ? "Check"
+                    : "RefreshCw"
+              }
+            />
+          ),
+        })}
+        live={status.recovery ? "alert" : "status"}
+        title={row.tone === "positive" ? "In sync" : row.label}
+        answer={
+          status.recovery || reviewing
+            ? row.description
+            : row.description.split(" · ")[0]
+        }
+        action={
+          fix ?? (
+            <Button
+              variant="ghost"
+              size="sm"
+              busy={busy}
+              onClick={() => void run(syncApi.syncNow, "check for changes")}
+            >
+              <DesktopIcon name="RefreshCw" size="inherit" />
+              {busy ? "Checking…" : "Check now"}
+            </Button>
+          )
+        }
       >
-        <SettingsRow
-          leading={
-            <SettingsRowTile>
-              {s3 ? (
-                <DesktopIcon name="Database" size={18} />
-              ) : (
-                <DesktopIcon name="Cloud" size={18} />
-              )}
-            </SettingsRowTile>
-          }
-          title={<StatusLabel tone={row.tone}>{row.label}</StatusLabel>}
-          description={<span className="wrap-anywhere">{row.description}</span>}
-          trailing={fix}
-        />
-        <Place key={workspaceSyncBinding(status)} status={status} />
-      </SettingsList>
-      <Failure>{failure}</Failure>
+        {failure && <Failure>{failure}</Failure>}
+      </RailStep>
       {moved && (
         <DisconnectDialog
           status={status}
@@ -204,12 +248,12 @@ function StatusRow({ status }: { status: SyncStatus }) {
           }}
         />
       )}
-    </div>
+    </>
   );
 }
 
 /**
- * Where the Workspace lives, as the footer of the status row: the folder in Drive or the
+ * Where the Workspace lives, as the third stop of the rail: the folder in Drive or the
  * `s3://` address, that its files are not encrypted, and one way to look at them (Drive,
  * the AWS console where the bucket is on AWS, otherwise the address to copy).
  */
@@ -229,7 +273,7 @@ function Place({ status }: { status: SyncStatus }) {
         if (current) setLinks(read);
       })
       .catch(() => {
-        // The address is still in the footer; only the shortcut is missing.
+        // The address is still on the stop; only the shortcut is missing.
       });
     return () => {
       current = false;
@@ -256,120 +300,25 @@ function Place({ status }: { status: SyncStatus }) {
     );
   }
   return (
-    <>
-      <SettingsListFooter actions={action}>
-        {s3
-          ? `s3://${s3.bucket}/${s3.prefix} · readable files, not encrypted by ticketd.`
-          : folder
-            ? `“${folder}” in your Google Drive. Readable files, not encrypted.`
-            : "Not created yet. Readable files, not encrypted."}
-      </SettingsListFooter>
-      {error && <p className="settings-hint">{error}</p>}
-      <Failure>{failure}</Failure>
-    </>
-  );
-}
-
-/** "tickets T-KQ1, T-KQ2…": what the code makes of this computer's next tickets. */
-const codes = (code: string) => `tickets T-${code}1, T-${code}2…`;
-
-/** The computers that share this Workspace, from the device list. */
-function Computers({
-  settings,
-  syncedAt,
-  onRenamed,
-}: {
-  settings: Settings | null;
-  /** Changes with each sync run, which may have brought another computer's news. */
-  syncedAt: string | null;
-  onRenamed: (settings: Settings) => void;
-}) {
-  const now = useNow();
-  const [devices, setDevices] = useState<SyncDevice[] | null>(null);
-  const [unread, setUnread] = useState(false);
-  const [renaming, setRenaming] = useState(false);
-  const name = settings?.desktop_name;
-  useEffect(() => {
-    let current = true;
-    syncApi
-      .devices()
-      .then((read) => {
-        if (!current) return;
-        setUnread(false);
-        setDevices(read);
-      })
-      .catch(() => {
-        // The list is a courtesy: this computer still shows, from its settings.
-        if (current) setUnread(true);
-      });
-    return () => {
-      current = false;
-    };
-    // After a run (others' news) and after a rename (the name in force).
-  }, [syncedAt, name]);
-  const list: SyncDevice[] | null =
-    devices && devices.length > 0 && !unread
-      ? devices
-      : settings
-        ? [
-            {
-              id: "this",
-              name: settings.desktop_name,
-              code: settings.device_code,
-              last_synced_at: null,
-              this: true,
-            },
-          ]
-        : null;
-  return (
-    <SettingsSection title="Computers">
-      <SettingsList>
-        {list === null ? (
-          <SettingsRow
-            title={<Skeleton className="h-5 w-32" />}
-            description={<Skeleton className="mt-1 h-4 w-56 max-w-full" />}
-          />
-        ) : (
-          list.map((device) => (
-            <SettingsRow
-              key={device.id}
-              title={device.this && name ? name : device.name}
-              description={
-                device.this
-                  ? `This computer · ${codes(device.code)}`
-                  : `${
-                      device.last_synced_at
-                        ? `Last change ${agoWords(device.last_synced_at, now) ?? device.last_synced_at}`
-                        : "No changes yet"
-                    } · ${codes(device.code)}`
-              }
-              trailing={
-                device.this ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={!settings}
-                    onClick={() => setRenaming(true)}
-                  >
-                    Rename…
-                  </Button>
-                ) : undefined
-              }
-            />
-          ))
-        )}
-      </SettingsList>
-      {renaming && settings && (
-        <RenameDialog
-          settings={settings}
-          onClose={() => setRenaming(false)}
-          onRenamed={(next) => {
-            setRenaming(false);
-            onRenamed(next);
-          }}
-        />
+    <RailStep
+      number={3}
+      state="done"
+      icon={<DesktopIcon name="Folder" />}
+      title={folder ?? "Not created yet"}
+      answer={
+        s3
+          ? `s3://${s3.bucket}/${s3.prefix} · Readable files, not encrypted by ticketd.`
+          : "Readable files, not encrypted."
+      }
+      action={action}
+    >
+      {(error || failure) && (
+        <>
+          {error && <p className="settings-hint">{error}</p>}
+          <Failure>{failure}</Failure>
+        </>
       )}
-    </SettingsSection>
+    </RailStep>
   );
 }
 
@@ -498,7 +447,6 @@ function Options({
   } | null>(null);
   const [note, setNote] = useState<FieldNote>(null);
   const fade = useRef<number | undefined>(undefined);
-  const check = useCommand();
   useEffect(() => () => window.clearTimeout(fade.current), []);
   const [saving, setSaving] = useState(false);
   const seconds = draft ?? String(saved?.poll_interval_secs ?? "");
@@ -590,17 +538,6 @@ function Options({
               <span id="sync-interval-unit" className="sync-field-unit">
                 seconds
               </span>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={check.busy}
-                onClick={() =>
-                  void check.run(syncApi.syncNow, "check for changes")
-                }
-              >
-                <DesktopIcon name="RefreshCw" size="inherit" />
-                {check.busy ? "Checking…" : "Check now"}
-              </Button>
             </SavedField>
           }
         />
@@ -611,7 +548,7 @@ function Options({
         >
           <ChoiceTiles
             aria-labelledby="sync-attachments-label"
-            className="mt-2.5"
+            className="mt-2"
             value={saved?.attachment_download ?? ""}
             disabled={disabled}
             onValueChange={(value) =>
@@ -636,7 +573,6 @@ function Options({
           </ChoiceTiles>
         </SettingsRow>
       </SettingsList>
-      <Failure>{check.failure}</Failure>
       {failure && (
         <Failure {...(failure.retry && { onRetry: failure.retry })}>
           {failure.failure}
@@ -646,42 +582,51 @@ function Options({
   );
 }
 
-/** The last row of the page: stop syncing here, which deletes nothing. */
+/** The storage stop of the rail: the connected account and a Disconnect action that deletes nothing. */
 function StopSyncing({ status }: { status: SyncStatus }) {
   const { busy, failure, run } = useCommand();
   const [disconnecting, setDisconnecting] = useState(false);
   return (
-    <div className="settings-section">
-      <SettingsList>
-        <SettingsRow
-          title="Stop syncing on this computer"
-          description={`Your files stay in ${placeOf(status.provider)} and on this computer.`}
-          trailing={
-            <Button
-              variant="outline"
-              size="sm"
-              busy={busy}
-              onClick={() => setDisconnecting(true)}
-            >
-              Disconnect…
-            </Button>
-          }
+    <RailStep
+      number={2}
+      setting="Stop syncing on this computer"
+      state="done"
+      icon={<StorageMark provider={status.provider} size={14} />}
+      title={storageName(status.provider).full}
+      answer={
+        <span className="wrap-anywhere">
+          {[status.s3 && `profile “${status.s3.profile}”`, status.account]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
+      }
+      action={
+        <Button
+          variant="ghost"
+          size="sm"
+          busy={busy}
+          onClick={() => setDisconnecting(true)}
+        >
+          Disconnect…
+        </Button>
+      }
+    >
+      {failure && <Failure>{failure}</Failure>}
+      {disconnecting && (
+        <DisconnectDialog
+          status={status}
+          open
+          onOpenChange={setDisconnecting}
+          onConfirm={() => {
+            setDisconnecting(false);
+            void run(
+              syncApi.disconnect,
+              `disconnect from ${storageName(status.provider).full}`,
+            );
+          }}
         />
-      </SettingsList>
-      <Failure>{failure}</Failure>
-      <DisconnectDialog
-        status={status}
-        open={disconnecting}
-        onOpenChange={setDisconnecting}
-        onConfirm={() => {
-          setDisconnecting(false);
-          void run(
-            syncApi.disconnect,
-            `disconnect from ${storageName(status.provider).full}`,
-          );
-        }}
-      />
-    </div>
+      )}
+    </RailStep>
   );
 }
 

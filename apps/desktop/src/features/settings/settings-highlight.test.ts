@@ -21,7 +21,12 @@ beforeEach(() => {
         <div class="settings-list-row" id="open"><div class="settings-list-row-title">Open <b>tickets</b></div></div>
       </div>
     </section>
-    <div hidden><div class="settings-list-row" id="hidden"><div>Discovery</div></div></div>`;
+    <div hidden><div class="settings-list-row" id="hidden"><div>Discovery</div></div></div>
+    <ol class="sync-rail">
+      <li class="rail-step" id="computers-stop" data-setting="Computers"><p class="rail-title">Laptop</p></li>
+      <li class="rail-step" id="stop-syncing-stop" data-setting="Stop syncing on this computer"><p class="rail-title">Google Drive</p></li>
+    </ol>
+    <div hidden><li class="rail-step" id="hidden-stop" data-setting="Hidden stop">Hidden</li></div>`;
   document.body.append(root);
 });
 afterEach(() => {
@@ -34,6 +39,35 @@ test("a setting is found by the title its page shows, grown to its row", () => {
   expect(findSetting(root, "Open tickets")?.id).toBe("open");
   expect(findSetting(root, "  open   TICKETS ")?.id).toBe("open");
   expect(findSetting(root, "Looks")?.className).toBe("settings-section");
+});
+
+test("a setting marked with data-setting is found before text scanning and ignores hidden ones", () => {
+  expect(findSetting(root, "Computers")?.id).toBe("computers-stop");
+  expect(findSetting(root, "  stop syncing on this computer ")?.id).toBe(
+    "stop-syncing-stop",
+  );
+  expect(findSetting(root, "Hidden stop")).toBeNull();
+  expect(findSetting(root, "")).toBeNull();
+  expect(findSetting(root, "   ")).toBeNull();
+
+  // Even if plain text elsewhere matches, data-setting takes precedence.
+  const decoy = document.createElement("div");
+  decoy.className = "settings-list-row";
+  decoy.id = "decoy";
+  decoy.textContent = "Computers";
+  root.prepend(decoy);
+  expect(findSetting(root, "Computers")?.id).toBe("computers-stop");
+});
+
+test("showing a data-setting rail stop marks it with data-found and scrolls it into view", () => {
+  const scrolled = vi.fn();
+  const stop = root.querySelector("#stop-syncing-stop") as HTMLElement;
+  stop.scrollIntoView = scrolled;
+  showSetting(root, "Stop syncing on this computer");
+  expect(stop.hasAttribute("data-found")).toBe(true);
+  expect(scrolled).toHaveBeenCalledOnce();
+  vi.advanceTimersByTime(HIGHLIGHT_MS);
+  expect(stop.hasAttribute("data-found")).toBe(false);
 });
 
 test("the page's own heading and pages that are kept hidden never match", () => {

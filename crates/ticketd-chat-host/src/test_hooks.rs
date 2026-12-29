@@ -6,6 +6,11 @@ use crate::HarnessAdapter;
 
 pub type ScriptedRuntimeState = crate::runtime::RuntimeState<()>;
 
+/// Gives input checkout ten seconds, for this whole process.
+pub fn raise_input_checkout_timeout() {
+    crate::supervisor::raise_input_checkout_timeout();
+}
+
 /// Starts the ordinary Chat host with a small in-memory budget for pending observations.
 pub fn chat_host_with_pending_bytes(
     open: crate::WorkspaceOpener,
@@ -57,4 +62,13 @@ pub fn chat_host_before_journal_cleanup(
         crate::persistence::MAX_PENDING_BYTES,
         Some(Box::new(before_cleanup)),
     )
+}
+
+/// An opener on one warm pool, as desktop keeps it. A cold pool for every checkout can
+/// outlast the wall-clock deadline for saving input when many tests run at once.
+#[cfg(test)]
+pub(crate) fn warm_opener(path: &std::path::Path) -> crate::WorkspaceOpener {
+    #[allow(clippy::unwrap_used)]
+    let session = ticketd_core::WorkspaceSession::for_file(path).unwrap();
+    Arc::new(move || session.workspace())
 }

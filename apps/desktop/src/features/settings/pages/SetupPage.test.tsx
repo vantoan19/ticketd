@@ -706,3 +706,133 @@ test("after finishing, a broken step goes to the pages that need it and never br
   expect(setupRow()).toBeNull();
   expect(loadPreferences().setupFinished).toBe(true);
 });
+
+test("step 1 shows the AgentChain illustration and a concise Install button with its full accessible name", async () => {
+  vi.mocked(cliClient.check).mockResolvedValue(noCommand);
+  vi.mocked(agentSkillsClient.list).mockResolvedValue(skillsMissing);
+  let finishInstall!: () => void;
+  vi.mocked(cliClient.install).mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finishInstall = () =>
+          resolve({
+            outcome: "installed",
+            directory: "/usr/local/bin",
+            next_step: null,
+          });
+      }),
+  );
+  vi.mocked(agentSkillsClient.install).mockResolvedValue({ backup: null });
+  render(<Settings />);
+  await settle();
+
+  const first = step("Agents can use ticketd");
+  const chain = first.querySelector<HTMLElement>('[data-picture="chain"]');
+  expect(chain).not.toBeNull();
+  expect(chain?.getAttribute("aria-hidden")).toBe("true");
+  expect(chain?.textContent).toContain("Your agents");
+  expect(chain?.textContent).toContain("ticketd command");
+  expect(chain?.textContent).toContain("This Workspace");
+  const links = Array.from(chain!.querySelectorAll(".map-link")).map((el) =>
+    el.getAttribute("data-state"),
+  );
+  expect(links).toEqual(["off", "off"]);
+  expect(
+    chain?.querySelector(".chain-tile")?.hasAttribute("data-missing"),
+  ).toBe(true);
+
+  const button = within(first).getByRole("button", {
+    name: "Install for Claude Code and Codex",
+  });
+  expect(button.textContent).toBe("Install");
+  expect(button.getAttribute("aria-label")).toBe(
+    "Install for Claude Code and Codex",
+  );
+
+  // While installing, the accessible name becomes "Installing…", not a stale aria-label.
+  fireEvent.click(button);
+  await settle();
+  expect(button.textContent).toBe("Installing…");
+  expect(button.getAttribute("aria-label")).toBeNull();
+
+  finishInstall();
+  await settle();
+});
+
+test("step 1 AgentChain marks the command link connected when only a skill is missing, and names a single agent", async () => {
+  vi.mocked(cliClient.check).mockResolvedValue(withCommand);
+  vi.mocked(agentSkillsClient.list).mockResolvedValue([
+    skill("codex", "Codex", "not_installed"),
+  ]);
+  render(<Settings />);
+  await settle();
+
+  const first = step("Agents can use ticketd");
+  const chain = first.querySelector<HTMLElement>('[data-picture="chain"]');
+  expect(chain).not.toBeNull();
+  expect(chain?.textContent).toContain("Codex");
+  expect(chain?.textContent).not.toContain("Your agents");
+  const links = Array.from(chain!.querySelectorAll(".map-link")).map((el) =>
+    el.getAttribute("data-state"),
+  );
+  expect(links).toEqual(["off", "on"]);
+  expect(
+    chain?.querySelector(".chain-tile")?.hasAttribute("data-missing"),
+  ).toBe(false);
+  const button = within(first).getByRole("button", {
+    name: "Install for Codex",
+  });
+  expect(button.textContent).toBe("Install");
+});
+
+test("step 1 omits AgentChain while reading, when unavailable on Linux, or when done", async () => {
+  // Reading state (unresolved CLI check).
+  let resolveCli!: (status: CliStatus) => void;
+  vi.mocked(cliClient.check).mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        resolveCli = resolve;
+      }),
+  );
+  vi.mocked(agentSkillsClient.list).mockResolvedValue(skillsMissing);
+  const { unmount } = render(<Settings />);
+  await settle();
+  expect(
+    step("Agents can use ticketd").querySelector('[data-picture="chain"]'),
+  ).toBeNull();
+
+  // Unavailable install on Linux: opens Command line instead of drawing AgentChain.
+  resolveCli({
+    ...noCommand,
+    bundled: { platform: "linux", installed: false, in_the_way: null },
+  });
+  vi.mocked(agentSkillsClient.list).mockResolvedValue(skillsReady);
+  await settle();
+  unmount();
+
+  vi.mocked(cliClient.check).mockResolvedValue({
+    ...noCommand,
+    bundled: { platform: "linux", installed: false, in_the_way: null },
+  });
+  vi.mocked(agentSkillsClient.list).mockResolvedValue(skillsReady);
+  const second = render(<Settings />);
+  await settle();
+  const unavailable = step("Agents can use ticketd");
+  expect(unavailable.querySelector('[data-picture="chain"]')).toBeNull();
+  fireEvent.click(
+    within(unavailable).getByRole("button", { name: "Command line" }),
+  );
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "Command line" }),
+  ).toBeTruthy();
+  second.unmount();
+
+  // Done state: omits AgentChain.
+  vi.mocked(cliClient.check).mockResolvedValue(withCommand);
+  vi.mocked(agentSkillsClient.list).mockResolvedValue(skillsReady);
+  render(<Settings />);
+  await settle();
+  expect(
+    step("Agents can use ticketd").querySelector('[data-picture="chain"]'),
+  ).toBeNull();
+});

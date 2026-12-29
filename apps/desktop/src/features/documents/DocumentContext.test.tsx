@@ -13,6 +13,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DocumentEditor } from "./DocumentEditor";
 import { documents, type DocumentSummary } from "./api";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { TickingChanges } from "@/test/ticking-changes";
 
 window.ResizeObserver ??= class {
@@ -440,7 +441,13 @@ it("ignores a row read that answers after a newer one, so old tags do not come b
   vi.mocked(documents.row).mockResolvedValue(
     row({ tags: ["checkout", "design", "launch"] }),
   );
-  renderEditor(<DocumentEditor initial={stored} onClose={vi.fn()} />);
+  // No regular change check here: its read of the row would use up the slow
+  // answer, or replace it before the second click.
+  render(
+    <TestReads>
+      <DocumentEditor initial={stored} onClose={vi.fn()} />
+    </TestReads>,
+  );
   const tags = await screen.findByRole("list", { name: "Tags" });
   expect(within(tags).getAllByRole("listitem")).toHaveLength(3);
   // The first edit's read is slow; the second edit's read answers first.

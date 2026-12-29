@@ -1,0 +1,322 @@
+/* Picture inks, screen/chain primitives, and map link lines for Settings. */
+.pic-body {
+  fill: var(--background);
+  stroke: var(--control-boundary);
+}
+.pic-foot {
+  fill: var(--control-boundary);
+}
+.pic-hair {
+  stroke: var(--border);
+  fill: none;
+}
+.pic-ink {
+  fill: var(--foreground);
+  opacity: 0.8;
+}
+.pic-mid {
+  fill: var(--disabled-foreground);
+  opacity: 0.7;
+}
+.pic-tray {
+  fill: var(--recessed);
+}
+.pic-card {
+  fill: var(--background);
+  stroke: var(--border);
+}
+.pic-link {
+  fill: var(--link-foreground);
+}
+.pic-pop {
+  fill: var(--popover);
+  stroke: var(--control-boundary);
+}
+.pic-choice {
+  fill: var(--background);
+  stroke: var(--control-boundary);
+}
+.pic-primary {
+  fill: var(--primary);
+}
+.pic-globe {
+  stroke: var(--icon-foreground);
+  stroke-width: 1.5;
+  fill: none;
+}
+.pic-screen {
+  display: block;
+  width: 72px;
+  height: 48px;
+  flex: none;
+}
+.pic-screen[data-empty] .pic-body {
+  stroke-dasharray: 4 3;
+  stroke: var(--disabled-foreground);
+  fill: none;
+}
+.pic-screen[data-empty] .pic-foot {
+  opacity: 0.55;
+}
+.pic-board {
+  transition: opacity var(--dur-4) var(--ease-out);
+}
+.pic-screen[data-empty] .pic-board {
+  opacity: 0;
+}
+
+/* Picture choices: one compact tile size for Theme, Open tickets and Open links. */
+.settings-page
+  :is(.pic-choices, .mgmt-theme-tiles)
+  > [data-slot="choice-tiles"] {
+  gap: 8px;
+}
+.settings-page
+  :is(.pic-choices, .mgmt-theme-tiles)
+  > [data-slot="choice-tiles"][data-variant="preview"]
+  > [data-slot="choice-tile"] {
+  gap: 8px;
+  padding: 4px 4px 10px;
+  min-height: 0;
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+}
+.settings-page
+  :is(.pic-choices, .mgmt-theme-tiles)
+  > [data-slot="choice-tiles"][data-variant="preview"]
+  > [data-slot="choice-tile"][data-state="unchecked"]:enabled:hover {
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.settings-page
+  :is(.pic-choices, .mgmt-theme-tiles)
+  > [data-slot="choice-tiles"][data-variant="preview"]
+  > [data-slot="choice-tile"][data-state="checked"] {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 2px var(--primary);
+}
+.settings-page
+  :is(.pic-choices, .mgmt-theme-tiles)
+  > [data-slot="choice-tiles"][data-variant="preview"]
+  > [data-slot="choice-tile"]
+  > span:last-child {
+  gap: 8px;
+  padding-inline: 6px;
+}
+.settings-page
+  :is(.pic-choices, .mgmt-theme-tiles)
+  > [data-slot="choice-tiles"][data-variant="preview"]
+  > [data-slot="choice-tile"]
+  [data-slot="choice-tile-radio"] {
+  margin-top: 1px;
+}
+.settings-page
+  :is(.pic-choices, .mgmt-theme-tiles)
+  [data-slot="choice-tile"]
+  .text-xs {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.pic-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: auto;
+  height: 92px;
+  border-radius: var(--radius-card);
+  background: var(--recessed);
+  color: var(--foreground);
+}
+.pic-stage .pic-window {
+  width: 135px;
+  height: 76px;
+}
+.mark-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Lines between things: dashed is not yet, solid works, a badge is where it breaks. */
+.map-link {
+  position: relative;
+  flex: 1 1 40px;
+  min-width: 28px;
+  height: 2px;
+  color: var(--disabled-foreground);
+}
+.map-link-track {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.map-link-track::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  left: -9px;
+  width: calc(100% + 9px);
+  background: repeating-linear-gradient(
+    90deg,
+    currentcolor 0 4px,
+    transparent 4px 9px
+  );
+}
+/* The solid part grows over the dashes: with the files during the first sync, whole once in sync. */
+.map-link::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: var(--foreground);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition:
+    transform var(--spring-smooth-t) var(--spring-smooth),
+    background-color var(--dur-4) var(--ease-out);
+}
+.map-link:is([data-state="out"], [data-state="in"])::before {
+  transform: scaleX(var(--moved, 0));
+}
+.map-link[data-state="in"]::before {
+  transform-origin: right;
+}
+.map-link[data-state="on"]::before {
+  background: var(--icon-positive);
+  transform: none;
+}
+.map-link:is([data-state="out"], [data-state="in"]) {
+  color: var(--foreground);
+}
+.map-badge {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-pill);
+  translate: -50% -50%;
+  background: var(--background);
+  box-shadow: 0 0 0 1px var(--control-boundary);
+  color: var(--foreground);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .map-link:is([data-state="out"], [data-state="in"])
+    > .map-link-track::before {
+    animation: map-flow var(--dur-spin) linear infinite;
+  }
+  .map-link[data-state="in"] > .map-link-track::before {
+    animation-direction: reverse;
+  }
+}
+@keyframes map-flow {
+  to {
+    transform: translateX(9px);
+  }
+}
+
+/* Set up, step 1: what the install connects. */
+.pic-hero {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 12px 16px;
+  background: var(--recessed);
+  color: var(--icon-foreground);
+}
+.chain-node {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  text-align: center;
+  color: var(--foreground);
+}
+.chain-node > small {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  color: var(--muted-foreground);
+}
+.chain-marks {
+  display: flex;
+  align-items: center;
+  height: 40px;
+}
+.chain-marks > * {
+  box-sizing: content-box;
+  width: 18px;
+  height: 18px;
+  padding: 8px;
+  border-radius: var(--radius-card);
+  background: var(--background);
+  box-shadow: 0 0 0 1px var(--control-boundary);
+}
+.chain-marks > * + * {
+  margin-inline-start: -7px;
+}
+.chain-tile {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-block: 2px;
+  border-radius: var(--radius-card);
+  background: var(--background);
+  box-shadow: 0 0 0 1px var(--control-boundary);
+}
+.chain-tile[data-missing] {
+  background: none;
+  box-shadow: none;
+  outline: 1px dashed var(--disabled-foreground);
+  color: var(--muted-foreground);
+}
+.chain-node > .pic-screen {
+  width: 60px;
+  height: 40px;
+}
+.pic-hero > .map-link {
+  margin-bottom: 20px;
+  max-width: 96px;
+}
+
+@container cfg-column (width < 560px) {
+  .settings-page
+    .pic-choices
+    > [data-slot="choice-tiles"][data-variant="preview"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-page
+    .pic-choices
+    > [data-slot="choice-tiles"][data-variant="preview"]
+    > [data-slot="choice-tile"] {
+    flex-direction: row;
+    align-items: center;
+    padding: 4px;
+  }
+  .pic-choices [data-slot="choice-tile-preview"] {
+    flex: none;
+    width: 112px;
+  }
+  .pic-choices .pic-stage {
+    height: 64px;
+  }
+  .pic-choices .pic-stage .pic-window {
+    width: 96px;
+    height: 54px;
+  }
+  .pic-hero {
+    gap: 8px;
+    padding-inline: 8px;
+  }
+  .pic-hero > .map-link {
+    min-width: 16px;
+  }
+}

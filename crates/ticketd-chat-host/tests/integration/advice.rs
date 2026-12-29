@@ -282,7 +282,7 @@ impl Fixture {
     }
 
     async fn wait_for_lead_submissions(&self, count: usize) {
-        // A paused clock can advance while the host is still preparing the input.
+        // Preparing input and retrying a queue read can outlast settle().
         tokio::time::timeout(
             Duration::from_secs(10),
             self.lead.wait_for_submissions(count),
@@ -983,6 +983,7 @@ async fn an_interrupted_request_that_asked_no_advice_is_sent_again_only_on_resum
     f.advice.resume(&f.chat).await.unwrap();
     f.advice.resume(&f.chat).await.unwrap();
     f.wait_for_lead_submissions(2).await;
+    settle().await;
     let sent = submits(&f.lead);
     assert_eq!(sent.len(), 2, "once");
     assert_eq!(sent[1].text, "Can a retry charge twice?");

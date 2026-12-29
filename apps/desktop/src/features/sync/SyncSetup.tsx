@@ -7,7 +7,6 @@ import { ChoiceTile, ChoiceTiles } from "@/components/ui/choice-tiles";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
-import { StatusLabel } from "@/components/ui/status-label";
 import {
   SettingsList,
   SettingsListFooter,
@@ -15,6 +14,7 @@ import {
   SettingsRowTile,
 } from "@/features/settings/layout/SettingsList";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
+import { StorageMark } from "@/features/settings/pictures";
 import {
   describeFailure,
   type FailureDescription,
@@ -44,7 +44,6 @@ import {
 } from "./sync-words";
 import { useCommand } from "./use-sync-command";
 import "@/features/settings/settings.css";
-import "@/features/settings/restore-review.css";
 import "@/features/settings/pages/attachments.css";
 import "./sync.css";
 import "@/features/sync/review-dialogs.css";
@@ -59,49 +58,15 @@ export type SetupIntent = "start" | "join";
 const START = "start";
 const RECONNECT = "reconnect";
 
-/**
- * Steps 1 and 2 of setup, before anything is connected: whether this computer
- * starts a Workspace or joins one, then where it syncs. Nothing is written
- * anywhere until a connect button is pressed, and nothing is written to the
- * storage until step 3's choice.
- */
-export function SyncSetup({
-  intent,
-  onIntent,
-  setupProvider,
-}: {
-  intent: SetupIntent | null;
-  onIntent: (intent: SetupIntent) => void;
-  setupProvider?: SyncProvider | undefined;
-}) {
-  // Coming back from step 3 lands on where it syncs: the person already chose.
-  const [step, setStep] = useState<1 | 2>(intent ? 2 : 1);
-  return step === 1 ? (
-    <StartOrJoin
-      intent={intent}
-      onIntent={onIntent}
-      onContinue={() => setStep(2)}
-    />
-  ) : (
-    <WhereItSyncs setupProvider={setupProvider} onBack={() => setStep(1)} />
-  );
-}
-
-const WITH_SYNC = [
-  "The same Workspace on each computer",
-  "A copy in your own Google Drive or S3",
-];
-const WITHOUT_SYNC = [
-  "Everything works here, offline too",
-  "Restore points are still saved every day",
-];
-
-/** Step 1: what sync adds, and starting a Workspace or joining the one already synced. */
-function StartOrJoin({
+/** Step 1: starting a Workspace or joining the one already synced. */
+export function StartOrJoin({
   intent,
   onIntent,
   onContinue,
+  onShown,
 }: {
+  /** Told which choice is on screen, the default included, so the picture above follows it. */
+  onShown?: ((intent: SetupIntent) => void) | undefined;
   intent: SetupIntent | null;
   onIntent: (intent: SetupIntent) => void;
   onContinue: () => void;
@@ -115,47 +80,27 @@ function StartOrJoin({
     workspaceClient
       .info()
       .then((info) => {
-        if (current)
-          setHeld({ tickets: info.tickets, documents: info.documents });
+        if (!current) return;
+        const next = { tickets: info.tickets, documents: info.documents };
+        setHeld(next);
+        onShown?.(next.tickets + next.documents === 0 ? "join" : "start");
       })
       .catch(() => {
         // Without the counts Start is the default that replaces nothing.
-        if (current) setHeld("unknown");
+        if (!current) return;
+        setHeld("unknown");
+        onShown?.("start");
       });
     return () => {
       current = false;
     };
-  }, []);
+  }, [onShown]);
   const counts = held && held !== "unknown" ? held : null;
   const empty = counts !== null && counts.tickets + counts.documents === 0;
   const chosen: SetupIntent = intent ?? (empty ? "join" : "start");
   const replaces = counts ? replacesHere(counts) : null;
   return (
     <>
-      <div className="settings-section">
-        <SettingsList>
-          <div className="backups-contains">
-            {[
-              { heading: "With sync", items: WITH_SYNC },
-              { heading: "Without sync", items: WITHOUT_SYNC },
-            ].map(({ heading, items }) => (
-              <div key={heading} className="backups-contains-column">
-                <p className="backups-contains-heading">{heading}</p>
-                <ul aria-label={heading}>
-                  {items.map((item) => (
-                    <li key={item}>
-                      <DesktopIcon name="Check" />
-                      <span>
-                        <span className="backups-contains-title">{item}</span>
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </div>
-        </SettingsList>
-      </div>
       <SettingsSection
         focusTarget
         title="Start or join"
@@ -167,10 +112,14 @@ function StartOrJoin({
           </div>
         ) : (
           <ChoiceTiles
-            variant="rows"
+            variant="default"
             aria-label="Start or join"
             value={chosen}
-            onValueChange={(value) => onIntent(value as SetupIntent)}
+            onValueChange={(value) => {
+              const next = value as SetupIntent;
+              onIntent(next);
+              onShown?.(next);
+            }}
           >
             <ChoiceTile
               value="start"
@@ -214,10 +163,16 @@ function StartOrJoin({
 }
 
 /** Step 2: Google Drive or S3, and signing in to it. */
-function WhereItSyncs({
+export function WhereItSyncs({
   onBack,
   setupProvider,
+  onStorage,
+  onBusyChange,
 }: {
+  /** Told which storage is picked, so the picture above follows. */
+  onStorage?: ((storage: SyncProvider) => void) | undefined;
+  /** Told while Drive or S3 sign-in/connect is in flight, so lifted rail actions stay disabled. */
+  onBusyChange?: ((busy: boolean) => void) | undefined;
   onBack: () => void;
   setupProvider: SyncProvider | undefined;
 }) {
@@ -227,6 +182,11 @@ function WhereItSyncs({
   );
   // An S3 connect in flight: its answer would commit S3 under a Drive screen.
   const [s3Busy, setS3Busy] = useState(false);
+  const pending = busy || s3Busy;
+  useEffect(() => {
+    onBusyChange?.(pending);
+    return () => onBusyChange?.(false);
+  }, [pending, onBusyChange]);
   // Whether this build has a Google Drive app configuration. Unknown until
   // read; only a plain "no" holds back the button.
   const [configured, setConfigured] = useState<boolean | null>(null);
@@ -252,21 +212,35 @@ function WhereItSyncs({
         caption="Use the same one on each computer."
       >
         <ChoiceTiles
-          variant="rows"
+          variant="default"
           aria-label="Where it syncs"
           value={storage}
           disabled={busy || s3Busy}
-          onValueChange={(value) => setStorage(value as SyncProvider)}
+          onValueChange={(value) => {
+            const next = value as SyncProvider;
+            setStorage(next);
+            onStorage?.(next);
+          }}
         >
           <ChoiceTile
             value="google_drive"
-            title="Google Drive"
-            description="Signs in with your Google account, the same sign-in Files uses."
+            title={
+              <span className="mark-title">
+                <StorageMark provider="google_drive" size={16} />
+                Google Drive
+              </span>
+            }
+            description="Sign in with your Google account."
           />
           <ChoiceTile
             value="s3"
-            title="S3"
-            description="Signs in with a profile from your AWS CLI."
+            title={
+              <span className="mark-title">
+                <StorageMark provider="s3" size={16} />
+                S3
+              </span>
+            }
+            description="Use a profile from your AWS CLI."
           />
         </ChoiceTiles>
       </SettingsSection>
@@ -339,7 +313,17 @@ export function Choose({
   intent,
   onDownloaded,
   onReplaced,
+  switching: switchingAbove,
+  onSwitching,
+  onShown,
+  onBusyChange,
 }: {
+  /** Told which way the chosen option moves this Workspace; null while unknown or merged. */
+  onShown?: ((way: SetupIntent | null) => void) | undefined;
+  /** Told while Start/Join/Reconnect/Disconnect/Switch is in flight, so lifted rail actions stay disabled. */
+  onBusyChange?: ((busy: boolean) => void) | undefined;
+  switching?: boolean | undefined;
+  onSwitching?: ((switching: boolean) => void) | undefined;
   status: SyncStatus;
   /** What step 1 said; unknown when the app was reopened here. */
   intent: SetupIntent | null;
@@ -348,6 +332,10 @@ export function Choose({
 }) {
   const now = useNow();
   const { busy, failure, run } = useCommand();
+  useEffect(() => {
+    onBusyChange?.(busy);
+    return () => onBusyChange?.(false);
+  }, [busy, onBusyChange]);
   const chatClient = useChatClient();
   const [options, setOptions] = useState<SyncSetupOptions | null>(null);
   const [readFailure, setReadFailure] = useState<FailureDescription | null>(
@@ -358,9 +346,21 @@ export function Choose({
   const [attempt, setAttempt] = useState(0);
   const [choice, setChoice] = useState(START);
   const [confirming, setConfirming] = useState(false);
-  const [switching, setSwitching] = useState(false);
+  const [switchingHere, setSwitchingHere] = useState(false);
+  const switching = switchingAbove ?? switchingHere;
+  const setSwitching = onSwitching ?? setSwitchingHere;
+  const wayOf = (
+    read: SyncSetupOptions | null,
+    selected: string,
+  ): SetupIntent | null => {
+    if (!read || selected === RECONNECT) return null;
+    return read.existing.some((workspace) => workspace.folder_id === selected)
+      ? "join"
+      : "start";
+  };
   useEffect(() => {
     let current = true;
+    onShown?.(null);
     syncApi
       .setupOptions()
       .then((read) => {
@@ -370,9 +370,13 @@ export function Choose({
         // Failing that, a Workspace in the storage is what the person came
         // for, even with tickets here: starting another would split it.
         const [first] = read.existing;
-        if (read.reconnect) setChoice(RECONNECT);
-        else if (first) setChoice(first.folder_id);
-        else setChoice(START);
+        const nextChoice = read.reconnect
+          ? RECONNECT
+          : first
+            ? first.folder_id
+            : START;
+        setChoice(nextChoice);
+        onShown?.(nextChoice === RECONNECT ? null : first ? "join" : "start");
       })
       .catch((reason: unknown) => {
         if (current)
@@ -386,7 +390,7 @@ export function Choose({
     return () => {
       current = false;
     };
-  }, [provider, attempt]);
+  }, [provider, attempt, onShown]);
   const download = options?.existing.find(
     (workspace) => workspace.folder_id === choice,
   );
@@ -412,29 +416,6 @@ export function Choose({
   const where = s3 ? "bucket" : "Drive";
   return (
     <>
-      <div className="sync-block">
-        <SettingsList>
-          <SettingsRow
-            leading={
-              <SettingsRowTile>
-                <DesktopIcon name="Cloud" size={18} />
-              </SettingsRowTile>
-            }
-            title={<StatusLabel tone="positive">Signed in</StatusLabel>}
-            description={`${account} · ${s3 && status.s3 ? status.s3.bucket : storage.full}`}
-            trailing={
-              <Button
-                variant="ghost"
-                size="sm"
-                busy={busy}
-                onClick={() => setSwitching(true)}
-              >
-                {s3 ? "Use another bucket…" : "Use another account…"}
-              </Button>
-            }
-          />
-        </SettingsList>
-      </div>
       {!options && !readFailure && (
         <p role="status" className="settings-hint">
           {s3
@@ -456,48 +437,49 @@ export function Choose({
               : "Join it so this computer and your others share one Workspace."
           }
         >
-          <ChoiceTiles
-            variant="rows"
-            aria-label="This Workspace"
-            value={choice}
-            disabled={busy}
-            onValueChange={setChoice}
-          >
-            {options.reconnect && (
-              <ChoiceTile
-                value={RECONNECT}
-                title={`Reconnect to “${options.reconnect.name}”`}
-                description={`Changes made here and in ${place} are merged, and nothing is replaced`}
-              />
-            )}
-            {options.existing.map((workspace) => {
-              const synced = lastSynced(workspace.last_synced_at, now);
-              return (
+          <div className="sync-stack">
+            <ChoiceTiles
+              variant="default"
+              aria-label="This Workspace"
+              value={choice}
+              disabled={busy}
+              onValueChange={(next) => {
+                setChoice(next);
+                onShown?.(wayOf(options, next));
+              }}
+            >
+              {options.reconnect && (
                 <ChoiceTile
-                  key={workspace.folder_id}
-                  value={workspace.folder_id}
-                  title={`Join “${workspace.folder_name}”`}
-                  description={`${plural(workspace.counts.tickets, "ticket")} and ${plural(workspace.counts.documents, "Document")}, ${
-                    synced
-                      ? `last synced ${workspace.last_synced_by ? `from ${workspace.last_synced_by} ` : ""}${synced}`
-                      : "last sync not recorded"
-                  }.`}
-                >
-                  {replaces && (
-                    <span className="attachments-facts">{replaces}</span>
-                  )}
-                </ChoiceTile>
-              );
-            })}
-            {/* Starting would land in the folder Reconnect names, minus the merge. */}
-            {!options.reconnect && (
-              <ChoiceTile
-                value={START}
-                title="Start a separate Workspace"
-                description={`The Workspaces in your ${where} stay separate. You can’t merge them later.`}
-              />
-            )}
-          </ChoiceTiles>
+                  value={RECONNECT}
+                  title={`Reconnect to “${options.reconnect.name}”`}
+                  description={`Changes made here and in ${place} are merged, and nothing is replaced`}
+                />
+              )}
+              {options.existing.map((workspace) => {
+                const synced = lastSynced(workspace.last_synced_at, now);
+                return (
+                  <ChoiceTile
+                    key={workspace.folder_id}
+                    value={workspace.folder_id}
+                    title={`Join “${workspace.folder_name}”`}
+                    description={`${plural(workspace.counts.tickets, "ticket")} and ${plural(workspace.counts.documents, "Document")}, ${
+                      synced
+                        ? `last synced ${workspace.last_synced_by ? `from ${workspace.last_synced_by} ` : ""}${synced}`
+                        : "last sync not recorded"
+                    }.`}
+                  />
+                );
+              })}
+              {/* Starting would land in the folder Reconnect names, minus the merge. */}
+              {!options.reconnect && (
+                <ChoiceTile
+                  value={START}
+                  title="Start a separate Workspace"
+                  description={`The Workspaces in your ${where} stay separate. You can’t merge them later.`}
+                />
+              )}
+            </ChoiceTiles>
+          </div>
         </SettingsSection>
       )}
       {options && startsAlone && (
@@ -552,7 +534,9 @@ export function Choose({
             }
           >
             {download
-              ? "A safety copy of this computer's Workspace is saved first."
+              ? replaces
+                ? `${replaces}. Backed up first.`
+                : "A safety copy of this computer's Workspace is saved first."
               : s3
                 ? "ticketd does not encrypt the files it puts in the bucket."
                 : "Files in your Drive are readable, not encrypted."}

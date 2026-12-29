@@ -10,7 +10,7 @@ Canonical hex, pixel, shadow, and spring definitions live in [`apps/desktop/src/
   - The sidebar is 260px wide. Its rows are 30px high with a 1px gap, in 14px/20px Geist ink at weight 400, current or not. Group labels (`Projects`, `Plans`, `Context`) are 14px/20px secondary text. Counts are 13px/18px secondary text, search hints 12px, and icons use `--icon-foreground`.
   - Single-status views (e.g. `Ready` or a single-status filter) omit status group headers and render a one-line caption under the pane title.
   - Tag pills carry a shadow-boundary ring (`--shadow-border-base`) so they remain distinct in dark mode; links use `--link-foreground`, and a link inside reading text or a form the quieter `--quiet-link-foreground`.
-  - A selected option tile has a 1px `--foreground` edge and a filled radio mark. In Settings it also takes the `--recessed` fill.
+  - A selected option tile has a 1px `--foreground` edge and a filled radio mark. In Settings it uses a 2px `var(--primary)` edge on `--surface` with a primary-ringed radio mark.
   - The unlinked project choice is always labeled **"No project"** (never "None" or "Unassigned").
 
 ## Color roles and themes
@@ -47,7 +47,7 @@ Canonical hex, pixel, shadow, and spring definitions live in [`apps/desktop/src/
   | Ticket and Plan                                     | 24/32 (`--text-ticket-title`), 20/28 in a narrow pane | 14/23 (`--text-body`), 16/24 for the lead line of an update | 13/18, section headings 16/24 medium |
   | Chat                                                | 14/20 medium in the header                            | 14/23                                                       | 13/18 steps and actions              |
   | Document                                            | 28/36 regular (`--text-doc-title`)                    | 15/25 (`--text-doc`), headings 18/26                        | 13/18                                |
-  | Settings                                            | 24/32 regular                                         | 13/18                                                       | 13/18                                |
+  | Settings                                            | 24/28 regular                                         | 13/18                                                       | 13/18                                |
   | First run and recovery                              | 28/36 regular (`--text-hero`)                         | 14/20                                                       | 13/18                                |
 
 - **One line, one size.** Separate the parts of a line with color, not size. Selected, hovered and current rows never change weight, except the current row of the All tabs menu, which is medium.

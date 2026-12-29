@@ -19,6 +19,14 @@ import { cliClient, type CliStatus } from "@/lib/api/cli";
 import { agentSkillsClient } from "@/lib/api/agent-skills";
 import { sourcesClient } from "@/lib/api/sources";
 import { workspaceClient } from "@/lib/api/workspace";
+import { syncApi, type SyncStatus } from "@/lib/sync-api";
+import { defaultQuickCaptureClient } from "@/features/quick-capture/client";
+import { SyncStatusContext } from "@/features/sync/sync-status";
+import {
+  notConnected,
+  syncSettings,
+  syncStatus,
+} from "@/features/sync/sync-fixtures";
 import { githubSource } from "@/test/source-fixtures";
 import { TestReads } from "@/lib/workspace-reads/testing";
 
@@ -82,6 +90,17 @@ vi.mock("@/lib/api/sources", async (importOriginal) => ({
     save: vi.fn(),
   },
 }));
+vi.mock("@/lib/sync-api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/sync-api")>()),
+  syncApi: {
+    status: vi.fn(),
+    settings: vi.fn(),
+    setSettings: vi.fn(),
+    setupOptions: vi.fn(),
+    devices: vi.fn(),
+    flushOnExit: vi.fn(),
+  },
+}));
 
 const installed: CliStatus = {
   found: true,
@@ -113,6 +132,9 @@ beforeEach(() => {
     points: [],
     total_bytes: 0,
   });
+  vi.mocked(syncApi.status).mockResolvedValue(notConnected());
+  vi.mocked(syncApi.settings).mockResolvedValue(syncSettings());
+  vi.mocked(syncApi.devices).mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -123,24 +145,40 @@ afterEach(() => {
 });
 
 /** Settings as the app mounts it: one state, a nav and the page it selects. */
-function Settings({ initial = "appearance" }: { initial?: SettingsPageId }) {
+function Settings({
+  initial = "appearance",
+  sync = null,
+}: {
+  initial?: SettingsPageId;
+  sync?: SyncStatus | null;
+}) {
   const [selected, setSelected] = useState<SettingsPageId>(initial);
   return (
     <TestReads>
-      <RestorePointsProvider>
-        <SettingsStateProvider onOpenPage={setSelected}>
-          <SettingsNav
-            selected={selected}
-            onSelect={setSelected}
-            onBack={() => {}}
-          />
-          <SettingsView
-            selected={selected}
-            onSelect={setSelected}
-            onRestore={async () => {}}
-          />
-        </SettingsStateProvider>
-      </RestorePointsProvider>
+      <SyncStatusContext.Provider
+        value={{
+          status: sync,
+          apply: () => {},
+          refresh: () => Promise.reject(new Error("unused")),
+          openSettings: () => {},
+          openReview: () => {},
+        }}
+      >
+        <RestorePointsProvider>
+          <SettingsStateProvider onOpenPage={setSelected}>
+            <SettingsNav
+              selected={selected}
+              onSelect={setSelected}
+              onBack={() => {}}
+            />
+            <SettingsView
+              selected={selected}
+              onSelect={setSelected}
+              onRestore={async () => {}}
+            />
+          </SettingsStateProvider>
+        </RestorePointsProvider>
+      </SyncStatusContext.Provider>
     </TestReads>
   );
 }
@@ -305,7 +343,7 @@ test("opening a connection shows it in place under Ticket sources, and Back and 
   });
   render(<Settings initial="ticket-sources" />);
   await act(async () => {});
-  fireEvent.click(await screen.findByRole("button", { name: /^GitHub/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Open GitHub" }));
   expect(
     await screen.findByRole("heading", { level: 1, name: "GitHub" }),
   ).toBeTruthy();
@@ -321,7 +359,7 @@ test("opening a connection shows it in place under Ticket sources, and Back and 
     await screen.findByRole("heading", { level: 1, name: "Ticket sources" }),
   ).toBeTruthy();
 
-  fireEvent.click(await screen.findByRole("button", { name: /^GitHub/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Open GitHub" }));
   await screen.findByRole("heading", { level: 1, name: "GitHub" });
   fireEvent.keyDown(document.body, { key: "Escape" });
   expect(
@@ -646,7 +684,9 @@ test("a connection's result opens Ticket sources and shows its row", async () =>
   });
 
   await screen.findByRole("heading", { level: 1, name: "Ticket sources" });
-  await vi.waitFor(() => expect(found()?.tagName).toBe("TR"));
+  await vi.waitFor(() =>
+    expect(found()?.getAttribute("role")).toBe("listitem"),
+  );
   expect(found()?.textContent).toContain("GitHub");
 });
 
@@ -704,4 +744,138 @@ test("SettingsNav truncates a long Back to origin label on one line", () => {
   const back = screen.getByRole("button", { name: `Back to ${origin}` });
   const label = back.querySelector(".settings-nav-label");
   expect(label?.textContent).toBe(`Back to ${origin}`);
+});
+
+test("searching Computers and Stop syncing on connected Workspace sync highlights the exact rail stops across repeated searches", async () => {
+  render(<Settings initial="about" sync={syncStatus()} />);
+  await act(async () => {});
+
+  fireEvent.change(field(), { target: { value: "computers" } });
+  await screen.findByRole("link", { name: /^Computers/ });
+  fireEvent.keyDown(field(), { key: "Enter" });
+  await screen.findByRole("heading", { level: 1, name: "Workspace sync" });
+  await vi.waitFor(() =>
+    expect(found()?.getAttribute("data-setting")).toBe("Computers"),
+  );
+  expect(found()?.textContent).toContain("Laptop");
+  expect(found()?.textContent).toContain("Rename…");
+
+  // Repeat search directly for the second stop on the same rail.
+  fireEvent.change(field(), { target: { value: "stop syncing" } });
+  await screen.findByRole("link", {
+    name: /^Stop syncing on this computer/,
+  });
+  fireEvent.keyDown(field(), { key: "Enter" });
+  await screen.findByRole("heading", { level: 1, name: "Workspace sync" });
+  await vi.waitFor(() =>
+    expect(found()?.getAttribute("data-setting")).toBe(
+      "Stop syncing on this computer",
+    ),
+  );
+  expect(found()?.textContent).toContain("Google Drive");
+  expect(found()?.textContent).toContain("Disconnect…");
+  expect(document.querySelectorAll("[data-found]")).toHaveLength(1);
+
+  // Repeat search for an options row under the rail.
+  fireEvent.change(field(), { target: { value: "check for changes" } });
+  await screen.findByRole("link", { name: /^Check for changes every/ });
+  fireEvent.keyDown(field(), { key: "Enter" });
+  await screen.findByRole("heading", { level: 1, name: "Workspace sync" });
+  await vi.waitFor(() =>
+    expect(found()?.textContent).toContain("Check for changes every"),
+  );
+});
+
+test("disconnected Workspace sync does not falsely offer Stop syncing or Computers in search", async () => {
+  render(<Settings initial="about" sync={notConnected()} />);
+  await act(async () => {});
+
+  fireEvent.change(field(), { target: { value: "stop syncing" } });
+  expect(
+    await screen.findByText("No settings match “stop syncing”"),
+  ).toBeTruthy();
+  expect(screen.queryByRole("link")).toBeNull();
+
+  fireEvent.change(field(), { target: { value: "sync" } });
+  const syncLink = await screen.findByRole("link", {
+    name: /^Workspace sync/,
+  });
+  expect(screen.queryByRole("link", { name: /^Computers/ })).toBeNull();
+  expect(
+    screen.queryByRole("link", { name: /^Stop syncing on this computer/ }),
+  ).toBeNull();
+  fireEvent.click(syncLink);
+  await screen.findByRole("heading", { level: 1, name: "Workspace sync" });
+  expect(screen.getByText("Start or join")).toBeTruthy();
+});
+
+test("macOS search reaches Screen Recording permission while Windows omits it", async () => {
+  vi.spyOn(defaultQuickCaptureClient, "settings").mockResolvedValue({
+    trayEnabled: true,
+    keepInTrayOnClose: true,
+    shortcut: "Alt+Shift+T",
+  });
+  vi.spyOn(defaultQuickCaptureClient, "shortcutStatus").mockResolvedValue({
+    configured: "Alt+Shift+T",
+    active: true,
+    error: null,
+  });
+  vi.spyOn(
+    defaultQuickCaptureClient,
+    "screenCapturePermission",
+  ).mockResolvedValue({ supported: true, status: "unknown" });
+
+  onPlatform("MacIntel");
+  const macView = render(<Settings initial="about" />);
+  await act(async () => {});
+  fireEvent.change(field(), { target: { value: "screen recording" } });
+  await screen.findByRole("link", { name: /^Screen Recording permission/ });
+  fireEvent.keyDown(field(), { key: "Enter" });
+  await screen.findByRole("heading", { level: 1, name: "Quick capture" });
+  await vi.waitFor(() =>
+    expect(found()?.textContent).toContain("Screen Recording permission"),
+  );
+  macView.unmount();
+
+  onPlatform("Win32");
+  render(<Settings initial="about" />);
+  await act(async () => {});
+  fireEvent.change(field(), { target: { value: "screen recording" } });
+  expect(
+    await screen.findByText("No settings match “screen recording”"),
+  ).toBeTruthy();
+  expect(screen.queryByRole("link")).toBeNull();
+
+  // Other Quick capture settings remain reachable by keyboard on Windows.
+  fireEvent.change(field(), { target: { value: "open quick capture" } });
+  await screen.findByRole("link", { name: /^Open Quick Capture/ });
+  fireEvent.keyDown(field(), { key: "Enter" });
+  await screen.findByRole("heading", { level: 1, name: "Quick capture" });
+  await vi.waitFor(() =>
+    expect(found()?.textContent).toContain("Open Quick Capture"),
+  );
+});
+
+test("repeated keyboard searches across different pages highlight each destination cleanly", async () => {
+  render(<Settings initial="about" />);
+  await act(async () => {});
+
+  fireEvent.change(field(), { target: { value: "backup" } });
+  await screen.findByRole("heading", { name: /settings? match/ });
+  fireEvent.keyDown(field(), { key: "ArrowDown" });
+  const secondTitle = screen
+    .getAllByRole("link")[1]
+    ?.querySelector(".settings-list-row-title")?.textContent;
+  fireEvent.keyDown(field(), { key: "Enter" });
+  await screen.findByRole("heading", { level: 1, name: "Backups & export" });
+  await vi.waitFor(() =>
+    expect(found()?.textContent).toContain(secondTitle ?? "never"),
+  );
+
+  fireEvent.change(field(), { target: { value: "open links" } });
+  await screen.findByRole("link", { name: /^Open links/ });
+  fireEvent.keyDown(field(), { key: "Enter" });
+  await screen.findByRole("heading", { level: 1, name: "Browser" });
+  await vi.waitFor(() => expect(found()?.textContent).toContain("Open links"));
+  expect(document.querySelectorAll("[data-found]")).toHaveLength(1);
 });
