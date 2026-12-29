@@ -144,6 +144,16 @@ keeps this computer's sign-ins. Disconnect removes
 the local sign-in and queues removal of its key if the keychain is locked. To
 revoke a Linear API key for other apps too, use your Linear account settings.
 
+A Plugin can connect to a hosted service or run a program on your computer. A
+program runs with your account's permissions. It can read files your account can
+read, make its own network requests and use the credentials it receives. Other
+programs that can inspect its process may be able to read those credentials.
+Connector results can appear in Chat history, and imported issues and agent
+outputs can appear in authored records. Backups can include prior reads, and
+exports can carry service content saved in the records they include. Removing
+a Plugin or revoking its sign-in leaves earlier copies in place.
+See [Connect a service](https://ticketd.dev/docs/plugins).
+
 Native Chats and Automations never collect or store model-provider OAuth tokens
 or API keys. Each harness (Claude Code, Codex, Antigravity) owns its own sign-in
 and billing on your machine.

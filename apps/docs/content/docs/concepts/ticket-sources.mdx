@@ -1,6 +1,6 @@
 ---
 title: Ticket sources
-description: Import issues from GitHub, Linear, or a custom extension, publish local tickets, and recover failed syncs.
+description: Import issues from GitHub, Linear, a Plugin, or a custom extension, publish local tickets, and recover failed syncs.
 ---
 
 A **ticket source** is the system that owns a ticket's authoritative record: either `ticketd` (locally owned) or an external tracker (externally owned).
@@ -66,7 +66,19 @@ ticketd source conformance PROVIDER --set KEY=VALUE
 
 Open the desktop app before running `add` or `link`. Check the folder, command, and saved key in the ticketd window before you approve. A linked folder runs later edits without asking again.
 
-To build a custom connector, follow the [ticket source extensions author guide](https://github.com/vantoan19/ticketd/blob/main/docs/contracts/ticket-source-extensions.md).
+To build an extension, follow the [ticket source extensions author guide](https://github.com/vantoan19/ticketd/blob/main/docs/contracts/ticket-source-extensions.md).
+
+## Plugin Ticket sources
+
+Some [Plugins](/docs/plugins) offer a Ticket source. Add and approve the Plugin,
+then open **Settings › Ticket sources** and add a connection for its source.
+Choose the places to import, such as boards or projects. If you already connected
+the same server for agent tools, ticketd can offer to reuse its checked sign-in.
+
+An issue with the same permanent ID across several boards imports as one ticket.
+A distinct issue with its own permanent ID imports separately, even if the tracker
+created it by copying an existing issue. If a Plugin or its source is removed,
+its imported tickets stay in the Workspace and stop refreshing.
 
 ## Publish a local ticket
 
@@ -82,6 +94,24 @@ For Linear, pass `--destination TEAM_UUID` from the preview when choosing among 
 ```sh
 ticketd source publish T-KQ12 --connection linear --destination TEAM_UUID --preview
 ```
+
+### Publish through a Plugin
+
+In the desktop app, choose a Plugin source that supports publishing and review
+the destination and issue preview before confirming. A CLI publication uses an
+active ticketd Chat and is authorized like the Plugin's `tickets_create` tool.
+A run in an Automation needs its own grant.
+
+```sh
+ticketd source publish T-KQ12 --connection CONNECTION --destination PLACE_ID --preview
+ticketd source publish T-KQ12 --connection CONNECTION --destination PLACE_ID --expect FINGERPRINT
+```
+
+Use the saved source connection and destination from the preview. If delivery
+is unconfirmed, inspect the saved attempt with `ticketd source resolve T-KQ12`.
+Attach the verified issue if it already exists. For a tracker that supports
+repeating the same creation safely, ticketd can offer a single repeat of that
+attempt. See [the author reference](/docs/plugins/format#publication-and-failures).
 
 ## Recovery workflows
 

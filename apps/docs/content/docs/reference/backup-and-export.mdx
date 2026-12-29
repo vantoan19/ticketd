@@ -57,3 +57,5 @@ ticketd export --file workspace.json
 ```
 
 The JSON snapshot includes trashed records and local checkout paths. Use backups for restoration and JSON for inspection or transfer. See the [export format specification](https://github.com/vantoan19/ticketd/blob/main/docs/contracts/export.md) for details.
+
+Backups can retain what an agent read from a [Connector](/docs/plugins). Exports also carry service content copied into the exported records. Removing access leaves earlier copies in place.
