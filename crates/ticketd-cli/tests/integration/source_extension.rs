@@ -704,7 +704,7 @@ fn an_old_shell_cannot_supply_credentials_after_an_address_change() {
     );
     assert_ne!(show(), current);
     run(
-        &["scripted", "refresh"],
+        &["scripted", "preview"],
         &[(name, "private-old"), (password, provider)],
     );
 
