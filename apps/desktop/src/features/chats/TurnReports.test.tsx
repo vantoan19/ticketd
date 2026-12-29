@@ -259,8 +259,13 @@ test("changed files below the response open their report's diff and can open ext
     baseline_missing: true,
     hunks: [],
   });
-  const row = screen.getByRole("button", { name: /3 files changed/ });
-  expect(row.textContent).toBe("3 files changed · +53 −7 · 1 not confirmed");
+  const results = within(screen.getByRole("group", { name: "Turn results" }));
+  const row = results.getByRole("button", {
+    name: "3 files changed · 1 not confirmed +53 −7",
+    expanded: false,
+  });
+  expect(row.textContent).toBe("3 files changed · 1 not confirmed +53 −7");
+  expect(results.queryByRole("list", { name: "Changed files" })).toBeNull();
   // Below the response.
   const response = within(screen.getByLabelText("Conversation")).getByText(
     "Added the limiter.",
@@ -270,13 +275,34 @@ test("changed files below the response open their report's diff and can open ext
   ).toBeTruthy();
 
   fireEvent.click(row);
-  fireEvent.click(
-    screen.getByRole("button", {
-      name: "Open src/limiter.ts diff, new file, 48 lines added",
-    }),
+  expect(row.getAttribute("aria-expanded")).toBe("true");
+  const changed = within(results.getByRole("list", { name: "Changed files" }));
+  expect(changed.getAllByRole("listitem")).toHaveLength(3);
+  const limiter = changed.getByRole("button", {
+    name: "Open src/limiter.ts diff, new file, 48 lines added",
+  });
+  const handler = changed.getByRole("button", {
+    name: "Open src/handler.ts diff, 5 lines added, 7 lines removed",
+  });
+  const readme = changed.getByRole("button", {
+    name: "Open README.md diff, not confirmed",
+  });
+  expect(within(limiter).getByText("+48")).toBeTruthy();
+  expect(within(handler).getByText("+5 −7")).toBeTruthy();
+  expect(within(readme).getByText("—")).toBeTruthy();
+  expect(within(readme).getByText("Not confirmed")).toBeTruthy();
+  const folder = within(limiter).getByText("src/");
+  expect(folder.parentElement?.textContent).toBe("src/limiter.ts");
+
+  fireEvent.click(limiter);
+  const tabs = within(
+    await screen.findByRole("complementary", { name: "Tabs" }),
   );
   expect(
-    await screen.findByText("No previous version is available for this diff."),
+    tabs.getByRole("tab", { name: "limiter.ts", selected: true }),
+  ).toBeTruthy();
+  expect(
+    await tabs.findByText("No previous version is available for this diff."),
   ).toBeTruthy();
   expect(readDiff).toHaveBeenCalledExactlyOnceWith(
     "c1",
@@ -284,18 +310,10 @@ test("changed files below the response open their report's diff and can open ext
     "files-1",
   );
   expect(client.openedFiles).toEqual([]);
-  fireEvent.click(screen.getByRole("button", { name: "Open externally" }));
+  fireEvent.click(tabs.getByRole("button", { name: "Open externally" }));
   await waitFor(() =>
     expect(client.openedFiles).toEqual(["/work/src/limiter.ts"]),
   );
-  expect(screen.getByText("—")).toBeTruthy();
-  expect(screen.getByText("Not confirmed")).toBeTruthy();
-  // A file with nothing removed says "+48" alone; its folder is muted before its name.
-  expect(screen.getByText("+48")).toBeTruthy();
-  expect(screen.getByText("+5 −7")).toBeTruthy();
-  const path = row.parentElement?.querySelector(".chat-file-path");
-  expect(path?.textContent).toBe("src/limiter.ts");
-  expect(path?.querySelector(".chat-path-dir")?.textContent).toBe("src/");
 });
 
 test("during a live turn, the changed files row waits until the turn ends", async () => {
@@ -1704,9 +1722,9 @@ test("finished turn summary line uses harness name, counts failed sub-agents in 
     expect(chatsRoles).toMatch(
       /\.chat-turn-failed\s*\{[^}]*color:\s*var\(--error-foreground\)/,
     );
-    const timeEl = foldBtn.parentElement?.querySelector(".chat-turn-time");
-    expect(timeEl).not.toBeNull();
-    expect(foldBtn.contains(timeEl!)).toBe(false);
+    const timeEl = foldBtn.parentElement?.querySelector("time");
+    expect(timeEl?.dateTime).toBe(at);
+    expect(foldBtn.querySelector("time")).toBeNull();
     // No duplicate harness name above the final answer.
     expect(document.querySelector(".chat-reply-author")).toBeNull();
 
@@ -1733,11 +1751,15 @@ test("finished turn summary line uses harness name, counts failed sub-agents in 
     ).toBeTruthy();
 
     // Exact turn order: summary line -> answer -> changed files -> record changes -> actions.
-    const filesEl = screen.getByRole("button", {
-      name: /Preview Edited src\/retry\.ts/,
+    const results = within(screen.getByRole("group", { name: "Turn results" }));
+    const filesEl = results.getByRole("button", {
+      name: "Open src/retry.ts diff, 7 lines added, 2 lines removed",
     });
-    const recordsEl = screen.getByRole("button", { name: "Open T-UB956" });
-    const actionsEl = document.querySelector(".turn-actions-bar")!;
+    expect(within(filesEl).getByText("retry.ts")).toBeTruthy();
+    expect(within(filesEl).getByText("+7 −2")).toBeTruthy();
+    const recordsEl = results.getByRole("button", { name: "Open T-UB956" });
+    expect(within(recordsEl).getByText("In progress → In review")).toBeTruthy();
+    const actionsEl = screen.getByRole("button", { name: "Copy response" });
     const follows = (a: Element, b: Element) =>
       Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
     expect(follows(foldBtn, answerEl)).toBe(true);
@@ -1748,6 +1770,9 @@ test("finished turn summary line uses harness name, counts failed sub-agents in 
     // Clicking unfolds everything in place (both runs of the resumed sub-agent show inside the fold).
     fireEvent.click(foldBtn);
     expect(foldBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(foldBtn.textContent).toBe(
+      "Antigravity · Worked for 4m 12s · 4 steps · 4 sub-agents · 1 failed",
+    );
     expect(screen.getByText("Reading retry handler.")).toBeTruthy();
     expect(
       screen.getAllByRole("button", { name: /^Sub-agent Check retry key/ }),
@@ -1768,7 +1793,9 @@ test("finished turn summary line uses harness name, counts failed sub-agents in 
     // while keeping the answer, receipt, note, and still-running work visible.
     act(() => setTranscriptDetail("summary"));
     expect(
-      screen.queryByRole("button", { name: /Worked for 4m 12s/ }),
+      screen.queryByRole("button", {
+        name: /Worked for 4m 12s|Read 1 file, ran 2 commands and changed T-UB956/,
+      }),
     ).toBeNull();
     const summaryEl = document.querySelector<HTMLElement>(".chat-fold-summary");
     expect(summaryEl?.textContent).toBe(

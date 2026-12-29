@@ -498,7 +498,10 @@ export function FilesSummary({
         </span>
         <Chevron open={open} />
         {summary.counts && (
-          <span className="chat-file-counts">{summary.counts}</span>
+          <>
+            {" "}
+            <span className="chat-file-counts">{summary.counts}</span>
+          </>
         )}
       </button>
       {open && (
