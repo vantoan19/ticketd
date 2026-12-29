@@ -821,7 +821,21 @@ pub(super) fn sub_agent_changes(
     if run_windows.is_empty() {
         let has_keyed_writes: bool = connection
             .prepare_cached(
-                "SELECT EXISTS(SELECT 1 FROM chat_record_writes WHERE chat_id = ?1 AND call_id IS NOT NULL)",
+                "SELECT EXISTS(
+                     SELECT 1 FROM chat_record_writes
+                     WHERE history_number >= -9223372036854775807
+                       AND history_number < ''
+                       AND typeof(history_number) = 'integer'
+                       AND chat_id = ?1
+                       AND call_id IS NOT NULL
+                 ) OR EXISTS(
+                     SELECT 1 FROM chat_record_writes
+                     WHERE activity_id >= ''
+                       AND activity_id < X''
+                       AND typeof(activity_id) = 'text'
+                       AND chat_id = ?1
+                       AND call_id IS NOT NULL
+                 )",
             )?
             .query_row([chat_id], |row| row.get(0))?;
         if !has_keyed_writes {
@@ -836,32 +850,51 @@ pub(super) fn sub_agent_changes(
         }
     }
     let mut statement = connection.prepare_cached(
-        "SELECT
-             CASE WHEN h.number IS NOT NULL THEN 0 ELSE 1 END,
-             COALESCE(h.number, a.number),
-             a.id,
-             w.call_id,
-             t.reference,
-             t.title,
-             COALESCE(h.from_value, ''),
-             COALESCE(h.to_value, a.brief),
-             COALESCE(h.timestamp, a.reported_at),
-             CASE WHEN h.number IS NOT NULL THEN (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id) END,
-             CASE WHEN h.number IS NOT NULL THEN (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id) END
-         FROM chat_record_writes w
-         LEFT JOIN ticket_history h
-           ON typeof(w.history_number) = 'integer'
-          AND h.number = w.history_number
-          AND h.kind = 'status'
-          AND (h.from_value <> h.to_value OR h.from_status_id IS NOT h.to_status_id)
-         LEFT JOIN activities a
-           ON typeof(w.activity_id) = 'text'
-          AND a.id = w.activity_id
-         JOIN tickets t ON t.id = COALESCE(h.ticket_id, a.ticket_id)
-         WHERE w.chat_id = ?1
-           AND (typeof(w.activity_id) = 'text' OR typeof(w.history_number) = 'integer')
-           AND (h.number IS NOT NULL OR a.id IS NOT NULL)
-         ORDER BY 9, 1, 2",
+        "SELECT * FROM (
+             SELECT
+                 0 AS feed,
+                 h.number AS number,
+                 NULL AS activity_id,
+                 w.call_id,
+                 t.reference,
+                 t.title,
+                 h.from_value,
+                 h.to_value,
+                 h.timestamp AS at,
+                 (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id) AS from_ref,
+                 (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id) AS to_ref
+             FROM chat_record_writes w
+             JOIN ticket_history h
+               ON h.number = w.history_number
+              AND h.kind = 'status'
+              AND (h.from_value <> h.to_value OR h.from_status_id IS NOT h.to_status_id)
+             JOIN tickets t ON t.id = h.ticket_id
+             WHERE w.history_number >= -9223372036854775807
+               AND w.history_number < ''
+               AND typeof(w.history_number) = 'integer'
+               AND w.chat_id = ?1
+             UNION ALL
+             SELECT
+                 1 AS feed,
+                 a.number AS number,
+                 a.id AS activity_id,
+                 w.call_id,
+                 t.reference,
+                 t.title,
+                 '',
+                 a.brief,
+                 a.reported_at AS at,
+                 NULL AS from_ref,
+                 NULL AS to_ref
+             FROM chat_record_writes w
+             JOIN activities a ON a.id = w.activity_id
+             JOIN tickets t ON t.id = a.ticket_id
+             WHERE w.activity_id >= ''
+               AND w.activity_id < X''
+               AND typeof(w.activity_id) = 'text'
+               AND w.chat_id = ?1
+         )
+         ORDER BY at, feed, number",
     )?;
     let mut candidate_rows = Vec::new();
     let mut rows = statement.query([chat_id])?;

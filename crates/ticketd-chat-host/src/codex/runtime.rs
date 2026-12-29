@@ -278,7 +278,7 @@ impl AppServer {
         }
     }
 
-    async fn read_account(&self) -> Option<Value> {
+    pub(super) async fn read_account(&self) -> Option<Value> {
         match self
             .request("account/read", json!({"refreshToken": false}))
             .await
@@ -815,14 +815,17 @@ pub(super) async fn read_login_and_usage(
 
 /// No session or turn is needed to read an account's usage. Check the account
 /// again after the rate-limit request, which takes a network round trip.
+#[cfg(test)]
 pub(super) async fn probe_usage(io: Io, options: Options) -> HarnessUsage {
     read_usage(io, options, None).await
 }
 
+#[cfg(test)]
 pub(super) async fn probe_profile_usage(io: Io, options: Options, expected: &str) -> HarnessUsage {
     read_usage(io, options, Some(expected)).await
 }
 
+#[cfg(test)]
 async fn read_usage(io: Io, options: Options, expected: Option<&str>) -> HarnessUsage {
     let (connection, _events) = AppServer::start(io, RuntimeGeneration(0), options);
     let read = async {

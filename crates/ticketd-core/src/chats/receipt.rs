@@ -388,10 +388,11 @@ fn note_changes(
                                    CAST('turn-end-unavailable:' || ?2 AS BLOB))
          ), since(lower) AS (
              SELECT COALESCE(
-                 (SELECT min(w.rowid) FROM chat_submission_attempts a
-                  JOIN chat_record_writes w
+                 (SELECT min(w.rowid) FROM chat_messages m
+                  CROSS JOIN chat_submission_attempts a ON a.message_id = m.id
+                  CROSS JOIN chat_record_writes w
                     ON w.activity_id = CAST(?3 || a.id AS BLOB) AND w.chat_id = a.chat_id
-                  WHERE a.chat_id = ?1 AND a.turn_id = ?2 AND a.intent <> 'steer'),
+                  WHERE m.chat_id = ?1 AND a.chat_id = ?1 AND a.turn_id = ?2 AND a.intent <> 'steer'),
                  (SELECT max(rowid) FROM chat_record_writes, turn
                   WHERE chat_id = ?1 AND rowid < upper
                     AND activity_id >= CAST('turn-end' AS BLOB)
@@ -556,7 +557,8 @@ pub(super) fn read_changes(
     let mut first_unavailable_start = observed_start.clone();
     let mut submissions = connection.prepare_cached(
         "SELECT a.recorded_at, w.history_number, a.intent
-         FROM chat_messages m JOIN chat_submission_attempts a ON a.message_id = m.id
+         FROM chat_messages m
+         CROSS JOIN chat_submission_attempts a ON a.message_id = m.id
          LEFT JOIN chat_record_writes w ON w.activity_id = CAST(?3 || a.id AS BLOB) AND w.chat_id = a.chat_id
          WHERE m.chat_id = ?1 AND a.chat_id = ?1 AND a.turn_id = ?2
            AND a.delivery NOT IN ('not_delivered', 'rejected')",

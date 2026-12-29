@@ -373,6 +373,7 @@ pub(crate) struct Board {
     /// Each entry with the supervisor that reported it (see `report`).
     live: Mutex<HashMap<String, (u64, ChatLive)>>,
     changed: watch::Sender<u64>,
+    running_changed: watch::Sender<u64>,
     /// One signal per Chat that something is waiting on (an Automation run's agent), so
     /// the wait wakes for its own Chat and not for every Chat's every step.
     signals: Mutex<HashMap<String, watch::Sender<u64>>>,
@@ -383,6 +384,7 @@ impl Board {
         Self {
             live: Mutex::new(HashMap::new()),
             changed: watch::channel(0).0,
+            running_changed: watch::channel(0).0,
             signals: Mutex::new(HashMap::new()),
         }
     }
@@ -402,27 +404,40 @@ impl Board {
     /// `supervisor` increases with each supervisor started, so a late report from
     /// one that was still stopping can't replace or clear its replacement's entry.
     pub(crate) fn report(&self, chat_id: &str, supervisor: u64, live: Option<ChatLive>) {
-        {
+        let running_toggled = {
             let mut board = self.live();
             match live {
                 Some(live) => {
-                    if let Some((owner, existing)) = board.get(chat_id)
-                        && (*owner > supervisor || (*owner == supervisor && existing == &live))
-                    {
-                        return;
-                    }
+                    let was_running = match board.get(chat_id) {
+                        Some((owner, existing))
+                            if *owner > supervisor
+                                || (*owner == supervisor && existing == &live) =>
+                        {
+                            return;
+                        }
+                        Some((_, existing)) => existing.running,
+                        None => false,
+                    };
+                    let now_running = live.running;
                     board.insert(chat_id.to_owned(), (supervisor, live));
+                    was_running != now_running
                 }
                 None => {
                     if board.get(chat_id).map(|(owner, _)| *owner) != Some(supervisor) {
                         return;
                     }
-                    board.remove(chat_id);
+                    board
+                        .remove(chat_id)
+                        .is_some_and(|(_, previous)| previous.running)
                 }
             }
-        }
+        };
         self.changed
             .send_modify(|count| *count = count.wrapping_add(1));
+        if running_toggled {
+            self.running_changed
+                .send_modify(|count| *count = count.wrapping_add(1));
+        }
         self.notify(chat_id);
     }
 
@@ -966,6 +981,13 @@ impl ChatHost {
     /// without a visible difference, so readers compare what they show.
     pub fn changed(&self) -> watch::Receiver<u64> {
         self.inner.board.changed.subscribe()
+    }
+
+    /// Moves only when any Chat's `running` flag transitions (`false <-> true` or a
+    /// running supervisor stops), letting callers track running Chats without waking
+    /// on streaming deltas.
+    pub fn running_changed(&self) -> watch::Receiver<u64> {
+        self.inner.board.running_changed.subscribe()
     }
 
     /// Starts listening for changes to one Chat only; see `Board::listen`.
@@ -2375,6 +2397,7 @@ mod tests {
         Board {
             live: Mutex::new(HashMap::new()),
             changed: watch::channel(0).0,
+            running_changed: watch::channel(0).0,
             signals: Mutex::new(HashMap::new()),
         }
     }

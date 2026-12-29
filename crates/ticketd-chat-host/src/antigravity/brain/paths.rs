@@ -229,7 +229,7 @@ fn open_verified_dir_chain(root: &CanonicalRoot, dirs: &[&std::ffi::OsStr]) -> O
 }
 
 #[cfg(unix)]
-fn open_regular_under_root(root: &CanonicalRoot, path: &Path) -> Option<File> {
+fn open_regular_under_root(root: &CanonicalRoot, path: &Path) -> Option<(File, fs::Metadata)> {
     use rustix::fs::{Mode, OFlags, openat};
 
     const REGULAR: OFlags = OFlags::RDONLY
@@ -250,7 +250,7 @@ fn open_regular_under_root(root: &CanonicalRoot, path: &Path) -> Option<File> {
     if !meta.is_file() {
         return None;
     }
-    Some(file)
+    Some((file, meta))
 }
 
 #[cfg(unix)]
@@ -293,7 +293,7 @@ fn open_windows_dir_chain(canonical_root: &Path, dirs: &[&std::ffi::OsStr]) -> O
 }
 
 #[cfg(windows)]
-fn open_regular_under_root(root: &CanonicalRoot, path: &Path) -> Option<File> {
+fn open_regular_under_root(root: &CanonicalRoot, path: &Path) -> Option<(File, fs::Metadata)> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 
     const REPARSE: u32 = 0x400;
@@ -318,7 +318,7 @@ fn open_regular_under_root(root: &CanonicalRoot, path: &Path) -> Option<File> {
     if !meta.is_file() || meta.file_attributes() & REPARSE != 0 {
         return None;
     }
-    Some(file)
+    Some((file, meta))
 }
 
 #[cfg(windows)]
@@ -333,12 +333,21 @@ fn verify_safe_dir(root: &CanonicalRoot, dir: &Path) -> Option<(PathBuf, File)> 
     Some((expected, dir_handle))
 }
 
+/// Opens `path` read-only after walking every component beneath `root` without following symlinks,
+/// returning both the verified `File` handle and the `Metadata` already queried during validation.
+pub(crate) fn open_safe_regular_file_with_metadata(
+    root: &CanonicalRoot,
+    path: &Path,
+) -> Option<(File, fs::Metadata)> {
+    open_regular_under_root(root, path)
+}
+
 /// Opens `path` read-only after walking every component beneath `root` without following symlinks.
 ///
 /// All callers read metadata and content through the returned `File` handle so concurrent path
 /// swaps cannot redirect reads after validation.
 pub(crate) fn open_safe_regular_file(root: &CanonicalRoot, path: &Path) -> Option<File> {
-    open_regular_under_root(root, path)
+    open_regular_under_root(root, path).map(|(file, _)| file)
 }
 
 /// Checks that `path` exists as a non-symlink regular file confined inside `root`.
@@ -550,13 +559,10 @@ pub(crate) fn read_bounded_file_if_changed(
     max_bytes: usize,
     cached: Option<FileStat>,
 ) -> ReadIfChanged {
-    let Some(file) = open_safe_regular_file(root, path) else {
+    let Some((file, meta)) = open_safe_regular_file_with_metadata(root, path) else {
         return ReadIfChanged::Missing;
     };
-    let stat = file
-        .metadata()
-        .ok()
-        .and_then(|meta| FileStat::from_metadata(&meta));
+    let stat = FileStat::from_metadata(&meta);
     if let (Some(prev), Some(curr)) = (cached, stat)
         && prev == curr
     {

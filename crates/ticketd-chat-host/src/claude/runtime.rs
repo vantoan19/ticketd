@@ -448,9 +448,15 @@ impl Connection {
             }
             failure => return Err(self.startup_problem("hello", failure)),
         }
-        let key = std::fs::metadata(claude)
-            .ok()
-            .and_then(|file| Some((claude.to_owned(), file.len(), file.modified().ok()?)));
+        let claude_path = claude.to_owned();
+        let key = tokio::task::spawn_blocking(move || {
+            std::fs::metadata(&claude_path)
+                .ok()
+                .and_then(|file| Some((claude_path, file.len(), file.modified().ok()?)))
+        })
+        .await
+        .ok()
+        .flatten();
         let inspected = || {
             self.options
                 .inspected

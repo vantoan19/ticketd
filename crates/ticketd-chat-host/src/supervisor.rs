@@ -3532,16 +3532,75 @@ impl Supervisor {
             // read for every event of a streaming turn.
             return;
         }
+        type QueuedBatch = (Vec<ChatMessage>, Option<(String, bool)>);
+        struct PumpSnapshot {
+            chat: Chat,
+            queue: Option<QueuedBatch>,
+            automation_harness_present: Option<bool>,
+        }
         let chat_id = self.chat_id.clone();
         let lookup = chat_id.clone();
+        let wants_queue =
+            idle && self.unattended.is_none()
+                && (self.runtime.is_some() || self.queue_start.is_some())
+                && self.resend.is_none()
+                && !self.direct.iter().any(|(input, _)| {
+                    !self.links.refresh_pending() || !input.requires_link_context
+                });
+        let check_review_handoff = wants_queue
+            && (!self.sub_agents.is_empty()
+                || !self.interactions.is_empty()
+                || (self.runtime.is_none() && self.queue_start != Some(QueueStart::ReviewHandoff)));
+        let wants_automation_harness = self.runtime.is_none() && self.unattended.is_some();
+        let prepared_edits = if wants_queue {
+            self.prepared_queue_edits.clone()
+        } else {
+            HashSet::new()
+        };
         let Some(result) = self
-            .read_queue_workspace(move |core| core.chat(&lookup))
+            .read_queue_workspace(move |core| {
+                core.read(|core| {
+                    let chat = core.chat(&lookup)?;
+                    let active_or_trashed = chat.trashed || (idle && chat.active_turn.is_some());
+                    let queue = if wants_queue && !active_or_trashed && !chat.queue_paused {
+                        let queue = core.chat_queue(&lookup)?;
+                        let first_is_review_handoff = if check_review_handoff {
+                            match queue.iter().find(|message| !message.editing) {
+                                Some(message) if !prepared_edits.contains(&message.id) => {
+                                    Some((message.id.clone(), core.is_review_handoff(&message.id)?))
+                                }
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        };
+                        Some((queue, first_is_review_handoff))
+                    } else {
+                        None
+                    };
+                    let automation_harness_present =
+                        if wants_automation_harness && !active_or_trashed {
+                            Some(core.automation_chat_harness(&lookup)?.is_some())
+                        } else {
+                            None
+                        };
+                    Ok(PumpSnapshot {
+                        chat,
+                        queue,
+                        automation_harness_present,
+                    })
+                })
+            })
             .await
         else {
             return;
         };
-        let chat = match result {
-            Ok(chat) => chat,
+        let PumpSnapshot {
+            chat,
+            queue: mut prefetched_queue,
+            automation_harness_present: mut prefetched_automation_harness,
+        } = match result {
+            Ok(snapshot) => snapshot,
             Err(error) => {
                 if !is_refusal(&error)
                     && (!self.direct.is_empty()
@@ -3616,38 +3675,51 @@ impl Supervisor {
                 && !chat.queue_paused
                 && (self.runtime.is_some() || self.queue_start.is_some())
             {
-                let lookup = chat_id.clone();
-                let check_review_handoff =
-                    !self.sub_agents.is_empty() || !self.interactions.is_empty();
-                let prepared_edits = self.prepared_queue_edits.clone();
-                let Some(result) = self
-                    .read_queue_workspace(move |core| {
-                        core.read(|core| {
-                            let queue = core.chat_queue(&lookup)?;
-                            let first_is_review_handoff = if check_review_handoff {
-                                match queue.iter().find(|message| !message.editing) {
-                                    Some(message) if !prepared_edits.contains(&message.id) => Some(
-                                        (message.id.clone(), core.is_review_handoff(&message.id)?),
-                                    ),
-                                    _ => None,
+                let (queue, prefetched_handoff) = match prefetched_queue.take() {
+                    Some(found) => found,
+                    None => {
+                        let lookup = chat_id.clone();
+                        let check_review_handoff = !self.sub_agents.is_empty()
+                            || !self.interactions.is_empty()
+                            || (self.runtime.is_none()
+                                && self.queue_start != Some(QueueStart::ReviewHandoff));
+                        let prepared_edits = self.prepared_queue_edits.clone();
+                        let Some(result) = self
+                            .read_queue_workspace(move |core| {
+                                core.read(|core| {
+                                    let queue = core.chat_queue(&lookup)?;
+                                    let first_is_review_handoff = if check_review_handoff {
+                                        match queue.iter().find(|message| !message.editing) {
+                                            Some(message)
+                                                if !prepared_edits.contains(&message.id) =>
+                                            {
+                                                Some((
+                                                    message.id.clone(),
+                                                    core.is_review_handoff(&message.id)?,
+                                                ))
+                                            }
+                                            _ => None,
+                                        }
+                                    } else {
+                                        None
+                                    };
+                                    Ok((queue, first_is_review_handoff))
+                                })
+                            })
+                            .await
+                        else {
+                            return;
+                        };
+                        match result {
+                            Ok(found) => found,
+                            Err(error) => {
+                                if !is_refusal(&error) {
+                                    self.queue_read_retry_at =
+                                        Some(Instant::now() + QUEUE_READ_RETRY);
                                 }
-                            } else {
-                                None
-                            };
-                            Ok((queue, first_is_review_handoff))
-                        })
-                    })
-                    .await
-                else {
-                    return;
-                };
-                let (queue, prefetched_handoff) = match result {
-                    Ok(found) => found,
-                    Err(error) => {
-                        if !is_refusal(&error) {
-                            self.queue_read_retry_at = Some(Instant::now() + QUEUE_READ_RETRY);
+                                return;
+                            }
                         }
-                        return;
                     }
                 };
                 first_is_review_handoff = prefetched_handoff;
@@ -3740,22 +3812,32 @@ impl Supervisor {
             }
             if self.runtime.is_none() {
                 if self.unattended.is_some() {
-                    let lookup = chat_id.clone();
-                    let Some(result) = self
-                        .read_queue_workspace(move |core| core.automation_chat_harness(&lookup))
-                        .await
-                    else {
-                        return;
-                    };
-                    match result {
-                        Ok(Some(_)) => {}
-                        Ok(None) => return,
-                        Err(error) => {
-                            if !is_refusal(&error) {
-                                self.queue_read_retry_at = Some(Instant::now() + QUEUE_READ_RETRY);
+                    let has_harness = match prefetched_automation_harness.take() {
+                        Some(present) => present,
+                        None => {
+                            let lookup = chat_id.clone();
+                            let Some(result) = self
+                                .read_queue_workspace(move |core| {
+                                    core.automation_chat_harness(&lookup)
+                                })
+                                .await
+                            else {
+                                return;
+                            };
+                            match result {
+                                Ok(harness) => harness.is_some(),
+                                Err(error) => {
+                                    if !is_refusal(&error) {
+                                        self.queue_read_retry_at =
+                                            Some(Instant::now() + QUEUE_READ_RETRY);
+                                    }
+                                    return;
+                                }
                             }
-                            return;
                         }
+                    };
+                    if !has_harness {
+                        return;
                     }
                 }
                 let review_started_queue = self.queue_start == Some(QueueStart::ReviewHandoff)

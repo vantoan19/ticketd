@@ -520,19 +520,19 @@ fn settled(
     }
     // Words before a later Step were on the way to an answer, not the answer. Records
     // ticketd writes itself are not Steps of the agent.
-    let last_step: i64 = connection.query_row(
-        "SELECT COALESCE(MAX(position), 0) FROM chat_tools
-         WHERE turn_id = ?1 AND sub_agent_id IS NULL AND name NOT LIKE 'ticketd %'",
-        [&turn_id],
-        |row| row.get(0),
-    )?;
-    let mut statement = connection.prepare(
+    let last_step: i64 = connection
+        .prepare_cached(
+            "SELECT COALESCE(MAX(position), 0) FROM chat_tools
+             WHERE chat_id = ?1 AND turn_id = ?2 AND sub_agent_id IS NULL AND name NOT LIKE 'ticketd %'",
+        )?
+        .query_row([chat_id, &turn_id], |row| row.get(0))?;
+    let mut statement = connection.prepare_cached(
         "SELECT id, text, complete FROM chat_messages
-         WHERE turn_id = ?1 AND role = 'assistant' AND sub_agent_id IS NULL AND position > ?2
+         WHERE chat_id = ?1 AND turn_id = ?2 AND role = 'assistant' AND sub_agent_id IS NULL AND position > ?3
          ORDER BY position",
     )?;
     let words = statement
-        .query_map(params![turn_id, last_step], |row| {
+        .query_map(params![chat_id, turn_id, last_step], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -553,12 +553,16 @@ fn settled(
         return Ok(ChatSettledResult::Unanswered { turn_id, state });
     }
     let message_id = message_id.clone();
-    let mut statement = connection.prepare(
-        "SELECT message_id FROM chat_submission_attempts WHERE turn_id = ?1 ORDER BY rowid",
+    let mut statement = connection.prepare_cached(
+        "SELECT a.message_id
+         FROM chat_messages m
+         CROSS JOIN chat_submission_attempts a ON a.message_id = m.id
+         WHERE m.chat_id = ?1 AND a.turn_id = ?2
+         ORDER BY a.rowid",
     )?;
     let mut seen = BTreeSet::new();
     let inputs = statement
-        .query_map([&turn_id], |row| row.get::<_, String>(0))?
+        .query_map([chat_id, &turn_id], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .filter(|id| seen.insert(id.clone()))

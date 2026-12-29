@@ -2020,6 +2020,69 @@ fn read_chat(connection: &Connection, id: &str) -> Result<Chat, Error> {
     Ok(chat)
 }
 
+fn read_chat_linked_records(
+    connection: &Connection,
+    links: &[ChatLink],
+) -> Result<Vec<ChatLinkedRecord>, Error> {
+    if links.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut by_kind: HashMap<ChatLinkKind, Vec<&str>> = HashMap::new();
+    for link in links {
+        by_kind.entry(link.kind).or_default().push(link.id.as_str());
+    }
+    let mut loaded: HashMap<(ChatLinkKind, String), (Option<String>, String, bool)> =
+        HashMap::new();
+    for (kind, targets) in by_kind {
+        let sql = format!(
+            "SELECT id, reference, title, trashed FROM ({} WHERE id IN (SELECT value FROM json_each(?1)))",
+            match kind {
+                ChatLinkKind::Project => {
+                    "SELECT id, NULL AS reference, substr(name, 1, 200) AS title, 0 AS trashed FROM projects"
+                        .to_owned()
+                }
+                ChatLinkKind::Ticket => {
+                    "SELECT id, reference, substr(title, 1, 200) AS title, trashed FROM tickets"
+                        .to_owned()
+                }
+                ChatLinkKind::Document => format!(
+                    "SELECT d.id, NULL AS reference, {} AS title, d.trashed FROM documents d",
+                    crate::documents::HEADING
+                ),
+                ChatLinkKind::Plan => {
+                    "SELECT id, NULL AS reference, substr(name, 1, 200) AS title, 0 AS trashed FROM plans"
+                        .to_owned()
+                }
+            }
+        );
+        let json = serde_json::to_string(&targets)?;
+        let mut statement = connection.prepare_cached(&sql)?;
+        for row in statement.query_map([&json], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                (row.get(1)?, row.get(2)?, row.get(3)?),
+            ))
+        })? {
+            let (target_id, fields) = row?;
+            loaded.insert((kind, target_id), fields);
+        }
+    }
+    let mut records = Vec::with_capacity(links.len());
+    for link in links {
+        // Linked records are trashed, never deleted; a missing one has nothing to show.
+        if let Some((reference, title, trashed)) = loaded.remove(&(link.kind, link.id.clone())) {
+            records.push(ChatLinkedRecord {
+                kind: link.kind,
+                id: link.id.clone(),
+                reference,
+                title,
+                trashed,
+            });
+        }
+    }
+    Ok(records)
+}
+
 fn read_message(connection: &Connection, id: &str) -> Result<Option<ChatMessage>, Error> {
     let message = connection
         .prepare_cached(
@@ -3973,9 +4036,14 @@ fn lose_contact(
     expire_interactions(connection, chat_id, None)?;
     sub_agents::lose_contact(connection, chat_id)?;
     background_tasks::lose_contact(connection, chat_id)?;
-    for id in ids(
-        "SELECT DISTINCT message_id FROM chat_submission_attempts WHERE chat_id = ?1 AND delivery = 'possible' AND turn_id IS NULL",
-    )? {
+    for id in ids("SELECT DISTINCT a.message_id
+         FROM chat_messages m
+         CROSS JOIN chat_submission_attempts a ON a.message_id = m.id
+         WHERE m.chat_id = ?1
+           AND a.chat_id = ?1
+           AND a.delivery = 'possible'
+           AND a.turn_id IS NULL")?
+    {
         connection.execute(
             "UPDATE chat_submission_attempts SET delivery = 'uncertain', detail = ?2 WHERE message_id = ?1 AND delivery = 'possible' AND turn_id IS NULL",
             params![id, detail],
@@ -4523,15 +4591,37 @@ impl Workspace {
                 prev_by_turn.insert(&turn.id, previous);
                 previous = Some(turn);
             }
-            let mut attempt_stmt = connection.prepare(
+            let mut msg_stmt = connection.prepare_cached(
+                "SELECT id, turn_id
+                   FROM chat_messages
+                  WHERE chat_id = ?1
+                    AND position > ?2
+                    AND role = 'user'
+                    AND sub_agent_id IS NULL
+                    AND queue_position IS NULL
+                    AND editing = 0
+                  ORDER BY position ASC",
+            )?;
+            let messages: Vec<(String, Option<String>)> = msg_stmt
+                .query_map(params![chat_id, since], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+                })?
+                .collect::<Result<_, _>>()?;
+            if messages.is_empty() {
+                return Ok(HashMap::new());
+            }
+            let message_ids: Vec<&str> = messages.iter().map(|(id, _)| id.as_str()).collect();
+            let ids_json = serde_json::to_string(&message_ids)?;
+            let mut attempt_stmt = connection.prepare_cached(
                 "SELECT message_id, intent, turn_id
                    FROM chat_submission_attempts
-                  WHERE chat_id = ?1
-                  ORDER BY rowid ASC",
+                  WHERE message_id IN (SELECT value FROM json_each(?1))
+                    AND chat_id = ?2
+                  ORDER BY message_id, rowid ASC",
             )?;
             let mut last_intent: HashMap<String, ChatSubmissionIntent> = HashMap::new();
             let mut last_turn: HashMap<String, String> = HashMap::new();
-            for row in attempt_stmt.query_map([chat_id], |row| {
+            for row in attempt_stmt.query_map(params![ids_json, chat_id], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     named::<ChatSubmissionIntent>(row, 1)?,
@@ -4544,23 +4634,9 @@ impl Workspace {
                     last_turn.insert(message_id, turn_id);
                 }
             }
-            let mut msg_stmt = connection.prepare(
-                "SELECT id, turn_id
-                   FROM chat_messages
-                  WHERE chat_id = ?1
-                    AND position > ?2
-                    AND role = 'user'
-                    AND sub_agent_id IS NULL
-                    AND queue_position IS NULL
-                    AND editing = 0
-                  ORDER BY position ASC",
-            )?;
             let mut targets = HashMap::new();
             let mut seen_turns: HashSet<String> = HashSet::new();
-            for row in msg_stmt.query_map(params![chat_id, since], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-            })? {
-                let (message_id, msg_turn_id) = row?;
+            for (message_id, msg_turn_id) in messages {
                 if last_intent.get(&message_id) == Some(&ChatSubmissionIntent::Steer) {
                     continue;
                 }
@@ -4665,58 +4741,13 @@ impl Workspace {
     pub fn chat_linked_records(&self, id: &str) -> Result<Vec<ChatLinkedRecord>, Error> {
         self.read(|_| {
             let links = read_chat(&self.connection, id)?.links;
-            if links.is_empty() {
-                return Ok(Vec::new());
-            }
-            let mut by_kind: HashMap<ChatLinkKind, Vec<&str>> = HashMap::new();
-            for link in &links {
-                by_kind.entry(link.kind).or_default().push(link.id.as_str());
-            }
-            let mut loaded: HashMap<(ChatLinkKind, String), (Option<String>, String, bool)> =
-                HashMap::new();
-            for (kind, targets) in by_kind {
-                let sql = format!(
-                    "SELECT id, reference, title, trashed FROM ({} WHERE id IN (SELECT value FROM json_each(?1)))",
-                    match kind {
-                        ChatLinkKind::Project => {
-                            "SELECT id, NULL AS reference, substr(name, 1, 200) AS title, 0 AS trashed FROM projects".to_owned()
-                        }
-                        ChatLinkKind::Ticket => {
-                            "SELECT id, reference, substr(title, 1, 200) AS title, trashed FROM tickets".to_owned()
-                        }
-                        ChatLinkKind::Document => format!(
-                            "SELECT d.id, NULL AS reference, {} AS title, d.trashed FROM documents d",
-                            crate::documents::HEADING
-                        ),
-                        ChatLinkKind::Plan => {
-                            "SELECT id, NULL AS reference, substr(name, 1, 200) AS title, 0 AS trashed FROM plans".to_owned()
-                        }
-                    }
-                );
-                let json = serde_json::to_string(&targets)?;
-                let mut statement = self.connection.prepare_cached(&sql)?;
-                for row in statement.query_map([&json], |row| {
-                    Ok((row.get::<_, String>(0)?, (row.get(1)?, row.get(2)?, row.get(3)?)))
-                })? {
-                    let (target_id, fields) = row?;
-                    loaded.insert((kind, target_id), fields);
-                }
-            }
-            let mut records = Vec::with_capacity(links.len());
-            for link in links {
-                // Linked records are trashed, never deleted; a missing one has nothing to show.
-                if let Some((reference, title, trashed)) = loaded.remove(&(link.kind, link.id.clone())) {
-                    records.push(ChatLinkedRecord {
-                        kind: link.kind,
-                        id: link.id,
-                        reference,
-                        title,
-                        trashed,
-                    });
-                }
-            }
-            Ok(records)
+            read_chat_linked_records(&self.connection, &links)
         })
+    }
+
+    /// [`Self::chat_linked_records`] reusing the resolved links on an already-loaded [`Chat`].
+    pub fn chat_linked_records_for(&self, chat: &Chat) -> Result<Vec<ChatLinkedRecord>, Error> {
+        self.read(|_| read_chat_linked_records(&self.connection, &chat.links))
     }
 
     /// One row per supplied Chat, in its resolved link order. The Chat already includes
@@ -4792,12 +4823,11 @@ impl Workspace {
             let mut statement = connection.prepare_cached(&format!(
                 "SELECT {CHAT_COLUMNS} FROM chats
                  WHERE {FOLDER_PEER_SCOPE}
-                   AND (
-                       id IN (SELECT chat_id FROM chat_links WHERE kind = ?1 AND target_id = ?2)
-                       OR id IN (
-                           SELECT chat_id FROM chat_link_observations
-                           WHERE resolved = 0 AND kind = ?1 AND target_id = ?2
-                       )
+                   AND id IN (
+                       SELECT chat_id FROM chat_links WHERE kind = ?1 AND target_id = ?2
+                       UNION ALL
+                       SELECT chat_id FROM chat_link_observations
+                       WHERE resolved = 0 AND kind = ?1 AND target_id = ?2
                    )
                  ORDER BY archived, CASE WHEN archived = 0 THEN pinned END DESC, {LIST_ORDER}"
             ))?;
@@ -5387,24 +5417,28 @@ impl Workspace {
         anchor: &str,
     ) -> Result<Chat, Error> {
         let mut chat = self.chat(id)?;
-        let position: Option<i64> = self
+        let (current_position, position): (Option<i64>, Option<i64>) = self
             .connection
             .prepare_cached(
-                "SELECT position FROM (
-                     SELECT position, id, chat_id FROM chat_sessions
-                     UNION ALL SELECT position, id, chat_id FROM chat_messages
-                     UNION ALL SELECT position, id, chat_id FROM chat_turns
-                     UNION ALL SELECT position, id, chat_id FROM chat_tools
-                     UNION ALL SELECT position, id, chat_id FROM chat_interactions
-                     UNION ALL SELECT position, id, chat_id FROM chat_notices
-                     UNION ALL SELECT position, id, chat_id FROM chat_sub_agent_runs)
-                 WHERE chat_id = ?1 AND id = ?2",
+                "SELECT
+                     (SELECT read_through_position FROM chats WHERE id = ?1),
+                     (SELECT position FROM (
+                          SELECT position, id, chat_id FROM chat_sessions
+                          UNION ALL SELECT position, id, chat_id FROM chat_messages
+                          UNION ALL SELECT position, id, chat_id FROM chat_turns
+                          UNION ALL SELECT position, id, chat_id FROM chat_tools
+                          UNION ALL SELECT position, id, chat_id FROM chat_interactions
+                          UNION ALL SELECT position, id, chat_id FROM chat_notices
+                          UNION ALL SELECT position, id, chat_id FROM chat_sub_agent_runs)
+                      WHERE chat_id = ?1 AND id = ?2)",
             )?
-            .query_row(params![id, anchor], |row| row.get(0))
-            .optional()?;
-        let Some(position) = position else {
+            .query_row(params![id, anchor], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let (Some(current_position), Some(position)) = (current_position, position) else {
             return Ok(chat);
         };
+        if position <= current_position {
+            return Ok(chat);
+        }
         let updated: Option<Option<String>> = self
             .connection
             .prepare_cached(
@@ -6497,22 +6531,50 @@ impl Workspace {
         mut receipt: Option<&mut ChatTurnReceipt>,
     ) -> Result<Vec<String>, Error> {
         self.chat_write(|connection| {
-            if let Some(id) = chat_id {
+            let affected = if let Some(id) = chat_id {
                 read_chat(connection, id)?;
-            }
-            let mut statement = connection.prepare(
-                "SELECT id FROM chats WHERE (?1 IS NULL OR id = ?1) AND (
-                     EXISTS (SELECT 1 FROM chat_turns WHERE chat_id = chats.id AND state = 'active')
-                  OR EXISTS (SELECT 1 FROM chat_tools WHERE chat_id = chats.id AND state = 'running')
-                  OR EXISTS (SELECT 1 FROM chat_interactions WHERE chat_id = chats.id AND state = 'pending')
-                  OR EXISTS (SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = chats.id AND state = 'running')
-                  OR EXISTS (SELECT 1 FROM chat_background_tasks WHERE chat_id = chats.id AND state = 'running')
-                  OR EXISTS (SELECT 1 FROM chat_submission_attempts WHERE chat_id = chats.id AND delivery = 'possible' AND turn_id IS NULL))
-                 ORDER BY rowid",
-            )?;
-            let affected = statement
-                .query_map([chat_id], |row| row.get::<_, String>(0))?
-                .collect::<Result<Vec<_>, _>>()?;
+                let mut statement = connection.prepare_cached(
+                    "SELECT id FROM chats WHERE id = ?1 AND (
+                         EXISTS (SELECT 1 FROM chat_turns WHERE chat_id = chats.id AND state = 'active')
+                      OR EXISTS (SELECT 1 FROM chat_tools WHERE chat_id = chats.id AND state = 'running')
+                      OR EXISTS (SELECT 1 FROM chat_interactions WHERE chat_id = chats.id AND state = 'pending')
+                      OR EXISTS (SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = chats.id AND state = 'running')
+                      OR EXISTS (SELECT 1 FROM chat_background_tasks WHERE chat_id = chats.id AND state = 'running')
+                      OR EXISTS (
+                             SELECT 1 FROM chat_messages m
+                             CROSS JOIN chat_submission_attempts a ON a.message_id = m.id
+                             WHERE m.chat_id = chats.id
+                               AND a.chat_id = chats.id
+                               AND a.delivery = 'possible'
+                               AND a.turn_id IS NULL
+                         ))
+                     ORDER BY rowid",
+                )?;
+                statement
+                    .query_map([id], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?
+            } else {
+                let mut statement = connection.prepare_cached(
+                    "SELECT id FROM chats WHERE id IN (
+                         SELECT chat_id FROM chat_turns WHERE state = 'active'
+                         UNION
+                         SELECT chat_id FROM chat_tools WHERE state = 'running'
+                         UNION
+                         SELECT chat_id FROM chat_interactions WHERE state = 'pending'
+                         UNION
+                         SELECT chat_id FROM chat_sub_agent_runs WHERE state = 'running'
+                         UNION
+                         SELECT chat_id FROM chat_background_tasks WHERE state = 'running'
+                         UNION
+                         SELECT chat_id FROM chat_submission_attempts
+                         WHERE delivery = 'possible' AND turn_id IS NULL
+                     )
+                     ORDER BY rowid",
+                )?;
+                statement
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?
+            };
             for id in &affected {
                 lose_contact(connection, id, detail, ending, receipt.as_deref_mut())?;
             }
@@ -6774,9 +6836,10 @@ impl Workspace {
             let running_ids: Vec<String> = self
                 .connection
                 .prepare_cached(
-                    "SELECT id FROM chats WHERE trashed = 0 AND (
-                         EXISTS (SELECT 1 FROM chat_turns WHERE chat_id = chats.id AND state = 'active')
-                      OR EXISTS (SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = chats.id AND state = 'running')
+                    "SELECT id FROM chats WHERE trashed = 0 AND id IN (
+                         SELECT chat_id FROM chat_turns WHERE state = 'active'
+                         UNION ALL
+                         SELECT chat_id FROM chat_sub_agent_runs WHERE state = 'running'
                      )",
                 )?
                 .query_map([], |row| row.get(0))?
@@ -6786,20 +6849,25 @@ impl Workspace {
             }
             let ids = serde_json::to_string(&running_ids)?;
             let mut statement = self.connection.prepare_cached(
-                "SELECT DISTINCT t.id, t.reference
+                "SELECT t.id, t.reference
                  FROM chat_record_writes w
-                 LEFT JOIN activities a
-                   ON w.explicit_work = 0 AND typeof(w.activity_id) = 'text' AND a.id = w.activity_id
-                 LEFT JOIN ticket_history h
-                   ON typeof(w.history_number) = 'integer' AND h.number = w.history_number AND h.kind = 'status'
-                 JOIN tickets t ON t.id = COALESCE(a.ticket_id, h.ticket_id)
-                 WHERE w.chat_id IN (SELECT value FROM json_each(?1))
-                   AND (
-                       (w.explicit_work = 0 AND typeof(w.activity_id) = 'text')
-                       OR typeof(w.history_number) = 'integer'
-                   )
-                   AND COALESCE(a.ticket_id, h.ticket_id) IS NOT NULL
-                 ORDER BY t.reference",
+                 JOIN activities a ON a.id = w.activity_id
+                 JOIN tickets t ON t.id = a.ticket_id
+                 WHERE w.activity_id >= ''
+                   AND w.activity_id < X''
+                   AND typeof(w.activity_id) = 'text'
+                   AND w.explicit_work = 0
+                   AND w.chat_id IN (SELECT value FROM json_each(?1))
+                 UNION
+                 SELECT t.id, t.reference
+                 FROM chat_record_writes w
+                 JOIN ticket_history h ON h.number = w.history_number AND h.kind = 'status'
+                 JOIN tickets t ON t.id = h.ticket_id
+                 WHERE w.history_number >= -9223372036854775807
+                   AND w.history_number < ''
+                   AND typeof(w.history_number) = 'integer'
+                   AND w.chat_id IN (SELECT value FROM json_each(?1))
+                 ORDER BY 2",
             )?;
             let tickets = statement
                 .query_map([&ids], |row| Ok((row.get(0)?, row.get(1)?)))?

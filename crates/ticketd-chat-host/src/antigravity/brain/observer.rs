@@ -775,7 +775,6 @@ impl BrainObserver {
         // background flag without `subagents/<id>.json` overwriting them.
         if self.swarm_enabled && deltas.len() < max_deltas {
             self.poll_swarm_members(root, &mut budgets, max_deltas, &mut deltas);
-            self.drain_active_children(root, &mut budgets, max_deltas, &mut deltas);
         }
 
         // 3. Drain already-known active transcripts BEFORE scanning `subagents/` so any
@@ -791,9 +790,6 @@ impl BrainObserver {
             if self.active_children.len() == before {
                 break;
             }
-        }
-        if deltas.len() < max_deltas {
-            self.drain_active_children(root, &mut budgets, max_deltas, &mut deltas);
         }
 
         // 4. Bootstrap any ACP-seen child not yet discovered from root/subagents/swarm once its
@@ -1581,25 +1577,27 @@ impl BrainObserver {
         max_deltas: usize,
         deltas: &mut Vec<BrainDelta>,
     ) {
-        let mut drained = HashSet::new();
+        let mut drained: HashMap<String, u32> = HashMap::new();
         loop {
             if deltas.len() >= max_deltas {
                 break;
             }
-            let pending: Vec<String> = self
+            let pending: Vec<(String, u32)> = self
                 .active_children
-                .keys()
-                .filter(|id| !drained.contains(*id))
-                .cloned()
+                .iter()
+                .filter(|(id, child)| {
+                    !child.drained_in_current_poll && drained.get(id.as_str()) != Some(&child.run)
+                })
+                .map(|(id, child)| (id.clone(), child.run))
                 .collect();
             if pending.is_empty() {
                 break;
             }
-            for child_id in pending {
+            for (child_id, run) in pending {
                 if deltas.len() >= max_deltas {
                     break;
                 }
-                drained.insert(child_id.clone());
+                drained.insert(child_id.clone(), run);
                 self.drain_one_child(root, &child_id, budgets, max_deltas, deltas);
             }
         }

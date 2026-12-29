@@ -3248,10 +3248,10 @@ async fn live_queue_retries_one_failed_read(pause: bool) {
             let core = warm()?;
             if armed.load(Ordering::SeqCst)
                 && core.chat(&chat_id)?.active_turn.is_none()
-                && reads.fetch_add(1, Ordering::SeqCst) == 1
+                && reads.fetch_add(1, Ordering::SeqCst) == 0
             {
-                // The first read sees that the live Chat is unpaused. Fail its
-                // next read as pump tries to select a saved queued message.
+                // Fail the coalesced chat + queue read as pump tries to select
+                // a saved queued message.
                 return Err(Error::NoDataDirectory);
             }
             Ok(core)
@@ -3268,15 +3268,15 @@ async fn live_queue_retries_one_failed_read(pause: bool) {
             .emit(turn_ended(turn_1(), TurnOutcome::Completed))
             .await
     );
-    eventually(|| reads_after_end.load(Ordering::SeqCst) >= 2).await;
-    assert_eq!(reads_after_end.load(Ordering::SeqCst), 2);
+    eventually(|| reads_after_end.load(Ordering::SeqCst) >= 1).await;
+    assert_eq!(reads_after_end.load(Ordering::SeqCst), 1);
     assert!(f.message(&queued.id).attempts.is_empty());
     if pause {
         f.core().set_chat_queue_paused(&f.chat.id, true).unwrap();
     }
     tokio::time::sleep(Duration::from_secs(2)).await;
     settle(&f.host).await;
-    assert!(reads_after_end.load(Ordering::SeqCst) > 2);
+    assert!(reads_after_end.load(Ordering::SeqCst) > 1);
     if pause {
         assert_eq!(f.submits().len(), 1);
         assert_eq!(f.queued(), ["drain this"]);

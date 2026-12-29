@@ -11,8 +11,8 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
-    ChatLink, ChatLinkKind, DocumentRole, EffectiveGuideSource, EffectiveWorkflowGuide, Error,
-    Project, Workspace,
+    Chat, ChatLink, ChatLinkKind, DocumentRole, EffectiveGuideSource, EffectiveWorkflowGuide,
+    Error, Project, Workspace,
     instructions::{guide_display_title, selected_guide_on},
 };
 
@@ -214,16 +214,12 @@ fn resolve_scope_project(
     Ok(None)
 }
 
-fn resolve_chat_project_on(
+fn resolve_chat_project_for_folder(
     connection: &Connection,
     chat_id: &str,
+    execution_folder: &str,
     adding: &[ChatLink],
 ) -> Result<Option<Project>, Error> {
-    let execution_folder: String = connection
-        .prepare_cached("SELECT execution_folder FROM chats WHERE id = ?1")?
-        .query_row([chat_id], |row| row.get(0))
-        .optional()?
-        .ok_or_else(|| Error::ChatNotFound(chat_id.to_owned()))?;
     let worktree_id = crate::managed_worktrees::chat_worktree_id(connection, chat_id)?;
     let mut statement = connection.prepare_cached(
         "SELECT kind, target_id FROM chat_links WHERE chat_id = ?1 ORDER BY kind, target_id",
@@ -244,9 +240,22 @@ fn resolve_chat_project_on(
     }
     drop(statement);
     links.extend_from_slice(adding);
-    let folder = (!execution_folder.is_empty()).then(|| Path::new(&execution_folder));
+    let folder = (!execution_folder.is_empty()).then(|| Path::new(execution_folder));
     resolve_scope_project(connection, folder, worktree_id, &links)
         .map(|matched| matched.map(|(project, _)| project))
+}
+
+fn resolve_chat_project_on(
+    connection: &Connection,
+    chat_id: &str,
+    adding: &[ChatLink],
+) -> Result<Option<Project>, Error> {
+    let execution_folder: String = connection
+        .prepare_cached("SELECT execution_folder FROM chats WHERE id = ?1")?
+        .query_row([chat_id], |row| row.get(0))
+        .optional()?
+        .ok_or_else(|| Error::ChatNotFound(chat_id.to_owned()))?;
+    resolve_chat_project_for_folder(connection, chat_id, &execution_folder, adding)
 }
 
 /// Call in the transaction recording the first possible submission. SQL NULL
@@ -293,6 +302,18 @@ impl Workspace {
     /// unambiguous active linked Project / linked non-trashed ticket -> Workspace fallback).
     pub fn resolve_chat_project(&self, chat_id: &str) -> Result<Option<Project>, Error> {
         self.resolve_chat_project_with(chat_id, &[])
+    }
+
+    /// [`Self::resolve_chat_project`] reusing an already-loaded [`Chat`].
+    pub fn resolve_chat_project_for(&self, chat: &Chat) -> Result<Option<Project>, Error> {
+        self.read(|workspace| {
+            resolve_chat_project_for_folder(
+                &workspace.connection,
+                &chat.id,
+                &chat.execution_folder,
+                &[],
+            )
+        })
     }
 
     /// [`Workspace::resolve_chat_project`] once `adding` is linked, as a send does.

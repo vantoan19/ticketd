@@ -679,20 +679,27 @@ export function createBridge(deps: BridgeDeps) {
         // The usage probe never forwards native stderr or account-bearing errors.
         { settingSources: ["user"], tools: [], stderr: () => {} },
         async (query) => {
-          const info = await query.accountInfo?.().catch(() => null);
-          try {
-            const native =
-              await query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?.(
-                { skipBehaviors: true },
-              );
-            return usageReport(info, native);
-          } catch {
-            // Account info comes from the same SDK session independently of limits.
-            const fallback = usageReport(info, null);
-            return fallback.state === "signed_out"
-              ? fallback
-              : { ...fallback, state: "unavailable" };
+          const [info, nativeResult] = await Promise.all([
+            query.accountInfo?.().catch(() => null),
+            Promise.resolve()
+              .then(() =>
+                query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?.(
+                  { skipBehaviors: true },
+                ),
+              )
+              .then(
+                (native) => ({ ok: true as const, native }),
+                () => ({ ok: false as const }),
+              ),
+          ]);
+          if (nativeResult.ok) {
+            return usageReport(info, nativeResult.native);
           }
+          // Account info comes from the same SDK session independently of limits.
+          const fallback = usageReport(info, null);
+          return fallback.state === "signed_out"
+            ? fallback
+            : { ...fallback, state: "unavailable" };
         },
       );
     } catch {
