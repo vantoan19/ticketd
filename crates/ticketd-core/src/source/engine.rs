@@ -141,8 +141,7 @@ pub struct Engine {
 }
 
 impl Engine {
-    #[cfg(test)]
-    pub(crate) fn using_keys(mut self, keys: crate::keys::Keys) -> Self {
+    pub(super) fn using_keys(mut self, keys: crate::keys::Keys) -> Self {
         self.keys = keys;
         self
     }

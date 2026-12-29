@@ -124,6 +124,7 @@ fn refresh_reopens_registry_and_keeps_matching_ids_on_two_installations_separate
         first.preview.issues[0].url,
         format!("{ADDRESS}/issues/DOC-42")
     );
+    fs::write(fixture.flag("private-refused"), "true").unwrap();
     fixture.registry.shutdown();
     drop(workspace);
 
