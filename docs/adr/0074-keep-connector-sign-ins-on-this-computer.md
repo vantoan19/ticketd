@@ -28,6 +28,14 @@ sign-in lifecycle. A browser grant is verified against the MCP endpoint and
 stored as a single credential. The Linear GraphQL API continues to use a pasted
 key.
 
+A browser grant nearing expiry renews under a per-entry lock shared by all
+ticketd processes. ticketd saves the rotated grant before sending it to the
+service. A refused renewal puts the connection in Sign in again. A temporary
+failure preserves the grant and allows an unrefused access token to finish its
+lifetime. A read can retry once with renewed credentials after an HTTP 401.
+A change is sent at most once. A call already using the previous credentials
+keeps its own connection through renewal.
+
 The connector crate projects the verified account and tool shapes into the
 Workspace interface. An answer containing the key is refused. Service bodies
 and MCP library tracing stay out of diagnostics. The desktop sends the draft
@@ -40,7 +48,10 @@ and key reference in device-local rows. It compares the state observed before
 the check and switches all of these values in one transaction. A stale check
 leaves the newer choice intact. Disconnect unlinks the entry and clears the
 account. If the keychain is locked, the keeper retries deleting the unlinked
-entry at startup. The same keeper stages and cleans up entries for ticket
+entry at startup. After the local unlink, ticketd attempts revocation if it
+registered the browser client for this sign-in and the service advertised an
+endpoint. The Disconnect confirmation explains where to remove ticketd from
+the service's connected app settings. The same keeper stages and cleans up entries for ticket
 sources.
 
 ## Consequences
