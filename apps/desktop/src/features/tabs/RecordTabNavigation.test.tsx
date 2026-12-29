@@ -797,7 +797,7 @@ function ChatRequestSync({
 }
 
 describe("T-UB772: Follow tickets and Plans without losing your place", () => {
-  test("Chat shares one italic preview tab across files, Tickets, and Plans; double-click keeps it", async () => {
+  test("Chat shares one preview tab across files, Tickets, and Plans; double-click keeps it", async () => {
     const user = userEvent.setup();
     const chatClient = createTestChatClient();
     const { container } = render(
@@ -812,7 +812,10 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
 
     // Open Chat Details column to access Files and linked records.
     await user.click(await screen.findByRole("button", { name: /^Details$/i }));
-    const fileRow = await screen.findByRole("button", { name: /cache\.ts/i });
+    const details = within(
+      await screen.findByRole("complementary", { name: "Chat details" }),
+    );
+    const fileRow = await details.findByRole("button", { name: /cache\.ts/i });
     await user.click(fileRow);
 
     const panel = await waitFor(() => {
@@ -821,13 +824,13 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
       return el as HTMLElement;
     });
 
-    // 1) File opens as italic preview tab.
+    // 1) File opens as a preview tab.
     let tabs = within(panel).getAllByRole("tab");
     expect(tabs).toHaveLength(1);
     expect(tabs[0]?.closest("[data-preview]")).not.toBeNull();
 
     // 2) Plain-clicking Ticket reference in Chat Details replaces the single shared preview tab!
-    const ticketLink = screen.getByRole("button", {
+    const ticketLink = details.getByRole("button", {
       name: /Open T-UB412 Fix cache after sign-in/i,
     });
     await user.click(ticketLink);
@@ -850,7 +853,7 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
     ).toBeTruthy();
 
     // 3) Plain-clicking Plan reference replaces T-UB412 in the same preview slot!
-    const planLink = screen.getByRole("button", {
+    const planLink = details.getByRole("button", {
       name: /Open the Plan Tabs rollout/i,
     });
     await user.click(planLink);
@@ -862,7 +865,7 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
       expect(tabs[0]?.closest("[data-preview]")).not.toBeNull();
     });
 
-    // 4) Double-clicking the Plan preview tab keeps it (removes italic preview).
+    // 4) Double-clicking the Plan preview tab keeps it in place.
     await user.dblClick(tabs[0]!);
     await waitFor(() => {
       expect(tabs[0]?.closest("[data-preview]")).toBeNull();
@@ -1101,13 +1104,14 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
 
     // 1) Prepare Chat state: unsaved draft, collapsed Details › Files section, two tabs (kept file + preview T-UB412).
     await user.click(await screen.findByRole("button", { name: /^Details$/i }));
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: /cache\.ts/i })).toBeTruthy();
-    });
+    const details = within(
+      await screen.findByRole("complementary", { name: "Chat details" }),
+    );
+    const fileRow = await details.findByRole("button", { name: /cache\.ts/i });
     draftOf(chatClient, "chat-1").setText("Unsaved follow-up thought", []);
 
     // Open file tab & keep it.
-    await user.click(screen.getByRole("button", { name: /cache\.ts/i }));
+    await user.click(fileRow);
     const chatPanel = (await waitFor(() => {
       const el = container.querySelector("[data-tabs-panel]");
       expect(el).not.toBeNull();
@@ -1118,14 +1122,14 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
     );
 
     // Collapse the `Files` section in Chat Details!
-    const filesToggle = screen.getByRole("button", { name: /^Files$/i });
+    const filesToggle = details.getByRole("button", { name: /^Files$/i });
     expect(filesToggle.getAttribute("aria-expanded")).toBe("true");
     await user.click(filesToggle);
     expect(filesToggle.getAttribute("aria-expanded")).toBe("false");
 
     // Open T-UB412 as the active preview tab in Chat.
     await user.click(
-      screen.getByRole("button", {
+      details.getByRole("button", {
         name: /Open T-UB412 Fix cache after sign-in/i,
       }),
     );

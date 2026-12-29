@@ -64,10 +64,16 @@ test("a turn shows one card per version it saved, pinned to that version", async
   const open = show();
   await screen.findAllByRole("button");
   expect(names()).toEqual([
-    "Open Checkout flow, Design · v1",
     "Open Checkout flow, Design · v2",
+    "Open Checkout flow, Design · v1",
   ]);
   await userEvent.click(screen.getAllByRole("button")[0]!);
+  expect(open).toHaveBeenCalledWith({
+    id: "art-1",
+    version: "v2",
+    title: "Checkout flow",
+  });
+  await userEvent.click(screen.getAllByRole("button")[1]!);
   expect(open).toHaveBeenCalledWith({
     id: "art-1",
     version: "v1",

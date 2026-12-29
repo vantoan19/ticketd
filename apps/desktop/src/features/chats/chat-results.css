@@ -1,0 +1,116 @@
+@import "../../components/ui/surface-roles/chats-results.css";
+
+[data-chat-results]:empty {
+  display: none;
+}
+
+[data-chat-results] > * + *,
+[data-chat-results] .chat-records-group > * + *,
+[data-chat-results] .chat-result-ticket + .chat-result-ticket {
+  border-top: 1px solid var(--hairline);
+}
+
+[data-chat-results] .chat-artifact-card {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+[data-chat-results] .chat-artifact-cover {
+  justify-content: flex-start;
+}
+
+[data-chat-results] .chat-artifact-line {
+  min-height: 39px;
+  height: auto;
+  gap: 10px;
+  padding: 8px 14px;
+}
+
+[data-chat-results] .chat-artifact-line > svg:last-child {
+  display: none;
+}
+
+[data-chat-results] .chat-artifact-facts {
+  max-width: 55%;
+  margin-inline-start: auto;
+}
+
+[data-chat-results] .chat-records-group,
+[data-chat-results] .rich-entity-list {
+  gap: 0;
+}
+
+.chat-turn-unit[data-agent] > [data-chat-results] {
+  padding-inline-start: 0;
+}
+
+[data-chat-results] .chat-records {
+  min-height: 39px;
+  padding-inline: 14px;
+}
+
+[data-chat-results] .chat-files-summary.chat-steps,
+:is([data-chat-result-row], .chat-result-document > .ui-record-link) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 39px;
+  padding: 8px 14px;
+  text-align: start;
+}
+
+.chat-result-title,
+.chat-result-status {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-result-title {
+  flex: 1;
+}
+
+.chat-result-status {
+  max-width: 35%;
+}
+
+:is([data-chat-result-row], .chat-result-document > .ui-record-link) > svg {
+  flex: none;
+}
+
+[data-chat-results] .chat-files-summary .chat-row-icon {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+[data-chat-results] .chat-files-summary .chat-step-words {
+  flex: none;
+}
+
+[data-chat-results] .chat-files-summary .chat-file-counts {
+  margin-inline-start: auto;
+}
+
+[data-chat-results] .chat-files .chat-file-list {
+  margin: 0;
+  padding: 0;
+}
+
+[data-chat-results] .chat-files[data-single] .chat-file-main {
+  min-height: 39px;
+  padding-inline-start: 14px;
+}
+
+[data-chat-results] .chat-files .chat-file-main:focus-visible {
+  outline-offset: -2px;
+}
+
+[data-chat-results] .chat-files-summary .chat-chevron {
+  margin-inline: -4px 0;
+}

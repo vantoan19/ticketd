@@ -459,10 +459,9 @@ button.chat-fold:hover {
 .chat-turn-failed {
   color: var(--error-foreground);
 }
-.chat-output {
+.chat-output-block {
   border-radius: var(--radius);
-  background: var(--recessed);
-  box-shadow: var(--shadow-border-base);
+  background: var(--well);
 }
 .chat-output-view:focus-visible {
   outline: 2px solid var(--ring);
@@ -476,8 +475,17 @@ button.chat-fold:hover {
   line-height: var(--text-code-line);
   white-space: pre;
 }
+.chat-output-details,
+.chat-output-empty {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
 .chat-output-prompt {
-  color: var(--disabled-foreground);
+  color: var(--muted-foreground);
+}
+.chat-output-caret {
+  background: var(--muted-foreground);
 }
 .chat-steplist {
   list-style: none;
@@ -993,6 +1001,9 @@ button.chat-steps:hover .chat-step-command {
   background: var(--surface);
   box-shadow: var(--shadow-border-base);
 }
+.chat-activity > [data-request="question"] {
+  box-shadow: 0 0 0 1px var(--input);
+}
 [data-wait-card].ui-notice {
   border-radius: var(--radius-panel);
   background: var(--surface);
@@ -1123,17 +1134,57 @@ button.chat-steps:hover .chat-step-command {
 .chat-option[aria-disabled="true"]:not([data-selected]) {
   color: var(--muted-foreground);
 }
-.chat-option:focus-visible {
+.chat-option:is(:focus-visible, :has(> .ui-input:focus-visible)) {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
-.chat-option > [data-slot="button-key-hint"] {
+.chat-option > :is([data-slot="button-key-hint"], .chat-option-marker) {
   border-radius: var(--radius-segment);
   background: var(--recessed);
   color: var(--muted-foreground);
   font-family: inherit;
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
+}
+.chat-option > .chat-option-marker[data-checked] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+[data-request="question"]
+  .chat-option:is(:hover, :focus-visible, :has(> .ui-input:focus-visible)):not(
+    [aria-disabled="true"]
+  ),
+[data-request="question"]
+  .chat-option
+  > :is(
+    [data-slot="button-key-hint"],
+    .chat-option-marker:not([data-checked])
+  ) {
+  background: var(--chat-selection);
+}
+.chat-option[data-answer-field] {
+  cursor: text;
+}
+.chat-option > .ui-input {
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  outline: none;
+}
+.chat-question-asker {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.chat-question-progress {
+  color: var(--muted-foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.chat-question-asker .ui-record-link {
+  font-size: inherit;
+  line-height: inherit;
 }
 .chat-option small {
   color: var(--muted-foreground);
@@ -2636,6 +2687,55 @@ button.chat-steps:hover .chat-step-command {
 }
 .chat-menu-option > :is(.status-icon, .status-glyph) {
   color: var(--icon-foreground);
+}
+
+.chat-pane [data-step-group] {
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-border-base);
+}
+.chat-pane [data-step-group] > :is([data-step-row], .chat-report-row) {
+  border-radius: var(--radius-card);
+  color: var(--muted-foreground);
+  font-size: var(--text-conversation);
+  line-height: var(--text-conversation-line);
+}
+.chat-pane
+  [data-step-group]
+  > :is([data-step-row], .chat-report-row):not(:first-child) {
+  border-block-start: 1px solid var(--group-hairline);
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+.chat-pane
+  [data-step-group]
+  > :is([data-step-row], .chat-report-row):not(:last-child) {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+.chat-pane
+  [data-step-group]
+  > :is([data-step-row], .chat-report-row):focus-visible {
+  outline-offset: -2px;
+}
+.chat-pane [data-step-failed] [data-outcome] {
+  color: var(--error-foreground);
+  font-weight: inherit;
+}
+.chat-pane
+  :is([data-step-row], [data-step-detail])
+  :is(.chat-file-name, .chat-path) {
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+.chat-pane [data-step-detail] ul {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.chat-pane [data-step-group] .chat-reasoning .markdown-document {
+  font-size: var(--text-conversation);
+  line-height: var(--text-conversation-line);
 }
 
 [data-chat-permission-option][data-state="checked"]:not([data-highlighted]) {

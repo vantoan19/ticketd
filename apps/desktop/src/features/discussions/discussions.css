@@ -1154,3 +1154,16 @@ button.discussion-quote:hover {
   border-left: 2px solid var(--border);
   overflow-wrap: anywhere;
 }
+
+.tabs-panel[data-presentation="chat"] .discussion-controls {
+  flex-wrap: wrap;
+  padding-inline: 4px;
+}
+
+.tabs-panel[data-presentation="chat"] .discussion-submit {
+  max-width: 100%;
+}
+
+.tabs-panel[data-presentation="chat"] .discussion-submit .ui-button {
+  white-space: normal;
+}

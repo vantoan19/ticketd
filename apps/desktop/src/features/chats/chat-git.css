@@ -101,50 +101,56 @@
 .git-commit-cards {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin-top: 8px;
 }
 
-.git-commit-card {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
+.git-commit-card + .git-commit-card {
+  border-top: 1px solid var(--hairline);
 }
 
-.git-commit-card-head {
+.git-commit-toggle {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 4px 8px;
-  padding: 8px 8px 8px 16px;
-  flex-wrap: wrap;
+  gap: 10px;
+  width: 100%;
+  min-height: 39px;
+  padding: 8px 14px;
+  text-align: start;
 }
 
-.git-commit-card-lead {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.git-commit-card-lead > svg {
+.git-commit-toggle > svg {
+  margin-inline-end: 14px;
   flex: none;
 }
 
-.git-sha-pill {
-  padding: 2px 8px;
-  flex-shrink: 0;
-}
-
-.git-commit-branch {
-  min-width: 0;
-  overflow-wrap: anywhere;
+.git-commit-toggle:focus-visible {
+  outline-offset: -2px;
 }
 
 .git-commit-title {
-  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.git-commit-title > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-commit-title > svg {
+  flex: none;
+}
+
+.git-commit-toggle[aria-expanded="true"] .git-commit-title > span {
   overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.git-commit-toggle[aria-expanded="true"] .git-commit-title > svg {
+  rotate: 90deg;
 }
 
 .git-commit-body {
@@ -156,53 +162,30 @@
 .git-commit-card-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px 16px;
+  gap: 6px;
+  padding: 0 14px 12px 54px;
 }
 
 .git-commit-card-meta {
   display: flex;
   align-items: center;
-  gap: 4px 12px;
-  flex-wrap: wrap;
-}
-
-.git-commit-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   flex-wrap: wrap;
 }
 
 .git-commit-check {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
 .git-commit-card-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
+  display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
-  min-width: 0;
-  margin-inline-start: auto;
-}
-
-@media (pointer: fine) {
-  .git-commit-card-actions > [data-slot="button"] {
-    height: 28px;
-    padding-inline: 8px;
-    gap: 8px;
-  }
-
-  .git-commit-card-actions > [data-slot="button"] > svg {
-    width: 14px;
-    height: 14px;
-  }
+  gap: 8px;
+  margin-top: 6px;
 }
 
 @media (pointer: coarse) {

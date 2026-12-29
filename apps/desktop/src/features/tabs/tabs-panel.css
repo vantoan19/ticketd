@@ -166,7 +166,7 @@
   padding-right: 1px;
 }
 
-.tabs-tab.preview .tabs-tab-label {
+.tabs-panel:not([data-presentation="chat"]) .tabs-tab.preview .tabs-tab-label {
   font-style: italic;
   font-synthesis: style;
 }
@@ -523,35 +523,13 @@
   gap: 2px;
 }
 
-.tabs-panel :is(.file-stage-toolbar, .diff-stage-header, .reader-bar) {
+.tabs-panel :is(.file-stage-toolbar, .reader-bar) {
   height: 40px;
   min-height: 40px;
   align-items: center;
   padding-inline: 16px 12px;
   border-bottom: 1px solid var(--group-hairline);
   box-shadow: none;
-}
-
-/* Changes read at the diff size beside a Chat, ticket or Plan. */
-.tabs-panel
-  .chat-file-stage[data-surface]
-  :is(.diff-line-code, .diff-line-number, .diff-stage-path, .diff-stage-stats) {
-  font-size: var(--text-diff);
-  line-height: var(--text-diff-line);
-}
-
-.tabs-panel .chat-file-stage[data-surface] .diff-hunk-header {
-  padding-inline: 16px;
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  color: var(--muted-foreground);
-  background: var(--well);
-}
-
-@media not (pointer: coarse) {
-  .tabs-panel .chat-file-stage[data-surface] .diff-line-row {
-    min-height: 21px;
-  }
 }
 
 .tabs-panel .chat-git-ahead {
@@ -919,4 +897,20 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.tabs-panel[data-presentation="chat"] .tabs-tab {
+  border-radius: var(--radius);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 400;
+}
+
+.tabs-panel[data-presentation="chat"] .tabs-tab.on {
+  background: var(--chat-selection);
+  box-shadow: none;
+}
+
+.tabs-panel[data-presentation="chat"] .tabs-tab-icon {
+  color: var(--muted-foreground);
 }

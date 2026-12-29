@@ -92,12 +92,10 @@
 .task-log-title-row > button {
   margin-left: auto;
 }
-.task-log-title-row,
-.task-log-actions {
+.task-log-title-row {
   margin-inline-end: -8px;
 }
-.task-log-title-row > button,
-.task-log-actions > button {
+.task-log-title-row > button {
   gap: 8px;
   padding-inline: 8px;
 }
@@ -131,43 +129,6 @@
 .tabs-panel .task-log-state[data-outcome] {
   font-weight: inherit;
 }
-.task-log-terminal {
-  display: flex;
-  flex: 0 1 auto;
-  flex-direction: column;
-  min-height: 48px;
-  margin-top: 12px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-card);
-  background: var(--well);
-}
-.task-log-terminal:has(> .task-log-cmd) {
-  min-height: 80px;
-}
-.task-log-cmd {
-  position: relative;
-  flex: none;
-  margin: 0;
-  padding: 6px 36px 6px 12px;
-  border-bottom: 1px solid var(--group-hairline);
-  font-family: var(--font-mono);
-  font-size: var(--text-diff);
-  line-height: var(--text-diff-line);
-  color: var(--foreground);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.task-log-prompt {
-  margin-right: 8px;
-  color: var(--muted-foreground);
-  user-select: none;
-}
-.task-log-cmd > button {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-}
 .task-log-note {
   display: flex;
   align-items: flex-start;
@@ -191,9 +152,8 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
-  min-height: 40px;
+  min-height: 32px;
   padding-block: 4px 8px;
-  box-shadow: inset 0 -1px 0 var(--group-hairline);
 }
 .task-log-follow {
   display: inline-flex;
@@ -205,42 +165,6 @@
 }
 .task-log-follow[data-ended] {
   color: var(--muted-foreground);
-}
-.task-log-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-inline-start: auto;
-}
-.task-log-out {
-  flex: 0 1 auto;
-  min-height: 44px;
-  margin: 0;
-  overflow: auto;
-  padding: 12px;
-  color: var(--foreground);
-  font-family: var(--font-mono);
-  font-size: var(--text-diff);
-  line-height: var(--text-diff-line);
-  white-space: pre;
-}
-.task-log-out:focus-visible {
-  outline-offset: -2px;
-}
-.task-log-out[data-wrap] {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.task-log-empty {
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-}
-.task-log-caret {
-  display: inline-block;
-  width: 7px;
-  height: 14px;
-  vertical-align: -2px;
-  background: var(--muted-foreground);
 }
 .task-log-foot {
   display: flex;
