@@ -99,8 +99,10 @@ for await (const line of createInterface({ input: process.stdin })) {
         break;
       }
       if (flag("crash")) process.exit(2);
-      if (input.place === "private") fail(id, "[refused] test board");
-      else if (input.place === "large")
+      if (input.place === "private") {
+        if (flag("private-refused")) fail(id, "[refused] test board");
+        else result(id, { items: [] });
+      } else if (input.place === "large")
         result(id, { items: [], next: (input.page ?? 0) + 1 });
       else if (input.page === undefined)
         result(id, { items: [], next: { batch: 2 } });
