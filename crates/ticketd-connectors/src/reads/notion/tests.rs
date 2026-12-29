@@ -1,0 +1,309 @@
+use super::*;
+
+const BRIEF: &str = "c3667537-ef48-490f-9e0a-2765ccd6f796";
+const CHILD: &str = "4673bdf1-48b0-471a-bd98-ce692372a48a";
+const RESULT: &str = "7a3364d3-3183-42a5-a8d7-d53cd979ef4e";
+
+fn args(value: Value) -> Input {
+    value.as_object().unwrap().clone()
+}
+
+fn mcp(value: Value) -> Value {
+    json!({"content": [{"type": "text", "text": value.to_string()}]})
+}
+
+#[test]
+fn synthetic_launch_brief_flows_to_a_private_result_and_source_link() {
+    let connector = Notion;
+    let search = connector
+        .prepare_read(SEARCH, args(json!({"query":"Keyboard launch"})))
+        .unwrap();
+    assert_eq!(
+        search.input,
+        args(json!({"query":"Keyboard launch","query_type":"internal"}))
+    );
+    let link = format!(
+        "https://acme.notion.site/Keyboard-launch-{}?from=share#details",
+        BRIEF.replace('-', "")
+    );
+    let matches = connector.project_read(&search, mcp(json!({
+        "type": "workspace_search",
+        "results": [
+            {"type":"page", "title":"Keyboard launch", "url":link},
+            {"type":"connector","title":"Same words", "url":"https://drive.google.com/file/d/secret"}
+        ]
+    }))).unwrap();
+    let source_link = "https://www.notion.so/c3667537ef48490f9e0a2765ccd6f796";
+    assert!(matches.text.contains(source_link));
+    assert!(!matches.text.contains("secret"));
+
+    let page = connector
+        .prepare_read(FETCH, args(json!({"id":link})))
+        .unwrap();
+    let comments = connector
+        .prepare_read(COMMENTS, args(json!({"page_id":link})))
+        .unwrap();
+    assert_eq!(page.input["id"], BRIEF);
+    assert_eq!(comments.input["page_id"], BRIEF);
+    let brief = connector.project_read(&page, mcp(json!({
+        "metadata":{"type":"page"}, "url":source_link, "title":"Keyboard launch",
+        "text":format!("<page url=\"{source_link}\">\n<content>\n# Keyboard launch\nAdd keyboard shortcuts to the toolbar.\n</content>\n</page>")
+    }))).unwrap();
+    assert_eq!(brief.link.as_deref(), Some(source_link));
+    assert!(
+        brief
+            .text
+            .contains("Add keyboard shortcuts to the toolbar.")
+    );
+    let comments = connector.project_read(&comments, mcp(json!({
+        "results":[{"rich_text":[{"plain_text":"Include a shortcut for closing the menu."}],"created_by":{"person":{"email":"private@example.net"}}}]
+    }))).unwrap();
+    assert!(
+        comments
+            .text
+            .contains("Include a shortcut for closing the menu.")
+    );
+    assert!(!comments.text.contains("private@example.net"));
+
+    let markdown =
+        format!("## Result\nShip focus and escape shortcuts.\n\n[Source brief]({source_link})");
+    let create = connector
+        .prepare_change(
+            CREATE,
+            args(json!({"title":"Keyboard launch result","markdown":markdown})),
+        )
+        .unwrap();
+    assert_eq!(create.place, "Private in Notion");
+    assert_eq!(
+        create.input,
+        args(json!({
+            "creation_mode":"draft","pages":[{"properties":{"title":"Keyboard launch result"},"content":markdown}]
+        }))
+    );
+    let created = connector.project_change(&create, mcp(json!({
+        "pages":[{"id":RESULT,"url":format!("https://www.notion.so/{}",RESULT.replace('-', ""))}]
+    }))).unwrap();
+    assert_eq!(
+        created.link.as_deref(),
+        Some("https://www.notion.so/7a3364d3318342a5a8d7d53cd979ef4e")
+    );
+}
+
+#[test]
+fn a_page_edit_compares_exact_passages_and_withholds_partial_success() {
+    let connector = Notion;
+    let edit = connector.prepare_change(UPDATE, args(json!({
+        "page_id":BRIEF,"passages":[
+            {"old":"Ship focus shortcuts first.\nKeep current toolbar labels.","new":"Ship focus and escape shortcuts first.\nKeep toolbar labels."},
+            {"old":"Target release: June.","new":"Target release: July."}
+        ]
+    }))).unwrap();
+    let wire = args(json!({
+        "page_id":BRIEF,"command":"update_content","allow_deleting_content":false,
+        "content_updates":[
+            {"old_str":"Ship focus shortcuts first.\nKeep current toolbar labels.","new_str":"Ship focus and escape shortcuts first.\nKeep toolbar labels."},
+            {"old_str":"Target release: June.","new_str":"Target release: July."}
+        ]
+    }));
+    assert_eq!(edit.input, wire);
+
+    let page = connector
+        .prepare_read(FETCH, args(json!({"id":BRIEF})))
+        .unwrap();
+    let snapshot = |markdown: &str| {
+        connector.project_read(&page, mcp(json!({
+            "metadata":{"type":"page"}, "url": page.target, "title":"Keyboard launch", "text":markdown
+        }))).unwrap()
+    };
+    let markdown = format!(
+        "# Keyboard launch\n\nShip focus shortcuts first.\nKeep current toolbar labels.\n\nTarget release: June.\n\n<page url=\"https://www.notion.so/{CHILD}\">Research</page>"
+    );
+    let passages = connector.compare(&edit, snapshot(&markdown)).unwrap();
+    assert_eq!(
+        passages,
+        vec![
+            ConnectorChangePassage {
+                before: "Ship focus shortcuts first.\nKeep current toolbar labels.".into(),
+                after: "Ship focus and escape shortcuts first.\nKeep toolbar labels.".into()
+            },
+            ConnectorChangePassage {
+                before: "Target release: June.".into(),
+                after: "Target release: July.".into()
+            }
+        ]
+    );
+    assert!(
+        connector
+            .compare(
+                &edit,
+                snapshot(&markdown.replace("Ship focus shortcuts first.", "Wait for design."))
+            )
+            .is_err()
+    );
+    assert!(connector.compare(&edit, snapshot("Ship focus shortcuts first.\nKeep current toolbar labels.\n\nTarget release: June.")).is_err());
+
+    let warned = connector.project_change(
+        &edit,
+        mcp(json!({
+            "page_id":BRIEF,"warnings":[{"code":"fuzzy_match","message":"private provider details"}]
+        })),
+    );
+    let error = warned.err().unwrap();
+    assert_eq!(error.code, "notion_change_uncertain");
+    assert!(!error.why.contains("private provider details"));
+    assert!(
+        connector
+            .project_change(&edit, mcp(json!({"object":"async_task","id":"task_123"})))
+            .is_err()
+    );
+}
+
+#[test]
+fn only_the_reviewed_notion_surface_accepts_requests() {
+    let connector = Notion;
+    assert_eq!(connector.read_tools().len(), 4);
+    assert_eq!(connector.change_tools().len(), 3);
+    for id in [
+        "memory",
+        "self",
+        "https://drive.google.com/file",
+        "https://notion.so.example.com/c3667537ef48490f9e0a2765ccd6f796",
+        "https://user@www.notion.so/c3667537ef48490f9e0a2765ccd6f796",
+        "http://www.notion.so/c3667537ef48490f9e0a2765ccd6f796",
+    ] {
+        for (tool, field) in [(FETCH, "id"), (COMMENTS, "page_id")] {
+            assert!(
+                connector
+                    .prepare_read(tool, args(json!({(field):id})))
+                    .is_err()
+            );
+        }
+    }
+    for tool in [
+        "notion-get-self",
+        "notion-get-async-task",
+        "notion-delete-pages",
+        "notion-connector-search",
+    ] {
+        assert!(connector.prepare_read(tool, Input::new()).is_err());
+        assert!(connector.prepare_change(tool, Input::new()).is_err());
+    }
+    let attempt = args(
+        json!({"page_id":BRIEF,"passages":[{"old":"A passage","new":"New passage"}],"command":"replace_content"}),
+    );
+    assert!(connector.prepare_change(UPDATE, attempt).is_err());
+    let attempt = args(
+        json!({"page_id":BRIEF,"passages":[{"old":"<page>Research</page>","new":"Replacement"}]}),
+    );
+    assert!(connector.prepare_change(UPDATE, attempt).is_err());
+    assert!(!connector.supports(
+        UPDATE,
+        &json!({"type":"object","properties":{"page_id":{},"command":{},"content_updates":{}}})
+    ));
+}
+
+#[test]
+fn database_quota_uses_the_server_delay_without_echoing_its_message() {
+    let connector = Notion;
+    let db = connector
+        .prepare_read(
+            DATABASE,
+            args(json!({
+                "data_source":"collection://c3667537-ef48-490f-9e0a-2765ccd6f796"
+            })),
+        )
+        .unwrap();
+    assert_eq!(
+        db.input,
+        args(
+            json!({"mode":"rows","data_source_url":"collection://c3667537-ef48-490f-9e0a-2765ccd6f796"})
+        )
+    );
+    let fault = json!({"isError": true, "structuredContent": {
+        "error":{"code":"usage_limit_reached","retry_after_seconds":91,"message":"private provider details"}
+    }});
+    let guidance = connector.read_error(&fault).unwrap();
+    assert!(guidance.why.contains("hourly"));
+    assert!(guidance.why.contains("91 seconds"));
+    assert!(!guidance.why.contains("private provider details"));
+}
+
+#[test]
+fn an_async_update_exposes_only_a_status_request_and_projects_the_final_result() {
+    let connector = Notion;
+    let change = connector
+        .prepare_change(
+            UPDATE,
+            args(json!({
+                "page_id":BRIEF, "passages":[{"old":"Current passage.","new":"Revised passage."}]
+            })),
+        )
+        .unwrap();
+    let queued = mcp(
+        json!({"object":"async_task","id":"task_123","status":"queued","poll_after_seconds":4,
+        "status_url":"https://another-service.example/task_123"}),
+    );
+    let poll = connector.poll_change(&queued).unwrap();
+    assert_eq!(poll.tool, "notion-get-async-task");
+    assert_eq!(poll.input, args(json!({"task_id":"task_123"})));
+    assert_eq!(poll.delay, Duration::from_secs(4));
+    assert!(connector.project_change(&change, queued).is_err());
+
+    let succeeded = |result: Value| {
+        mcp(json!({
+            "object":"async_task","id":"task_123","status":"succeeded","result":result
+        }))
+    };
+    let answer = connector
+        .project_change(&change, succeeded(json!({"page_id":BRIEF})))
+        .unwrap();
+    assert_eq!(
+        answer.link.as_deref(),
+        Some("https://www.notion.so/c3667537ef48490f9e0a2765ccd6f796")
+    );
+    assert!(
+        connector
+            .project_change(
+                &change,
+                succeeded(json!({"page_id":BRIEF,"warnings":[{"code":"no_match"}]}))
+            )
+            .is_err()
+    );
+    assert!(
+        connector
+            .poll_change(&mcp(
+                json!({"object":"async_task","id":"https://elsewhere.invalid","status":"queued"})
+            ))
+            .is_none()
+    );
+}
+
+#[test]
+fn an_explicit_destination_and_page_comment_prepare_exact_approval_inputs() {
+    let connector = Notion;
+    let target = format!("https://www.notion.so/{}", BRIEF.replace('-', ""));
+    let create = connector.prepare_change(CREATE, args(json!({
+        "title":"Keyboard launch result","markdown":"Ship focus and escape shortcuts.", "parent_page":target
+    }))).unwrap();
+    assert!(create.place.contains(&target));
+    assert_eq!(create.input["parent"], json!({"page_id":BRIEF}));
+    assert!(!create.input.contains_key("creation_mode"));
+    let comment = connector
+        .prepare_change(
+            COMMENT,
+            args(json!({
+                "page_id":target,"markdown":"The result is ready."
+            })),
+        )
+        .unwrap();
+    assert_eq!(
+        comment.input,
+        args(json!({"page_id":BRIEF,"markdown":"The result is ready."}))
+    );
+    assert_eq!(
+        comment.preview,
+        Some(ConnectorApprovalPreview::Comment {
+            markdown: "The result is ready.".into()
+        })
+    );
+}

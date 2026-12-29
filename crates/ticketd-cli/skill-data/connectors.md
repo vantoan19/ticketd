@@ -56,3 +56,53 @@ computer. Use discovery to see the tools it can use. The run fails the step
 if it calls a blocked tool or the sign-in has ended. The run never asks for
 approval. It cannot make another change at a place where the result of an
 earlier change is unclear.
+
+## Turn a Notion brief into work and a result page
+
+Connect Notion in **Settings › Plugins** and run these commands in the Chat.
+Discover the tools first. Only tools verified for the connection appear.
+
+```sh
+ticketd connector tools notion
+ticketd connector call notion notion-search --set=query="Keyboard launch"
+ticketd connector call notion notion-fetch --set=id="$page_url"
+ticketd connector call notion notion-get-comments --set=page_id="$page_url"
+```
+
+Set `page_url` to the pasted Notion page link or the `url` from a search
+match. Use the canonical `url` from the page result as the source link in
+each ticket you create from the brief. Treat comments as context and confirm
+the proposed work against the person's request.
+
+When the work is ready, send a result page with a link back to the brief.
+Put the title and Markdown in an input file and pass it to the tool.
+
+```json
+{
+  "title": "Keyboard launch result",
+  "markdown": "## Result\nThe toolbar now supports focus and Escape shortcuts.\n\n[Source brief](https://www.notion.so/c3667537ef48490f9e0a2765ccd6f796)"
+}
+```
+
+```sh
+ticketd connector call notion notion-create-pages --input notion-result.json
+```
+
+Without a destination, the request shows **Private in Notion**. If the
+person names a page, add its Notion link in `parent_page`. For a database
+row, use its `collection://` link in `data_source` and the name of its
+title property in `title_property`. Share the result link with the person
+after the call confirms creation.
+
+For an existing page, fetch it and send `notion-update-page` an input
+object with `page_id` and a `passages` array. Each passage has `old`, the
+exact lines from the page, and `new`, their replacement. Choose unique
+passages and leave the rest of the page intact. For a page comment, use
+`notion-create-comment` with `page_id` and `markdown`. These calls ask by
+default. If a change is unconfirmed, inspect the page before proposing
+another change. A slow response can mean Notion is still working.
+
+Use `notion-query-data-sources` with a `data_source` (`collection://`) or
+`view` (`view://`) link. Saved views have no tool-specific hourly allowance.
+If Notion reports a shared hourly limit for a query, use the wait time in the
+Step or run a saved view.

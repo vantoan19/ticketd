@@ -55,6 +55,22 @@ const linear = {
   account: null,
 };
 
+const notion = {
+  id: "notion",
+  name: "Notion",
+  description: "Pages, databases, and comments.",
+  host: "mcp.notion.com",
+  opens:
+    "Everything you can open in one Notion workspace, including your private pages.",
+  reads:
+    "Agents can search Notion and read its pages, databases, and comments.",
+  asks: "Agents ask before creating or changing a page or adding a comment.",
+  sign_in: "browser",
+  uses_browser: false,
+  status: "disconnected",
+  account: null,
+};
+
 test("a first visit shows how connectors work and uses the existing GitHub CLI login", async () => {
   vi.mocked(invoke).mockResolvedValue([github, linear]);
   const openSourceControl = vi.fn();
@@ -307,6 +323,89 @@ test("browser sign-in discloses the discovered host, can open again, and ends in
       /remove ticketd in your Linear account’s connected app settings/,
     ),
   ).toBeTruthy();
+});
+
+test("Notion shows browser consent and the verified workspace without offering an API key", async () => {
+  const connected = {
+    ...notion,
+    status: "connected",
+    uses_browser: true,
+    account: { name: "Sample Person", details: "Sample Notion Workspace" },
+  };
+  vi.mocked(invoke)
+    .mockResolvedValueOnce([github, linear, notion])
+    .mockResolvedValueOnce(browserAttempt)
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce(connected)
+    .mockResolvedValue([]);
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Connect Notion" }),
+  );
+  const initial = within(
+    screen.getByRole("dialog", { name: "Connect Notion" }),
+  );
+  expect(initial.getByText(/including your private pages/)).toBeTruthy();
+  expect(initial.getByText("Where the sign-in stays")).toBeTruthy();
+  expect(initial.queryByLabelText("Paste the key here")).toBeNull();
+  fireEvent.click(initial.getByRole("button", { name: "Use your browser" }));
+
+  expect(await screen.findByText(browserAttempt.host)).toBeTruthy();
+  expect(invoke).toHaveBeenLastCalledWith("prepare_plugin_connector_browser", {
+    connectorId: "notion",
+  });
+  expect(screen.queryByRole("button", { name: "Use an API key" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Continue in browser" }));
+  const success = within(
+    await screen.findByRole("dialog", { name: "Connected to Notion" }),
+  );
+  fireEvent.click(success.getByRole("button", { name: "Close" }));
+
+  const details = within(
+    await screen.findByRole("region", { name: "Details" }),
+  );
+  expect(details.getByText("Sample Notion Workspace")).toBeTruthy();
+  expect(details.getByText("Sample Person")).toBeTruthy();
+  expect(
+    screen.getByText("Find the Notion brief for this project."),
+  ).toBeTruthy();
+});
+
+test("Jira and Confluence use one site-scoped sign-in and explain organization denial", async () => {
+  const atlassian = {
+    ...notion,
+    id: "atlassian",
+    name: "Jira and Confluence",
+    opens: "Everything you can open on the sites you select at Atlassian.",
+  };
+  vi.mocked(invoke)
+    .mockResolvedValueOnce([atlassian])
+    .mockResolvedValueOnce({ ...browserAttempt, host: "mcp.atlassian.com" })
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce({
+      code: "atlassian_admin_approval",
+      message: "planted-provider-secret",
+    });
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Connect Jira and Confluence" }),
+  );
+  expect(screen.getByText(/sites you select at Atlassian/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Use your browser" }));
+  expect(await screen.findByText("mcp.atlassian.com")).toBeTruthy();
+  expect(invoke).toHaveBeenLastCalledWith("prepare_plugin_connector_browser", {
+    connectorId: "atlassian",
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Continue in browser" }));
+  expect(
+    await screen.findByText(
+      "Ask an Atlassian administrator to allow ticketd for your organization.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Use an API key" })).toBeNull();
+  expect(screen.queryByText(/planted-provider-secret/)).toBeNull();
 });
 
 test.each(["denied", "cancelled"])(

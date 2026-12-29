@@ -64,8 +64,10 @@ export function ConnectorDialog({
   const [browserStep, setBrowserStep] = useState<BrowserStep | null>(null);
   const browserRun = useRef<BrowserRun | null>(null);
   const connecting = action === "connect";
-  const offersBrowser =
+  const browserOnly = connecting && connector.sign_in === "browser";
+  const canChooseBrowser =
     connecting && connector.sign_in === "browser_or_api_key";
+  const showsKey = !browserOnly && !browserStep;
   const browserStage = browserStep?.stage;
 
   useEffect(
@@ -132,7 +134,17 @@ export function ConnectorDialog({
 
   function showBrowserFailure(reason: unknown) {
     const described = describeFailure(reason, `sign in to ${connector.name}`);
-    setFailure({ ...described, details: described.sentence });
+    const insecurePage =
+      browserOnly && described.code === "browser_insecure_page";
+    const sentence = insecurePage
+      ? "The service didn’t provide a secure sign-in page. Try again."
+      : described.sentence;
+    setFailure({
+      ...described,
+      sentence,
+      details: sentence,
+      action: insecurePage ? "retry" : described.action,
+    });
   }
 
   async function prepareBrowser() {
@@ -272,7 +284,7 @@ export function ConnectorDialog({
     >
       Open again <DesktopIcon name="ExternalLink" size={14} />
     </Button>
-  ) : !browserConnected && browserStage !== "opening" ? (
+  ) : canChooseBrowser && !browserConnected && browserStage !== "opening" ? (
     <Button
       type="button"
       variant="ghost"
@@ -318,21 +330,30 @@ export function ConnectorDialog({
             : connector.status === "unavailable" ||
                 connector.status === "keychain_locked"
               ? "This disconnects the service now. ticketd removes the saved key when this computer’s keychain is available."
-              : "This removes the connector’s sign-in from this computer. The API key stays active at the service."
+              : connector.id === "linear"
+                ? "Agents can’t use Linear anymore, and their tool choices are forgotten. Tickets from Linear keep coming in."
+                : "This removes the connector’s sign-in from this computer. The API key stays active at the service."
       }
       size={connecting ? "md" : "sm"}
       primaryLabel={
-        browserStep ? browserPrimary : connecting ? connectLabel : "Disconnect"
+        browserStep
+          ? browserPrimary
+          : browserOnly
+            ? "Use your browser"
+            : connecting
+              ? connectLabel
+              : "Disconnect"
       }
       primaryVariant={connecting ? "default" : "destructive"}
       blockedReason={
-        connecting && !browserStep && !hasKey
+        connecting && showsKey && !hasKey
           ? "Paste an API key to connect."
           : null
       }
       onSubmit={() => {
         if (browserStage === "ready") void continueInBrowser();
-        else if (browserStage === "failed") void prepareBrowser();
+        else if (browserStage === "failed" || (browserOnly && !browserStep))
+          void prepareBrowser();
         else if (!browserStep) void submit();
       }}
       busy={busy}
@@ -341,7 +362,7 @@ export function ConnectorDialog({
       footerLeading={
         browserStep
           ? browserFooter
-          : offersBrowser && (
+          : canChooseBrowser && (
               <Button
                 type="button"
                 variant="ghost"
@@ -353,7 +374,7 @@ export function ConnectorDialog({
               </Button>
             )
       }
-      initialFocus={connecting ? keyInput : "cancel"}
+      initialFocus={browserOnly ? "primary" : connecting ? keyInput : "cancel"}
       error={
         failure && (
           <div id={failureId}>
@@ -364,7 +385,7 @@ export function ConnectorDialog({
     >
       {connecting && (
         <>
-          {browserStep ? (
+          {browserStep || browserOnly ? (
             <div className="plugins-browser-marks" aria-hidden="true">
               <IconTile>
                 <span className="plugins-picture-mark" />
@@ -411,7 +432,7 @@ export function ConnectorDialog({
             <Disclosure
               icon="Shield"
               heading={
-                browserStep ? "What your sign-in opens" : "What your key opens"
+                showsKey ? "What your key opens" : "What your sign-in opens"
               }
             >
               {connector.opens}
@@ -425,15 +446,15 @@ export function ConnectorDialog({
             <Disclosure
               icon="Lock"
               heading={
-                browserStep ? "Where the sign-in stays" : "Where the key stays"
+                showsKey ? "Where the key stays" : "Where the sign-in stays"
               }
             >
-              {browserStep
-                ? "The sign-in stays in this computer’s keychain. On Linux without a keychain, it lasts until ticketd closes. It never syncs and agents never see it."
-                : keychainCopy}
+              {showsKey
+                ? keychainCopy
+                : "The sign-in stays in this computer’s keychain. On Linux without a keychain, it lasts until ticketd closes. It never syncs and agents never see it."}
             </Disclosure>
           </ul>
-          {!browserStep && (
+          {showsKey && (
             <Steps variant="settings" label={`Connect ${connector.name}`}>
               <Step
                 title={`Create an API key in ${connector.name}`}
@@ -485,7 +506,7 @@ export function ConnectorDialog({
   );
 }
 
-function Disclosure({
+export function Disclosure({
   icon,
   heading,
   children,
