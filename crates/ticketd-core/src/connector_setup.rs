@@ -14,6 +14,7 @@ use crate::{
 };
 
 const API_KEY: &str = "api_key";
+const BROWSER_GRANT: &str = "browser_grant";
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -29,6 +30,7 @@ pub enum PluginConnectorId {
 pub enum PluginConnectorSignIn {
     GithubCli,
     ApiKey,
+    BrowserOrApiKey,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -60,6 +62,7 @@ pub struct PluginConnector {
     pub reads: &'static str,
     pub asks: &'static str,
     pub sign_in: PluginConnectorSignIn,
+    pub uses_browser: bool,
     pub status: PluginConnectorStatus,
     pub account: Option<PluginConnectorAccount>,
 }
@@ -76,6 +79,7 @@ impl PluginConnector {
             reads: "GitHub access follows the permissions of your GitHub CLI account.",
             asks: "GitHub commands follow the agent's existing approval settings.",
             sign_in: PluginConnectorSignIn::GithubCli,
+            uses_browser: false,
             status: match readiness.state {
                 Connected => PluginConnectorStatus::Connected,
                 NotSignedIn => PluginConnectorStatus::Disconnected,
@@ -88,16 +92,17 @@ impl PluginConnector {
         }
     }
 
-    fn linear(status: PluginConnectorStatus, sign_in: Option<&SignIn>) -> Self {
+    fn linear(status: PluginConnectorStatus, sign_in: Option<&SignIn>, uses_browser: bool) -> Self {
         Self {
             id: PluginConnectorId::Linear,
             name: "Linear",
             description: "Issues, projects, and comments.",
             host: Some("mcp.linear.app".into()),
-            opens: "One Linear workspace, limited to the data and teams the API key can access.",
+            opens: "One Linear workspace, limited to the data and teams your sign-in can access.",
             reads: "When Linear tools are available in a Chat, agents can find and read issues, projects, and comments.",
             asks: "Agents ask before creating or changing issues or posting comments.",
-            sign_in: PluginConnectorSignIn::ApiKey,
+            sign_in: PluginConnectorSignIn::BrowserOrApiKey,
+            uses_browser,
             status,
             account: sign_in.map(|verified| PluginConnectorAccount {
                 name: verified.account.name.clone(),
@@ -169,10 +174,76 @@ pub enum ToolKind {
     Change,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum BrowserSignInError {
+    #[error("This service requires an API key")]
+    RequiresKey,
+    #[error("The service did not provide a secure sign-in page. Use an API key or try again")]
+    InsecurePage,
+    #[error("Could not prepare sign-in. Check your connection and try again")]
+    Unavailable,
+    #[error("Could not open your system browser. Try again")]
+    OpenFailed,
+    #[error("Sign-in was declined by you or your organization. Nothing was saved")]
+    Denied,
+    #[error("Sign-in was cancelled")]
+    Cancelled,
+    #[error("Sign-in timed out. Start again")]
+    Timeout,
+    #[error("The service could not finish sign-in. Try again")]
+    UnexpectedReply,
+}
+
+impl BrowserSignInError {
+    pub fn browser_sign_in_code(self) -> &'static str {
+        match self {
+            Self::RequiresKey => "browser_requires_key",
+            Self::InsecurePage => "browser_insecure_page",
+            Self::Unavailable => "browser_sign_in_unavailable",
+            Self::OpenFailed => "browser_open_failed",
+            Self::Denied => "browser_sign_in_denied",
+            Self::Cancelled => "browser_sign_in_cancelled",
+            Self::Timeout => "browser_sign_in_timeout",
+            Self::UnexpectedReply => "browser_unexpected_reply",
+        }
+    }
+}
+
+impl From<BrowserSignInError> for Error {
+    fn from(error: BrowserSignInError) -> Self {
+        ConnectorFailure::Browser(error).into()
+    }
+}
+
+/// Device-local data used to authorize MCP and, when available, renew the grant.
+/// The desktop bridge accepts and returns no values of this type.
+#[derive(Deserialize, Serialize)]
+pub struct BrowserGrant {
+    pub resource: String,
+    pub token_endpoint: String,
+    pub revocation_endpoint: Option<String>,
+    pub client_id: String,
+    pub client_secret: Option<String>,
+    pub auth_method: BrowserClientAuth,
+    pub access_token: String,
+    pub refresh_token: Option<String>,
+    pub expires_at: Option<u64>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrowserClientAuth {
+    None,
+    ClientSecretBasic,
+    ClientSecretPost,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectorFailure {
     #[error(transparent)]
     Service(#[from] SignInError),
+    #[error(transparent)]
+    Browser(#[from] BrowserSignInError),
     #[error("Use the GitHub CLI to manage your GitHub sign-in")]
     UseGithubCli,
     #[error("The Linear connection changed. Open it again and try again")]
@@ -189,6 +260,7 @@ impl ConnectorFailure {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Service(error) => error.sign_in_code(),
+            Self::Browser(error) => error.browser_sign_in_code(),
             Self::UseGithubCli => "unsupported",
             Self::Changed => "connector_changed",
             Self::Damaged => "connector_damaged",
@@ -202,6 +274,8 @@ impl ConnectorFailure {
 struct Binding {
     revision: Uuid,
     sign_in: Option<SignIn>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    browser_tools: Option<Vec<ToolShape>>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -209,20 +283,28 @@ struct Snapshot {
     address: Option<String>,
     binding: Option<Binding>,
     reference: Option<Uuid>,
+    browser: bool,
 }
 
 /// A key and the connection state as it was when the person began signing in.
 /// Its check runs after the Workspace borrow has ended.
 pub struct PendingConnectorSignIn {
-    workspace: PathBuf,
-    before: Snapshot,
+    context: SignInContext,
     key: Key,
 }
 
+pub struct PendingBrowserSignIn(SignInContext);
+
+struct SignInContext {
+    workspace: PathBuf,
+    before: Snapshot,
+}
+
 pub struct CheckedConnectorSignIn {
-    pending: PendingConnectorSignIn,
+    context: SignInContext,
     address: &'static str,
-    sign_in: SignIn,
+    binding: Binding,
+    key: Key,
 }
 
 impl PendingConnectorSignIn {
@@ -247,10 +329,57 @@ impl PendingConnectorSignIn {
             return Err(ConnectorFailure::Service(SignInError::UnexpectedReply).into());
         }
         Ok(CheckedConnectorSignIn {
-            pending: self,
+            context: self.context,
             address,
-            sign_in,
+            binding: Binding::key(sign_in),
+            key: self.key,
         })
+    }
+}
+
+impl PendingBrowserSignIn {
+    pub fn check(
+        self,
+        address: &'static str,
+        grant: BrowserGrant,
+        tools: Vec<ToolShape>,
+    ) -> Result<CheckedConnectorSignIn, Error> {
+        let projection = serde_json::to_value(&tools)?;
+        let secrets = [
+            Some(grant.access_token.as_str()),
+            grant.refresh_token.as_deref(),
+            grant.client_secret.as_deref(),
+        ];
+        let key = serde_json::to_string(&grant)?;
+        if secrets
+            .into_iter()
+            .flatten()
+            .any(|value| value.is_empty() || contains_key(&projection, value))
+            || serde_json::to_vec(&projection)?.len() > 2 * 1024 * 1024
+            || key.len() > ticketd_source_sdk::VALUE_LIMIT
+        {
+            return Err(BrowserSignInError::UnexpectedReply.into());
+        }
+        Ok(CheckedConnectorSignIn {
+            context: self.0,
+            address,
+            binding: Binding {
+                revision: Uuid::new_v4(),
+                sign_in: None,
+                browser_tools: Some(tools),
+            },
+            key: Key::new(key),
+        })
+    }
+}
+
+impl Binding {
+    fn key(sign_in: SignIn) -> Self {
+        Self {
+            revision: Uuid::new_v4(),
+            sign_in: Some(sign_in),
+            browser_tools: None,
+        }
     }
 }
 
@@ -284,6 +413,7 @@ impl Workspace {
                 .binding
                 .as_ref()
                 .and_then(|binding| binding.sign_in.as_ref()),
+            saved.browser,
         ))
     }
 
@@ -313,9 +443,25 @@ impl Workspace {
             return Err(ConnectorFailure::Service(SignInError::InvalidKey).into());
         }
         Ok(PendingConnectorSignIn {
+            context: self.connector_sign_in_context()?,
+            key: Key::new(key.to_owned()),
+        })
+    }
+
+    pub fn begin_plugin_connector_browser_sign_in(
+        &self,
+        connector: PluginConnectorId,
+    ) -> Result<PendingBrowserSignIn, Error> {
+        if connector == PluginConnectorId::Github {
+            return Err(ConnectorFailure::UseGithubCli.into());
+        }
+        Ok(PendingBrowserSignIn(self.connector_sign_in_context()?))
+    }
+
+    fn connector_sign_in_context(&self) -> Result<SignInContext, Error> {
+        Ok(SignInContext {
             workspace: connector_workspace_path(&self.connection)?,
             before: storage::linear(&self.connection)?,
-            key: Key::new(key.to_owned()),
         })
     }
 
@@ -323,35 +469,47 @@ impl Workspace {
         &self,
         checked: CheckedConnectorSignIn,
     ) -> Result<PluginConnector, Error> {
+        self.complete_plugin_connector_sign_in_if(checked, || true)
+    }
+
+    /// The permission to commit is checked after keychain staging, inside the
+    /// same write that will replace the binding. A refusal discards the staged key.
+    pub fn complete_plugin_connector_sign_in_if(
+        &self,
+        checked: CheckedConnectorSignIn,
+        allow_commit: impl FnOnce() -> bool,
+    ) -> Result<PluginConnector, Error> {
         let CheckedConnectorSignIn {
-            pending,
+            context,
             address,
-            sign_in,
+            binding,
+            key,
         } = checked;
-        if connector_workspace_path(&self.connection)? != pending.workspace {
+        if connector_workspace_path(&self.connection)? != context.workspace {
             return Err(ConnectorFailure::Changed.into());
         }
-        let binding = Binding {
-            revision: Uuid::new_v4(),
-            sign_in: Some(sign_in),
+        let field = if binding.browser_tools.is_some() {
+            BROWSER_GRANT
+        } else {
+            API_KEY
         };
         let _writer = self.keys.save_with(
             &self.connection,
-            BTreeMap::from([(API_KEY.into(), pending.key)]),
+            BTreeMap::from([(field.into(), key)]),
             |_, error| match error {
                 KeychainError::Locked => ConnectorFailure::KeychainLocked(error.guidance()).into(),
                 _ => ConnectorFailure::KeychainUnavailable(error.guidance()).into(),
             },
             |tx, added| {
                 let current = storage::linear(tx)?;
-                if current != pending.before {
+                if current != context.before {
                     return Err(ConnectorFailure::Changed.into());
                 }
-                let reference = added
-                    .get(API_KEY)
-                    .copied()
-                    .ok_or(ConnectorFailure::Damaged)?;
-                storage::replace_linear(tx, address, &binding, Some(reference))?;
+                let reference = added.get(field).copied().ok_or(ConnectorFailure::Damaged)?;
+                if !allow_commit() {
+                    return Err(BrowserSignInError::Cancelled.into());
+                }
+                storage::replace_linear(tx, address, &binding, Some((field, reference)))?;
                 Ok(current.reference.into_iter().collect())
             },
         )?;
@@ -379,11 +537,12 @@ impl Workspace {
                 &Binding {
                     revision: Uuid::new_v4(),
                     sign_in: None,
+                    browser_tools: None,
                 },
                 None,
             )?;
             Ok((
-                PluginConnector::linear(PluginConnectorStatus::Disconnected, None),
+                PluginConnector::linear(PluginConnectorStatus::Disconnected, None, false),
                 current.reference.into_iter().collect(),
             ))
         })

@@ -1,5 +1,7 @@
 //! Connector service endpoints. A sign-in check cannot call a changing tool.
 
+mod browser;
+pub use browser::BrowserSignIn;
 mod linear;
 pub mod reads;
 

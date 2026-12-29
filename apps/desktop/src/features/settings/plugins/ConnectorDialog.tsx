@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -10,6 +11,7 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Input } from "@/components/ui/input";
+import { MapLink } from "@/features/settings/pictures";
 import { Step, Steps } from "@/components/ui/steps";
 import {
   describeFailure,
@@ -22,6 +24,13 @@ import { ConnectorMark } from "./PluginsPicture";
 const LINEAR_KEY_SETTINGS = "https://linear.app/settings/account/security";
 
 type ConnectorAction = "connect" | "disconnect";
+
+type BrowserStep =
+  | { stage: "preparing" | "failed" }
+  | { stage: "ready" | "opening" | "waiting"; host: string }
+  | { stage: "connected"; connector: PluginConnector };
+
+type BrowserRun = { attemptId?: string };
 
 const keychainCopy =
   "The key stays in this computer’s keychain. On Linux without a keychain, it lasts until ticketd closes. The key never syncs and agents never see it.";
@@ -51,7 +60,29 @@ export function ConnectorDialog({
   const [hasKey, setHasKey] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const [browserStep, setBrowserStep] = useState<BrowserStep | null>(null);
+  const browserRun = useRef<BrowserRun | null>(null);
   const connecting = action === "connect";
+  const offersBrowser =
+    connecting && connector.sign_in === "browser_or_api_key";
+  const browserStage = browserStep?.stage;
+
+  useEffect(
+    () => () => {
+      const run = browserRun.current;
+      browserRun.current = null;
+      if (run?.attemptId) {
+        void pluginsClient.cancelBrowser(run.attemptId).catch(() => undefined);
+      }
+    },
+    [],
+  );
+
+  useLayoutEffect(() => {
+    if (browserStage === "waiting" || browserStage === "connected") {
+      consent.current?.focus({ preventScroll: true });
+    }
+  }, [browserStage]);
   const reconnecting = connector.status === "sign_in_again";
   const connectLabel = reconnecting ? "Sign in again" : "Connect";
 
@@ -94,42 +125,222 @@ export function ConnectorDialog({
     }
   }
 
+  function showBrowserFailure(reason: unknown) {
+    const described = describeFailure(reason, `sign in to ${connector.name}`);
+    setFailure({ ...described, details: described.sentence });
+  }
+
+  async function prepareBrowser() {
+    if (browserRun.current) return;
+    const run: BrowserRun = {};
+    browserRun.current = run;
+    if (keyInput.current) keyInput.current.value = "";
+    setHasKey(false);
+    setBrowserStep({ stage: "preparing" });
+    setFailure(null);
+    try {
+      const prompt = await pluginsClient.prepareBrowser(connector.id);
+      if (browserRun.current !== run) {
+        await pluginsClient.cancelBrowser(prompt.attempt_id);
+        return;
+      }
+      run.attemptId = prompt.attempt_id;
+      setBrowserStep({ stage: "ready", host: prompt.host });
+    } catch (reason) {
+      if (browserRun.current !== run) return;
+      browserRun.current = null;
+      setBrowserStep({ stage: "failed" });
+      showBrowserFailure(reason);
+    }
+  }
+
+  async function continueInBrowser() {
+    const run = browserRun.current;
+    if (!run?.attemptId || browserStep?.stage !== "ready") return;
+    const { attemptId } = run;
+    const { host } = browserStep;
+    setBrowserStep({ stage: "opening", host });
+    setFailure(null);
+    try {
+      await pluginsClient.openBrowser(attemptId);
+    } catch (reason) {
+      if (browserRun.current !== run) return;
+      const error = describeFailure(
+        reason,
+        `open ${connector.name} in your browser`,
+      );
+      if (error.code === "browser_open_failed") {
+        setBrowserStep({ stage: "ready", host });
+      } else {
+        browserRun.current = null;
+        setBrowserStep({ stage: "failed" });
+        void pluginsClient.cancelBrowser(attemptId).catch(() => undefined);
+      }
+      showBrowserFailure(reason);
+      return;
+    }
+    if (browserRun.current !== run) return;
+    setBrowserStep({ stage: "waiting", host });
+    try {
+      const updated = await pluginsClient.finishBrowser(attemptId);
+      if (browserRun.current !== run) return;
+      setBrowserStep({ stage: "connected", connector: updated });
+    } catch (reason) {
+      if (browserRun.current !== run) return;
+      setBrowserStep({ stage: "failed" });
+      showBrowserFailure(reason);
+    } finally {
+      if (browserRun.current === run) browserRun.current = null;
+    }
+  }
+
+  async function openAgain() {
+    const run = browserRun.current;
+    if (!run?.attemptId) return;
+    setFailure(null);
+    try {
+      await pluginsClient.openBrowser(run.attemptId);
+    } catch (reason) {
+      if (browserRun.current === run) showBrowserFailure(reason);
+    }
+  }
+
+  async function leaveBrowser(useKey: boolean) {
+    const run = browserRun.current;
+    try {
+      if (run?.attemptId) {
+        const cancelled = await pluginsClient.cancelBrowser(run.attemptId);
+        // A finished grant may have reached the binding transaction while
+        // the dialog was closing. Let its result finish updating the page.
+        if (!cancelled && browserStage === "waiting") return;
+      }
+    } catch (reason) {
+      if (browserRun.current === run) showBrowserFailure(reason);
+      return;
+    }
+    if (browserRun.current !== run) return;
+    browserRun.current = null;
+    if (useKey) {
+      setBrowserStep(null);
+      setFailure(null);
+      requestAnimationFrame(() => keyInput.current?.focus());
+    } else {
+      onClose();
+    }
+  }
+
+  const browserHost =
+    browserStep && "host" in browserStep ? browserStep.host : null;
+  const browserWaiting = browserStage === "waiting";
+  const browserConnected = browserStage === "connected";
+  const browserTitle = browserWaiting
+    ? `Waiting for ${connector.name}`
+    : browserConnected
+      ? `Connected to ${connector.name}`
+      : `${connectLabel} ${reconnecting ? "to " : ""}${connector.name}`;
+  const browserPrimary =
+    browserStage === "ready"
+      ? "Continue in browser"
+      : browserStage === "failed" && failure?.action !== "choose_another"
+        ? "Try again"
+        : null;
+  const browserFooter = browserWaiting ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      onClick={() => void openAgain()}
+    >
+      Open again <DesktopIcon name="ExternalLink" size={14} />
+    </Button>
+  ) : !browserConnected && browserStage !== "opening" ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      onClick={() => void leaveBrowser(true)}
+    >
+      Use an API key
+    </Button>
+  ) : null;
+
   return (
     <DialogShell
       open={open}
       onOpenChange={(next) => {
-        if (!next) onClose();
+        if (next) return;
+        if (browserStep?.stage === "connected") {
+          onSaved(browserStep.connector);
+        } else if (browserStep) {
+          void leaveBrowser(false);
+        } else {
+          onClose();
+        }
       }}
       onExitComplete={onExitComplete}
       returnFocus={returnFocus}
-      title={
-        connecting
-          ? `${connectLabel} ${reconnecting ? "to " : ""}${connector.name}`
-          : `Disconnect ${connector.name}?`
-      }
+      title={connecting ? browserTitle : `Disconnect ${connector.name}?`}
       description={
         connecting
-          ? undefined
+          ? browserWaiting
+            ? "Allow ticketd in the browser window that opened."
+            : browserStage === "connected"
+              ? browserStep.connector.status === "session_only"
+                ? "This sign-in lasts until ticketd closes."
+                : undefined
+              : browserHost && (
+                  <>
+                    You sign in at <strong>{browserHost}</strong>. You can
+                    disconnect any time.
+                  </>
+                )
           : connector.status === "unavailable"
             ? "This disconnects the service now. ticketd removes the saved key when this computer’s keychain is available."
-            : "This removes the connector’s sign-in from this computer. The API key stays active at the service."
+            : connector.uses_browser
+              ? "This removes the connector’s sign-in from this computer."
+              : "This removes the connector’s sign-in from this computer. The API key stays active at the service."
       }
       size="sm"
       primaryLabel={
-        busy
-          ? connecting
-            ? "Checking key…"
-            : "Disconnecting…"
-          : connecting
-            ? connectLabel
-            : "Disconnect"
+        browserStep
+          ? browserPrimary
+          : busy
+            ? connecting
+              ? "Checking key…"
+              : "Disconnecting…"
+            : connecting
+              ? connectLabel
+              : "Disconnect"
       }
       primaryVariant={connecting ? "default" : "destructive"}
       blockedReason={
-        connecting && !hasKey ? "Paste an API key to connect." : null
+        connecting && !browserStep && !hasKey
+          ? "Paste an API key to connect."
+          : null
       }
-      onSubmit={() => void submit()}
+      onSubmit={() => {
+        if (browserStage === "ready") void continueInBrowser();
+        else if (browserStage === "failed") void prepareBrowser();
+        else if (!browserStep) void submit();
+      }}
       busy={busy}
+      cancelLabel={browserConnected ? "Close" : "Cancel"}
+      showClose={!browserConnected}
+      footerLeading={
+        browserStep
+          ? browserFooter
+          : offersBrowser && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={() => void prepareBrowser()}
+              >
+                Use your browser
+              </Button>
+            )
+      }
       initialFocus={connecting ? consent : "cancel"}
       error={
         failure && (
@@ -141,9 +352,43 @@ export function ConnectorDialog({
     >
       {connecting && (
         <>
-          <div className="plugins-consent-mark">
-            <ConnectorMark id={connector.id} />
-          </div>
+          {browserStep ? (
+            <div className="plugins-browser-marks" aria-hidden="true">
+              <div className="plugins-consent-mark">
+                <span className="plugins-picture-mark" />
+              </div>
+              <MapLink
+                state={
+                  browserConnected
+                    ? "on"
+                    : browserWaiting
+                      ? "out"
+                      : browserStage === "failed"
+                        ? "broken"
+                        : "off"
+                }
+                badge={
+                  browserConnected ? (
+                    <DesktopIcon name="Check" size={14} />
+                  ) : undefined
+                }
+              />
+              <div className="plugins-consent-mark">
+                <ConnectorMark id={connector.id} />
+              </div>
+            </div>
+          ) : (
+            <div className="plugins-consent-mark">
+              <ConnectorMark id={connector.id} />
+            </div>
+          )}
+          {(browserStage === "preparing" || browserStage === "opening") && (
+            <p className="text-sm text-muted-foreground" role="status">
+              {browserStage === "preparing"
+                ? "Finding the sign-in page…"
+                : "Opening your browser…"}
+            </p>
+          )}
           <ul
             ref={consent}
             className="plugins-consent"
@@ -151,7 +396,12 @@ export function ConnectorDialog({
             role="list"
             tabIndex={-1}
           >
-            <Disclosure icon="Shield" heading="What your key opens">
+            <Disclosure
+              icon="Shield"
+              heading={
+                browserStep ? "What your sign-in opens" : "What your key opens"
+              }
+            >
               {connector.opens}
             </Disclosure>
             <Disclosure icon="Eye" heading="Agents can read">
@@ -160,54 +410,63 @@ export function ConnectorDialog({
             <Disclosure icon="CircleDot" heading="Agents ask first">
               {connector.asks}
             </Disclosure>
-            <Disclosure icon="Lock" heading="Where the key stays">
-              {keychainCopy}
+            <Disclosure
+              icon="Lock"
+              heading={
+                browserStep ? "Where the sign-in stays" : "Where the key stays"
+              }
+            >
+              {browserStep
+                ? "The sign-in stays in this computer’s keychain. On Linux without a keychain, it lasts until ticketd closes. It never syncs and agents never see it."
+                : keychainCopy}
             </Disclosure>
           </ul>
-          <Steps variant="settings" label={`Connect ${connector.name}`}>
-            <Step
-              title={`Create an API key in ${connector.name}`}
-              description="Give it Read and Write access for the teams you pick."
-              action={
-                <Button
-                  type="button"
-                  variant="link"
-                  size="inline"
-                  onClick={() => {
-                    void workspaceClient
-                      .openLink(LINEAR_KEY_SETTINGS)
-                      .catch((reason: unknown) =>
-                        setFailure(
-                          describeFailure(reason, "open Linear settings"),
-                        ),
-                      );
-                  }}
-                >
-                  Open Linear <DesktopIcon name="ExternalLink" size={14} />
-                </Button>
-              }
-            />
-            <Step title={<label htmlFor={keyId}>Paste the key here</label>}>
-              <Input
-                ref={keyInput}
-                id={keyId}
-                type="password"
-                autoComplete="off"
-                spellCheck={false}
-                aria-describedby={failure ? failureId : undefined}
-                aria-invalid={
-                  failure?.code === "sign_in_refused" ||
-                  failure?.code === "invalid_key" ||
-                  undefined
+          {!browserStep && (
+            <Steps variant="settings" label={`Connect ${connector.name}`}>
+              <Step
+                title={`Create an API key in ${connector.name}`}
+                description="Give it Read and Write access for the teams you pick."
+                action={
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="inline"
+                    onClick={() => {
+                      void workspaceClient
+                        .openLink(LINEAR_KEY_SETTINGS)
+                        .catch((reason: unknown) =>
+                          setFailure(
+                            describeFailure(reason, "open Linear settings"),
+                          ),
+                        );
+                    }}
+                  >
+                    Open Linear <DesktopIcon name="ExternalLink" size={14} />
+                  </Button>
                 }
-                readOnly={busy}
-                onChange={(event) => {
-                  setHasKey(Boolean(event.currentTarget.value.trim()));
-                  setFailure(null);
-                }}
               />
-            </Step>
-          </Steps>
+              <Step title={<label htmlFor={keyId}>Paste the key here</label>}>
+                <Input
+                  ref={keyInput}
+                  id={keyId}
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-describedby={failure ? failureId : undefined}
+                  aria-invalid={
+                    failure?.code === "sign_in_refused" ||
+                    failure?.code === "invalid_key" ||
+                    undefined
+                  }
+                  readOnly={busy}
+                  onChange={(event) => {
+                    setHasKey(Boolean(event.currentTarget.value.trim()));
+                    setFailure(null);
+                  }}
+                />
+              </Step>
+            </Steps>
+          )}
         </>
       )}
     </DialogShell>

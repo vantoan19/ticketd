@@ -16,8 +16,8 @@ pub(super) enum Command {
         /// The adviser's ID or handle
         adviser: String,
         /// Accepted for compatibility. The live session establishes the Chat
-        #[arg(long)]
-        chat: Option<String>,
+        #[arg(long = "chat", value_name = "CHAT")]
+        _chat: Option<String>,
         #[arg(long, allow_hyphen_values = true)]
         question: String,
         /// Repeat with the same ID to get the same request
@@ -48,9 +48,9 @@ pub(super) fn run(
     let advice = match command {
         Command::Ask {
             adviser,
-            chat: _,
             question,
             request_id,
+            ..
         } => {
             let id = request_id.unwrap_or_else(|| Uuid::new_v4().to_string());
             return mutate(

@@ -292,7 +292,6 @@ impl Workspace {
         self.read(|workspace| {
             let agent = workspace.agent(agent_id)?;
             let project = workspace.resolve_new_chat_project(folder, worktree_id, links)?;
-            // A Chat not created yet has no ID to name.
             let mut sections = workspace.home_turn_sections(&agent)?;
             sections.extend(workspace.home_memory_sections(
                 agent_id,

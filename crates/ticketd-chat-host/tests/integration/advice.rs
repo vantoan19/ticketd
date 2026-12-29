@@ -713,6 +713,7 @@ async fn an_advisers_app_command_keeps_the_original_lead_stop_mark() {
     };
     let proof = fixture.adviser.opens()[0].secret;
     let caller = fixture.host.admit_caller(proof, &claims).unwrap();
+    assert_eq!(caller.advice_lead_chat_id(), Some(fixture.chat.as_str()));
     assert_eq!(
         caller.identity().participant_id.as_deref(),
         Some(adviser_participant.as_str())

@@ -1,6 +1,18 @@
-use tauri::State;
-use ticketd_connectors::{Linear, check_sign_in};
-use ticketd_core::connector_setup::{PluginConnector, PluginConnectorId};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use serde::Serialize;
+use tauri::{AppHandle, State};
+use tauri_plugin_opener::OpenerExt;
+use ticketd_connectors::{BrowserSignIn, Linear, check_sign_in};
+use ticketd_core::connector_setup::{
+    BrowserSignInError, PendingBrowserSignIn, PluginConnector, PluginConnectorId,
+};
+use tokio::sync::Notify;
+use uuid::Uuid;
 
 use crate::{
     BridgeFailure, command_dispatch::blocking, github_commands::GithubReadinessChecks,
@@ -41,8 +53,204 @@ fn disconnect_plugin_connector(
         .map_err(Into::into)
 }
 
+#[derive(Default)]
+pub(crate) struct BrowserConnectorOperations(
+    Arc<Mutex<HashMap<Uuid, Arc<BrowserConnectorOperation>>>>,
+);
+
+struct BrowserConnectorOperation {
+    url: String,
+    state: Mutex<BrowserOperationState>,
+    cancelled: Notify,
+}
+
+#[derive(Default)]
+struct BrowserOperationState {
+    phase: BrowserPhase,
+    prepared: Option<(BrowserSignIn, PendingBrowserSignIn)>,
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum BrowserPhase {
+    #[default]
+    Prepared,
+    Opened,
+    Waiting,
+    Committing,
+    Cancelled,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Serialize)]
+pub(crate) struct BrowserConnectorPrompt {
+    attempt_id: String,
+    host: String,
+}
+
+fn browser_failure(error: BrowserSignInError) -> BridgeFailure {
+    BridgeFailure::from(ticketd_core::Error::from(error))
+}
+
+impl BrowserConnectorOperations {
+    fn get(&self, attempt_id: Uuid) -> Result<Arc<BrowserConnectorOperation>, BridgeFailure> {
+        self.0
+            .lock()?
+            .get(&attempt_id)
+            .cloned()
+            .ok_or_else(|| browser_failure(BrowserSignInError::Timeout))
+    }
+}
+
+#[tauri::command]
+async fn prepare_plugin_connector_browser(
+    connector_id: PluginConnectorId,
+    operations: State<'_, BrowserConnectorOperations>,
+) -> Result<BrowserConnectorPrompt, BridgeFailure> {
+    let pending =
+        blocking(move || open_workspace()?.begin_plugin_connector_browser_sign_in(connector_id))
+            .await??;
+    let sign_in = Linear.prepare_browser().await.map_err(browser_failure)?;
+    let host = sign_in.host().to_owned();
+    let url = sign_in.authorization_url().to_owned();
+    let attempt_id = Uuid::new_v4();
+    let operation = Arc::new(BrowserConnectorOperation {
+        url,
+        state: Mutex::new(BrowserOperationState {
+            phase: BrowserPhase::Prepared,
+            prepared: Some((sign_in, pending)),
+        }),
+        cancelled: Notify::new(),
+    });
+    operations.0.lock()?.insert(attempt_id, operation.clone());
+
+    // Closing the window before it starts waiting still frees the listener.
+    let operations = Arc::downgrade(&operations.0);
+    let operation = Arc::downgrade(&operation);
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(180)).await;
+        let (Some(operations), Some(operation)) = (operations.upgrade(), operation.upgrade())
+        else {
+            return;
+        };
+        {
+            let Ok(mut state) = operation.state.lock() else {
+                return;
+            };
+            if !matches!(state.phase, BrowserPhase::Prepared | BrowserPhase::Opened) {
+                return;
+            }
+            state.phase = BrowserPhase::Cancelled;
+            drop(state.prepared.take());
+        }
+        if let Ok(mut operations) = operations.lock() {
+            operations.remove(&attempt_id);
+        }
+    });
+    Ok(BrowserConnectorPrompt {
+        attempt_id: attempt_id.to_string(),
+        host,
+    })
+}
+
+#[tauri::command]
+fn open_plugin_connector_browser(
+    app: AppHandle,
+    attempt_id: Uuid,
+    operations: State<'_, BrowserConnectorOperations>,
+) -> Result<(), BridgeFailure> {
+    let operation = operations.get(attempt_id)?;
+    let mut state = operation.state.lock()?;
+    if matches!(
+        state.phase,
+        BrowserPhase::Cancelled | BrowserPhase::Committing
+    ) {
+        return Err(browser_failure(BrowserSignInError::Cancelled));
+    }
+    app.opener()
+        .open_url(&operation.url, None::<&str>)
+        .map_err(|_| browser_failure(BrowserSignInError::OpenFailed))?;
+    if state.phase == BrowserPhase::Prepared {
+        state.phase = BrowserPhase::Opened;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn finish_plugin_connector_browser(
+    attempt_id: Uuid,
+    operations: State<'_, BrowserConnectorOperations>,
+) -> Result<PluginConnector, BridgeFailure> {
+    let operation = operations.get(attempt_id)?;
+    let (sign_in, pending) = {
+        let mut state = operation.state.lock()?;
+        if state.phase != BrowserPhase::Opened {
+            return Err(browser_failure(BrowserSignInError::Cancelled));
+        }
+        let prepared = state
+            .prepared
+            .take()
+            .ok_or_else(|| browser_failure(BrowserSignInError::Cancelled))?;
+        state.phase = BrowserPhase::Waiting;
+        prepared
+    };
+    let result = async {
+        let checked = tokio::select! {
+            biased;
+            _ = operation.cancelled.notified() => {
+                return Err(browser_failure(BrowserSignInError::Cancelled));
+            },
+            checked = async {
+                let grant = sign_in.finish().await.map_err(browser_failure)?;
+                Linear.check_browser(pending, grant).await.map_err(BridgeFailure::from)
+            } => checked?,
+        };
+        blocking(move || {
+            open_workspace()?.complete_plugin_connector_sign_in_if(checked, || {
+                let Ok(mut state) = operation.state.lock() else {
+                    return false;
+                };
+                if state.phase != BrowserPhase::Waiting {
+                    return false;
+                }
+                state.phase = BrowserPhase::Committing;
+                true
+            })
+        })
+        .await?
+        .map_err(BridgeFailure::from)
+    }
+    .await;
+    operations.0.lock()?.remove(&attempt_id);
+    result
+}
+
+#[tauri::command]
+fn cancel_plugin_connector_browser(
+    attempt_id: Uuid,
+    operations: State<'_, BrowserConnectorOperations>,
+) -> Result<bool, BridgeFailure> {
+    let Some(operation) = operations.0.lock()?.get(&attempt_id).cloned() else {
+        return Ok(false);
+    };
+    {
+        let mut state = operation.state.lock()?;
+        if state.phase == BrowserPhase::Committing {
+            return Ok(false);
+        }
+        state.phase = BrowserPhase::Cancelled;
+        drop(state.prepared.take());
+    }
+    operation.cancelled.notify_one();
+    operations.0.lock()?.remove(&attempt_id);
+    Ok(true)
+}
+
 command_family![
     list_plugin_connectors: blocking,
     connect_plugin_connector,
     disconnect_plugin_connector: blocking,
+    prepare_plugin_connector_browser,
+    open_plugin_connector_browser: blocking,
+    finish_plugin_connector_browser,
+    cancel_plugin_connector_browser: blocking,
 ];

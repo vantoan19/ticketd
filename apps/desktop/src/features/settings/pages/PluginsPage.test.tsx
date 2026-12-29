@@ -27,6 +27,7 @@ const github = {
   reads: "",
   asks: "",
   sign_in: "github_cli",
+  uses_browser: false,
   status: "connected",
   account: { name: "sample-user", details: "github.com" },
 };
@@ -39,7 +40,8 @@ const linear = {
   opens: "In the teams your API key opens.",
   reads: "Search, issues, comments, projects and teams.",
   asks: "Create or change issues and add comments.",
-  sign_in: "api_key",
+  sign_in: "browser_or_api_key",
+  uses_browser: false,
   status: "disconnected",
   account: null,
 };
@@ -168,3 +170,108 @@ test.each([
     await screen.findByRole("button", { name: "Connect Linear" }),
   ).toBeTruthy();
 });
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((accept, decline) => {
+    resolve = accept;
+    reject = decline;
+  });
+  return { promise, resolve, reject };
+}
+
+const browserAttempt = {
+  attempt_id: "6a145c75-1f3a-4488-a569-dbce92d2dbf5",
+  host: "sign-in.example.test",
+};
+
+test("browser sign-in discloses the discovered host, can open again, and ends in connector details", async () => {
+  const connected = { ...linear, status: "connected", uses_browser: true };
+  const result = deferred<typeof connected>();
+  vi.mocked(invoke)
+    .mockResolvedValueOnce([github, linear])
+    .mockResolvedValueOnce(browserAttempt)
+    .mockResolvedValueOnce(undefined)
+    .mockReturnValueOnce(result.promise)
+    .mockResolvedValueOnce(undefined);
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Connect Linear" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Use your browser" }));
+  expect(await screen.findByText(browserAttempt.host)).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalledWith(
+    "open_plugin_connector_browser",
+    expect.anything(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Continue in browser" }));
+  expect(await screen.findByText("Waiting for Linear")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Open again" }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenLastCalledWith("open_plugin_connector_browser", {
+      attemptId: browserAttempt.attempt_id,
+    }),
+  );
+
+  result.resolve(connected);
+  const success = within(
+    await screen.findByRole("dialog", { name: "Connected to Linear" }),
+  );
+  fireEvent.click(success.getByRole("button", { name: "Close", exact: true }));
+  expect(await screen.findByText("Browser", { exact: true })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Disconnect…" })).toBeTruthy();
+});
+
+test.each(["denied", "cancelled"])(
+  "a browser sign-in that is %s leaves the connector disconnected",
+  async (outcome) => {
+    const result = deferred<never>();
+    vi.mocked(invoke)
+      .mockResolvedValueOnce([linear])
+      .mockResolvedValueOnce(browserAttempt)
+      .mockResolvedValueOnce(undefined)
+      .mockReturnValueOnce(result.promise)
+      .mockResolvedValueOnce(true);
+    render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Connect Linear" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Use your browser" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Continue in browser" }),
+    );
+    const waiting = await screen.findByRole("dialog", {
+      name: "Waiting for Linear",
+    });
+    if (outcome === "denied") {
+      result.reject({
+        code: "browser_sign_in_denied",
+        message: "planted-provider-secret",
+      });
+      expect(
+        await screen.findByText(
+          "You or your organization declined this sign-in. Nothing was saved.",
+        ),
+      ).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Details" }));
+      expect(screen.queryByText(/planted-provider-secret/)).toBeNull();
+    }
+    fireEvent.click(within(waiting).getByRole("button", { name: "Cancel" }));
+    expect(
+      await screen.findByRole("button", { name: "Connect Linear" }),
+    ).toBeTruthy();
+    if (outcome === "cancelled") {
+      expect(invoke).toHaveBeenLastCalledWith(
+        "cancel_plugin_connector_browser",
+        {
+          attemptId: browserAttempt.attempt_id,
+        },
+      );
+      result.reject({ code: "browser_sign_in_cancelled" });
+    }
+    expect(screen.queryByRole("button", { name: "Open Linear" })).toBeNull();
+  },
+);
