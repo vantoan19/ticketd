@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::future::{Future, poll_fn};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Poll;
 
 use futures::stream::BoxStream;
@@ -49,7 +49,13 @@ impl GuardedClient {
             if let Some(call) = call
                 && let Some(write) = &self.write
             {
-                return write.start(call, &self.inventory_changed, || request.as_mut().poll(cx));
+                if call.name == write.tool {
+                    return write
+                        .start(call, &self.inventory_changed, || request.as_mut().poll(cx));
+                }
+                if !write.consume_status(call) {
+                    return Poll::Ready(Err(std::io::Error::other(changed_tool()).into()));
+                }
             }
             // A queued request must carry the original authorization to its
             // first HTTP poll, even if Stop or Disconnect arrived meanwhile.
@@ -61,7 +67,9 @@ impl GuardedClient {
                 Ok(request.as_mut().poll(cx))
             }) {
                 Ok(Ok(result)) => result,
-                Ok(Err(error)) | Err(error) => Poll::Ready(Err(std::io::Error::other(error).into())),
+                Ok(Err(error)) | Err(error) => {
+                    Poll::Ready(Err(std::io::Error::other(error).into()))
+                }
             }
         })
         .await
@@ -184,6 +192,7 @@ pub(in crate::reads) struct WriteDispatch {
     tool: &'static str,
     input: Input,
     first_effect: Mutex<DispatchState>,
+    status: Mutex<Option<(&'static str, Input)>>,
 }
 
 pub(in crate::reads) enum DispatchState {
@@ -194,7 +203,12 @@ pub(in crate::reads) enum DispatchState {
 
 impl WriteDispatch {
     pub fn new(tool: &'static str, input: Input, effect: FirstEffect) -> Self {
-        Self { tool, input, first_effect: Mutex::new(DispatchState::Waiting(effect)) }
+        Self {
+            tool,
+            input,
+            first_effect: Mutex::new(DispatchState::Waiting(effect)),
+            status: Mutex::new(None),
+        }
     }
 
     fn start<T>(
@@ -203,12 +217,22 @@ impl WriteDispatch {
         inventory_changed: &AtomicBool,
         poll: impl FnOnce() -> Poll<Result<T, HttpError>>,
     ) -> Poll<Result<T, HttpError>> {
-        let mut state = self.first_effect.lock().unwrap_or_else(PoisonError::into_inner);
-        let DispatchState::Waiting(effect) = std::mem::replace(&mut *state, DispatchState::Started) else {
-            return Poll::Ready(Err(std::io::Error::other(changed_tool()).into()));
+        let mut state = self
+            .first_effect
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let effect = match std::mem::replace(&mut *state, DispatchState::Started) {
+            DispatchState::Waiting(effect) => effect,
+            previous => {
+                *state = previous;
+                return Poll::Ready(Err(std::io::Error::other(changed_tool()).into()));
+            }
         };
-        if call.name != self.tool || call.arguments.as_ref() != Some(&self.input)
-            || call.meta.is_some() || call.input_responses.is_some() || call.request_state.is_some()
+        if call.name != self.tool
+            || call.arguments.as_ref() != Some(&self.input)
+            || call.meta.is_some()
+            || call.input_responses.is_some()
+            || call.request_state.is_some()
             || inventory_changed.load(Ordering::Acquire)
         {
             let error = changed_tool();
@@ -218,7 +242,9 @@ impl WriteDispatch {
         let mut result = None;
         let mut poll = Some(poll);
         let dispatched = effect(&mut || {
-            if !inventory_changed.load(Ordering::Acquire) && let Some(poll) = poll.take() {
+            if !inventory_changed.load(Ordering::Acquire)
+                && let Some(poll) = poll.take()
+            {
                 result = Some(poll());
             }
         });
@@ -230,14 +256,47 @@ impl WriteDispatch {
         Poll::Ready(Err(std::io::Error::other(error).into()))
     }
 
-    pub fn started(&self) -> bool {
-        matches!(*self.first_effect.lock().unwrap_or_else(PoisonError::into_inner), DispatchState::Started)
+    pub fn allow_status(&self, tool: &'static str, input: Input) -> Result<(), ReadError> {
+        let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
+        if tool == self.tool || status.is_some() {
+            return Err(changed_tool());
+        }
+        *status = Some((tool, input));
+        Ok(())
     }
 
-    pub fn rejection(&self) -> Option<ReadError> {
-        match &*self.first_effect.lock().unwrap_or_else(PoisonError::into_inner) {
-            DispatchState::Rejected(error) => Some(error.clone()),
-            _ => None,
+    fn consume_status(&self, call: &rmcp::model::CallToolRequestParams) -> bool {
+        self.status
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .is_some_and(|(tool, input)| {
+                call.name == tool
+                    && call.arguments.as_ref() == Some(&input)
+                    && call.input_responses.is_none()
+                    && call.request_state.is_none()
+            })
+    }
+
+    pub fn end_status(&self) {
+        self.status
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+    }
+
+    pub fn finish(&self) -> (bool, Option<ReadError>) {
+        let mut state = self
+            .first_effect
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match &*state {
+            DispatchState::Started => (true, None),
+            DispatchState::Rejected(error) => (false, Some(error.clone())),
+            DispatchState::Waiting(_) => {
+                *state = DispatchState::Rejected(ReadError::stopped());
+                (false, None)
+            }
         }
     }
 }

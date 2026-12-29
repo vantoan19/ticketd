@@ -10,7 +10,7 @@ use ticketd_core::{
 use super::*;
 
 impl ReadBroker {
-    fn reviewed_inventory(
+    pub(super) fn reviewed_inventory(
         &self,
         workspace: &Workspace,
         connector: &str,
@@ -20,12 +20,7 @@ impl ReadBroker {
             .get(connector)
             .map(|server| server.policy_tools(workspace))
             .unwrap_or_default();
-        inventory.extend(
-            self.changes
-                .reviewed_tools()
-                .into_iter()
-                .filter(|tool| tool.connector == connector),
-        );
+        inventory.extend(self.changes.reviewed_tools(workspace, connector));
         inventory
     }
 

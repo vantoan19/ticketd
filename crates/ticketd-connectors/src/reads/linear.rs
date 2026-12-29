@@ -23,6 +23,7 @@ use ticketd_core::connector_setup::{
     ConnectorCredential, ConnectorCredentialError, LinearCredentials,
 };
 
+use super::remote::transport::GuardedClient;
 use super::{
     Input, OpenWorkspace, PreparedRead, ReadAnswer, ReadError, ReadPermit, ReadServer, ReadTool,
 };
@@ -30,7 +31,6 @@ use crate::{
     Linear, Server, ToolKind,
     linear::{RESPONSE_LIMIT, TOOL_COUNT_LIMIT, TOOL_PAGE_LIMIT},
 };
-use super::remote::transport::GuardedClient;
 
 pub const CONNECTOR: &str = "linear";
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -91,7 +91,7 @@ pub(crate) fn is_reviewed_tool(name: &str) -> bool {
 impl KnownRead {
     fn offered(&self, input: Value) -> ReadTool {
         ReadTool {
-            connector: CONNECTOR,
+            connector: CONNECTOR.into(),
             tool: self.name,
             description: self.description,
             input,
@@ -400,7 +400,9 @@ impl ClientHandler for InventoryClient {
     }
 }
 
-pub(super) async fn inventory(line: &RunningService<RoleClient, InventoryClient>) -> Result<Vec<Tool>, Fault> {
+pub(super) async fn inventory(
+    line: &RunningService<RoleClient, InventoryClient>,
+) -> Result<Vec<Tool>, Fault> {
     let mut cursor = None;
     let mut tools = Vec::new();
     let mut bytes = 0;

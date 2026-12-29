@@ -29,7 +29,7 @@ struct SlowService {
 impl ReadServer for SlowService {
     fn tools(&self) -> Vec<ReadTool> {
         vec![ReadTool {
-            connector: "fixture",
+            connector: "fixture".into(),
             tool: "read_note",
             description: "Read one synthetic note",
             input: json!({"type": "object", "properties": {"id": {"type": "string"}}}),

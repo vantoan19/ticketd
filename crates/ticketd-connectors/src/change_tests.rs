@@ -59,7 +59,7 @@ fn error(why: &'static str) -> ReadError {
 impl DevelopmentChanges for Service {
     fn tools(&self) -> Vec<ReadTool> {
         vec![ReadTool {
-            connector: DEVELOPMENT_CONNECTOR,
+            connector: DEVELOPMENT_CONNECTOR.into(),
             tool: "update_note",
             description: "Change a fixture note",
             input: json!({"type": "object", "properties": {
@@ -871,7 +871,11 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
     let review = fixture
         .broker()
         .tool_settings(DEVELOPMENT_CONNECTOR)
-        .unwrap().into_iter().find(|tool| tool.key.tool == "update_note").unwrap().key;
+        .unwrap()
+        .into_iter()
+        .find(|tool| tool.key.tool == "update_note")
+        .unwrap()
+        .key;
     let open = |fingerprint, place: &str| NewChange {
         id: Uuid::new_v4(),
         owner: owner.clone(),
@@ -879,7 +883,7 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
         participant_id: None,
         agent_id: None,
         advice_lead_chat_id: None,
-        connector: DEVELOPMENT_CONNECTOR,
+        connector: DEVELOPMENT_CONNECTOR.into(),
         tool: "update_note",
         review: review.clone(),
         fingerprint: [fingerprint; 32],
@@ -1089,8 +1093,14 @@ async fn a_busy_workspace_does_not_lose_a_received_change_confirmation() {
     let owner = fixture.owner(&fixture.chat);
     let (locked, wait_locked) = tokio::sync::oneshot::channel();
     let (release, wait_release) = std::sync::mpsc::channel();
-    let review = fixture.broker().tool_settings(DEVELOPMENT_CONNECTOR).unwrap()
-        .into_iter().find(|tool| tool.key.tool == "update_note").unwrap().key;
+    let review = fixture
+        .broker()
+        .tool_settings(DEVELOPMENT_CONNECTOR)
+        .unwrap()
+        .into_iter()
+        .find(|tool| tool.key.tool == "update_note")
+        .unwrap()
+        .key;
     let lock = tokio::task::spawn_blocking(move || {
         let mut workspace = Workspace::open(&path).unwrap();
         let contender = NewChange {
@@ -1100,7 +1110,7 @@ async fn a_busy_workspace_does_not_lose_a_received_change_confirmation() {
             participant_id: None,
             agent_id: None,
             advice_lead_chat_id: None,
-            connector: DEVELOPMENT_CONNECTOR,
+            connector: DEVELOPMENT_CONNECTOR.into(),
             tool: "update_note",
             review,
             fingerprint: [0; 32],
@@ -1242,7 +1252,12 @@ async fn a_chat_grant_can_be_taken_back_and_never_skips_an_uncertain_place() {
             .await,
     );
     assert_eq!(first.state, CallState::Made);
-    let chosen = broker.tool_settings(DEVELOPMENT_CONNECTOR).unwrap().into_iter().find(|tool| tool.key.tool == "update_note").unwrap();
+    let chosen = broker
+        .tool_settings(DEVELOPMENT_CONNECTOR)
+        .unwrap()
+        .into_iter()
+        .find(|tool| tool.key.tool == "update_note")
+        .unwrap();
     assert_eq!(chosen.choice, ToolChoice::Allow);
     assert!(chosen.always_at.is_some());
 
@@ -1312,8 +1327,12 @@ async fn a_chat_grant_can_be_taken_back_and_never_skips_an_uncertain_place() {
     assert_eq!(blocked.state, CallState::Blocked);
     assert_eq!(fixture.sends(), 3);
     assert!(
-        broker.tool_settings(DEVELOPMENT_CONNECTOR).unwrap().into_iter()
-            .find(|tool| tool.key.tool == "update_note").unwrap()
+        broker
+            .tool_settings(DEVELOPMENT_CONNECTOR)
+            .unwrap()
+            .into_iter()
+            .find(|tool| tool.key.tool == "update_note")
+            .unwrap()
             .always_at
             .is_none()
     );
@@ -1327,7 +1346,11 @@ fn approving_an_earlier_uncertain_result_does_not_cover_a_newer_one() {
     let review = fixture
         .broker()
         .tool_settings(DEVELOPMENT_CONNECTOR)
-        .unwrap().into_iter().find(|tool| tool.key.tool == "update_note").unwrap().key;
+        .unwrap()
+        .into_iter()
+        .find(|tool| tool.key.tool == "update_note")
+        .unwrap()
+        .key;
     let mut workspace = fixture.workspace();
     let turn = workspace
         .chat(&fixture.chat)
@@ -1343,7 +1366,7 @@ fn approving_an_earlier_uncertain_result_does_not_cover_a_newer_one() {
         participant_id: None,
         agent_id: None,
         advice_lead_chat_id: None,
-        connector: DEVELOPMENT_CONNECTOR,
+        connector: DEVELOPMENT_CONNECTOR.into(),
         tool: "update_note",
         review: review.clone(),
         fingerprint: [fingerprint; 32],

@@ -27,6 +27,11 @@ pub trait RemoteConnector: Send + Sync {
         true
     }
 
+    /// Describe a hidden, read-only status check for an admitted change.
+    fn poll_change(&self, _result: &Value) -> Option<ChangePoll> {
+        None
+    }
+
     fn prepare_read(&self, tool: &str, input: Input) -> Result<PreparedRead, ReadError>;
     fn prepare_change(&self, tool: &str, input: Input) -> Result<PreparedChange, ReadError>;
     fn compare(
@@ -38,10 +43,570 @@ pub trait RemoteConnector: Send + Sync {
     /// Project an MCP complete result. A change projection may report
     /// uncertainty, for example when the service applied only part of an edit.
     fn project_read(&self, call: &PreparedRead, result: Value) -> Result<ReadAnswer, ReadError>;
-    fn project_change(&self, call: &PreparedChange, result: Value) -> Result<ReadAnswer, ReadError>;
+    fn project_change(&self, call: &PreparedChange, result: Value)
+    -> Result<ReadAnswer, ReadError>;
 
     /// Recognize provider-specific guidance in an unsuccessful read result.
     fn read_error(&self, _result: &Value) -> Option<ReadError> {
         None
+    }
+}
+
+pub struct ChangePoll {
+    pub tool: &'static str,
+    pub input: Input,
+    pub delay: Duration,
+}
+
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use reqwest::Client;
+use rmcp::{
+    RoleClient, ServiceExt,
+    model::{CallToolRequestParams, CallToolResponse, Tool},
+    service::RunningService,
+    transport::{
+        common::client_side_sse::NeverRetry,
+        streamable_http_client::{
+            StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
+        },
+    },
+};
+use serde_json::json;
+use ticketd_core::{
+    Workspace,
+    connector_calls::ReviewedConnectorTool,
+    connector_setup::{ConnectorCredential, ConnectorCredentials, ToolShape},
+};
+
+use super::{
+    OpenWorkspace, ReadPermit, ReadServer, changed_tool,
+    linear::{
+        Fault, InventoryClient, connection_changed, credential_error, discovery_timeout,
+        initialize_fault, inventory, load_credential, safe_value, service_fault, unavailable,
+        unexpected, withheld,
+    },
+};
+use crate::linear::RESPONSE_LIMIT;
+use transport::{FirstEffect, GuardedClient, WriteDispatch};
+
+const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
+
+pub(super) struct RemoteRead {
+    pub(super) adapter: Arc<dyn RemoteConnector>,
+    pub(super) workspace: Arc<OpenWorkspace>,
+    pub(super) changes_recovered: bool,
+}
+
+pub(super) struct CredentialPin {
+    pub(super) binding: Arc<ConnectorCredentials>,
+    secret: Arc<ConnectorCredential>,
+}
+
+pub(super) enum Delivery {
+    Unsent(ReadError),
+    Unconfirmed,
+    Confirmed(Option<ReadAnswer>),
+}
+
+pub(super) async fn open_line(
+    address: &str,
+    credentials: Arc<ConnectorCredentials>,
+    secret: &ConnectorCredential,
+    previous: Option<&ConnectorCredential>,
+    permit: &ReadPermit,
+    write: Option<Arc<WriteDispatch>>,
+) -> Result<(RunningService<RoleClient, InventoryClient>, Vec<Tool>), Fault> {
+    let inventory_changed = Arc::new(AtomicBool::new(false));
+    let mut config = StreamableHttpClientTransportConfig::with_uri(address.to_owned())
+        .auth_header(secret.access_token())
+        .max_json_response_size(RESPONSE_LIMIT)
+        .max_sse_event_size(RESPONSE_LIMIT)
+        .max_error_response_size(0)
+        .reinit_on_expired_session(false);
+    config.retry_config = Arc::new(NeverRetry::default());
+    let client = Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .connect_timeout(Duration::from_secs(5))
+        .build()
+        .map_err(|_| unavailable())?;
+    tokio::time::timeout(DISCOVERY_TIMEOUT, async {
+        let transport = StreamableHttpClientTransport::with_client(
+            GuardedClient {
+                client,
+                permit: permit.clone(),
+                credentials,
+                inventory_changed: inventory_changed.clone(),
+                write,
+            },
+            config,
+        );
+        let line = InventoryClient(inventory_changed.clone())
+            .serve(transport)
+            .await
+            .map_err(initialize_fault)?;
+        let tools = inventory(&line).await?;
+        if inventory_changed.load(Ordering::Acquire) {
+            return Err(changed_tool().into());
+        }
+        if !safe_value(&tools, secret, previous) {
+            return Err(withheld().into());
+        }
+        Ok((line, tools))
+    })
+    .await
+    .map_err(|_| discovery_timeout())?
+}
+
+impl RemoteRead {
+    fn selected(&self, tools: Vec<ReadTool>, checked: &[ToolShape]) -> Vec<(ReadTool, ToolShape)> {
+        let id = self.adapter.id();
+        tools
+            .into_iter()
+            .filter_map(|tool| {
+                let kind = self.adapter.kind(tool.tool);
+                if tool.connector != id.as_str() {
+                    return None;
+                }
+                let schema = checked
+                    .iter()
+                    .find(|saved| saved.name == tool.tool && saved.kind == kind)?;
+                self.adapter
+                    .supports(tool.tool, &schema.input)
+                    .then(|| (tool, schema.clone()))
+            })
+            .collect()
+    }
+
+    fn policy(&self, workspace: &Workspace, tools: Vec<ReadTool>) -> Vec<ReviewedConnectorTool> {
+        let Ok(Some(checked)) =
+            workspace.connector_tool_inventory(self.adapter.id(), self.adapter.address())
+        else {
+            return Vec::new();
+        };
+        self.selected(tools, &checked)
+            .into_iter()
+            .map(|(tool, schema)| {
+                ReviewedConnectorTool::new(
+                    &tool.connector,
+                    tool.tool,
+                    tool.description,
+                    schema.kind,
+                    &json!({"input": schema.input, "output": schema.output}),
+                )
+            })
+            .collect()
+    }
+
+    pub(super) fn change_policy(&self, workspace: &Workspace) -> Vec<ReviewedConnectorTool> {
+        self.policy(workspace, self.adapter.change_tools())
+    }
+
+    async fn credentials(&self) -> Result<Arc<ConnectorCredentials>, ReadError> {
+        let workspace = self.workspace.clone();
+        let id = self.adapter.id();
+        let address = self.adapter.address().to_owned();
+        tokio::task::spawn_blocking(move || {
+            let workspace = workspace().map_err(|_| unavailable())?;
+            workspace
+                .read(|current| Ok(current.connector_credentials(id, &address)))
+                .map_err(|_| unavailable())?
+                .map(Arc::new)
+                .map_err(credential_error)
+        })
+        .await
+        .map_err(|_| unavailable())?
+    }
+
+    fn live(
+        &self,
+        tools: Vec<ReadTool>,
+        binding: &ConnectorCredentials,
+        inventory: &[Tool],
+    ) -> Vec<(ReadTool, ToolShape)> {
+        self.selected(tools, binding.tools())
+            .into_iter()
+            .filter(|(tool, saved)| {
+                let mut matching = inventory.iter().filter(|actual| actual.name == tool.tool);
+                let Some(actual) = matching.next() else {
+                    return false;
+                };
+                let read_only = actual
+                    .annotations
+                    .as_ref()
+                    .and_then(|hints| hints.read_only_hint);
+                matching.next().is_none()
+                    && !(saved.kind == ToolKind::Read && read_only == Some(false))
+                    && saved.input.as_object() == Some(actual.input_schema.as_ref())
+                    && saved.output.as_ref().and_then(Value::as_object)
+                        == actual.output_schema.as_deref()
+            })
+            .collect()
+    }
+
+    pub(super) async fn pin_change(
+        &self,
+        tool: &str,
+        call: &PreparedChange,
+    ) -> Result<CredentialPin, ReadError> {
+        let binding = self.credentials().await?;
+        let secret = load_credential(binding.clone(), None).await?;
+        if !safe_value(
+            &(
+                &call.input,
+                &call.place,
+                &call.target,
+                &call.action,
+                &call.preview,
+            ),
+            &secret,
+            None,
+        ) {
+            return Err(withheld());
+        }
+        let schema = self
+            .selected(self.adapter.change_tools(), binding.tools())
+            .into_iter()
+            .find(|(entry, _)| entry.tool == tool)
+            .ok_or_else(changed_tool)?
+            .1;
+        let input = call.input.clone();
+        tokio::task::spawn_blocking(move || validate_input(&schema.input, &input))
+            .await
+            .map_err(|_| unavailable())??;
+        Ok(CredentialPin { binding, secret })
+    }
+
+    pub(super) async fn write(
+        &self,
+        tool: &'static str,
+        call: PreparedChange,
+        permit: ReadPermit,
+        pin: CredentialPin,
+        effect: FirstEffect,
+    ) -> Delivery {
+        let write = Arc::new(WriteDispatch::new(tool, call.input.clone(), effect));
+        let (line, inventory) = match open_line(
+            self.adapter.address(),
+            pin.binding.clone(),
+            &pin.secret,
+            None,
+            &permit,
+            Some(write.clone()),
+        )
+        .await
+        {
+            Ok(line) => line,
+            Err(error) => return Delivery::Unsent(error.guidance()),
+        };
+        if !self
+            .live(self.adapter.change_tools(), &pin.binding, &inventory)
+            .iter()
+            .any(|(candidate, _)| candidate.tool == tool)
+        {
+            return Delivery::Unsent(changed_tool());
+        }
+        let deadline = tokio::time::Instant::now() + super::READ_DEADLINE;
+        let result =
+            tokio::time::timeout_at(deadline, call_once(&line, tool, call.input.clone())).await;
+        let (started, rejected) = write.finish();
+        if !started {
+            return Delivery::Unsent(rejected.unwrap_or_else(unavailable));
+        }
+        let Ok(Ok(mut value)) = result else {
+            return Delivery::Unconfirmed;
+        };
+        let mut remaining_polls = 20;
+        while safe_value(&value, &pin.secret, None)
+            && let Some(poll) = self.adapter.poll_change(&value)
+        {
+            if remaining_polls == 0 || poll.tool == tool {
+                return Delivery::Unconfirmed;
+            }
+            remaining_polls -= 1;
+            let saved = pin
+                .binding
+                .tools()
+                .iter()
+                .find(|saved| saved.name == poll.tool && saved.kind == ToolKind::Read);
+            let live = inventory.iter().find(|actual| actual.name == poll.tool);
+            let (Some(saved), Some(live)) = (saved, live) else {
+                return Delivery::Unconfirmed;
+            };
+            if saved.input.as_object() != Some(live.input_schema.as_ref())
+                || saved.output.as_ref().and_then(Value::as_object) != live.output_schema.as_deref()
+                || live
+                    .annotations
+                    .as_ref()
+                    .and_then(|hints| hints.read_only_hint)
+                    == Some(false)
+                || inventory
+                    .iter()
+                    .filter(|actual| actual.name == poll.tool)
+                    .count()
+                    != 1
+                || !safe_value(&poll.input, &pin.secret, None)
+                || !self.adapter.supports(poll.tool, &saved.input)
+            {
+                return Delivery::Unconfirmed;
+            }
+            let schema = saved.input.clone();
+            let input = poll.input.clone();
+            let next = async {
+                tokio::task::spawn_blocking(move || validate_input(&schema, &input))
+                    .await
+                    .map_err(|_| unavailable())??;
+                tokio::time::sleep(poll.delay.max(Duration::from_secs(1))).await;
+                write.allow_status(poll.tool, poll.input.clone())?;
+                call_once(&line, poll.tool, poll.input).await
+            };
+            let response = tokio::time::timeout_at(deadline, next).await;
+            write.end_status();
+            let Ok(Ok(response)) = response else {
+                return Delivery::Unconfirmed;
+            };
+            value = response;
+        }
+        let safe = safe_value(&value, &pin.secret, None);
+        match self.adapter.project_change(&call, value) {
+            Ok(answer) if safe && safe_answer(&answer, &pin.secret, None) => {
+                Delivery::Confirmed(Some(answer))
+            }
+            Ok(_) => Delivery::Confirmed(None),
+            Err(_) => Delivery::Unconfirmed,
+        }
+    }
+
+    async fn attempt_read(
+        &self,
+        pin: &CredentialPin,
+        previous: Option<&ConnectorCredential>,
+        permit: &ReadPermit,
+        call: Option<&PreparedRead>,
+    ) -> Result<ResultOfRead, Fault> {
+        let (line, inventory) = open_line(
+            self.adapter.address(),
+            pin.binding.clone(),
+            &pin.secret,
+            previous,
+            permit,
+            None,
+        )
+        .await?;
+        let offered = if call.is_none() {
+            self.searchable_tools()
+        } else {
+            self.tools()
+        };
+        let tools = self.live(offered, &pin.binding, &inventory);
+        let Some(call) = call else {
+            return Ok(ResultOfRead::Tools(
+                tools.into_iter().map(|(tool, _)| tool).collect(),
+            ));
+        };
+        let schema = tools
+            .into_iter()
+            .find(|(entry, _)| entry.tool == call.tool)
+            .ok_or_else(changed_tool)?
+            .1;
+        if !safe_value(&call.input, &pin.secret, previous) {
+            return Err(withheld().into());
+        }
+        let input = call.input.clone();
+        tokio::task::spawn_blocking(move || validate_input(&schema.input, &input))
+            .await
+            .map_err(|_| unavailable())??;
+        let response = line
+            .call_tool_once(
+                CallToolRequestParams::new(call.tool).with_arguments(call.input.clone()),
+            )
+            .await
+            .map_err(service_fault)?;
+        permit.check()?;
+        pin.binding
+            .check_current()
+            .map_err(|_| connection_changed())?;
+        let CallToolResponse::Complete(response) = response else {
+            return Err(unexpected().into());
+        };
+        let failed = response.is_error == Some(true);
+        let response = serde_json::to_value(response).map_err(|_| unexpected())?;
+        if !safe_value(&response, &pin.secret, previous) {
+            return Err(withheld().into());
+        }
+        if failed {
+            return Err(self
+                .adapter
+                .read_error(&response)
+                .unwrap_or_else(|| ReadError {
+                    code: "service_refused",
+                    why: "The service could not complete this read.".into(),
+                    next: "Check the inputs and the signed-in account’s access to the item.",
+                })
+                .into());
+        }
+        let answer = self.adapter.project_read(call, response)?;
+        if !safe_answer(&answer, &pin.secret, previous) {
+            return Err(withheld().into());
+        }
+        Ok(ResultOfRead::Answer(answer))
+    }
+
+    async fn run_read(
+        &self,
+        permit: &ReadPermit,
+        call: Option<&PreparedRead>,
+    ) -> Result<ResultOfRead, ReadError> {
+        permit.check()?;
+        let binding = self.credentials().await?;
+        let first = CredentialPin {
+            secret: load_credential(binding.clone(), None).await?,
+            binding: binding.clone(),
+        };
+        let refused = match self.attempt_read(&first, None, permit, call).await {
+            Err(Fault::Unauthorized) => Some(first.secret.clone()),
+            Err(Fault::SessionEnded) => None,
+            other => return other.map_err(Fault::guidance),
+        };
+        permit.check()?;
+        let retry = CredentialPin {
+            secret: load_credential(binding.clone(), refused).await?,
+            binding,
+        };
+        self.attempt_read(&retry, Some(&first.secret), permit, call)
+            .await
+            .map_err(Fault::guidance)
+    }
+}
+
+async fn call_once(
+    line: &RunningService<RoleClient, InventoryClient>,
+    tool: &'static str,
+    input: Input,
+) -> Result<Value, ReadError> {
+    let result = line
+        .call_tool_once(CallToolRequestParams::new(tool).with_arguments(input))
+        .await
+        .map_err(|error| service_fault(error).guidance())?;
+    let CallToolResponse::Complete(response) = result else {
+        return Err(unexpected());
+    };
+    if response.is_error == Some(true) {
+        return Err(unexpected());
+    }
+    serde_json::to_value(response).map_err(|_| unexpected())
+}
+
+enum ResultOfRead {
+    Answer(ReadAnswer),
+    Tools(Vec<ReadTool>),
+}
+
+fn validate_input(schema: &Value, input: &Input) -> Result<(), ReadError> {
+    if jsonschema::validator_for(schema)
+        .map_err(|_| changed_tool())?
+        .is_valid(&Value::Object(input.clone()))
+    {
+        Ok(())
+    } else {
+        Err(ReadError::invalid(
+            "The input does not match the reviewed tool schema.",
+        ))
+    }
+}
+
+fn safe_answer(
+    answer: &ReadAnswer,
+    secret: &ConnectorCredential,
+    previous: Option<&ConnectorCredential>,
+) -> bool {
+    safe_value(
+        &(&answer.text, &answer.link, &answer.target),
+        secret,
+        previous,
+    )
+}
+
+impl ReadServer for RemoteRead {
+    fn tools(&self) -> Vec<ReadTool> {
+        self.adapter.read_tools()
+    }
+
+    fn searchable_tools(&self) -> Vec<ReadTool> {
+        let mut tools = self.tools();
+        if self.changes_recovered {
+            tools.extend(self.adapter.change_tools());
+        }
+        tools
+    }
+
+    fn policy_tools(&self, workspace: &Workspace) -> Vec<ReviewedConnectorTool> {
+        self.policy(workspace, self.tools())
+    }
+
+    fn validate_policy_input(
+        &self,
+        workspace: &Workspace,
+        input: &Input,
+        tool: &str,
+    ) -> Result<(), ReadError> {
+        let inventory = workspace
+            .connector_tool_inventory(self.adapter.id(), self.adapter.address())
+            .map_err(|_| unavailable())?
+            .unwrap_or_default();
+        let entry = inventory
+            .iter()
+            .find(|schema| schema.kind == ToolKind::Read && schema.name == tool)
+            .ok_or_else(changed_tool)?;
+        validate_input(&entry.input, input)?;
+        Ok(())
+    }
+
+    fn unavailable_policy(&self, workspace: &Workspace) -> ReadError {
+        match workspace.connector_credentials(self.adapter.id(), self.adapter.address()) {
+            Ok(_) => changed_tool(),
+            Err(error) => credential_error(error),
+        }
+    }
+
+    fn discover<'a>(
+        &'a self,
+        permit: &'a ReadPermit,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<ReadTool>, ReadError>> + Send + 'a>> {
+        Box::pin(async move {
+            match self.run_read(permit, None).await {
+                Ok(ResultOfRead::Tools(tools)) => Ok(tools),
+                Err(error) if error.code == "disconnected" => Ok(Vec::new()),
+                Err(error) => Err(error),
+                Ok(ResultOfRead::Answer(_)) => Err(unexpected()),
+            }
+        })
+    }
+
+    fn prepare(&self, tool: &str, input: Input) -> Result<PreparedRead, ReadError> {
+        self.adapter.prepare_read(tool, input)
+    }
+
+    fn read<'a>(
+        &'a self,
+        call: &'a PreparedRead,
+        permit: &'a ReadPermit,
+    ) -> Pin<Box<dyn Future<Output = Result<ReadAnswer, ReadError>> + Send + 'a>> {
+        Box::pin(async move {
+            match self.run_read(permit, Some(call)).await? {
+                ResultOfRead::Answer(answer) => Ok(answer),
+                ResultOfRead::Tools(_) => Err(unexpected()),
+            }
+        })
     }
 }

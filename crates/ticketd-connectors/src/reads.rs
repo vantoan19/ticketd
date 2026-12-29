@@ -130,7 +130,7 @@ impl ReadPermit {
 
 #[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct ReadTool {
-    pub connector: &'static str,
+    pub connector: Cow<'static, str>,
     pub tool: &'static str,
     pub description: &'static str,
     pub input: Value,
@@ -139,7 +139,7 @@ pub struct ReadTool {
 impl ReadTool {
     fn reviewed(&self, kind: ToolKind) -> ReviewedConnectorTool {
         ReviewedConnectorTool::new(
-            self.connector,
+            &self.connector,
             self.tool,
             self.description,
             kind,
@@ -152,6 +152,10 @@ impl ReadTool {
 /// The adapter validates and canonicalizes the input before the broker admits it.
 pub trait ReadServer: Send + Sync {
     fn tools(&self) -> Vec<ReadTool>;
+
+    fn searchable_tools(&self) -> Vec<ReadTool> {
+        self.tools()
+    }
 
     fn policy_tools(&self, _: &ticketd_core::Workspace) -> Vec<ReviewedConnectorTool> {
         self.tools()
@@ -384,9 +388,9 @@ pub struct ResultReceipt {
 
 pub struct ReadBroker {
     open_workspace: Arc<OpenWorkspace>,
-    servers: HashMap<&'static str, Arc<dyn ReadServer>>,
+    servers: HashMap<String, Arc<dyn ReadServer>>,
     calls: Mutex<Calls>,
-    lanes: HashMap<&'static str, Arc<Semaphore>>,
+    lanes: HashMap<String, Arc<Semaphore>>,
     shutdown: watch::Sender<bool>,
     changes: changes::Changes,
 }
@@ -398,11 +402,14 @@ impl ReadBroker {
     ) -> Self {
         let lanes = servers
             .keys()
-            .map(|id| (*id, Arc::new(Semaphore::new(4))))
+            .map(|id| ((*id).into(), Arc::new(Semaphore::new(4))))
             .collect();
         Self {
             open_workspace,
-            servers,
+            servers: servers
+                .into_iter()
+                .map(|(id, server)| (id.into(), server))
+                .collect(),
             calls: Mutex::default(),
             lanes,
             shutdown: watch::channel(false).0,
@@ -492,7 +499,7 @@ impl ReadBroker {
         let mut discoveries = tokio::task::JoinSet::new();
         for server in self.servers.values() {
             if !server
-                .tools()
+                .searchable_tools()
                 .iter()
                 .any(|tool| matches_query(tool, &query) > 0 || query.is_empty())
             {
@@ -504,7 +511,7 @@ impl ReadBroker {
         }
         let mut matches: Vec<_> = self
             .changes
-            .tools()
+            .development_tools()
             .into_iter()
             .filter_map(|tool| {
                 let score = matches_query(&tool, &query);
@@ -533,7 +540,7 @@ impl ReadBroker {
         matches.sort_by(|(left, a), (right, b)| {
             right
                 .cmp(left)
-                .then_with(|| (a.connector, a.tool).cmp(&(b.connector, b.tool)))
+                .then_with(|| (a.connector.as_ref(), a.tool).cmp(&(b.connector.as_ref(), b.tool)))
         });
         if !query.is_empty() {
             matches.truncate(10);
@@ -569,16 +576,10 @@ impl ReadBroker {
             );
         }
         let canonical = connector.trim().to_ascii_lowercase();
-        if canonical == ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR
-            && let Some(shape) = self
-                .changes
-                .tools()
-                .into_iter()
-                .find(|shape| shape.tool == tool.trim())
-        {
+        if let Some(shape) = self.changes.shape(&canonical, tool.trim()) {
             return self.change(admission, shape, id, input, set, again).await;
         }
-        let Some((&connector, server)) = self.servers.get_key_value(canonical.as_str()) else {
+        let Some((connector, server)) = self.servers.get_key_value(canonical.as_str()) else {
             return AppReply::error(
                 "unknown_connector",
                 "This connector is unavailable. Run ticketd connector tools to find an available tool.",
@@ -588,7 +589,7 @@ impl ReadBroker {
         let Some(shape) = server
             .tools()
             .into_iter()
-            .find(|entry| entry.connector == connector && entry.tool == tool)
+            .find(|entry| entry.connector == connector.as_str() && entry.tool == tool)
         else {
             return reply(
                 CallOutcome::failed(
@@ -746,7 +747,7 @@ impl ReadBroker {
         self.wait(result, id, 0, &admission).await
     }
 
-    async fn run_read(&self, work: ReadWork) {
+    async fn run_read(self: &Arc<Self>, work: ReadWork) {
         let ReadWork {
             admission,
             id,
@@ -803,7 +804,7 @@ impl ReadBroker {
             started_at,
             step: CallStep {
                 blocked: outcome.state == CallState::Blocked,
-                connector: shape.connector.into(),
+                connector: shape.connector.into_owned(),
                 tool: prepared.tool.into(),
                 target,
                 why: outcome.error.as_ref().map(|error| error.why.to_string()),
@@ -837,7 +838,7 @@ impl ReadBroker {
     }
 
     async fn authorize_read(
-        &self,
+        self: &Arc<Self>,
         admission: &ReadAdmission,
         server: &Arc<dyn ReadServer>,
         tool: &ReadTool,
@@ -848,18 +849,20 @@ impl ReadBroker {
         let store = self.open_workspace.clone();
         let caller = admission.caller.clone();
         let server_snapshot = server.clone();
+        let broker = self.clone();
         let name = tool.tool;
-        let connector = tool.connector;
+        let connector = tool.connector.clone();
+        let connector_name = connector.clone();
         let input = call.input.clone();
         let (setting, shape, asker) = tokio::task::spawn_blocking(move || {
             let mut workspace = store().map_err(|_| ReadError::stopped())?;
-            let inventory = server_snapshot.policy_tools(&workspace);
+            let inventory = broker.reviewed_inventory(&workspace, &connector);
             let mut settings = workspace
-                .review_connector_tools(connector, &inventory)
+                .review_connector_tools(&connector, &inventory)
                 .map_err(|_| ReadError::stopped())?;
             let shape = inventory
                 .into_iter()
-                .find(|shape| shape.tool == name)
+                .find(|shape| shape.tool == name && shape.kind == ToolKind::Read)
                 .ok_or_else(|| server_snapshot.unavailable_policy(&workspace))?;
             let setting = settings
                 .drain(..)
@@ -885,7 +888,7 @@ impl ReadBroker {
                 let approval = ConnectorApproval {
                     call_id: id,
                     asker,
-                    service: match connector {
+                    service: match connector_name.as_ref() {
                         linear::CONNECTOR => "Linear",
                         _ => connector,
                     }

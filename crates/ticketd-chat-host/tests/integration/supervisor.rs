@@ -2075,7 +2075,8 @@ async fn stop_during_a_pending_submission_interrupts_its_turn_and_keeps_unsent_i
 #[tokio::test(start_paused = true)]
 async fn a_late_connector_outcome_rides_the_next_person_input_once() {
     use ticketd_core::connector_calls::{
-        ChangeEnd, ChangeOwner, ChangeStart, DEVELOPMENT_CONNECTOR, NewChange, ReviewedConnectorTool,
+        ChangeEnd, ChangeOwner, ChangeStart, DEVELOPMENT_CONNECTOR, NewChange,
+        ReviewedConnectorTool,
     };
 
     let f = Fixture::new(FakeAdapter::codex());
@@ -2083,10 +2084,17 @@ async fn a_late_connector_outcome_rides_the_next_person_input_once() {
     f.wait_for_submissions(1).await;
     let mut core = f.core();
     let tool = ReviewedConnectorTool::new(
-        DEVELOPMENT_CONNECTOR, "update_note", "Update note",
-        ticketd_core::connector_setup::ToolKind::Change, &serde_json::json!({}),
+        DEVELOPMENT_CONNECTOR,
+        "update_note",
+        "Update note",
+        ticketd_core::connector_setup::ToolKind::Change,
+        &serde_json::json!({}),
     );
-    let review = core.review_connector_tools(DEVELOPMENT_CONNECTOR, &[tool]).unwrap().remove(0).key;
+    let review = core
+        .review_connector_tools(DEVELOPMENT_CONNECTOR, &[tool])
+        .unwrap()
+        .remove(0)
+        .key;
     let outcome = NewChange {
         id: uuid::Uuid::new_v4(),
         owner: ChangeOwner {
@@ -2098,7 +2106,7 @@ async fn a_late_connector_outcome_rides_the_next_person_input_once() {
         participant_id: None,
         agent_id: None,
         advice_lead_chat_id: None,
-        connector: DEVELOPMENT_CONNECTOR,
+        connector: DEVELOPMENT_CONNECTOR.into(),
         tool: "update_note",
         review,
         fingerprint: [1; 32],
@@ -2107,7 +2115,8 @@ async fn a_late_connector_outcome_rides_the_next_person_input_once() {
         again: false,
     };
     assert!(matches!(
-        core.open_connector_change(&outcome, false, || true).unwrap(),
+        core.open_connector_change(&outcome, false, || true)
+            .unwrap(),
         ChangeStart::Opened { .. }
     ));
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
