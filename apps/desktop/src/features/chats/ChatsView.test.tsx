@@ -4944,12 +4944,13 @@ test("a finished turn's record changes are one receipt row under it, whose more 
           },
           { kind: "update", reference: "T-12", excerpt: "Limiter is in" },
           { kind: "document", document_id: "d9", title: "Reset email copy" },
+          { kind: "update", reference: "T-14", excerpt: "Rollout ready" },
         ],
       }),
     ]),
   );
   // Outside the folded turn: two sentences whose references open, then 1 more.
-  expect(screen.queryByRole("group", { name: "Changed 2 records" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Changed 3 records" })).toBeNull();
   expect(screen.getAllByRole("button", { name: "T-12" })).toHaveLength(2);
   expect(document.querySelector(".chat-records-items")?.textContent).toBe(
     "Moved T-12 to In review · Posted an update on T-12",
@@ -4958,7 +4959,7 @@ test("a finished turn's record changes are one receipt row under it, whose more 
   // The turn's fold opens directly at one level: no nested stretch row.
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
   expect(
-    screen.getByRole("group", { name: "Changed 2 records" }).textContent,
+    screen.getByRole("group", { name: "Changed 3 records" }).textContent,
   ).toContain("Created the Document Reset email copy");
 });
 
@@ -4975,18 +4976,19 @@ test("more keeps the turn's fold open with all record changes revealed when alre
           { kind: "update", reference: "T-12", excerpt: "Limiter is in" },
           { kind: "update", reference: "T-13", excerpt: "Tests pass" },
           { kind: "document", document_id: "d9", title: "Reset email copy" },
+          { kind: "update", reference: "T-14", excerpt: "Rollout ready" },
         ],
       }),
     ]),
   );
-  fireEvent.click(button("Changed 3 records"));
+  fireEvent.click(button("Changed 4 records"));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
   expect(
-    screen.getByRole("group", { name: "Changed 3 records" }).textContent,
+    screen.getByRole("group", { name: "Changed 4 records" }).textContent,
   ).toContain("Created the Document Reset email copy");
   fireEvent.click(button("1 more"));
   expect(
-    screen.getByRole("group", { name: "Changed 3 records" }).textContent,
+    screen.getByRole("group", { name: "Changed 4 records" }).textContent,
   ).toContain("Created the Document Reset email copy");
 });
 

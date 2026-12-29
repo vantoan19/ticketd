@@ -35,6 +35,7 @@ import { fileTabTitle, type OpenChatFile } from "./chat-file-tabs";
 import type { ChangedFile, PlanStep, ItemOf } from "@/features/chats/client";
 import { duration } from "@/features/chats/model";
 import { useTranscriptDetail } from "@/features/chats/transcript-detail";
+import { useReading } from "@/features/chats/use-transcript-scroll";
 import { PathText } from "@/features/chats/FileName";
 import {
   currentStep,
@@ -75,6 +76,7 @@ function useNow(running: boolean) {
 
 export function ReasoningRow({ item }: { item: ItemOf<"reasoning"> }) {
   const detail = useTranscriptDetail();
+  const reading = useReading();
   const [toggled, setToggled] = useState<boolean>();
   const open = toggled ?? detail === "verbose";
   const id = useId();
@@ -114,7 +116,10 @@ export function ReasoningRow({ item }: { item: ItemOf<"reasoning"> }) {
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         aria-label={words.label}
-        onClick={() => setToggled(!open)}
+        onClick={(event) => {
+          reading.keep(event.currentTarget, open ? undefined : id);
+          setToggled(!open);
+        }}
       >
         {line}
         <Chevron open={open} />
@@ -325,11 +330,13 @@ export function FileRow({
   reportId,
   onOpen,
   onPreview,
+  summary = false,
 }: {
   file: ChangedFile;
   reportId: string;
   onOpen: (path: string) => Promise<void>;
   onPreview?: OpenChatFile | undefined;
+  summary?: boolean;
 }) {
   const [failure, setFailure] = useState("");
   const { copied, copy } = useCopy();
@@ -337,11 +344,15 @@ export function FileRow({
   const kind = file.confirmed ? fileKind(file) : null;
   const words = (
     <>
-      <File size={16} aria-hidden />
+      {summary ? (
+        <FileDiff size={16} aria-hidden />
+      ) : (
+        <File size={16} aria-hidden />
+      )}
       <span className="chat-file-path">
-        <PathText path={file.path} />
+        {summary ? fileTabTitle(file.path) : <PathText path={file.path} />}
       </span>
-      {kind && (
+      {kind && !summary && (
         <span
           className="chat-file-kind"
           {...(file.from && { title: `Renamed from ${file.from}` })}
@@ -450,6 +461,22 @@ export function FilesSummary({
   const [all, setAll] = useState(false);
   const id = useId();
   if (item.state === "running" || item.files.length === 0) return null;
+  const [onlyFile] = item.files;
+  if (item.files.length === 1 && onlyFile && onPreview && !commandEdits) {
+    return (
+      <div className="chat-files" data-single="">
+        <ul className="chat-file-list" aria-label="Changed files">
+          <FileRow
+            file={onlyFile}
+            summary
+            reportId={item.id}
+            onOpen={onOpen}
+            onPreview={onPreview}
+          />
+        </ul>
+      </div>
+    );
+  }
   const summary = filesSummary(item.files);
   const shown = all ? item.files : item.files.slice(0, FIRST_FILES);
   const more = item.files.length - shown.length;
@@ -467,15 +494,12 @@ export function FilesSummary({
         </span>
         <span className="chat-step-words">
           <span className="chat-files-summary-label">{summary.text}</span>
-          {summary.counts && (
-            <>
-              <span aria-hidden> · </span>
-              <span className="chat-file-counts">{summary.counts}</span>
-            </>
-          )}
           {summary.unconfirmed && <> · {summary.unconfirmed}</>}
         </span>
         <Chevron open={open} />
+        {summary.counts && (
+          <span className="chat-file-counts">{summary.counts}</span>
+        )}
       </button>
       {open && (
         <div id={id}>

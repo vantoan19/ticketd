@@ -751,11 +751,11 @@ test("expands edit inline diff sub-cards with typographic minus and single-row w
   expect(editStepRow.textContent).not.toContain("+56 -13");
 
   fireEvent.click(previewEditStep);
-  expect(
-    await screen.findByRole("region", {
-      name: "Unified diff for src/storage.rs",
-    }),
-  ).toBeTruthy();
+  const inlineDiff = await screen.findByRole("region", {
+    name: "Unified diff for src/storage.rs",
+  });
+  expect(within(inlineDiff).getAllByText("40")).toHaveLength(2);
+  expect(within(inlineDiff).getByText("41")).toBeTruthy();
   const detailRegion =
     document.querySelector(".step-detail-box")!.parentElement!;
   expect(
@@ -784,7 +784,7 @@ test("expands edit inline diff sub-cards with typographic minus and single-row w
   ).toBeTruthy();
 });
 
-test("turn actions bar offers Copy, Save as Document, and Quote alongside flat ReceiptRow", async () => {
+test("turn actions bar offers Copy, Save as Document, and Quote alongside the ticket result", async () => {
   clearQuoteDrafts();
   try {
     await open({
@@ -814,8 +814,7 @@ test("turn actions bar offers Copy, Save as Document, and Quote alongside flat R
       ],
     });
 
-    const receiptRow = document.querySelector(".chat-records");
-    expect(receiptRow?.textContent).toContain("Moved T-UB717 to Done");
+    expect(screen.getByText("In progress → Done")).toBeTruthy();
 
     const bar = document.querySelector(".turn-actions-bar");
     expect(bar).not.toBeNull();
@@ -1046,7 +1045,7 @@ test("StepDetail reports fileDiff rejections, notes baseline_missing and binary 
   ).toHaveLength(2);
 });
 
-test("renders compact WorkspaceEntityCard alongside ReceiptRow and opens ChatTicketPane in inspector", async () => {
+test("opens the exact ticket from the compact result row in the Chat inspector", async () => {
   const client = createMockChatClient({
     chats: [
       {
@@ -1103,16 +1102,10 @@ test("renders compact WorkspaceEntityCard alongside ReceiptRow and opens ChatTic
   fireEvent.click(await screen.findByRole("button", { name: /^Receipt Card/ }));
   await screen.findByRole("heading", { name: "Receipt Card" });
 
-  const recordsRow = document.querySelector(".chat-records");
-  expect(recordsRow?.textContent).toContain("Moved T-UB692 to In review");
-
-  const card = document.querySelector(".chat-records-group .rich-entity-card");
-  expect(card).not.toBeNull();
-  expect(
-    within(card as HTMLElement).getByText("Guard dev workspace DB"),
-  ).toBeTruthy();
-
-  fireEvent.click(screen.getByRole("button", { name: "Open T-UB692" }));
+  const card = screen.getByRole("button", { name: "Open T-UB692" });
+  expect(within(card).getByText("Guard dev workspace DB")).toBeTruthy();
+  expect(within(card).getByText("Todo → In review")).toBeTruthy();
+  fireEvent.click(card);
   const panel = await screen.findByRole("complementary", {
     name: "Tabs",
   });
@@ -1347,13 +1340,12 @@ test("T-AX238: assistant turn with git commit step renders Commit Receipt Card, 
   await screen.findByRole("heading", { name: "Git Commit Card Chat" });
 
   const card = await screen.findByRole("article", { name: "Commit a4f2c91" });
-  expect(within(card).getByText("a4f2c91").className).toContain("git-sha-pill");
-  expect(within(card).getByText("perf: enable WAL checkpoint")).toBeTruthy();
+  const commit = within(card).getByRole("button", {
+    name: /perf: enable WAL checkpoint.*a4f2c91.*\+42.*−8/,
+    expanded: false,
+  });
+  fireEvent.click(commit);
   expect(within(card).getByText("↑1")).toBeTruthy();
-  expect(card.querySelector(".git-commit-meta")?.textContent).toBe(
-    "1 file +42 \u22128",
-  );
-  expect(card.querySelector('[data-slot="status-dot"]')).toBeTruthy();
   expect(within(card).getByText(/passed/)).toBeTruthy();
 
   fireEvent.click(within(card).getByRole("button", { name: "Open PR ↗" }));
@@ -1741,8 +1733,10 @@ test("finished turn summary line uses harness name, counts failed sub-agents in 
     ).toBeTruthy();
 
     // Exact turn order: summary line -> answer -> changed files -> record changes -> actions.
-    const filesEl = screen.getByRole("button", { name: /1 file changed/ });
-    const recordsEl = document.querySelector(".chat-records")!;
+    const filesEl = screen.getByRole("button", {
+      name: /Preview Edited src\/retry\.ts/,
+    });
+    const recordsEl = screen.getByRole("button", { name: "Open T-UB956" });
     const actionsEl = document.querySelector(".turn-actions-bar")!;
     const follows = (a: Element, b: Element) =>
       Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);

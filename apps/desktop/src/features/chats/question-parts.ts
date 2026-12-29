@@ -23,15 +23,3 @@ export function openPart(parts: RequestPart[], draft: PartsDraft | undefined) {
     parts[0]
   );
 }
-
-/** How many parts are answered and folded away. */
-export function answeredCount(
-  parts: RequestPart[],
-  draft: PartsDraft | undefined,
-) {
-  const open = openPart(parts, draft);
-  return parts.filter(
-    (part) =>
-      part !== open && partValues(part, partDraft(draft, part.id)).length,
-  ).length;
-}

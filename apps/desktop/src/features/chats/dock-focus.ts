@@ -1,8 +1,6 @@
 /** Arrow navigation starts at Allow once in a split approval. Number keys use the request's supplied order. */
 export function requestChoices(root: HTMLElement) {
-  const choices = [
-    ...root.querySelectorAll<HTMLButtonElement>("[data-choice]"),
-  ];
+  const choices = [...root.querySelectorAll<HTMLElement>("[data-choice]")];
   const primary = choices.find((choice) =>
     choice.hasAttribute("data-approval-primary"),
   );

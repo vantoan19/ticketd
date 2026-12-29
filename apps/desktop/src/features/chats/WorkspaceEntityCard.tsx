@@ -1,6 +1,7 @@
 import { useContext } from "react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
+import { Tooltip } from "@/components/ui/tooltip";
 import { Reference } from "@/components/ui/reference";
 import { SentLinksContext } from "@/features/chats/files";
 import type { Gone } from "@/features/chats/client";
@@ -27,6 +28,7 @@ export type WorkspaceEntityCardProps = {
   onOpen?:
     ((reference: string, options?: RecordClickOptions) => void) | undefined;
   className?: string | undefined;
+  row?: boolean | undefined;
 };
 
 function WorkspaceEntityCardView({
@@ -39,12 +41,52 @@ function WorkspaceEntityCardView({
   gone,
   onOpen,
   className,
+  row,
 }: WorkspaceEntityCardProps) {
   const openTicket = useContext(TicketNavigation);
   const open = onOpen ?? openTicket;
   const resolvedTitle = title?.trim() || reference;
   const resolvedStatus = status?.trim() || (gone ? "Canceled" : "Todo");
   const goneSuffix = gone ? goneWords(gone).trim() : "";
+
+  if (row) {
+    const body = (
+      <>
+        <StatusIcon
+          status={resolvedStatus}
+          own={projectStatus}
+          size={16}
+          decorative
+        />
+        <Tooltip content={resolvedTitle} overflowOnly>
+          <span className="chat-result-title">{resolvedTitle}</span>
+        </Tooltip>
+        <span className="chat-result-meta">{reference}</span>
+        {(summary ?? projectStatus?.name ?? status ?? goneSuffix) && (
+          <span className="chat-result-meta chat-result-status">
+            {goneSuffix || summary || projectStatus?.name || status}
+          </span>
+        )}
+      </>
+    );
+    return gone || !open ? (
+      <div data-chat-result-row="" data-gone={gone ? "" : undefined}>
+        {body}
+      </div>
+    ) : (
+      <button
+        type="button"
+        data-chat-result-row=""
+        aria-label={`Open ${reference}`}
+        aria-description={`${resolvedTitle}, ${projectStatus?.name ?? resolvedStatus}`}
+        onClick={(event) =>
+          open(reference, isPromoteClick(event) ? { promote: true } : undefined)
+        }
+      >
+        {body}
+      </button>
+    );
+  }
 
   return (
     <div
@@ -112,6 +154,7 @@ function EnrichedWorkspaceEntityCard(props: WorkspaceEntityCardProps) {
       reference={props.reference}
       onOpen={props.onOpen}
       className={props.className}
+      row={props.row}
       project={props.project}
       projectStatus={projectStatus}
       {...(title !== undefined && { title })}

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useState } from "react";
 import userEvent from "@testing-library/user-event";
 import {
   cleanup,
@@ -15,6 +16,7 @@ import {
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
 import { QuestionParts } from "@/features/chats/QuestionParts";
+import type { PartsDraft } from "@/features/chats/question-drafts";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
@@ -88,7 +90,7 @@ test("three parts are answered, one is changed, and all go once", async () => {
 
   await openChat("Asking Chat");
   const requestCard = screen.getByRole("group", {
-    name: "Codex is asking you",
+    name: "Where?",
   });
   expect(
     requestCard.querySelector(
@@ -96,8 +98,8 @@ test("three parts are answered, one is changed, and all go once", async () => {
     ),
   ).not.toBeNull();
   expect(
-    [...requestCard.querySelectorAll(".chat-request-age")].some((el) =>
-      /^Asked /.test(el.textContent?.trim() ?? ""),
+    [...requestCard.querySelectorAll(".chat-request-age")].some(
+      (el) => el.querySelector("time")?.dateTime === request.at,
     ),
   ).toBe(true);
   expect(
@@ -112,17 +114,26 @@ test("three parts are answered, one is changed, and all go once", async () => {
   expect(button("There").getAttribute("aria-pressed")).toBe("true");
   expect(button("Here").getAttribute("aria-pressed")).toBe("false");
   await user.keyboard("{Enter}");
-  expect(screen.getByRole("group", { name: "Question 2 of 3: What?" }));
+  expect(screen.getByRole("heading", { name: "What?" }));
+  expect(screen.queryByText("Where?")).toBeNull();
   expect(document.activeElement).toBe(button("Number"));
-  expect(screen.getByText("1 of 3 answered")).toBeTruthy();
+  expect(screen.getByText("2 of 3")).toBeTruthy();
 
   // Several answers, one of them written.
   await user.keyboard(" {ArrowDown} ");
-  // jsdom gives every element the same box, so a real click here would hit a resize handle.
-  fireEvent.change(screen.getByRole("textbox", { name: "Something else" }), {
-    target: { value: "The date" },
-  });
-  expect(screen.getByText(/^3 chosen\./)).toBeTruthy();
+  const other = screen.getByRole("textbox", { name: "Something else" });
+  // Digits written in an answer must not choose or toggle an option.
+  // jsdom gives the textarea and surrounding pane resize handle the same box.
+  other.focus();
+  await user.keyboard("The date is 12/9");
+  expect(other).toHaveProperty("value", "The date is 12/9");
+  await user.keyboard("{Escape}");
+  expect(document.activeElement).toBe(
+    screen.getByRole("textbox", { name: "Queue for Codex" }),
+  );
+  await user.keyboard("123456789");
+  expect(answer).not.toHaveBeenCalled();
+  expect(screen.getByText("3 chosen")).toBeTruthy();
 
   // The answers are kept while the person is elsewhere.
   await openChat("Other Chat");
@@ -131,7 +142,7 @@ test("three parts are answered, one is changed, and all go once", async () => {
     screen.getByRole<HTMLTextAreaElement>("textbox", {
       name: "Something else",
     }).value,
-  ).toBe("The date");
+  ).toBe("The date is 12/9");
   expect(button("Amount").getAttribute("aria-pressed")).toBe("true");
 
   fireEvent.click(button("Next question"));
@@ -140,9 +151,15 @@ test("three parts are answered, one is changed, and all go once", async () => {
   fireEvent.change(screen.getByRole("textbox", { name: "Which language?" }), {
     target: { value: "Swedish" },
   });
-  fireEvent.click(button("Change the answer to question 1"));
+  fireEvent.click(button("Back"));
+  fireEvent.click(button("Back"));
   expect(document.activeElement).toBe(button("Here"));
   fireEvent.click(button("Here"));
+  fireEvent.click(button("Next question"));
+  fireEvent.click(button("Next question"));
+  expect(
+    screen.getByRole("textbox", { name: "Which language?" }),
+  ).toHaveProperty("value", "Swedish");
   fireEvent.click(button("Send answers"));
 
   await waitFor(() => expect(answer).toHaveBeenCalled());
@@ -153,7 +170,10 @@ test("three parts are answered, one is changed, and all go once", async () => {
       {
         answers: [
           { question_id: "Where?", values: ["Here"] },
-          { question_id: "What?", values: ["Number", "Amount", "The date"] },
+          {
+            question_id: "What?",
+            values: ["Number", "Amount", "The date is 12/9"],
+          },
           { question_id: "Which language?", values: ["Swedish"] },
         ],
       },
@@ -181,5 +201,43 @@ test("Enter on an answered part takes the choice that has the focus", async () =
   await user.keyboard("{Enter}");
   expect(onDraft).toHaveBeenLastCalledWith([
     { question_id: "Where?", values: ["There"] },
+  ]);
+});
+
+test("all nine shortcuts choose multiple answers in the supplied order", async () => {
+  const user = userEvent.setup();
+  const onSend = vi.fn();
+  const labels = [
+    "Planning",
+    "Build",
+    "Review",
+    "Sync",
+    "Documentation",
+    "Accessibility",
+    "Search",
+    "Notifications",
+    "Settings",
+  ];
+  function Editor() {
+    const [draft, setDraft] = useState<PartsDraft>();
+    return (
+      <QuestionParts
+        parts={[part("What changed?", labels, true)]}
+        draft={draft}
+        sending={false}
+        onDraft={setDraft}
+        onSend={onSend}
+        onLeave={() => {}}
+      />
+    );
+  }
+  render(<Editor />);
+  screen.getByRole("button", { name: "Planning" }).focus();
+  await user.keyboard("987654321");
+  expect(screen.getByRole("status").textContent).toBe("9 chosen");
+  expect(onSend).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Send answers" }));
+  expect(onSend.mock.calls).toEqual([
+    [[{ question_id: "What changed?", values: labels }]],
   ]);
 });

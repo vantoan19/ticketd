@@ -1068,11 +1068,12 @@ test("a confirmed Codex sub-agent receives a steer and shows the host's user mes
   expect(footer.getByRole("status")).toBe(status);
   expect(status.textContent).toBe("Completed");
   expect(document.activeElement).toBe(field);
-  expect(
-    screen
-      .getByRole("button", { name: "Send Update the refund calls" })
-      .getAttribute("data-variant"),
-  ).toBe("default");
+  const send = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Send Update the refund calls",
+  });
+  expect(send.type).toBe("submit");
+  expect(send.form).toBe(field.form);
+  expect(send.disabled).toBe(true);
   expect(
     screen.queryByRole("button", { name: "Steer Update the refund calls" }),
   ).toBeNull();

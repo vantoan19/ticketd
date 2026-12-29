@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { Check, Copy, GitCommitHorizontal, GitPullRequest } from "@/lib/icons";
+import { useId, useMemo, useState } from "react";
+import { ChevronRight, GitCommitHorizontal } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { StatusDot, type StatusDotTone } from "@/components/ui/status-dot";
@@ -20,6 +20,7 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
+import { useReading } from "./use-transcript-scroll";
 import "./chat-git.css";
 
 export type DiffTarget = {
@@ -60,6 +61,9 @@ export function ChatGitCommitCard({
   fallbackDiffTarget = null,
 }: ChatGitCommitCardProps) {
   const client = useChatClient();
+  const reading = useReading();
+  const detailId = useId();
+  const [open, setOpen] = useState(false);
   const { copied, copy } = useCopy();
   const copiedSha = copied === "Commit SHA";
   const [openingPr, setOpeningPr] = useState(false);
@@ -68,8 +72,14 @@ export function ChatGitCommitCard({
   const commitBranch = commit.branch ?? (commit.detached ? "Detached" : null);
   const diffTarget = commit.diffTarget ?? fallbackDiffTarget;
   const canOpenPr = status ? status.is_git_repo : Boolean(commitBranch);
-  const showDiffStats =
-    commit.filesChanged !== null || commit.added > 0 || commit.removed > 0;
+  const files =
+    commit.filesChanged === null
+      ? null
+      : `${commit.filesChanged} ${commit.filesChanged === 1 ? "file" : "files"}`;
+  const ahead =
+    status?.is_git_repo && commit.branch && status.branch === commit.branch
+      ? status.ahead
+      : 0;
 
   const handleOpenPr = async () => {
     if (openingPr) return;
@@ -96,78 +106,93 @@ export function ChatGitCommitCard({
       className="git-commit-card"
       aria-label={`Commit ${commit.shortSha}`}
     >
-      <div className="git-commit-card-head">
-        <div className="git-commit-card-lead">
-          <GitCommitHorizontal size={16} aria-hidden />
-          <span className="git-sha-pill">{commit.shortSha}</span>
-          {commitBranch && (
-            <span className="git-commit-branch">
-              <bdo dir="ltr">{commitBranch}</bdo>
-            </span>
-          )}
-          {status?.is_git_repo && status.ahead > 0 && (
-            <span className="chat-git-ahead">{`↑${status.ahead}`}</span>
-          )}
-        </div>
-        <div className="git-commit-card-actions">
-          {diffTarget && onOpenDiff && (
+      <button
+        type="button"
+        className="git-commit-toggle"
+        aria-controls={open ? detailId : undefined}
+        aria-expanded={open}
+        onClick={(event) => {
+          reading.keep(event.currentTarget);
+          setOpen(!open);
+        }}
+      >
+        <GitCommitHorizontal size={16} aria-hidden />
+        <span className="git-commit-title">
+          <span>{commit.title}</span>
+          <ChevronRight size={14} aria-hidden />
+        </span>
+        <span className="git-sha-pill">{commit.shortSha}</span>
+        {(commit.added > 0 || commit.removed > 0 || files) && (
+          <span className="git-commit-meta">
+            {commit.added > 0 && `+${commit.added} `}
+            {commit.removed > 0 && `\u2212${commit.removed}`}
+            {!commit.added && !commit.removed && files}
+            {(commit.added > 0 || commit.removed > 0) && files && (
+              <span className="sr-only"> in {files}</span>
+            )}
+          </span>
+        )}
+        {commit.check?.status === "failed" && (
+          <span className="git-commit-failed">Failed</span>
+        )}
+      </button>
+      {open && (
+        <div className="git-commit-card-body" id={detailId}>
+          {commit.body && <p className="git-commit-body">{commit.body}</p>}
+          <div className="git-commit-card-meta">
+            {commitBranch && (
+              <span className="git-commit-branch">
+                <bdo dir="ltr">{commitBranch}</bdo>
+              </span>
+            )}
+            {ahead > 0 && <span>{`↑${ahead}`}</span>}
+            {files && <span>{files}</span>}
+            {commit.check ? (
+              <span className="git-commit-check">
+                <StatusDot
+                  tone={checkStatusTone(commit.check.status)}
+                  size={6}
+                />
+                <span>{commit.check.label}</span>
+              </span>
+            ) : (
+              <span>No checks reported</span>
+            )}
+          </div>
+          <div className="git-commit-card-actions">
+            {diffTarget && onOpenDiff && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="control"
+                onClick={() => onOpenDiff(diffTarget)}
+              >
+                View diff
+              </Button>
+            )}
             <Button
               type="button"
               variant="ghost"
-              size="compact"
-              onClick={() => onOpenDiff(diffTarget)}
+              size="control"
+              onClick={() => void copy("Commit SHA", commit.sha)}
             >
-              View diff
+              {copiedSha ? "Copied" : "Copy SHA"}
             </Button>
-          )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="compact"
-            onClick={() => void copy("Commit SHA", commit.sha)}
-          >
-            {copiedSha ? <Check aria-hidden /> : <Copy aria-hidden />}
-            <span>{copiedSha ? "Copied" : "Copy SHA"}</span>
-          </Button>
-          {canOpenPr && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="compact"
-              disabled={openingPr}
-              onClick={() => void handleOpenPr()}
-            >
-              <GitPullRequest aria-hidden />
-              <span>Open PR ↗</span>
-            </Button>
-          )}
+            {canOpenPr && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="control"
+                disabled={openingPr}
+                onClick={() => void handleOpenPr()}
+              >
+                Open PR ↗
+              </Button>
+            )}
+          </div>
+          {prFailure && <FailureAlert size="compact" failure={prFailure} />}
         </div>
-      </div>
-
-      <div className="git-commit-card-body">
-        <p className="git-commit-title">{commit.title}</p>
-        {commit.body && <p className="git-commit-body">{commit.body}</p>}
-        <div className="git-commit-card-meta">
-          {showDiffStats && (
-            <span className="git-commit-meta">
-              {commit.filesChanged !== null &&
-                `${commit.filesChanged} ${commit.filesChanged === 1 ? "file" : "files"} `}
-              <span className="git-diff-add">{`+${commit.added}`}</span>{" "}
-              <span className="git-diff-del">{`\u2212${commit.removed}`}</span>
-            </span>
-          )}
-          {showDiffStats && <span aria-hidden>·</span>}
-          {commit.check ? (
-            <span className="git-commit-check">
-              <StatusDot tone={checkStatusTone(commit.check.status)} size={6} />
-              <span>{commit.check.label}</span>
-            </span>
-          ) : (
-            <span>No checks reported</span>
-          )}
-        </div>
-      </div>
-      {prFailure && <FailureAlert size="compact" failure={prFailure} />}
+      )}
     </article>
   );
 }

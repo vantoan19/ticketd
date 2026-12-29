@@ -445,6 +445,28 @@
   padding-top: 12px;
   border-top: 1px solid var(--hairline);
 }
+.agent-issue[data-presentation="advice"] {
+  padding: 14px 16px 16px;
+  border-radius: var(--radius-panel);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.agent-issue[data-presentation="advice"] .agent-issue-title {
+  font-size: var(--text-conversation);
+  line-height: var(--text-conversation-line);
+}
+.agent-issue[data-presentation="advice"] > p {
+  margin-block: 2px 0;
+}
+.agent-issue[data-presentation="advice"] .agent-issue-actions {
+  justify-content: space-between;
+  margin-top: 14px;
+  padding: 0;
+  border: 0;
+}
+.agent-issue[data-presentation="advice"] .agent-issue-actions > :only-child {
+  margin-inline-start: auto;
+}
 .agent-discard {
   margin-block: 8px 12px;
   font-size: var(--text-ui);
@@ -796,6 +818,27 @@
   line-height: var(--text-ui-line);
 }
 
+.agent-exchange > summary {
+  min-height: 28px;
+}
+
+.agent-exchange :is(.agent-exchange-log p, .agent-asked-row) {
+  overflow-wrap: anywhere;
+}
+
+.agent-exchange .agent-exchange-log p {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+
+.agent-exchange[data-many] > summary strong {
+  font-weight: 400;
+}
+
+.chat-turn-unit[data-agent] > .agent-exchange {
+  margin-inline-start: 0;
+}
+
 .agent-home-suggestion {
   display: flex;
   flex: 1;
@@ -810,4 +853,8 @@
 }
 .chat-dock > .chat-note:has(> .agent-home-suggestion) {
   padding: 0 16px 6px;
+}
+
+.chat-turn-unit[data-agent] > [data-anchor]:has(.chat-ai) {
+  padding-inline-start: 0;
 }
