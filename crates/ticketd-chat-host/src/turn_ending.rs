@@ -59,6 +59,7 @@ impl StopReason {
             HostError::Core(_)
             | HostError::StorageFailed(_)
             | HostError::InteractionExpired
+            | HostError::QuestionQueueFull
             | HostError::SubAgentGone
             | HostError::SubAgentNotStopped(_)
             | HostError::BackgroundTaskGone

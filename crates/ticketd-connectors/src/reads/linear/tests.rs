@@ -602,14 +602,14 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
                 request["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"],
                 "2026-07-28"
             );
+            let mut capabilities = rmcp::model::ServerCapabilities::default();
+            capabilities.tools = Some(rmcp::model::ToolsCapability::default());
             (
                 "200 OK",
                 "",
                 rpc(serde_json::to_value(rmcp::model::DiscoverResult::new(
                     vec![rmcp::model::ProtocolVersion::V_2026_07_28],
-                    rmcp::model::ServerCapabilities::builder()
-                        .enable_tools()
-                        .build(),
+                    capabilities,
                 ))
                 .unwrap()),
             )

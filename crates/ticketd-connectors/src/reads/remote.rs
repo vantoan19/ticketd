@@ -585,9 +585,11 @@ impl RemoteRead {
                 .await;
         let (started, rejected) = write.finish();
         if !started {
-            let error = rejected
-                .or_else(|| result.ok().and_then(Result::err))
-                .unwrap_or_else(unavailable);
+            let error = match (rejected, result) {
+                (Some(error), _) => error,
+                (None, Ok(Err(fault))) => pin.guidance(fault).await,
+                _ => unavailable(),
+            };
             return Delivery::Unsent(error);
         }
         let mut value = match result {
