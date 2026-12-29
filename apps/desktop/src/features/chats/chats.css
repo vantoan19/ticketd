@@ -5398,6 +5398,37 @@ button.web-source-pill {
   overflow-wrap: anywhere;
 }
 
+.chat-connector-comparison {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-connector-comparison li {
+  display: grid;
+  gap: 4px;
+}
+
+.chat-connector-comparison del,
+.chat-connector-comparison ins {
+  min-inline-size: 0;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+
+.chat-connector-comparison del {
+  background: var(--recessed);
+}
+
+.chat-connector-comparison ins {
+  background: var(--positive-surface);
+}
+
 .chat-connector-paper,
 .chat-connector-exact {
   min-inline-size: 0;

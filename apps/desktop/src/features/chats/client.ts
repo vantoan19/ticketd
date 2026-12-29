@@ -992,6 +992,12 @@ export const transcriptItemSchema = z.discriminatedUnion("kind", [
             }),
             z.object({ kind: z.literal("comment"), markdown: z.string() }),
             z.object({ kind: z.literal("change"), replacement: z.string() }),
+            z.object({
+              kind: z.literal("comparison"),
+              passages: z.array(
+                z.object({ before: z.string(), after: z.string() }),
+              ),
+            }),
             z.object({ kind: z.literal("delete") }),
           ])
           .optional(),
