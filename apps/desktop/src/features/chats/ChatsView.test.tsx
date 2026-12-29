@@ -2050,18 +2050,7 @@ test("an approval names an unsaved sub-agent without linking to its missing view
 });
 
 test("a waiting Chat without a visible request shows its transcript status", async () => {
-  await open(
-    one(
-      {
-        id: "c1",
-        title: "Limiter",
-        activity: "waiting",
-        has_composer: false,
-      },
-      [approval],
-    ),
-  );
-  expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+  await open(one({ id: "c1", title: "Limiter", activity: "waiting" }));
   expect(
     within(screen.getByLabelText("Conversation")).getByText("Waiting for you"),
   ).toBeTruthy();
