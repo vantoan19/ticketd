@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     app_channel::AppCommand,
     connector_calls::{
-        ChangeEnd, ChangeOwner, ChangeStart, ConnectorApproval, ConnectorApprovalPreview,
-        NewChange, ToolChoice, changes::dispatch_allowed,
+        CallState, ChangeEnd, ChangeOwner, ChangeStart, ConnectorApproval,
+        ConnectorApprovalPreview, NewChange, ToolChoice, changes::dispatch_allowed,
     },
     connector_setup::{
         LinearPublicationTool, linear_publication_enabled, linear_publication_tool_on,
@@ -83,6 +83,7 @@ pub struct PublicationStart {
 pub struct CommandPublication {
     command: PublicationCommand,
     authority: Arc<Authority>,
+    joined: bool,
 }
 
 struct Authority {
@@ -291,10 +292,11 @@ impl Workspace {
         let tool = self.publication_authorization(engine, registry, &command, &preview.provider)?;
         let setting = tool.setting();
         let repeat = preview.attempt.is_some() && matches!(&tool, Authorization::Program(_));
+        let call_id = Uuid::new_v4();
         let attempt_id = preview
             .attempt
             .as_ref()
-            .map_or_else(|| Uuid::new_v4().to_string(), |a| a.id.clone());
+            .map_or_else(|| call_id.to_string(), |a| a.id.clone());
         if let Eligibility::Ineligible { reason, message } = preview.eligibility
             && (!repeat || reason != IneligibleReason::AttemptOpen)
         {
@@ -370,7 +372,7 @@ impl Workspace {
             }
         };
         let call = NewChange {
-            id: Uuid::new_v4(),
+            id: call_id,
             owner: ChangeOwner {
                 chat_id: caller.chat_id.clone(),
                 run_id: caller.run_id.clone(),
@@ -396,14 +398,22 @@ impl Workspace {
             again: repeat,
         };
         let exact = serde_json::to_string_pretty(&exact)?;
-        let (prior, choice) = match self.open_connector_change(&call, setting.review.is_some(), || true)? {
-            ChangeStart::Opened { prior_uncertain, choice } => (prior_uncertain, choice),
-            ChangeStart::Blocked { why } => return Err(not_sent(why).into()),
-            ChangeStart::Reused | ChangeStart::Unavailable => return Err(not_sent(
-                "This publication is already being handled or its Chat has ended. Review the ticket before publishing again.",
-            ).into()),
-        };
-        if repeat && caller.run_id.is_some() {
+        let (prior, choice, joined) =
+            match self.open_connector_change(&call, setting.review.is_some(), || true)? {
+                ChangeStart::Opened {
+                    prior_uncertain,
+                    choice,
+                } => (prior_uncertain, choice, false),
+                ChangeStart::Blocked { why } => return Err(not_sent(why).into()),
+                ChangeStart::Reused => (None, ToolChoice::Allow, true),
+                ChangeStart::Unavailable => {
+                    return Err(not_sent(
+                        "The calling Chat has ended. Review the ticket before publishing again.",
+                    )
+                    .into());
+                }
+            };
+        if !joined && repeat && caller.run_id.is_some() {
             let why = "A person must review an uncertain publication before trying again.";
             self.finish_connector_change(
                 call.id,
@@ -415,7 +425,7 @@ impl Workspace {
             )?;
             return Err(not_sent(why).into());
         }
-        let asked = choice == ToolChoice::Ask || repeat || prior.is_some();
+        let asked = !joined && (choice == ToolChoice::Ask || repeat || prior.is_some());
         let asker = caller
             .agent_id
             .as_deref()
@@ -443,6 +453,7 @@ impl Workspace {
             approval: asked.then(|| approval.clone()),
             publication: CommandPublication {
                 command,
+                joined,
                 authority: Arc::new(Authority {
                     caller,
                     call,
@@ -465,6 +476,9 @@ impl CommandPublication {
         open: impl FnMut() -> Result<W, Error>,
         stopping: impl Fn() -> bool,
     ) -> Result<(), Error> {
+        if self.joined {
+            return Ok(());
+        }
         let call = &self.authority.call;
         crate::connector_calls::save_change_outcome(
             open,
@@ -485,6 +499,9 @@ impl CommandPublication {
         stopping: impl Fn() -> bool,
         while_current: impl Fn(&mut dyn FnMut()) -> bool + Send + Sync + 'static,
     ) -> Result<PublishOutcome, Error> {
+        if self.joined {
+            return self.join_result(open, stopping);
+        }
         let authority = self.authority.clone();
         let call = &authority.call;
         let reference = self.command.reference.clone();
@@ -512,8 +529,22 @@ impl CommandPublication {
             Ok(published) if !published.replayed => ChangeEnd::Made {
                 link: published.attempt.issue.as_ref().map(|issue| issue.url.clone()),
             },
-            Err(Error::Publication(PublicationError::Unresolved { .. })) => ChangeEnd::NotConfirmed {
+            Err(Error::Publication(PublicationError::Unresolved { message, confirmation: Some(confirmation), .. })) => {
+                ChangeEnd::MadeUnattached {
+                    link: match confirmation {
+                        PublicationConfirmation::Known { link } => Some(link.clone()),
+                        PublicationConfirmation::Withheld => None,
+                    },
+                    why: message.clone().into(),
+                    next: "Review the publication and attach the issue in ticketd.",
+                }
+            }
+            Err(Error::Publication(PublicationError::Unresolved { confirmation: None, .. })) => ChangeEnd::NotConfirmed {
                 why: "The tracker did not confirm publication. Check the ticket before creating another issue.".into(),
+            },
+            Err(Error::Publication(PublicationError::Failed { source: source @ SourceError::PublicationNotSent(_), .. })) => ChangeEnd::NotMade {
+                why: source.to_string().into(),
+                next: "Review the ticket in ticketd.",
             },
             Err(Error::Publication(PublicationError::Failed { .. })) | Ok(_) => ChangeEnd::NotMade {
                 why: "No new issue was created by this command.".into(),
@@ -529,6 +560,82 @@ impl CommandPublication {
         };
         crate::connector_calls::save_change_outcome(open, stopping, call.id, &call.owner, end)?;
         result
+    }
+
+    fn join_result<W: std::borrow::BorrowMut<Workspace>>(
+        &self,
+        mut open: impl FnMut() -> Result<W, Error>,
+        stopping: impl Fn() -> bool,
+    ) -> Result<PublishOutcome, Error> {
+        use std::time::{Duration, Instant};
+
+        let call = &self.authority.call;
+        let reference = &self.command.reference;
+        let deadline = Instant::now() + Duration::from_secs(95);
+        loop {
+            {
+                let mut guard = open()?;
+                let workspace = guard.borrow_mut();
+                let result = workspace
+                    .connector_change_result(&call.owner, call.id)?
+                    .ok_or_else(|| not_sent("The pending publication is no longer available."))?;
+                match result.state {
+                    CallState::Waiting => {}
+                    CallState::Made | CallState::NotConfirmed => {
+                        let call_id = result.id.to_string();
+                        let attempt_id = if self.authority.repeat {
+                            &self.authority.attempt_id
+                        } else {
+                            &call_id
+                        };
+                        let attempt = workspace
+                            .publication_attempts(reference)?
+                            .into_iter()
+                            .find(|attempt| &attempt.id == attempt_id);
+                        if result.state == CallState::Made
+                            && let Some(attempt) = &attempt
+                            && attempt.state == AttemptState::Succeeded
+                        {
+                            return Ok(PublishOutcome {
+                                ticket: workspace.show_ticket(reference)?,
+                                attempt: attempt.clone(),
+                                replayed: false,
+                            });
+                        }
+
+                        let confirmation =
+                            (result.state == CallState::Made).then(|| match result.link {
+                                Some(link) => PublicationConfirmation::Known { link },
+                                None => PublicationConfirmation::Withheld,
+                            });
+                        let message = attempt
+                            .and_then(|attempt| attempt.failure)
+                            .map(|failure| failure.message)
+                            .or(result.why)
+                            .unwrap_or_else(|| "Review the issue in ticketd.".into());
+                        return Err(PublicationError::Unresolved {
+                            reference: reference.clone(),
+                            attempt_id: attempt_id.clone(),
+                            message,
+                            confirmation,
+                        }
+                        .into());
+                    }
+                    CallState::Blocked | CallState::NotMade => {
+                        return Err(not_sent(result.why.unwrap_or_else(|| {
+                            "The publication finished without creating an issue.".into()
+                        }))
+                        .into());
+                    }
+                }
+            }
+            if stopping() || Instant::now() >= deadline {
+                return Err(Error::Chat(
+                    "Publication is still pending. Review the ticket in ticketd.".into(),
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     pub fn approval_required(&self) -> bool {
@@ -579,7 +686,7 @@ impl Access {
             Self::Command { publication, .. } if publication.authority.repeat => {
                 Some(&publication.authority.attempt_id)
             }
-            _ => None,
+            Self::Command { .. } | Self::Window | Self::Shell => None,
         }
     }
 
@@ -589,7 +696,7 @@ impl Access {
                 &publication.authority.caller,
                 publication.authority.tool.setting(),
             ),
-            _ => Ok("window".into()),
+            Self::Window | Self::Shell | Self::Repeat(_) => Ok("window".into()),
         }
     }
 
@@ -639,7 +746,7 @@ impl Access {
                 pinned.credential_binding = None;
                 std::borrow::Cow::Owned(pinned)
             }
-            _ => std::borrow::Cow::Borrowed(source),
+            Self::Window | Self::Shell | Self::Repeat(_) => std::borrow::Cow::Borrowed(source),
         }
     }
 

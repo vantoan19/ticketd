@@ -49,6 +49,16 @@ pub enum SourceError {
     #[doc(hidden)]
     #[error(transparent)]
     PublicationUnconfirmed(Box<SourceError>),
+    /// Publication was withheld before dispatch due to a local or account check.
+    #[doc(hidden)]
+    #[error(transparent)]
+    PublicationNotSent(Box<SourceError>),
+    /// The program confirmed creation, but its reply contained a key.
+    #[doc(hidden)]
+    #[error(
+        "The tracker created the issue. ticketd withheld its reply because it contained a key. Find the issue in the tracker and attach it to this ticket"
+    )]
+    PublicationConfirmedWithheld,
     #[error("the source extension crashed five times in three minutes. Retry to restart it")]
     ExtensionCrashLimit,
     #[error("the source extension timed out three times in a row. Retry to restart it")]
@@ -269,7 +279,9 @@ impl FailureCode {
 impl SourceError {
     pub(crate) fn failure_code(&self) -> FailureCode {
         match self {
-            Self::PublicationUnconfirmed(error) => error.failure_code(),
+            Self::PublicationUnconfirmed(error) | Self::PublicationNotSent(error) => {
+                error.failure_code()
+            }
             Self::Unauthenticated(_) | Self::SignIn { .. } => FailureCode::Unauthenticated,
             Self::Forbidden(_) => FailureCode::Forbidden,
             Self::NotFound(_) => FailureCode::NotFound,
@@ -282,7 +294,7 @@ impl SourceError {
             Self::ExtensionTimeoutLimit => FailureCode::ExtensionTimeoutLimit,
             Self::RefreshCanceled => FailureCode::RefreshCanceled,
             Self::Rejected(_) => FailureCode::Rejected,
-            Self::Protocol(_) => FailureCode::Protocol,
+            Self::Protocol(_) | Self::PublicationConfirmedWithheld => FailureCode::Protocol,
             Self::Unsupported(_) => FailureCode::Unsupported,
             Self::InvalidConfiguration(_) => FailureCode::InvalidConfiguration,
             Self::UnknownProvider(_) => FailureCode::UnknownProvider,
@@ -347,6 +359,7 @@ impl SourceError {
             | Self::RateLimited { .. }
             | Self::Rejected(_)
             | Self::NotSent(_)
+            | Self::PublicationNotSent(_)
             | Self::ExtensionStart { .. }
             | Self::ExtensionCrashLimit
             | Self::ExtensionTimeoutLimit
@@ -360,6 +373,7 @@ impl SourceError {
                 ExtensionLifecycleFailure::RegistrationChanged => false,
             },
             Self::PublicationUnconfirmed(_)
+            | Self::PublicationConfirmedWithheld
             | Self::Unavailable(_)
             | Self::Protocol(_)
             | Self::RefreshCanceled => false,
@@ -377,6 +391,9 @@ impl SourceError {
             Self::PublicationUnconfirmed(error) => {
                 Self::PublicationUnconfirmed(Box::new(error.with_sign_in(guidance)))
             }
+            Self::PublicationNotSent(error) => {
+                Self::PublicationNotSent(Box::new(error.with_sign_in(guidance)))
+            }
             other => other,
         }
     }
@@ -387,7 +404,9 @@ impl SourceError {
             Self::SignIn { guidance, .. } => guidance
                 .hint(surface)
                 .map_or_else(|| self.to_string(), |hint| format!("{self} {hint}")),
-            Self::PublicationUnconfirmed(error) => error.message_for(surface),
+            Self::PublicationUnconfirmed(error) | Self::PublicationNotSent(error) => {
+                error.message_for(surface)
+            }
             other => other.to_string(),
         }
     }
@@ -396,7 +415,7 @@ impl SourceError {
     pub fn issues(&self) -> &[FieldIssue] {
         match self {
             Self::InvalidConfiguration(issues) => issues,
-            Self::PublicationUnconfirmed(error) => error.issues(),
+            Self::PublicationUnconfirmed(error) | Self::PublicationNotSent(error) => error.issues(),
             _ => &[],
         }
     }
