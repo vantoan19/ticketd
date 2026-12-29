@@ -73,6 +73,7 @@ fn resolve(command: &str, root: &Path, path: &OsStr) -> io::Result<PathBuf> {
     };
     let found = if let Some(relative) = command.strip_prefix("./") {
         candidate(&root.join(relative))
+            .and_then(|path| super::paths::inside(root, path.strip_prefix(root).ok()?).ok())
     } else {
         std::env::split_paths(path)
             .filter(|dir| dir.is_absolute())

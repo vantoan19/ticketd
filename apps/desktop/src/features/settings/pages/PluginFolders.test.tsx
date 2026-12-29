@@ -312,3 +312,70 @@ test("a larger directory can filter packages and search for a connector before e
     }),
   );
 });
+
+test("a stopped plugin starts review on Cancel and displays only the changes", async () => {
+  let paused = true;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "list_plugin_connectors":
+        return [{ ...connector, plugin_changes_pending: paused }];
+      case "list_plugin_folders":
+        return [{ ...directory, changes_pending: paused }];
+      case "plugin_folder_prepare_update":
+        return {
+          id: "review-update",
+          changes: {
+            changed_files: 1,
+            servers: [
+              {
+                name: "crm",
+                new_tools: ["list_customers"],
+                changed_tools: [],
+                removed_tools: [],
+                added_hosts: ["new.harbor.test"],
+                removed_hosts: [],
+                command: null,
+              },
+            ],
+          },
+        };
+      case "plugin_folder_cancel":
+        return;
+      case "plugin_folder_approve":
+        paused = false;
+        return directory;
+      default:
+        throw new Error(command);
+    }
+  });
+
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open Harbor" }));
+  const review = screen.getByRole("button", { name: "Review changes…" });
+  fireEvent.click(review);
+  const dialog = within(await screen.findByRole("dialog"));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      dialog.getByRole("button", { name: "Cancel" }),
+    ),
+  );
+  expect(dialog.getByText("New tools · Blocked")).toBeTruthy();
+  expect(dialog.getByText("list_customers")).toBeTruthy();
+  expect(dialog.getByText("new.harbor.test")).toBeTruthy();
+  expect(dialog.getByText("1 file changed")).toBeTruthy();
+  expect(dialog.queryByText("read_customer")).toBeNull();
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(invoke).not.toHaveBeenCalledWith(
+    "plugin_folder_approve",
+    expect.anything(),
+  );
+  fireEvent.click(review);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Approve changes" }),
+  );
+  await screen.findByRole("button", { name: "Look for updates" });
+  expect(invoke).toHaveBeenCalledWith("plugin_folder_approve", {
+    id: "review-update",
+  });
+});

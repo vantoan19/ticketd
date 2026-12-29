@@ -114,7 +114,7 @@ impl SharedProgramOrigin {
     }
 }
 
-fn key_error(error: KeychainError) -> Error {
+pub(super) fn key_error(error: KeychainError) -> Error {
     match error {
         KeychainError::Locked => ConnectorFailure::KeychainLocked(error.guidance()),
         _ => ConnectorFailure::KeychainUnavailable(error.guidance()),
@@ -287,7 +287,13 @@ impl Workspace {
                             &program,
                             references,
                         )?;
-                        policy::review(tx, pending.id.as_str(), &reviewed, true)?;
+                        policy::review_plugin(
+                            tx,
+                            pending.id.as_str(),
+                            &reviewed,
+                            true,
+                            pending.plugin.added_tools(&pending.server),
+                        )?;
                         Ok(current.into_references())
                     },
                 )

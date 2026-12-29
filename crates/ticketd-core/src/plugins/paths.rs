@@ -17,7 +17,7 @@ fn link(meta: &fs::Metadata) -> bool {
     }
 }
 
-fn inside(root: &Path, relative: &Path) -> io::Result<PathBuf> {
+pub(super) fn inside(root: &Path, relative: &Path) -> io::Result<PathBuf> {
     let path = root.join(relative);
     #[cfg(windows)]
     {
@@ -108,11 +108,27 @@ pub(super) fn cwd(root: &Path, dir: &str) -> bool {
         })
 }
 
+pub(super) fn ignored_addition(path: &Path) -> bool {
+    path == Path::new("skills")
+        || path == Path::new("hooks.json")
+        || path.file_name().is_some_and(|name| {
+            name.as_encoded_bytes().starts_with(b".")
+                || name == "node_modules"
+                || name == "__pycache__"
+        })
+}
+
 pub(super) fn copy_plugin(
     root: &Path,
     destination: &Path,
     warnings: &mut Vec<String>,
 ) -> io::Result<()> {
+    #[derive(Default)]
+    struct Budget {
+        entries: usize,
+        bytes: u64,
+    }
+
     fn copy(
         root: &Path,
         source: &Path,
@@ -120,6 +136,7 @@ pub(super) fn copy_plugin(
         relative: &Path,
         parents: &mut Vec<PathBuf>,
         warnings: &mut Vec<String>,
+        budget: &mut Budget,
     ) -> io::Result<()> {
         let metadata = source.symlink_metadata()?;
         if link(&metadata) {
@@ -136,7 +153,24 @@ pub(super) fn copy_plugin(
                     return Ok(());
                 }
             };
-            return copy(root, &target, destination, relative, parents, warnings);
+            return copy(
+                root,
+                &target,
+                destination,
+                relative,
+                parents,
+                warnings,
+                budget,
+            );
+        }
+        budget.entries += 1;
+        if metadata.is_file() {
+            budget.bytes = budget.bytes.saturating_add(metadata.len());
+        }
+        if budget.entries > 20_000 || budget.bytes > 500_000_000 {
+            return Err(io::Error::other(
+                "The plugin folder exceeds 20,000 entries or 500 MB.",
+            ));
         }
         if metadata.is_dir() {
             fs::create_dir(destination)?;
@@ -144,6 +178,9 @@ pub(super) fn copy_plugin(
             for entry in fs::read_dir(source)? {
                 let entry = entry?;
                 let child = relative.join(entry.file_name());
+                if child == Path::new(".git") {
+                    continue;
+                }
                 if child == Path::new("skills") || child == Path::new("hooks.json") {
                     warnings.push(format!("Skipped {child:?}. ticketd does not use it."));
                     continue;
@@ -155,6 +192,7 @@ pub(super) fn copy_plugin(
                     &child,
                     parents,
                     warnings,
+                    budget,
                 )?;
             }
             parents.pop();
@@ -174,6 +212,7 @@ pub(super) fn copy_plugin(
         Path::new(""),
         &mut Vec::new(),
         warnings,
+        &mut Budget::default(),
     )?;
     warnings.sort();
     Ok(())

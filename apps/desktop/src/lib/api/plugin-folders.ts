@@ -53,12 +53,44 @@ const folderSchema = lazySchema(() =>
 );
 
 const installedSchema = lazySchema(() =>
-  z.object({ folder: folderSchema, origin: z.string(), revision: z.string() }),
+  z.object({
+    folder: folderSchema,
+    origin: z.string(),
+    revision: z.string(),
+    development: z.boolean().default(false),
+    changes_pending: z.boolean().default(false),
+  }),
 );
 const previewSchema = lazySchema(() =>
   z.object({ folder: folderSchema, origin: z.string(), id: z.string() }),
 );
 
+const updateSchema = lazySchema(() =>
+  z.object({
+    id: z.string(),
+    changes: z.object({
+      changed_files: z.int().nonnegative(),
+      servers: z.array(
+        z.object({
+          name: z.string(),
+          new_tools: z.array(z.string()),
+          changed_tools: z.array(z.string()),
+          removed_tools: z.array(z.string()),
+          added_hosts: z.array(z.string()),
+          removed_hosts: z.array(z.string()),
+          command: z
+            .object({
+              before: pluginProgramSchema.nullable(),
+              after: pluginProgramSchema.nullable(),
+            })
+            .nullable(),
+        }),
+      ),
+    }),
+  }),
+);
+
+export type PluginUpdateReview = z.infer<typeof updateSchema>;
 export type PluginFolder = z.infer<typeof folderSchema>;
 export type PluginFolderServer = PluginFolder["servers"][number];
 export type InstalledPlugin = z.infer<typeof installedSchema>;
@@ -78,6 +110,16 @@ export const pluginFoldersClient = {
   async prepare(folder: string) {
     return previewSchema.parse(
       await invoke("plugin_folder_prepare", { folder }),
+    );
+  },
+  async prepareUpdate(name: string) {
+    return updateSchema.parse(
+      await invoke("plugin_folder_prepare_update", { name }),
+    );
+  },
+  async develop(name: string, enabled: boolean) {
+    return installedSchema.parse(
+      await invoke("plugin_folder_develop", { name, enabled }),
     );
   },
   async approve(id: string) {

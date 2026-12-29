@@ -370,7 +370,6 @@ fn only_an_approved_copy_can_supply_an_online_connector() {
     assert!(inspection.contains("https://docs.example/mcp"));
     assert!(!inspection.contains("PRIVATE"));
 
-    fs::write(folder.path().join("mcp.json"), "{}").unwrap();
     let approved = plugins.add(prepared).unwrap();
     assert_eq!(approved.folder.name, "acme.docs");
 
@@ -389,6 +388,65 @@ fn only_an_approved_copy_can_supply_an_online_connector() {
             .to_string()
             .contains("already uses")
     );
+}
+
+#[test]
+fn folder_edits_pause_everything_until_the_reviewed_copy_is_approved() {
+    let origin = folder("acme.changes", r#""docs":{"type":"streamable-http",
+        "url":"https://docs.example/mcp","extensions":{"dev.ticketd":{"tools":{"get":{"kind":"read"}}}}}"#);
+    let storage = tempfile::tempdir().unwrap();
+    let plugins = ExtensionRegistry::new(storage.path().join("extensions")).plugins();
+    let approved = plugins.add(plugins.prepare(origin.path()).unwrap()).unwrap();
+    fs::create_dir(origin.path().join("__pycache__")).unwrap();
+    fs::write(origin.path().join("__pycache__/generated.pyc"), "cache").unwrap();
+    fs::write(approved.installed.join("generated"), "cache").unwrap();
+    assert!(plugins.with_current(&approved, || ()).unwrap().is_some());
+
+    let file = origin.path().join("mcp.json");
+    let original = fs::read_to_string(&file).unwrap();
+    let changed = original.replace("docs.example", "other.example")
+        .replace(r#""get":{"kind":"read"}"#, r#""get":{"kind":"read"},"search":{"kind":"read"}"#);
+    fs::write(&file, &changed).unwrap();
+    assert!(plugins.with_current(&approved, || ()).unwrap().is_none());
+    fs::write(&file, &original).unwrap();
+    assert!(plugins.look().unwrap()[0].changes_pending);
+    fs::write(&file, &changed).unwrap();
+    let (staged, review) = plugins.prepare_update("acme.changes").unwrap();
+    let review = serde_json::to_value(review).unwrap();
+    assert_eq!(review["changed_files"], 1);
+    assert_eq!(review["servers"][0]["new_tools"], serde_json::json!(["search"]));
+    assert_eq!(review["servers"][0]["added_hosts"], serde_json::json!(["other.example"]));
+    assert_eq!(review["servers"][0]["changed_tools"], serde_json::json!([]));
+    drop(staged);
+    assert!(plugins.look().unwrap()[0].changes_pending);
+
+    let (staged, _) = plugins.prepare_update("acme.changes").unwrap();
+    let updated = plugins.add(staged).unwrap();
+    assert!(plugins.with_current(&approved, || ()).unwrap().is_none());
+    assert!(plugins.with_current(&updated, || ()).unwrap().is_some());
+
+    // A broken installed manifest must remain visible with its approved name.
+    fs::write(updated.installed.join("mcp.json"), "{}").unwrap();
+    let stopped = plugins.look().unwrap().pop().unwrap();
+    assert!(stopped.changes_pending);
+    assert_eq!(stopped.folder.servers[0].hosts, ["other.example"]);
+    assert!(plugins.with_current(&updated, || ()).unwrap().is_none());
+}
+
+#[test]
+fn development_uses_the_original_folder_and_turning_it_off_requires_changed_files_to_be_reviewed() {
+    let origin = folder("acme.develop", r#""local":{"type":"stdio","command":"node"}"#);
+    let storage = tempfile::tempdir().unwrap();
+    let plugins = ExtensionRegistry::new(storage.path().join("extensions")).plugins();
+    let approved = plugins.add(plugins.prepare(origin.path()).unwrap()).unwrap();
+    let development = plugins.develop("acme.develop", true).unwrap();
+    assert!(development.development);
+    assert_eq!(development.installed, origin.path().canonicalize().unwrap());
+    fs::write(origin.path().join("new-source.js"), "code").unwrap();
+    assert!(plugins.with_current(&approved, || ()).unwrap().is_some());
+    let stopped = plugins.develop("acme.develop", false).unwrap();
+    assert!(stopped.changes_pending);
+    assert!(!stopped.development);
 }
 
 #[cfg(unix)]

@@ -40,6 +40,7 @@ enum ConnectorView {
 fn list_plugin_connectors(
     sources: State<'_, SourceRegistry>,
     github: State<'_, GithubReadinessChecks>,
+    operations: State<'_, plugin_folder_commands::PluginFolderOperations>,
 ) -> Result<Vec<ConnectorDirectoryEntry>, BridgeFailure> {
     let (linear, notion, atlassian, linear_sources) = {
         let workspace = open_workspace()?;
@@ -79,7 +80,7 @@ fn list_plugin_connectors(
         })
         .collect();
     connectors.extend(
-        plugin_folder_commands::connector_views(&sources.plugins())?
+        plugin_folder_commands::connector_views(&sources.plugins(), &operations)?
             .into_iter()
             .map(|connector| ConnectorDirectoryEntry {
                 connector: ConnectorView::Folder(connector),
@@ -260,30 +261,44 @@ pub(super) async fn complete_program_connector(
 async fn retry_program_connector(
     connector_id: String,
     sources: State<'_, SourceRegistry>,
+    operations: State<'_, plugin_folder_commands::PluginFolderOperations>,
+    broker: State<'_, Arc<ReadBroker>>,
+    changes: State<'_, FolderChanges>,
 ) -> Result<(), BridgeFailure> {
     use ticketd_core::plugins::Purpose;
 
     let registry = sources.plugins();
     let find = registry.clone();
-    let (plugin, entry, sign_in) = blocking(move || {
-        let (plugin, entry) = plugin_folder_commands::find_connector(&find, &connector_id)?;
-        if entry.program().is_none() {
-            return Err(BridgeFailure::rejected(
-                "Choose a connector that runs a program.",
-            ));
-        }
-        let sign_in = open_workspace()?.program_connector_sign_in(&plugin, &entry)?;
-        Ok((plugin, entry, sign_in))
-    })
-    .await??;
+    let id = connector_id.clone();
+    let (plugin, entry) =
+        blocking(move || plugin_folder_commands::find_connector(&find, &id)).await??;
+    if entry.program().is_none() {
+        return Err(BridgeFailure::rejected(
+            "Choose a connector that runs a program.",
+        ));
+    }
     registry
         .end(&plugin.folder.name, &entry.name, Purpose::Tools)
         .await;
-    registry
-        .program_at_approval(&plugin, &entry.name, Purpose::Tools, sign_in.given())
-        .await
-        .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
-    Ok(())
+    let result = plugin_folder_commands::refresh_connector(&registry, &plugin, &entry).await;
+    match result {
+        Ok(()) => {
+            operations.resume_failures.lock()?.remove(&connector_id);
+            let broker = broker.inner().clone();
+            let recovered = changes.0;
+            blocking(move || {
+                plugin_folder_commands::register(&broker, &registry, plugin, entry, recovered)
+            })
+            .await?
+        }
+        Err(error) => {
+            operations
+                .resume_failures
+                .lock()?
+                .insert(connector_id, error.message.clone());
+            Err(error)
+        }
+    }
 }
 
 #[tauri::command]
