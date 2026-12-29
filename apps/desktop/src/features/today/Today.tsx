@@ -69,6 +69,7 @@ type TodayProps = {
   projects?: readonly TodayPlace[];
   plans?: readonly TodayPlace[];
   onNewAgent?: () => void;
+  migrationHint?: (day: string) => ReactNode;
   onOpenTicket?: (reference: string) => void;
   onGiveChatToAnotherAgent?: (chat: ChatSummary) => void;
   onOpenRecord?: (target: TodayRecordTarget) => void;
@@ -247,6 +248,7 @@ function TodayListContent({
   onOpenTicket,
   onOpenRecord,
   onNewAgent,
+  migrationHint,
   bucket,
   attention,
   occupied,
@@ -920,6 +922,7 @@ function TodayListContent({
       {bucket === undefined && disabledReason && (
         <p className="mb-3 text-sm text-muted-foreground">{disabledReason}</p>
       )}
+      {bucket === undefined && migrationHint?.(day)}
       {attention?.(setHandoff)}
       <Dialog
         open={Boolean(handoff)}
