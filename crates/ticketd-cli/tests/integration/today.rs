@@ -361,14 +361,19 @@ fn planning_messages_authorize_only_the_named_start_and_never_a_permission() {
     let suggested = workspace.day_suggestions(day).unwrap().remove(0);
     assert_eq!(suggested.row.as_deref(), Some(row));
     let suggestion_id = suggested.id.parse().unwrap();
-    workspace
-        .check_chat_suggestion_start(suggestion_id, Some(row), "codex")
-        .unwrap();
-    assert!(
-        workspace
-            .check_chat_suggestion_start(suggestion_id, Some(row), "claude-code")
-            .is_err()
-    );
+    let shown = workspace.today_todo_for_start(row).unwrap();
+    let check = |app: &str| {
+        workspace.check_today_start(
+            suggestion_id,
+            row,
+            &PlanningHelper::App { id: app.into() },
+            Some(&shown.revision),
+            None,
+            None,
+        )
+    };
+    check("codex").unwrap();
+    assert!(check("claude-code").is_err());
     let edited = run(
         &["today", "change", row, "--note", "New details"],
         &worker.id,
@@ -380,11 +385,7 @@ fn planning_messages_authorize_only_the_named_start_and_never_a_permission() {
         String::from_utf8_lossy(&edited.stderr)
     );
     assert!(workspace.day_suggestions(day).unwrap().is_empty());
-    assert!(
-        workspace
-            .check_chat_suggestion_start(suggestion_id, Some(row), "codex")
-            .is_err()
-    );
+    assert!(check("codex").is_err());
 
     assert!(
         !run(&["today", "answer", "question", "Oak"], &worker.id, None)
