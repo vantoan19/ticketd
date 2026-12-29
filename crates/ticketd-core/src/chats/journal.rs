@@ -974,16 +974,18 @@ impl ChatJournal {
         Self::verify_target(&self.workspace, &self.owner_file, &self.sidecar_file)?;
         Self::ensure_room(&transaction, &self.key, self.max_bytes, payload.len())?;
         Self::ensure_generation(&transaction, &self.key)?;
-        let position: u64 = transaction.query_row(
-            "INSERT INTO chat_pending_observations (generation, batch_id, payload)
-             VALUES (?1, ?2, ?3) RETURNING position",
-            params![self.key, Uuid::new_v4().to_string(), payload],
-            |row| row.get(0),
-        )?;
-        transaction.execute(
-            "UPDATE chat_pending_journals SET accepted = ?2 WHERE generation = ?1",
-            params![self.key, position],
-        )?;
+        let position: u64 = transaction
+            .prepare_cached(
+                "INSERT INTO chat_pending_observations (generation, batch_id, payload)
+                 VALUES (?1, ?2, ?3) RETURNING position",
+            )?
+            .query_row(
+                params![self.key, Uuid::new_v4().to_string(), payload],
+                |row| row.get(0),
+            )?;
+        transaction
+            .prepare_cached("UPDATE chat_pending_journals SET accepted = ?2 WHERE generation = ?1")?
+            .execute(params![self.key, position])?;
         transaction.commit()?;
         self.verify_admission_target()?;
         Ok(position)
@@ -996,12 +998,12 @@ impl ChatJournal {
         incoming: usize,
     ) -> Result<(), Error> {
         // Older generations retain their accepted tails independently of the current budget.
-        let (count, bytes): (usize, usize) = connection.query_row(
-            "SELECT count(*), coalesce(sum(length(payload)), 0) FROM chat_pending_observations
-             WHERE generation = ?1",
-            [key],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
+        let (count, bytes): (usize, usize) = connection
+            .prepare_cached(
+                "SELECT count(*), coalesce(sum(length(payload)), 0) FROM chat_pending_observations
+                 WHERE generation = ?1",
+            )?
+            .query_row([key], |row| Ok((row.get(0)?, row.get(1)?)))?;
         if count >= MAX_PENDING_BATCHES || incoming > max_bytes.saturating_sub(bytes) {
             return Err(journal_error(LIMIT_REACHED));
         }
@@ -1009,11 +1011,12 @@ impl ChatJournal {
     }
 
     fn ensure_generation(connection: &Connection, key: &str) -> Result<(), Error> {
-        connection.execute(
-            "INSERT INTO chat_pending_journals (generation, journal_id) VALUES (?1, ?2)
-             ON CONFLICT (generation) DO NOTHING",
-            params![key, Uuid::new_v4().to_string()],
-        )?;
+        connection
+            .prepare_cached(
+                "INSERT INTO chat_pending_journals (generation, journal_id) VALUES (?1, ?2)
+                 ON CONFLICT (generation) DO NOTHING",
+            )?
+            .execute(params![key, Uuid::new_v4().to_string()])?;
         Ok(())
     }
 
@@ -1024,18 +1027,17 @@ impl ChatJournal {
     fn first_pending(&self) -> Result<Option<JournaledChatBatch>, Error> {
         let pending = self
             .connection
-            .query_row(
+            .prepare_cached(
                 "SELECT position, batch_id, payload FROM chat_pending_observations
-             WHERE generation = ?1 ORDER BY position LIMIT 1",
-                [&self.key],
-                |row| {
-                    Ok((
-                        row.get::<_, u64>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, Vec<u8>>(2)?,
-                    ))
-                },
-            )
+                 WHERE generation = ?1 ORDER BY position LIMIT 1",
+            )?
+            .query_row([&self.key], |row| {
+                Ok((
+                    row.get::<_, u64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Vec<u8>>(2)?,
+                ))
+            })
             .optional()?;
         pending
             .map(|(position, id, payload)| {
@@ -1057,18 +1059,18 @@ impl ChatJournal {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let removed = transaction.execute(
-            "DELETE FROM chat_pending_observations WHERE generation = ?1 AND position = ?2
-             AND position = (SELECT min(position) FROM chat_pending_observations WHERE generation = ?1)",
-            params![self.key, position],
-        )?;
+        let removed = transaction
+            .prepare_cached(
+                "DELETE FROM chat_pending_observations WHERE generation = ?1 AND position = ?2
+                 AND position = (SELECT min(position) FROM chat_pending_observations WHERE generation = ?1)",
+            )?
+            .execute(params![self.key, position])?;
         if removed != 1 {
             return Err(journal_error("Chat history was confirmed out of order."));
         }
-        transaction.execute(
-            "UPDATE chat_pending_journals SET settled = ?2 WHERE generation = ?1",
-            params![self.key, position],
-        )?;
+        transaction
+            .prepare_cached("UPDATE chat_pending_journals SET settled = ?2 WHERE generation = ?1")?
+            .execute(params![self.key, position])?;
         transaction.commit()?;
         Ok(())
     }

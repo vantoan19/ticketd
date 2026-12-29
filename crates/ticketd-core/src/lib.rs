@@ -1389,6 +1389,7 @@ impl<'a> OpenOptions<'a> {
 pub struct Workspace {
     connection: Connection,
     chat_write_budget: Option<write_scope::ChatWriteBudget>,
+    acting_local_person: bool,
     _lock: std::fs::File,
 }
 
@@ -1737,6 +1738,7 @@ impl Workspace {
                 return Ok(Self {
                     connection,
                     chat_write_budget: None,
+                    acting_local_person: false,
                     _lock: lock,
                 });
             }
@@ -2076,6 +2078,31 @@ impl Workspace {
     pub fn show_ticket(&self, reference: &str) -> Result<Ticket, Error> {
         read_scope::run(&self.connection, |connection| {
             read_ticket(connection, reference)
+        })
+    }
+
+    /// Trashed state for each existing reference in `refs`, in a single cached query.
+    /// Missing references are absent from the returned map.
+    pub fn ticket_trashed_by_references<'a>(
+        &self,
+        refs: impl IntoIterator<Item = &'a str>,
+    ) -> Result<std::collections::HashMap<String, bool>, Error> {
+        let mut unique: Vec<&str> = refs.into_iter().collect();
+        if unique.is_empty() {
+            return Ok(std::collections::HashMap::new());
+        }
+        unique.sort_unstable();
+        unique.dedup();
+        let refs_json = serde_json::to_string(&unique)?;
+        read_scope::run(&self.connection, |connection| {
+            let mut stmt = connection.prepare_cached(
+                "SELECT reference, trashed FROM tickets
+                  WHERE reference IN (SELECT value FROM json_each(?1))",
+            )?;
+            let found = stmt
+                .query_map([refs_json], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            Ok(found)
         })
     }
 }

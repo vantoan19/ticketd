@@ -404,15 +404,21 @@ impl Board {
     pub(crate) fn report(&self, chat_id: &str, supervisor: u64, live: Option<ChatLive>) {
         {
             let mut board = self.live();
-            let current = board.get(chat_id).map(|(owner, _)| *owner);
             match live {
-                Some(live) if current.is_none_or(|owner| owner <= supervisor) => {
+                Some(live) => {
+                    if let Some((owner, existing)) = board.get(chat_id)
+                        && (*owner > supervisor || (*owner == supervisor && existing == &live))
+                    {
+                        return;
+                    }
                     board.insert(chat_id.to_owned(), (supervisor, live));
                 }
-                None if current == Some(supervisor) => {
+                None => {
+                    if board.get(chat_id).map(|(owner, _)| *owner) != Some(supervisor) {
+                        return;
+                    }
                     board.remove(chat_id);
                 }
-                _ => return,
             }
         }
         self.changed

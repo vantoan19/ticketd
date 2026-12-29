@@ -475,6 +475,10 @@ impl Views {
         }
     }
 
+    pub(super) fn last_live(&self) -> Option<&ChatLive> {
+        self.last_live.as_ref()
+    }
+
     pub(super) fn publish_live(&mut self, live: ChatLive) {
         if self.last_live.as_ref() != Some(&live) {
             for subscriber in &self.subscribers {

@@ -1074,7 +1074,9 @@ impl Supervisor {
                     self.turn_span().in_scope(|| self.on_done(done));
                 }
                 event = next_event(&mut self.runtime), if !self.shutting_down => {
-                    self.turn_span().in_scope(|| self.on_event(event));
+                    if !self.turn_span().in_scope(|| self.on_event(event)) {
+                        continue;
+                    }
                 }
                 () = wait_for_retired_cleanup(&mut self.retired_cleanup) => {}
                 () = sleep_until_some(timer), if !self.shutting_down => {
@@ -4899,15 +4901,18 @@ impl Supervisor {
             .map_or_else(tracing::Span::current, |active| active.span.clone())
     }
 
-    fn on_event(&mut self, event: Option<RuntimeEvent>) {
+    /// Returns `false` only on the pure-buffered `TextDelta` fast-path where no
+    /// observation, error, or checkpoint occurred, letting `run` skip `pump`/`publish`.
+    fn on_event(&mut self, event: Option<RuntimeEvent>) -> bool {
         let Some(runtime) = &self.runtime else {
-            return;
+            return true;
         };
         let Some(event) = event else {
-            return self.on_loss("the connection to the harness ended".to_owned());
+            self.on_loss("the connection to the harness ended".to_owned());
+            return true;
         };
         if event.generation != runtime.generation {
-            return;
+            return true;
         }
         let (run, origin, generation) = (runtime.run.clone(), runtime.origin, runtime.generation);
         let mut observations = Vec::new();
@@ -4950,7 +4955,7 @@ impl Supervisor {
                             }
                         }
                     }
-                    return;
+                    return true;
                 }
                 match evidence {
                     DeliveryEvidence::Acknowledged { turn } => {
@@ -5000,8 +5005,9 @@ impl Supervisor {
             }
             EventKind::TextDelta { turn, item, text } => {
                 let Some(turn_id) = self.turn(&turn, &mut observations) else {
-                    return;
+                    return true;
                 };
+                let had_observations = !observations.is_empty();
                 self.record_if_any(observations);
                 let message_id = format!("{run}:{}", item.0);
                 let buffered: usize = self.text.iter().map(|buffer| buffer.text.len()).sum();
@@ -5009,7 +5015,7 @@ impl Supervisor {
                     self.lose_stop_checkpoint_prefix();
                     self.journal
                         .fail("The Harness response exceeded the Chat history limit.".into());
-                    return;
+                    return true;
                 }
                 match self.text.iter_mut().find(|b| b.message_id == message_id) {
                     Some(buffer) => buffer.text.push_str(&text),
@@ -5026,19 +5032,20 @@ impl Supervisor {
                 self.show_text_at.get_or_insert(now + TEXT_UPDATE_INTERVAL);
                 self.checkpoint_at
                     .get_or_insert(now + TEXT_CHECKPOINT_INTERVAL);
-                if self
+                let checkpointed = self
                     .text
                     .iter()
                     .map(|buffer| buffer.text.len() - buffer.saved)
                     .sum::<usize>()
-                    >= TEXT_CHECKPOINT_BYTES
-                {
+                    >= TEXT_CHECKPOINT_BYTES;
+                if checkpointed {
                     self.record(Vec::new());
                 }
+                return had_observations || checkpointed;
             }
             EventKind::MessageCompleted { turn, item, text } => {
                 let Some(turn_id) = self.turn(&turn, &mut observations) else {
-                    return;
+                    return true;
                 };
                 let message_id = format!("{run}:{}", item.0);
                 // The final text is authoritative and replaces the streamed deltas.
@@ -5061,7 +5068,7 @@ impl Supervisor {
                 detail,
             } => {
                 let Some(turn_id) = self.turn(&turn, &mut observations) else {
-                    return;
+                    return true;
                 };
                 self.on_tool(
                     &run,
@@ -5135,7 +5142,7 @@ impl Supervisor {
                 };
                 let outcome = settle(outcome, &evidence);
                 let Some(turn_id) = self.turn(&turn, &mut observations) else {
-                    return;
+                    return true;
                 };
                 let is_active = self.active.as_ref().is_some_and(|a| a.turn_id == turn_id);
                 let receipt =
@@ -5340,6 +5347,7 @@ impl Supervisor {
             }
             EventKind::Unknown { summary, .. } => self.harness_notice(summary),
         }
+        true
     }
 
     /// A tool item's latest state: recorded at once when it is new or finished, and with
@@ -5771,8 +5779,10 @@ impl Supervisor {
     fn publish(&mut self) {
         // Reading the changes moves nothing live state is built from: built once.
         let live = self.live();
-        self.board
-            .report(&self.chat_id, self.number, Some(live.clone()));
+        if self.views.last_live() != Some(&live) {
+            self.board
+                .report(&self.chat_id, self.number, Some(live.clone()));
+        }
         let progress = JournalProgress::new(
             self.journal.accepted_position(),
             &self.journal.confirmation(),

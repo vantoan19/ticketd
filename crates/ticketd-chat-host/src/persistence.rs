@@ -101,10 +101,6 @@ pub(crate) trait PendingStore: Send {
         Ok(true)
     }
 
-    fn verify_admission_target(&self) -> Result<(), Error> {
-        Ok(())
-    }
-
     fn rebind(&mut self, _workspace: &Workspace) -> Result<(), Error> {
         Ok(())
     }
@@ -177,10 +173,6 @@ impl PendingStore for DurableStore {
 
     fn matches_workspace(&self, workspace: &Workspace) -> Result<bool, Error> {
         workspace.matches_chat_journal(&self.journal)
-    }
-
-    fn verify_admission_target(&self) -> Result<(), Error> {
-        self.journal.verify_admission_target()
     }
 
     fn rebind(&mut self, workspace: &Workspace) -> Result<(), Error> {
@@ -315,6 +307,7 @@ impl MemoryStore {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn batch_bytes(batch: &ChatObservationBatch) -> Result<usize, Error> {
     serde_json::to_vec(batch)
         .map(|payload| payload.len())
@@ -556,12 +549,6 @@ impl Persistence {
             {
                 return Err(error.clone());
             }
-        }
-        if let Err(error) = store.verify_admission_target() {
-            if error.kind() == FailureKind::WorkspaceLocked {
-                return Ok(Admission::Busy);
-            }
-            return Err(self.fail_admission(batch, &error));
         }
         let accepted = match encoded {
             Some(bytes) => store.accept_encoded(generation, batch, bytes),

@@ -339,12 +339,12 @@ pub(crate) fn migrate_reminders(tx: &Transaction<'_>) -> Result<(), Error> {
 }
 
 pub(crate) fn is_acting_local_person(connection: &Connection) -> Result<bool, Error> {
-    let local: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'acting_person')
-            AND NOT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'origin_command_line')",
-        [],
-        |row| row.get(0),
-    )?;
+    let local: bool = connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'acting_person')
+                AND NOT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'origin_command_line')",
+        )?
+        .query_row([], |row| row.get(0))?;
     Ok(local && crate::events::actor(connection)?.is_none())
 }
 
@@ -504,8 +504,12 @@ impl Workspace {
     /// Marks this connection as the local person using the desktop.
     /// Their unattributed changes skip their Inbox and mark their own Plan updates read.
     pub fn act_as_local_person(&mut self) -> Result<(), Error> {
+        if self.acting_local_person {
+            return Ok(());
+        }
         self.connection
             .execute_batch("CREATE TEMP TABLE IF NOT EXISTS acting_person (x INTEGER)")?;
+        self.acting_local_person = true;
         Ok(())
     }
     /// Return the scheduled instant in UTC, independent of following.
