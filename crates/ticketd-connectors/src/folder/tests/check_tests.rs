@@ -84,7 +84,13 @@ async fn installed_check_runs_only_safe_reads_with_the_saved_binding() {
         .await;
     assert_eq!(findings.len(), 1);
     assert!(findings[0].message.contains("Connect this service"));
-    let calls = registry_root.join("agent-plugins/plugin-data/check-fixture/calls");
+    let calls = approved
+        .installed
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("plugin-data/check-fixture/calls");
     assert!(!calls.exists());
 
     let adapter = FolderRemote::new(
@@ -123,6 +129,14 @@ async fn installed_check_runs_only_safe_reads_with_the_saved_binding() {
         .unwrap();
     let adapter = FolderRemote::new(registry.clone(), approved, entry, tools).unwrap();
     broker.register_remote_connector(Arc::new(adapter), true);
+    let creation = broker
+        .tool_settings(id.as_str())
+        .unwrap()
+        .into_iter()
+        .find(|setting| setting.key.tool == "tickets_create")
+        .unwrap();
+    assert_eq!(creation.key.kind, ToolKind::Change);
+    assert!(creation.review.is_none());
 
     let findings = broker
         .check_connection(id.as_str(), Some(&approval), None)

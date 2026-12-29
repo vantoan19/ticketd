@@ -353,7 +353,7 @@ async fn fixture_with(
                 }
                 Response::AtlassianTools => {
                     let site = json!({"type":"string"});
-                    let schema = |target| json!({"type":"object","properties":{"cloudId":site,(target):{"type":"string"}}});
+                    let schema = |target: &str| json!({"type":"object","properties":{"cloudId":site,(target):{"type":"string"}}});
                     ("200 OK", "application/json", String::new(), rpc(json!({"tools":[
                         {"name":"getAccessibleAtlassianResources","inputSchema":{"type":"object"}},
                         {"name":"atlassianUserInfo","inputSchema":{"type":"object"}},
