@@ -20,6 +20,7 @@ const connectorSchema = lazySchema(() =>
       "connected",
       "session_only",
       "sign_in_again",
+      "keychain_locked",
       "unavailable",
     ]),
     account: z

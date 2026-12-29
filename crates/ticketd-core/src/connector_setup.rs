@@ -46,6 +46,7 @@ pub enum PluginConnectorStatus {
     Connected,
     SessionOnly,
     SignInAgain,
+    KeychainLocked,
     Unavailable,
 }
 
@@ -468,6 +469,7 @@ impl Workspace {
             Ok(_) if reference.get_version() == Some(uuid::Version::Custom) => SessionOnly,
             Ok(_) => Connected,
             Err(KeychainError::Missing) => SignInAgain,
+            Err(KeychainError::Locked) => KeychainLocked,
             Err(_) => Unavailable,
         }
     }

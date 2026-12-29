@@ -170,12 +170,8 @@ struct CallOutcome {
 }
 
 impl CallOutcome {
-    fn made(id: Uuid, mut answer: String, link: Option<String>) -> Self {
-        let truncated = answer.len() > MAX_ANSWER_BYTES;
-        if truncated {
-            answer.truncate(answer.floor_char_boundary(MAX_ANSWER_BYTES));
-            answer.shrink_to_fit();
-        }
+    fn made(id: Uuid, answer: String, link: Option<String>) -> Self {
+        let (answer, truncated) = bound_answer(answer);
         Self {
             id,
             state: CallState::Made,
@@ -851,4 +847,13 @@ fn page_answer(answer: Option<&str>, from: usize) -> (Option<String>, Option<usi
             None => (Some(answer[start_byte..].into()), None),
         }
     })
+}
+
+fn bound_answer(mut answer: String) -> (String, bool) {
+    let truncated = answer.len() > MAX_ANSWER_BYTES;
+    if truncated {
+        answer.truncate(answer.floor_char_boundary(MAX_ANSWER_BYTES));
+        answer.shrink_to_fit();
+    }
+    (answer, truncated)
 }

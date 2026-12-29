@@ -8,15 +8,6 @@
   background-image: url("/wordmark/pinwheel-dark.svg");
 }
 
-.plugins-consent-mark {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--radius-card);
-  background: var(--recessed);
-}
-
 .plugins-consent {
   display: grid;
   gap: 8px;

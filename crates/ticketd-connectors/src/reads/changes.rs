@@ -99,7 +99,10 @@ impl Changes {
     pub(super) fn tools(&self) -> Vec<ReadTool> {
         self.lane
             .as_ref()
-            .map_or_else(Vec::new, |lane| lane.server.tools())
+            .into_iter()
+            .flat_map(|lane| lane.server.tools())
+            .filter(|tool| tool.connector == ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR)
+            .collect()
     }
 }
 
@@ -409,7 +412,13 @@ impl ReadBroker {
             biased;
             _ = shutdown.wait_for(|ended| *ended) => app_error(ReadError::stopped()),
             outcome = tokio::time::timeout(WAIT_FOR_RESULT, result) => {
-                outcome.unwrap_or_else(|_| reply(CallPage::waiting(id)))
+                outcome.unwrap_or_else(|_| {
+                    if !admission.is_current() || *self.shutdown.borrow() {
+                        app_error(ReadError::stopped())
+                    } else {
+                        reply(CallPage::waiting(id))
+                    }
+                })
             }
         }
     }
@@ -418,11 +427,11 @@ impl ReadBroker {
 async fn reply_outcome(reply: ChangeReply) -> ChangeEnd {
     match tokio::time::timeout(READ_DEADLINE, reply).await {
         Ok(Ok(ReadAnswer { text, link })) => {
-            let outcome = CallOutcome::made(Uuid::nil(), text, link);
+            let (answer, truncated) = bound_answer(text);
             ChangeEnd::Made {
-                answer: outcome.answer.unwrap_or_default(),
-                link: outcome.link,
-                truncated: outcome.truncated,
+                answer,
+                link,
+                truncated,
             }
         }
         Ok(Err(_)) => ChangeEnd::NotConfirmed {
