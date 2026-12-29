@@ -327,7 +327,7 @@ impl RemoteRead {
         if let Some(write) = write {
             write.end_status();
         }
-        let (_, result) = result.map_err(|_| discovery_timeout())??;
+        let (is_error, result) = result.map_err(|_| discovery_timeout())??;
         if !safe_value(&result, &pin.secret, previous) {
             return Err(withheld().into());
         }
@@ -335,6 +335,7 @@ impl RemoteRead {
             .adapter
             .check_session_probe(&result, input, pin.binding.browser_workspace_id())
         {
+            Ok(()) if is_error => Err(unexpected().into()),
             Ok(()) => Ok(()),
             Err(SessionProbeError::Expired) if previous.is_none() && write.is_none() => {
                 Err(Fault::Unauthorized)
@@ -400,9 +401,7 @@ impl RemoteRead {
             .ok_or_else(changed_tool)?
             .1;
         let input = call.input.clone();
-        tokio::task::spawn_blocking(move || validate_input(&schema.input, &input))
-            .await
-            .map_err(|_| unavailable())??;
+        check_input(schema.input, input).await?;
         Ok(CredentialPin { binding, secret })
     }
 
@@ -551,9 +550,7 @@ impl RemoteRead {
             return Err(withheld().into());
         }
         let input = call.input.clone();
-        tokio::task::spawn_blocking(move || validate_input(&schema.input, &input))
-            .await
-            .map_err(|_| unavailable())??;
+        check_input(schema.input, input).await?;
         let request = CallToolRequestParams::new(self.adapter.wire_tool(call.tool))
             .with_arguments(call.input.clone());
         let response = tokio::select! {
@@ -623,45 +620,44 @@ impl RemoteRead {
     }
 }
 
-async fn watch_binding(binding: &Arc<ConnectorCredentials>, permit: &ReadPermit) -> ReadError {
-    loop {
-        tokio::time::sleep(Duration::from_millis(400)).await;
-        if let Err(error) = permit.check() {
-            return error;
-        }
-        let binding = binding.clone();
-        match tokio::task::spawn_blocking(move || binding.check_current()).await {
-            Ok(Err(
-                ticketd_core::connector_setup::ConnectorCredentialError::SignInAgain
-                | ticketd_core::connector_setup::ConnectorCredentialError::Disconnected,
-            )) => {
-                return connection_changed();
-            }
-            Ok(_) => {}
-            Err(_) => return unavailable(),
-        }
-    }
-}
-
 async fn call_once(
     line: &RunningService<RoleClient, InventoryClient>,
     tool: &'static str,
     input: Input,
 ) -> Result<Value, ReadError> {
+    let (is_error, result) = complete_call(line, tool, input)
+        .await
+        .map_err(Fault::guidance)?;
+    if is_error {
+        return Err(unexpected());
+    }
+    Ok(result)
+}
+
+async fn complete_call(
+    line: &RunningService<RoleClient, InventoryClient>,
+    tool: &'static str,
+    input: Input,
+) -> Result<(bool, Value), Fault> {
     let result = line
         .call_tool_once(CallToolRequestParams::new(tool).with_arguments(input))
         .await
-        .map_err(|error| service_fault(error).guidance())?;
+        .map_err(service_fault)?;
     let CallToolResponse::Complete(response) = result else {
-        return Err(unexpected());
+        return Err(unexpected().into());
     };
     if line.service().0.load(Ordering::Acquire) {
-        return Err(unexpected());
+        return Err(unexpected().into());
     }
-    if response.is_error == Some(true) {
-        return Err(unexpected());
-    }
-    serde_json::to_value(response).map_err(|_| unexpected())
+    let is_error = response.is_error == Some(true);
+    let value = serde_json::to_value(response).map_err(|_| unexpected())?;
+    Ok((is_error, value))
+}
+
+async fn check_input(schema: Value, input: Input) -> Result<(), ReadError> {
+    tokio::task::spawn_blocking(move || validate_input(&schema, &input))
+        .await
+        .map_err(|_| unavailable())?
 }
 
 enum ResultOfRead {
