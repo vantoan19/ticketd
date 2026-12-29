@@ -504,6 +504,9 @@ test("adding again refuses the folder of another source", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Add again…" }));
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toContain("linear-ish, not jira");
+  expect(alert.parentElement?.textContent).toContain(
+    "again. This folder is linear-ish",
+  );
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(sourcesClient.cancelExtension).toHaveBeenCalledWith("token-1");
 });

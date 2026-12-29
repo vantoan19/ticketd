@@ -132,6 +132,7 @@ export function ProgramSection({
               : "ticketd can’t find this program. It stays stopped until you add it again."}
           {again.refusal && (
             <span role="alert" className="program-refusal">
+              {" "}
               {again.refusal}
             </span>
           )}
