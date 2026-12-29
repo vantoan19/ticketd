@@ -220,6 +220,7 @@ pub(crate) fn capture_table(
         ("delete", "DELETE", mark("OLD")),
     ] {
         let row = if name == "delete" { "OLD" } else { "NEW" };
+        // Legacy review cycles use a ticket GUID plus a local history number.
         let filter = if table == "inbox_review_decisions" {
             format!(" AND length({row}.id) = 36")
         } else {
@@ -310,12 +311,6 @@ fn capture_tables(
     for &(table, record, column) in tables {
         let kind = record.as_str();
         let (old, new) = (mark(kind, "OLD", column), mark(kind, "NEW", column));
-        let row = if name == "delete" { "OLD" } else { "NEW" };
-        let filter = if table == "inbox_review_decisions" {
-            format!(" AND length({row}.id) = 36")
-        } else {
-            String::new()
-        };
         connection.execute_batch(&format!(
             "CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_insert AFTER INSERT ON {table}
              WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {new} END;

@@ -276,7 +276,7 @@ pub(super) fn set_read(connection: &Connection, id: i64, read: bool) -> Result<(
 impl Workspace {
     /// Dismiss or restore the named review cycles. A changed cycle is never affected.
     pub fn set_reviews_dismissed(&mut self, ids: &[String], dismissed: bool) -> Result<(), Error> {
-        self.set_review_decisions(ids, dismissed, None)
+        self.set_review_decisions(ids, dismissed, None, None)
     }
 
     /// Hide a review from Today until the supplied date. It stays in the Inbox.
@@ -285,7 +285,16 @@ impl Workspace {
         ids: &[String],
         until: Option<NaiveDate>,
     ) -> Result<(), Error> {
-        self.set_review_decisions(ids, false, until)
+        self.set_review_decisions(ids, false, until, None)
+    }
+
+    /// Take back a deferral only if the same cycle is still deferred to that date.
+    pub fn undo_reviews_deferred(
+        &mut self,
+        ids: &[String],
+        expected: NaiveDate,
+    ) -> Result<(), Error> {
+        self.set_review_decisions(ids, false, None, Some(expected))
     }
 
     fn set_review_decisions(
@@ -293,6 +302,7 @@ impl Workspace {
         ids: &[String],
         dismissed: bool,
         until: Option<NaiveDate>,
+        expected: Option<NaiveDate>,
     ) -> Result<(), Error> {
         if ids.is_empty() || ids.len() > 100 || ids.iter().any(|id| id.len() > 100) {
             return Err(Error::InvalidBatch(
@@ -303,14 +313,20 @@ impl Workspace {
             let mut stmt = scope.prepare_cached(&format!(
                 "INSERT INTO inbox_review_decisions(id, dismissed, changed_at, deferred_until)
                  SELECT {ID}, ?2, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?3 {CURRENT} AND {ID} = ?1
+                   AND (?4 IS NULL OR EXISTS (SELECT 1 FROM inbox_review_decisions
+                       WHERE id = ?1 AND dismissed = 0 AND deferred_until = ?4))
                  ON CONFLICT(id) DO UPDATE SET dismissed = excluded.dismissed,
                    changed_at = excluded.changed_at, deferred_until = excluded.deferred_until
                  WHERE inbox_review_decisions.dismissed IS NOT excluded.dismissed
                     OR inbox_review_decisions.deferred_until IS NOT excluded.deferred_until"
             ))?;
             let until = until.map(|day| day.to_string());
-            for id in ids {
-                stmt.execute(params![id, dismissed, until])?;
+            let expected = expected.map(|day| day.to_string());
+            for id in ids.iter().collect::<std::collections::BTreeSet<_>>() {
+                let changed = stmt.execute(params![id, dismissed, until, expected])?;
+                if expected.is_some() && changed == 0 {
+                    return Err(Error::TodayUndoChanged);
+                }
             }
             Ok(())
         })

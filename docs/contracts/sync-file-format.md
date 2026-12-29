@@ -1,6 +1,6 @@
 # Sync file format
 
-Workspace sync writes every ticket, Document, Plan, project, Project status, ticket field, field option, Project field, board, note, Automation, Automation agent and saved Agent memory as one Markdown file. A Workspace with tag groups or customized tags also writes its group layout and individual tag appearance files. A managed Attachment with tags has a separate assignment record. The Workspace's workflow guide choice and recorded creation origins have their own files. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
+Workspace sync writes every ticket, Document, Plan, project, Project status, ticket field, field option, Project field, board, note, Automation, Automation agent and saved Agent memory as one Markdown file. A Workspace with tag groups or customized tags also writes its group layout and individual tag appearance files. A managed Attachment with tags has a separate assignment record. The Workspace's workflow guide choice and recorded creation origins have their own files. Today to-dos, ticks, and decisions about review cycles each have separate files. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
 
 ## Files
 
@@ -26,6 +26,9 @@ Workspace sync writes every ticket, Document, Plan, project, Project status, tic
 | Note                    | `notes/`                  | The first line, or `Untitled.md`                      |
 | Artifact                | `artifacts/`              | The title                                             |
 | Discussion              | `discussions/`            | `Discussion` and its GUID                             |
+| To-do                   | `today_todos/`            | `To-do` and its GUID                                  |
+| Tick                    | `today_ticks/`            | `To-do tick` and its GUID                             |
+| Review decision         | `inbox_review_decisions/` | `Review decision` and the GUID of the status change   |
 
 The file name is a readable label. Characters a file system or a Drive listing would not show as typed (`/ \ : * ? " < > |` and control characters) are dropped, each run of them and of spaces becomes one space, and a name longer than 80 characters is cut at a word and ends with `…`. It changes when the title does, may repeat, and is never used to find a record. A record's identity is its GUID, which never changes: it is the `id` field of the header, and ticketd also sets it as a property on the Drive file, which is how a file is found. A file that has no such property, such as one created by hand in the folder, is not a record.
 
@@ -75,6 +78,16 @@ The same record always produces the same bytes, so a file changes only when its 
 - The text after the header is the record's Markdown followed by one line break.
 - A text line that starts with `<!-- ticketd:` is written with a leading backslash, and one leading backslash is removed when reading, so text can never be mistaken for a section marker.
 - Lines end with a line feed. Line breaks inside the Markdown text are kept as they are.
+
+## Today
+
+These files use format 1. Earlier clients skip these folders and keep the files in storage.
+
+- A to-do's JSON body contains its identity, target, last-known title of a linked record, note, date or Later, rank, origin, any delegation, and its update time and revision. It also carries the deletion time when removed. A linked record supplies a deterministic to-do GUID.
+- A tick's JSON body contains the to-do GUID, day, whether it is checked, update time, revision, and a snapshot of the to-do. Its file GUID comes from the to-do GUID and day. The snapshot keeps daily history readable after a to-do is moved.
+- A review decision records `dismissed`, `changed_at`, and an optional `deferred_until` date. The decision applies to one review cycle, identified by the status change's recorded origin. Older cycles that have only a local history number stay on that computer.
+
+Concurrent edits to the same record take the later update as a unit. An edit survives a concurrent deletion. Ticks merge separately so moving a to-do on one computer and ticking it on another keeps both changes. A linked Chat contributes its last-known title to the to-do. The Chat itself, its questions, Today suggestions and helper settings stay local.
 
 ## What ticketd accepts
 

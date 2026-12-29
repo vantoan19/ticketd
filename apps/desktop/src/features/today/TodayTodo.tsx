@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type DragEventHandler,
@@ -68,7 +69,18 @@ export function TodayTodo({
       : null;
   const actor = todo.origin.actor;
   const attribution = actor && actor !== "Person" ? `Added by ${actor}` : null;
-  const link = title
+  const device = todo.origin.device_label;
+  const sourceDescription = useId();
+  let unavailable: string | null = null;
+  if (source.missing && todo.target.type === "record") {
+    unavailable =
+      todo.target.kind === "chat"
+        ? `This Chat is on ${device || "another computer"}`
+        : device
+          ? `Hasn’t arrived from ${device} yet`
+          : "Hasn’t arrived by sync yet";
+  }
+  const link = (unavailable ? "" : title)
     .match(/https?:\/\/[^\s<>"\u201c\u201d]+/i)?.[0]
     ?.replace(/[.,;!?]+$/, "");
   const [linkError, setLinkError] = useState(false);
@@ -139,6 +151,7 @@ export function TodayTodo({
             className="min-w-0 rounded-sm py-2 text-left text-sm focus-visible:ring-2 focus-visible:ring-ring"
             ref={titleRef}
             aria-label={title}
+            aria-describedby={unavailable ? sourceDescription : undefined}
             aria-expanded={expanded}
             aria-keyshortcuts="ArrowUp ArrowDown Space Alt+ArrowUp Alt+ArrowDown Escape"
             onClick={onToggle}
@@ -156,6 +169,14 @@ export function TodayTodo({
             >
               {title}
             </span>
+            {unavailable && (
+              <span
+                id={sourceDescription}
+                className="block text-xs text-muted-foreground"
+              >
+                {unavailable}
+              </span>
+            )}
             {(carry || attribution || (todo.note && !expanded)) && (
               <span className="block truncate text-xs text-muted-foreground">
                 {[carry, attribution, expanded ? null : todo.note]
