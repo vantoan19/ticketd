@@ -182,14 +182,36 @@ fn on_top(taken: &[Bounds], height: i64) -> (i64, i64) {
 }
 
 fn spot(taken: &[Bounds], (width, height): (i64, i64)) -> (i64, i64) {
-    let free = |x: i64, y: i64| !taken.iter().any(|b| b.covers(x, y, width, height));
-    let mut y = TOP;
-    loop {
-        if let Some(x) = BOARD_COLUMNS.into_iter().find(|x| free(*x, y)) {
-            return (x, y);
+    let mut best: Option<(i64, i64)> = None;
+    let mut intervals = Vec::new();
+    for x in BOARD_COLUMNS {
+        intervals.clear();
+        for b in taken {
+            if x < b.x + b.width + GAP && x + width + GAP > b.x {
+                let hi = b.y + b.height + GAP;
+                if hi > TOP {
+                    intervals.push((b.y - height - GAP + 1, hi));
+                }
+            }
         }
-        y += 8;
+        intervals.sort_unstable_by_key(|&(lo, _)| lo);
+        let mut y = TOP;
+        for &(lo, hi) in &intervals {
+            if lo > y {
+                break;
+            }
+            if hi > y {
+                y = TOP + (hi - TOP + 7).div_euclid(8) * 8;
+            }
+        }
+        if best.is_none_or(|(_, best_y)| y < best_y) {
+            best = Some((x, y));
+            if y == TOP {
+                break;
+            }
+        }
     }
+    best.unwrap_or((BOARD_COLUMNS[0], TOP))
 }
 
 /// One change. Where an operation takes a board, note or group ID, `$name`

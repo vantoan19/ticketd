@@ -13,8 +13,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::{
-    Creation, StoredWorktree, WorktreeAvailability, checked_git, current_ref, error, git_command,
-    resolve_commit,
+    Creation, StoredWorktree, WorktreeAvailability, checked_git, error, git_command, resolve_commit,
 };
 use crate::{
     Error, Workspace,
@@ -377,6 +376,28 @@ fn absent(path: &Path) -> io::Result<bool> {
     }
 }
 
+fn read_head(root: &Path) -> Result<(String, Option<String>), Error> {
+    let result = checked_git(
+        root,
+        &["rev-parse", "HEAD^{commit}", "--symbolic-full-name", "HEAD"],
+        "could not resolve Git HEAD",
+    )?;
+    let stdout = std::str::from_utf8(&result.stdout)
+        .map_err(|_| error("Git returned a ref that is not valid Unicode"))?;
+    let mut lines = stdout.lines();
+    let Some(commit) = lines.next().filter(|line| !line.is_empty()) else {
+        return Err(error("Git did not return a HEAD commit"));
+    };
+    let reference = lines
+        .next()
+        .filter(|line| !line.is_empty() && *line != "HEAD")
+        .map(str::to_owned);
+    if lines.next().is_some() {
+        return Err(error("Git returned unexpected HEAD output"));
+    }
+    Ok((commit.to_owned(), reference))
+}
+
 fn inspect_git(
     stored: &StoredWorktree,
     preview: &mut WorktreeRemovalPreview,
@@ -388,10 +409,9 @@ fn inspect_git(
     // Guard Git itself against unexpected mounts and nested Git metadata.
     let size = check_checkout_boundaries(root)?;
     preview.size_bytes = Some(size);
-    let (registration, head_ref, head_commit, index_check, status) = std::thread::scope(|scope| {
+    let (registration, head, index_check, status) = std::thread::scope(|scope| {
         let registration = scope.spawn(|| git_registration(&stored.creation, root));
-        let head_ref = scope.spawn(|| current_ref(root, "HEAD"));
-        let head_commit = scope.spawn(|| resolve_commit(root, "HEAD"));
+        let head = scope.spawn(|| read_head(root));
         let index_check = scope.spawn(|| check_index(root));
         let status = checked_git(
             root,
@@ -420,21 +440,18 @@ fn inspect_git(
         let registration = registration
             .join()
             .unwrap_or_else(|_| Err(error("could not inspect Git worktree registration")));
-        let head_ref = head_ref
-            .join()
-            .unwrap_or_else(|_| Err(error("could not read Git HEAD")));
-        let head_commit = head_commit
+        let head = head
             .join()
             .unwrap_or_else(|_| Err(error("could not resolve Git HEAD")));
         let index_check = index_check.join().unwrap_or(Err(GitUnavailable));
-        (registration, head_ref, head_commit, index_check, status)
+        (registration, head, index_check, status)
     });
     let registration = registration
         .map_err(|_| GitUnavailable)?
         .ok_or(Unverified)?;
-    let reference = head_ref.map_err(|_| GitUnavailable)?.ok_or(DetachedHead)?;
+    let (commit, head_ref) = head.map_err(|_| GitUnavailable)?;
+    let reference = head_ref.ok_or(DetachedHead)?;
     let branch = reference.strip_prefix("refs/heads/").ok_or(DetachedHead)?;
-    let commit = head_commit.map_err(|_| GitUnavailable)?;
     preview.branch = Some(branch.to_owned());
     preview.commit = Some(commit.clone());
     if registration.locked {
@@ -492,8 +509,16 @@ impl GitReview {
             return Err(FilesystemBoundary);
         }
         let ignored = self.ignored.iter().map(Vec::as_slice).collect();
-        let (size, files) = filesystem_state(root, &ignored)?;
-        let attached = git_registration(&stored.creation, root)
+        let (files_result, registration) = std::thread::scope(|scope| {
+            let registration = scope.spawn(|| git_registration(&stored.creation, root));
+            let files_result = filesystem_state(root, &ignored);
+            let registration = registration
+                .join()
+                .unwrap_or_else(|_| Err(error("could not verify Git worktree registration")));
+            (files_result, registration)
+        });
+        let (size, files) = files_result?;
+        let attached = registration
             .map_err(|_| GitUnavailable)?
             .is_some_and(|registration| {
                 !registration.locked

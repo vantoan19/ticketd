@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use rusqlite::Connection;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -31,98 +32,116 @@ struct Candidates {
     owner_links: BTreeSet<(String, Option<String>)>,
 }
 
+fn duplicate_attachment_groups_unchecked(
+    connection: &Connection,
+) -> Result<Vec<DuplicateAttachmentGroup>, Error> {
+    let mut statement = connection.prepare(&format!(
+        "WITH ticket_files AS (
+             SELECT ta.attachment_id, t.id AS ticket_id, t.reference, t.plan_id
+             FROM ticket_attachments ta JOIN tickets t ON t.id=ta.ticket_id
+             WHERE t.trashed=0
+         ), owners AS (
+             SELECT attachment_id, 0 AS scope, ticket_id AS scope_id,
+                    reference AS owner_label, ticket_id
+             FROM ticket_files
+             UNION ALL
+             SELECT tf.attachment_id, 1, p.id, tf.reference, tf.ticket_id
+             FROM ticket_files tf JOIN plans p ON p.id=tf.plan_id WHERE p.archived=0
+             UNION ALL
+             SELECT pa.attachment_id, 1, p.id, p.name, NULL
+             FROM plan_attachments pa JOIN plans p ON p.id=pa.plan_id WHERE p.archived=0
+         )
+         SELECT {}, o.scope, o.scope_id, o.owner_label, o.ticket_id
+         FROM owners o JOIN attachments a ON a.id=o.attachment_id
+         WHERE a.kind='local_snapshot' AND a.quarantined=0 AND a.purge_state='retained'
+           AND NOT EXISTS(SELECT 1 FROM drive_upload_operations u WHERE u.attachment_id=a.id)
+           AND NOT EXISTS(SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id)
+         ORDER BY a.added_at DESC, a.rowid DESC, o.ticket_id IS NULL, o.owner_label, o.ticket_id",
+        attachments::ATTACHMENT_COLUMNS,
+    ))?;
+    let mut rows = statement.query([])?;
+    let mut matched = BTreeMap::<_, Candidates>::new();
+    while let Some(row) = rows.next()? {
+        let attachment = attachments::attachment_row(row)?;
+        let scope: u8 = row.get("scope")?;
+        let scope_id: String = row.get("scope_id")?;
+        let filename = without_version(&attachment.original_filename).to_lowercase();
+        let candidates = matched.entry((scope, scope_id, filename)).or_default();
+        candidates
+            .owner_links
+            .insert((attachment.id.clone(), row.get("ticket_id")?));
+        if candidates.ids.insert(attachment.id.clone()) {
+            candidates.files.push(DuplicateAttachmentCandidate {
+                attachment,
+                owner_label: row.get("owner_label")?,
+                available: false,
+            });
+        }
+    }
+
+    let mut matched: Vec<_> = matched
+        .into_iter()
+        .filter(|(_, candidates)| candidates.ids.len() >= 2)
+        .collect();
+    matched.sort_by(|a, b| b.1.ids.len().cmp(&a.1.ids.len()).then(a.0.cmp(&b.0)));
+    let mut reviewed_sets = Vec::<BTreeSet<String>>::new();
+    let mut sets_by_file = HashMap::<String, Vec<usize>>::new();
+    let mut groups = Vec::new();
+    for ((scope, scope_id, normalized), candidates) in matched {
+        let covered = candidates
+            .ids
+            .first()
+            .and_then(|first| sets_by_file.get(first))
+            .is_some_and(|indices| {
+                indices
+                    .iter()
+                    .any(|&idx| candidates.ids.is_subset(&reviewed_sets[idx]))
+            });
+        if covered {
+            continue;
+        }
+        let Some(newest) = candidates.files.first() else {
+            continue;
+        };
+        let filename = without_version(&newest.attachment.original_filename);
+        let key = fingerprint(&(normalized, &candidates.ids))?;
+        let locators: BTreeMap<_, _> = candidates
+            .files
+            .iter()
+            .map(|file| (&file.attachment.id, &file.attachment.locator))
+            .collect();
+        // A direct Plan link has no Ticket ID. Bind the exact owner links as well
+        // as the bytes so moving to a different owner in the same Plan needs review.
+        let snapshot = fingerprint(&(&key, scope, scope_id, locators, &candidates.owner_links))?;
+        groups.push(DuplicateAttachmentGroup {
+            key,
+            snapshot,
+            filename,
+            files: candidates.files,
+            ticket_count: candidates
+                .owner_links
+                .iter()
+                .filter_map(|(_, ticket)| ticket.as_ref())
+                .collect::<BTreeSet<_>>()
+                .len(),
+            plan_count: usize::from(scope == 1),
+        });
+        let set_index = reviewed_sets.len();
+        for id in &candidates.ids {
+            sets_by_file.entry(id.clone()).or_default().push(set_index);
+        }
+        reviewed_sets.push(candidates.ids);
+    }
+    Ok(groups)
+}
+
 impl Workspace {
     /// Suggestions read direct Ticket and Plan associations without changing files.
     pub fn duplicate_attachment_groups(&self) -> Result<Vec<DuplicateAttachmentGroup>, Error> {
-        let mut statement = self.connection.prepare(&format!(
-            "WITH ticket_files AS (
-                 SELECT ta.attachment_id, t.id AS ticket_id, t.reference, t.plan_id
-                 FROM ticket_attachments ta JOIN tickets t ON t.id=ta.ticket_id
-                 WHERE t.trashed=0
-             ), owners AS (
-                 SELECT attachment_id, 0 AS scope, ticket_id AS scope_id,
-                        reference AS owner_label, ticket_id
-                 FROM ticket_files
-                 UNION ALL
-                 SELECT tf.attachment_id, 1, p.id, tf.reference, tf.ticket_id
-                 FROM ticket_files tf JOIN plans p ON p.id=tf.plan_id WHERE p.archived=0
-                 UNION ALL
-                 SELECT pa.attachment_id, 1, p.id, p.name, NULL
-                 FROM plan_attachments pa JOIN plans p ON p.id=pa.plan_id WHERE p.archived=0
-             )
-             SELECT {}, o.scope, o.scope_id, o.owner_label, o.ticket_id
-             FROM owners o JOIN attachments a ON a.id=o.attachment_id
-             WHERE a.kind='local_snapshot' AND a.quarantined=0 AND a.purge_state='retained'
-               AND NOT EXISTS(SELECT 1 FROM drive_upload_operations u WHERE u.attachment_id=a.id)
-               AND NOT EXISTS(SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id)
-             ORDER BY a.added_at DESC, a.rowid DESC, o.ticket_id IS NULL, o.owner_label, o.ticket_id",
-            attachments::ATTACHMENT_COLUMNS,
-        ))?;
-        let mut rows = statement.query([])?;
-        let mut matched = BTreeMap::<_, Candidates>::new();
-        while let Some(row) = rows.next()? {
-            let attachment = attachments::attachment_row(row)?;
-            let scope: u8 = row.get("scope")?;
-            let scope_id: String = row.get("scope_id")?;
-            let filename = without_version(&attachment.original_filename).to_lowercase();
-            let candidates = matched.entry((scope, scope_id, filename)).or_default();
-            candidates
-                .owner_links
-                .insert((attachment.id.clone(), row.get("ticket_id")?));
-            if candidates.ids.insert(attachment.id.clone()) {
-                candidates.files.push(DuplicateAttachmentCandidate {
-                    attachment,
-                    owner_label: row.get("owner_label")?,
-                    available: false,
-                });
-            }
+        let mut groups = duplicate_attachment_groups_unchecked(&self.connection)?;
+        if groups.is_empty() {
+            return Ok(groups);
         }
-
-        let mut matched: Vec<_> = matched
-            .into_iter()
-            .filter(|(_, candidates)| candidates.ids.len() >= 2)
-            .collect();
-        matched.sort_by(|a, b| b.1.ids.len().cmp(&a.1.ids.len()).then(a.0.cmp(&b.0)));
-        let mut reviewed_sets = Vec::<BTreeSet<String>>::new();
-        let mut groups = Vec::new();
-        for ((scope, scope_id, normalized), candidates) in matched {
-            if reviewed_sets
-                .iter()
-                .any(|shown| candidates.ids.is_subset(shown))
-            {
-                continue;
-            }
-            let Some(newest) = candidates.files.first() else {
-                continue;
-            };
-            let filename = without_version(&newest.attachment.original_filename);
-            let key = fingerprint(&(normalized, &candidates.ids))?;
-            let locators: BTreeMap<_, _> = candidates
-                .files
-                .iter()
-                .map(|file| (&file.attachment.id, &file.attachment.locator))
-                .collect();
-            // A direct Plan link has no Ticket ID. Bind the exact owner links as well
-            // as the bytes so moving to a different owner in the same Plan needs review.
-            let snapshot =
-                fingerprint(&(&key, scope, scope_id, locators, &candidates.owner_links))?;
-            groups.push(DuplicateAttachmentGroup {
-                key,
-                snapshot,
-                filename,
-                files: candidates.files,
-                ticket_count: candidates
-                    .owner_links
-                    .iter()
-                    .filter_map(|(_, ticket)| ticket.as_ref())
-                    .collect::<BTreeSet<_>>()
-                    .len(),
-                plan_count: usize::from(scope == 1),
-            });
-            reviewed_sets.push(candidates.ids);
-        }
-        drop(rows);
-        drop(statement);
         let mut unique_files = Vec::<&Attachment>::new();
         let mut seen_ids = HashSet::<&str>::new();
         for group in &groups {
@@ -182,14 +201,18 @@ impl Workspace {
             if let Some(replay) = crate::write_scope::replay_outcome(tx, &request_id, &intent)? {
                 return Ok(replay);
             }
-            let group = self
-                .duplicate_attachment_groups()?
+            let group = duplicate_attachment_groups_unchecked(tx)?
                 .into_iter()
                 .find(|group| group.snapshot == snapshot)
                 .ok_or_else(|| {
                     Error::Attachment("These files changed. Review the group again.".into())
                 })?;
-            if !group.files.iter().all(|file| file.available) {
+            let refs: Vec<&Attachment> = group.files.iter().map(|file| &file.attachment).collect();
+            let all_available =
+                crate::attachment_previews::inspect_retained_snapshots(tx, &refs, true)
+                    .into_iter()
+                    .all(|result| result.is_ok());
+            if !all_available {
                 return Err(Error::Attachment(
                     "Every file must be available before merging the group.".into(),
                 ));

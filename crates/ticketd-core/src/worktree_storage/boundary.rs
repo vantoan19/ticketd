@@ -1,9 +1,11 @@
 //! Visit a checkout's own entries without descending through filesystem boundaries.
 
 use std::{
+    collections::VecDeque,
     fs::File,
     io::{self, Read},
-    path::Path,
+    path::{Path, PathBuf},
+    sync::{Arc, Condvar, Mutex, PoisonError},
 };
 
 use sha2::{Digest, Sha256};
@@ -23,28 +25,136 @@ pub(crate) enum Entry {
     Unreadable,
 }
 
+fn walk_workers() -> usize {
+    std::thread::available_parallelism().map_or(4, |count| count.get().clamp(2, 8))
+}
+
+struct WorkQueue<T> {
+    pending: VecDeque<T>,
+    active: usize,
+    aborted: bool,
+}
+
+struct ActiveGuard<'a, T> {
+    state: &'a Mutex<WorkQueue<T>>,
+    condvar: &'a Condvar,
+    finished: bool,
+}
+
+impl<T> Drop for ActiveGuard<'_, T> {
+    fn drop(&mut self) {
+        if !self.finished {
+            let mut queue = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            queue.active = queue.active.saturating_sub(1);
+            queue.aborted = true;
+            self.condvar.notify_all();
+        }
+    }
+}
+
+fn run_parallel_queue<T: Send>(
+    initial: Vec<T>,
+    process: impl Fn(&T, &mut Vec<(PathBuf, Entry)>, &mut Vec<T>) + Sync,
+) -> Vec<(PathBuf, Entry)> {
+    let workers = walk_workers();
+    let state = Mutex::new(WorkQueue {
+        pending: VecDeque::from(initial),
+        active: 0,
+        aborted: false,
+    });
+    let condvar = Condvar::new();
+    let chunks: Vec<Vec<(PathBuf, Entry)>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                let state = &state;
+                let condvar = &condvar;
+                let process = &process;
+                scope.spawn(move || {
+                    let mut local = Vec::new();
+                    let mut children = Vec::new();
+                    loop {
+                        let task = {
+                            let mut queue = state.lock().unwrap_or_else(PoisonError::into_inner);
+                            loop {
+                                if queue.aborted {
+                                    break None;
+                                }
+                                // LIFO bounds open parent directory handles to O(workers * depth).
+                                if let Some(item) = queue.pending.pop_back() {
+                                    queue.active += 1;
+                                    break Some(item);
+                                }
+                                if queue.active == 0 {
+                                    break None;
+                                }
+                                queue = condvar.wait(queue).unwrap_or_else(PoisonError::into_inner);
+                            }
+                        };
+                        let Some(item) = task else {
+                            break;
+                        };
+                        let mut guard = ActiveGuard {
+                            state,
+                            condvar,
+                            finished: false,
+                        };
+                        children.clear();
+                        process(&item, &mut local, &mut children);
+                        guard.finished = true;
+                        let mut queue = state.lock().unwrap_or_else(PoisonError::into_inner);
+                        let pushed = !children.is_empty();
+                        queue.pending.extend(children.drain(..));
+                        queue.active = queue.active.saturating_sub(1);
+                        if pushed || (queue.pending.is_empty() && queue.active == 0) {
+                            condvar.notify_all();
+                        }
+                    }
+                    local
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|handle| handle.join().ok())
+            .collect()
+    });
+    let total: usize = chunks.iter().map(Vec::len).sum();
+    let mut merged = Vec::with_capacity(total);
+    for chunk in chunks {
+        merged.extend(chunk);
+    }
+    merged
+}
+
 #[cfg(unix)]
 mod native {
     use super::*;
     use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags};
     use std::{
-        ffi::{CStr, OsStr},
+        ffi::{CStr, CString, OsStr},
         os::unix::ffi::OsStrExt,
     };
 
-    fn scan(
-        dir: &std::fs::File,
+    struct DirTask {
+        parent: Arc<File>,
+        name: CString,
+        relative: PathBuf,
+    }
+
+    fn scan_open_dir(
+        dir: Arc<File>,
         relative: &Path,
         boundary: &Mount,
         include: &impl Fn(&Path) -> bool,
         hash_file: &impl Fn(&Path) -> bool,
-        visit: &mut impl FnMut(&Path, Entry),
+        out: &mut Vec<(PathBuf, Entry)>,
+        children: &mut Vec<DirTask>,
     ) -> io::Result<()> {
-        for entry in Dir::read_from(dir)? {
+        for entry in Dir::read_from(&*dir)? {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(_) => {
-                    visit(relative, Entry::Unreadable);
+                    out.push((relative.to_path_buf(), Entry::Unreadable));
                     break;
                 }
             };
@@ -56,7 +166,7 @@ mod native {
             if !include(&path) {
                 continue;
             }
-            let mut kind = classify(dir, name, boundary).unwrap_or(Entry::Unreadable);
+            let mut kind = classify(&dir, name, boundary).unwrap_or(Entry::Unreadable);
             if let Entry::File {
                 bytes,
                 ref mut contents,
@@ -64,7 +174,7 @@ mod native {
             } = kind
                 && hash_file(&path)
             {
-                match open_regular(dir, name, boundary)
+                match open_regular(&dir, name, boundary)
                     .and_then(|mut file| digest_contents(&mut file, bytes))
                 {
                     Ok(digest) => *contents = Some(digest),
@@ -72,18 +182,13 @@ mod native {
                 }
             }
             if matches!(kind, Entry::Directory) {
-                match child_directory(dir, name, boundary) {
-                    Ok(Some(child)) => {
-                        visit(&path, kind);
-                        if scan(&child, &path, boundary, include, hash_file, visit).is_err() {
-                            visit(&path, Entry::Unreadable);
-                        }
-                    }
-                    Ok(None) => visit(&path, Entry::Mount),
-                    Err(_) => visit(&path, Entry::Unreadable),
-                }
+                children.push(DirTask {
+                    parent: Arc::clone(&dir),
+                    name: name.to_owned(),
+                    relative: path,
+                });
             } else {
-                visit(&path, kind);
+                out.push((path, kind));
             }
         }
         Ok(())
@@ -91,7 +196,7 @@ mod native {
 
     pub(super) fn is_on_parent_mount(root: &Path) -> io::Result<bool> {
         let (parent, name) = super::parent_and_name(root)?;
-        let name = std::ffi::CString::new(name.as_bytes())?;
+        let name = CString::new(name.as_bytes())?;
         let parent = std::fs::File::from(fs::open(parent, DIRECTORY_FLAGS, Mode::empty())?);
         Ok(child_directory(&parent, &name, &root_mount(&parent)?)?.is_some())
     }
@@ -108,20 +213,60 @@ mod native {
 
     pub(super) fn walk(
         root: &Path,
-        include: impl Fn(&Path) -> bool,
-        hash_file: impl Fn(&Path) -> bool,
+        include: impl Fn(&Path) -> bool + Sync,
+        hash_file: impl Fn(&Path) -> bool + Sync,
         mut visit: impl FnMut(&Path, Entry),
     ) -> io::Result<()> {
-        let dir = std::fs::File::from(fs::open(root, DIRECTORY_FLAGS, Mode::empty())?);
+        let dir = Arc::new(std::fs::File::from(fs::open(
+            root,
+            DIRECTORY_FLAGS,
+            Mode::empty(),
+        )?));
         let mount = root_mount(&dir)?;
-        scan(
-            &dir,
+        let mut entries = Vec::new();
+        let mut initial_dirs = Vec::new();
+        scan_open_dir(
+            dir,
             Path::new(""),
             &mount,
             &include,
             &hash_file,
-            &mut visit,
-        )
+            &mut entries,
+            &mut initial_dirs,
+        )?;
+        if !initial_dirs.is_empty() {
+            let child_entries =
+                run_parallel_queue(initial_dirs, |task, local, children| match child_directory(
+                    &task.parent,
+                    &task.name,
+                    &mount,
+                ) {
+                    Ok(Some(child)) => {
+                        local.push((task.relative.clone(), Entry::Directory));
+                        if scan_open_dir(
+                            Arc::new(child),
+                            &task.relative,
+                            &mount,
+                            &include,
+                            &hash_file,
+                            local,
+                            children,
+                        )
+                        .is_err()
+                        {
+                            local.push((task.relative.clone(), Entry::Unreadable));
+                        }
+                    }
+                    Ok(None) => local.push((task.relative.clone(), Entry::Mount)),
+                    Err(_) => local.push((task.relative.clone(), Entry::Unreadable)),
+                });
+            entries.extend(child_entries);
+            entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+        }
+        for (path, entry) in entries {
+            visit(&path, entry);
+        }
+        Ok(())
     }
 
     #[cfg(target_os = "linux")]
@@ -241,8 +386,7 @@ mod native {
     #[cfg(target_os = "macos")]
     fn open_regular(dir: &File, name: &CStr, mount: &Mount) -> io::Result<File> {
         let file = File::from(fs::openat(dir, name, FILE_FLAGS, Mode::empty())?);
-        let file_mount = root_mount(&file)?;
-        if file_mount.filesystem.filesystem_id() != mount.filesystem.filesystem_id() {
+        if nix::sys::statfs::fstatfs(&file)?.filesystem_id() != mount.filesystem.filesystem_id() {
             return Err(io::Error::other("the file crossed a filesystem boundary"));
         }
         Ok(file)
@@ -255,10 +399,10 @@ mod native {
         mount: &Mount,
     ) -> io::Result<Option<std::fs::File>> {
         let child = std::fs::File::from(fs::openat(dir, name, DIRECTORY_FLAGS, Mode::empty())?);
-        let child_mount = root_mount(&child)?;
         Ok(
-            (child_mount.filesystem.filesystem_id() == mount.filesystem.filesystem_id())
-                .then_some(child),
+            (nix::sys::statfs::fstatfs(&child)?.filesystem_id()
+                == mount.filesystem.filesystem_id())
+            .then_some(child),
         )
     }
 }
@@ -274,6 +418,16 @@ mod native {
     const REPARSE_POINT: u32 = 0x400;
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
     const FILE_SHARE_READ: u32 = 1;
+
+    struct AncestorHandle {
+        _dir: File,
+        _parent: Option<Arc<AncestorHandle>>,
+    }
+
+    struct DirTask {
+        relative: PathBuf,
+        parent: Arc<AncestorHandle>,
+    }
 
     fn volume(path: &Path) -> io::Result<u64> {
         match file_id::get_high_res_file_id(path)? {
@@ -348,25 +502,21 @@ mod native {
         }
     }
 
-    fn scan(
-        root: &Path,
+    #[allow(clippy::too_many_arguments)]
+    fn scan_open_dir(
+        path: &Path,
         relative: &Path,
-        mounted_volume: u64,
+        handle: Arc<AncestorHandle>,
         include: &impl Fn(&Path) -> bool,
         hash_file: &impl Fn(&Path) -> bool,
-        visit: &mut impl FnMut(&Path, Entry),
+        out: &mut Vec<(PathBuf, Entry)>,
+        children: &mut Vec<DirTask>,
     ) -> io::Result<()> {
-        let path = root.join(relative);
-        let _dir = open_directory(&path)?;
-        if volume(&path)? != mounted_volume {
-            visit(relative, Entry::Mount);
-            return Ok(());
-        }
-        for entry in fs::read_dir(&path)? {
+        for entry in fs::read_dir(path)? {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(_) => {
-                    visit(relative, Entry::Unreadable);
+                    out.push((relative.to_path_buf(), Entry::Unreadable));
                     continue;
                 }
             };
@@ -376,10 +526,11 @@ mod native {
             }
             match fs::symlink_metadata(entry.path()).as_ref().map(classify) {
                 Ok(Entry::Directory) => {
-                    visit(&child, Entry::Directory);
-                    if scan(root, &child, mounted_volume, include, hash_file, visit).is_err() {
-                        visit(&child, Entry::Unreadable);
-                    }
+                    out.push((child.clone(), Entry::Directory));
+                    children.push(DirTask {
+                        relative: child,
+                        parent: Arc::clone(&handle),
+                    });
                 }
                 Ok(Entry::File {
                     bytes, modified, ..
@@ -391,10 +542,10 @@ mod native {
                             modified,
                             contents: Some(digest),
                         });
-                    visit(&child, kind);
+                    out.push((child, kind));
                 }
-                Ok(kind) => visit(&child, kind),
-                Err(_) => visit(&child, Entry::Unreadable),
+                Ok(kind) => out.push((child, kind)),
+                Err(_) => out.push((child, Entry::Unreadable)),
             }
         }
         Ok(())
@@ -402,27 +553,72 @@ mod native {
 
     pub(super) fn walk(
         root: &Path,
-        include: impl Fn(&Path) -> bool,
-        hash_file: impl Fn(&Path) -> bool,
+        include: impl Fn(&Path) -> bool + Sync,
+        hash_file: impl Fn(&Path) -> bool + Sync,
         mut visit: impl FnMut(&Path, Entry),
     ) -> io::Result<()> {
-        let _dir = open_directory(root)?;
+        let dir = open_directory(root)?;
         let mounted_volume = volume(root)?;
-        scan(
+        let root_handle = Arc::new(AncestorHandle {
+            _dir: dir,
+            _parent: None,
+        });
+        let mut entries = Vec::new();
+        let mut initial_dirs = Vec::new();
+        scan_open_dir(
             root,
             Path::new(""),
-            mounted_volume,
+            root_handle,
             &include,
             &hash_file,
-            &mut visit,
-        )
+            &mut entries,
+            &mut initial_dirs,
+        )?;
+        if !initial_dirs.is_empty() {
+            let child_entries = run_parallel_queue(initial_dirs, |task, local, children| {
+                let path = root.join(&task.relative);
+                let Ok(dir) = open_directory(&path) else {
+                    local.push((task.relative.clone(), Entry::Unreadable));
+                    return;
+                };
+                match volume(&path) {
+                    Ok(vol) if vol == mounted_volume => {
+                        let handle = Arc::new(AncestorHandle {
+                            _dir: dir,
+                            _parent: Some(Arc::clone(&task.parent)),
+                        });
+                        if scan_open_dir(
+                            &path,
+                            &task.relative,
+                            handle,
+                            &include,
+                            &hash_file,
+                            local,
+                            children,
+                        )
+                        .is_err()
+                        {
+                            local.push((task.relative.clone(), Entry::Unreadable));
+                        }
+                    }
+                    Ok(_) => local.push((task.relative.clone(), Entry::Mount)),
+                    Err(_) => local.push((task.relative.clone(), Entry::Unreadable)),
+                }
+            });
+            entries.extend(child_entries);
+            entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+        }
+        for (path, entry) in entries {
+            visit(&path, entry);
+        }
+        Ok(())
     }
 }
 
 pub(crate) fn walk(
     root: &Path,
-    include: impl Fn(&Path) -> bool,
-    hash_file: impl Fn(&Path) -> bool,
+    include: impl Fn(&Path) -> bool + Sync,
+    hash_file: impl Fn(&Path) -> bool + Sync,
     visit: impl FnMut(&Path, Entry),
 ) -> io::Result<()> {
     native::walk(root, include, hash_file, visit)

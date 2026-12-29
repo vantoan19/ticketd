@@ -261,20 +261,43 @@ impl Workspace {
                 .into_iter()
                 .collect();
             let names = revision_filenames(tx, &file_ids)?;
+            let mut uncertain_by_owner: HashMap<(String, String, String), Vec<ArtifactOlderExtra>> =
+                HashMap::new();
+            for extra in uncertain {
+                if let Some(owner) = &extra.owner {
+                    let key = (owner.kind.clone(), owner.id.clone(), owner.label.clone());
+                    let extra_steps = steps(&names, &extra);
+                    uncertain_by_owner
+                        .entry(key)
+                        .or_default()
+                        .push(ArtifactOlderExtra {
+                            steps: extra_steps,
+                            proposal: extra,
+                        });
+                }
+            }
             Ok(suggestions
                 .proposals
                 .into_iter()
-                .map(|proposal| ArtifactOlderGroup {
-                    steps: steps(&names, &proposal),
-                    uncertain: uncertain
-                        .iter()
-                        .filter(|extra| extra.owner.is_some() && extra.owner == proposal.owner)
-                        .map(|extra| ArtifactOlderExtra {
-                            steps: steps(&names, extra),
-                            proposal: extra.clone(),
+                .map(|proposal| {
+                    let group_steps = steps(&names, &proposal);
+                    let group_uncertain = proposal
+                        .owner
+                        .as_ref()
+                        .and_then(|owner| {
+                            uncertain_by_owner.get(&(
+                                owner.kind.clone(),
+                                owner.id.clone(),
+                                owner.label.clone(),
+                            ))
                         })
-                        .collect(),
-                    proposal,
+                        .cloned()
+                        .unwrap_or_default();
+                    ArtifactOlderGroup {
+                        steps: group_steps,
+                        uncertain: group_uncertain,
+                        proposal,
+                    }
                 })
                 .collect())
         })?;

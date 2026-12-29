@@ -369,28 +369,56 @@ fn spot(
     near: Option<(i64, i64)>,
     view_width: Option<i64>,
 ) -> (i64, i64) {
-    let free = |x: i64, y: i64| !taken.iter().any(|b| b.covers(x, y, width, height));
     // The first column always counts; the others only when they are in view.
-    let columns = BOARD_COLUMNS
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, x)| {
-            let fits = view_width.is_none_or(|width| x + NOTE_WIDTH + 12 <= width);
-            (index == 0 || fits).then_some(x)
-        });
+    let mut columns = [0_i64; BOARD_COLUMNS.len()];
+    let mut column_count = 0usize;
+    for (index, x) in BOARD_COLUMNS.into_iter().enumerate() {
+        let fits = view_width.is_none_or(|view| x + NOTE_WIDTH + 12 <= view);
+        if index == 0 || fits {
+            columns[column_count] = x;
+            column_count += 1;
+        }
+    }
+    let allowed = &columns[..column_count];
     if let Some((after_x, y)) = near
-        && let Some(x) = columns.clone().find(|x| *x > after_x && free(*x, y))
+        && let Some(&x) = allowed
+            .iter()
+            .find(|&&x| x > after_x && !taken.iter().any(|b| b.covers(x, y, width, height)))
     {
         return (x, y);
     }
-    let mut y = near.map_or(TOP, |(_, y)| y);
-    // Below the lowest note a row is always free.
-    loop {
-        if let Some(x) = columns.clone().find(|x| free(*x, y)) {
-            return (x, y);
+    let start_y = near.map_or(TOP, |(_, y)| y);
+    let mut best: Option<(i64, i64)> = None;
+    let mut intervals = Vec::new();
+    for &x in allowed {
+        intervals.clear();
+        for b in taken {
+            if x < b.x + b.width + GAP && x + width + GAP > b.x {
+                let hi = b.y + b.height + GAP;
+                if hi > start_y {
+                    intervals.push((b.y - height - GAP + 1, hi));
+                }
+            }
         }
-        y += 8;
+        intervals.sort_unstable_by_key(|&(lo, _)| lo);
+        let mut y = start_y;
+        for &(lo, hi) in &intervals {
+            if lo > y {
+                break;
+            }
+            if hi > y {
+                // Signed-safe ceiling toward +inf onto the `start_y + 8*k` grid.
+                y = start_y + (hi - start_y + 7).div_euclid(8) * 8;
+            }
+        }
+        if best.is_none_or(|(_, best_y)| y < best_y) {
+            best = Some((x, y));
+            if y == start_y {
+                break;
+            }
+        }
     }
+    best.unwrap_or((BOARD_COLUMNS[0], start_y))
 }
 
 /// A note's own columns; [`note_columns`] adds the rest.
@@ -1398,5 +1426,75 @@ mod tests {
             assert_eq!(estimated_height(body, NOTE_WIDTH), height, "{body}");
         }
         assert!(estimated_height(&"W".repeat(100), NOTE_WIDTH) >= 24 + 20 * 5);
+    }
+
+    #[test]
+    fn spot_interval_jumping_matches_linear_grid_scan() {
+        fn spot_linear(
+            taken: &[Bounds],
+            (width, height): (i64, i64),
+            near: Option<(i64, i64)>,
+            view_width: Option<i64>,
+        ) -> (i64, i64) {
+            let free = |x: i64, y: i64| !taken.iter().any(|b| b.covers(x, y, width, height));
+            let columns = BOARD_COLUMNS
+                .into_iter()
+                .enumerate()
+                .filter_map(|(index, x)| {
+                    let fits = view_width.is_none_or(|view| x + NOTE_WIDTH + 12 <= view);
+                    (index == 0 || fits).then_some(x)
+                });
+            if let Some((after_x, y)) = near
+                && let Some(x) = columns.clone().find(|x| *x > after_x && free(*x, y))
+            {
+                return (x, y);
+            }
+            let mut y = near.map_or(TOP, |(_, y)| y);
+            loop {
+                if let Some(x) = columns.clone().find(|x| free(*x, y)) {
+                    return (x, y);
+                }
+                y += 8;
+            }
+        }
+
+        let taken = vec![
+            at(84, -520, 63),
+            at(348, -512, 71),
+            at(612, -500, 120),
+            at(876, -500, 120),
+            at(84, 64, 92),
+            at(348, 64, 140),
+            at(612, 64, 92),
+            at(876, 64, 180),
+            // Group well spanning multiple columns and overlapping notes
+            Bounds {
+                x: 76,
+                y: 140,
+                width: 520,
+                height: 210,
+            },
+            at(612, 220, 111),
+            at(876, 260, 45),
+        ];
+        for size in [(NOTE_WIDTH, 44), (NOTE_WIDTH, 92), (320, 157)] {
+            for near in [
+                None,
+                Some((84, 64)),
+                Some((348, 64)),
+                Some((876, 64)),
+                Some((84, -500)),
+                Some((348, -501)),
+                Some((612, 200)),
+            ] {
+                for view_width in [None, Some(300), Some(600), Some(900), Some(1400)] {
+                    assert_eq!(
+                        spot(&taken, size, near, view_width),
+                        spot_linear(&taken, size, near, view_width),
+                        "size={size:?} near={near:?} view_width={view_width:?}"
+                    );
+                }
+            }
+        }
     }
 }

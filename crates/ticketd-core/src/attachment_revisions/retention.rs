@@ -1,12 +1,15 @@
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    path::Path,
+};
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use rusqlite::{Connection, params};
 
-use super::{AttachmentRevision, history};
+use super::{AttachmentRevision, history, payload_directory};
 use crate::{
-    Attachment, AttachmentPurgeState, Error, Workspace, attachment_cleanup, attachments,
-    write_scope,
+    Attachment, AttachmentKind, AttachmentPurgeState, Error, Workspace, attachment_cleanup,
+    attachments, write_scope,
 };
 
 const RETENTION_DAYS: i64 = 30;
@@ -183,25 +186,62 @@ pub(crate) fn reclaim_file(connection: &Connection, root: &Path, id: &str) {
 pub(crate) fn retained_bytes_for(
     connection: &Connection,
     files: &[Attachment],
-) -> Result<std::collections::HashMap<String, u64>, Error> {
-    let mut result = std::collections::HashMap::new();
-    if files.is_empty() {
+) -> Result<HashMap<String, u64>, Error> {
+    let mut result = HashMap::new();
+    let eligible: HashMap<&str, &Attachment> = files
+        .iter()
+        .filter(|file| {
+            file.kind == AttachmentKind::LocalSnapshot
+                && file.purge_state == AttachmentPurgeState::Retained
+        })
+        .map(|file| (file.id.as_str(), file))
+        .collect();
+    if eligible.is_empty() {
         return Ok(result);
     }
-    let ids = serde_json::to_string(&files.iter().map(|file| &file.id).collect::<Vec<_>>())?;
+    let ids = serde_json::to_string(&eligible.keys().copied().collect::<Vec<_>>())?;
     let mut statement = connection.prepare_cached(
-        "SELECT DISTINCT attachment_id FROM attachment_revisions
-         WHERE id != attachment_id AND attachment_id IN (SELECT value FROM json_each(?1))",
+        "SELECT attachment_id, payload_id, filename, size_bytes
+         FROM attachment_revisions
+         WHERE attachment_id IN (SELECT value FROM json_each(?1))",
     )?;
-    let versioned: std::collections::HashSet<String> = statement
-        .query_map([&ids], |row| row.get(0))?
-        .collect::<Result<_, _>>()?;
-    if versioned.is_empty() {
+    let mut rows = statement.query([&ids])?;
+    let mut seen_locators = HashSet::<(String, String)>::new();
+    let mut candidates: Vec<(String, u64, Attachment)> = Vec::new();
+    while let Some(row) = rows.next()? {
+        let attachment_id: String = row.get(0)?;
+        let Some(&file) = eligible.get(attachment_id.as_str()) else {
+            continue;
+        };
+        let payload_id: String = row.get(1)?;
+        let filename: String = row.get(2)?;
+        let size_bytes: u64 = row.get(3)?;
+        let locator = format!(
+            "{}/bytes/{filename}",
+            payload_directory(&file.id, &payload_id)
+        );
+        if locator == file.locator {
+            continue;
+        }
+        if seen_locators.insert((attachment_id.clone(), locator.clone())) {
+            let mut snapshot = file.clone();
+            snapshot.locator = locator;
+            snapshot.original_filename = filename;
+            snapshot.size_bytes = Some(size_bytes);
+            candidates.push((attachment_id, size_bytes, snapshot));
+        }
+    }
+    drop(rows);
+    drop(statement);
+    if candidates.is_empty() {
         return Ok(result);
     }
-    for file in files {
-        if versioned.contains(&file.id) {
-            result.insert(file.id.clone(), retained_bytes(connection, file)?);
+    let refs: Vec<&Attachment> = candidates.iter().map(|(_, _, snapshot)| snapshot).collect();
+    let inspected = crate::attachment_previews::inspect_retained_snapshots(connection, &refs, true);
+    for ((attachment_id, size_bytes, _), outcome) in candidates.into_iter().zip(inspected) {
+        if outcome.is_ok() {
+            let entry = result.entry(attachment_id).or_insert(0);
+            *entry = entry.saturating_add(size_bytes);
         }
     }
     Ok(result)

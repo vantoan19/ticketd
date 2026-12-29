@@ -603,7 +603,7 @@ fn pack_external_one(
     source: &Path,
     store: &Path,
     kind: ExternalFiles,
-    verified: &Mutex<HashSet<String>>,
+    verified: &Mutex<HashMap<String, Option<u64>>>,
     hash_locks: &Mutex<HashMap<String, Arc<Mutex<()>>>>,
     mut progress: impl FnMut(u64),
 ) -> Result<(String, u64, String), Error> {
@@ -637,7 +637,7 @@ fn pack_external_one(
     if verified
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .contains(&hash)
+        .contains_key(&hash)
     {
         return Ok((relative.to_owned(), size, hash));
     }
@@ -648,13 +648,14 @@ fn pack_external_one(
     if verified
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .contains(&hash)
+        .contains_key(&hash)
     {
         return Ok((relative.to_owned(), size, hash));
     }
     let shared = store.join(&hash);
-    if kept_unchanged(&shared, size, &hash) {
+    let unchanged_size = if kept_unchanged(&shared, size, &hash) {
         // The same bytes are already kept for an earlier point.
+        Some(size)
     } else if kind == ExternalFiles::Linked
         && !crate::attachments::natively_openable(relative)
         && fs::hard_link(&path, &shared).is_ok()
@@ -663,6 +664,7 @@ fn pack_external_one(
         // link keeps the bytes through either. A file handed to an application to open
         // may be saved in place, which would change the backup too: it is copied below,
         // as is any file the file system cannot link.
+        None
     } else {
         let mut staged = tempfile::NamedTempFile::new_in(store)?;
         if let Some(data) = inline {
@@ -680,17 +682,19 @@ fn pack_external_one(
         staged
             .persist(&shared)
             .map_err(|error| Error::Directory(error.error))?;
-    }
+        None
+    };
     verified
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(hash.clone());
+        .insert(hash.clone(), unchanged_size);
     Ok((relative.to_owned(), size, hash))
 }
 
 /// [`pack`] for a restore point: the files go into `store`, one file per distinct content, and
 /// the point records only their names. The caller holds the upload lock. A file already in the
 /// store is not copied again, which is what makes seven points cost about one copy.
+/// Returns `(hash -> size)` for entries verified unchanged on disk via `kept_unchanged`.
 pub(crate) fn pack_external(
     connection: &Connection,
     files: Vec<(String, PathBuf)>,
@@ -698,7 +702,7 @@ pub(crate) fn pack_external(
     kind: ExternalFiles,
     meter: Option<&Meter<'_>>,
     verify: bool,
-) -> Result<(), Error> {
+) -> Result<HashMap<String, u64>, Error> {
     let version = match kind {
         ExternalFiles::Copied => SHARED_CONTAINER_VERSION,
         ExternalFiles::Linked => LINKED_CONTAINER_VERSION,
@@ -708,7 +712,7 @@ pub(crate) fn pack_external(
             r.get::<_, bool>(0)
         })?;
     if files.is_empty() && !has_attachments {
-        return Ok(());
+        return Ok(HashMap::new());
     }
     fs::create_dir_all(store)?;
     let tx = connection.unchecked_transaction()?;
@@ -717,7 +721,7 @@ pub(crate) fn pack_external(
          INSERT INTO ticketd_backup_container VALUES ({version}, '');
          CREATE TABLE ticketd_backup_files(path TEXT NOT NULL UNIQUE, size_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL, data BLOB NOT NULL);"
     ))?;
-    let verified = Mutex::new(HashSet::new());
+    let verified = Mutex::new(HashMap::new());
     let hash_locks = Mutex::new(HashMap::new());
     if files.len() < PARALLEL_THRESHOLD {
         for (relative, source) in files {
@@ -826,10 +830,17 @@ pub(crate) fn pack_external(
     )?;
     tx.commit()?;
     sync_directory(store)?;
+    let verified_unchanged: HashMap<String, u64> = verified
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .into_iter()
+        .filter_map(|(hash, size)| size.map(|size| (hash, size)))
+        .collect();
     if verify {
-        validate_metered(connection, meter)?;
+        let preverified = (kind == ExternalFiles::Copied).then_some(&verified_unchanged);
+        validate_into(connection, None, meter, preverified)?;
     }
-    Ok(())
+    Ok(verified_unchanged)
 }
 
 /// How [`pack_external`] puts a file into the store.
@@ -937,7 +948,7 @@ pub(crate) fn validate_metered(
     connection: &Connection,
     meter: Option<&Meter<'_>>,
 ) -> Result<(), Error> {
-    validate_into(connection, None, meter)
+    validate_into(connection, None, meter, None)
 }
 
 /// Validates a backup container and optionally extracts its retained files in one pass.
@@ -946,6 +957,7 @@ pub(crate) fn validate_into(
     connection: &Connection,
     destination: Option<&Path>,
     meter: Option<&Meter<'_>>,
+    preverified_shared: Option<&HashMap<String, u64>>,
 ) -> Result<(), Error> {
     let version = container_version(connection)?;
     let packaged = version.is_some();
@@ -960,7 +972,7 @@ pub(crate) fn validate_into(
         if inventory_digest(connection)? != expected {
             return Err(Error::Backup("retained attachment file inventory is incomplete or damaged; choose a complete backup. Nothing was restored".into()));
         }
-        visit_files(connection, destination, meter)?
+        visit_files(connection, destination, meter, preverified_shared)?
     } else if table_exists(connection, "ticketd_backup_files")? {
         return Err(Error::Backup(
             "attachment backup container header is missing".into(),
@@ -1130,13 +1142,19 @@ fn visit_files(
     connection: &Connection,
     destination: Option<&Path>,
     meter: Option<&Meter<'_>>,
+    preverified_shared: Option<&HashMap<String, u64>>,
 ) -> Result<HashMap<String, u64>, Error> {
     let shared = match container_version(connection)? {
-        Some(version) if version != CONTAINER_VERSION => Some(shared_files(connection, version)?),
+        Some(version) if version != CONTAINER_VERSION => {
+            Some((version, shared_files(connection, version)?))
+        }
         _ => None,
     };
-    if let Some(store) = &shared {
-        return visit_shared_files(connection, store, destination, meter);
+    if let Some((version, store)) = &shared {
+        let preverified = (*version == SHARED_CONTAINER_VERSION)
+            .then_some(preverified_shared)
+            .flatten();
+        return visit_shared_files(connection, store, destination, meter, preverified);
     }
     visit_embedded_files(connection, destination, meter)
 }
@@ -1146,6 +1164,7 @@ fn visit_shared_files(
     store: &Path,
     destination: Option<&Path>,
     meter: Option<&Meter<'_>>,
+    preverified_shared: Option<&HashMap<String, u64>>,
 ) -> Result<HashMap<String, u64>, Error> {
     struct SharedRow {
         path: String,
@@ -1179,10 +1198,23 @@ fn visit_shared_files(
         for entry in &entries {
             by_hash.entry(&entry.expected).or_default().push(entry);
         }
-        let unique: Vec<(&str, &SharedRow)> = by_hash
-            .iter()
-            .filter_map(|(hash, group)| group.first().map(|first| (*hash, *first)))
-            .collect();
+        let mut actuals: HashMap<&str, (u64, String)> = HashMap::with_capacity(by_hash.len());
+        let mut unique: Vec<(&str, &SharedRow)> = Vec::new();
+        for (&hash, group) in &by_hash {
+            let Some(&first) = group.first() else {
+                continue;
+            };
+            if let Some(&verified_size) = preverified_shared.and_then(|map| map.get(hash))
+                && verified_size == first.size
+            {
+                if let Some(meter) = meter {
+                    meter.add(verified_size);
+                }
+                actuals.insert(hash, (verified_size, hash.to_owned()));
+            } else {
+                unique.push((hash, first));
+            }
+        }
         let hash_one = |expected: &str,
                         first: &SharedRow,
                         progress: &mut dyn FnMut(u64)|
@@ -1203,7 +1235,6 @@ fn visit_shared_files(
             }
             Ok((total, format!("{:x}", hasher.finalize())))
         };
-        let mut actuals: HashMap<&str, (u64, String)> = HashMap::with_capacity(unique.len());
         if unique.len() < PARALLEL_THRESHOLD {
             for (expected, first) in unique {
                 let mut progress = |bytes| {

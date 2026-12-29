@@ -228,7 +228,7 @@ pub(crate) enum Ladder {
 /// another format is `NotTicketd`, and a cut-short, corrupted or unreadable schema
 /// (for example a damaged full-text index) is `Damaged`.
 pub(crate) fn check_backup(connection: &Connection, ladder: Ladder) -> Result<BackupCheck, Error> {
-    check_backup_metered(connection, ladder, None, false)
+    check_backup_metered(connection, ladder, None, false, None)
 }
 
 pub(crate) fn check_backup_metered(
@@ -236,8 +236,16 @@ pub(crate) fn check_backup_metered(
     ladder: Ladder,
     meter: Option<&crate::backup_archive::Meter<'_>>,
     writable_staging: bool,
+    preverified_shared: Option<&HashMap<String, u64>>,
 ) -> Result<BackupCheck, Error> {
-    check_backup_into(connection, ladder, None, meter, writable_staging)
+    check_backup_into(
+        connection,
+        ladder,
+        None,
+        meter,
+        writable_staging,
+        preverified_shared,
+    )
 }
 
 pub(crate) fn check_backup_into(
@@ -246,12 +254,20 @@ pub(crate) fn check_backup_into(
     destination: Option<&Path>,
     meter: Option<&crate::backup_archive::Meter<'_>>,
     writable_staging: bool,
+    preverified_shared: Option<&HashMap<String, u64>>,
 ) -> Result<BackupCheck, Error> {
     use rusqlite::ErrorCode::{
         DatabaseBusy, DatabaseCorrupt, DatabaseLocked, DiskFull, NotADatabase,
         OperationInterrupted, OutOfMemory, PermissionDenied, ReadOnly, SystemIoFailure,
     };
-    match check_backup_file(connection, ladder, destination, meter, writable_staging) {
+    match check_backup_file(
+        connection,
+        ladder,
+        destination,
+        meter,
+        writable_staging,
+        preverified_shared,
+    ) {
         Err(Error::Database(rusqlite::Error::SqliteFailure(failure, message))) => {
             match failure.code {
                 NotADatabase => Ok(BackupCheck::NotTicketd),
@@ -1201,6 +1217,7 @@ fn check_backup_file(
     destination: Option<&Path>,
     meter: Option<&crate::backup_archive::Meter<'_>>,
     writable_staging: bool,
+    preverified_shared: Option<&HashMap<String, u64>>,
 ) -> Result<BackupCheck, Error> {
     if !table_exists(connection, "tickets")? {
         return Ok(BackupCheck::NotTicketd);
@@ -1262,7 +1279,9 @@ fn check_backup_file(
     if let Some(reason) = check_fts_indexes_with(connection, writable_staging)? {
         return Ok(BackupCheck::Damaged { reason });
     }
-    if let Err(error) = crate::backup_archive::validate_into(connection, destination, meter) {
+    if let Err(error) =
+        crate::backup_archive::validate_into(connection, destination, meter, preverified_shared)
+    {
         if destination.is_some() && matches!(error, Error::Directory(_)) {
             return Err(error);
         }

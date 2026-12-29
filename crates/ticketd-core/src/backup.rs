@@ -8,6 +8,7 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
 
 use std::{
     borrow::BorrowMut,
+    collections::HashMap,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -124,7 +125,14 @@ pub(crate) fn validate_and_extract(
     if table_exists(connection, "efforts").unwrap_or(false) {
         return Err(Error::LegacyEffortWorkspace);
     }
-    let check = check_backup_into(connection, Ladder::Required, Some(destination), None, false)?;
+    let check = check_backup_into(
+        connection,
+        Ladder::Required,
+        Some(destination),
+        None,
+        false,
+        None,
+    )?;
     map_backup_check(&check)
 }
 
@@ -145,12 +153,13 @@ fn validate_against_metered(
     connection: &Connection,
     ladder: Ladder,
     meter: Option<&Meter<'_>>,
+    preverified_shared: Option<&HashMap<String, u64>>,
 ) -> Result<(), Error> {
     // A backup from before Efforts became Plans gets the legacy-schema message, not a missing table.
     if table_exists(connection, "efforts").unwrap_or(false) {
         return Err(Error::LegacyEffortWorkspace);
     }
-    let check = check_backup_metered(connection, ladder, meter, true)?;
+    let check = check_backup_metered(connection, ladder, meter, true, preverified_shared)?;
     map_backup_check(&check)
 }
 
@@ -601,7 +610,7 @@ fn save_snapshot_packed_inner(
     let pack_started = Instant::now();
     let verify = !check_schema;
     let result = match packing {
-        Packing::Embedded => pack(&destination, files, verify),
+        Packing::Embedded => pack(&destination, files, verify).map(|()| None),
         Packing::Shared(store) => pack_external(
             &destination,
             files,
@@ -609,7 +618,8 @@ fn save_snapshot_packed_inner(
             ExternalFiles::Copied,
             meter,
             verify,
-        ),
+        )
+        .map(Some),
         Packing::Linked(_) => pack_external(
             &destination,
             files,
@@ -617,12 +627,13 @@ fn save_snapshot_packed_inner(
             ExternalFiles::Linked,
             meter,
             verify,
-        ),
+        )
+        .map(|_| None),
     }
-    .and_then(|()| {
+    .and_then(|preverified| {
         if check_schema {
             // The ladder is not required of the live Workspace: see `Ladder::Unchecked`.
-            validate_against_metered(&destination, Ladder::Unchecked, meter)?;
+            validate_against_metered(&destination, Ladder::Unchecked, meter, preverified.as_ref())?;
         }
         Ok(())
     });

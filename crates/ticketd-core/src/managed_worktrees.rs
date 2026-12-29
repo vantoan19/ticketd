@@ -824,6 +824,97 @@ impl Workspace {
         Ok(true)
     }
 
+    /// Batched [`Self::chat_execution_folder_available`] for a slice of Chats, deduplicating
+    /// `Path::is_dir()`, worktree lookups, and `worktree_root_path` canonicalization.
+    pub fn chat_execution_folder_available_batch(
+        &self,
+        chats: &[Chat],
+    ) -> Result<HashMap<String, bool>, Error> {
+        let mut result = HashMap::with_capacity(chats.len());
+        if chats.is_empty() {
+            return Ok(result);
+        }
+        let mut dir_exists: HashMap<&str, bool> = HashMap::new();
+        let mut existing_ids: Vec<&str> = Vec::new();
+        for chat in chats {
+            let folder = chat.execution_folder.as_str();
+            let is_dir = *dir_exists
+                .entry(folder)
+                .or_insert_with(|| Path::new(folder).is_dir());
+            if is_dir {
+                existing_ids.push(chat.id.as_str());
+            } else {
+                result.insert(chat.id.clone(), false);
+            }
+        }
+        if existing_ids.is_empty() {
+            return Ok(result);
+        }
+        let ids_json = serde_json::to_string(&existing_ids)?;
+        let mut worktrees_by_chat: HashMap<String, StoredWorktree> = HashMap::new();
+        {
+            let mut statement = self.connection.prepare_cached(
+                "SELECT cw.chat_id, mw.id, mw.project_id, mw.ticket_id, mw.path, mw.branch, mw.creation, mw.ready
+                 FROM chat_worktrees cw
+                 JOIN managed_worktrees mw ON mw.id = cw.worktree_id
+                 WHERE cw.chat_id IN (SELECT value FROM json_each(?1))",
+            )?;
+            let rows = statement.query_map([&ids_json], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    (
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, String>(6)?,
+                        row.get::<_, bool>(7)?,
+                    ),
+                ))
+            })?;
+            for row in rows {
+                let (chat_id, worktree_row) = row?;
+                worktrees_by_chat.insert(chat_id, StoredWorktree::decode(worktree_row)?);
+            }
+        }
+        let mut canonical_root: Option<Option<PathBuf>> = None;
+        let mut canonical_folders: HashMap<&str, Option<PathBuf>> = HashMap::new();
+        let mut worktree_ok: HashMap<Uuid, bool> = HashMap::new();
+        for chat in chats {
+            if result.contains_key(&chat.id) {
+                continue;
+            }
+            if let Some(stored) = worktrees_by_chat.get(&chat.id) {
+                let folder = Path::new(&chat.execution_folder);
+                let matches_path = stored.worktree.path == folder
+                    || canonical_folders
+                        .entry(chat.execution_folder.as_str())
+                        .or_insert_with(|| folder.canonicalize().ok())
+                        .as_ref()
+                        == Some(&stored.worktree.path);
+                if matches_path {
+                    let root = match &canonical_root {
+                        Some(root) => root.as_deref(),
+                        None => {
+                            let resolved = self.worktree_root_path()?.canonicalize().ok();
+                            canonical_root.insert(resolved).as_deref()
+                        }
+                    };
+                    let available = *worktree_ok.entry(stored.worktree.id).or_insert_with(|| {
+                        stored.ready
+                            && root == stored.worktree.path.parent()
+                            && stored.worktree.still_at_original_folder(&stored.creation)
+                    });
+                    result.insert(chat.id.clone(), available);
+                    continue;
+                }
+            }
+            result.insert(chat.id.clone(), true);
+        }
+        Ok(result)
+    }
+
     /// Measure just the regular files in this device's verified checkout.
     pub fn measure_managed_worktree(
         &self,

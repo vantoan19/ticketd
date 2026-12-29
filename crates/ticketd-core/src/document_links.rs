@@ -226,7 +226,7 @@ impl References {
 
 pub(crate) fn index_body(tx: &Connection, id: &str, body: &str) -> Result<(), Error> {
     crate::embedded_attachments::index(tx, id, body)?;
-    index_mentions(tx, id, body, false, true, References::Stored)
+    index_mentions(tx, id, body, false, true, References::Stored, false)
 }
 
 /// Indexes a ticket or Document body for the migration steps that run before ticket references
@@ -238,7 +238,7 @@ pub(crate) fn index_body_before_references(
     id: &str,
     body: &str,
 ) -> Result<(), Error> {
-    index_mentions(tx, id, body, false, false, References::Numbered)
+    index_mentions(tx, id, body, false, false, References::Numbered, false)
 }
 
 /// [`index_body_before_references`] for an Activity brief.
@@ -247,23 +247,48 @@ pub(crate) fn index_activity_before_references(
     id: &str,
     body: &str,
 ) -> Result<(), Error> {
-    index_mentions(tx, id, body, true, false, References::Numbered)
+    index_mentions(tx, id, body, true, false, References::Numbered, false)
 }
 
 pub(crate) fn index_external_body(tx: &Connection, id: &str, body: &str) -> Result<(), Error> {
     crate::embedded_attachments::index_external(tx, id, body)?;
-    index_mentions(tx, id, body, false, true, References::Stored)
+    index_mentions(tx, id, body, false, true, References::Stored, false)
 }
 
 pub(crate) fn index_activity(tx: &Connection, id: &str, body: &str) -> Result<(), Error> {
     crate::embedded_attachments::index(tx, id, body)?;
-    index_mentions(tx, id, body, true, true, References::Stored)
+    index_mentions(tx, id, body, true, true, References::Stored, false)
+}
+
+/// Fast path for a brand-new Activity that has no prior indexed rows: returns in zero SQL
+/// queries when `brief` cannot contain any ticket reference, `ticketd://` link, entity, or escape.
+pub(crate) fn index_new_activity(
+    tx: &Connection,
+    id: &str,
+    _ticket_id: &str,
+    brief: &str,
+) -> Result<(), Error> {
+    let has_entity = brief.contains('&');
+    let has_escape = brief.contains('\\');
+    let has_uri = brief.contains("ticketd://");
+    let has_ref = brief.contains("T-");
+    if !has_ref && !has_uri && !has_entity && !has_escape {
+        return Ok(());
+    }
+    if has_entity
+        || has_escape
+        || brief.contains("ticketd://attachment/")
+        || brief.contains("ticketd://artifact/")
+    {
+        crate::embedded_attachments::index(tx, id, brief)?;
+    }
+    index_mentions(tx, id, brief, true, true, References::Stored, true)
 }
 
 /// A brief received from another device stays readable when its file links cannot resolve here.
 pub(crate) fn index_external_activity(tx: &Connection, id: &str, body: &str) -> Result<(), Error> {
     crate::embedded_attachments::index_external(tx, id, body)?;
-    index_mentions(tx, id, body, true, true, References::Stored)
+    index_mentions(tx, id, body, true, true, References::Stored, false)
 }
 
 struct ParsedMentions {
@@ -349,6 +374,7 @@ fn index_mentions(
     activity: bool,
     include_numbers: bool,
     references: References,
+    is_new: bool,
 ) -> Result<(), Error> {
     let has_ref_marker = body.contains("T-");
     let has_entity = body.contains('&');
@@ -367,9 +393,15 @@ fn index_mentions(
     );
 
     if include_numbers {
-        tx.prepare_cached("DELETE FROM numeric_mentions WHERE source_id = ?1 AND activity = ?2")?
+        if !is_new {
+            tx.prepare_cached(
+                "DELETE FROM numeric_mentions WHERE source_id = ?1 AND activity = ?2",
+            )?
             .execute(params![id, activity])?;
-        crate::backlinks::index(tx, id, body, activity, &parsed.runs)?;
+        }
+        if !is_new || !parsed.runs.is_empty() {
+            crate::backlinks::index(tx, id, body, activity, &parsed.runs)?;
+        }
         if !parsed.runs.is_empty() || (need_number_links && !parsed.links.is_empty()) {
             let mut insert = tx.prepare_cached(
                 "INSERT OR IGNORE INTO numeric_mentions(source_id, activity, reference, passage) VALUES (?1, ?2, ?3, ?4)",
@@ -407,7 +439,9 @@ fn index_mentions(
             "INSERT OR IGNORE INTO context_mentions (source_id, target_id, passage) VALUES (?1, ?2, ?3)",
         )
     };
-    tx.prepare_cached(delete)?.execute([id])?;
+    if !is_new {
+        tx.prepare_cached(delete)?.execute([id])?;
+    }
     if !need_text_pass && !need_activity_runs {
         return Ok(());
     }
@@ -472,12 +506,97 @@ pub(crate) const HEADING_OPTIONS: pulldown_cmark::Options =
         .union(pulldown_cmark::Options::ENABLE_TASKLISTS)
         .union(pulldown_cmark::Options::ENABLE_YAML_STYLE_METADATA_BLOCKS);
 
-/// The first plain-text line of Markdown: markers, emphasis and link syntax removed, whitespace
-/// collapsed, at most 120 characters. A leading byte order mark and YAML front matter are not
-/// part of the text. This is the one rule for a Document's derived heading.
-pub fn derive_heading(markdown: &str) -> Option<String> {
-    const MAX: usize = 120;
-    let markdown = markdown.strip_prefix('\u{feff}').unwrap_or(markdown);
+const HEADING_MAX: usize = 120;
+
+fn finalize_heading(collapsed: String) -> String {
+    if collapsed.chars().count() <= HEADING_MAX {
+        return collapsed;
+    }
+    let cut: String = collapsed.chars().take(HEADING_MAX - 1).collect();
+    format!("{}…", cut.trim_end())
+}
+
+/// Sound zero-parser fast path for plain ATX headings and plain paragraph first lines.
+/// Returns `Some(result)` when the output is guaranteed identical to `derive_heading_pulldown`,
+/// or `None` to fall back to `pulldown_cmark`.
+fn try_plain_heading(markdown: &str) -> Option<Option<String>> {
+    let mut rest = markdown;
+    let first_line = loop {
+        if rest.is_empty() {
+            return Some(None);
+        }
+        let (raw, after) = match rest.find('\n') {
+            Some(pos) => (&rest[..pos], &rest[pos + 1..]),
+            None => (rest, ""),
+        };
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
+        if !line.bytes().all(|b| b == b' ' || b == b'\t') {
+            break line;
+        }
+        rest = after;
+    };
+    // Indented code blocks start at 4 spaces or a tab.
+    let indent = first_line.bytes().take_while(|&b| b == b' ').count();
+    if indent >= 4 || first_line.as_bytes().get(indent) == Some(&b'\t') {
+        return None;
+    }
+    let trimmed = &first_line[indent..];
+    let content = if trimmed.starts_with('#') {
+        let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
+        if !(1..=6).contains(&hashes) {
+            return None;
+        }
+        let after = &trimmed[hashes..];
+        if !matches!(after.as_bytes().first(), Some(b' ' | b'\t')) {
+            return None;
+        }
+        let heading = after.trim_matches([' ', '\t']);
+        // Bail on empty headings or trailing `#` sequences that CommonMark strips.
+        if heading.is_empty() || heading.ends_with('#') {
+            return None;
+        }
+        heading
+    } else {
+        // Bail on block-level constructs (lists, blockquotes, thematic breaks, fences, HTML,
+        // link definitions, YAML front matter, ordered lists, tables, etc.).
+        let first = *trimmed.as_bytes().first()?;
+        if matches!(
+            first,
+            b'-' | b'+' | b'*' | b'>' | b'=' | b'_' | b'`' | b'~' | b'<' | b'[' | b'|' | b':' | b'0'
+                ..=b'9'
+        ) {
+            return None;
+        }
+        trimmed.trim_matches([' ', '\t'])
+    };
+    // Bail on inline Markdown syntax, HTML entities/tags, escapes, or control chars (NUL/CR).
+    if content.bytes().any(|b| {
+        matches!(
+            b,
+            b'*' | b'_' | b'~' | b'`' | b'[' | b']' | b'<' | b'>' | b'\\' | b'&' | b'!'
+        ) || (b < 0x20 && b != b'\t')
+    }) {
+        return None;
+    }
+    let needs_collapse = content.chars().any(|c| c.is_whitespace() && c != ' ')
+        || content.contains("  ")
+        || content.starts_with(' ')
+        || content.ends_with(' ');
+    let collapsed = if needs_collapse {
+        let collapsed = content.split_whitespace().collect::<Vec<_>>().join(" ");
+        if collapsed.is_empty() {
+            return None;
+        }
+        collapsed
+    } else if content.is_empty() {
+        return None;
+    } else {
+        content.to_owned()
+    };
+    Some(Some(finalize_heading(collapsed)))
+}
+
+fn derive_heading_pulldown(markdown: &str) -> Option<String> {
     let mut line = String::new();
     let mut found = None;
     let mut in_metadata = false;
@@ -511,12 +630,18 @@ pub fn derive_heading(markdown: &str) -> Option<String> {
             _ => {}
         }
     }
-    let collapsed = found?;
-    if collapsed.chars().count() <= MAX {
-        return Some(collapsed);
+    found.map(finalize_heading)
+}
+
+/// The first plain-text line of Markdown: markers, emphasis and link syntax removed, whitespace
+/// collapsed, at most 120 characters. A leading byte order mark and YAML front matter are not
+/// part of the text. This is the one rule for a Document's derived heading.
+pub fn derive_heading(markdown: &str) -> Option<String> {
+    let markdown = markdown.strip_prefix('\u{feff}').unwrap_or(markdown);
+    if let Some(result) = try_plain_heading(markdown) {
+        return result;
     }
-    let cut: String = collapsed.chars().take(MAX - 1).collect();
-    Some(format!("{}…", cut.trim_end()))
+    derive_heading_pulldown(markdown)
 }
 
 /// A heading for Activity details taken from the update's brief: its first sentence, at most
@@ -548,27 +673,28 @@ pub fn derive_brief_heading(markdown: &str) -> Option<String> {
     Some(format!("{}…", cut.trim_end()))
 }
 
+fn borrow_text_arg<'a>(
+    ctx: &'a rusqlite::functions::Context<'_>,
+) -> rusqlite::Result<Option<&'a str>> {
+    match ctx.get_raw(0) {
+        rusqlite::types::ValueRef::Null => Ok(None),
+        value => Ok(Some(value.as_str().map_err(rusqlite::Error::from)?)),
+    }
+}
+
 pub(crate) fn register_heading_function(connection: &Connection) -> Result<(), Error> {
     use rusqlite::functions::FunctionFlags;
     connection.create_scalar_function(
         "ticketd_brief_heading",
         1,
         FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
-        |ctx| {
-            Ok(ctx
-                .get::<Option<String>>(0)?
-                .and_then(|text| derive_brief_heading(&text)))
-        },
+        |ctx| Ok(borrow_text_arg(ctx)?.and_then(derive_brief_heading)),
     )?;
     connection.create_scalar_function(
         "ticketd_heading",
         1,
         FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
-        |ctx| {
-            Ok(ctx
-                .get::<Option<String>>(0)?
-                .and_then(|text| derive_heading(&text)))
-        },
+        |ctx| Ok(borrow_text_arg(ctx)?.and_then(derive_heading)),
     )?;
     Ok(())
 }
@@ -825,3 +951,69 @@ impl Workspace {
 #[cfg(test)]
 #[path = "document_links_tests.rs"]
 pub(crate) mod query_plan_tests;
+
+#[cfg(test)]
+mod heading_fast_path_tests {
+    use super::{derive_heading, derive_heading_pulldown};
+
+    #[test]
+    fn plain_heading_fast_path_matches_pulldown_cmark() {
+        let long_ascii = format!("# {} tail", "word ".repeat(30));
+        let long_unicode = format!("{} — 日本語テスト", "é".repeat(118));
+        let cases = [
+            "",
+            "   \n\t\n  ",
+            "\u{feff}# Simple Heading\n\nBody text",
+            "\u{feff}   \n\nPlain first line\nSecond line",
+            "# Heading with   multiple   spaces\tand tabs",
+            "### Level 3 heading\r\nBody",
+            "###### Level 6 heading",
+            "####### Seven hashes is paragraph",
+            "#NoSpaceIsParagraph",
+            "# ",
+            "# ###",
+            "# Heading with closing ###",
+            "# Heading with #42 inside",
+            "# Heading with **bold** and *italic*",
+            "# Heading with `code` and ~strike~",
+            "# Heading with [link](https://example.com)",
+            "# Heading with ![alt](img.png)",
+            "# Heading with &amp; entity",
+            "# Heading with \\* escape",
+            "# Heading with <span>html</span>",
+            "   Indented 3 spaces",
+            "    Indented 4 spaces\n    second line",
+            "\tTab indented\n\tsecond line",
+            "---\ntitle: Front matter\n---\n\n# Real heading",
+            "---",
+            "***",
+            "___",
+            "> Blockquote heading",
+            "- Bullet list item",
+            "+ Plus list item",
+            "* Star list item",
+            "1. Ordered list item",
+            "1) Ordered paren list item",
+            "```rust\nfn main() {}\n```",
+            "~~~\ncode\n~~~",
+            "Setext heading\n===",
+            "Setext h2\n---",
+            "Trailing spaces  \nnext line",
+            "Line with\0nul byte",
+            "Line with\rbare cr",
+            "\u{00a0}\nSecond line after nbsp",
+            "Cafe\u{00a0}latte",
+            "Plain sentence with punctuation: (ok), 'single', \"double\", -- dashes.",
+            long_ascii.as_str(),
+            long_unicode.as_str(),
+        ];
+        for input in cases {
+            let expected = derive_heading_pulldown(input.strip_prefix('\u{feff}').unwrap_or(input));
+            assert_eq!(
+                derive_heading(input),
+                expected,
+                "mismatch for input {input:?}"
+            );
+        }
+    }
+}
