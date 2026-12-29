@@ -1245,9 +1245,7 @@ impl Workspace {
     pub(crate) fn today_non_chat_work(&self) -> Result<Vec<String>, Error> {
         let mut statement = self.connection.prepare_cached(
             "WITH busy AS (
-                 SELECT ticket_id AS id FROM automation_runs WHERE status IN ('queued', 'running')
-                 UNION
-                 SELECT json_extract(payload, '$.target.id') FROM today_todos
+                 SELECT json_extract(payload, '$.target.id') AS id FROM today_todos
                  WHERE json_extract(payload, '$.target.kind') = 'ticket'
                    AND json_extract(payload, '$.deleted_at') IS NULL
                    AND json_extract(payload, '$.delegation.device_id') <> ?1
@@ -1259,7 +1257,10 @@ impl Workspace {
                    AND julianday(o.created_at) > julianday('now', '-12 hours')
              )
              SELECT t.reference FROM busy JOIN tickets t ON t.id = busy.id
-             WHERE t.trashed = 0 AND t.status IN ('Todo', 'In progress')",
+             WHERE t.trashed = 0 AND t.status IN ('Todo', 'In progress')
+             UNION
+             SELECT t.reference FROM automation_runs r JOIN tickets t ON t.id = r.ticket_id
+             WHERE t.trashed = 0 AND r.status IN ('queued', 'running')",
         )?;
         let device = crate::chats::journal::workspace_generation(&self.connection)?;
         let rows = statement.query_map([device], |row| row.get(0))?;

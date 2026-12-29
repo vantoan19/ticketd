@@ -909,6 +909,25 @@ async fn a_chat_with_only_a_background_task_running_counts_for_close_and_quit() 
     );
 }
 
+fn triage_on_tag(core: &mut ticketd_core::Workspace) -> ticketd_core::Automation {
+    core.create_automation(ticketd_core::AutomationDefinition {
+        name: "Triage".into(),
+        trigger: Some(ticketd_core::Trigger::TagAdded {
+            tag: "triage".into(),
+        }),
+        conditions: Vec::new(),
+        steps: vec![ticketd_core::Step {
+            id: "notify".into(),
+            action: ticketd_core::StepAction::Notify {
+                text: "Tagged".into(),
+                opens: ticketd_core::NotifyTarget::Ticket,
+                on_failure: None,
+            },
+        }],
+    })
+    .unwrap()
+}
+
 #[tokio::test(start_paused = true)]
 async fn closing_keeps_ticketd_in_the_tray_while_an_automation_is_on() {
     let f = Fixture::new().await;
@@ -917,28 +936,40 @@ async fn closing_keeps_ticketd_in_the_tray_while_an_automation_is_on() {
 
     // No Chat is working: the Automation alone keeps ticketd running.
     let mut core = f.core();
-    let automation = core
-        .create_automation(ticketd_core::AutomationDefinition {
-            name: "Triage".into(),
-            trigger: Some(ticketd_core::Trigger::TagAdded {
-                tag: "triage".into(),
-            }),
-            conditions: Vec::new(),
-            steps: vec![ticketd_core::Step {
-                id: "notify".into(),
-                action: ticketd_core::StepAction::Notify {
-                    text: "Tagged".into(),
-                    opens: ticketd_core::NotifyTarget::Ticket,
-                    on_failure: None,
-                },
-            }],
-        })
-        .unwrap();
+    let automation = triage_on_tag(&mut core);
     core.set_automation_enabled(&automation.id, true).unwrap();
     assert_eq!(closing(), CloseAction::KeepRunning);
 
     core.set_automation_enabled(&automation.id, false).unwrap();
     assert_eq!(closing(), CloseAction::Exit);
+}
+
+#[tokio::test(start_paused = true)]
+async fn inbox_badges_wait_for_the_automation_to_finish_before_counting_its_review() {
+    let f = Fixture::new().await;
+    let mut core = f.core();
+    let automation = triage_on_tag(&mut core);
+    core.set_automation_enabled(&automation.id, true).unwrap();
+    core.act_from_command_line().unwrap();
+    let ticket = core.create_ticket("Check the draft").unwrap();
+    core.add_tag(&ticket.reference, "triage").unwrap();
+    core.queue_automation_runs().unwrap();
+    let run = core.start_automation_runs(1).unwrap().remove(0);
+    core.advance_automation_run(&run.id, None).unwrap();
+    assert_eq!(today::inbox_badges(&core, &[]).unwrap(), (0, 0));
+    core.change_ticket(
+        &ticket.reference,
+        ticketd_core::TicketPatch {
+            status: Some(ticketd_core::Status::InReview),
+            editing_agent: Some("Proofreader".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(today::inbox_badges(&core, &[]).unwrap(), (0, 0));
+    core.advance_automation_run(&run.id, Some(ticketd_core::StepOutcome::Completed))
+        .unwrap();
+    assert_eq!(today::inbox_badges(&core, &[]).unwrap(), (1, 1));
 }
 
 #[test]

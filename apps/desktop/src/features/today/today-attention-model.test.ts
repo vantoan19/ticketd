@@ -222,3 +222,39 @@ test("busy tickets suppress competing problems, and an overlapping reminder stay
   expect(projection.entries).toEqual([due]);
   expect(projection.needsCount).toBe(1);
 });
+
+test("a reopening restores an answer before its Chat summary refreshes", () => {
+  const answered = {
+    ...chat("answer", "idle", "T-AB1"),
+    today_todo_id: "delegated",
+    today_answer: {
+      turn: "answer-turn",
+      ended_at: earlier,
+      background_failed: false,
+    },
+    tickets: [{ reference: "T-AB1", status: "Done" }],
+  };
+  const model = {
+    ...attention([], [], [answered]),
+    closedChatTickets: new Set(["T-AB1"]),
+  };
+  expect(projectInboxAttention(model, now).needsCount).toBe(0);
+  expect(attentionRows(model, day, now, () => false)).toEqual([]);
+  model.closedChatTickets.clear();
+  expect(projectInboxAttention(model, now).needsCount).toBe(1);
+  expect(
+    attentionRows(model, day, now, () => false).map(({ key }) => key),
+  ).toEqual(["chat:answer"]);
+});
+
+test("a review counts only after the Automation releases the ticket", () => {
+  const model = {
+    ...attention([review(1, "T-AB1")], []),
+    busyTickets: new Set(["T-AB1"]),
+  };
+  expect(projectInboxAttention(model, now).needsCount).toBe(0);
+  expect(attentionRows(model, day, now, () => false)).toEqual([]);
+  model.busyTickets.clear();
+  expect(projectInboxAttention(model, now).needsCount).toBe(1);
+  expect(attentionRows(model, day, now, () => false)).toHaveLength(1);
+});

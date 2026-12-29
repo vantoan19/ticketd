@@ -161,18 +161,27 @@ export function chatTicketReferences(chat: ChatSummary) {
   ]);
 }
 
-export function delegatedAnswer(chat: ChatSummary, now: number) {
-  return chat.retention === "active" &&
-    !chat.planning &&
-    !chat.sub_agent &&
-    chat.today_answer &&
-    (chat.today_todo_id || chat.tracked_main_turn) &&
-    now - Date.parse(chat.today_answer.ended_at) < WEEK_MS &&
-    !chat.tickets.some(({ status }) =>
-      ["Done", "Canceled", "Duplicate", "In review"].includes(status),
-    )
-    ? chat.today_answer
-    : undefined;
+export function delegatedAnswer(
+  chat: ChatSummary,
+  now: number,
+  closedChatTickets: ReadonlySet<string> | undefined,
+) {
+  if (
+    chat.retention !== "active" ||
+    chat.planning ||
+    chat.sub_agent ||
+    !chat.today_answer ||
+    !(chat.today_todo_id || chat.tracked_main_turn) ||
+    !(now - Date.parse(chat.today_answer.ended_at) < WEEK_MS)
+  )
+    return undefined;
+  // Ticket changes can reach the Inbox before the Chat summary refreshes.
+  const closed = closedChatTickets
+    ? [...chatTicketReferences(chat)].some((ref) => closedChatTickets.has(ref))
+    : chat.tickets.some(({ status }) =>
+        ["Done", "Canceled", "Duplicate", "In review"].includes(status),
+      );
+  return closed ? undefined : chat.today_answer;
 }
 
 type InboxProjection = AttentionContext & {
@@ -268,13 +277,11 @@ export function projectInboxAttention(attention: InboxProjection, now: number) {
   const occupied = new Set([...questions, ...busy, ...reviews.keys()]);
   const waitingIds = new Set(waitingChats.map(({ id }) => id));
   for (const chat of attention.chats) {
-    if (!delegatedAnswer(chat, now) || waitingIds.has(chat.id)) continue;
-    const references = [...chatTicketReferences(chat)];
     if (
-      references.some(
-        (reference) =>
-          occupied.has(reference) ||
-          attention.closedChatTickets?.has(reference),
+      !delegatedAnswer(chat, now, attention.closedChatTickets) ||
+      waitingIds.has(chat.id) ||
+      [...chatTicketReferences(chat)].some((reference) =>
+        occupied.has(reference),
       )
     )
       continue;

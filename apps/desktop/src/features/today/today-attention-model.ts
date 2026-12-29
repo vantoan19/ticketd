@@ -144,15 +144,12 @@ export function attentionRows(
   }
   const completed: TodayAttentionRow[] = [];
   for (const chat of attention.chats) {
-    const answer = delegatedAnswer(chat, now);
+    const answer = delegatedAnswer(chat, now, attention.closedChatTickets);
     if (
       !answer ||
       waiting.some((row) => row.key === `chat:${chat.id}`) ||
       [...chatTickets(chat)].some(
-        (reference) =>
-          occupied.has(reference) ||
-          reviewed.has(reference) ||
-          attention.closedChatTickets?.has(reference),
+        (reference) => occupied.has(reference) || reviewed.has(reference),
       )
     )
       continue;
