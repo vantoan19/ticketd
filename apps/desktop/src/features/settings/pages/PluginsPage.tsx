@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { EmptyState } from "@/components/ui/empty-state";
 import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/search-input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -71,11 +72,13 @@ type Dialog = {
 export function PluginsPage({
   onOpenSourceControl,
   folderRevision = 0,
+  onFolderReviewChange,
   onOpenTicketSources,
   initialLinear = false,
   onBackToPlugins,
 }: {
   folderRevision?: number | undefined;
+  onFolderReviewChange?: ((open: boolean) => void) | undefined;
   onOpenSourceControl: () => void;
   onOpenTicketSources?: () => void;
   initialLinear?: boolean;
@@ -101,6 +104,12 @@ export function PluginsPage({
   const [detailId, setDetailId] = useState<PluginConnector["id"] | null>(
     initialLinear ? "linear" : null,
   );
+  const reviewingFolder = folderDialog !== null;
+  useEffect(() => {
+    if (!reviewingFolder) return;
+    onFolderReviewChange?.(true);
+    return () => onFolderReviewChange?.(false);
+  }, [reviewingFolder, onFolderReviewChange]);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const dialogOpener = useRef<HTMLButtonElement>(null);
   const directoryOpener = useRef<RowAction | null>(null);
@@ -280,10 +289,12 @@ export function PluginsPage({
           <PluginsPicture />
         )}
         {noMatches && (
-          <SettingsSection
+          <EmptyState
+            role="status"
+            icon={<DesktopIcon name="SearchX" />}
             title={`No connectors or plugins match “${query.trim()}”`}
-            caption="A plugin can bring a service that isn’t listed here."
-            actions={
+            description="A plugin can bring a service that isn’t listed here."
+            action={
               <Button
                 type="button"
                 size="sm"
@@ -515,13 +526,7 @@ function ConnectorRow({
           </SettingsRowTile>
         }
         title={connector.name}
-        description={[
-          connectorCaption(connector),
-          connector.plugin_display_name &&
-            `From ${connector.plugin_display_name}`,
-        ]
-          .filter(Boolean)
-          .join(" · ")}
+        description={connectorCaptionWithPlugin(connector)}
         detail={
           connector.last_used_at && (
             <time dateTime={connector.last_used_at}>
@@ -586,6 +591,13 @@ function ConnectorActions({
       )}
     </>
   );
+}
+
+function connectorCaptionWithPlugin(connector: PluginConnector) {
+  const caption = connectorCaption(connector);
+  if (!connector.plugin_display_name) return caption;
+  const plugin = `From ${connector.plugin_display_name}`;
+  return caption === plugin ? caption : `${caption} · ${plugin}`;
 }
 
 function connectorCaption(connector: PluginConnector) {

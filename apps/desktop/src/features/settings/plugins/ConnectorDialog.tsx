@@ -20,6 +20,7 @@ import {
 } from "@/lib/api/describe-failure";
 import { pluginsClient, type PluginConnector } from "@/lib/api/plugins";
 import { workspaceClient } from "@/lib/api/workspace";
+import { PluginProgramWarning } from "./PluginFolderContents";
 import { ConnectorMark } from "./PluginsPicture";
 
 const LINEAR_KEY_SETTINGS = "https://linear.app/settings/account/security";
@@ -428,6 +429,9 @@ export function ConnectorDialog({
     >
       {connecting && folderConnector && (
         <>
+          {connector.program && (
+            <PluginProgramWarning programs={[connector.program]} />
+          )}
           <p className="text-sm text-muted-foreground">
             Comes with {connector.plugin_display_name ?? connector.plugin_name}
           </p>

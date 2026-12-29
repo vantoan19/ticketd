@@ -528,6 +528,7 @@ function AppContent() {
   const [settingsSection, setSettingsPage] =
     useState<SettingsPageId>("appearance");
   const [pluginFolderRevision, setPluginFolderRevision] = useState(0);
+  const [pluginFolderReviewOpen, setPluginFolderReviewOpen] = useState(false);
   const [syncSetupProvider, setSyncSetupProvider] = useState<SyncProvider>();
   const [sourceControlTarget, setSourceControlTarget] =
     useState<SourceControlTarget>();
@@ -1734,6 +1735,7 @@ function AppContent() {
                                     }}
                                   />
                                   <PluginFolderRequest
+                                    paused={pluginFolderReviewOpen}
                                     onAdded={() => {
                                       openView("settings");
                                       setSettingsSection("plugins");
@@ -2298,6 +2300,9 @@ function AppContent() {
                                                   selected={settingsSection}
                                                   pluginFolderRevision={
                                                     pluginFolderRevision
+                                                  }
+                                                  onPluginFolderReviewChange={
+                                                    setPluginFolderReviewOpen
                                                   }
                                                   instructionProjectId={
                                                     instructionProjectId

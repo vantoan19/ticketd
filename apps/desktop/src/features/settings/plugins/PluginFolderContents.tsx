@@ -22,25 +22,25 @@ export function PluginFolderContents({
 }) {
   const programs = folder.servers.flatMap(({ program }) => program ?? []);
   return (
-    <div className="grid min-w-0 gap-4">
+    <div
+      className="grid min-w-0 gap-4"
+      data-folder-review={review || undefined}
+    >
       {review && (
         <>
           <p className="text-sm text-muted-foreground">
             {pluginByline(folder)}
           </p>
-          <Alert
-            presentation="callout"
-            tone={programs.length ? "attention" : "neutral"}
-            role="note"
-          >
-            <AlertDescription>
-              {programs.length
-                ? "This plugin runs a program on this computer as you, with access to your files and the network. An agent that runs commands could read its key."
-                : "No plugin code runs on this computer. Agents reach the service’s server through ticketd."}
-              {programs.some((program) => program.downloads_code) &&
-                " A command downloads code when it starts, so ticketd can’t show you what will run."}
-            </AlertDescription>
-          </Alert>
+          {programs.length ? (
+            <PluginProgramWarning programs={programs} />
+          ) : (
+            <Alert presentation="callout" role="note">
+              <AlertDescription>
+                No plugin code runs on this computer. Agents reach the service’s
+                server through ticketd.
+              </AlertDescription>
+            </Alert>
+          )}
         </>
       )}
       <SettingsSection title="What it brings">
@@ -71,6 +71,23 @@ export function PluginFolderContents({
         </SettingsList>
       </SettingsSection>
     </div>
+  );
+}
+
+export function PluginProgramWarning({
+  programs,
+}: {
+  programs: PluginProgram[];
+}) {
+  return (
+    <Alert presentation="callout" tone="attention" role="note">
+      <AlertDescription>
+        This plugin runs a program on this computer as you, with access to your
+        files and the network. An agent that runs commands could read its key.
+        {programs.some((program) => program.downloads_code) &&
+          " A command downloads code when it starts, so ticketd can’t show you what will run."}
+      </AlertDescription>
+    </Alert>
   );
 }
 

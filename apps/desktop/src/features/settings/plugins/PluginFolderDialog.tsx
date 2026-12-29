@@ -182,6 +182,7 @@ export function PluginFolderDialog({
           : "A plugin is a folder. It can bring connectors and a ticket source."
       }
       primaryLabel={folder ? "Add plugin" : null}
+      blockedReason={null}
       footerLeading={
         folder && (
           <Button

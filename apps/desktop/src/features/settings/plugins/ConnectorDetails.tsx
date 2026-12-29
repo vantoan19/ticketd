@@ -77,8 +77,9 @@ export function ConnectorDetails({
   const folderConnector = Boolean(connector.plugin_name);
   const storageNote = {
     disconnected: "",
-    connected:
-      "The sign-in stays in this computer’s keychain. It never syncs and agents never see it.",
+    connected: connector.program
+      ? "The sign-in stays in this computer’s keychain and never syncs. An agent that runs commands could read it, because this plugin is a program."
+      : "The sign-in stays in this computer’s keychain. It never syncs and agents never see it.",
     session_only:
       "This computer’s keychain is unavailable. The sign-in lasts until ticketd closes.",
     sign_in_again: "Sign in again to use this connector.",

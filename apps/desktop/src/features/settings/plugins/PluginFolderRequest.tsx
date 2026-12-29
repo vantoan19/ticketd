@@ -5,7 +5,13 @@ import { pluginFoldersClient } from "@/lib/api/plugin-folders";
 import { PluginFolderDialog } from "./PluginFolderDialog";
 
 /** A CLI request can arrive on any page. Approval stays in the desktop dialog. */
-export function PluginFolderRequest({ onAdded }: { onAdded: () => void }) {
+export function PluginFolderRequest({
+  paused = false,
+  onAdded,
+}: {
+  paused?: boolean;
+  onAdded: () => void;
+}) {
   const [queue, setQueue] = useState<{ key: number; folder: string }[]>([]);
   const [retry, setRetry] = useState(0);
   const nextKey = useRef(0);
@@ -45,7 +51,7 @@ export function PluginFolderRequest({ onAdded }: { onAdded: () => void }) {
   }, [retry, statusLine]);
 
   const request = queue[0];
-  return request ? (
+  return request && !paused ? (
     <PluginFolderDialog
       key={request.key}
       request={request}

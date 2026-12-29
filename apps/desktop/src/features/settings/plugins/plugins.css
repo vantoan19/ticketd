@@ -67,3 +67,12 @@
 .plugin-folder-drop.attachment-dropzone > svg {
   margin: 0;
 }
+
+[data-folder-review] .settings-section {
+  display: grid;
+  gap: 8px;
+}
+
+[data-folder-review] .settings-list-row {
+  padding: 8px 12px;
+}

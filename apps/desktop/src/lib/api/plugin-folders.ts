@@ -13,6 +13,16 @@ export const signInFieldSchema = lazySchema(() =>
   }),
 );
 
+export const pluginProgramSchema = lazySchema(() =>
+  z.object({
+    command: z.string(),
+    args: z.array(z.string()),
+    cwd: z.string().nullable(),
+    downloads_code: z.boolean(),
+  }),
+);
+export type PluginProgram = z.infer<typeof pluginProgramSchema>;
+
 const folderSchema = lazySchema(() =>
   z.object({
     name: z.string(),
@@ -36,14 +46,7 @@ const folderSchema = lazySchema(() =>
         ),
         tickets: z.object({ id: z.string(), place: z.string() }).nullable(),
         address: z.string().nullable(),
-        program: z
-          .object({
-            command: z.string(),
-            args: z.array(z.string()),
-            cwd: z.string().nullable(),
-            downloads_code: z.boolean(),
-          })
-          .nullable(),
+        program: pluginProgramSchema.nullable(),
       }),
     ),
   }),

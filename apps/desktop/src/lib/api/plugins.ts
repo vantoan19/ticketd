@@ -4,7 +4,11 @@ import type { PluginConnector as ConnectorBinding } from "@/lib/api/bindings/Plu
 import { invoke } from "@/lib/api/bridge-failure";
 import { connectorCallSummarySchema } from "@/lib/api/connector-call";
 import { lazySchema } from "@/lib/api/lazy-schema";
-import { signInFieldSchema } from "@/lib/api/plugin-folders";
+import {
+  pluginProgramSchema,
+  signInFieldSchema,
+  type PluginProgram,
+} from "@/lib/api/plugin-folders";
 
 const linearSourcesSchema = lazySchema(() =>
   z.array(
@@ -21,6 +25,7 @@ export type PluginConnector = Omit<ConnectorBinding, "id"> & {
   id: string;
   linear_sources?: LinearSourceChoice[];
   plugin_name?: string | undefined;
+  program?: PluginProgram | null | undefined;
   plugin_display_name?: string | undefined;
   sign_in_fields?: z.infer<typeof signInFieldSchema>[] | undefined;
 };
@@ -33,6 +38,7 @@ const connectorSchema = lazySchema(() =>
         z.string().regex(/^plugin:[^:]+:.+$/),
       ]),
       plugin_name: z.string().optional(),
+      program: pluginProgramSchema.nullish(),
       plugin_display_name: z.string().optional(),
       sign_in_fields: z.array(signInFieldSchema).optional(),
       name: z.string(),
@@ -49,7 +55,7 @@ const connectorSchema = lazySchema(() =>
         "none_required",
       ]),
       uses_browser: z.boolean(),
-      last_used_at: z.string().optional(),
+      last_used_at: z.string().nullish(),
       linear_sources: linearSourcesSchema.optional(),
       status: z.enum([
         "disconnected",
@@ -66,7 +72,7 @@ const connectorSchema = lazySchema(() =>
     .transform(
       ({ last_used_at, linear_sources, ...connector }): PluginConnector => ({
         ...connector,
-        ...(last_used_at !== undefined && { last_used_at }),
+        ...(last_used_at != null && { last_used_at }),
         ...(linear_sources !== undefined && { linear_sources }),
       }),
     ),
