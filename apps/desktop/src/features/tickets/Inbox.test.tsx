@@ -1879,6 +1879,7 @@ test("Plan reviews share one attention row and older reviews stay closed until o
         plan_id: "prints",
         plan_name: "Print collection",
         started_at: null,
+        deferred_until: null,
       },
     }),
     entry({
@@ -1890,6 +1891,7 @@ test("Plan reviews share one attention row and older reviews stay closed until o
         plan_id: "prints",
         plan_name: "Print collection",
         started_at: null,
+        deferred_until: null,
       },
     }),
     entry({
@@ -1902,6 +1904,7 @@ test("Plan reviews share one attention row and older reviews stay closed until o
         plan_id: null,
         plan_name: null,
         started_at: null,
+        deferred_until: null,
       },
     }),
   ];

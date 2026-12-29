@@ -142,6 +142,7 @@ test("opening a review marks the Inbox entry read and its resolution elsewhere c
         plan_id: null,
         plan_name: null,
         started_at: null,
+        deferred_until: null,
       },
     };
     const attention: Attention = {
