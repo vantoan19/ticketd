@@ -1467,7 +1467,7 @@ type Labels = BTreeMap<String, String>;
 
 pub(crate) const WORKSPACE_STATUS_OWNER: &str = "workspace";
 const WORKSPACE_FIELD_OWNER: &str = "workspace";
-const FIELD_PROMOTION_FENCE: &str = "workspace_protected";
+pub(crate) const FIELD_PROMOTION_FENCE: &str = "workspace_protected";
 
 fn workspace_field(fields: &Fields) -> bool {
     fields.get(WORKSPACE_FIELD_OWNER) == Some(&SyncValue::Flag(true))
@@ -4353,6 +4353,9 @@ impl Apply<'_> {
             }
             if current.fields.get("field") != record.fields.get("field") {
                 return Err(bad("an option of a promoted field cannot change its field"));
+            }
+            if current.fields.get("type") != record.fields.get("type") {
+                return Err(bad("a promoted field cannot change its type"));
             }
         }
         if record.kind == SyncKind::ProjectField {

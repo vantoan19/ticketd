@@ -42,10 +42,11 @@ use crate::{
     TicketTagColor, Workspace,
     agent_memory::may_keep,
     sync_files::{
-        DUPLICATE_RESTORE_PROJECT_STATUS, EVIDENCE_CONTENT_FIELDS, GUIDE_FIELD, GuideSelection,
-        MAX_FILE_BYTES, PROJECT_GUIDE_FIELD, PROJECT_STATUS, archive_displaced_evidence,
-        copy_ticket_entries, find_record, from_newer_version, is_guid, merge_evidence_part,
-        resolve_ticket_names, resolve_ticket_references, workflow_guide_trashed, write_source,
+        DUPLICATE_RESTORE_PROJECT_STATUS, EVIDENCE_CONTENT_FIELDS, FIELD_PROMOTION_FENCE,
+        GUIDE_FIELD, GuideSelection, MAX_FILE_BYTES, PROJECT_GUIDE_FIELD, PROJECT_STATUS,
+        archive_displaced_evidence, copy_ticket_entries, find_record, from_newer_version, is_guid,
+        merge_evidence_part, resolve_ticket_names, resolve_ticket_references,
+        workflow_guide_trashed, write_source,
     },
 };
 
@@ -1598,6 +1599,52 @@ fn settle_discussion(top: &mut Merged) {
     });
 }
 
+fn hold_legacy_changes_to_a_promoted_field(
+    base: &Fields,
+    local: &SyncRecord,
+    remote: &SyncRecord,
+    top: &mut Merged,
+) {
+    let protected = Some(&SyncValue::Flag(true));
+    if !matches!(
+        local.kind,
+        SyncKind::TicketField | SyncKind::TicketFieldOption
+    ) || local.fields.get(FIELD_PROMOTION_FENCE) != protected
+        || remote.fields.get(FIELD_PROMOTION_FENCE) == protected
+    {
+        return;
+    }
+    // A legacy write may land before the protected copy is published. Its absence
+    // of the marker cannot remove it or make a definition edit safe to merge.
+    top.fields
+        .insert(FIELD_PROMOTION_FENCE.into(), SyncValue::Flag(true));
+    top.conflicts
+        .retain(|conflict| conflict.field != FIELD_PROMOTION_FENCE);
+    for key in ["name", "type", "field", "color", "position", "trashed"] {
+        let (previous, ours, theirs) =
+            (base.get(key), local.fields.get(key), remote.fields.get(key));
+        if theirs == previous
+            || theirs == ours
+            || top.conflicts.iter().any(|conflict| conflict.field == key)
+        {
+            continue;
+        }
+        top.conflicts.push(Conflict {
+            field: key.to_owned(),
+            base: previous.cloned(),
+            local: ours.cloned(),
+            remote: theirs.cloned(),
+        });
+        if let Some(value) = ours {
+            top.fields.insert(key.to_owned(), value.clone());
+        } else {
+            top.fields.remove(key);
+        }
+    }
+    top.conflicts
+        .sort_by(|left, right| left.field.cmp(&right.field));
+}
+
 fn merge_records(
     base: Option<&SyncRecord>,
     local: &SyncRecord,
@@ -1633,6 +1680,7 @@ fn merge_records(
         }
         false
     });
+    hold_legacy_changes_to_a_promoted_field(base_fields, local, remote, &mut top);
     if ticket_tags::collection(local.kind).is_some() {
         for marker in [ticket_tags::GROUP_VALUES, ticket_tags::SCOPED_TICKET] {
             if [base_fields, &local.fields, &remote.fields]

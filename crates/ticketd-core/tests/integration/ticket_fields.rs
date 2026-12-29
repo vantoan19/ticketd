@@ -396,6 +396,67 @@ fn a_late_private_placement_never_revives_a_deleted_promoted_field() {
 }
 
 #[test]
+fn a_legacy_edit_that_arrives_before_promotion_is_published_needs_review() {
+    let mut devices = Devices::new(&["desk", "laptop"]);
+    let checkout = tempfile::tempdir().unwrap();
+    let desk = &mut devices.workspaces[0];
+    let project = desk
+        .create_project("Campaign", checkout.path().to_str().unwrap())
+        .unwrap()
+        .id;
+    let field = add(desk, &project, "Channel", FieldType::Single);
+    let option = option(desk, &project, "Channel", "Print");
+    settle(&mut devices);
+    devices.workspaces[0]
+        .promote_project_field(&project, &field)
+        .unwrap();
+
+    let stale_records = [
+        (
+            RemoteKind::TicketField,
+            SyncKind::TicketField,
+            &field,
+            "Channel",
+            "Legacy channel",
+        ),
+        (
+            RemoteKind::TicketFieldOption,
+            SyncKind::TicketFieldOption,
+            &option,
+            "Print",
+            "Legacy print",
+        ),
+    ];
+    for (kind, _, id, _, rename) in stale_records {
+        let key = RemoteKey::new(kind, id);
+        let file = String::from_utf8(devices.desks.file(&key).1).unwrap();
+        assert!(file.contains("\nformat: 1\n"), "{file}");
+        let mut legacy = SyncRecord::parse(&file).unwrap();
+        legacy
+            .fields
+            .insert("name".into(), SyncValue::Text(rename.into()));
+        edit_stored(&devices, &key, &legacy.to_markdown());
+    }
+    settle(&mut devices);
+    for (remote_kind, kind, id, original, rename) in stale_records {
+        let review = devices.workspaces[0].sync_conflict(kind, id).unwrap();
+        let conflict = &review.fields[0];
+        assert_eq!(conflict.field, "name");
+        assert_eq!(conflict.local, Some(SyncValue::Text(original.into())));
+        assert_eq!(conflict.remote, Some(SyncValue::Text(rename.into())));
+        let published =
+            String::from_utf8(devices.desks.file(&RemoteKey::new(remote_kind, id)).1).unwrap();
+        assert!(published.contains("\nformat: 21\n"), "{published}");
+        assert!(!published.contains(rename), "{published}");
+    }
+    for workspace in &devices.workspaces {
+        let fields = workspace.workspace_fields().unwrap();
+        assert_eq!(fields[0].name, "Channel");
+        assert_eq!(fields[0].options[0].name, "Print");
+    }
+}
+
+#[test]
 fn offline_promotion_and_a_same_name_project_field_keep_both_values() {
     let mut devices = Devices::new(&["desk", "laptop"]);
     let source_checkout = tempfile::tempdir().unwrap();
