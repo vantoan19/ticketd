@@ -1,6 +1,6 @@
 //! Authorization for publication requested through the command line.
 
-use rusqlite::{OpenFlags, TransactionBehavior};
+use rusqlite::OpenFlags;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -404,9 +404,9 @@ impl Access {
         };
         Ok(Some(Arc::new(move |write| {
             let mut locked = || -> Result<(), Error> {
-                let mut db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+                let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
                 db.busy_timeout(std::time::Duration::from_millis(100))?;
-                let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                let tx = crate::write_scope::begin_immediate(&db)?;
                 match &command {
                     Some((authorized, while_current)) => {
                         authorized.check(&tx, &id)?;
