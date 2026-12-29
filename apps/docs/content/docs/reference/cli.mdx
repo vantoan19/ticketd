@@ -30,6 +30,7 @@ Check the exit status before parsing output: **`0`** succeeds, **`1`** is a runt
 | `project statuses PROJECT_ID`                                    | List a Project's statuses.                                                               |
 | `project status add\|edit\|move\|delete PROJECT_ID NAME`         | Change them (`delete` needs `--to` when tickets use it, except for the last Canceled).   |
 | `workspace fields`                                               | List fields available across the Workspace.                                              |
+| `workspace field promote PROJECT_ID FIELD`                       | Make a Project field available across the Workspace and keep its values and options.      |
 | `workspace field add\|edit\|move\|delete\|restore NAME`          | Change a Workspace field. Use `delete NAME --preview` to count tickets with values.      |
 | `workspace field option add\|edit\|move\|delete\|restore`        | Change the options of a Workspace choice field.                                          |
 | `project fields PROJECT_ID`                                      | List a Project's fields.                                                                 |

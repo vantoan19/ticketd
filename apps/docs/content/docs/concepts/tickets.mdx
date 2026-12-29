@@ -40,8 +40,13 @@ Changing one ticket's status never changes another ticket's status.
 ### Workspace statuses
 
 Open **Settings → Workflow** to see the Workspace’s statuses. Tickets without
-a Project use these names. The **No project** Board shows one column for each
-status. If you have no Workspace statuses, the built-in names still apply.
+a Project and Projects that share these settings use the same names, colors and
+order. The **No project** Board shows one column for each status. If you have
+no Workspace statuses, the built-in names still apply.
+
+Select a status to see tickets using it. Before deleting it or changing its
+kind, review the affected Projects and tickets, including those in Trash.
+If the counts change, review them again before you confirm.
 
 Choose a Project beside **Workflow** to see its settings. You stay on
 **Statuses** or **Fields** as you switch. **Back** returns to the view where
@@ -63,11 +68,23 @@ deletion nor a kind change starts an Automation.
 
 ## Fields
 
-A Project can add **fields** to its tickets: text, number, date, link, checkbox,
-single choice or multiple choice. Choice fields have named, colored options.
-Projects that use one field share its options. A ticket keeps its values when its
-type or Project changes, and when a field is removed from a Project, so restoring
-the field brings them back.
+Open **Settings → Workflow → Fields** to add a field across the Workspace.
+Choose text, number, date, link, checkbox, single choice or multiple choice.
+Projects that use one choice field share its options and colors.
+
+Choose a Project at the top of the page to see its own fields alongside
+Workspace fields. You can change the order, **Show on cards** or the ticket
+types for that Project. Each setting you leave alone follows the Workspace.
+Use **Edit Workspace field** to change the shared name or options.
+
+**Leave out** hides a Workspace field in one Project. Tickets keep their
+values, so you can still filter and sort by the field in **All tickets**.
+**Bring back** restores the earlier Project settings.
+
+To share a Project field with everyone, select it and choose **Make Workspace
+field…**. The Workspace uses that Project’s settings. Other Projects already
+using the field keep their settings. All values and options stay in place. If a
+different field has the same name, rename one of them first.
 
 ## Assigned Agent
 

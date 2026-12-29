@@ -38,7 +38,11 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Project status**: A named, colored status that a Project owns, with one status kind other than `Duplicate`.
 
-**Field**: A named, typed piece of information that a Project adds to its tickets: text, number, date, link, checkbox, single choice or multiple choice. An **option** is one choice of a choice field, with a name and a color; it is not a tag. A **field value** belongs to a ticket and stays when the ticket's type or Project changes. _Avoid_: property, custom column.
+**Field**: A named, typed piece of information the Workspace or a Project adds to tickets. Types include text, number, date, link, checkbox, single choice and multiple choice. An **option** is one choice of a choice field, with a name and a color. A **field value** belongs to a ticket and stays when the ticket's type or Project changes. _Avoid_: property, custom column.
+
+**Workspace field**: A field available across the Workspace, including on tickets without a Project. Making a Project field a Workspace field keeps its identity, options and values.
+
+**Field placement**: Where a field appears, whether it shows on cards and which ticket types offer it. A Project can change each setting independently or leave a Workspace field out while keeping its saved values.
 
 **Default status**: The status a ticket gets when something names only its kind, drawn from the ticket's current workflow.
 
