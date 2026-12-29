@@ -225,7 +225,7 @@ impl PluginRegistry {
         };
         let registry = self.approved.registry_dir()?;
         let _approval = self.approved.lock_approvals(false)?;
-        let plugin = self.read(&registry, id)?;
+        let plugin = self.read_copy(&registry, id, true)?;
         if let super::CheckTarget::Name(name) = target
             && plugin.folder.name != *name
         {
