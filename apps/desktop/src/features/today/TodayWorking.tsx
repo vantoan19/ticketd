@@ -1,7 +1,10 @@
+import { ContextMenuItem } from "@/components/ui/context-menu";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { use, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { StatusDot } from "@/components/ui/status-dot";
+import { useCopyText } from "@/components/ui/use-copy-text";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { automationsClient } from "@/features/automations/client";
 import { RunNavigation } from "@/features/automations/navigation";
@@ -11,6 +14,9 @@ import { useChatRequests } from "@/features/chats/use-chats";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { formatTime } from "@/lib/format";
 import { useWrote } from "@/lib/workspace-reads";
+import { TodayMessage } from "./TodayMessage";
+import { useTodaySend } from "./use-today-send";
+import type { TodayOperation } from "./TodayAttention";
 import type { TodayWorkRow } from "./today-working-model";
 
 export function TodayWorking({
@@ -31,9 +37,13 @@ export function TodayWorking({
   const [focusOrder, setFocusOrder] = useState<string[]>();
   const [pending, setPending] = useState<string>();
   const chats = useChatClient();
+  const sending = useTodaySend();
+  const [stopUnconfirmed, setStopUnconfirmed] = useState<string>();
+  const locked = useRef(false);
   const { requestChat } = useChatRequests();
   const openRun = use(RunNavigation);
   const status = useStatusLine();
+  const copyText = useCopyText();
   const wrote = useWrote();
   const list = useRef<HTMLUListElement>(null);
   const handled = useRef<typeof focusWork>(undefined);
@@ -69,8 +79,14 @@ export function TodayWorking({
     row: TodayWorkRow,
     action: () => Promise<unknown>,
     message: string,
+    stopping = false,
   ) {
+    if (locked.current) return;
+    locked.current = true;
     setPending(row.key);
+    const timer = stopping
+      ? window.setTimeout(() => setStopUnconfirmed(row.key), 10_000)
+      : undefined;
     try {
       await action();
       await wrote();
@@ -81,9 +97,16 @@ export function TodayWorking({
         tone: "error",
         message: `${failure.title}. ${failure.sentence}`,
         details: failure.details,
+        action: {
+          label: "Retry",
+          run: () => perform(row, action, message, stopping),
+        },
       });
     } finally {
+      window.clearTimeout(timer);
+      setStopUnconfirmed(undefined);
       setPending(undefined);
+      locked.current = false;
     }
   }
 
@@ -119,7 +142,61 @@ export function TodayWorking({
             chat?.limit_resets_at != null && chat.limit_resets_at * 1_000 > now
               ? new Date(chat.limit_resets_at * 1_000)
               : null;
-          const detail = workingDetail(row, now, reset);
+          const unconfirmed =
+            stopUnconfirmed === key || chat?.problem === "stop_unconfirmed";
+          const detail = unconfirmed
+            ? "Hasn’t confirmed that it stopped"
+            : workingDetail(row, now, reset);
+          const busy = disabled || Boolean(pending);
+          const canStop = (chat || row.kind === "run") && !unconfirmed;
+          const canSchedule = chat && reset && !chat.continue_at;
+          const stop = () =>
+            void perform(
+              row,
+              () =>
+                row.kind === "run"
+                  ? automationsClient.stopRun(row.run.id)
+                  : chats.stop(chat!.id),
+              row.kind === "run"
+                ? "The run stopped"
+                : agent +
+                    (row.todo ? " stopped. It’s on your to-dos" : " stopped"),
+              true,
+            );
+          const scheduleContinue = () => {
+            if (chat && reset)
+              void perform(
+                row,
+                () => chats.scheduleContinue(chat.id, reset.toISOString()),
+                agent + " will continue at " + formatTime(reset),
+              );
+          };
+          function message(operation: TodayOperation) {
+            if (sending.pending || locked.current) return;
+            if (!operation.delayed) {
+              void perform(
+                row,
+                operation.send,
+                operation.message ?? "Message sent",
+              );
+              return;
+            }
+            sending.schedule({
+              message: operation.message ?? "Sending message",
+              send: async () => {
+                await operation.send();
+              },
+              onError: (reason) => {
+                const failure = describeFailure(reason, "send the message");
+                status.show({
+                  tone: "error",
+                  message: failure.title + ". " + failure.sentence,
+                  details: failure.details,
+                  action: { label: "Retry", run: () => message(operation) },
+                });
+              },
+            });
+          }
           const openChat = () => {
             if (chat)
               requestChat({
@@ -145,132 +222,184 @@ export function TodayWorking({
             </>
           );
           return (
-            <li
+            <ContextMenuTarget
               key={key}
-              className="border-b border-border last:border-b-0"
-              data-work-key={key}
-              tabIndex={-1}
-            >
-              <div className="today-row-main py-1">
-                <span className="relative inline-flex items-center justify-center">
-                  {row.kind === "run" ? (
-                    <DesktopIcon name="Workflow" size={16} />
-                  ) : (
-                    <HarnessMark
-                      harness={chat?.harness_id}
-                      name={agent}
-                      decorative
-                    />
-                  )}
+              label={title + " actions"}
+              menu={() => (
+                <>
                   {chat && (
-                    <span
-                      className="absolute end-0 bottom-0"
-                      aria-hidden="true"
-                    >
-                      <StatusDot tone="positive" />
-                    </span>
+                    <ContextMenuItem onSelect={openChat}>
+                      Open Chat
+                    </ContextMenuItem>
                   )}
-                </span>
-                {row.kind === "chat" ? (
-                  <button
-                    type="button"
-                    className="rounded-sm py-1 text-start text-sm focus-visible:ring-2 focus-visible:ring-ring"
-                    aria-label={title}
-                    aria-expanded={open}
-                    onClick={() => setExpanded(open ? undefined : key)}
-                  >
-                    {line}
-                  </button>
-                ) : row.kind === "run" && openRun ? (
-                  <button
-                    type="button"
-                    className="rounded-sm py-1 text-start text-sm focus-visible:ring-2 focus-visible:ring-ring"
-                    onClick={() => openRun(row.run.id)}
-                  >
-                    {line}
-                  </button>
-                ) : reference && onOpenTicket ? (
-                  <button
-                    type="button"
-                    className="rounded-sm py-1 text-start text-sm focus-visible:ring-2 focus-visible:ring-ring"
-                    onClick={() => onOpenTicket(reference)}
-                  >
-                    {line}
-                  </button>
-                ) : (
-                  <span className="py-1 text-sm">{line}</span>
-                )}
-                {chat && reset && !chat.continue_at ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={disabled || Boolean(pending)}
-                    onClick={() =>
-                      void perform(
-                        row,
-                        () =>
-                          chats.scheduleContinue(chat.id, reset.toISOString()),
-                        `${agent} will continue at ${formatTime(reset)}`,
-                      )
-                    }
-                  >
-                    Continue at {formatTime(reset)}
-                  </Button>
-                ) : (
-                  (chat || row.kind === "run") && (
+                  {row.kind === "run" && openRun && (
+                    <ContextMenuItem onSelect={() => openRun(row.run.id)}>
+                      Open run
+                    </ContextMenuItem>
+                  )}
+                  {reference && onOpenTicket && (
+                    <ContextMenuItem onSelect={() => onOpenTicket(reference)}>
+                      Open ticket
+                    </ContextMenuItem>
+                  )}
+                  {chat && !unconfirmed && (
+                    <ContextMenuItem onSelect={() => setExpanded(key)}>
+                      Message {agent}
+                    </ContextMenuItem>
+                  )}
+                  {canSchedule && (
+                    <ContextMenuItem
+                      disabled={busy}
+                      onSelect={scheduleContinue}
+                    >
+                      Continue at {formatTime(reset)}
+                    </ContextMenuItem>
+                  )}
+                  {reference && (
+                    <ContextMenuItem
+                      onSelect={() => copyText("reference", reference)}
+                    >
+                      Copy reference
+                    </ContextMenuItem>
+                  )}
+                  {canStop && (
+                    <ContextMenuItem
+                      disabled={busy || chat?.status.word === "Stopping"}
+                      onSelect={stop}
+                    >
+                      {row.todo ? "Take it back" : "Stop"}
+                    </ContextMenuItem>
+                  )}
+                </>
+              )}
+            >
+              <li
+                className="border-b border-border last:border-b-0"
+                data-work-key={key}
+                tabIndex={-1}
+                onKeyDown={(event) => {
+                  if (event.key !== "Escape" || !open) return;
+                  event.stopPropagation();
+                  setExpanded(undefined);
+                  event.currentTarget.querySelector("button")?.focus();
+                }}
+              >
+                <div className="today-row-main py-1">
+                  <span className="relative inline-flex items-center justify-center">
+                    {row.kind === "run" ? (
+                      <DesktopIcon name="Workflow" size={16} />
+                    ) : (
+                      <HarnessMark
+                        harness={chat?.harness_id}
+                        name={agent}
+                        decorative
+                      />
+                    )}
+                    {chat && (
+                      <span
+                        className="absolute end-0 bottom-0"
+                        aria-hidden="true"
+                      >
+                        <StatusDot tone="positive" />
+                      </span>
+                    )}
+                  </span>
+                  {row.kind === "chat" ? (
+                    <button
+                      type="button"
+                      className="rounded-sm py-1 text-start text-sm focus-visible:ring-2 focus-visible:ring-ring"
+                      aria-label={title}
+                      aria-expanded={open}
+                      onClick={() => setExpanded(open ? undefined : key)}
+                    >
+                      {line}
+                    </button>
+                  ) : row.kind === "run" && openRun ? (
+                    <button
+                      type="button"
+                      className="rounded-sm py-1 text-start text-sm focus-visible:ring-2 focus-visible:ring-ring"
+                      onClick={() => openRun(row.run.id)}
+                    >
+                      {line}
+                    </button>
+                  ) : reference && onOpenTicket ? (
+                    <button
+                      type="button"
+                      className="rounded-sm py-1 text-start text-sm focus-visible:ring-2 focus-visible:ring-ring"
+                      onClick={() => onOpenTicket(reference)}
+                    >
+                      {line}
+                    </button>
+                  ) : (
+                    <span className="py-1 text-sm">{line}</span>
+                  )}
+                  {unconfirmed && chat ? (
+                    <Button variant="ghost" size="sm" onClick={openChat}>
+                      Open Chat
+                    </Button>
+                  ) : canSchedule ? (
                     <Button
                       variant="ghost"
                       size="sm"
-                      aria-label={`Stop ${title}`}
-                      disabled={
-                        disabled ||
-                        Boolean(pending) ||
-                        chat?.status.word === "Stopping"
-                      }
-                      onClick={() =>
-                        void perform(
-                          row,
-                          () =>
-                            row.kind === "run"
-                              ? automationsClient.stopRun(row.run.id)
-                              : chats.stop(
-                                  row.kind === "chat" ? row.chat.id : "",
-                                ),
-                          row.kind === "run"
-                            ? "The run stopped"
-                            : `${agent} stopped`,
-                        )
-                      }
+                      disabled={busy}
+                      onClick={scheduleContinue}
                     >
-                      Stop
+                      Continue at {formatTime(reset)}
                     </Button>
-                  )
-                )}
-              </div>
-              {open && chat && (
-                <div className="today-row-details space-y-2 pb-3 text-sm">
-                  {chat.preview && (
-                    <p className="line-clamp-8 wrap-anywhere whitespace-pre-wrap">
-                      {chat.preview}
-                    </p>
-                  )}
-                  <div className="flex flex-wrap gap-2">
-                    <Button variant="outline" size="sm" onClick={openChat}>
-                      Open Chat
-                    </Button>
-                    {reference && onOpenTicket && (
+                  ) : (
+                    canStop && (
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => onOpenTicket(reference)}
+                        aria-label={"Stop " + title}
+                        disabled={busy || chat?.status.word === "Stopping"}
+                        onClick={stop}
                       >
-                        Open ticket
+                        {pending === key || chat?.status.word === "Stopping"
+                          ? "Stopping…"
+                          : "Stop"}
                       </Button>
-                    )}
-                  </div>
+                    )
+                  )}
                 </div>
-              )}
-            </li>
+                {open && chat && (
+                  <div className="today-row-details space-y-2 pb-3 text-sm">
+                    {chat.preview && (
+                      <p className="line-clamp-8 wrap-anywhere whitespace-pre-wrap">
+                        {chat.preview}
+                      </p>
+                    )}
+                    {!unconfirmed && (
+                      <TodayMessage
+                        label={"Message " + agent}
+                        disabled={
+                          busy ||
+                          sending.pending ||
+                          chat.status.word === "Stopping"
+                        }
+                        send={(words) => chats.queue(chat.id, words)}
+                        sendNow={(words) => chats.send(chat.id, words)}
+                        perform={message}
+                      />
+                    )}
+                    <div className="flex flex-wrap gap-2">
+                      <Button variant="outline" size="sm" onClick={openChat}>
+                        Open Chat
+                      </Button>
+                      {reference && onOpenTicket && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => onOpenTicket(reference)}
+                        >
+                          Open ticket
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </li>
+            </ContextMenuTarget>
           );
         })}
       </ul>

@@ -51,12 +51,14 @@ export type TodayOperation = {
 export function TodayAttention({
   model,
   day,
+  todos,
   disabledReason,
   onOpenTicket,
   onGiveChatToAnotherAgent,
 }: {
   model: ReturnType<typeof useTodayAttention>;
   day: string;
+  todos: import("@/lib/api/today").TodayRow[];
   disabledReason?: string | null | undefined;
   onOpenTicket?: ((reference: string) => void) | undefined;
   onGiveChatToAnotherAgent?: ((chat: ChatSummary) => void) | undefined;
@@ -232,10 +234,14 @@ export function TodayAttention({
               ? { ...row, entries: members }
               : row;
           const chat = held.kind === "chat" ? held.chat : undefined;
+          const answered = chat?.today_answer;
+          const todo = todos.find(
+            ({ todo }) => todo.id === chat?.today_todo_id,
+          );
           const title =
             chat?.status.rank === "question" && chat.status.detail
               ? chat.status.detail
-              : attentionTitle(held);
+              : (answered && chat?.preview) || attentionTitle(held);
           const review = held.kind === "review" ? held.entries[0] : undefined;
           const fallback =
             review &&
@@ -248,7 +254,14 @@ export function TodayAttention({
             )?.preview;
           const detail =
             held.kind === "chat"
-              ? `${held.chat.status.word} · ${held.chat.harness_name}`
+              ? answered
+                ? (chat?.started_agent_name ??
+                    todo?.todo.delegation?.agent_label ??
+                    held.chat.harness_name) +
+                  (answered.background_failed
+                    ? " answered, then a background task failed"
+                    : " answered")
+                : `${held.chat.status.word} · ${held.chat.harness_name}`
               : held.kind === "run"
                 ? held.entry.to_value || "This run didn’t finish."
                 : (held.problem?.status.word ??
@@ -272,6 +285,10 @@ export function TodayAttention({
             setResolvedHere(undefined);
             setOpen(expanded ? undefined : opening(held, rows, 0));
           }
+          const takeBack =
+            chat &&
+            (todo || chat.first_ticket || chat.tickets.length) &&
+            !answered;
           const label =
             held.kind === "review"
               ? "Review"
@@ -279,9 +296,11 @@ export function TodayAttention({
                 ? "Decide"
                 : chat?.status.rank === "question"
                   ? "Answer"
-                  : chat?.status.can_continue
-                    ? "Continue"
-                    : "Open";
+                  : answered
+                    ? "Read"
+                    : chat?.status.can_continue
+                      ? "Continue"
+                      : "Open";
           const openPrimary =
             chat?.status.can_continue &&
             chat.status.attention_turn &&
@@ -321,7 +340,7 @@ export function TodayAttention({
             });
           }
           function dismiss() {
-            const turn = chat?.status.attention_turn;
+            const turn = chat?.status.attention_turn ?? answered?.turn;
             perform(held, {
               message:
                 reviewIds.length === 1
@@ -357,16 +376,44 @@ export function TodayAttention({
                   <ContextMenuItem onSelect={toggle}>
                     {expanded ? "Close" : label === "Continue" ? "Open" : label}
                   </ContextMenuItem>
+                  {chat && (
+                    <ContextMenuItem onSelect={openChat}>
+                      Open Chat
+                    </ContextMenuItem>
+                  )}
+                  {label === "Continue" && (
+                    <ContextMenuItem disabled={disabled} onSelect={openPrimary}>
+                      Continue
+                    </ContextMenuItem>
+                  )}
                   <ContextMenuItem disabled={disabled} onSelect={notToday}>
                     Not today
                   </ContextMenuItem>
-                  {(held.kind !== "chat" ||
-                    (chat?.status.attention_turn &&
-                      chats.dismissTurnAttention &&
-                      !asking(chat))) && (
-                    <ContextMenuItem disabled={disabled} onSelect={dismiss}>
-                      Dismiss
+                  {takeBack ? (
+                    <ContextMenuItem
+                      disabled={disabled}
+                      onSelect={() =>
+                        perform(held, {
+                          message: "Back on your to-dos",
+                          send: async () => {
+                            await chats.stop(chat.id);
+                            await wrote();
+                          },
+                        })
+                      }
+                    >
+                      Take it back
                     </ContextMenuItem>
+                  ) : (
+                    (held.kind !== "chat" ||
+                      ((chat?.status.attention_turn ?? answered?.turn) &&
+                        chats.dismissTurnAttention &&
+                        chat &&
+                        !asking(chat))) && (
+                      <ContextMenuItem disabled={disabled} onSelect={dismiss}>
+                        Dismiss
+                      </ContextMenuItem>
+                    )
                   )}
                 </>
               )}
@@ -494,6 +541,26 @@ export function TodayAttention({
                     ) : held.kind === "chat" ? (
                       <TodayChatAttention
                         chat={held.chat}
+                        complete={
+                          answered && todo
+                            ? () =>
+                                perform(held, {
+                                  message: "Done",
+                                  send: async () => {
+                                    await todayClient.write(
+                                      {
+                                        operation: "done",
+                                        undo: false,
+                                        row: todo.todo.id,
+                                        day: { date: day },
+                                      },
+                                      crypto.randomUUID(),
+                                    );
+                                    await wrote();
+                                  },
+                                })
+                            : undefined
+                        }
                         disabled={disabled}
                         shortcutsAfter={open?.shortcutsAfter ?? 0}
                         openChat={openChat}

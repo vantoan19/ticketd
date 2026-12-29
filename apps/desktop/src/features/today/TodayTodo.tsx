@@ -28,6 +28,7 @@ type Edit = { words?: string; note?: string };
 export function TodayTodo({
   row,
   day,
+  deviceId,
   expanded,
   disabled,
   busy,
@@ -53,6 +54,7 @@ export function TodayTodo({
 }: {
   row: TodayRow;
   day: string;
+  deviceId?: string | undefined;
   expanded: boolean;
   disabled: boolean;
   busy: boolean;
@@ -119,7 +121,17 @@ export function TodayTodo({
       ? `Left from ${new Intl.DateTimeFormat(undefined, { weekday: "long", timeZone: "UTC" }).format(new Date(`${date}T12:00:00Z`))}`
       : null;
   const actor = todo.origin.actor;
-  const attribution = actor && actor !== "Person" ? `Added by ${actor}` : null;
+  const attribution =
+    finished && source.status === "Done" && todo.delegation
+      ? "Finished by " + todo.delegation.agent_label
+      : actor && actor !== "Person"
+        ? "Added by " + actor
+        : null;
+  const delegated = todo.delegation;
+  const remoteAnswer =
+    delegated?.answered && delegated.device_id !== deviceId
+      ? "Answer on " + delegated.device_label
+      : null;
   const device = todo.origin.device_label;
   const sourceDescription = useId();
   let unavailable: string | null = null;
@@ -284,6 +296,7 @@ export function TodayTodo({
               carry ||
               reminderTime ||
               attribution ||
+              remoteAnswer ||
               (todo.note && !expanded)) && (
               <span className="block truncate text-xs text-muted-foreground">
                 {[
@@ -291,6 +304,7 @@ export function TodayTodo({
                   carry,
                   reminderTime ? `Reminder at ${reminderTime}` : null,
                   attribution,
+                  remoteAnswer,
                   expanded ? null : todo.note,
                 ]
                   .filter(Boolean)
@@ -299,10 +313,19 @@ export function TodayTodo({
             )}
           </button>
           <div className="flex items-center gap-2">
-            {give && (
-              <div className={expanded ? undefined : "hidden sm:block"}>
-                {give}
-              </div>
+            {give && !expanded && <div className="hidden sm:block">{give}</div>}
+            {!planned && !finished && !expanded && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="hidden shrink-0 text-muted-foreground lg:inline-flex"
+                disabled={disabled || busy}
+                onClick={() => onSchedule({ date: primaryDay })}
+                aria-label={`Do ${title} tomorrow`}
+              >
+                Do tomorrow
+              </Button>
             )}
             {planned && !finished && (
               <Button
@@ -370,6 +393,7 @@ export function TodayTodo({
               />
             )}
             <div className="mt-2 flex flex-wrap items-center gap-2">
+              {give}
               {onRestore && (
                 <Button
                   size="sm"
@@ -390,14 +414,6 @@ export function TodayTodo({
                 >
                   Open {recordLabel === "Ticket" ? "ticket" : recordLabel}
                 </Button>
-              )}
-              {onDeleteReminder && (
-                <ContextMenuItem
-                  disabled={disabled || busy}
-                  onSelect={onDeleteReminder}
-                >
-                  Delete reminder
-                </ContextMenuItem>
               )}
               {!finished && (
                 <>

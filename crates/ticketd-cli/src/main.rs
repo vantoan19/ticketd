@@ -2918,11 +2918,27 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
     let args = Arguments::from_arg_matches(&describe(Arguments::command(), &[]).get_matches())
         .unwrap_or_else(|error| error.exit());
     let planning = if let Some(chat) = origin.chat_id.as_deref() {
-        let workspace = open_workspace()?;
-        today::planning_claim(&workspace, chat, origin.automation_run_id.as_deref())?
+        let path = match ticketd_core::test_workspace_env() {
+            Some(path) => path,
+            None => ticketd_core::default_workspace_path()?,
+        };
+        if path.try_exists()? && Workspace::is_planning_chat_in_file(&path, chat)? {
+            let workspace = Workspace::open_existing(path)?;
+            today::planning_claim(&workspace, chat, origin.automation_run_id.as_deref())?
+        } else {
+            None
+        }
     } else {
         None
     };
+    if planning.is_none()
+        && origin
+            .automation_run_id
+            .as_deref()
+            .is_some_and(ticketd_core::today::is_planning_claim)
+    {
+        return Err("This planning turn is no longer active.".into());
+    }
     if planning.is_some()
         && !matches!(
             &args.command,

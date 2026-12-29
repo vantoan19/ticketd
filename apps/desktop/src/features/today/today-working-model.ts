@@ -91,6 +91,7 @@ export function workingRows(
       list.device_id &&
       todo.delegation &&
       todo.delegation.device_id !== list.device_id &&
+      !todo.delegation.answered &&
       !tick?.done &&
       !source.trashed &&
       !source.missing &&
@@ -121,7 +122,7 @@ export function workingRows(
     });
   }
   for (const source of external) {
-    if (remote.some((todo) => sameAgent(todo, source))) continue;
+    if (list.rows.some((todo) => sameAgent(todo, source))) continue;
     if (
       (attention?.chats ?? []).some(
         (chat) =>
