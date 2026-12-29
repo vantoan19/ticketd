@@ -44,6 +44,42 @@ const MAX_BUFFERED_OUTPUT_BYTES: usize = 64 * 1024;
 /// Pages of a thread's list followed before the round is given up.
 const MAX_LIST_PAGES: u32 = 20;
 
+/// Fixed-capacity UTF-8 tail buffer that avoids O(N) front drains on every push.
+#[derive(Debug, Default)]
+struct BoundedTail {
+    buf: String,
+    start: usize,
+}
+
+impl BoundedTail {
+    fn push_str(&mut self, words: &str, limit: usize) {
+        self.buf.push_str(words);
+        let live = self.buf.len() - self.start;
+        if live > limit {
+            let mut new_start = self.buf.len() - limit;
+            while !self.buf.is_char_boundary(new_start) {
+                new_start += 1;
+            }
+            self.start = new_start;
+            if self.start >= limit {
+                self.buf.drain(..self.start);
+                self.start = 0;
+            }
+        }
+    }
+
+    fn as_str(&self) -> &str {
+        &self.buf[self.start..]
+    }
+
+    fn into_string(mut self) -> String {
+        if self.start > 0 {
+            self.buf.drain(..self.start);
+        }
+        self.buf
+    }
+}
+
 /// A `commandExecution` item with a process that has not completed.
 #[derive(Debug)]
 struct Command {
@@ -52,7 +88,7 @@ struct Command {
     turn: String,
     process: String,
     command: String,
-    output: String,
+    output: BoundedTail,
 }
 
 /// A process reported to the host as a background task.
@@ -71,7 +107,7 @@ struct Round {
     pending: usize,
     /// What the pages listed, held back until every page is in: a failed round registers
     /// nothing, and a command that ends meanwhile is dropped from it.
-    found: Vec<(BackgroundTaskStart, Task, String)>,
+    found: Vec<(BackgroundTaskStart, Task, BoundedTail)>,
     /// Tasks and threads that ended since the round began: a page that names one is stale.
     ended: Vec<String>,
     ended_threads: Vec<String>,
@@ -124,15 +160,6 @@ impl Tracker {
             .find(|(_, task)| task.item == item)
             .map(|(id, _)| id.as_str())
     }
-}
-
-fn bounded_push(buffer: &mut String, words: &str) {
-    buffer.push_str(words);
-    let mut excess = buffer.len().saturating_sub(MAX_BUFFERED_OUTPUT_BYTES);
-    while !buffer.is_char_boundary(excess) {
-        excess += 1;
-    }
-    buffer.drain(..excess);
 }
 
 /// The task's id: one per command, whatever `processId` Codex gave it.
@@ -198,7 +225,7 @@ impl Session {
                     turn: turn.unwrap_or_default().to_owned(),
                     process: process.to_owned(),
                     command: text(item, &["command"]).unwrap_or_default().to_owned(),
-                    output: String::new(),
+                    output: BoundedTail::default(),
                 });
             }
             return Vec::new();
@@ -241,12 +268,12 @@ impl Session {
             .iter_mut()
             .find(|command| command.item == item)
         {
-            bounded_push(&mut command.output, delta);
+            command.output.push_str(delta, MAX_BUFFERED_OUTPUT_BYTES);
         }
         if let Some(round) = tracker.round.as_mut() {
             for (_, task, output) in &mut round.found {
                 if task.item == item {
-                    bounded_push(output, delta);
+                    output.push_str(delta, MAX_BUFFERED_OUTPUT_BYTES);
                 }
             }
         }
@@ -283,7 +310,7 @@ impl Session {
         for index in due {
             let command = &self.background.commands[index];
             let start = self.start_event(command);
-            let output = command.output.clone();
+            let output = command.output.as_str().to_owned();
             let task = start.task.clone();
             self.background.track(
                 task.0.clone(),
@@ -440,7 +467,7 @@ impl Session {
         current.found.extend(
             listed
                 .into_iter()
-                .map(|(start, task)| (start, task, String::new())),
+                .map(|(start, task)| (start, task, BoundedTail::default())),
         );
         match next {
             Some(cursor) if page < MAX_LIST_PAGES => {
@@ -471,6 +498,7 @@ impl Session {
             let id = start.task.0.clone();
             if !self.background.tasks.contains_key(&id) {
                 self.background.track(id, task);
+                let output = output.into_string();
                 if !output.is_empty() {
                     outputs.push(EventKind::BackgroundTaskOutputDelta(
                         BackgroundTaskOutputDelta {

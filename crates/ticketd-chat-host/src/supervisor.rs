@@ -695,7 +695,9 @@ pub(crate) struct Supervisor {
     /// The background tasks running in this runtime, by native ID.
     background_tasks: HashMap<String, background_tasks::LiveTask>,
     /// Task output not written yet: (task, run, text, bytes dropped before it), in order.
-    task_output: Vec<(String, Option<String>, String, u64)>,
+    task_output: Vec<(String, Option<String>, background_tasks::BoundedTail, u64)>,
+    /// Total live bytes currently held in `task_output`.
+    pending_task_output_bytes: usize,
     /// Retained run IDs for rejecting stale frames without reading the Workspace.
     task_runs: HashMap<String, ChatBackgroundTaskRuns>,
     task_ends_before_start: HashMap<String, Option<String>>,
@@ -900,6 +902,7 @@ impl Supervisor {
             continue_state: ContinueState::default(),
             background_tasks: HashMap::new(),
             task_output: Vec::new(),
+            pending_task_output_bytes: 0,
             task_runs: HashMap::new(),
             task_ends_before_start: HashMap::new(),
             queue_paused: false,
@@ -2856,10 +2859,9 @@ impl Supervisor {
         let admission_chat = chat.clone();
         let worker = tokio::spawn(
             async move {
-                let open_admission_workspace = open_workspace.clone();
                 let ordinary_chat = request.unattended.is_none();
-                let admission = tokio::task::spawn_blocking(move || {
-                    let workspace = open_admission_workspace()?;
+                let admission_fut = tokio::task::spawn_blocking(move || {
+                    let workspace = open_workspace()?;
                     if workspace.chat_worktree_id(&admission_chat.id)?.is_some()
                         && !workspace.chat_execution_folder_available(&admission_chat)?
                     {
@@ -2880,12 +2882,59 @@ impl Supervisor {
                         && workspace
                             .chat_ran_an_automation_agent(&admission_chat.id)
                             .unwrap_or(true);
-                    Ok((folder, worktree_use, silent_link_seq, taken_over))
-                })
-                .await
-                .map_err(|error| error.to_string())
-                .and_then(|result| result.map_err(|error| error.to_string()));
-                let (folder, worker_use, silent_link_seq, taken_over) = match admission {
+                    let participant = workspace
+                        .chat_participant(&admission_chat.id)
+                        .ok()
+                        .flatten();
+                    // A participant's session is told the records again: the latest
+                    // context record may belong to another session of this Chat.
+                    let previous_context = (origin == ChatSessionOrigin::NativeResume
+                        && participant.is_none())
+                    .then(|| {
+                        workspace
+                            .chat_latest_context_record(&admission_chat.id, CONTEXT_RECORD_NAME)
+                            .ok()
+                            .flatten()
+                    })
+                    .flatten();
+                    let task_runs = workspace
+                        .chat_background_task_runs(&admission_chat.id)
+                        .unwrap_or_default();
+                    Ok((
+                        folder,
+                        worktree_use,
+                        silent_link_seq,
+                        taken_over,
+                        previous_context,
+                        participant,
+                        task_runs,
+                    ))
+                });
+                let cli_fut = tokio::task::spawn_blocking(crate::cli::executable);
+                // Reading the context runs the CLI and can take seconds: off the async threads,
+                // overlapped with workspace admission and CLI discovery before claiming the harness start.
+                let context_fut = async move {
+                    match source {
+                        Some(source) => tokio::task::spawn_blocking(move || source(&chat_id))
+                            .await
+                            .unwrap_or_else(|error| Err(error.to_string())),
+                        None => Ok(None),
+                    }
+                };
+                let (admission, ticketd_cli, context) =
+                    tokio::join!(admission_fut, cli_fut, context_fut);
+                let admission = admission
+                    .map_err(|error| error.to_string())
+                    .and_then(|result| result.map_err(|error| error.to_string()));
+                let (
+                    folder,
+                    worker_use,
+                    silent_link_seq,
+                    taken_over,
+                    previous_context,
+                    participant,
+                    task_runs,
+                ) = match admission {
                     Ok(admission) => admission,
                     Err(message) => {
                         let (accepted, _) = oneshot::channel();
@@ -2910,43 +2959,7 @@ impl Supervisor {
                 };
                 request.working_directory = folder;
                 request.taken_over = taken_over;
-
-                // Reading the context runs the CLI and can take seconds: off the async threads.
-                let context = match source {
-                    Some(source) => tokio::task::spawn_blocking(move || source(&chat_id))
-                        .await
-                        .unwrap_or_else(|error| Err(error.to_string())),
-                    None => Ok(None),
-                };
-                request.ticketd_cli = tokio::task::spawn_blocking(crate::cli::executable)
-                    .await
-                    .ok()
-                    .flatten();
-                let read_chat = request.chat_id.clone();
-                let (previous_context, participant, task_runs) =
-                    tokio::task::spawn_blocking(move || {
-                        let Ok(workspace) = open_workspace() else {
-                            return Default::default();
-                        };
-                        let participant = workspace.chat_participant(&read_chat).ok().flatten();
-                        // A participant's session is told the records again: the latest
-                        // context record may belong to another session of this Chat.
-                        let previous = (origin == ChatSessionOrigin::NativeResume
-                            && participant.is_none())
-                        .then(|| {
-                            workspace
-                                .chat_latest_context_record(&read_chat, CONTEXT_RECORD_NAME)
-                                .ok()
-                                .flatten()
-                        })
-                        .flatten();
-                        let tasks = workspace
-                            .chat_background_task_runs(&read_chat)
-                            .unwrap_or_default();
-                        (previous, participant, tasks)
-                    })
-                    .await
-                    .unwrap_or_default();
+                request.ticketd_cli = ticketd_cli.ok().flatten();
                 // A participant keeps its own saved facts, so its session stays out
                 // of the memory the Harness shares across sessions.
                 request.isolate_memory = participant.is_some();
@@ -2955,10 +2968,11 @@ impl Supervisor {
                 {
                     return;
                 }
-                let chat_id = request.chat_id.clone();
+                let open_chat_id = request.chat_id.clone();
                 let result = crate::stdio::OPENING_WORKTREE
                     .scope(worker_use.clone(), adapter.open(request))
                     .await;
+                let context = if result.is_ok() { context } else { Ok(None) };
                 let (accepted, received) = oneshot::channel();
                 let runtime = result.as_ref().ok().map(|opened| opened.runtime.clone());
                 let _ = open_done.send(FinishedOpen {
@@ -2978,9 +2992,9 @@ impl Supervisor {
                     if let Some(runtime) = runtime
                         && bounded_close(runtime.as_ref()).await.is_some()
                     {
-                        lifecycle.retire_runtime(&chat_id, runtime, true, worker_use);
+                        lifecycle.retire_runtime(&open_chat_id, runtime, true, worker_use);
                     }
-                    lifecycle.release_pending_open_cleanup(&chat_id);
+                    lifecycle.release_pending_open_cleanup(&open_chat_id);
                     let _ = done.send(Done::OpenCleanupComplete);
                 }
             }
@@ -4910,8 +4924,9 @@ impl Supervisor {
             .map_or_else(tracing::Span::current, |active| active.span.clone())
     }
 
-    /// Returns `false` only on the pure-buffered `TextDelta` fast-path where no
-    /// observation, error, or checkpoint occurred, letting `run` skip `pump`/`publish`.
+    /// Returns `false` only on pure-buffered fast-paths (`TextDelta`, running tool progress,
+    /// or background task output below flush threshold) where no observation, error, or
+    /// checkpoint occurred, letting `run` skip `pump`/`publish`.
     fn on_event(&mut self, event: Option<RuntimeEvent>) -> bool {
         let Some(runtime) = &self.runtime else {
             return true;
@@ -5079,7 +5094,7 @@ impl Supervisor {
                 let Some(turn_id) = self.turn(&turn, &mut observations) else {
                     return true;
                 };
-                self.on_tool(
+                return self.on_tool(
                     &run,
                     Some(turn_id),
                     ChatOwner::Main,
@@ -5094,7 +5109,7 @@ impl Supervisor {
             EventKind::BackgroundTaskStarted(start) => self.task_started(start, &run),
             EventKind::BackgroundTaskUpdated(update) => self.task_updated(update, &run),
             EventKind::BackgroundTaskProgress(progress) => self.task_progress(progress),
-            EventKind::BackgroundTaskOutputDelta(delta) => self.task_output(delta),
+            EventKind::BackgroundTaskOutputDelta(delta) => return self.task_output(delta),
             EventKind::BackgroundTaskEnded(end) => self.task_ended(end),
             EventKind::BackgroundTasksSnapshot(snapshot) => self.task_snapshot(snapshot, &run),
             event @ (EventKind::SubAgentToolUpdated { .. }
@@ -5110,7 +5125,7 @@ impl Supervisor {
             | EventKind::SubAgentStarted(..)
             | EventKind::SubAgentUpdated { .. }
             | EventKind::SubAgentEnded { .. }) => {
-                self.on_sub_agent_event(event, &run, observations)
+                return self.on_sub_agent_event(event, &run, observations);
             }
             EventKind::InteractionRequested(request) => {
                 self.on_interaction(&run, generation, request, observations);
@@ -5360,7 +5375,8 @@ impl Supervisor {
     }
 
     /// A tool item's latest state: recorded at once when it is new or finished, and with
-    /// the next checkpoint while it only reports progress.
+    /// the next checkpoint while it only reports progress. Returns `false` when purely
+    /// buffered without any immediate observation or shell window.
     #[allow(clippy::too_many_arguments)]
     fn on_tool(
         &mut self,
@@ -5373,7 +5389,7 @@ impl Supervisor {
         output: Option<String>,
         detail: Option<ProviderDetail>,
         mut observations: Vec<ChatObservation>,
-    ) {
+    ) -> bool {
         let tool_id = format!("{run}:{}", item.0);
         let state = tool_state(status);
         let input = detail.map(|d| d.payload().to_owned()).unwrap_or_default();
@@ -5407,8 +5423,16 @@ impl Supervisor {
             state,
             output,
         };
-        self.pending_tools.retain(|(id, _)| *id != tool_id);
         if first || state != ChatToolState::Running {
+            if self
+                .pending_tools
+                .last()
+                .is_some_and(|(id, _)| *id == tool_id)
+            {
+                self.pending_tools.pop();
+            } else {
+                self.pending_tools.retain(|(id, _)| *id != tool_id);
+            }
             observations.push(tool);
             if let Some(writes) = window {
                 observations.push(ChatObservation::ShellStep {
@@ -5417,6 +5441,7 @@ impl Supervisor {
                 });
             }
             self.record(observations);
+            true
         } else {
             // Progress of a running tool is saved with the next checkpoint; its window,
             // when this update opens one, goes now (the Step itself was saved when first seen).
@@ -5426,10 +5451,28 @@ impl Supervisor {
                     writes,
                 });
             }
-            self.record_if_any(observations);
-            self.pending_tools.push((tool_id, tool));
-            self.checkpoint_at
-                .get_or_insert(Instant::now() + TEXT_CHECKPOINT_INTERVAL);
+            if !observations.is_empty() {
+                self.pending_tools.retain(|(id, _)| *id != tool_id);
+                self.record(observations);
+                self.pending_tools.push((tool_id, tool));
+                self.checkpoint_at
+                    .get_or_insert(Instant::now() + TEXT_CHECKPOINT_INTERVAL);
+                true
+            } else {
+                if let Some((_, existing)) = self
+                    .pending_tools
+                    .last_mut()
+                    .filter(|(id, _)| *id == tool_id)
+                {
+                    *existing = tool;
+                } else {
+                    self.pending_tools.retain(|(id, _)| *id != tool_id);
+                    self.pending_tools.push((tool_id, tool));
+                }
+                self.checkpoint_at
+                    .get_or_insert(Instant::now() + TEXT_CHECKPOINT_INTERVAL);
+                false
+            }
         }
     }
 

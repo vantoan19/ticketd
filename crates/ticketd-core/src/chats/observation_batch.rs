@@ -119,7 +119,7 @@ pub(crate) fn apply(connection: &Connection, batch: &ChatObservationBatch) -> Re
                 }
                 _ => None,
             };
-            if let Err(error) = observe(connection, chat_id, observation.clone(), receipt) {
+            if let Err(error) = observe(connection, chat_id, observation, receipt) {
                 let Error::Chat(reason) = error else {
                     return Err(error);
                 };
@@ -127,7 +127,7 @@ pub(crate) fn apply(connection: &Connection, batch: &ChatObservationBatch) -> Re
                 observe(
                     connection,
                     chat_id,
-                    ChatObservation::Notice {
+                    &ChatObservation::Notice {
                         notice_id: uuid::Uuid::new_v4().to_string(),
                         text: format!("An observation was not recorded: {reason}"),
                         from_harness: false,

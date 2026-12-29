@@ -64,16 +64,16 @@ impl ChatTurnReceipt {
         // describe the same boundary. Keep them even if the transaction rolls back.
         Ok(match end {
             Some(end) => end,
-            absent => absent.insert(connection.query_row(
-                &format!("SELECT {NOW}, {FEED_HEADS}"),
-                [],
-                |row| {
-                    Ok(EndBoundary {
-                        at: row.get(0)?,
-                        feed_heads: Some(row.get(1)?),
-                    })
-                },
-            )?),
+            absent => absent.insert(
+                connection
+                    .prepare_cached(&format!("SELECT {NOW}, {FEED_HEADS}"))?
+                    .query_row([], |row| {
+                        Ok(EndBoundary {
+                            at: row.get(0)?,
+                            feed_heads: Some(row.get(1)?),
+                        })
+                    })?,
+            ),
         })
     }
 }
@@ -166,14 +166,14 @@ pub(super) fn record_context_silent_link_seq(
 ) -> Result<(), Error> {
     let key = Boundary::ContextSilentLink(tool_id).key();
     let payload = serde_json::json!({ "silent_link_seq": silent_link_seq }).to_string();
-    connection.execute(
-        "DELETE FROM chat_record_writes WHERE chat_id = ?1 AND activity_id = ?2",
-        params![chat_id, key],
-    )?;
-    connection.execute(
-        "INSERT INTO chat_record_writes (chat_id, activity_id, history_number) VALUES (?1, ?2, ?3)",
-        params![chat_id, key, payload],
-    )?;
+    connection
+        .prepare_cached("DELETE FROM chat_record_writes WHERE chat_id = ?1 AND activity_id = ?2")?
+        .execute(params![chat_id, key])?;
+    connection
+        .prepare_cached(
+            "INSERT INTO chat_record_writes (chat_id, activity_id, history_number) VALUES (?1, ?2, ?3)",
+        )?
+        .execute(params![chat_id, key, payload])?;
     Ok(())
 }
 
@@ -243,13 +243,12 @@ fn save_boundary(
     boundary: Boundary<'_>,
     feed_heads: Option<&str>,
 ) -> Result<(), Error> {
-    connection.execute(
-        &format!(
+    connection
+        .prepare_cached(&format!(
             "INSERT INTO chat_record_writes (chat_id, activity_id, history_number)
                   VALUES (?1, ?2, COALESCE(?3, {FEED_HEADS}))"
-        ),
-        params![chat_id, boundary.key(), feed_heads],
-    )?;
+        ))?
+        .execute(params![chat_id, boundary.key(), feed_heads])?;
     Ok(())
 }
 
@@ -259,11 +258,10 @@ fn boundary_payload(
     boundary: Boundary<'_>,
 ) -> Result<Option<String>, Error> {
     let payload = connection
-        .query_row(
+        .prepare_cached(
             "SELECT history_number FROM chat_record_writes WHERE activity_id = ?1 AND chat_id = ?2",
-            params![boundary.key(), chat_id],
-            |row| row.get(0),
-        )
+        )?
+        .query_row(params![boundary.key(), chat_id], |row| row.get(0))
         .optional()?;
     Ok(payload)
 }
@@ -357,14 +355,15 @@ pub(crate) fn record_note_write(
     chat_id: &str,
     write: &NoteWrite,
 ) -> Result<(), Error> {
-    connection.execute(
-        "INSERT INTO chat_record_writes (chat_id, activity_id, history_number) VALUES (?1, ?2, ?3)",
-        params![
+    connection
+        .prepare_cached(
+            "INSERT INTO chat_record_writes (chat_id, activity_id, history_number) VALUES (?1, ?2, ?3)",
+        )?
+        .execute(params![
             chat_id,
             format!("{NOTE_WRITE_KEY}{}", uuid::Uuid::new_v4()).into_bytes(),
             serde_json::to_string(write)?,
-        ],
-    )?;
+        ])?;
     Ok(())
 }
 
@@ -375,7 +374,7 @@ fn note_changes(
     chat_id: &str,
     turn_id: &str,
 ) -> Result<Vec<ChatAgentChange>, Error> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "WITH turn(upper) AS (
              SELECT COALESCE(min(rowid), 9223372036854775807) FROM chat_record_writes
              WHERE chat_id = ?1
@@ -522,12 +521,13 @@ pub(super) fn read_changes(
     require_ended: bool,
 ) -> Result<Vec<ChatAgentChange>, Error> {
     let (harness, observed_start, ended_at): (String, String, Option<String>) = connection
-        .query_row(
+        .prepare_cached(
             "SELECT c.harness, t.started_at, t.ended_at FROM chat_turns t
              JOIN chats c ON c.id = t.chat_id WHERE t.id = ?1 AND t.chat_id = ?2",
-            params![turn_id, chat_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
+        )?
+        .query_row(params![turn_id, chat_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
         .optional()?
         .ok_or_else(|| invalid(format!("turn '{turn_id}' was not recorded for this Chat")))?;
     if require_ended && ended_at.is_none() {
@@ -548,7 +548,7 @@ pub(super) fn read_changes(
         && boundary_payload(connection, chat_id, Boundary::UnavailableEnd(turn_id))?.is_some();
     let mut earliest_exact_submission: Option<(FeedHeads, String)> = None;
     let mut first_unavailable_start = observed_start.clone();
-    let mut submissions = connection.prepare(
+    let mut submissions = connection.prepare_cached(
         "SELECT a.recorded_at, w.history_number, a.intent
          FROM chat_messages m JOIN chat_submission_attempts a ON a.message_id = m.id
          LEFT JOIN chat_record_writes w ON w.activity_id = CAST(?3 || a.id AS BLOB) AND w.chat_id = a.chat_id
@@ -610,7 +610,7 @@ pub(super) fn read_changes(
     // every untagged change, compare competing Turn boundaries by feed position
     // where possible. When this Turn's time disagrees with feed order, an
     // uncertain competing boundary cannot establish that the change is ours.
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "WITH feed_changes AS (
              SELECT 'status' AS kind, t.reference, t.title, h.from_value, h.to_value,
                     ticketd_receipt_timestamp(h.timestamp) AS at, 0 AS source, h.number AS seq, h.editing_agent AS agent, w.chat_id AS writer,

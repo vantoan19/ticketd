@@ -227,7 +227,7 @@ impl Supervisor {
         event: EventKind,
         run: &str,
         mut observations: Vec<ChatObservation>,
-    ) {
+    ) -> bool {
         match event {
             EventKind::SubAgentToolUpdated {
                 sub_agent,
@@ -240,7 +240,7 @@ impl Supervisor {
                 // A sub-agent's Step belongs to the turn that is active, if one is, and
                 // opens none.
                 let turn_id = self.active.as_ref().map(|active| active.turn_id.clone());
-                self.on_tool(
+                return self.on_tool(
                     run,
                     turn_id,
                     ChatOwner::SubAgent {
@@ -503,6 +503,7 @@ impl Supervisor {
             }
             _ => unreachable!("a sub-agent event was expected"),
         }
+        true
     }
 
     /// Whether a frame of a sub-agent names a run that sorts before the one it is in: the

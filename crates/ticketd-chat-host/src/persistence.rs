@@ -19,6 +19,8 @@ use crate::{TurnEnding, WorkspaceOpener};
 
 const MAX_PENDING_BATCHES: usize = 4096;
 pub(crate) const MAX_PENDING_BYTES: usize = 32 * 1024 * 1024;
+const MAX_CACHED_BATCHES: usize = 64;
+const MAX_CACHED_BYTES: usize = 4 * 1024 * 1024;
 const WORKSPACE_RETRY: Duration = Duration::from_millis(125);
 const WORKSPACE_CHANGED: &str = "The Workspace changed while this Chat was running.";
 const LIMIT_REACHED: &str = "Chat history waiting to save reached its local limit. Wait for the Workspace to become writable, then retry storage.";
@@ -112,6 +114,8 @@ pub(crate) type BeforeCleanup = Box<dyn Fn(&ChatObservationBatch) + Send>;
 pub(crate) struct DurableStore {
     journal: ChatJournal,
     max_bytes: usize,
+    cached: HashMap<u64, (Arc<ChatObservationBatch>, usize)>,
+    cached_bytes: usize,
     #[cfg(any(test, feature = "test-support"))]
     before_cleanup: Option<BeforeCleanup>,
 }
@@ -125,9 +129,21 @@ impl DurableStore {
         Ok(Self {
             journal: ChatJournal::open_without_busy_wait(workspace, max_bytes)?,
             max_bytes,
+            cached: HashMap::new(),
+            cached_bytes: 0,
             #[cfg(any(test, feature = "test-support"))]
             before_cleanup,
         })
+    }
+
+    fn cache_batch(&mut self, position: u64, batch: &ChatObservationBatch, bytes: usize) {
+        if self.cached.len() < MAX_CACHED_BATCHES
+            && bytes <= MAX_CACHED_BYTES.saturating_sub(self.cached_bytes)
+        {
+            self.cached_bytes += bytes;
+            self.cached
+                .insert(position, (Arc::new(batch.clone()), bytes));
+        }
     }
 }
 
@@ -143,15 +159,17 @@ impl PendingStore for DurableStore {
     fn accept_encoded(
         &mut self,
         _generation: u64,
-        _batch: &ChatObservationBatch,
+        batch: &ChatObservationBatch,
         encoded: &[u8],
     ) -> Result<u64, Error> {
-        self.journal.accept_encoded(encoded)
+        let position = self.journal.accept_encoded(encoded)?;
+        self.cache_batch(position, batch, encoded.len());
+        Ok(position)
     }
 
     fn first(&self) -> Result<Option<PendingObservation>, Error> {
         self.journal
-            .first()
+            .first_cached(|position| self.cached.get(&position).map(|(batch, _)| batch.clone()))
             .map(|pending| pending.map(|entry| PendingObservation::Durable(Arc::new(entry))))
     }
 
@@ -160,7 +178,11 @@ impl PendingStore for DurableStore {
         if let Some(before_cleanup) = &self.before_cleanup {
             before_cleanup(entry.batch());
         }
-        self.journal.confirm(entry.position())
+        self.journal.confirm(entry.position())?;
+        if let Some((_, bytes)) = self.cached.remove(&entry.position()) {
+            self.cached_bytes -= bytes;
+        }
+        Ok(())
     }
 
     fn check_writable(&mut self) -> Result<(), Error> {
@@ -176,6 +198,8 @@ impl PendingStore for DurableStore {
     }
 
     fn rebind(&mut self, workspace: &Workspace) -> Result<(), Error> {
+        self.cached.clear();
+        self.cached_bytes = 0;
         self.journal.rebind(workspace)
     }
 }
@@ -710,53 +734,71 @@ impl Persistence {
     }
 
     async fn drain(self: &Arc<Self>, epoch: u64) {
+        let mut next_entry: Option<PendingObservation> = None;
         loop {
             if !self.continue_drain(epoch) {
                 return;
             }
-            let persistence = self.clone();
-            let first = tokio::task::spawn_blocking(move || {
-                let store = persistence.store();
-                if !persistence.continue_drain(epoch) {
-                    return Ok(None);
-                }
-                let first = store.first()?;
-                if first.is_none() {
-                    // Serialize the idle transition with acceptance, so a newly
-                    // accepted batch always sees a drain running or starts one.
-                    persistence.state().draining = false;
-                }
-                Ok::<_, Error>(first)
-            })
-            .await;
-            let error = match first {
-                Ok(Ok(Some(entry))) => {
-                    let span = tracing::debug_span!(parent: None, "apply_chat_observations",
-                        chat_id = %entry.batch().chat_id, position = entry.position());
-                    if !self.apply(entry, span, epoch).await {
-                        return;
+            let entry = if let Some(entry) = next_entry.take() {
+                entry
+            } else {
+                let persistence = self.clone();
+                let first = tokio::task::spawn_blocking(move || {
+                    let store = persistence.store();
+                    if !persistence.continue_drain(epoch) {
+                        return Ok(None);
                     }
-                    continue;
+                    let first = store.first()?;
+                    if first.is_none() {
+                        // Serialize the idle transition with acceptance, so a newly
+                        // accepted batch always sees a drain running or starts one.
+                        persistence.state().draining = false;
+                    }
+                    Ok::<_, Error>(first)
+                })
+                .await;
+                let error = match first {
+                    Ok(Ok(Some(entry))) => {
+                        let span = tracing::debug_span!(parent: None, "apply_chat_observations",
+                            chat_id = %entry.batch().chat_id, position = entry.position());
+                        match self.apply(entry, span, epoch).await {
+                            ApplyNext::Next(next) => {
+                                next_entry = Some(next);
+                                continue;
+                            }
+                            ApplyNext::Poll => continue,
+                            ApplyNext::Done => return,
+                        }
+                    }
+                    Ok(Ok(None)) => return,
+                    Ok(Err(error)) if error.kind() == FailureKind::WorkspaceLocked => {
+                        sleep(WORKSPACE_RETRY).await;
+                        continue;
+                    }
+                    Ok(Err(error)) => {
+                        tracing::error!(
+                            error_kind = error.diagnostic_name(),
+                            "chat backlog could not be read"
+                        );
+                        error.to_string()
+                    }
+                    Err(error) => error.to_string(),
+                };
+                let mut state = self.state();
+                if state.epoch == epoch {
+                    self.fail(&mut state, error);
                 }
-                Ok(Ok(None)) => return,
-                Ok(Err(error)) if error.kind() == FailureKind::WorkspaceLocked => {
-                    sleep(WORKSPACE_RETRY).await;
-                    continue;
-                }
-                Ok(Err(error)) => {
-                    tracing::error!(
-                        error_kind = error.diagnostic_name(),
-                        "chat backlog could not be read"
-                    );
-                    error.to_string()
-                }
-                Err(error) => error.to_string(),
+                return;
             };
-            let mut state = self.state();
-            if state.epoch == epoch {
-                self.fail(&mut state, error);
+            let span = tracing::debug_span!(parent: None, "apply_chat_observations",
+                chat_id = %entry.batch().chat_id, position = entry.position());
+            match self.apply(entry, span, epoch).await {
+                ApplyNext::Next(next) => {
+                    next_entry = Some(next);
+                }
+                ApplyNext::Poll => {}
+                ApplyNext::Done => return,
             }
-            return;
         }
     }
 
@@ -841,11 +883,11 @@ impl Persistence {
         entry: PendingObservation,
         span: tracing::Span,
         epoch: u64,
-    ) -> bool {
+    ) -> ApplyNext {
         let mut waiting = None;
         loop {
             if !self.continue_drain(epoch) {
-                return false;
+                return ApplyNext::Done;
             }
             let open = self.open.clone();
             let pending = entry.clone();
@@ -862,7 +904,7 @@ impl Persistence {
                 Ok(Ok(replies)) => {
                     let mut state = self.state();
                     if state.epoch != epoch {
-                        return false;
+                        return ApplyNext::Done;
                     }
                     for (id, accepted) in replies {
                         if let Some(pending) = state.sub_agent_replies.remove(&id) {
@@ -875,7 +917,7 @@ impl Persistence {
                     {
                         let state = self.state();
                         if state.epoch != epoch {
-                            return false;
+                            return ApplyNext::Done;
                         }
                         self.record_wait(&mut waiting, &state, &span, operation, entry.position());
                     }
@@ -893,14 +935,14 @@ impl Persistence {
                     if state.epoch == epoch {
                         self.fail(&mut state, error.to_string());
                     }
-                    return false;
+                    return ApplyNext::Done;
                 }
                 Err(error) => {
                     let mut state = self.state();
                     if state.epoch == epoch {
                         self.fail(&mut state, error.to_string());
                     }
-                    return false;
+                    return ApplyNext::Done;
                 }
             }
         }
@@ -912,44 +954,72 @@ impl Persistence {
             let confirmation = tokio::task::spawn_blocking(move || {
                 let mut store = persistence.store();
                 if !persistence.continue_drain(epoch) {
-                    return None;
+                    return Ok::<_, Error>(ConfirmOutcome::Stopped);
                 }
-                Some(store.committed(&pending))
+                store.committed(&pending)?;
+                // An append updates accepted and starts the drain under `state`.
+                // Holding `store` serializes the idle transition, and releasing
+                // `state` before peeking keeps SQLite calls off the state lock.
+                let (more, remaining) = {
+                    let mut state = persistence.state();
+                    if state.epoch != epoch {
+                        return Ok(ConfirmOutcome::Stopped);
+                    }
+                    let more = state.accepted > pending.position() && !state.drain_paused;
+                    let remaining = state.accepted.saturating_sub(pending.position());
+                    state.draining = more;
+                    persistence.confirmation.send_modify(|report| {
+                        report.committed = pending.position();
+                        report.waiting_for_workspace = false;
+                        report.failure = None;
+                    });
+                    (more, remaining)
+                };
+                let next = if more {
+                    store.first().ok().flatten()
+                } else {
+                    None
+                };
+                Ok(ConfirmOutcome::Confirmed {
+                    more,
+                    remaining,
+                    next,
+                })
             })
             .instrument(span.clone())
             .await;
-            {
-                let mut state = self.state();
-                if state.epoch != epoch {
-                    return false;
-                }
-                match confirmation {
-                    Ok(Some(Ok(()))) => {
-                        if let Some(started) = waiting {
-                            span.in_scope(|| {
-                                tracing::info!(
-                                    wait_ms = started.elapsed().as_millis(),
-                                    pending_batches =
-                                        state.accepted.saturating_sub(entry.position()),
-                                    "chat save resumed"
-                                )
-                            });
-                        }
-                        // An append updates accepted and starts the drain under
-                        // this lock. Reaching its last position needs no store read.
-                        let more = state.accepted > entry.position() && !state.drain_paused;
-                        state.draining = more;
-                        self.confirmation.send_modify(|report| {
-                            report.committed = entry.position();
-                            report.waiting_for_workspace = false;
-                            report.failure = None;
+            match confirmation {
+                Ok(Ok(ConfirmOutcome::Confirmed {
+                    more,
+                    remaining,
+                    next,
+                })) => {
+                    if let Some(started) = waiting {
+                        span.in_scope(|| {
+                            tracing::info!(
+                                wait_ms = started.elapsed().as_millis(),
+                                pending_batches = remaining,
+                                "chat save resumed"
+                            )
                         });
-                        return more;
                     }
-                    Ok(Some(Err(error))) if error.kind() == FailureKind::WorkspaceLocked => {
-                        self.record_wait(&mut waiting, &state, &span, "confirm", entry.position());
+                    return match (more, next) {
+                        (false, _) => ApplyNext::Done,
+                        (true, Some(entry)) => ApplyNext::Next(entry),
+                        (true, None) => ApplyNext::Poll,
+                    };
+                }
+                Ok(Ok(ConfirmOutcome::Stopped)) => return ApplyNext::Done,
+                Ok(Err(error)) if error.kind() == FailureKind::WorkspaceLocked => {
+                    let state = self.state();
+                    if state.epoch != epoch {
+                        return ApplyNext::Done;
                     }
-                    Ok(Some(Err(error))) => {
+                    self.record_wait(&mut waiting, &state, &span, "confirm", entry.position());
+                }
+                Ok(Err(error)) => {
+                    let mut state = self.state();
+                    if state.epoch == epoch {
                         span.in_scope(|| {
                             tracing::error!(
                                 error_kind = error.diagnostic_name(),
@@ -957,18 +1027,35 @@ impl Persistence {
                             )
                         });
                         self.fail(&mut state, error.to_string());
-                        return false;
                     }
-                    Ok(None) => return false,
-                    Err(error) => {
+                    return ApplyNext::Done;
+                }
+                Err(error) => {
+                    let mut state = self.state();
+                    if state.epoch == epoch {
                         self.fail(&mut state, error.to_string());
-                        return false;
                     }
+                    return ApplyNext::Done;
                 }
             }
             sleep(WORKSPACE_RETRY).await;
         }
     }
+}
+
+enum ApplyNext {
+    Next(PendingObservation),
+    Poll,
+    Done,
+}
+
+enum ConfirmOutcome {
+    Stopped,
+    Confirmed {
+        more: bool,
+        remaining: u64,
+        next: Option<PendingObservation>,
+    },
 }
 
 #[cfg(test)]

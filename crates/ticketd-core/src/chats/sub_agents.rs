@@ -128,29 +128,29 @@ impl ChatSubAgent {
 }
 
 /// What a harness observation does to a sub-agent record. See [`super::ChatObservation`].
-pub(super) enum Change {
+pub(super) enum Change<'a> {
     Started {
-        native_id: String,
-        parent: Option<String>,
-        tool_id: Option<String>,
-        turn_id: Option<String>,
-        native_run_id: Option<String>,
+        native_id: &'a str,
+        parent: Option<&'a str>,
+        tool_id: Option<&'a str>,
+        turn_id: Option<&'a str>,
+        native_run_id: Option<&'a str>,
         background: bool,
-        payload: String,
+        payload: &'a str,
     },
     Updated {
-        native_id: String,
-        native_run_id: Option<String>,
+        native_id: &'a str,
+        native_run_id: Option<&'a str>,
         background: Option<bool>,
-        payload: Option<String>,
+        payload: Option<&'a str>,
     },
     Ended {
-        native_id: String,
-        native_run_id: Option<String>,
+        native_id: &'a str,
+        native_run_id: Option<&'a str>,
         state: ChatSubAgentState,
         stopped_by: Option<ChatSubAgentStopper>,
-        stop_reason: Option<String>,
-        detail: Option<String>,
+        stop_reason: Option<&'a str>,
+        detail: Option<&'a str>,
     },
 }
 
@@ -269,7 +269,7 @@ pub(super) fn read_runs_by_ids(
 }
 
 fn read_runs(connection: &Connection, record: &str) -> Result<Vec<ChatSubAgentRun>, Error> {
-    let mut statement = connection.prepare(&format!(
+    let mut statement = connection.prepare_cached(&format!(
         "SELECT {RUN_COLUMNS}, (SELECT native_id FROM chat_sub_agents WHERE id = sub_agent_id) FROM chat_sub_agent_runs WHERE sub_agent_id = ?1 ORDER BY run"
     ))?;
     let runs = statement
@@ -308,11 +308,10 @@ pub(super) fn read_record(
     id: &str,
 ) -> Result<Option<ChatSubAgent>, Error> {
     let record = connection
-        .query_row(
-            &format!("SELECT {RECORD_COLUMNS} FROM chat_sub_agents WHERE id = ?1"),
-            [id],
-            record_from_row,
-        )
+        .prepare_cached(&format!(
+            "SELECT {RECORD_COLUMNS} FROM chat_sub_agents WHERE id = ?1"
+        ))?
+        .query_row([id], record_from_row)
         .optional()?;
     record
         .map(|mut record| {
@@ -320,6 +319,43 @@ pub(super) fn read_record(
             Ok(record)
         })
         .transpose()
+}
+
+/// Multiple sub-agents with their runs, by record ID, in two cached queries.
+pub(super) fn read_records_by_ids(
+    connection: &Connection,
+    ids: &[&str],
+) -> Result<std::collections::HashMap<String, ChatSubAgent>, Error> {
+    if ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let json = serde_json::to_string(ids)?;
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT {RECORD_COLUMNS} FROM chat_sub_agents
+         WHERE id IN (SELECT value FROM json_each(?1))"
+    ))?;
+    let mut records: std::collections::HashMap<String, ChatSubAgent> = statement
+        .query_map([&json], |row| {
+            let record = record_from_row(row)?;
+            Ok((record.id.clone(), record))
+        })?
+        .collect::<Result<_, _>>()?;
+    if records.is_empty() {
+        return Ok(records);
+    }
+    let mut runs_stmt = connection.prepare_cached(&format!(
+        "SELECT {RUN_COLUMNS} FROM chat_sub_agent_runs
+         WHERE sub_agent_id IN (SELECT value FROM json_each(?1))
+         ORDER BY sub_agent_id, run"
+    ))?;
+    for run in runs_stmt.query_map([&json], run_from_row)? {
+        let mut run = run?;
+        if let Some(record) = records.get_mut(&run.sub_agent) {
+            run.sub_agent.clone_from(&record.native_id);
+            record.runs.push(run);
+        }
+    }
+    Ok(records)
 }
 
 /// Every sub-agent of the Chat, oldest first, each with its runs.
@@ -379,23 +415,35 @@ fn without_prompt(payload: &str) -> Result<String, Error> {
 
 /// The newest run of a record, with its record ID.
 fn latest_run(connection: &Connection, record: &str) -> Result<Option<ChatSubAgentRun>, Error> {
-    Ok(read_runs(connection, record)?
-        .into_iter()
-        .rfind(|run| !run.terminal_only))
+    let run = connection
+        .prepare_cached(&format!(
+            "SELECT {RUN_COLUMNS}, (SELECT native_id FROM chat_sub_agents WHERE id = sub_agent_id)
+             FROM chat_sub_agent_runs
+             WHERE sub_agent_id = ?1 AND terminal_only = 0
+             ORDER BY run DESC LIMIT 1"
+        ))?
+        .query_row([record], |row| {
+            Ok((run_from_row(row)?, row.get::<_, String>(14)?))
+        })
+        .optional()?;
+    Ok(run.map(|(mut run, native)| {
+        run.sub_agent = native;
+        run
+    }))
 }
 
 fn next_run_number(connection: &Connection, record: &str) -> Result<i64, Error> {
-    Ok(connection.query_row(
-        "SELECT COALESCE(MAX(run), 0) + 1 FROM chat_sub_agent_runs WHERE sub_agent_id = ?1",
-        [record],
-        |row| row.get(0),
-    )?)
+    Ok(connection
+        .prepare_cached(
+            "SELECT COALESCE(MAX(run), 0) + 1 FROM chat_sub_agent_runs WHERE sub_agent_id = ?1",
+        )?
+        .query_row([record], |row| row.get(0))?)
 }
 
 /// Whether `incoming` is the run `latest` already is: the harness names runs and the names
 /// match, or it names none and the run has not ended.
-fn same_run(latest: &ChatSubAgentRun, incoming: &Option<String>) -> bool {
-    match (&latest.native_run_id, incoming) {
+fn same_run(latest: &ChatSubAgentRun, incoming: Option<&str>) -> bool {
+    match (latest.native_run_id.as_deref(), incoming) {
         (Some(kept), Some(incoming)) => kept == incoming,
         (None, None) => latest.state == ChatSubAgentState::Running,
         (None, Some(_)) => latest.state == ChatSubAgentState::Running,
@@ -410,19 +458,19 @@ fn late(
     connection: &Connection,
     record: &str,
     latest: &ChatSubAgentRun,
-    incoming: &Option<String>,
+    incoming: Option<&str>,
 ) -> Result<bool, Error> {
     let Some(incoming) = incoming else {
         return Ok(false);
     };
-    if latest.native_run_id.as_ref() == Some(incoming) {
+    if latest.native_run_id.as_deref() == Some(incoming) {
         return Ok(false);
     }
-    Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM chat_sub_agent_runs WHERE sub_agent_id = ?1 AND native_run_id = ?2 AND (run < ?3 OR terminal_only = 1))",
-        params![record, incoming, latest.run],
-        |row| row.get(0),
-    )?)
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM chat_sub_agent_runs WHERE sub_agent_id = ?1 AND native_run_id = ?2 AND (run < ?3 OR terminal_only = 1))",
+        )?
+        .query_row(params![record, incoming, latest.run], |row| row.get(0))?)
 }
 
 fn touch_record(connection: &Connection, chat_id: &str, record: &str) -> Result<(), Error> {
@@ -431,7 +479,11 @@ fn touch_record(connection: &Connection, chat_id: &str, record: &str) -> Result<
 }
 
 /// Applies one observation to the Chat's sub-agents.
-pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) -> Result<(), Error> {
+pub(super) fn observe(
+    connection: &Connection,
+    chat_id: &str,
+    change: Change<'_>,
+) -> Result<(), Error> {
     match change {
         Change::Started {
             native_id,
@@ -442,20 +494,17 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
             background,
             payload,
         } => {
-            if let Some(turn_id) = &turn_id {
+            if let Some(turn_id) = turn_id {
                 super::require_turn(connection, chat_id, turn_id)?;
             }
-            let record = record_id(chat_id, &native_id);
+            let record = record_id(chat_id, native_id);
             let stored: Option<String> = connection
-                .query_row(
-                    "SELECT payload FROM chat_sub_agents WHERE id = ?1",
-                    [&record],
-                    |row| row.get(0),
-                )
+                .prepare_cached("SELECT payload FROM chat_sub_agents WHERE id = ?1")?
+                .query_row([&record], |row| row.get(0))
                 .optional()?;
             let latest = latest_run(connection, &record)?;
             if let Some(latest) = &latest
-                && late(connection, &record, latest, &native_run_id)?
+                && late(connection, &record, latest, native_run_id)?
             {
                 // Output of a run the record already left: it changes nothing, not even
                 // what the record says of the current run.
@@ -466,47 +515,52 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
             let payload = match &stored {
                 Some(kept) => merged(
                     kept,
-                    &without_prompt(&payload)?,
+                    &without_prompt(payload)?,
                     latest
                         .as_ref()
-                        .is_none_or(|run| !same_run(run, &native_run_id)),
+                        .is_none_or(|run| !same_run(run, native_run_id)),
                 )?,
-                None => merged("{}", &payload, true)?,
+                None => merged("{}", payload, true)?,
             };
             if stored.is_none() {
-                connection.execute(
-                    "INSERT INTO chat_sub_agents (id, chat_id, native_id, parent_native_id, tool_id, background, payload) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                    params![record, chat_id, native_id, parent, tool_id, background, payload],
-                )?;
+                connection
+                    .prepare_cached(
+                        "INSERT INTO chat_sub_agents (id, chat_id, native_id, parent_native_id, tool_id, background, payload) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    )?
+                    .execute(params![record, chat_id, native_id, parent, tool_id, background, payload])?;
             } else {
                 // A sub-agent announced after its own frames were seen was first stored
                 // without whose it is: the announcement fills in what was not known.
-                connection.execute(
-                    "UPDATE chat_sub_agents SET background = ?2, payload = ?3, parent_native_id = COALESCE(parent_native_id, ?4), tool_id = COALESCE(tool_id, ?5) WHERE id = ?1",
-                    params![record, background, payload, parent, tool_id],
-                )?;
+                connection
+                    .prepare_cached(
+                        "UPDATE chat_sub_agents SET background = ?2, payload = ?3, parent_native_id = COALESCE(parent_native_id, ?4), tool_id = COALESCE(tool_id, ?5) WHERE id = ?1",
+                    )?
+                    .execute(params![record, background, payload, parent, tool_id])?;
             }
             // The record first: a follower that reads a run knows whose it is.
             touch_record(connection, chat_id, &record)?;
             match latest {
-                Some(latest) if same_run(&latest, &native_run_id) => {
+                Some(latest) if same_run(&latest, native_run_id) => {
                     // A run that began unnamed learns its name: keep it, so a repeated end
                     // of this run is still recognised as late once a newer run starts. A
                     // name already stored is never replaced.
                     if latest.native_run_id.is_none() && native_run_id.is_some() {
-                        connection.execute(
-                            "UPDATE chat_sub_agent_runs SET native_run_id = ?2 WHERE id = ?1 AND native_run_id IS NULL",
-                            params![latest.id, native_run_id],
-                        )?;
+                        connection
+                            .prepare_cached(
+                                "UPDATE chat_sub_agent_runs SET native_run_id = ?2 WHERE id = ?1 AND native_run_id IS NULL",
+                            )?
+                            .execute(params![latest.id, native_run_id])?;
                     }
                 }
                 _ => {
                     let run = next_run_number(connection, &record)?;
                     let id = format!("{record}:run-{run}");
                     let position = log(connection, chat_id, "sub_agent_run", &id)?;
-                    connection.execute(
-                        "INSERT INTO chat_sub_agent_runs (id, chat_id, sub_agent_id, position, run, native_run_id, turn_id, tool_id, state) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'running')",
-                        params![
+                    connection
+                        .prepare_cached(
+                            "INSERT INTO chat_sub_agent_runs (id, chat_id, sub_agent_id, position, run, native_run_id, turn_id, tool_id, state) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'running')",
+                        )?
+                        .execute(params![
                             id,
                             chat_id,
                             record,
@@ -515,10 +569,9 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
                             native_run_id,
                             turn_id,
                             tool_id.filter(|_| run > 1)
-                        ],
-                    )?;
+                        ])?;
                     // Resumed before the person wrote: there is nothing to tell about it.
-                    forget(connection, chat_id, &native_id)?;
+                    forget(connection, chat_id, native_id)?;
                 }
             }
             Ok(())
@@ -529,33 +582,31 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
             background,
             payload,
         } => {
-            let record = record_id(chat_id, &native_id);
+            let record = record_id(chat_id, native_id);
             let Some(stored) = connection
-                .query_row(
-                    "SELECT payload FROM chat_sub_agents WHERE id = ?1",
-                    [&record],
-                    |row| row.get::<_, String>(0),
-                )
+                .prepare_cached("SELECT payload FROM chat_sub_agents WHERE id = ?1")?
+                .query_row([&record], |row| row.get::<_, String>(0))
                 .optional()?
             else {
                 return Ok(());
             };
             if let Some(latest) = latest_run(connection, &record)?
-                && late(connection, &record, &latest, &native_run_id)?
+                && late(connection, &record, &latest, native_run_id)?
             {
                 return Ok(());
             }
             let payload = match payload {
-                Some(payload) => merged(&stored, &payload, false)?,
+                Some(payload) => merged(&stored, payload, false)?,
                 None => stored.clone(),
             };
             if payload == stored && background.is_none() {
                 return Ok(());
             }
-            connection.execute(
-                "UPDATE chat_sub_agents SET payload = ?2, background = COALESCE(?3, background) WHERE id = ?1",
-                params![record, payload, background],
-            )?;
+            connection
+                .prepare_cached(
+                    "UPDATE chat_sub_agents SET payload = ?2, background = COALESCE(?3, background) WHERE id = ?1",
+                )?
+                .execute(params![record, payload, background])?;
             touch_record(connection, chat_id, &record)
         }
         Change::Ended {
@@ -569,12 +620,12 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
             if state == ChatSubAgentState::Running {
                 return Err(invalid("a sub-agent run cannot end as running"));
             }
-            let record = record_id(chat_id, &native_id);
+            let record = record_id(chat_id, native_id);
             let Some(latest) = latest_run(connection, &record)? else {
                 return Ok(());
             };
             if latest.state != ChatSubAgentState::Running
-                || late(connection, &record, &latest, &native_run_id)?
+                || late(connection, &record, &latest, native_run_id)?
             {
                 return Ok(());
             }
@@ -590,11 +641,11 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
 }
 
 /// How a run ended: its state, who stopped it, why ticketd stopped it, and what went wrong.
-pub(super) type Ending = (
+pub(super) type Ending<'a> = (
     ChatSubAgentState,
     Option<ChatSubAgentStopper>,
-    Option<String>,
-    Option<String>,
+    Option<&'a str>,
+    Option<&'a str>,
 );
 
 /// Keep the terminal outcome of an accepted input's run without changing the live run.
@@ -603,17 +654,17 @@ pub(super) fn record_terminal_input(
     chat_id: &str,
     native_id: &str,
     native_run_id: &str,
-    (state, stopped_by, _, detail): Ending,
+    (state, stopped_by, _, detail): Ending<'_>,
 ) -> Result<(), Error> {
     if state == ChatSubAgentState::Running {
         return Err(invalid("a sub-agent run cannot end as running"));
     }
     let record = record_id(chat_id, native_id);
-    let known: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM chat_sub_agent_runs WHERE sub_agent_id = ?1 AND native_run_id = ?2)",
-        params![record, native_run_id],
-        |row| row.get(0),
-    )?;
+    let known: bool = connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM chat_sub_agent_runs WHERE sub_agent_id = ?1 AND native_run_id = ?2)",
+        )?
+        .query_row(params![record, native_run_id], |row| row.get(0))?;
     if known {
         return Ok(());
     }
@@ -625,20 +676,19 @@ pub(super) fn record_terminal_input(
         .filter(|_| state == ChatSubAgentState::Stopped)
         .map(name)
         .transpose()?;
-    connection.execute(
-        &format!(
+    connection
+        .prepare_cached(&format!(
             "INSERT INTO chat_sub_agent_runs (id, chat_id, sub_agent_id, position, run, native_run_id, state, stopped_by, detail, ended_at, terminal_only)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, {NOW}, 1)"
-        ),
-        params![
+        ))?
+        .execute(params![
             id, chat_id, record, position, run, native_run_id, name(state)?, stopped_by,
             end_detail(state, detail)
-        ],
-    )?;
+        ])?;
     Ok(())
 }
 
-fn end_detail(state: ChatSubAgentState, detail: Option<String>) -> Option<String> {
+fn end_detail(state: ChatSubAgentState, detail: Option<&str>) -> Option<String> {
     detail
         .filter(|_| state == ChatSubAgentState::Failed)
         .map(|detail| detail.chars().take(super::CHAT_NOTICE_LIMIT).collect())
@@ -649,7 +699,7 @@ fn end_run(
     chat_id: &str,
     record: &str,
     run: &str,
-    (state, stopped_by, stop_reason, detail): Ending,
+    (state, stopped_by, stop_reason, detail): Ending<'_>,
 ) -> Result<(), Error> {
     let stopped_by = match state {
         ChatSubAgentState::Stopped => stopped_by.map(name).transpose()?,
@@ -657,12 +707,11 @@ fn end_run(
     };
     let stop_reason = stopped_by.as_ref().and(stop_reason);
     let detail = end_detail(state, detail);
-    connection.execute(
-        &format!(
+    connection
+        .prepare_cached(&format!(
             "UPDATE chat_sub_agent_runs SET state = ?2, stopped_by = ?3, stop_reason = ?4, detail = ?5, ended_at = {NOW} WHERE id = ?1"
-        ),
-        params![run, name(state)?, stopped_by, stop_reason, detail],
-    )?;
+        ))?
+        .execute(params![run, name(state)?, stopped_by, stop_reason, detail])?;
     // The record first: a follower that reads the run knows whose it is.
     touch_record(connection, chat_id, record)?;
     log(connection, chat_id, "sub_agent_run", run)?;
@@ -677,14 +726,16 @@ fn capture_changes(
     record: &str,
     run: &str,
 ) -> Result<(), Error> {
-    let (native_id, from, until): (String, i64, Option<i64>) = connection.query_row(
-        "SELECT a.native_id, r.position,
-                (SELECT MIN(o.position) FROM chat_sub_agent_runs o WHERE o.sub_agent_id = r.sub_agent_id AND o.run > r.run AND o.terminal_only = 0)
-         FROM chat_sub_agent_runs r JOIN chat_sub_agents a ON a.id = r.sub_agent_id
-         WHERE r.id = ?1 AND a.id = ?2",
-        params![run, record],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    )?;
+    let (native_id, from, until): (String, i64, Option<i64>) = connection
+        .prepare_cached(
+            "SELECT a.native_id, r.position,
+                    (SELECT MIN(o.position) FROM chat_sub_agent_runs o WHERE o.sub_agent_id = r.sub_agent_id AND o.run > r.run AND o.terminal_only = 0)
+             FROM chat_sub_agent_runs r JOIN chat_sub_agents a ON a.id = r.sub_agent_id
+             WHERE r.id = ?1 AND a.id = ?2",
+        )?
+        .query_row(params![run, record], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
     let changes = super::credit::sub_agent_changes(connection, chat_id, &native_id, from, until)?;
     if changes.is_empty() {
         return Ok(());
@@ -692,7 +743,7 @@ fn capture_changes(
     super::observe(
         connection,
         chat_id,
-        super::ChatObservation::Tool {
+        &super::ChatObservation::Tool {
             tool_id: format!("{run}:ticketd-changes"),
             turn_id: None,
             owner: super::ChatOwner::SubAgent { native_id },
@@ -724,9 +775,7 @@ pub(super) fn end_turn(
         (Some(ending), _) if ending.starts_with("stopped_by_ticketd:") => (
             ChatSubAgentState::Stopped,
             Some(ChatSubAgentStopper::Ticketd),
-            ending
-                .strip_prefix("stopped_by_ticketd:")
-                .map(str::to_owned),
+            ending.strip_prefix("stopped_by_ticketd:"),
         ),
         (Some("contact_lost"), _) | (_, Turn::Unknown) => (ChatSubAgentState::Lost, None, None),
         (_, Turn::Failed) => (ChatSubAgentState::Failed, None, None),
@@ -737,7 +786,7 @@ pub(super) fn end_turn(
         ),
         (_, Turn::Completed | Turn::Active) => (ChatSubAgentState::Completed, None, None),
     };
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT r.id, r.sub_agent_id FROM chat_sub_agent_runs r JOIN chat_sub_agents a ON a.id = r.sub_agent_id
          WHERE r.chat_id = ?1 AND r.turn_id = ?2 AND r.state = 'running' AND a.background = 0",
     )?;
@@ -747,13 +796,7 @@ pub(super) fn end_turn(
         })?
         .collect::<Result<Vec<_>, _>>()?;
     for (run, record) in running {
-        end_run(
-            connection,
-            chat_id,
-            &record,
-            &run,
-            (end, by, reason.clone(), None),
-        )?;
+        end_run(connection, chat_id, &record, &run, (end, by, reason, None))?;
     }
     Ok(())
 }
@@ -761,7 +804,7 @@ pub(super) fn end_turn(
 /// Contact with the harness was lost: nothing says whether a sub-agent still runs. The Chat
 /// then holds a notice for the next message to tell the harness which ones.
 pub(super) fn lose_contact(connection: &Connection, chat_id: &str) -> Result<(), Error> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT r.id, r.sub_agent_id, a.native_id FROM chat_sub_agent_runs r JOIN chat_sub_agents a ON a.id = r.sub_agent_id
          WHERE r.chat_id = ?1 AND r.state = 'running' ORDER BY r.position",
     )?;
@@ -801,11 +844,8 @@ pub(super) fn lose_contact(connection: &Connection, chat_id: &str) -> Result<(),
 /// The native IDs of the sub-agents the Chat holds a notice for, oldest first.
 pub(super) fn notice(connection: &Connection, chat_id: &str) -> Result<Vec<String>, Error> {
     let kept: Option<String> = connection
-        .query_row(
-            "SELECT restart_notice FROM chats WHERE id = ?1",
-            [chat_id],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT restart_notice FROM chats WHERE id = ?1")?
+        .query_row([chat_id], |row| row.get(0))
         .optional()?
         .flatten();
     Ok(kept
@@ -819,10 +859,9 @@ pub(super) fn set_notice(
     native_ids: &[String],
 ) -> Result<(), Error> {
     let text = (!native_ids.is_empty()).then(|| Value::from(native_ids).to_string());
-    connection.execute(
-        "UPDATE chats SET restart_notice = ?2 WHERE id = ?1",
-        params![chat_id, text],
-    )?;
+    connection
+        .prepare_cached("UPDATE chats SET restart_notice = ?2 WHERE id = ?1")?
+        .execute(params![chat_id, text])?;
     log(connection, chat_id, "chat", chat_id)?;
     Ok(())
 }

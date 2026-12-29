@@ -24,10 +24,11 @@ const bridge = createBridge({
   emit: (event) => {
     if (!process.stdout.write(`${JSON.stringify(event)}\n`)) full = true;
   },
-  writable: async () => {
+  writable: () => {
     if (!full) return;
-    await once(process.stdout, "drain");
-    full = false;
+    return once(process.stdout, "drain").then(() => {
+      full = false;
+    });
   },
   diagnostic,
   readClaudeVersion: async (executable) =>

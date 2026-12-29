@@ -99,9 +99,10 @@ export interface BridgeDeps {
   /**
    * Settles once the host has taken what was written; SDK output is read no
    * further meanwhile, so a slow host holds Claude Code back instead of the
-   * bridge buffering without bound.
+   * bridge buffering without bound. Returns `undefined` synchronously when the
+   * output stream is not backpressured so streaming frames avoid extra ticks.
    */
-  writable: () => Promise<void>;
+  writable: () => void | Promise<void>;
 }
 
 type Json = Record<string, unknown>;
@@ -1485,7 +1486,8 @@ export function createBridge(deps: BridgeDeps) {
           );
           unmapped(current, message);
         }
-        await deps.writable();
+        const wait = deps.writable();
+        if (wait) await wait;
       }
       endSession(current, "output_ended", null);
     } catch (error) {
@@ -1651,6 +1653,15 @@ export function createBridge(deps: BridgeDeps) {
           : null;
         for (const block of blocks(inner.content)) {
           if (block.type !== "tool_result") continue;
+          const toolUseId = text(block.tool_use_id);
+          if (
+            toolUseId !== null &&
+            (current.toolNames.get(toolUseId) !== "Monitor" ||
+              (current.backgroundTasks.size === 0 &&
+                current.foregroundTasks.size === 0))
+          ) {
+            current.toolNames.delete(toolUseId);
+          }
           const full =
             text(block.content) ??
             blocks(block.content)
@@ -1662,7 +1673,7 @@ export function createBridge(deps: BridgeDeps) {
           emit({
             event: "tool_result",
             generation,
-            tool_use_id: text(block.tool_use_id),
+            tool_use_id: toolUseId,
             parent_tool_use_id: parent,
             uuid: parent === null ? text(message.uuid) : null,
             is_error: block.is_error === true,
@@ -2052,6 +2063,7 @@ export function createBridge(deps: BridgeDeps) {
       : strings([message.user_message_uuid]);
 
   function noteProcessing(current: Session, message: Json) {
+    if (current.submissions.size === 0) return;
     const seen: string[] = [];
     for (const uuid of consumedUuids(message)) {
       const submission = current.submissions.get(uuid);
@@ -2151,6 +2163,12 @@ export function createBridge(deps: BridgeDeps) {
       duration_ms: number(message.duration_ms),
       session_id: text(message.session_id),
     });
+    if (
+      current.backgroundTasks.size === 0 &&
+      current.foregroundTasks.size === 0
+    ) {
+      current.toolNames.clear();
+    }
     reportContextUsage(current);
   }
 

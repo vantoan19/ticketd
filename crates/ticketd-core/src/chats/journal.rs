@@ -19,6 +19,7 @@ use std::{
     borrow::Borrow,
     fs::{File, OpenOptions},
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -125,11 +126,9 @@ pub(crate) fn renew_generation(connection: &Connection) -> Result<(), Error> {
 }
 
 pub(crate) fn workspace_generation(connection: &Connection) -> Result<String, Error> {
-    Ok(connection.query_row(
-        "SELECT generation FROM chat_workspace_generation WHERE id = 1",
-        [],
-        |row| row.get(0),
-    )?)
+    Ok(connection
+        .prepare_cached("SELECT generation FROM chat_workspace_generation WHERE id = 1")?
+        .query_row([], |row| row.get(0))?)
 }
 
 fn read_workspace_generation(path: &Path) -> Result<Option<String>, Error> {
@@ -634,7 +633,7 @@ impl ChatJournalCutoff {
 /// An accepted batch, with the identity and Workspace required for safe replay.
 pub struct JournaledChatBatch {
     position: u64,
-    batch: ChatObservationBatch,
+    batch: Arc<ChatObservationBatch>,
     id: String,
     workspace: JournalWorkspace,
 }
@@ -695,20 +694,18 @@ impl Workspace {
                     return Err(journal_error(WORKSPACE_REPLACED));
                 }
                 let previous = connection
-                    .query_row(
+                    .prepare_cached(
                         "SELECT change_position FROM chat_observation_receipts WHERE batch_id = ?1",
-                        [&entry.id],
-                        |row| row.get(0),
-                    )
+                    )?
+                    .query_row([&entry.id], |row| row.get(0))
                     .optional()?;
                 if let Some(previous) = previous {
                     return observation_batch::applied(connection, &entry.batch, previous);
                 }
                 let position = observation_batch::apply(connection, &entry.batch)?;
-                connection.execute(
-                    "INSERT INTO chat_observation_receipts VALUES (?1, ?2)",
-                    params![entry.id, position],
-                )?;
+                connection
+                    .prepare_cached("INSERT INTO chat_observation_receipts VALUES (?1, ?2)")?
+                    .execute(params![entry.id, position])?;
                 observation_batch::applied(connection, &entry.batch, position)
             })
         })
@@ -1024,6 +1021,15 @@ impl ChatJournal {
         self.first_pending().map_err(unavailable)
     }
 
+    /// Reads the oldest pending batch, reusing an in-memory copy when the sidecar's
+    /// head position matches `cached` so the JSON payload BLOB need not be re-read or parsed.
+    pub fn first_cached(
+        &self,
+        cached: impl FnOnce(u64) -> Option<Arc<ChatObservationBatch>>,
+    ) -> Result<Option<JournaledChatBatch>, Error> {
+        self.first_pending_cached(cached).map_err(unavailable)
+    }
+
     fn first_pending(&self) -> Result<Option<JournaledChatBatch>, Error> {
         let pending = self
             .connection
@@ -1044,11 +1050,48 @@ impl ChatJournal {
                 Ok(JournaledChatBatch {
                     position,
                     id,
-                    batch: serde_json::from_slice(&payload)?,
+                    batch: Arc::new(serde_json::from_slice(&payload)?),
                     workspace: self.workspace.clone(),
                 })
             })
             .transpose()
+    }
+
+    fn first_pending_cached(
+        &self,
+        cached: impl FnOnce(u64) -> Option<Arc<ChatObservationBatch>>,
+    ) -> Result<Option<JournaledChatBatch>, Error> {
+        let head = self
+            .connection
+            .prepare_cached(
+                "SELECT position, batch_id FROM chat_pending_observations
+                 WHERE generation = ?1 ORDER BY position LIMIT 1",
+            )?
+            .query_row([&self.key], |row| {
+                Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?))
+            })
+            .optional()?;
+        let Some((position, id)) = head else {
+            return Ok(None);
+        };
+        let batch = if let Some(batch) = cached(position) {
+            batch
+        } else {
+            let payload: Vec<u8> = self
+                .connection
+                .prepare_cached(
+                    "SELECT payload FROM chat_pending_observations
+                     WHERE generation = ?1 AND position = ?2",
+                )?
+                .query_row(params![&self.key, position], |row| row.get(0))?;
+            Arc::new(serde_json::from_slice(&payload)?)
+        };
+        Ok(Some(JournaledChatBatch {
+            position,
+            id,
+            batch,
+            workspace: self.workspace.clone(),
+        }))
     }
 
     pub fn confirm(&mut self, position: u64) -> Result<(), Error> {

@@ -617,7 +617,7 @@ impl HostLifecycle {
         }
     }
 
-    async fn confirm_restore_cleanup(&self) -> Result<Vec<String>, UnconfirmedCleanup> {
+    async fn confirm_restore_cleanup(self: &Arc<Self>) -> Result<Vec<String>, UnconfirmedCleanup> {
         let mut retired = {
             // A late startup retires a live handle before clearing its open
             // marker. This snapshot sees unfinished cleanup in either place.
@@ -635,13 +635,27 @@ impl HostLifecycle {
                 .collect::<Vec<_>>()
         };
         retired.sort_unstable();
-        for chat_id in &retired {
-            if let Some(reason) = self.close_retired_permission_runtime(chat_id).await {
-                return Err(UnconfirmedCleanup {
-                    chat_id: chat_id.clone(),
-                    reason,
-                });
+        if retired.is_empty() {
+            return Ok(retired);
+        }
+        let mut set = tokio::task::JoinSet::new();
+        for (index, chat_id) in retired.iter().cloned().enumerate() {
+            let lifecycle = Arc::clone(self);
+            set.spawn(async move {
+                let unconfirmed = lifecycle.close_retired_permission_runtime(&chat_id).await;
+                (index, chat_id, unconfirmed)
+            });
+        }
+        let mut first_error: Option<(usize, UnconfirmedCleanup)> = None;
+        while let Some(res) = set.join_next().await {
+            if let Ok((index, chat_id, Some(reason))) = res
+                && first_error.as_ref().is_none_or(|(best, _)| index < *best)
+            {
+                first_error = Some((index, UnconfirmedCleanup { chat_id, reason }));
             }
+        }
+        if let Some((_, error)) = first_error {
+            return Err(error);
         }
         Ok(retired)
     }
@@ -1349,24 +1363,38 @@ impl ChatHost {
         chat_ids: &[String],
         generation: Option<u64>,
     ) -> Vec<UnconfirmedCleanup> {
-        let mut unconfirmed = Vec::new();
-        for chat_id in chat_ids {
-            let (started, closed) = self
-                .close_agent_for(chat_id, StopReason::RunEnded, None, generation)
-                .await;
-            if started
-                && let Some(Closed {
-                    unconfirmed: Some(reason),
-                    ..
-                }) = closed
-            {
-                unconfirmed.push(UnconfirmedCleanup {
-                    chat_id: chat_id.clone(),
-                    reason,
-                });
+        if chat_ids.is_empty() {
+            return Vec::new();
+        }
+        let mut set = tokio::task::JoinSet::new();
+        for (index, chat_id) in chat_ids.iter().enumerate() {
+            let host = self.clone();
+            let chat_id = chat_id.clone();
+            set.spawn(async move {
+                let (started, closed) = host
+                    .close_agent_for(&chat_id, StopReason::RunEnded, None, generation)
+                    .await;
+                let unconfirmed = if started
+                    && let Some(Closed {
+                        unconfirmed: Some(reason),
+                        ..
+                    }) = closed
+                {
+                    Some(UnconfirmedCleanup { chat_id, reason })
+                } else {
+                    None
+                };
+                (index, unconfirmed)
+            });
+        }
+        let mut results = Vec::new();
+        while let Some(res) = set.join_next().await {
+            if let Ok((index, Some(entry))) = res {
+                results.push((index, entry));
             }
         }
-        unconfirmed
+        results.sort_unstable_by_key(|(index, _)| *index);
+        results.into_iter().map(|(_, entry)| entry).collect()
     }
 
     /// Wakes the ordinary queue without bypassing pause, queue order, or a running turn.

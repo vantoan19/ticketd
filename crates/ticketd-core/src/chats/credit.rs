@@ -125,40 +125,35 @@ pub(super) fn open_window(
     writes: &[ChatPlannedWrite],
 ) -> Result<(), Error> {
     let running: Option<bool> = connection
-        .query_row(
-            "SELECT state = 'running' FROM chat_tools WHERE id = ?1 AND chat_id = ?2",
-            params![tool_id, chat_id],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT state = 'running' FROM chat_tools WHERE id = ?1 AND chat_id = ?2")?
+        .query_row(params![tool_id, chat_id], |row| row.get(0))
         .optional()?;
     let Some(running) = running else {
         return Err(invalid(format!(
             "'{tool_id}' is not a Step of this Chat to open a window for"
         )));
     };
-    connection.execute(
-        &format!(
+    connection
+        .prepare_cached(&format!(
             "INSERT OR IGNORE INTO chat_step_windows (tool_id, chat_id, history_start, activities_start, link_obs_start, history_end, activities_end, link_obs_end, writes)
              SELECT ?1, ?2, h, a, l, CASE WHEN ?3 THEN NULL ELSE h END, CASE WHEN ?3 THEN NULL ELSE a END, CASE WHEN ?3 THEN NULL ELSE l END, ?4
              FROM (SELECT json_extract({FEED_HEADS}, '$.history') AS h, json_extract({FEED_HEADS}, '$.activities') AS a, json_extract({FEED_HEADS}, '$.link_obs') AS l)"
-        ),
-        params![tool_id, chat_id, running, serde_json::to_string(writes)?],
-    )?;
+        ))?
+        .execute(params![tool_id, chat_id, running, serde_json::to_string(writes)?])?;
     Ok(())
 }
 
 /// The Step is over: its window closes at the feeds' present heads.
 pub(super) fn close_window(connection: &Connection, tool_id: &str) -> Result<(), Error> {
-    let changed = connection.execute(
-        &format!(
+    let changed = connection
+        .prepare_cached(&format!(
             "UPDATE chat_step_windows SET
                  history_end = json_extract({FEED_HEADS}, '$.history'),
                  activities_end = json_extract({FEED_HEADS}, '$.activities'),
                  link_obs_end = json_extract({FEED_HEADS}, '$.link_obs')
              WHERE tool_id = ?1 AND history_end IS NULL"
-        ),
-        [tool_id],
-    )?;
+        ))?
+        .execute([tool_id])?;
     if changed > 0 {
         super::auto_link::materialize_window(connection, tool_id)?;
     }
@@ -167,16 +162,15 @@ pub(super) fn close_window(connection: &Connection, tool_id: &str) -> Result<(),
 
 /// The harness is gone: no Step of the Chat is running any more.
 pub(super) fn close_windows(connection: &Connection, chat_id: &str) -> Result<(), Error> {
-    connection.execute(
-        &format!(
+    connection
+        .prepare_cached(&format!(
             "UPDATE chat_step_windows SET
                  history_end = json_extract({FEED_HEADS}, '$.history'),
                  activities_end = json_extract({FEED_HEADS}, '$.activities'),
                  link_obs_end = json_extract({FEED_HEADS}, '$.link_obs')
              WHERE chat_id = ?1 AND history_end IS NULL"
-        ),
-        [chat_id],
-    )?;
+        ))?
+        .execute([chat_id])?;
     super::auto_link::materialize_chat(connection, chat_id, true)?;
     Ok(())
 }
@@ -619,7 +613,7 @@ fn ticket_writes(
         None => (None, None),
     };
     let ids = serde_json::to_string(&[ticket_id])?;
-    let mut statement = connection.prepare(TICKET_WRITES)?;
+    let mut statement = connection.prepare_cached(TICKET_WRITES)?;
     let writes = statement
         .query_map(
             params![ids, activities, statuses, include_work, false],
@@ -780,7 +774,23 @@ pub(super) fn sub_agent_changes(
     from: i64,
     until: Option<i64>,
 ) -> Result<Vec<ChatAgentChange>, Error> {
-    let mut statement = connection.prepare(
+    let has_candidate_step: bool = connection
+        .prepare_cached(
+            "SELECT EXISTS(
+                 SELECT 1 FROM chat_tools t
+                 WHERE t.chat_id = ?1 AND t.sub_agent_id = ?2
+                   AND t.position >= ?3 AND (?4 IS NULL OR t.position < ?4)
+                   AND (
+                       EXISTS(SELECT 1 FROM chat_step_windows w WHERE w.tool_id = t.id)
+                       OR EXISTS(SELECT 1 FROM chat_record_writes w WHERE w.chat_id = ?1 AND w.call_id IS NOT NULL)
+                   )
+             )",
+        )?
+        .query_row(params![chat_id, native_id, from, until], |row| row.get(0))?;
+    if !has_candidate_step {
+        return Ok(Vec::new());
+    }
+    let mut statement = connection.prepare_cached(
         "SELECT 0, h.number, NULL, w.call_id, t.reference, t.title, h.from_value, h.to_value, h.timestamp,
              (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id),
              (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id)

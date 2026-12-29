@@ -650,8 +650,8 @@ impl Locator {
 
     /// Computes the identity key of `executable`, including resolved shim/symlink targets.
     pub fn executable_key(&self, executable: &Path) -> Option<ExecutableKey> {
-        let primary = file_stat_key(executable)?;
-        let targets = resolve_targets(executable, self.os, self.arch);
+        let (primary, canonical) = file_stat_key_with_canonical(executable)?;
+        let targets = resolve_targets(executable, canonical.as_deref(), self.os, self.arch);
         Some(ExecutableKey { primary, targets })
     }
 
@@ -915,18 +915,24 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     fs::create_dir_all(parent)?;
     let mut temp = NamedTempFile::new_in(parent)?;
     temp.write_all(bytes)?;
-    temp.as_file().sync_all()?;
     temp.persist(path).map(|_| ()).map_err(|error| error.error)
 }
 
 fn file_stat_key(path: &Path) -> Option<FileStatKey> {
+    file_stat_key_with_canonical(path).map(|(key, _)| key)
+}
+
+fn file_stat_key_with_canonical(path: &Path) -> Option<(FileStatKey, Option<PathBuf>)> {
     let metadata = fs::metadata(path).ok()?;
     if !metadata.is_file() {
         return None;
     }
-    let resolved = fs::canonicalize(path)
-        .or_else(|_| std::path::absolute(path))
-        .unwrap_or_else(|_| path.to_path_buf());
+    let canonical = fs::canonicalize(path).ok();
+    let resolved = canonical
+        .as_ref()
+        .cloned()
+        .or_else(|| std::path::absolute(path).ok())
+        .unwrap_or_else(|| path.to_path_buf());
     let modified = metadata
         .modified()
         .ok()
@@ -939,13 +945,16 @@ fn file_stat_key(path: &Path) -> Option<FileStatKey> {
     };
     #[cfg(not(unix))]
     let ino = 0;
-    Some(FileStatKey {
-        real_path: resolved.to_string_lossy().into_owned(),
-        size: metadata.len(),
-        mtime_secs,
-        mtime_nanos,
-        ino,
-    })
+    Some((
+        FileStatKey {
+            real_path: resolved.to_string_lossy().into_owned(),
+            size: metadata.len(),
+            mtime_secs,
+            mtime_nanos,
+            ino,
+        },
+        canonical,
+    ))
 }
 
 fn is_windows_script(path: &Path) -> bool {
@@ -954,19 +963,22 @@ fn is_windows_script(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
 }
 
-fn resolve_targets(executable: &Path, os: Os, arch: &str) -> Vec<FileStatKey> {
+fn resolve_targets(
+    executable: &Path,
+    canonical: Option<&Path>,
+    os: Os,
+    arch: &str,
+) -> Vec<FileStatKey> {
     let mut targets = Vec::new();
-    let canonical = fs::canonicalize(executable).ok();
-    let codex_package =
-        if is_windows_script(executable) || canonical.as_deref().is_some_and(is_windows_script) {
-            windows_npm_package(executable)
-        } else {
-            canonical
-                .as_deref()
-                .filter(|path| path.ends_with("node_modules/@openai/codex/bin/codex.js"))
-                .and_then(|path| path.parent()?.parent())
-                .map(Path::to_owned)
-        };
+    let codex_package = if is_windows_script(executable) || canonical.is_some_and(is_windows_script)
+    {
+        windows_npm_package(executable)
+    } else {
+        canonical
+            .filter(|path| path.ends_with("node_modules/@openai/codex/bin/codex.js"))
+            .and_then(|path| path.parent()?.parent())
+            .map(Path::to_owned)
+    };
     if let Some(package) = codex_package {
         for rel in ["package.json", "bin/codex.js"] {
             if let Some(stat) = file_stat_key(&package.join(rel)) {
@@ -989,7 +1001,7 @@ fn resolve_targets(executable: &Path, os: Os, arch: &str) -> Vec<FileStatKey> {
                 }
             }
         }
-    } else if is_windows_script(executable) || canonical.as_deref().is_some_and(is_windows_script) {
+    } else if is_windows_script(executable) || canonical.is_some_and(is_windows_script) {
         targets.extend(generic_cmd_shim_targets(executable));
     }
     targets.sort();

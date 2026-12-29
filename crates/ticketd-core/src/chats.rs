@@ -1747,36 +1747,44 @@ pub(crate) fn log(
     kind: &str,
     subject: &str,
 ) -> Result<i64, Error> {
-    connection.execute(
-        "INSERT INTO chat_changes (chat_id, kind, subject_id) VALUES (?1, ?2, ?3)",
-        params![chat_id, kind, subject],
-    )?;
+    connection
+        .prepare_cached("INSERT INTO chat_changes (chat_id, kind, subject_id) VALUES (?1, ?2, ?3)")?
+        .execute(params![chat_id, kind, subject])?;
     Ok(connection.last_insert_rowid())
 }
 
 fn trim(connection: &Connection, chat_id: &str) -> Result<(), Error> {
+    let (trimmed_through, latest): (i64, i64) = connection
+        .prepare_cached(
+            "SELECT changes_trimmed_through,
+                    COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'chat_changes'), 0)
+             FROM chats WHERE id = ?1",
+        )?
+        .query_row([chat_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    if latest - trimmed_through <= CHAT_CHANGE_TAIL as i64 {
+        return Ok(());
+    }
     let cut: Option<i64> = connection
-        .query_row(
+        .prepare_cached(
             "SELECT sequence FROM chat_changes WHERE chat_id = ?1 ORDER BY sequence DESC LIMIT 1 OFFSET ?2",
-            params![chat_id, CHAT_CHANGE_TAIL as i64],
-            |row| row.get(0),
-        )
+        )?
+        .query_row(params![chat_id, CHAT_CHANGE_TAIL as i64], |row| row.get(0))
         .optional()?;
     if let Some(cut) = cut {
-        connection.execute(
-            "DELETE FROM chat_changes WHERE chat_id = ?1 AND sequence <= ?2",
-            params![chat_id, cut],
-        )?;
+        connection
+            .prepare_cached("DELETE FROM chat_changes WHERE chat_id = ?1 AND sequence <= ?2")?
+            .execute(params![chat_id, cut])?;
         advance_change_floor(connection, chat_id, cut)?;
     }
     Ok(())
 }
 
 fn advance_change_floor(connection: &Connection, chat_id: &str, cut: i64) -> Result<(), Error> {
-    connection.execute(
-        "UPDATE chats SET changes_trimmed_through = MAX(changes_trimmed_through, ?2) WHERE id = ?1",
-        params![chat_id, cut],
-    )?;
+    connection
+        .prepare_cached(
+            "UPDATE chats SET changes_trimmed_through = MAX(changes_trimmed_through, ?2) WHERE id = ?1",
+        )?
+        .execute(params![chat_id, cut])?;
     Ok(())
 }
 
@@ -1785,15 +1793,18 @@ pub(crate) fn record_silent_link_change_seq(
     chat_id: &str,
     seq: i64,
 ) -> Result<(), Error> {
-    connection.execute(
-        "UPDATE chats SET silent_link_change_seq = MAX(silent_link_change_seq, ?2) WHERE id = ?1",
-        params![chat_id, seq],
-    )?;
+    connection
+        .prepare_cached(
+            "UPDATE chats SET silent_link_change_seq = MAX(silent_link_change_seq, ?2) WHERE id = ?1",
+        )?
+        .execute(params![chat_id, seq])?;
     Ok(())
 }
 
 fn head(connection: &Connection) -> Result<i64, Error> {
-    Ok(connection.query_row(CHANGE_HEAD, [], |row| row.get(0))?)
+    Ok(connection
+        .prepare_cached(CHANGE_HEAD)?
+        .query_row([], |row| row.get(0))?)
 }
 
 fn turn_from_row(row: &Row<'_>) -> rusqlite::Result<ChatTurn> {
@@ -1925,7 +1936,7 @@ pub(crate) const QUEUED_CHAT_INPUT: &str = "m.role = 'user' AND m.sub_agent_id I
     )";
 
 fn queue_positions(connection: &Connection, chat_id: &str) -> Result<Vec<(String, i64)>, Error> {
-    let mut statement = connection.prepare(&format!(
+    let mut statement = connection.prepare_cached(&format!(
         "SELECT id, COALESCE(queue_position, position) AS queue_order
          FROM chat_messages m WHERE chat_id = ?1 AND {QUEUED_CHAT_INPUT}
          ORDER BY queue_order, position"
@@ -1940,8 +1951,9 @@ fn read_chat(connection: &Connection, id: &str) -> Result<Chat, Error> {
         .query_row([id], chat_from_row)
         .optional()?
         .ok_or_else(|| Error::ChatNotFound(id.to_owned()))?;
-    let mut statement = connection
-        .prepare("SELECT kind, target_id FROM chat_links WHERE chat_id = ?1 ORDER BY rowid")?;
+    let mut statement = connection.prepare_cached(
+        "SELECT kind, target_id FROM chat_links WHERE chat_id = ?1 ORDER BY rowid",
+    )?;
     chat.links = statement
         .query_map([id], |row| {
             Ok(ChatLink {
@@ -1952,42 +1964,18 @@ fn read_chat(connection: &Connection, id: &str) -> Result<Chat, Error> {
         .collect::<Result<_, _>>()?;
     auto_link::resolve_chat_links_in_memory(connection, id, &mut chat.links)?;
     chat.active_turn = connection
-        .query_row(
-            &format!("{TURN} WHERE chat_id = ?1 AND state = 'active'"),
-            [id],
-            turn_from_row,
-        )
+        .prepare_cached(&format!("{TURN} WHERE chat_id = ?1 AND state = 'active'"))?
+        .query_row([id], turn_from_row)
         .optional()?;
     Ok(chat)
 }
 
 fn read_message(connection: &Connection, id: &str) -> Result<Option<ChatMessage>, Error> {
     let message = connection
-        .query_row(
+        .prepare_cached(
             "SELECT id, position, role, text, complete, turn_id, created_at, editing, requires_link_context, sub_agent_id, note, native_sub_agent_run_id FROM chat_messages WHERE id = ?1",
-            [id],
-            |row| {
-                Ok(ChatMessage {
-                    id: row.get(0)?,
-                    position: row.get(1)?,
-                    role: named(row, 2)?,
-                    text: row.get(3)?,
-                    attachments: Vec::new(),
-                    complete: row.get(4)?,
-                    turn_id: row.get(5)?,
-                    created_at: row.get(6)?,
-                    queued: false,
-                    editing: row.get(7)?,
-                    requires_link_context: row.get(8)?,
-                    owner: ChatOwner::from_column(row.get(9)?),
-                    native_sub_agent_run_id: row.get(11)?,
-                    note: row
-                        .get::<_, Option<String>>(10)?
-                        .and_then(|text| serde_json::from_str(&text).ok()),
-                    attempts: Vec::new(),
-                })
-            },
-        )
+        )?
+        .query_row([id], message_from_row)
         .optional()?;
     let Some(mut message) = message else {
         return Ok(None);
@@ -1995,24 +1983,11 @@ fn read_message(connection: &Connection, id: &str) -> Result<Option<ChatMessage>
     if message.role == ChatRole::User {
         message.attachments = attachments::list(connection, id)?;
     }
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT id, intent, delivery, turn_id, detail, recorded_at, decision FROM chat_submission_attempts WHERE message_id = ?1 ORDER BY rowid",
     )?;
     message.attempts = statement
-        .query_map([id], |row| {
-            Ok(ChatSubmissionAttempt {
-                id: row.get(0)?,
-                intent: named(row, 1)?,
-                delivery: named(row, 2)?,
-                turn_id: row.get(3)?,
-                detail: row.get(4)?,
-                recorded_at: row.get(5)?,
-                decision: row
-                    .get::<_, Option<String>>(6)?
-                    .map(|_| named(row, 6))
-                    .transpose()?,
-            })
-        })?
+        .query_map([id], |row| attempt_from_row(row, 0))?
         .collect::<Result<_, _>>()?;
     message.queued = message.role == ChatRole::User
         && message.owner == ChatOwner::Main
@@ -2980,7 +2955,7 @@ fn delete_user_input(connection: &Connection, message_id: &str) -> Result<(), Er
 }
 
 /// The last `CHAT_TOOL_OUTPUT_LIMIT` bytes of `output`, and whether its start was dropped.
-fn bounded(mut output: String) -> (String, bool) {
+fn bounded(output: &str) -> (&str, bool) {
     if output.len() <= CHAT_TOOL_OUTPUT_LIMIT {
         return (output, false);
     }
@@ -2988,18 +2963,14 @@ fn bounded(mut output: String) -> (String, bool) {
     while !output.is_char_boundary(start) {
         start += 1;
     }
-    output.drain(..start);
-    (output, true)
+    (&output[start..], true)
 }
 
 /// Whether a record with this ID exists, refusing one that belongs to another Chat.
 fn owned(connection: &Connection, table: &str, chat_id: &str, id: &str) -> Result<bool, Error> {
     let owner: Option<String> = connection
-        .query_row(
-            &format!("SELECT chat_id FROM {table} WHERE id = ?1"),
-            [id],
-            |row| row.get(0),
-        )
+        .prepare_cached(&format!("SELECT chat_id FROM {table} WHERE id = ?1"))?
+        .query_row([id], |row| row.get(0))
         .optional()?;
     match owner {
         None => Ok(false),
@@ -3026,11 +2997,12 @@ fn observe_delivery(
     detail: Option<&str>,
 ) -> Result<(), Error> {
     let (message_id, current) = connection
-        .query_row(
+        .prepare_cached(
             "SELECT message_id, delivery FROM chat_submission_attempts WHERE id = ?1 AND chat_id = ?2",
-            params![attempt_id, chat_id],
-            |row| Ok((row.get::<_, String>(0)?, named::<ChatDelivery>(row, 1)?)),
-        )
+        )?
+        .query_row(params![attempt_id, chat_id], |row| {
+            Ok((row.get::<_, String>(0)?, named::<ChatDelivery>(row, 1)?))
+        })
         .optional()?
         .ok_or_else(|| {
             invalid(format!(
@@ -3047,10 +3019,11 @@ fn observe_delivery(
             name(current)?
         )));
     }
-    connection.execute(
-        "UPDATE chat_submission_attempts SET delivery = ?2, detail = COALESCE(?3, detail) WHERE id = ?1",
-        params![attempt_id, name(delivery)?, detail],
-    )?;
+    connection
+        .prepare_cached(
+            "UPDATE chat_submission_attempts SET delivery = ?2, detail = COALESCE(?3, detail) WHERE id = ?1",
+        )?
+        .execute(params![attempt_id, name(delivery)?, detail])?;
     log(connection, chat_id, "message", &message_id)?;
     Ok(())
 }
@@ -3060,19 +3033,19 @@ fn expire_interactions(
     chat_id: &str,
     turn_id: Option<&str>,
 ) -> Result<(), Error> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT id FROM chat_interactions WHERE chat_id = ?1 AND state = 'pending' AND (?2 IS NULL OR turn_id = ?2)",
     )?;
     let pending = statement
         .query_map(params![chat_id, turn_id], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
+    drop(statement);
     for id in pending {
-        connection.execute(
-            &format!(
+        connection
+            .prepare_cached(&format!(
                 "UPDATE chat_interactions SET state = 'expired', resolved_at = {NOW} WHERE id = ?1"
-            ),
-            [&id],
-        )?;
+            ))?
+            .execute([&id])?;
         log(connection, chat_id, "interaction", &id)?;
     }
     Ok(())
@@ -3097,35 +3070,37 @@ fn settle_sub_agent_input(
     chat_id: &str,
     native_id: &str,
     attempt_id: &str,
-    outcome: ChatSubAgentInputOutcome,
+    outcome: &ChatSubAgentInputOutcome,
 ) -> Result<bool, Error> {
     let Some((message_id, delivery, acknowledged_run)) = connection
-        .query_row(
+        .prepare_cached(
             "SELECT m.id, a.delivery, m.native_sub_agent_run_id FROM chat_submission_attempts a
              JOIN chat_messages m ON m.id = a.message_id
              WHERE a.id = ?1 AND a.chat_id = ?2 AND m.sub_agent_id = ?3 AND m.role = 'user'",
-            params![attempt_id, chat_id, native_id],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    named::<ChatDelivery>(row, 1)?,
-                    row.get::<_, Option<String>>(2)?,
-                ))
-            },
-        )
+        )?
+        .query_row(params![attempt_id, chat_id, native_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                named::<ChatDelivery>(row, 1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })
         .optional()?
     else {
         return Ok(false);
     };
     let acknowledged = delivery == ChatDelivery::Acknowledged;
     let (native_run_id, ending) = match outcome {
-        ChatSubAgentInputOutcome::Accepted { native_run_id } => (native_run_id, None),
+        ChatSubAgentInputOutcome::Accepted { native_run_id } => (native_run_id.as_str(), None),
         ChatSubAgentInputOutcome::AcceptedEnded {
             native_run_id,
             state,
             stopped_by,
             detail,
-        } => (native_run_id, Some((state, stopped_by, None, detail))),
+        } => (
+            native_run_id.as_str(),
+            Some((*state, *stopped_by, None, detail.as_deref())),
+        ),
         ChatSubAgentInputOutcome::NotSent | ChatSubAgentInputOutcome::Uncertain if acknowledged => {
             return Ok(true);
         }
@@ -3151,17 +3126,16 @@ fn settle_sub_agent_input(
     // Preserve the first acceptance if an echo and reply disagree. Save a
     // matching terminal run before publishing or reprojecting its message.
     if let Some(ending) = ending
-        && (!acknowledged || acknowledged_run.as_ref() == Some(&native_run_id))
+        && (!acknowledged || acknowledged_run.as_deref() == Some(native_run_id))
     {
-        sub_agents::record_terminal_input(connection, chat_id, native_id, &native_run_id, ending)?;
+        sub_agents::record_terminal_input(connection, chat_id, native_id, native_run_id, ending)?;
     }
     if acknowledged {
         log(connection, chat_id, "message", &message_id)?;
     } else {
-        connection.execute(
-            "UPDATE chat_messages SET native_sub_agent_run_id = ?2 WHERE id = ?1",
-            params![message_id, native_run_id],
-        )?;
+        connection
+            .prepare_cached("UPDATE chat_messages SET native_sub_agent_run_id = ?2 WHERE id = ?1")?
+            .execute(params![message_id, native_run_id])?;
         observe_delivery(
             connection,
             chat_id,
@@ -3177,35 +3151,35 @@ fn settle_sub_agent_input(
 fn observe(
     connection: &Connection,
     chat_id: &str,
-    observation: ChatObservation,
+    observation: &ChatObservation,
     receipt: Option<&mut ChatTurnReceipt>,
 ) -> Result<(), Error> {
     match observation {
         ChatObservation::SubmissionNotDelivered { attempt_id, detail } => observe_delivery(
             connection,
             chat_id,
-            &attempt_id,
+            attempt_id,
             ChatDelivery::NotDelivered,
             detail.as_deref(),
         ),
         ChatObservation::SubmissionRejected { attempt_id, detail } => observe_delivery(
             connection,
             chat_id,
-            &attempt_id,
+            attempt_id,
             ChatDelivery::Rejected,
             detail.as_deref(),
         ),
         ChatObservation::SubmissionAcknowledged { attempt_id } => observe_delivery(
             connection,
             chat_id,
-            &attempt_id,
+            attempt_id,
             ChatDelivery::Acknowledged,
             None,
         ),
         ChatObservation::SubmissionUncertain { attempt_id, detail } => observe_delivery(
             connection,
             chat_id,
-            &attempt_id,
+            attempt_id,
             ChatDelivery::Uncertain,
             detail.as_deref(),
         ),
@@ -3213,13 +3187,12 @@ fn observe(
             attempt_id,
             turn_id,
         } => {
-            require_turn(connection, chat_id, &turn_id)?;
+            require_turn(connection, chat_id, turn_id)?;
             let message_id: Option<String> = connection
-                .query_row(
+                .prepare_cached(
                     "UPDATE chat_submission_attempts SET turn_id = ?3 WHERE id = ?1 AND chat_id = ?2 RETURNING message_id",
-                    params![attempt_id, chat_id, turn_id],
-                    |row| row.get(0),
-                )
+                )?
+                .query_row(params![attempt_id, chat_id, turn_id], |row| row.get(0))
                 .optional()?;
             let message_id = message_id.ok_or_else(|| {
                 invalid(format!(
@@ -3234,43 +3207,43 @@ fn observe(
             native_turn_id,
             origin,
         } => {
-            if owned(connection, "chat_turns", chat_id, &turn_id)? {
+            if owned(connection, "chat_turns", chat_id, turn_id)? {
                 return Ok(());
             }
             let active: Option<String> = connection
-                .query_row(
+                .prepare_cached(
                     "SELECT id FROM chat_turns WHERE chat_id = ?1 AND state = 'active'",
-                    [chat_id],
-                    |row| row.get(0),
-                )
+                )?
+                .query_row([chat_id], |row| row.get(0))
                 .optional()?;
             if let Some(active) = active {
                 return Err(invalid(format!(
                     "turn '{active}' is still active; a Chat has one active turn"
                 )));
             }
-            let position = log(connection, chat_id, "turn", &turn_id)?;
+            let position = log(connection, chat_id, "turn", turn_id)?;
             let started_at = receipt::record_turn_boundary(
                 connection,
                 chat_id,
-                receipt::Boundary::Start(&turn_id),
+                receipt::Boundary::Start(turn_id),
                 receipt,
             )?;
-            connection.execute(
-                &format!(
+            connection
+                .prepare_cached(&format!(
                     "INSERT INTO chat_turns (id, chat_id, position, native_turn_id, state, started_at, origin_by, origin_sub_agent)
                      VALUES (?1, ?2, ?3, ?4, 'active', COALESCE(?5, {NOW}), ?6, ?7)"
-                ),
-                params![
+                ))?
+                .execute(params![
                     turn_id,
                     chat_id,
                     position,
                     native_turn_id,
                     started_at,
                     origin.as_ref().map(|origin| name(origin.by)).transpose()?,
-                    origin.and_then(|origin| origin.sub_agent),
-                ],
-            )?;
+                    origin
+                        .as_ref()
+                        .and_then(|origin| origin.sub_agent.as_deref()),
+                ])?;
             Ok(())
         }
         ChatObservation::TurnEnded {
@@ -3281,17 +3254,15 @@ fn observe(
             problem_resets_at,
             ending,
         } => {
-            require_turn(connection, chat_id, &turn_id)?;
+            require_turn(connection, chat_id, turn_id)?;
             let resets_at = problem_resets_at.filter(|at| (0..=CHAT_RESET_TIME_MAX).contains(at));
-            if state == ChatTurnState::Active {
+            if *state == ChatTurnState::Active {
                 return Err(invalid("a turn cannot end as active"));
             }
-            let (current, has_ended): (ChatTurnState, bool) = connection.query_row(
-                "SELECT state, ended_at IS NOT NULL FROM chat_turns WHERE id = ?1",
-                [&turn_id],
-                |row| Ok((named(row, 0)?, row.get(1)?)),
-            )?;
-            if current == state {
+            let (current, has_ended): (ChatTurnState, bool) = connection
+                .prepare_cached("SELECT state, ended_at IS NOT NULL FROM chat_turns WHERE id = ?1")?
+                .query_row([turn_id], |row| Ok((named(row, 0)?, row.get(1)?)))?;
+            if current == *state {
                 return Ok(());
             }
             // Later evidence can settle an unknown outcome; an observed outcome stands.
@@ -3301,59 +3272,59 @@ fn observe(
                     name(current)?
                 )));
             }
-            log(connection, chat_id, "turn", &turn_id)?;
+            log(connection, chat_id, "turn", turn_id)?;
             let ended_at = if has_ended {
                 None
             } else {
                 receipt::record_turn_boundary(
                     connection,
                     chat_id,
-                    receipt::Boundary::End(&turn_id),
+                    receipt::Boundary::End(turn_id),
                     receipt,
                 )?
             };
-            connection.execute(
-                &format!(
+            connection
+                .prepare_cached(&format!(
                     "UPDATE chat_turns SET state = ?2, detail = ?3, problem = ?4,
                      problem_resets_at = ?5, ending = ?6,
                      ended_at = COALESCE(ended_at, ?7, {NOW}) WHERE id = ?1"
-                ),
-                params![
+                ))?
+                .execute(params![
                     turn_id,
-                    name(state)?,
+                    name(*state)?,
                     detail,
                     problem,
                     resets_at,
                     ending,
                     ended_at
-                ],
-            )?;
-            sub_agents::end_turn(connection, chat_id, &turn_id, state, ending.as_deref())?;
-            expire_interactions(connection, chat_id, Some(&turn_id))
+                ])?;
+            sub_agents::end_turn(connection, chat_id, turn_id, *state, ending.as_deref())?;
+            expire_interactions(connection, chat_id, Some(turn_id))
         }
         ChatObservation::TurnBranchPoint {
             turn_id,
             branch_point_id,
         } => {
-            require_turn(connection, chat_id, &turn_id)?;
+            require_turn(connection, chat_id, turn_id)?;
             let point = branch_point_id.trim();
             if point.is_empty() {
                 return Ok(());
             }
-            connection.execute(
-                "UPDATE chat_turns SET branch_point_id = ?3
-                 WHERE chat_id = ?1 AND id = ?2 AND (branch_point_id IS NULL OR branch_point_id != ?3)",
-                params![chat_id, turn_id, point],
-            )?;
+            connection
+                .prepare_cached(
+                    "UPDATE chat_turns SET branch_point_id = ?3
+                     WHERE chat_id = ?1 AND id = ?2 AND (branch_point_id IS NULL OR branch_point_id != ?3)",
+                )?
+                .execute(params![chat_id, turn_id, point])?;
             Ok(())
         }
         ChatObservation::CaptureAgentChanges { turn_id } => {
-            let changes = receipt::read_changes(connection, chat_id, &turn_id, true)?;
-            if receipt::incomplete(connection, chat_id, &turn_id)? {
+            let changes = receipt::read_changes(connection, chat_id, turn_id, true)?;
+            if receipt::incomplete(connection, chat_id, turn_id)? {
                 observe(
                     connection,
                     chat_id,
-                    ChatObservation::Notice {
+                    &ChatObservation::Notice {
                         notice_id: format!("{turn_id}:incomplete-attribution"),
                         text: "Ticket attribution for this Turn is incomplete because its original Workspace cutoff was unavailable.".into(),
                         from_harness: false,
@@ -3367,9 +3338,9 @@ fn observe(
             observe(
                 connection,
                 chat_id,
-                ChatObservation::Tool {
+                &ChatObservation::Tool {
                     tool_id: format!("{turn_id}:ticketd-changes"),
-                    turn_id: Some(turn_id),
+                    turn_id: Some(turn_id.clone()),
                     owner: ChatOwner::Main,
                     name: AGENT_CHANGES_RECORD_NAME.to_owned(),
                     input: serde_json::to_string(&changes)?,
@@ -3382,9 +3353,9 @@ fn observe(
         ChatObservation::SessionIdentified {
             native_session_id,
             origin,
-        } => record_session(connection, chat_id, &native_session_id, origin),
+        } => record_session(connection, chat_id, native_session_id, *origin),
         ChatObservation::EffectiveSettings { settings } => {
-            set_effective_settings(connection, chat_id, &settings)?;
+            set_effective_settings(connection, chat_id, settings)?;
             log(connection, chat_id, "chat", chat_id)?;
             Ok(())
         }
@@ -3395,26 +3366,28 @@ fn observe(
             text,
             complete,
         } => {
-            if let Some(turn_id) = &turn_id {
+            if let Some(turn_id) = turn_id {
                 require_turn(connection, chat_id, turn_id)?;
             }
-            if owned(connection, "chat_messages", chat_id, &message_id)? {
-                let updated = connection.execute(
-                    "UPDATE chat_messages SET text = ?2, complete = ?3 WHERE id = ?1 AND role = 'assistant'",
-                    params![message_id, text, complete],
-                )?;
+            if owned(connection, "chat_messages", chat_id, message_id)? {
+                let updated = connection
+                    .prepare_cached(
+                        "UPDATE chat_messages SET text = ?2, complete = ?3 WHERE id = ?1 AND role = 'assistant'",
+                    )?
+                    .execute(params![message_id, text, complete])?;
                 if updated == 0 {
                     return Err(invalid(format!(
                         "'{message_id}' is user input, not assistant text"
                     )));
                 }
-                log(connection, chat_id, "message", &message_id)?;
+                log(connection, chat_id, "message", message_id)?;
             } else {
-                let position = log(connection, chat_id, "message", &message_id)?;
-                connection.execute(
-                    "INSERT INTO chat_messages (id, chat_id, position, role, text, complete, turn_id, sub_agent_id) VALUES (?1, ?2, ?3, 'assistant', ?4, ?5, ?6, ?7)",
-                    params![message_id, chat_id, position, text, complete, turn_id, owner.column()],
-                )?;
+                let position = log(connection, chat_id, "message", message_id)?;
+                connection
+                    .prepare_cached(
+                        "INSERT INTO chat_messages (id, chat_id, position, role, text, complete, turn_id, sub_agent_id) VALUES (?1, ?2, ?3, 'assistant', ?4, ?5, ?6, ?7)",
+                    )?
+                    .execute(params![message_id, chat_id, position, text, complete, turn_id, owner.column()])?;
             }
             Ok(())
         }
@@ -3424,32 +3397,34 @@ fn observe(
             offset,
             text,
         } => {
-            require_turn(connection, chat_id, &turn_id)?;
-            if owned(connection, "chat_messages", chat_id, &message_id)? {
-                let updated = connection.execute(
-                    "UPDATE chat_messages SET text = text || ?2
-                     WHERE id = ?1 AND role = 'assistant' AND sub_agent_id IS NULL
-                     AND turn_id = ?3 AND NOT complete AND length(CAST(text AS BLOB)) = ?4",
-                    params![message_id, text, turn_id, offset],
-                )?;
+            require_turn(connection, chat_id, turn_id)?;
+            if owned(connection, "chat_messages", chat_id, message_id)? {
+                let updated = connection
+                    .prepare_cached(
+                        "UPDATE chat_messages SET text = text || ?2
+                         WHERE id = ?1 AND role = 'assistant' AND sub_agent_id IS NULL
+                         AND turn_id = ?3 AND NOT complete AND length(CAST(text AS BLOB)) = ?4",
+                    )?
+                    .execute(params![message_id, text, turn_id, offset])?;
                 if updated == 0 {
                     return Err(invalid(format!(
                         "streamed checkpoint for '{message_id}' does not follow its stored text"
                     )));
                 }
-                log(connection, chat_id, "message", &message_id)?;
+                log(connection, chat_id, "message", message_id)?;
             } else {
-                if offset != 0 {
+                if *offset != 0 {
                     return Err(invalid(format!(
                         "streamed checkpoint for '{message_id}' has no stored prefix"
                     )));
                 }
-                let position = log(connection, chat_id, "message", &message_id)?;
-                connection.execute(
-                    "INSERT INTO chat_messages (id, chat_id, position, role, text, complete, turn_id)
-                     VALUES (?1, ?2, ?3, 'assistant', ?4, 0, ?5)",
-                    params![message_id, chat_id, position, text, turn_id],
-                )?;
+                let position = log(connection, chat_id, "message", message_id)?;
+                connection
+                    .prepare_cached(
+                        "INSERT INTO chat_messages (id, chat_id, position, role, text, complete, turn_id)
+                         VALUES (?1, ?2, ?3, 'assistant', ?4, 0, ?5)",
+                    )?
+                    .execute(params![message_id, chat_id, position, text, turn_id])?;
             }
             Ok(())
         }
@@ -3462,44 +3437,46 @@ fn observe(
             state,
             output,
         } => {
-            if let Some(turn_id) = &turn_id {
+            if let Some(turn_id) = turn_id {
                 require_turn(connection, chat_id, turn_id)?;
             }
-            let (output, truncated) = match output.map(bounded) {
+            let (output, truncated) = match output.as_deref().map(bounded) {
                 Some((output, truncated)) => (Some(output), truncated),
                 None => (None, false),
             };
-            if owned(connection, "chat_tools", chat_id, &tool_id)? {
-                connection.execute(
-                    "UPDATE chat_tools SET name = ?2, input = ?3, state = ?4, output = ?5, output_truncated = ?6 WHERE id = ?1",
-                    params![tool_id, tool_name, input, name(state)?, output, truncated],
-                )?;
-                if state != ChatToolState::Running {
-                    credit::close_window(connection, &tool_id)?;
+            if owned(connection, "chat_tools", chat_id, tool_id)? {
+                connection
+                    .prepare_cached(
+                        "UPDATE chat_tools SET name = ?2, input = ?3, state = ?4, output = ?5, output_truncated = ?6 WHERE id = ?1",
+                    )?
+                    .execute(params![tool_id, tool_name, input, name(*state)?, output, truncated])?;
+                if *state != ChatToolState::Running {
+                    credit::close_window(connection, tool_id)?;
                 }
-                log(connection, chat_id, "tool", &tool_id)?;
+                log(connection, chat_id, "tool", tool_id)?;
             } else {
-                let position = log(connection, chat_id, "tool", &tool_id)?;
-                connection.execute(
-                    &format!("INSERT INTO chat_tools (id, chat_id, position, turn_id, sub_agent_id, name, input, state, output, output_truncated, started_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, {NOW})"),
-                    params![tool_id, chat_id, position, turn_id, owner.column(), tool_name, input, name(state)?, output, truncated],
-                )?;
+                let position = log(connection, chat_id, "tool", tool_id)?;
+                connection
+                    .prepare_cached(&format!(
+                        "INSERT INTO chat_tools (id, chat_id, position, turn_id, sub_agent_id, name, input, state, output, output_truncated, started_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, {NOW})"
+                    ))?
+                    .execute(params![tool_id, chat_id, position, turn_id, owner.column(), tool_name, input, name(*state)?, output, truncated])?;
             }
             Ok(())
         }
         ChatObservation::ShellStep { tool_id, writes } => {
-            credit::open_window(connection, chat_id, &tool_id, &writes)
+            credit::open_window(connection, chat_id, tool_id, writes)
         }
         ChatObservation::LinkContextRecorded {
             tool_id,
             silent_link_seq,
         } => {
-            if !owned(connection, "chat_tools", chat_id, &tool_id)? {
+            if !owned(connection, "chat_tools", chat_id, tool_id)? {
                 return Err(invalid(format!(
                     "tool '{tool_id}' was not recorded for this Chat"
                 )));
             }
-            receipt::record_context_silent_link_seq(connection, chat_id, &tool_id, silent_link_seq)
+            receipt::record_context_silent_link_seq(connection, chat_id, tool_id, *silent_link_seq)
         }
         ChatObservation::InteractionRequested {
             interaction_id,
@@ -3511,19 +3488,21 @@ fn observe(
             reason,
             tool_id,
         } => {
-            if let Some(turn_id) = &turn_id {
+            if let Some(turn_id) = turn_id {
                 require_turn(connection, chat_id, turn_id)?;
             }
-            if owned(connection, "chat_interactions", chat_id, &interaction_id)? {
+            if owned(connection, "chat_interactions", chat_id, interaction_id)? {
                 return Ok(());
             }
-            let position = log(connection, chat_id, "interaction", &interaction_id)?;
-            let reason: Option<String> =
-                reason.map(|reason| reason.chars().take(CHAT_NOTICE_LIMIT).collect());
-            connection.execute(
-                &format!("INSERT INTO chat_interactions (id, chat_id, position, turn_id, sub_agent_id, kind, native_request_id, prompt, reason, state, tool_id, asked_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', ?10, {NOW})"),
-                params![interaction_id, chat_id, position, turn_id, owner.column(), name(kind)?, native_request_id, prompt, reason, tool_id],
-            )?;
+            let position = log(connection, chat_id, "interaction", interaction_id)?;
+            let reason: Option<String> = reason
+                .as_deref()
+                .map(|reason| reason.chars().take(CHAT_NOTICE_LIMIT).collect());
+            connection
+                .prepare_cached(&format!(
+                    "INSERT INTO chat_interactions (id, chat_id, position, turn_id, sub_agent_id, kind, native_request_id, prompt, reason, state, tool_id, asked_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', ?10, {NOW})"
+                ))?
+                .execute(params![interaction_id, chat_id, position, turn_id, owner.column(), name(*kind)?, native_request_id, prompt, reason, tool_id])?;
             Ok(())
         }
         ChatObservation::SubAgentStarted {
@@ -3539,11 +3518,11 @@ fn observe(
             chat_id,
             sub_agents::Change::Started {
                 native_id,
-                parent,
-                tool_id,
-                turn_id,
-                native_run_id,
-                background,
+                parent: parent.as_deref(),
+                tool_id: tool_id.as_deref(),
+                turn_id: turn_id.as_deref(),
+                native_run_id: native_run_id.as_deref(),
+                background: *background,
                 payload,
             },
         ),
@@ -3557,9 +3536,9 @@ fn observe(
             chat_id,
             sub_agents::Change::Updated {
                 native_id,
-                native_run_id,
-                background,
-                payload,
+                native_run_id: native_run_id.as_deref(),
+                background: *background,
+                payload: payload.as_deref(),
             },
         ),
         ChatObservation::SubAgentEnded {
@@ -3574,11 +3553,11 @@ fn observe(
             chat_id,
             sub_agents::Change::Ended {
                 native_id,
-                native_run_id,
-                state,
-                stopped_by,
-                stop_reason,
-                detail,
+                native_run_id: native_run_id.as_deref(),
+                state: *state,
+                stopped_by: *stopped_by,
+                stop_reason: stop_reason.as_deref(),
+                detail: detail.as_deref(),
             },
         ),
         ChatObservation::SubAgentInputSettled {
@@ -3588,11 +3567,11 @@ fn observe(
             reply_id,
         } => {
             let accepted =
-                settle_sub_agent_input(connection, chat_id, &native_id, &attempt_id, outcome)?;
+                settle_sub_agent_input(connection, chat_id, native_id, attempt_id, outcome)?;
             if let Some(id) = reply_id {
                 crate::write_scope::save_outcome(
                     connection,
-                    &sub_agent_settlement_receipt(&id),
+                    &sub_agent_settlement_receipt(id),
                     SUB_AGENT_SETTLEMENT_REQUEST,
                     &accepted,
                 )?;
@@ -3614,14 +3593,14 @@ fn observe(
             chat_id,
             background_tasks::Change::Started {
                 native_id,
-                run_id,
-                kind,
-                owner,
-                tool_id,
-                turn_id,
-                title,
-                command,
-                output_file,
+                run_id: run_id.as_deref(),
+                kind: *kind,
+                owner: owner.as_deref(),
+                tool_id: tool_id.as_deref(),
+                turn_id: turn_id.as_deref(),
+                title: title.as_deref(),
+                command: command.as_deref(),
+                output_file: output_file.as_deref(),
             },
         ),
         ChatObservation::BackgroundTaskUpdated {
@@ -3636,11 +3615,11 @@ fn observe(
             chat_id,
             background_tasks::Change::Updated {
                 native_id,
-                run_id,
-                title,
-                summary,
-                tool_id,
-                output_file,
+                run_id: run_id.as_deref(),
+                title: title.as_deref(),
+                summary: summary.as_deref(),
+                tool_id: tool_id.as_deref(),
+                output_file: output_file.as_deref(),
             },
         ),
         ChatObservation::BackgroundTaskOutput {
@@ -3653,9 +3632,9 @@ fn observe(
             chat_id,
             background_tasks::Change::Output {
                 native_id,
-                run_id,
+                run_id: run_id.as_deref(),
                 text,
-                dropped_bytes,
+                dropped_bytes: *dropped_bytes,
             },
         ),
         ChatObservation::BackgroundTaskEnded {
@@ -3673,14 +3652,14 @@ fn observe(
             chat_id,
             background_tasks::Change::Ended {
                 native_id,
-                run_id,
-                state,
-                stopped_by,
-                stop_reason,
-                summary,
-                detail,
-                exit_code,
-                output_file,
+                run_id: run_id.as_deref(),
+                state: *state,
+                stopped_by: *stopped_by,
+                stop_reason: stop_reason.as_deref(),
+                summary: summary.as_deref(),
+                detail: detail.as_deref(),
+                exit_code: *exit_code,
+                output_file: output_file.as_deref(),
             },
         ),
         ChatObservation::InteractionResolved {
@@ -3688,22 +3667,21 @@ fn observe(
             state,
             response,
         } => {
-            if state == ChatInteractionState::Pending {
+            if *state == ChatInteractionState::Pending {
                 return Err(invalid("an interaction cannot resolve as pending"));
             }
             let current: Option<ChatInteractionState> = connection
-                .query_row(
+                .prepare_cached(
                     "SELECT state FROM chat_interactions WHERE id = ?1 AND chat_id = ?2",
-                    params![interaction_id, chat_id],
-                    |row| named(row, 0),
-                )
+                )?
+                .query_row(params![interaction_id, chat_id], |row| named(row, 0))
                 .optional()?;
             let current = current.ok_or_else(|| {
                 invalid(format!(
                     "interaction '{interaction_id}' was not recorded for this Chat"
                 ))
             })?;
-            if current == state {
+            if current == *state {
                 return Ok(());
             }
             if current != ChatInteractionState::Pending {
@@ -3712,11 +3690,12 @@ fn observe(
                     name(current)?
                 )));
             }
-            connection.execute(
-                &format!("UPDATE chat_interactions SET state = ?2, response = ?3, resolved_at = {NOW} WHERE id = ?1"),
-                params![interaction_id, name(state)?, response],
-            )?;
-            log(connection, chat_id, "interaction", &interaction_id)?;
+            connection
+                .prepare_cached(&format!(
+                    "UPDATE chat_interactions SET state = ?2, response = ?3, resolved_at = {NOW} WHERE id = ?1"
+                ))?
+                .execute(params![interaction_id, name(*state)?, response])?;
+            log(connection, chat_id, "interaction", interaction_id)?;
             Ok(())
         }
         ChatObservation::Notice {
@@ -3724,31 +3703,33 @@ fn observe(
             text,
             from_harness,
         } => {
-            if owned(connection, "chat_notices", chat_id, &notice_id)? {
+            if owned(connection, "chat_notices", chat_id, notice_id)? {
                 return Ok(());
             }
             let text: String = text.chars().take(CHAT_NOTICE_LIMIT).collect();
-            let position = log(connection, chat_id, "notice", &notice_id)?;
-            connection.execute(
-                "INSERT INTO chat_notices (id, chat_id, position, text, from_harness) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![notice_id, chat_id, position, text, from_harness],
-            )?;
+            let position = log(connection, chat_id, "notice", notice_id)?;
+            connection
+                .prepare_cached(
+                    "INSERT INTO chat_notices (id, chat_id, position, text, from_harness) VALUES (?1, ?2, ?3, ?4, ?5)",
+                )?
+                .execute(params![notice_id, chat_id, position, text, from_harness])?;
             Ok(())
         }
         ChatObservation::SubAgentsStopped { notice_id, count } => {
-            if owned(connection, "chat_notices", chat_id, &notice_id)? {
+            if owned(connection, "chat_notices", chat_id, notice_id)? {
                 return Ok(());
             }
-            let noun = if count == 1 {
+            let noun = if *count == 1 {
                 "sub-agent"
             } else {
                 "sub-agents"
             };
-            let position = log(connection, chat_id, "notice", &notice_id)?;
-            connection.execute(
-                "INSERT INTO chat_notices (id, chat_id, position, text, from_harness, sub_agents_stopped) VALUES (?1, ?2, ?3, ?4, 0, ?5)",
-                params![notice_id, chat_id, position, format!("You stopped {count} {noun}."), count],
-            )?;
+            let position = log(connection, chat_id, "notice", notice_id)?;
+            connection
+                .prepare_cached(
+                    "INSERT INTO chat_notices (id, chat_id, position, text, from_harness, sub_agents_stopped) VALUES (?1, ?2, ?3, ?4, 0, ?5)",
+                )?
+                .execute(params![notice_id, chat_id, position, format!("You stopped {count} {noun}."), count])?;
             Ok(())
         }
     }
@@ -3842,7 +3823,7 @@ pub(crate) fn set_aside_taken_over_prompt(
     observe(
         connection,
         chat_id,
-        ChatObservation::Notice {
+        &ChatObservation::Notice {
             notice_id: Uuid::new_v4().to_string(),
             text: "You took this run over.".to_owned(),
             from_harness: false,
@@ -3926,7 +3907,7 @@ fn lose_contact(
             observe(
                 connection,
                 chat_id,
-                ChatObservation::CaptureAgentChanges { turn_id: id },
+                &ChatObservation::CaptureAgentChanges { turn_id: id },
                 None,
             )?;
         }
@@ -4040,18 +4021,16 @@ fn set_effective_settings(connection: &Connection, id: &str, settings: &str) -> 
         .chars()
         .take(CHAT_EFFECTIVE_SETTINGS_LIMIT)
         .collect();
-    connection.execute(
-        "UPDATE chats SET effective_settings = ?2 WHERE id = ?1",
-        params![id, settings],
-    )?;
+    connection
+        .prepare_cached("UPDATE chats SET effective_settings = ?2 WHERE id = ?1")?
+        .execute(params![id, settings])?;
     Ok(())
 }
 
 fn set_queue_paused(connection: &Connection, id: &str, paused: bool) -> Result<(), Error> {
-    connection.execute(
-        "UPDATE chats SET queue_paused = ?2 WHERE id = ?1",
-        params![id, paused],
-    )?;
+    connection
+        .prepare_cached("UPDATE chats SET queue_paused = ?2 WHERE id = ?1")?
+        .execute(params![id, paused])?;
     if paused {
         clear_continue_at(connection, id)?;
     }
@@ -4059,10 +4038,11 @@ fn set_queue_paused(connection: &Connection, id: &str, paused: bool) -> Result<(
 }
 
 fn clear_continue_at(connection: &Connection, id: &str) -> Result<(), Error> {
-    connection.execute(
-        "UPDATE chats SET continue_at = NULL WHERE id = ?1 AND continue_at IS NOT NULL",
-        [id],
-    )?;
+    connection
+        .prepare_cached(
+            "UPDATE chats SET continue_at = NULL WHERE id = ?1 AND continue_at IS NOT NULL",
+        )?
+        .execute([id])?;
     Ok(())
 }
 
@@ -4080,7 +4060,7 @@ fn read_sub_agent_link_pairs(
     connection: &Connection,
     chat_id: &str,
 ) -> Result<Vec<(String, String)>, Error> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT sub_agent_id, ticket_id FROM chat_sub_agent_links WHERE chat_id = ?1 ORDER BY rowid",
     )?;
     let mut pairs = statement
@@ -4090,6 +4070,49 @@ fn read_sub_agent_link_pairs(
         .collect::<Result<Vec<_>, _>>()?;
     auto_link::resolve_sub_agent_links_in_memory(connection, chat_id, &mut pairs)?;
     Ok(pairs)
+}
+
+fn read_sub_agent_link_pairs_for_chats(
+    connection: &Connection,
+    chat_ids: &[&str],
+) -> Result<HashMap<String, Vec<(String, String)>>, Error> {
+    if chat_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let json = serde_json::to_string(chat_ids)?;
+    let mut by_chat: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    let mut statement = connection.prepare_cached(
+        "SELECT chat_id, sub_agent_id, ticket_id FROM chat_sub_agent_links
+         WHERE chat_id IN (SELECT value FROM json_each(?1))
+         ORDER BY chat_id, rowid",
+    )?;
+    for row in statement.query_map([&json], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })? {
+        let (chat_id, sub_agent_id, ticket_id) = row?;
+        by_chat
+            .entry(chat_id)
+            .or_default()
+            .push((sub_agent_id, ticket_id));
+    }
+    drop(statement);
+    let mut pending_stmt = connection.prepare_cached(
+        "SELECT DISTINCT chat_id FROM chat_link_observations
+         WHERE chat_id IN (SELECT value FROM json_each(?1)) AND resolved = 0",
+    )?;
+    let pending_chats: Vec<String> = pending_stmt
+        .query_map([&json], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    drop(pending_stmt);
+    for chat_id in pending_chats {
+        let pairs = by_chat.entry(chat_id.clone()).or_default();
+        auto_link::resolve_sub_agent_links_in_memory(connection, &chat_id, pairs)?;
+    }
+    Ok(by_chat)
 }
 
 fn linked_record_select(kind: ChatLinkKind) -> String {
@@ -4557,11 +4580,10 @@ impl Workspace {
     pub fn chat_latest_turn(&self, chat_id: &str) -> Result<Option<ChatTurn>, Error> {
         Ok(self
             .connection
-            .query_row(
-                &format!("{TURN} WHERE chat_id = ?1 ORDER BY position DESC LIMIT 1"),
-                [chat_id],
-                turn_from_row,
-            )
+            .prepare_cached(&format!(
+                "{TURN} WHERE chat_id = ?1 ORDER BY position DESC LIMIT 1"
+            ))?
+            .query_row([chat_id], turn_from_row)
             .optional()?)
     }
 
@@ -5982,9 +6004,21 @@ impl Workspace {
         crate::read_scope::run(&self.connection, |connection| {
             read_chat(connection, chat_id)?;
             let positions = queue_positions(connection, chat_id)?;
+            if positions.is_empty() {
+                return Ok(Vec::new());
+            }
+            let refs: Vec<(&str, &str)> = positions
+                .iter()
+                .map(|(id, _)| ("message", id.as_str()))
+                .collect();
+            let mut loaded = read_items(connection, &refs)?;
             let mut queue = Vec::with_capacity(positions.len());
             for (id, _) in positions {
-                queue.extend(read_message(connection, &id)?.filter(|message| message.queued));
+                if let Some(ChatItem::Message(message)) = loaded.remove(&("message".to_owned(), id))
+                    && message.queued
+                {
+                    queue.push(message);
+                }
             }
             Ok(queue)
         })
@@ -6058,7 +6092,7 @@ impl Workspace {
         outcome: ChatSubAgentInputOutcome,
     ) -> Result<bool, Error> {
         self.chat_write(|connection| {
-            settle_sub_agent_input(connection, chat_id, native_id, attempt_id, outcome)
+            settle_sub_agent_input(connection, chat_id, native_id, attempt_id, &outcome)
         })
     }
 
@@ -6328,7 +6362,7 @@ impl Workspace {
             if let Some(receipt) = receipt.as_deref_mut() {
                 receipt.capture_end(connection)?;
             }
-            for observation in observations {
+            for observation in &observations {
                 observe(connection, chat_id, observation, receipt.as_deref_mut())?;
             }
             auto_link::materialize_chat(connection, chat_id, false)?;
@@ -6525,7 +6559,7 @@ impl Workspace {
         ticket_id: &str,
     ) -> Result<Vec<TicketLinkedSubAgent>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            let mut statement = connection.prepare(
+            let mut statement = connection.prepare_cached(
                 "SELECT DISTINCT l.chat_id FROM chat_sub_agent_links l
                  JOIN chats c ON c.id = l.chat_id
                  WHERE c.trashed = 0 AND l.ticket_id = ?1
@@ -6539,14 +6573,22 @@ impl Workspace {
             let chat_ids = statement
                 .query_map([ticket_id], |row| row.get::<_, String>(0))?
                 .collect::<Result<Vec<_>, _>>()?;
+            drop(statement);
+            if chat_ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            let chat_refs: Vec<&str> = chat_ids.iter().map(String::as_str).collect();
+            let mut by_chat = read_sub_agent_link_pairs_for_chats(connection, &chat_refs)?;
             let mut linked = Vec::new();
             for chat_id in chat_ids {
-                for (sub_agent_id, tid) in read_sub_agent_link_pairs(connection, &chat_id)? {
-                    if tid == ticket_id {
-                        linked.push(TicketLinkedSubAgent {
-                            chat_id: chat_id.clone(),
-                            sub_agent_id,
-                        });
+                if let Some(pairs) = by_chat.remove(&chat_id) {
+                    for (sub_agent_id, tid) in pairs {
+                        if tid == ticket_id {
+                            linked.push(TicketLinkedSubAgent {
+                                chat_id: chat_id.clone(),
+                                sub_agent_id,
+                            });
+                        }
                     }
                 }
             }
@@ -6558,7 +6600,7 @@ impl Workspace {
     /// `chat_sub_agent_links` (excluding trashed Chats), including unresolved observations.
     pub fn tickets_with_running_linked_sub_agents(&self) -> Result<Vec<(String, String)>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            let mut statement = connection.prepare(
+            let mut statement = connection.prepare_cached(
                 "SELECT s.chat_id, s.native_id
                  FROM chat_sub_agents s
                  JOIN chats c ON c.id = s.chat_id
@@ -6583,14 +6625,19 @@ impl Workspace {
                     .or_default()
                     .insert(native_id);
             }
+            drop(statement);
             if running_by_chat.is_empty() {
                 return Ok(Vec::new());
             }
+            let chat_refs: Vec<&str> = running_by_chat.keys().map(String::as_str).collect();
+            let mut by_chat = read_sub_agent_link_pairs_for_chats(connection, &chat_refs)?;
             let mut ticket_ids: Vec<String> = Vec::new();
             for (chat_id, running_agents) in running_by_chat {
-                for (sub_agent_id, ticket_id) in read_sub_agent_link_pairs(connection, &chat_id)? {
-                    if running_agents.contains(&sub_agent_id) {
-                        ticket_ids.push(ticket_id);
+                if let Some(pairs) = by_chat.remove(&chat_id) {
+                    for (sub_agent_id, ticket_id) in pairs {
+                        if running_agents.contains(&sub_agent_id) {
+                            ticket_ids.push(ticket_id);
+                        }
                     }
                 }
             }
@@ -6598,7 +6645,7 @@ impl Workspace {
                 return Ok(Vec::new());
             }
             let ids = serde_json::to_string(&ticket_ids)?;
-            let mut statement = connection.prepare(
+            let mut statement = connection.prepare_cached(
                 "SELECT DISTINCT id, reference FROM tickets
                  WHERE id IN (SELECT value FROM json_each(?1))
                  ORDER BY reference",
@@ -6723,11 +6770,8 @@ impl Workspace {
     pub fn chat_silent_link_change_seq(&self, chat_id: &str) -> Result<i64, Error> {
         crate::read_scope::run(&self.connection, |connection| {
             Ok(connection
-                .query_row(
-                    "SELECT silent_link_change_seq FROM chats WHERE id = ?1",
-                    [chat_id],
-                    |row| row.get::<_, i64>(0),
-                )
+                .prepare_cached("SELECT silent_link_change_seq FROM chats WHERE id = ?1")?
+                .query_row([chat_id], |row| row.get::<_, i64>(0))
                 .optional()?
                 .unwrap_or(0))
         })
@@ -6765,11 +6809,16 @@ impl Workspace {
     ) -> Result<Option<ChatContextRecord>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
             let Some((tool_id, input, position)) = connection
-                .query_row(
+                .prepare_cached(
                     "SELECT id, input, position FROM chat_tools WHERE chat_id = ?1 AND name = ?2 ORDER BY position DESC LIMIT 1",
-                    params![chat_id, name],
-                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?)),
-                )
+                )?
+                .query_row(params![chat_id, name], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(2)?,
+                    ))
+                })
                 .optional()?
             else {
                 return Ok(None);
@@ -7003,11 +7052,8 @@ impl Workspace {
     pub fn chat_tool_output(&self, chat_id: &str, tool_id: &str) -> Result<Option<String>, Error> {
         Ok(self
             .connection
-            .query_row(
-                "SELECT output FROM chat_tools WHERE chat_id = ?1 AND id = ?2",
-                params![chat_id, tool_id],
-                |row| row.get(0),
-            )
+            .prepare_cached("SELECT output FROM chat_tools WHERE chat_id = ?1 AND id = ?2")?
+            .query_row(params![chat_id, tool_id], |row| row.get(0))
             .optional()?
             .flatten())
     }
@@ -7039,20 +7085,17 @@ impl Workspace {
     ) -> Result<ChatCatchUp, Error> {
         crate::read_scope::run(&self.connection, |transaction| {
             let trimmed_through: i64 = transaction
-                .query_row(
-                    "SELECT changes_trimmed_through FROM chats WHERE id = ?1",
-                    [chat_id],
-                    |row| row.get(0),
-                )
+                .prepare_cached("SELECT changes_trimmed_through FROM chats WHERE id = ?1")?
+                .query_row([chat_id], |row| row.get(0))
                 .optional()?
                 .ok_or_else(|| Error::ChatNotFound(chat_id.to_owned()))?;
             if after < trimmed_through || after > head(transaction)? {
                 return Ok(ChatCatchUp::Resync);
             }
-            let mut statement = transaction.prepare(
-            "SELECT kind, subject_id, MAX(sequence) AS latest FROM chat_changes
-             WHERE chat_id = ?1 AND sequence > ?2 GROUP BY kind, subject_id ORDER BY latest LIMIT ?3",
-        )?;
+            let mut statement = transaction.prepare_cached(
+                "SELECT kind, subject_id, MAX(sequence) AS latest FROM chat_changes
+                 WHERE chat_id = ?1 AND sequence > ?2 GROUP BY kind, subject_id ORDER BY latest LIMIT ?3",
+            )?;
             let mut subjects = statement
                 .query_map(params![chat_id, after, limit as i64 + 1], |row| {
                     Ok((
@@ -7078,14 +7121,26 @@ impl Workspace {
             } else {
                 read_items(transaction, &item_refs)?
             };
+            let sub_agent_ids: Vec<&str> = subjects
+                .iter()
+                .filter(|(kind, _, _)| kind == "sub_agent")
+                .map(|(_, id, _)| id.as_str())
+                .collect();
+            let mut sub_agent_map = sub_agents::read_records_by_ids(transaction, &sub_agent_ids)?;
+            let task_ids: Vec<&str> = subjects
+                .iter()
+                .filter(|(kind, _, _)| kind == "background_task")
+                .map(|(_, id, _)| id.as_str())
+                .collect();
+            let mut task_map = background_tasks::read_records_by_ids(transaction, &task_ids)?;
             let mut changes = Vec::with_capacity(subjects.len());
             for (kind, id, sequence) in subjects {
                 let record = if kind == "chat" {
                     Some(ChatRecord::Chat(read_chat(transaction, &id)?))
                 } else if kind == "sub_agent" {
-                    sub_agents::read_record(transaction, &id)?.map(ChatRecord::SubAgent)
+                    sub_agent_map.remove(&id).map(ChatRecord::SubAgent)
                 } else if kind == "background_task" {
-                    background_tasks::read_record(transaction, &id)?.map(ChatRecord::BackgroundTask)
+                    task_map.remove(&id).map(ChatRecord::BackgroundTask)
                 } else {
                     items.remove(&(kind, id)).map(ChatRecord::Item)
                 };
