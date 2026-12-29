@@ -105,8 +105,36 @@ pub(crate) const STORAGE: Storage = Storage {
                 Moves,
             )],
         },
+        Migration {
+            id: "fields.promotion-sync-fence",
+            requires: &[
+                "fields.project-placement-overrides",
+                "fields.ticket-field-options",
+            ],
+            apply: migrate_promotion_fence,
+            tables: &[
+                Table::exported("ticket_fields", "id, name, type, promotion_fence", Moves),
+                Table::exported(
+                    "ticket_field_options",
+                    "id, field_id, name, color, position, trashed, promotion_fence",
+                    Moves,
+                ),
+            ],
+        },
     ],
 };
+
+fn migrate_promotion_fence(connection: &Transaction<'_>) -> Result<(), Error> {
+    for table in ["ticket_fields", "ticket_field_options"] {
+        crate::format::add_column_if_missing(
+            connection,
+            table,
+            "promotion_fence",
+            "INTEGER NOT NULL DEFAULT 0",
+        )?;
+    }
+    Ok(())
+}
 
 fn migrate_placement_overrides(connection: &Transaction<'_>) -> Result<(), Error> {
     for (column, definition) in [
@@ -1527,7 +1555,7 @@ fn row_id(project_id: Option<&str>, field_id: &str) -> String {
     Uuid::new_v5(&Uuid::NAMESPACE_OID, name.as_bytes()).to_string()
 }
 
-pub(crate) fn project_placement_id(project_id: &str, field_id: &str) -> String {
+fn project_placement_id(project_id: &str, field_id: &str) -> String {
     row_id(Some(project_id), field_id)
 }
 
@@ -1996,6 +2024,16 @@ impl Workspace {
                 ],
             )?;
             inherit_placements(scope, &field.id, None, Some(project_id))?;
+            // A format-20 reader can still have a private placement locally.
+            // Fence its former definition and options as well as the placements.
+            scope.execute(
+                "UPDATE ticket_fields SET promotion_fence = 1 WHERE id = ?1",
+                [&field.id],
+            )?;
+            scope.execute(
+                "UPDATE ticket_field_options SET promotion_fence = 1 WHERE field_id = ?1",
+                [&field.id],
+            )?;
             list(scope, None, false)?
                 .into_iter()
                 .find(|other| other.id == field.id)

@@ -961,6 +961,11 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
                 ("types_override", Type::Text, false),
             ]
         }
+        Block::Record(SyncKind::TicketField | SyncKind::TicketFieldOption)
+            if format >= FILE_FORMAT_WITH_WORKSPACE_STATUS =>
+        {
+            &[(FIELD_PROMOTION_FENCE, Type::Flag, false)]
+        }
         Block::Record(SyncKind::Ticket) if format < FILE_FORMAT_WITH_TYPED_SOURCE => {
             SOURCE_STATE_V1
         }
@@ -1452,6 +1457,7 @@ type Labels = BTreeMap<String, String>;
 
 pub(crate) const WORKSPACE_STATUS_OWNER: &str = "workspace";
 const WORKSPACE_FIELD_OWNER: &str = "workspace";
+const FIELD_PROMOTION_FENCE: &str = "workspace_protected";
 
 fn workspace_field(fields: &Fields) -> bool {
     fields.get(WORKSPACE_FIELD_OWNER) == Some(&SyncValue::Flag(true))
@@ -1501,6 +1507,11 @@ fn write_block(
             .keys()
             .any(|field| ticket_tags::group_id(field).is_some());
     let format = match block {
+        Block::Record(SyncKind::TicketField | SyncKind::TicketFieldOption)
+            if present(fields, FIELD_PROMOTION_FENCE).is_some() =>
+        {
+            FILE_FORMAT_WITH_WORKSPACE_STATUS
+        }
         Block::Record(SyncKind::ProjectField)
             if workspace_field(fields) || project_field_overrides(fields) =>
         {
@@ -2247,6 +2258,11 @@ impl SyncRecord {
                         && fields.get(WORKSPACE_FIELD_OWNER) == Some(&SyncValue::Flag(false))
                     {
                         fields.remove(WORKSPACE_FIELD_OWNER);
+                    }
+                    if matches!(kind, SyncKind::TicketField | SyncKind::TicketFieldOption)
+                        && fields.get(FIELD_PROMOTION_FENCE) == Some(&SyncValue::Flag(false))
+                    {
+                        fields.remove(FIELD_PROMOTION_FENCE);
                     }
                     if kind == SyncKind::ProjectField
                         && fields.get("inherited") == Some(&SyncValue::Flag(false))
@@ -3121,12 +3137,14 @@ fn read_record_before_source_presentation(
             ],
         )],
         SyncKind::TicketField => &[(
-            "SELECT name, type FROM ticket_fields WHERE id = ?1",
-            &["name", "type"],
+            "SELECT name, type, CASE WHEN promotion_fence = 1 THEN 1 END FROM ticket_fields WHERE id = ?1",
+            &["name", "type", FIELD_PROMOTION_FENCE],
         )],
         SyncKind::TicketFieldOption => &[(
-            "SELECT field_id, name, color, CAST(position AS TEXT), trashed FROM ticket_field_options WHERE id = ?1",
-            &["field", "name", "color", "position", "trashed"],
+            "SELECT o.field_id, o.name, o.color, CAST(o.position AS TEXT), o.trashed,
+                    CASE WHEN o.promotion_fence = 1 OR f.promotion_fence = 1 THEN 1 END
+               FROM ticket_field_options o LEFT JOIN ticket_fields f ON f.id = o.field_id WHERE o.id = ?1",
+            &["field", "name", "color", "position", "trashed", FIELD_PROMOTION_FENCE],
         )],
         SyncKind::ProjectField => &[(
             "SELECT project_id, field_id, CAST(position AS TEXT), on_cards, trashed,
@@ -3845,6 +3863,9 @@ impl Apply<'_> {
             }
             (SyncKind::TicketField, "name" | "type")
             | (SyncKind::TicketFieldOption, "name" | "color") => put(c, table, field, id, &value)?,
+            (SyncKind::TicketField | SyncKind::TicketFieldOption, FIELD_PROMOTION_FENCE) => {
+                put(c, table, "promotion_fence", id, &flag)?;
+            }
             (SyncKind::TicketFieldOption, "field") => put(c, table, "field_id", id, &value)?,
             (SyncKind::ProjectField, "project" | WORKSPACE_FIELD_OWNER) => {
                 c.execute(
@@ -4298,6 +4319,20 @@ impl Apply<'_> {
             // Only a dormant legacy definition can acquire an owner.
             if owner != Some("") && owner != status_owner(&record.fields) {
                 return Err(bad("a status cannot change its owner"));
+            }
+        }
+        if matches!(
+            record.kind,
+            SyncKind::TicketField | SyncKind::TicketFieldOption
+        ) && present(&current.fields, FIELD_PROMOTION_FENCE).is_some()
+        {
+            if present(&record.fields, FIELD_PROMOTION_FENCE).is_none() {
+                return Err(bad(
+                    "use a newer ticketd to edit this promoted Workspace field",
+                ));
+            }
+            if current.fields.get("field") != record.fields.get("field") {
+                return Err(bad("an option of a promoted field cannot change its field"));
             }
         }
         if record.kind == SyncKind::ProjectField {
@@ -5040,7 +5075,8 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
         ).replace(
             "project_field: project field position on_cards types trashed\n",
             "project_field: project field position on_cards types trashed workspace inherited position_override cards_override types_override\n",
-        );
+        ).replace("ticket_field: name type\n", "ticket_field: name type workspace_protected\n")
+         .replace("ticket_field_option: field name color position trashed\n", "ticket_field_option: field name color position trashed workspace_protected\n");
         assert_eq!(LATEST_FILE_FORMAT, 21);
         for (format, expected) in [
             (1, FORMAT_1),

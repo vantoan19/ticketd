@@ -105,13 +105,19 @@ fn promotion_keeps_the_definition_values_and_other_project_placement() {
         .export_sync_record(SyncKind::ProjectField, source_row)
         .unwrap();
     assert!(stale.to_markdown().contains("\nformat: 1\n"));
+    let mut stale_definition = workspace
+        .export_sync_record(SyncKind::TicketField, &field)
+        .unwrap();
+    let mut stale_option = workspace
+        .export_sync_record(SyncKind::TicketFieldOption, &print)
+        .unwrap();
     workspace
         .add_workspace_field("Due date", FieldType::Date, false, &[], None)
         .unwrap();
     workspace
         .move_project_field(project, &field, StatusPlace::Before("Due date"))
         .unwrap();
-    add(workspace, &other, "Notes", FieldType::Text);
+    let unrelated = add(workspace, &other, "Notes", FieldType::Text);
     workspace
         .add_existing_project_field(
             &other,
@@ -156,6 +162,30 @@ fn promotion_keeps_the_definition_values_and_other_project_placement() {
         .to_markdown();
     assert!(protected.contains("\nformat: 21\n"), "{protected}");
     assert!(protected.contains("\ninherited: true\n"), "{protected}");
+    for legacy in [&mut stale_definition, &mut stale_option] {
+        assert!(legacy.to_markdown().contains("\nformat: 1\n"));
+        let newer = workspace
+            .export_sync_record(legacy.kind, &legacy.id)
+            .unwrap()
+            .to_markdown();
+        assert!(newer.contains("\nformat: 21\n"), "{newer}");
+        legacy
+            .fields
+            .insert("name".into(), SyncValue::Text("Stale rename".into()));
+        assert!(workspace.apply_sync_record(legacy).is_err());
+    }
+    assert!(
+        workspace
+            .export_sync_record(SyncKind::TicketField, &unrelated)
+            .unwrap()
+            .to_markdown()
+            .contains("\nformat: 1\n")
+    );
+    assert_eq!(workspace.workspace_fields().unwrap()[0].name, "Channel");
+    assert_eq!(
+        workspace.workspace_fields().unwrap()[0].options[0].name,
+        "Print"
+    );
     let inherited = workspace
         .project_fields(&other)
         .unwrap()
@@ -182,6 +212,27 @@ fn promotion_keeps_the_definition_values_and_other_project_placement() {
         )
         .unwrap();
     assert_eq!(unlinked.fields[0].value["id"], print);
+    let old_compatible = workspace
+        .export_sync_record(SyncKind::Ticket, &original_project_ticket.id)
+        .unwrap()
+        .to_markdown();
+    assert!(
+        old_compatible.contains("\nformat: 20\n"),
+        "{old_compatible}"
+    );
+    let mut unrelated_edit = SyncRecord::parse(&old_compatible).unwrap();
+    unrelated_edit.fields.insert(
+        "title".into(),
+        SyncValue::Text("Book the brochure print".into()),
+    );
+    workspace.apply_sync_record(&unrelated_edit).unwrap();
+    assert_eq!(
+        workspace
+            .show_ticket(&original_project_ticket.reference)
+            .unwrap()
+            .fields,
+        original_project_ticket.fields
+    );
     let mut all = TicketFilter::default();
     workspace
         .filter_field(&mut all, "Channel", "Print")
@@ -273,7 +324,8 @@ fn a_late_private_placement_never_revives_a_deleted_promoted_field() {
         .id;
     desk.create_ticket_tag_group("Type", &["bug".into()])
         .unwrap();
-    let field = add(desk, &source, "Area", FieldType::Text);
+    let field = add(desk, &source, "Area", FieldType::Single);
+    let studio = option(desk, &source, "Area", "Studio");
     settle(&mut devices);
     let laptop = &mut devices.workspaces[1];
     laptop
@@ -294,6 +346,13 @@ fn a_late_private_placement_never_revives_a_deleted_promoted_field() {
         .delete_workspace_field(&field)
         .unwrap();
     settle(&mut devices);
+    for key in [
+        RemoteKey::new(RemoteKind::TicketField, &field),
+        RemoteKey::new(RemoteKind::TicketFieldOption, &studio),
+    ] {
+        let published = String::from_utf8(devices.desks.file(&key).1).unwrap();
+        assert!(published.contains("\nformat: 21\n"), "{published}");
+    }
     let desk = &mut devices.workspaces[0];
     assert!(desk.workspace_fields().unwrap().is_empty());
     assert!(desk.project_fields(&late).unwrap().is_empty());

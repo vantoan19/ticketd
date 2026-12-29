@@ -66,7 +66,9 @@ fn the_workspace_field_migration_keeps_old_placements_and_values_dormant_or_priv
         .filter(|step| {
             !matches!(
                 step.id,
-                "fields.workspace-placement" | "fields.project-placement-overrides"
+                "fields.workspace-placement"
+                    | "fields.project-placement-overrides"
+                    | "fields.promotion-sync-fence"
             )
         })
         .map(|step| step.id.to_owned())
