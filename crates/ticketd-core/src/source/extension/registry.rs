@@ -312,10 +312,11 @@ impl Manifest {
     }
 
     fn read_package(folder: &Path, bundled: bool) -> Result<Self, SourceError> {
-        let manifest: Self = serde_json::from_slice(
-            &read_limited(&folder.join(MANIFEST), MANIFEST_LIMIT).map_err(storage_error)?,
-        )
-        .map_err(|error| SourceError::Protocol(format!("invalid {MANIFEST}: {error}")))?;
+        let bytes = read_limited(&folder.join(MANIFEST), MANIFEST_LIMIT).map_err(|error| {
+            SourceError::Protocol(format!("could not read {MANIFEST}: {error}"))
+        })?;
+        let manifest: Self = serde_json::from_slice(&bytes)
+            .map_err(|error| SourceError::Protocol(format!("invalid {MANIFEST}: {error}")))?;
         manifest.validate()?;
         // Reserve IDs when registering a folder, not in validate(): older
         // registrations still need to load, even after a name becomes reserved.
