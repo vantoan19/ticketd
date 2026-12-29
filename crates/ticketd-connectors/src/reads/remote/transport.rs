@@ -273,7 +273,7 @@ impl StreamableHttpClient for GuardedClient {
 /// The only capability for one approved tool POST. The workspace fence
 /// encloses the first poll and is dropped before returning Pending.
 pub(in crate::reads) type FirstEffect =
-    Box<dyn FnOnce(&mut dyn FnMut()) -> Result<(), ReadError> + Send>;
+    Box<dyn FnMut(&mut dyn FnMut()) -> Result<(), ReadError> + Send>;
 
 pub(in crate::reads) struct WriteDispatch {
     tool: String,
@@ -308,7 +308,7 @@ impl WriteDispatch {
             .first_effect
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let effect = match std::mem::replace(&mut *state, DispatchState::Started) {
+        let mut effect = match std::mem::replace(&mut *state, DispatchState::Started) {
             DispatchState::Waiting(effect) => effect,
             previous => {
                 *state = previous;

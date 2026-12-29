@@ -73,7 +73,7 @@ mod target;
 pub use command::{CommandPublication, PublicationCaller, PublicationCommand, PublicationStart};
 
 pub(super) type PublicationFence = Arc<
-    dyn Fn(Option<(&rmcp::model::Tool, &str)>, &mut dyn FnMut()) -> Result<(), SourceError>
+    dyn Fn(Option<(&rmcp::model::Tool, &str)>, &mut dyn FnMut() -> bool) -> Result<(), SourceError>
         + Send
         + Sync,
 >;

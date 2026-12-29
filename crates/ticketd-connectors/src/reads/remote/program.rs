@@ -116,12 +116,11 @@ impl RemoteRead {
                 call.input.clone(),
                 Instant::now() + READ_DEADLINE,
                 move |live, send| {
-                    let result = authorization.while_current(|| {
-                        check_shape(adapter.as_ref(), live, &shape)?;
-                        credentials.check_current().map_err(credential_error)?;
-                        send();
-                        Ok(())
-                    }).and_then(|result| result);
+                    let result = check_shape(adapter.as_ref(), live, &shape).and_then(|()| {
+                        authorization.while_connected(&credentials, || {
+                            send();
+                        })
+                    });
                     store_error(&failure, result)
                 },
             ) => response,
@@ -174,6 +173,7 @@ impl RemoteRead {
         let adapter = self.adapter.clone();
         let fail = Arc::new(Mutex::new(None));
         let failure = Arc::clone(&fail);
+        let mut effect = effect;
         let response = program
             .call_guarded(
                 self.adapter.wire_tool(tool).to_owned(),
@@ -181,7 +181,9 @@ impl RemoteRead {
                 Instant::now() + READ_DEADLINE,
                 move |live, send| {
                     let result =
-                        check_shape(adapter.as_ref(), live, &shape).and_then(|()| effect(send));
+                        check_shape(adapter.as_ref(), live, &shape).and_then(|()| {
+                            effect(&mut || { send(); })
+                        });
                     store_error(&failure, result)
                 },
             )

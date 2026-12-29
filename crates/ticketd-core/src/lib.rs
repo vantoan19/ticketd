@@ -271,6 +271,7 @@ pub use ticket_tag_moves::{
     TicketTagMoveConflict, TicketTagMoveDestination, TicketTagMovePreview, TicketTagMoveTag,
 };
 mod write_scope;
+mod dispatch;
 pub use plans::{
     Plan, PlanContext, PlanContextDependency, PlanContextDocument, PlanContextFile,
     PlanContextHeader, PlanContextTicket, PlanContextUpdate, PlanCountOutcome, PlanCounts,

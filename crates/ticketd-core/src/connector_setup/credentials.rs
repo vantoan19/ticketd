@@ -21,7 +21,7 @@ pub(super) mod oauth;
 
 const RETRY_LATER: ConnectorCredentialError =
     ConnectorCredentialError::NotNow("Could not renew the browser sign-in. Try again shortly.");
-const BINDING_UNAVAILABLE: ConnectorCredentialError =
+pub(crate) const BINDING_UNAVAILABLE: ConnectorCredentialError =
     ConnectorCredentialError::NotNow("Could not read the saved connection. Try again.");
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -239,6 +239,33 @@ impl ConnectorCredentials {
         db.busy_timeout(Duration::ZERO)
             .map_err(|_| BINDING_UNAVAILABLE)?;
         self.check_on(&db)
+    }
+
+    /// Guard setup and diagnostic requests which do not have tool policy.
+    pub fn dispatch_current<T>(
+        &self,
+        effect: impl FnOnce() -> T,
+    ) -> Result<T, ConnectorCredentialError> {
+        let lock =
+            crate::workspace_lock::lock_file(&self.workspace).map_err(|_| BINDING_UNAVAILABLE)?;
+        fs2::FileExt::try_lock_shared(&lock).map_err(|_| BINDING_UNAVAILABLE)?;
+        let db = Connection::open_with_flags(&self.workspace, OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map_err(|_| BINDING_UNAVAILABLE)?;
+        db.busy_timeout(Duration::from_millis(100))
+            .map_err(|_| BINDING_UNAVAILABLE)?;
+        let mut binding = Ok(());
+        let dispatched = crate::dispatch::with_current(
+            &db,
+            |db| {
+                binding = self.check_on(db);
+                Ok(binding.is_ok())
+            },
+            effect,
+        );
+        binding?;
+        dispatched
+            .map_err(|_| BINDING_UNAVAILABLE)?
+            .ok_or(BINDING_UNAVAILABLE)
     }
 
     /// Validate inside an existing database fence without opening a second connection.

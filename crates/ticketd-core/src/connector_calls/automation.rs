@@ -271,14 +271,11 @@ impl Workspace {
         key: &ConnectorToolKey,
         effect: impl FnOnce() -> T,
     ) -> Result<Option<T>, Error> {
-        let mut dispatched = None;
-        let checked = self.chat_write(|db| {
-            if allowed(db, chat, run, agent, key)? {
-                dispatched = Some(effect());
-            }
-            Ok(())
-        });
-        dispatched.map_or_else(|| checked.map(|()| None), |reply| Ok(Some(reply)))
+        crate::dispatch::with_current(
+            &self.connection,
+            |db| allowed(db, chat, run, agent, key),
+            effect,
+        )
     }
 }
 

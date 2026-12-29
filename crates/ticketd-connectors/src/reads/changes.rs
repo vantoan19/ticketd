@@ -632,10 +632,11 @@ impl ReadBroker {
                         let kind = call.review.kind;
                         let first_permit = permit.clone();
                         let store = store.clone();
-                        let first_effect = move |effect: &mut dyn FnMut()| {
+                        let mut claimed = false;
+                        let mut first_effect = move |effect: &mut dyn FnMut()| {
                             let mut workspace = store().map_err(|_| claim_error())?;
                             first_permit.check()?;
-                            if !workspace
+                            if !claimed && !workspace
                                 .claim_connector_change(&call, &approval, asked_person, || {
                                     first_permit.check().is_ok()
                                 })
@@ -654,6 +655,7 @@ impl ReadBroker {
                                     }
                                 }));
                             }
+                            claimed = true;
                             let approval = asked_person.then_some(&approval);
                             let comparison = comparison_key.as_ref();
                             let effect = || first_permit.while_current(effect);

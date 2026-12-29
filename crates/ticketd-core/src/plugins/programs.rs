@@ -139,7 +139,7 @@ impl Program {
         name: impl Into<String>,
         input: JsonObject,
         deadline: Instant,
-        check: impl FnOnce(&Tool) -> Result<(), String> + Send + 'static,
+        mut check: impl FnMut(&Tool) -> Result<(), String> + Send + 'static,
     ) -> Result<Answer, Fault> {
         self.call_guarded(name, input, deadline, move |tool, send| {
             check(tool)?;
@@ -156,7 +156,7 @@ impl Program {
         name: impl Into<String>,
         input: JsonObject,
         deadline: Instant,
-        check: impl FnOnce(&Tool, &mut dyn FnMut()) -> Result<(), String> + Send + 'static,
+        check: impl FnMut(&Tool, &mut dyn FnMut() -> bool) -> Result<(), String> + Send + 'static,
     ) -> Result<Answer, Fault> {
         let _activity = Activity::begin(&self.0);
         if !self.0.wire.alive() || Instant::now() >= deadline {
@@ -223,7 +223,7 @@ impl Program {
         name: impl Into<String>,
         input: JsonObject,
         deadline: Instant,
-        check: impl FnOnce(&Tool) -> Result<(), String> + Send + 'static,
+        check: impl FnMut(&Tool) -> Result<(), String> + Send + 'static,
     ) -> Result<Answer, Fault> {
         let program = self.clone();
         let name = name.into();

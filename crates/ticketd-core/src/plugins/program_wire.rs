@@ -3,11 +3,12 @@ use std::{
     fs::File,
     future::{Future, poll_fn},
     io,
+    pin::Pin,
     sync::{
         Arc, Mutex, OnceLock, RwLock,
         atomic::{AtomicBool, Ordering},
     },
-    task::Poll,
+    task::{Context, Poll, Waker},
     time::{Duration, Instant},
 };
 
@@ -25,8 +26,9 @@ use rmcp::{
 };
 use ticketd_process::OwnedChild;
 use tokio::{
+    io::AsyncWrite,
     process::{ChildStdin, ChildStdout},
-    sync::{Mutex as AsyncMutex, Notify},
+    sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard},
 };
 use uuid::Uuid;
 
@@ -34,7 +36,7 @@ use super::Fault;
 
 const DISPATCH_MARK: &str = "dev.ticketd/dispatch";
 
-type Check = Box<dyn FnOnce(&Tool, &mut dyn FnMut()) -> Result<(), String> + Send>;
+type Check = Box<dyn FnMut(&Tool, &mut dyn FnMut() -> bool) -> Result<(), String> + Send>;
 
 pub(super) struct PendingCall {
     id: String,
@@ -52,12 +54,17 @@ impl PendingCall {
     // same lock. A cancelled caller cannot report "not sent" while a writer
     // still has a permit to start sending.
     pub(super) fn cancel_before_write(&self) -> bool {
-        self.gate
+        let removed = self.gate
             .calls
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .remove(&self.id)
-            .is_some_and(|call| !call.sent)
+            .remove(&self.id);
+        removed.is_some_and(|mut call| {
+            if let Some(waiter) = call.waiter.take() {
+                waiter.wake();
+            }
+            !call.sent
+        })
     }
 
     pub(super) fn params(&self, name: String, input: JsonObject) -> CallToolRequestParams {
@@ -76,6 +83,7 @@ struct Admitted {
     deadline: Instant,
     sent: bool,
     check: Option<Check>,
+    waiter: Option<Waker>,
 }
 
 #[derive(Default)]
@@ -207,6 +215,7 @@ impl Wire {
                     deadline,
                     sent: false,
                     check: Some(check),
+                    waiter: None,
                 },
             );
         Ok(PendingCall {
@@ -215,57 +224,194 @@ impl Wire {
         })
     }
 
-    fn authorize(&self, id: &str, mut write: impl FnMut()) -> io::Result<()> {
+    fn poll_first_write(
+        &self,
+        id: &str,
+        cx: &mut Context<'_>,
+        write: impl FnOnce(&mut Context<'_>) -> Poll<io::Result<usize>>,
+    ) -> Poll<io::Result<usize>> {
         let cancelled = || io::Error::other("the call was cancelled before writing");
-        let (tool, check, deadline) = {
+        let (tool, mut check, deadline) = {
             let mut calls = self.calls.lock().unwrap_or_else(|error| error.into_inner());
             let entry = calls.get_mut(id).ok_or_else(cancelled)?;
             let check = entry.check.take().ok_or_else(cancelled)?;
             (entry.tool.clone(), check, entry.deadline)
         };
-        // Scanning the approved package can take time. Keep the shared
-        // approval lease through the first poll, but take it before entering
-        // the caller's permission guards.
+        // Scan the approved package before entering the caller's permission guards.
         let _approval = (Instant::now() < deadline)
             .then(|| (self.approved)())
             .flatten()
             .ok_or_else(cancelled)?;
-        let mut sent = false;
-        // This callback encloses the first pipe poll in the caller's original
-        // authorization. No Workspace or stop guard remains across an await.
-        check(&tool, &mut || {
-            if sent || Instant::now() >= deadline {
-                return;
-            }
+        let mut write = Some(write);
+        let mut result = None;
+        let checked = check(&tool, &mut || {
             let mut calls = self.calls.lock().unwrap_or_else(|error| error.into_inner());
             let Some(entry) = calls.get_mut(id) else {
-                return;
+                return false;
             };
             let catalogue = self
                 .catalogue
                 .read()
                 .unwrap_or_else(|error| error.into_inner());
-            if self.alive()
-                && catalogue
+            if !self.alive()
+                || !catalogue
                     .tools
                     .as_ref()
                     .is_some_and(|tools| tools.contains(&entry.tool))
-                && Instant::now() < deadline
+                || Instant::now() >= deadline
             {
-                sent = true;
-                entry.sent = true;
-                write();
+                return false;
             }
+            let Some(write) = write.take() else {
+                return entry.sent;
+            };
+            let written = write(cx);
+            entry.sent = matches!(written, Poll::Ready(Ok(count)) if count > 0);
+            if written.is_pending() {
+                entry.waiter = Some(cx.waker().clone());
+            }
+            result = Some(written);
+            entry.sent
+        });
+        // Preserve progress even if the caller reports a concurrent stop.
+        if let Some(Poll::Ready(Ok(count))) = &result
+            && *count > 0
+        {
+            return Poll::Ready(Ok(*count));
+        }
+        checked.map_err(io::Error::other)?;
+        match result {
+            Some(Poll::Pending) => {
+                let mut calls = self.calls.lock().unwrap_or_else(|error| error.into_inner());
+                if let Some(entry) = calls.get_mut(id) {
+                    entry.check = Some(check);
+                    Poll::Pending
+                } else {
+                    Poll::Ready(Err(cancelled()))
+                }
+            }
+            Some(Poll::Ready(Ok(0))) => Poll::Ready(Err(write_zero())),
+            Some(Poll::Ready(result)) => Poll::Ready(result),
+            None => Poll::Ready(Err(cancelled())),
+        }
+    }
+}
+
+fn write_zero() -> io::Error {
+    io::Error::new(io::ErrorKind::WriteZero, "the program pipe accepted no bytes")
+}
+
+fn disconnected() -> io::Error {
+    io::Error::new(io::ErrorKind::NotConnected, "the program pipe is closed")
+}
+
+type SharedStdin = Arc<AsyncMutex<Option<ChildStdin>>>;
+type StdinGuard = OwnedMutexGuard<Option<ChildStdin>>;
+
+// The SDK uses this writer for protocol error replies emitted by receive().
+// Share stdin with ordinary senders so the two cannot interleave frames.
+struct ErrorWriter {
+    stdin: SharedStdin,
+    acquiring: Option<Pin<Box<dyn Future<Output = StdinGuard> + Send>>>,
+    frame: Option<StdinGuard>,
+}
+
+impl ErrorWriter {
+    fn writer(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<&mut Option<ChildStdin>>> {
+        if self.frame.is_none() {
+            let acquiring = self
+                .acquiring
+                .get_or_insert_with(|| Box::pin(Arc::clone(&self.stdin).lock_owned()));
+            self.frame = Some(std::task::ready!(acquiring.as_mut().poll(cx)));
+            self.acquiring = None;
+        }
+        Poll::Ready(self.frame.as_deref_mut().ok_or_else(disconnected))
+    }
+
+}
+
+impl AsyncWrite for ErrorWriter {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let writer = std::task::ready!(self.writer(cx))?;
+        let result = std::task::ready!(Pin::new(writer.as_mut().ok_or_else(disconnected)?)
+            .poll_write(cx, bytes));
+        match result {
+            Ok(0) if !bytes.is_empty() => {
+                writer.take();
+                Poll::Ready(Err(write_zero()))
+            }
+            Err(error) => {
+                writer.take();
+                Poll::Ready(Err(error))
+            }
+            Ok(count) => Poll::Ready(Ok(count)),
+        }
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        if let Some(frame) = self.frame.as_mut() {
+            let stdin = frame.as_mut().ok_or_else(disconnected)?;
+            std::task::ready!(Pin::new(stdin).poll_flush(cx))?;
+            self.frame = None;
+        }
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        std::task::ready!(self.writer(cx))?.take();
+        self.frame = None;
+        Poll::Ready(Ok(()))
+    }
+}
+
+struct Frame {
+    stdin: StdinGuard,
+    bytes: Vec<u8>,
+    offset: usize,
+}
+
+impl Drop for Frame {
+    fn drop(&mut self) {
+        if self.offset != 0 && self.offset != self.bytes.len() {
+            // Never append an unrelated frame after an abandoned prefix.
+            self.stdin.take();
+        }
+    }
+}
+
+impl Frame {
+    async fn send(mut self, gate: &Wire, tool_id: Option<&str>) -> io::Result<()> {
+        poll_fn(|cx| {
+            while self.offset < self.bytes.len() {
+                let stdin = self.stdin.as_mut().ok_or_else(disconnected)?;
+                let bytes = &self.bytes[self.offset..];
+                let mut write = |cx: &mut Context<'_>| Pin::new(&mut *stdin).poll_write(cx, bytes);
+                let written = match (self.offset, tool_id) {
+                    (0, Some(id)) => {
+                        tokio::task::block_in_place(|| gate.poll_first_write(id, cx, write))
+                    }
+                    _ => write(cx),
+                };
+                let count = std::task::ready!(written)?;
+                if count == 0 {
+                    return Poll::Ready(Err(write_zero()));
+                }
+                self.offset += count;
+            }
+            Pin::new(self.stdin.as_mut().ok_or_else(disconnected)?).poll_flush(cx)
         })
-        .map_err(io::Error::other)?;
-        if sent { Ok(()) } else { Err(cancelled()) }
+        .await
     }
 }
 
 struct CheckedPipes {
-    pipes: AsyncRwTransport<RoleClient, ChildStdout, ChildStdin>,
+    pipes: AsyncRwTransport<RoleClient, ChildStdout, ErrorWriter>,
     gate: Arc<Wire>,
-    order: Arc<AsyncMutex<()>>,
+    stdin: SharedStdin,
 }
 
 impl Transport<RoleClient> for CheckedPipes {
@@ -289,32 +435,20 @@ impl Transport<RoleClient> for CheckedPipes {
             },
             _ => None,
         };
-        // AsyncRwTransport obtains the pipe on first poll, so no content has
-        // been written while the per-call permit is checked.
-        let write = self.pipes.send(item);
+        let stdin = Arc::clone(&self.stdin);
         let gate = Arc::clone(&self.gate);
-        let order = Arc::clone(&self.order);
         async move {
-            let _order = order.lock().await;
-            let Some(tool_id) = tool_id else {
-                return write.await;
-            };
-            let tool_id = tool_id.ok_or_else(|| io::Error::other("missing tool call permit"))?;
-            let mut write = std::pin::pin!(write);
-            let mut first = true;
-            poll_fn(|cx| {
-                if !first {
-                    return write.as_mut().poll(cx);
-                }
-                first = false;
-                let mut result = None;
-                let authorized = tokio::task::block_in_place(|| {
-                    gate.authorize(&tool_id, || {
-                        result = Some(write.as_mut().poll(cx));
-                    })
-                });
-                result.unwrap_or(Poll::Ready(authorized))
-            })
+            let tool_id = tool_id
+                .map(|id| id.ok_or_else(|| io::Error::other("missing tool call permit")))
+                .transpose()?;
+            let mut bytes = serde_json::to_vec(&item).map_err(io::Error::other)?;
+            bytes.push(b'\n');
+            Frame {
+                stdin: stdin.lock_owned().await,
+                bytes,
+                offset: 0,
+            }
+            .send(&gate, tool_id.as_deref())
             .await
         }
     }
@@ -367,12 +501,20 @@ pub(super) async fn connect(
             preferred_versions: vec![ProtocolVersion::V_2026_07_28],
         },
     };
+    let stdin = Arc::new(AsyncMutex::new(Some(stdin)));
     client
         .serve_with_lifecycle(
             CheckedPipes {
-                pipes: AsyncRwTransport::new(stdout, stdin),
+                pipes: AsyncRwTransport::new(
+                    stdout,
+                    ErrorWriter {
+                        stdin: Arc::clone(&stdin),
+                        acquiring: None,
+                        frame: None,
+                    },
+                ),
                 gate,
-                order: Arc::default(),
+                stdin,
             },
             lifecycle,
         )
@@ -490,10 +632,17 @@ mod tests {
             .unwrap();
 
         let mut wrote = false;
-        let result = wire.authorize(&pending.id, || wrote = true);
+        let result = wire.poll_first_write(
+            &pending.id,
+            &mut Context::from_waker(Waker::noop()),
+            |_| {
+                wrote = true;
+                Poll::Ready(Ok(1))
+            },
+        );
 
         assert!(approval_started.load(Ordering::Acquire));
-        assert!(result.is_err());
+        assert!(matches!(result, Poll::Ready(Err(_))));
         assert!(!wrote);
     }
 }

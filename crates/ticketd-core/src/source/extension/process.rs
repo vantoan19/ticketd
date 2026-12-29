@@ -289,11 +289,18 @@ impl Process {
         while sent < frame.len() {
             // write is cancellation-safe: a deadline before its first
             // successful write proves that this request was never sent.
+            let committed = publishing && sent > 0;
             let written = tokio::select! {
                 biased;
-                fault = control.canceled(false) => return Err(fault),
+                fault = control.canceled(false), if !committed => return Err(fault),
                 _ = sleep_until(deadline) => Err(Fault::Timeout),
-                written = write_request(stdin, &frame[sent..], approval, deadline, fence.filter(|_| sent == 0)) => written,
+                written = write_request(
+                    stdin,
+                    &frame[sent..],
+                    approval.filter(|_| !committed),
+                    deadline,
+                    fence.filter(|_| sent == 0),
+                ) => written,
                 _ = watch_for_exit(&mut self.child, &mut polls) => return Err(Fault::Crash),
             };
             let length = match written {
@@ -515,16 +522,22 @@ pub(super) async fn write_request(
         }
 
         // A single poll hands off only what stdin can accept now. Give up the
-        // approval lock before waiting for readiness or a response, and
-        // recheck it before handing off any more bytes.
+        // approval lock before waiting for readiness or a response.
         let mut written = None;
         let mut write = || {
-            written =
-                Some(Pin::new(&mut *stdin).poll_write(&mut Context::from_waker(&waker), bytes));
+            if Instant::now() >= deadline {
+                return false;
+            }
+            let result = Pin::new(&mut *stdin).poll_write(&mut Context::from_waker(&waker), bytes);
+            let accepted = matches!(result, Poll::Ready(Ok(count)) if count > 0);
+            written = Some(result);
+            accepted
         };
         match fence {
             Some(fence) => fence(None, &mut write).map_err(Fault::Approval)?,
-            None => write(),
+            None => {
+                write();
+            }
         }
         let written = written.ok_or(Fault::NotSent)?;
         drop(lock);
