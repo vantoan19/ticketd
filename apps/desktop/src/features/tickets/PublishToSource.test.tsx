@@ -1116,6 +1116,42 @@ test("publication notices show the saved destination label instead of its UUID",
   expect(panel.textContent).not.toContain(destination);
 });
 
+test("Publish again continues the reviewed plugin attempt without opening another form", async () => {
+  const original = attempt({ provider: "orbit", destination: "web" });
+  reviewAnswers(
+    review({
+      attempt: original,
+      provider_name: "Orbit",
+      connection_id: "orbit",
+      actions: [
+        {
+          kind: "repeat",
+          available: true,
+          label: "Publish again",
+          detail: "Orbit can recognize the original attempt.",
+        },
+      ],
+    }),
+  );
+  const refresh = vi.fn(async () => {});
+  render(
+    <PublicationNotice
+      ticket={ticket({ publication: original })}
+      refresh={refresh}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Publish again" }));
+  await waitFor(() => expect(refresh).toHaveBeenCalled());
+  expect(bridge.invoke).toHaveBeenCalledWith("resolve_publication", {
+    reference: original.reference,
+    resolution: { kind: "repeat", attempt_id: original.id },
+    acceptDifferentContent: false,
+  });
+  expect(bridge.invoke.mock.calls.map(([command]) => command)).not.toContain(
+    "preview_publication",
+  );
+});
+
 test("publishing again previews the original connection and destination without creating an issue", async () => {
   const original = attempt({ destination: "acme/platform" });
   bridge.invoke.mockImplementation(async (command: string) => {

@@ -156,7 +156,8 @@ export function ReviewBody({
           : undefined,
       );
     } catch (reason) {
-      // The attempt is unchanged: show why, keep the review open.
+      // A failed repeat can spend the only repeat permission.
+      if (resolution.kind === "repeat") checkAgain();
       const failure = toFailure(reason);
       if (failure.code === "publication_different_content")
         setDifferent({
@@ -200,7 +201,17 @@ export function ReviewBody({
   const name = review.provider_name;
   const known = review.attempt.issue;
   const attach = review.actions.find((a) => a.kind === "attach");
-  const notCreated = review.actions.find((a) => a.kind === "not_created");
+  const retry = review.actions.find(
+    (a) => a.kind === "not_created" || a.kind === "repeat",
+  );
+  function retryPublication() {
+    if (!retry?.available || review.attempt.id !== attempt.id) return;
+    void resolve(
+      retry.kind === "repeat"
+        ? { kind: "repeat", attempt_id: attempt.id }
+        : { kind: "not_created" },
+    );
+  }
   const resolutionError = error && (
     <p className="publication-error" role="alert">
       {error.title}. {error.sentence}
@@ -309,10 +320,10 @@ export function ReviewBody({
           <Button
             variant="paper"
             size="compact"
-            disabled={busy || !notCreated?.available}
-            title={notCreated?.detail}
+            disabled={busy || !retry?.available}
+            title={retry?.detail}
             aria-describedby={`publication-retry-${attempt.id}`}
-            onClick={() => void resolve({ kind: "not_created" })}
+            onClick={retryPublication}
           >
             Publish again
           </Button>
@@ -321,7 +332,7 @@ export function ReviewBody({
           id={`publication-retry-${attempt.id}`}
           className="publication-detail"
         >
-          {notCreated?.detail ??
+          {retry?.detail ??
             "Publish again unlocks once a check finds no matching issue."}
         </p>
         {linking && (
@@ -531,17 +542,22 @@ export function ReviewBody({
       {attach && !attach.available && (
         <p className="publication-detail">{attach.detail}</p>
       )}
-      {notCreated && (
-        <section aria-label="Nothing was created" className="publication-field">
+      {retry && (
+        <section
+          aria-label={
+            retry.kind === "repeat" ? retry.label : "Nothing was created"
+          }
+          className="publication-field"
+        >
           <Button
             type="button"
             variant="outline"
-            disabled={busy || !notCreated.available}
-            onClick={() => void resolve({ kind: "not_created" })}
+            disabled={busy || !retry.available}
+            onClick={retryPublication}
           >
-            {notCreated.label}
+            {retry.label}
           </Button>
-          <p className="publication-detail">{notCreated.detail}</p>
+          <p className="publication-detail">{retry.detail}</p>
         </section>
       )}
       {resolutionError}

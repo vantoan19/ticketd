@@ -59,7 +59,7 @@ export const publicationReviewSchema = lazySchema(() =>
     note: z.string(),
     actions: z.array(
       z.object({
-        kind: z.enum(["attach", "not_created"]),
+        kind: z.enum(["attach", "not_created", "repeat"]),
         available: z.boolean(),
         label: z.string(),
         detail: z.string(),
@@ -79,7 +79,9 @@ export const publicationReviewSchema = lazySchema(() =>
 export type PublicationReview = z.infer<typeof publicationReviewSchema>;
 
 export type PublicationResolution =
-  { kind: "attach"; issue: string | null } | { kind: "not_created" };
+  | { kind: "attach"; issue: string | null }
+  | { kind: "not_created" }
+  | { kind: "repeat"; attempt_id: string };
 
 /** What a person confirmed when settling; unknown fields default to no. */
 export type ResolveConfirmation = {
