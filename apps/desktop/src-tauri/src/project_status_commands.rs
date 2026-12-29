@@ -3,8 +3,10 @@
 
 use crate::{BridgeFailure, open_workspace};
 use ticketd_core::{
-    ProjectStatusColumn, ProjectStatusEdit, ProjectStatusRemovalPreview, ProjectStatuses,
-    RemovedProjectStatus, Status, StatusChange, StatusChangePreview, StatusPlace, TicketTagColor,
+    ProjectStatusColumn, ProjectStatusEdit, ProjectStatusRemovalPreview, ProjectStatusSource,
+    ProjectStatusSourceChange, ProjectStatusSourceOutcome, ProjectStatusSourcePreview,
+    ProjectStatuses, RemovedProjectStatus, Status, StatusChange, StatusChangePreview, StatusPlace,
+    TicketTagColor,
 };
 
 fn place<'a>(before: &'a Option<String>, after: &'a Option<String>) -> Option<StatusPlace<'a>> {
@@ -125,6 +127,34 @@ fn undo_workspace_status_removal(
 }
 
 #[tauri::command]
+fn preview_project_status_source(
+    project_id: String,
+    source: ProjectStatusSource,
+) -> Result<ProjectStatusSourcePreview, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.preview_project_status_source(&project_id, source))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn change_project_status_source(
+    project_id: String,
+    source: ProjectStatusSource,
+    preview: ProjectStatusSourcePreview,
+) -> Result<ProjectStatusSourceOutcome, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| w.change_project_status_source(&project_id, source, &preview))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn undo_project_status_source(change: ProjectStatusSourceChange) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| w.undo_project_status_source(&change))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
 fn project_statuses(project_id: String) -> Result<ProjectStatuses, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.project_statuses(&project_id))
@@ -224,6 +254,9 @@ command_family![
     delete_workspace_status: blocking,
     undo_workspace_status_removal: blocking,
     project_statuses: blocking,
+    preview_project_status_source: blocking,
+    change_project_status_source: blocking,
+    undo_project_status_source: blocking,
     add_project_status: blocking,
     edit_project_status: blocking,
     move_project_status: blocking,

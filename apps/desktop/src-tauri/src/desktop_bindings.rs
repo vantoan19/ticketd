@@ -77,6 +77,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::TicketSort,
         core::ProjectStatusColumn,
         core::ProjectStatusSource,
+        core::ProjectStatusSourceOutcome,
         core::ProjectFieldColumn,
         core::ProjectFieldOverride,
         core::FieldOption,
