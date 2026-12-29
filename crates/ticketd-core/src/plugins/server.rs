@@ -72,7 +72,7 @@ impl ProgramDescriptor {
     }
 }
 
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct SignInField {
     pub key: String,
     pub title: String,
