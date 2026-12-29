@@ -193,6 +193,31 @@ test.each(["All tickets", "No project"])(
   },
 );
 
+test.each(["Project tickets", "All tickets"])(
+  "a name collision identifies both fields when filtering and sorting %s",
+  async (scope) => {
+    workspaceColumns = [field("shared-date", "PUBLISH DATE", "date")];
+    if (scope === "Project tickets") await openProject();
+    else {
+      render(<App />);
+      await settle(0);
+    }
+    await chooseFilter("Publish date · Press kit", "This week");
+    await settle();
+    expect(lastFilter().fields).toEqual([
+      {
+        field: "publish",
+        conditions: [{ is: "this_week", value: String(weekStart()) }],
+      },
+    ]);
+    await chooseSort("PUBLISH DATE · Workspace");
+    expect(lastFilter().sort).toEqual({
+      by: "shared-date",
+      descending: false,
+    });
+  },
+);
+
 test("sorting by a field ends each row with its value, empty as a dash", async () => {
   await openProject();
   expect(lastFilter()).not.toHaveProperty("sort");

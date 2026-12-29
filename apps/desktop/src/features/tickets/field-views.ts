@@ -56,6 +56,7 @@ export function listFields(
       workspace.some(({ type }) => type === "agent")
         ? common.filter(({ id }) => id !== AGENT)
         : common,
+      inView.length === 1 ? inView[0]?.name : "Projects",
     ),
   );
 }

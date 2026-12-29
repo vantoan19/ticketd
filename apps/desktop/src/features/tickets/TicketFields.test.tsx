@@ -185,6 +185,36 @@ test("a Project keeps Workspace fields and shows one Agent using its local prese
   ).toBeTruthy();
 });
 
+test("offline name collisions distinguish both ticket properties and save by ID", async () => {
+  const change = saves();
+  const shared = def("shared-area", "Area", {
+    on_cards: true,
+    workspace: true,
+  });
+  const local = {
+    ...projects[0]!,
+    fields: [
+      def("local-area", "AREA", { on_cards: true }),
+      def("unique", "Brief", { on_cards: true }),
+    ],
+  };
+  render(
+    <WorkspaceFieldColumns value={[shared]}>
+      {line(ticketWith({ fields: [] }), [local])}
+    </WorkspaceFieldColumns>,
+  );
+  expect(row("Area · Workspace: Empty")).toBeTruthy();
+  expect(row("Brief: Empty")).toBeTruthy();
+  fireEvent.click(row("AREA · Marketing: Empty"));
+  const input = screen.getByRole("textbox", { name: "AREA · Marketing" });
+  fireEvent.change(input, { target: { value: "Print" } });
+  await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
+  expect(change).toHaveBeenLastCalledWith("T-KQ1", {
+    fields: { "local-area": "Print" },
+    expected_fields: { "local-area": null },
+  });
+});
+
 test("Properties follow the Project's order and type limits and show values kept from an excluded Workspace field", () => {
   const workspace: ProjectField[] = [
     { ...def("area", "Area"), position: 10, on_cards: true },
