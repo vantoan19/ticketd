@@ -16,7 +16,7 @@ mod notion;
 pub use notion::{NotionTool, notion_tool};
 mod shared_linear;
 pub(crate) use shared_linear::{linear_publication_enabled, linear_publication_tool_on};
-mod storage;
+pub(crate) mod storage;
 
 use credentials::StoredBrowserGrant;
 pub use credentials::oauth::{BrowserRevocation, secure_browser_endpoint};
@@ -75,10 +75,14 @@ impl ConnectorId {
     pub fn from_plugin(folder: &crate::plugins::Folder, server: &str) -> Option<Self> {
         let entry = folder.servers.iter().find(|entry| entry.name == server)?;
         Some(Self(Cow::Owned(format!(
-            "plugin:{}:{}",
-            folder.name.replace('.', "-"),
+            "{}{}",
+            Self::plugin_prefix(&folder.name),
             entry.name
         ))))
+    }
+
+    pub(crate) fn plugin_prefix(name: &str) -> String {
+        format!("plugin:{}:", name.replace('.', "-"))
     }
 
     pub fn as_str(&self) -> &str {

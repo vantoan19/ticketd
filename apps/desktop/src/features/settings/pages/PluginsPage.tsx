@@ -439,6 +439,20 @@ export function PluginsPage({
             }
             setFolderAttempt((count) => count + 1);
           }}
+          onRemoved={() => {
+            setFolderDirectory((current) =>
+              current && "folders" in current
+                ? {
+                    folders: current.folders.filter(
+                      (folder) =>
+                        folder.folder.name !== pluginDetail.folder.name,
+                    ),
+                  }
+                : current,
+            );
+            setFolderDetail(null);
+            setFolderAttempt((count) => count + 1);
+          }}
           onBack={() => {
             setFolderDetail(null);
             requestAnimationFrame(() => folderOpener.current?.focus());
@@ -664,9 +678,11 @@ function InstalledPluginRow({
       }
       title={plugin.folder.display_name}
       description={
-        plugin.changes_pending
-          ? "Stopped · Review changes"
-          : pluginByline(plugin.folder)
+        plugin.removal_pending
+          ? "Removal pending"
+          : plugin.changes_pending
+            ? "Stopped · Review changes"
+            : pluginByline(plugin.folder)
       }
       detail={plugin.folder.servers
         .flatMap(({ name, tickets }) =>

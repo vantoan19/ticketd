@@ -115,32 +115,15 @@ impl Store {
     // Writers serialize package changes with the registry lock. Keep approval
     // locking separate so readers don't wait on probing or package cleanup.
     pub(crate) fn lock_approvals(&self, exclusive: bool) -> io::Result<File> {
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(self.folder.join(".approvals.lock"))?;
-        let deadline = Instant::now() + APPROVAL_LOCK_LIMIT;
-        loop {
-            let result = if exclusive {
-                FileExt::try_lock_exclusive(&file)
-            } else {
-                FileExt::try_lock_shared(&file)
-            };
-            match result {
-                Ok(()) => return Ok(file),
-                Err(error)
-                    if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() =>
-                {
-                    if Instant::now() >= deadline {
-                        return Err(io::ErrorKind::TimedOut.into());
-                    }
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                Err(error) => return Err(error),
-            }
-        }
+        lock_file(&self.folder.join(".approvals.lock"), exclusive)
+    }
+
+    pub(super) fn lock_programs(&self, id: &str, exclusive: bool) -> io::Result<File> {
+        lock_file(&self.program_lock_path(id), exclusive)
+    }
+
+    pub(super) fn program_lock_path(&self, id: &str) -> PathBuf {
+        self.folder.join(format!(".running-{id}.lock"))
     }
 
     /// The caller holds the registry lock. If any record is ambiguous, leave
@@ -197,6 +180,33 @@ impl Store {
             if installed == legacy {
                 remove_package(&legacy);
             }
+        }
+    }
+}
+
+fn lock_file(path: &Path, exclusive: bool) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)?;
+    let deadline = Instant::now() + APPROVAL_LOCK_LIMIT;
+    loop {
+        let result = if exclusive {
+            FileExt::try_lock_exclusive(&file)
+        } else {
+            FileExt::try_lock_shared(&file)
+        };
+        match result {
+            Ok(()) => return Ok(file),
+            Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
+                if Instant::now() >= deadline {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => return Err(error),
         }
     }
 }

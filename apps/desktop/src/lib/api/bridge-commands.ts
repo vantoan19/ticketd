@@ -421,6 +421,8 @@ export type BridgeCommand =
   | "plugin_folder_develop"
   | "plugin_folder_prepare"
   | "plugin_folder_prepare_update"
+  | "plugin_folder_preview_removal"
+  | "plugin_folder_remove"
   | "plugin_source_connector_sign_in"
   | "prepare_plugin_connector_browser"
   | "preview_chat_workflow_guide"

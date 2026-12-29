@@ -7,6 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -378,4 +379,78 @@ test("a stopped plugin starts review on Cancel and displays only the changes", a
   expect(invoke).toHaveBeenCalledWith("plugin_folder_approve", {
     id: "review-update",
   });
+});
+
+test("removal starts on Cancel, lists impacts, and removes only after confirmation", async () => {
+  const user = userEvent.setup();
+  const preview = {
+    name: directory.folder.name,
+    approval: "approval-one",
+    agents: [{ id: "weekly", name: "Weekly summary" }],
+    tickets: 12,
+  };
+  let installed = true;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "list_plugin_connectors":
+        return [];
+      case "list_plugin_folders":
+        return installed ? [directory] : [];
+      case "plugin_folder_preview_removal":
+        return preview;
+      case "plugin_folder_remove":
+        installed = false;
+        return undefined;
+      default:
+        throw new Error(command);
+    }
+  });
+
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  (await screen.findByRole("button", { name: "Open Harbor" })).focus();
+  await user.keyboard("{Enter}");
+  const remove = screen.getByRole("button", { name: "Remove plugin…" });
+  remove.focus();
+  await user.keyboard("{Enter}");
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Remove Harbor?" }),
+  );
+  expect(await dialog.findByText("Weekly summary")).toBeTruthy();
+  expect(dialog.getByText("12 tickets stay")).toBeTruthy();
+  expect(dialog.getByText(/folder stays where it is/)).toBeTruthy();
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      dialog.getByRole("button", { name: "Cancel" }),
+    ),
+  );
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(invoke).not.toHaveBeenCalledWith(
+    "plugin_folder_remove",
+    expect.anything(),
+  );
+
+  remove.focus();
+  await user.keyboard("{Enter}");
+  const reopened = within(
+    await screen.findByRole("dialog", { name: "Remove Harbor?" }),
+  );
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      reopened.getByRole("button", { name: "Cancel" }),
+    ),
+  );
+  await user.tab();
+  expect(document.activeElement).toBe(
+    reopened.getByRole("button", { name: "Remove plugin" }),
+  );
+  await user.keyboard("{Enter}");
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("plugin_folder_remove", {
+      confirmation: preview,
+    }),
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Open Harbor" })).toBeNull(),
+  );
 });

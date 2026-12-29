@@ -59,6 +59,7 @@ const installedSchema = lazySchema(() =>
     revision: z.string(),
     development: z.boolean().default(false),
     changes_pending: z.boolean().default(false),
+    removal_pending: z.boolean().default(false),
   }),
 );
 const previewSchema = lazySchema(() =>
@@ -96,6 +97,17 @@ export type PluginFolderServer = PluginFolder["servers"][number];
 export type InstalledPlugin = z.infer<typeof installedSchema>;
 export type PluginFolderPreview = z.infer<typeof previewSchema>;
 
+const removalSchema = lazySchema(() =>
+  z.object({
+    name: z.string(),
+    approval: z.string(),
+    agents: z.array(z.object({ id: z.string(), name: z.string() })),
+    tickets: z.number().int().nonnegative(),
+  }),
+);
+
+export type PluginRemoval = z.infer<typeof removalSchema>;
+
 export const pluginFoldersClient = {
   choose() {
     return open({
@@ -124,6 +136,14 @@ export const pluginFoldersClient = {
   },
   async approve(id: string) {
     return installedSchema.parse(await invoke("plugin_folder_approve", { id }));
+  },
+  async previewRemoval(name: string) {
+    return removalSchema.parse(
+      await invoke("plugin_folder_preview_removal", { name }),
+    );
+  },
+  async remove(confirmation: PluginRemoval) {
+    await invoke("plugin_folder_remove", { confirmation });
   },
   async cancel(id: string) {
     await invoke("plugin_folder_cancel", { id });

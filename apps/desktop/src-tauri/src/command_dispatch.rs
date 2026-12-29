@@ -175,6 +175,8 @@ pub(crate) fn window_may_call(label: &str, command: &str) -> bool {
             | "plugin_folder_develop"
             | "plugin_folder_approve"
             | "plugin_folder_cancel"
+            | "plugin_folder_preview_removal"
+            | "plugin_folder_remove"
             | "list_plugin_connectors"
             | "list_connector_tool_settings"
             | "choose_connector_tool_settings"
@@ -374,12 +376,14 @@ mod tests {
     }
 
     #[test]
-    fn only_the_main_window_can_receive_or_answer_extension_requests() {
+    fn only_the_main_window_can_review_and_change_extension_approvals() {
         for command in [
             "source_extension_pending",
             "source_extension_prepare",
             "source_extension_add",
             "source_extension_cancel",
+            "plugin_folder_preview_removal",
+            "plugin_folder_remove",
         ] {
             assert!(window_may_call("main", command));
             assert!(!window_may_call("quick-capture", command));

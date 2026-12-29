@@ -5,6 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::Error;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -50,6 +51,7 @@ pub struct ApprovedPlugin {
     pub revision: String,
     pub development: bool,
     pub changes_pending: bool,
+    pub removal_pending: bool,
     #[serde(skip)]
     connection_fingerprints: BTreeMap<String, [u8; 32]>,
     #[serde(skip)]
@@ -87,6 +89,10 @@ struct Record {
     development: bool,
     #[serde(default)]
     connection_fingerprints: BTreeMap<String, [u8; 32]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    removing: Option<Folder>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ticket_providers: Vec<String>,
     #[serde(default)]
     tool_changes: BTreeMap<String, ToolChanges>,
 }
@@ -168,6 +174,9 @@ impl PluginRegistry {
         let registry = self.approved.registry_dir()?;
         let _approval = self.approved.lock_approvals(false)?;
         let record = self.read_record(&id)?;
+        if record.removing.is_some() {
+            return Err(removal_pending().into());
+        }
         let before = self.read_copy(&registry, &id, false)?;
         if before.folder.name != name {
             return Err(FolderError::Refused("The plugin is unavailable.".into()));
@@ -216,6 +225,9 @@ impl PluginRegistry {
         let id = folder.name.replace('.', "-");
         let previous = if let Some(generation) = replacing {
             let previous = self.read_record(&id)?;
+            if previous.removing.is_some() {
+                return Err(removal_pending().into());
+            }
             if previous.package != generation {
                 return Err(
                     io::Error::other("The approval changed. Review the update again.").into(),
@@ -236,8 +248,18 @@ impl PluginRegistry {
         }
         let registry = self.approved.registry_dir()?;
         let _approval = self.approved.lock_approvals(true)?;
+        let mut ticket_providers = previous
+            .as_ref()
+            .map_or_else(Vec::new, |record| record.ticket_providers.clone());
+        if let Some(previous) = &previous {
+            let old = self.read_copy(&registry, &id, false)?;
+            add_ticket_providers(&mut ticket_providers, &old.folder);
+        }
+        add_ticket_providers(&mut ticket_providers, &folder);
         let mut record = Record {
             package: Uuid::new_v4(),
+            removing: None,
+            ticket_providers,
             origin: copy.source().to_owned(),
             revision,
             warnings: folder.warnings.clone(),
@@ -292,6 +314,7 @@ impl PluginRegistry {
             development: record.development,
             changes_pending,
             connection_fingerprints: record.connection_fingerprints,
+            removal_pending: false,
             tool_changes: record.tool_changes,
             generation: record.package,
         })
@@ -300,7 +323,7 @@ impl PluginRegistry {
     pub fn look(&self) -> Result<Vec<ApprovedPlugin>, FolderError> {
         let plugins = self.list()?;
         for plugin in &plugins {
-            if plugin.changes_pending {
+            if plugin.changes_pending && !plugin.removal_pending {
                 self.end_plugin_wait(&plugin.folder.name);
             }
         }
@@ -313,6 +336,9 @@ impl PluginRegistry {
         let registry = self.approved.registry_dir()?;
         let approval = self.approved.lock_approvals(true)?;
         let mut record = self.read_record(&id)?;
+        if record.removing.is_some() {
+            return Err(removal_pending().into());
+        }
         let before = self.read_copy(&registry, &id, false)?;
         if before.folder.name != name {
             return Err(FolderError::Refused("The plugin is unavailable.".into()));
@@ -326,6 +352,77 @@ impl PluginRegistry {
         drop(approval);
         self.end_plugin_wait(name);
         Ok(updated)
+    }
+
+    pub(super) fn removal_snapshot(
+        &self,
+        name: &str,
+    ) -> Result<(ApprovedPlugin, Vec<String>), Error> {
+        let id = checked_id(name).map_err(removal_error)?;
+        let registry = self.approved.registry_dir().map_err(removal_error)?;
+        let _approval = self.approved.lock_approvals(false).map_err(removal_error)?;
+        self.read_for_removal(&registry, &id, name)
+            .map(|(plugin, record)| (plugin, record.ticket_providers))
+    }
+
+    fn read_for_removal(
+        &self,
+        registry: &Path,
+        id: &str,
+        name: &str,
+    ) -> Result<(ApprovedPlugin, Record), Error> {
+        let mut record = self.read_record(id).map_err(removal_error)?;
+        let plugin = self.read_copy(registry, id, false).map_err(removal_error)?;
+        if plugin.folder.name != name {
+            return Err(Error::Chat("The plugin is unavailable.".into()));
+        }
+        add_ticket_providers(&mut record.ticket_providers, &plugin.folder);
+        Ok((plugin, record))
+    }
+
+    pub(super) fn remove(
+        &self,
+        name: &str,
+        confirm: impl FnOnce(&ApprovedPlugin, &[String]) -> Result<(), Error>,
+        unlink: impl FnOnce(&[String]) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let id = checked_id(name).map_err(removal_error)?;
+        // Keep this name reserved through all cleanup. An update or add must
+        // never race the delete of the name-based data folder.
+        let _registry = self.extensions.lock_registry().map_err(removal_error)?;
+        let registry = self.approved.registry_dir().map_err(removal_error)?;
+        let approval = self.approved.lock_approvals(true).map_err(removal_error)?;
+        let (plugin, mut record) = self.read_for_removal(&registry, &id, name)?;
+        confirm(&plugin, &record.ticket_providers)?;
+        if record.removing.is_none() {
+            record.removing = Some(plugin.folder);
+            self.write_record(&id, &record).map_err(removal_error)?;
+        }
+        // Program shutdown and key writers may need the approval lock.
+        drop(approval);
+        self.end_for_removal(name).map_err(removal_error)?;
+        // Launches in another ticketd process observe revocation and release
+        // this lease only after their owned program has stopped.
+        let programs = self.approved.lock_programs(&id, true).map_err(|error| {
+            if error.kind() == io::ErrorKind::TimedOut {
+                removal_error("The plugin's programs are still stopping. Try removing it again.")
+            } else {
+                removal_error(error)
+            }
+        })?;
+        drop(programs);
+        remove_if_present(fs::remove_file(self.approved.program_lock_path(&id)))
+            .map_err(removal_error)?;
+        unlink(&record.ticket_providers)?;
+        self.remove_program_data(name).map_err(removal_error)?;
+        let _approval = self.approved.lock_approvals(true).map_err(removal_error)?;
+        remove_if_present(fs::remove_file(pause_marker(&registry, record.package)))
+            .map_err(removal_error)?;
+        remove_if_present(fs::remove_dir_all(
+            registry.join(record.package.to_string()),
+        ))
+        .map_err(removal_error)?;
+        self.approved.remove_record(&id).map_err(removal_error)
     }
 
     pub fn with_current<T>(
@@ -422,7 +519,7 @@ impl PluginRegistry {
         plugin: &str,
         server: &str,
         revision: &str,
-    ) -> Result<(ApprovedPlugin, ProgramDescriptor, File, PathBuf), StartError> {
+    ) -> Result<(ApprovedPlugin, ProgramDescriptor, File, File, PathBuf), StartError> {
         let id = plugin.replace('.', "-");
         if !valid_plugin_id(&id) {
             return Err(StartError::NotApproved);
@@ -444,9 +541,13 @@ impl PluginRegistry {
             .and_then(ServerEntry::program)
             .cloned()
             .ok_or(StartError::MissingServer)?;
+        let running = self
+            .approved
+            .lock_programs(&id, false)
+            .map_err(|_| StartError::NotApproved)?;
         let data = super::program_launch::data_folder(&registry, &id)
             .map_err(|_| StartError::NotStarted("The plugin data folder is unavailable.".into()))?;
-        Ok((approved, descriptor, approval, data))
+        Ok((approved, descriptor, approval, running, data))
     }
 
     fn read_program_record(
@@ -576,7 +677,7 @@ impl PluginRegistry {
             .read_record(&id)
             .map_err(|_| StartError::NotApproved)?;
         let record: Record = serde_json::from_slice(&bytes).map_err(|_| StartError::NotApproved)?;
-        if record.revision != revision {
+        if record.revision != revision || record.removing.is_some() {
             return Err(StartError::NotApproved);
         }
         Ok(record)
@@ -591,8 +692,11 @@ impl PluginRegistry {
         let registry = self.approved.registry_dir()?;
         let parent = registry.join("plugin-data");
         let data = parent.join(id);
-        if !data.try_exists()? {
-            return Ok(());
+        match data.symlink_metadata() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            result => {
+                result?;
+            }
         }
         if data.canonicalize()? != data {
             return Err(io::Error::other("The plugin data folder was moved or replaced.").into());
@@ -634,6 +738,9 @@ impl PluginRegistry {
     // even if the folder is subsequently restored before somebody reviews it.
     // Callers hold the approval lock, so a marker cannot race a new generation.
     fn paused(&self, registry: &Path, record: &Record) -> bool {
+        if record.removing.is_some() {
+            return true;
+        }
         let marker = pause_marker(registry, record.package);
         if !record.development && !matches!(marker.try_exists(), Ok(false)) {
             return true;
@@ -681,7 +788,9 @@ impl PluginRegistry {
                 io::Error::other("Review the plugin changes in Settings → Plugins.").into(),
             );
         }
-        let folder = if changes_pending {
+        let folder = if let Some(folder) = &record.removing {
+            folder.clone()
+        } else if changes_pending {
             if let Some(expected) = record.review {
                 let bytes = fs::read(package.join("review.json"))?;
                 let hash: [u8; 32] = Sha256::digest(&bytes).into();
@@ -710,6 +819,7 @@ impl PluginRegistry {
             development: record.development,
             changes_pending,
             connection_fingerprints: record.connection_fingerprints,
+            removal_pending: record.removing.is_some(),
             tool_changes: record.tool_changes,
             generation: record.package,
         })
@@ -752,6 +862,33 @@ fn connection_fingerprint(server: &ServerEntry) -> [u8; 32] {
         field(setting.header().unwrap_or_default().as_bytes());
     }
     digest.finalize().into()
+}
+
+fn add_ticket_providers(providers: &mut Vec<String>, folder: &Folder) {
+    for tickets in folder
+        .servers
+        .iter()
+        .filter_map(|entry| entry.tickets.as_ref())
+    {
+        if !providers.contains(&tickets.id) {
+            providers.push(tickets.id.clone());
+        }
+    }
+}
+
+fn removal_pending() -> io::Error {
+    io::Error::other("Finish removing this plugin in Settings → Plugins.")
+}
+
+fn removal_error(error: impl std::fmt::Display) -> Error {
+    Error::Chat(format!("Could not remove the plugin. {error}"))
+}
+
+fn remove_if_present(result: io::Result<()>) -> io::Result<()> {
+    match result {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
 }
 
 fn pause_marker(registry: &Path, generation: Uuid) -> PathBuf {

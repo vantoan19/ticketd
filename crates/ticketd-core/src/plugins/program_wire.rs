@@ -78,7 +78,7 @@ struct Catalogue {
 }
 
 pub(super) struct Wire {
-    child: Mutex<Option<OwnedChild>>,
+    child: Mutex<Option<(OwnedChild, File)>>,
     approved: Box<dyn Fn() -> Option<File> + Send + Sync>,
     catalogue: RwLock<Catalogue>,
     calls: Mutex<HashMap<String, Admitted>>,
@@ -90,10 +90,11 @@ pub(super) struct Wire {
 impl Wire {
     pub(super) fn new(
         child: OwnedChild,
+        running: File,
         approved: Box<dyn Fn() -> Option<File> + Send + Sync>,
     ) -> Self {
         Self {
-            child: Mutex::new(Some(child)),
+            child: Mutex::new(Some((child, running))),
             approved,
             catalogue: RwLock::default(),
             calls: Mutex::default(),
@@ -103,6 +104,10 @@ impl Wire {
         }
     }
 
+    pub(super) fn approval_current(&self) -> bool {
+        (self.approved)().is_some()
+    }
+
     pub(super) fn alive(&self) -> bool {
         !self.stopped.load(Ordering::Acquire)
             && self
@@ -110,10 +115,10 @@ impl Wire {
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .as_mut()
-                .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
+                .is_some_and(|(child, _)| matches!(child.try_wait(), Ok(None)))
     }
 
-    pub(super) fn take_child(&self) -> Option<OwnedChild> {
+    fn take_child(&self) -> Option<(OwnedChild, File)> {
         self.child
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -403,7 +408,7 @@ pub(super) async fn list_tools(peer: &Peer<RoleClient>) -> io::Result<Vec<Tool>>
 
 pub(super) async fn shutdown(line: Option<Line>, wire: &Wire) {
     wire.stopped.store(true, Ordering::Release);
-    let Some(mut child) = wire.take_child() else {
+    let Some((mut child, running)) = wire.take_child() else {
         return;
     };
     let stop = async {
@@ -419,4 +424,6 @@ pub(super) async fn shutdown(line: Option<Line>, wire: &Wire) {
         }
     };
     let _ = tokio::time::timeout(Duration::from_secs(6), stop).await;
+    drop(child);
+    drop(running);
 }
