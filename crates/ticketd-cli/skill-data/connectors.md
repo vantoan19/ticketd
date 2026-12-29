@@ -2,7 +2,7 @@
 
 Run these commands by the name `ticketd` in a live Chat while ticketd desktop
 is open. The development connector provides synthetic notes in development
-builds. Use discovery to see what this app can read.
+builds. Use discovery to see which tools this app supports.
 
 ```sh
 ticketd connector tools
@@ -23,9 +23,15 @@ network connection, ask to run the same command outside its sandbox.
 The command prints its call ID to standard error before waiting. If your
 harness backgrounds or ends the command, or the command prints `waiting`,
 use that ID with `ticketd connector result ID`. Picking up a result never
-runs the tool again. A result belongs to its original Chat and remains
-available while the app is open, subject to memory limits. An identical call in the same turn can reuse its result.
-Use `--again` only when you intend to request a fresh read.
+runs the tool again. A result belongs to its original Chat. Read answers are
+available while the app is open, subject to memory limits. An identical call
+in the same turn can reuse its result.
+
+The development connector's `update_note` changes a synthetic note. A reused
+change reports that the command sent nothing. Use `--again` only when you
+intend another call. A `not_made` result establishes that the tool sent no
+change. A `not_confirmed` result means the service might have applied it.
+Inspect the item before proposing any further change there.
 
 If a result includes `more`, pass that number as `--from` with the same ID to
 read the next page. Check `state` before using the answer. A `truncated` flag

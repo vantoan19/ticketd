@@ -2678,7 +2678,8 @@ fn steps_while(
         ChatToolState::Unknown => "unknown",
     };
     let base = Step { state, ..base };
-    if tool.name == ticketd_core::connector_calls::STEP_RECORD
+    let connector_change = tool.name == ticketd_core::connector_calls::CHANGE_STEP_RECORD;
+    if (connector_change || tool.name == ticketd_core::connector_calls::STEP_RECORD)
         && tool.id.starts_with("ticketd:connector:")
         && let Ok(record) =
             serde_json::from_str::<ticketd_core::connector_calls::CallStep>(&tool.input)
@@ -2688,7 +2689,7 @@ fn steps_while(
             target: record.target.clone(),
             targets: Vec::new(),
             result: record.why.clone(),
-            ticketd: Some(vec![chat_ticketd::connector_read(record)]),
+            ticketd: Some(vec![chat_ticketd::connector_call(record, connector_change)]),
             ..base
         }];
     }
