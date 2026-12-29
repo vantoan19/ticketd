@@ -146,11 +146,26 @@ See [Ticket sources](/docs/concepts/ticket-sources) or run `ticketd skills get s
 
 ## Plugins
 
-Run `ticketd plugin check FOLDER` to inspect a folder's root `plugin.json` and `mcp.json` files. Both use Agent Plugins 1.1.0. A server can use just the standard fields. To declare ticketd sign-in fields, hosts, tools or a ticket source, use `signIn`, `hosts`, `tools` or `tickets` in that server's `extensions["dev.ticketd"]` object.
+| Command                         | What it does                                                                        |
+| ------------------------------- | ----------------------------------------------------------------------------------- |
+| `plugin add FOLDER`             | Open the folder for approval in the desktop app.                                    |
+| `plugin check ./FOLDER`         | Check local manifests. For an approved folder, run the installed check.             |
+| `plugin check NAME`             | Check the installed Plugin named in `plugin.json` using the open desktop app.       |
+| `connector tools [WORDS]`       | Discover Connector tools and their input schemas from a ticketd Chat or Automation. |
+| `connector call CONNECTOR TOOL` | Call a tool, using `--set=KEY=VALUE` or `--input FILE` for arguments.               |
+| `connector result CALL_ID`      | Retrieve the result of a call. Pass `--from OFFSET` to request the next page.       |
 
-The check prints a JSON summary with the plugin name, its usable servers and any warnings. Sign-in fields are reported by name. Invalid server entries are named in the warnings and usable siblings are still reported. An invalid plugin manifest, a name conflict or a folder with no usable servers produces an error on stderr and a nonzero exit status.
+For an unadded folder, `plugin check` prints a JSON summary with the Plugin name,
+usable servers and warnings. A folder with an invalid manifest, a name conflict or
+no usable servers returns a nonzero exit status. The static check reads the local
+files without opening the Workspace database, starting a program or contacting
+an MCP server.
 
-This is a static check of local files. You can run it with the desktop closed, without installing the folder, starting a program, contacting an MCP server or opening the Workspace database.
+For an installed Plugin, the JSON object contains `plugin` and `findings`.
+Each finding has `connector`, `tool` (a name or null), `state` and `message`.
+A `fix` finding gives a nonzero exit status. The check can run reads through
+a saved connection. It skips writes. See [Check an installed Plugin](/docs/plugins/author#check-an-installed-plugin)
+and the [Plugin format](/docs/plugins/format).
 
 ## Duplicates [#duplicates]
 
