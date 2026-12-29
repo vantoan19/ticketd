@@ -134,6 +134,8 @@ function plainCause(
       return "Unlock this computer’s keychain and try again.";
     case "connector_changed":
       return "This connector changed while you were using it. Open Plugins again to check its sign-in.";
+    case "connector_damaged":
+      return "ticketd couldn’t read the saved connection. Its sign-in is unavailable.";
     case "not_configured":
       return "Configure the source before using it.";
     case "extension_crash_limit":
@@ -197,6 +199,7 @@ function nextStep(code: ReportedFailureCode): FailureDescription["action"] {
     case "connector_changed":
       return "reload";
     case "unrecognized":
+    case "connector_damaged":
     case "extension_shutdown_unconfirmed":
     case "extension_registration_changed":
     case "not_configured":

@@ -84,6 +84,7 @@ export const failureCodes = [
   "keychain_unavailable",
   "keychain_locked",
   "connector_changed",
+  "connector_damaged",
   "failed",
 ] as const;
 export type FailureCode = (typeof failureCodes)[number];
