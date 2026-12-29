@@ -993,6 +993,9 @@ button.chat-steps:hover .chat-step-command {
   background: var(--surface);
   box-shadow: var(--shadow-border-base);
 }
+.chat-activity > [data-request="question"] {
+  box-shadow: 0 0 0 1px var(--input);
+}
 [data-wait-card].ui-notice {
   border-radius: var(--radius-panel);
   background: var(--surface);
@@ -1140,8 +1143,16 @@ button.chat-steps:hover .chat-step-command {
   color: var(--primary-foreground);
 }
 [data-request="question"]
-  .chat-option:is(:focus-visible, :focus-within):not([aria-disabled="true"]) {
-  background: var(--recessed);
+  .chat-option:is(:hover, :focus-visible, :has(> .ui-input:focus-visible)):not(
+    [aria-disabled="true"]
+  ),
+[data-request="question"]
+  .chat-option
+  > :is(
+    [data-slot="button-key-hint"],
+    .chat-option-marker:not([data-checked])
+  ) {
+  background: var(--chat-selection);
 }
 .chat-option[data-answer-field] {
   cursor: text;
@@ -1163,12 +1174,6 @@ button.chat-steps:hover .chat-step-command {
 .chat-question-asker .ui-record-link {
   font-size: inherit;
   line-height: inherit;
-}
-.chat-question-progress .ui-button[data-variant="secondary"] {
-  background: var(--secondary);
-}
-.chat-question-progress .ui-button[data-variant="secondary"]:hover:enabled {
-  background: var(--accent);
 }
 .chat-option small {
   color: var(--muted-foreground);

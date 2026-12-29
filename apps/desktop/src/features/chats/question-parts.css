@@ -1,6 +1,3 @@
-.chat-activity > [data-request="question"] {
-  padding: 0;
-}
 [data-request="question"][data-parts] {
   display: flex;
   flex-direction: column;

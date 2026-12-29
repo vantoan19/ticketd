@@ -2444,6 +2444,9 @@ button.web-source-pill {
 .chat-activity > .chat-activity-slot {
   padding: 8px 12px;
 }
+.chat-activity > [data-request="question"] {
+  padding: 0;
+}
 .chat-activity > [data-request="approval"] {
   display: flex;
   flex-direction: column;
