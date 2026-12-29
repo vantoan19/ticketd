@@ -170,12 +170,17 @@
 .chat-dock-slot[data-following] {
   transition: none;
 }
+.chat-pinned-quote {
+  border-block-end: 1px solid var(--header-boundary);
+  background: var(--surface);
+}
 .chat-you {
-  border-radius: var(--radius-panel);
-  background: var(--recessed);
+  border-radius: var(--radius-panel) var(--radius-panel) var(--tag-radius)
+    var(--radius-panel);
+  background: var(--chat-selection);
   color: var(--foreground);
-  font-size: var(--text-body);
-  line-height: var(--text-body-line);
+  font-size: var(--text-conversation);
+  line-height: var(--text-conversation-line);
   white-space: pre-wrap;
 }
 [data-chat-you-more].ui-button {
@@ -260,9 +265,9 @@ button.chat-continued-from:focus-visible {
 }
 .chat-reply-author {
   color: var(--foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  font-weight: 500;
+  font-size: var(--text-conversation);
+  line-height: var(--text-conversation-line);
+  font-weight: 400;
 }
 .chat-ai [data-chat-file-opener] .file-card {
   border-radius: var(--radius-card);
@@ -319,6 +324,16 @@ button.chat-continued-from:focus-visible {
     opacity: 1;
   }
 }
+.turn-actions-bar > .ui-button[data-icon-action] {
+  color: var(--muted-foreground);
+}
+.turn-actions-bar > .ui-button[data-icon-action]:hover {
+  color: var(--foreground);
+}
+.turn-actions-bar > .ui-button[data-icon-action] svg {
+  width: 16px;
+  height: 16px;
+}
 .turn-actions-bar > .ui-button.ui-button-compact-caption {
   color: var(--muted-foreground);
   font-size: var(--text-ui);
@@ -339,6 +354,10 @@ button.chat-continued-from:focus-visible {
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+.chat-working {
+  font-size: var(--text-conversation);
+  line-height: var(--text-conversation-line);
 }
 .chat-steps {
   border-radius: var(--radius);
@@ -408,10 +427,16 @@ button.chat-steps:hover {
 .chat-fold {
   border-radius: var(--radius);
   color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  font-size: var(--text-conversation);
+  line-height: var(--text-conversation-line);
   text-align: left;
   font-variant-numeric: tabular-nums;
+}
+.chat-ai .markdown-document code.inline-code {
+  padding: 2px 5px;
+  border-radius: var(--radius-segment);
+  background: var(--chat-selection);
+  box-shadow: none;
 }
 .chat-pane button.chat-fold:hover,
 button.chat-fold:hover {
@@ -1194,17 +1219,11 @@ button.chat-steps:hover .chat-step-command {
 }
 .chat-new h2 {
   color: var(--foreground);
-  font-size: var(--text-hero);
-  line-height: var(--text-hero-line);
+  font-size: var(--text-entry);
+  line-height: var(--text-entry-line);
   font-weight: 400;
   letter-spacing: var(--text-hero-tracking);
   text-align: start;
-}
-@media (max-width: 640px) {
-  .chat-new h2 {
-    font-size: var(--text-title);
-    line-height: var(--text-title-line);
-  }
 }
 .chat-new .chat-chips > [data-size="xs"],
 .chat-new .chat-chips > div > [data-size="xs"],

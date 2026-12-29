@@ -249,15 +249,11 @@
 
 /* What a discussion's Chat is about, kept at the top of the reading. */
 .agent-source {
-  position: sticky;
-  top: 0;
-  z-index: 1;
   display: flex;
   align-items: center;
   gap: 8px;
   padding-block: 6px;
-  margin-bottom: 24px;
-  background: var(--background);
+  background: var(--surface);
 }
 .agent-source > button {
   position: relative;
@@ -288,7 +284,6 @@
 /* With the composer put away, the quote alone carries the way back. */
 .agent-source[data-paused] {
   padding-block: 0;
-  margin-bottom: 22px;
 }
 .agent-source[data-paused] > button {
   padding: 3px 8px 4px 14px;
@@ -724,17 +719,12 @@
   flex-basis: 100%;
 }
 
-/* The quoted source heads a discussion's Chat, and the first answer follows it
-   at the source's own gap. */
-.chat-col > .agent-source + .chat-turn-unit[data-agent] {
+/* When the source is pinned outside the scroller, its first answer needs
+   only the conversation column's built-in leading space. */
+.chat-body:has(> .chat-pinned-quote)
+  .chat-col
+  > .chat-turn-unit[data-agent]:first-child {
   padding-top: 0;
-}
-/* A turn map takes room at the end; the column stays where the box is. */
-.chat-pane
-  .chat-body:is([data-discussion], [data-home])
-  .chat-reading:has(.chat-outline-rail)
-  .chat-scroll {
-  padding-inline-start: max(var(--chat-gutter), 32px);
 }
 .chat-pane .chat-you-box.chat-you-box:has(.agent-references[open]) {
   width: 82%;

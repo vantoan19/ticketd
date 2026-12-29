@@ -28,9 +28,9 @@
 .chat-pane {
   /* The transcript, linked records and composer share one reading measure. */
   --chat-column: 736px;
-  --chat-gutter: 24px;
-  /* Leave room for the transcript scrollbar in the Find and jump strips. */
-  --chat-track: 10px;
+  --chat-prose: 684px;
+  --chat-scroll-track: 0px;
+  --chat-gutter: 32px;
   /* Measured by lib/width-queries (data-width), not a query container: WebKit
      restyles a container's whole subtree each time it resizes. */
   contain: inline-size layout style;
@@ -518,6 +518,14 @@
   animation: chat-history-reveal var(--dur-2) var(--ease-out)
     var(--dur-loading-delay) both;
 }
+.chat-pinned-quote {
+  flex: none;
+  padding-inline: var(--chat-gutter);
+}
+.chat-pinned-quote > * {
+  max-width: var(--chat-column);
+  margin-inline: auto;
+}
 /* The reading position is held in code (useTranscriptScroll): WebKit has no
    CSS scroll anchoring. The spacer seats a short transcript at the bottom. */
 .chat-reading {
@@ -548,19 +556,11 @@
   flex-direction: column;
   min-height: 0;
   padding: var(--chat-top-padding) var(--chat-gutter) 12px;
+  padding-inline-end: max(0px, var(--chat-gutter) - var(--chat-scroll-track));
   scroll-padding-block: 16px;
-  overflow-y: auto;
+  overflow-y: scroll;
+  overflow-x: hidden;
   overflow-anchor: none;
-}
-/* Reserve the outline's hit area. */
-.chat-reading:has(.chat-outline-rail) .chat-scroll {
-  padding-inline-end: max(var(--chat-gutter), 32px);
-}
-
-@media (pointer: coarse) {
-  .chat-reading:has(.chat-outline-rail) .chat-scroll {
-    padding-inline-end: 48px;
-  }
 }
 /* Reserve the loading space as long as earlier history can be read. */
 .chat-scroll:has([data-chat-history-edge]) {
@@ -598,7 +598,6 @@
   align-items: center;
   justify-content: center;
   height: 40px;
-  padding-right: var(--chat-track);
   overflow: hidden;
 }
 .chat-jump:not([data-shown]) {
@@ -645,7 +644,7 @@
   margin-top: 16px;
 }
 .chat-turn-unit + :is(.chat-part, .chat-turn-unit) {
-  margin-top: 40px;
+  margin-top: 44px;
 }
 .chat-turn-unit + :is(.chat-working, .chat-working-slot) {
   margin-top: 12px;
@@ -755,10 +754,10 @@
 }
 .chat-you-box {
   position: relative;
-  max-width: 78%;
+  max-width: min(82%, 620px);
 }
 .chat-you {
-  padding: 12px 16px;
+  padding: 11px 16px;
   overflow-wrap: anywhere;
 }
 /* Three lines, then Show more. */
@@ -895,7 +894,18 @@
   display: none;
 }
 .chat-ai .markdown-document > * + * {
-  margin-top: 16px;
+  margin-top: 12px;
+}
+.chat-ai
+  .markdown-document
+  > :is(p, ul, ol, h1, h2, h3, h4, h5, h6, blockquote) {
+  max-width: var(--chat-prose);
+}
+.chat-ai .markdown-document p {
+  text-wrap: pretty;
+}
+.chat-ai .markdown-document :is(ul, ol) {
+  padding-inline-start: 24px;
 }
 .chat-reply-author {
   display: block;
@@ -968,9 +978,18 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
   min-width: 0;
   padding-top: 32px;
+}
+.chat-turn-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.chat-turn-end > .chat-turn-time {
+  margin-inline-start: auto;
 }
 .chat-turn-unit > * {
   min-width: 0;
@@ -979,18 +998,12 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  margin-block-start: -4px;
-  margin-inline-start: -8px;
+  gap: 2px;
+  margin-block-start: -6px;
+  margin-inline-start: -6px;
 }
 .turn-actions-bar > .ui-button.ui-button-compact-caption {
   padding-inline: 8px;
-}
-.chat-turn-save-compact,
-:where(.chat-pane[data-width~="max-400"]) .chat-turn-save-label {
-  display: none;
-}
-:where(.chat-pane[data-width~="max-400"]) .chat-turn-save-compact {
-  display: inline;
 }
 @media (pointer: coarse) {
   .turn-actions-bar > [data-slot="button"],
@@ -1142,19 +1155,18 @@
    the time on the label's baseline. */
 .chat-foldline {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 28px;
+  min-height: var(--text-conversation-line);
 }
 .chat-fold {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
-  max-width: calc(100% + 16px);
-  min-height: 28px;
-  margin-left: -8px;
+  max-width: calc(100% + 8px);
+  margin: -4px 0 -4px -8px;
   padding: 4px 8px;
 }
 .chat-fold-summary {
@@ -1162,6 +1174,11 @@
 }
 .chat-turn-steps {
   white-space: nowrap;
+}
+@media (hover: hover) {
+  .chat-turn-unit:not(:hover, :focus-within) .chat-turn-time {
+    opacity: 0;
+  }
 }
 .chat-turn-time {
   flex: none;
@@ -1178,7 +1195,8 @@
   position: relative;
   top: 1px;
 }
-.chat-fold > svg {
+.chat-fold > svg,
+.chat-fold > .chat-turn-failed {
   flex: none;
 }
 /* A long label stays on one line and gives way with an ellipsis; the chevron
@@ -1207,12 +1225,21 @@
    text. */
 .chat-turnpart {
   content-visibility: auto;
-  contain-intrinsic-block-size: auto 28px;
+  --chat-overhang: min(
+    12px,
+    max(0px, var(--chat-gutter) - var(--chat-scroll-track))
+  );
+  contain-intrinsic-block-size: auto var(--text-conversation-line);
   margin: -4px -12px;
+  margin-inline-end: calc(-1 * var(--chat-overhang));
   padding: 4px 12px;
+  padding-inline-end: var(--chat-overhang);
 }
 .chat-turnpart[data-fold] {
   margin-block: -8px;
+}
+.chat-turnpart:focus-within {
+  content-visibility: visible;
 }
 /* A turn that holds sub-agent rows is always laid out. Back focuses the row that
    opened a view; WebKit keeps the turn skipped once that focus leaves, so its
@@ -1222,10 +1249,10 @@
   content-visibility: visible;
 }
 .chat-foldline + .chat-turn-rows {
-  margin-top: 8px;
+  margin-top: 12px;
 }
-.chat-turn-rows[data-folded] {
-  padding-left: 16px;
+.chat-turn-rows > .git-commit-cards {
+  margin-block: 12px;
 }
 /* A progress note: 8px above, like the work around it. */
 .chat-turn-response {
@@ -1242,6 +1269,9 @@
 }
 .chat-stretch-row {
   align-self: flex-start;
+}
+.chat-current-steps {
+  margin-block-start: 10px;
 }
 .chat-stretch-steps {
   padding-left: 16px;
@@ -2752,7 +2782,8 @@ button.web-source-pill {
   flex-direction: column;
   min-height: 0;
   padding: clamp(64px, 16vh, 160px) var(--chat-gutter) 32px;
-  overflow-y: auto;
+  padding-inline-end: max(0px, var(--chat-gutter) - var(--chat-scroll-track));
+  overflow-y: scroll;
 }
 .chat-new > div {
   display: flex;
@@ -2765,7 +2796,7 @@ button.web-source-pill {
   margin: 0 auto;
 }
 .chat-new h2 {
-  margin-bottom: 8px;
+  margin: 0;
   text-wrap: balance;
 }
 /* Worktree adds a third trailing control. Give the harness its own line if
@@ -2791,7 +2822,7 @@ button.web-source-pill {
 }
 @media (max-width: 640px) {
   .chat-new {
-    padding: clamp(32px, 10vh, 88px) 16px 24px;
+    padding-block: clamp(32px, 10vh, 88px) 24px;
   }
 }
 @media (max-height: 620px) {
@@ -3253,12 +3284,12 @@ button.web-source-pill {
 .chat-skel-short {
   width: 56%;
 }
-.chat-pane[data-expanded] .chat-you-box {
-  max-width: min(82%, 560px);
-}
 /* Keep the compact reading gutter when the pane itself is narrow. */
-.chat-pane[data-width~="max-640"] {
+.chat-pane[data-width~="max-580"] {
   --chat-gutter: 16px;
+}
+:where(.chat-pane[data-width~="max-580"]) .chat-dock {
+  padding-bottom: 12px;
 }
 /* New Chat's suggestions: up to three 36px rows under "Suggested". */
 .chat-suggestions {
