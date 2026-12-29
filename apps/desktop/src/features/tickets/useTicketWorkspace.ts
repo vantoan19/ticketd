@@ -1279,8 +1279,7 @@ export function useTicketWorkspace(
       : ticketListState.status === "failed" ||
         (!trash && statusCountsState.status === "failed"));
   const refreshFailed =
-    !queryError &&
-    (layoutFailure !== null || (layout !== "board" && listFailure !== null));
+    layout !== "board" && !queryError && listFailure !== null;
   const pendingProjectFills = useRef<Fill[]>([]);
   const retryLayout = !layoutReady || layoutFailure !== null;
   const retryList = useCallback(async () => {
