@@ -10,14 +10,13 @@ use std::{collections::BTreeMap, ops::ControlFlow};
 use serde_json::json;
 
 use super::super::{
-    Capability, ConfigValues, Conversation, DiscoveryRequest, Engine, ErrorClass, ExternalComment,
-    ExternalIssue, ExternalRef, ExternalState, PublicationSearch, PublishRequest, SourceAdapter,
-    StateCategory,
+    Capability, ConfigValues, Conversation, Engine, ErrorClass, ExternalComment, ExternalIssue,
+    ExternalRef, ExternalState, PublicationSearch, PublishRequest, StateCategory,
 };
 
 use crate as ticketd_core;
 
-// This unit suite exercises the local SourceAdapter trait, which is distinct from
+// This unit suite exercises the local source traits, which are distinct from
 // the compiled library trait used by integration tests.
 #[path = "../../../../ticketd-test-support/src/fake_source.rs"]
 mod fake_source;
@@ -32,22 +31,34 @@ pub(in crate::source) const RECENT: &str = "Recent issue with different content"
 pub(in crate::source) const SEARCH_SINCE: &str = "2026-01-01T00:00:00Z";
 
 pub(in crate::source) struct Fixture<T> {
-    pub adapter: Box<dyn SourceAdapter>,
+    pub engine: Engine,
     pub config: ConfigValues,
     pub data: T,
 }
 
 impl<T> Fixture<T> {
+    fn provider(&self) -> String {
+        self.engine.descriptors().remove(0).provider
+    }
+
     fn engine(self) -> (Engine, String, ConfigValues) {
-        let provider = self.adapter.descriptor().provider;
-        let mut engine = Engine::new();
-        engine.register(self.adapter).unwrap();
-        (engine, provider, self.config)
+        let provider = self.provider();
+        (self.engine, provider, self.config)
+    }
+
+    fn page(&self, cursor: Option<&str>) -> super::super::DiscoveryPage {
+        self.engine
+            .ask(&self.provider(), &self.config, false, |source, by| {
+                source.list(by, cursor, 100)
+            })
+            .unwrap()
     }
 
     fn require(&self, capability: Capability) {
         assert!(
-            self.adapter.descriptor().capabilities.contains(&capability),
+            self.engine.descriptors()[0]
+                .capabilities
+                .contains(&capability),
             "fixture requires {capability:?}"
         );
     }
@@ -101,18 +112,8 @@ pub(in crate::source) fn run_check(name: &str, skip_reason: Option<&str>, check:
 }
 
 pub(in crate::source) fn paging_keeps_an_empty_continuation<D: Driver>() {
-    let Fixture {
-        adapter, config, ..
-    } = D::discovery();
-    let page = |cursor| {
-        adapter
-            .discover(DiscoveryRequest {
-                config: &config,
-                cursor,
-                page_size: 100,
-            })
-            .unwrap()
-    };
+    let fixture = D::discovery();
+    let page = |cursor| fixture.page(cursor);
 
     let first = page(None);
     assert_eq!(titles(&first.issues), [FIRST]);
@@ -131,12 +132,14 @@ pub(in crate::source) fn paging_keeps_an_empty_continuation<D: Driver>() {
 }
 
 pub(in crate::source) fn a_cursor_past_the_end_returns_no_issues_or_continuation<D: Driver>() {
-    let Fixture {
-        adapter,
-        config,
-        data: past_end,
-    } = D::discovery();
-    super::check_past_end(adapter.as_ref(), &config, &past_end).unwrap();
+    let fixture = D::discovery();
+    super::check_past_end(
+        &fixture.engine,
+        &fixture.provider(),
+        &fixture.config,
+        &fixture.data,
+    )
+    .unwrap();
 }
 
 pub(in crate::source) fn discovery_delivers_each_identity_once<D: Driver>() {
@@ -171,18 +174,14 @@ pub(in crate::source) fn issue_ids_are_stable_across_runs_and_fetch<D: Driver>()
 
 pub(in crate::source) fn discovered_refs_name_the_parts_returned_by_check<D: Driver>() {
     let fixture = D::discovery();
-    let checked = fixture.adapter.check_connection(&fixture.config).unwrap();
+    let checked = fixture
+        .engine
+        .check(&fixture.provider(), &fixture.config)
+        .unwrap();
     assert_eq!(checked.connection.account, "octo");
     assert_eq!(checked.derived.partitions.len(), 1);
     assert_eq!(checked.derived.publication.destinations, ["o/r"]);
-    let first = fixture
-        .adapter
-        .discover(DiscoveryRequest {
-            config: &fixture.config,
-            cursor: None,
-            page_size: 100,
-        })
-        .unwrap();
+    let first = fixture.page(None);
     assert_eq!(
         first.issues[0].reference.partition,
         checked.derived.partitions[0]
@@ -200,25 +199,30 @@ pub(in crate::source) fn invalid_configuration_is_a_configuration_error<D: Drive
 }
 
 pub(in crate::source) fn closure_requires_positive_tracker_state<D: Driver>() {
-    let Fixture {
-        adapter,
-        config,
-        data,
-    } = D::closures();
-    super::check_closures(adapter.as_ref(), &config, &data).unwrap();
+    let fixture = D::closures();
+    super::check_closures(
+        &fixture.engine,
+        &fixture.provider(),
+        &fixture.config,
+        &fixture.data,
+    )
+    .unwrap();
 }
 
 pub(in crate::source) fn comment_ids_survive_repeated_reads_and_edits<D: Driver>() {
     let fixture = D::comments();
     fixture.require(Capability::Comments);
+    let provider = fixture.provider();
     let Fixture {
-        adapter,
+        engine,
         config,
         data,
     } = fixture;
     let read = || {
-        let comments = adapter
-            .conversation(&config, &data.reference)
+        let comments = engine
+            .ask(&provider, &config, false, |source, by| {
+                source.conversations(by, &[&data.reference]).next().unwrap()
+            })
             .unwrap()
             .comments;
         assert_eq!(comments.len(), 2);
@@ -248,10 +252,8 @@ pub(in crate::source) fn failed_publication_classifies_creation_honestly<D: Driv
         let fixture = D::publish_failure(failure);
         fixture.require(Capability::Publish);
         let error = fixture
-            .adapter
-            .publication()
-            .unwrap()
-            .publish(&fixture.config, &fixture.data)
+            .engine
+            .publish(&fixture.provider(), &fixture.config, &fixture.data)
             .unwrap_err();
         assert_eq!(error.class(), class, "{failure:?}: {error}");
         assert_eq!(
@@ -266,10 +268,8 @@ pub(in crate::source) fn uncertain_search_distinguishes_matches_recent_and_incom
     let fixture = D::publication_search(true);
     fixture.require(Capability::Publish);
     let result = fixture
-        .adapter
-        .publication()
-        .unwrap()
-        .find_published(&fixture.config, &fixture.data)
+        .engine
+        .find_published(&fixture.provider(), &fixture.config, &fixture.data)
         .unwrap();
     assert!(result.complete, "the source read the whole window");
     let mut matched = titles(&result.matches);
@@ -279,10 +279,8 @@ pub(in crate::source) fn uncertain_search_distinguishes_matches_recent_and_incom
 
     let fixture = D::publication_search(false);
     let result = fixture
-        .adapter
-        .publication()
-        .unwrap()
-        .find_published(&fixture.config, &fixture.data)
+        .engine
+        .find_published(&fixture.provider(), &fixture.config, &fixture.data)
         .unwrap();
     assert!(
         !result.complete,
@@ -347,6 +345,35 @@ macro_rules! contract_tests {
     };
 }
 pub(in crate::source) use contract_tests;
+
+#[test]
+fn a_host_identity_error_cannot_stand_in_for_a_missing_issue() {
+    let mut fixture = FakeDriver::closures();
+    // The tracker answers by ID, returning an existing issue even for this
+    // misconfigured probe. The host would reject the ID before asking it.
+    fixture.data.missing = fixture.data.open.clone();
+    fixture.data.missing.identity.provider = "other".into();
+    let report = super::run(
+        &fixture.engine,
+        &fixture.provider(),
+        &fixture.config,
+        Ok(()),
+        &super::ConformanceOptions {
+            closure_probes: Some(fixture.data),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let closure = report
+        .checks
+        .iter()
+        .find(|check| check.name == "typed_closure")
+        .unwrap();
+    assert!(
+        matches!(closure.outcome, super::ConformanceOutcome::Failed),
+        "{closure:?}"
+    );
+}
 
 struct FakeDriver;
 
@@ -463,8 +490,10 @@ impl Driver for FakeDriver {
 }
 
 fn fake_fixture<T>(fake: FakeSource, data: T) -> Fixture<T> {
+    let mut engine = Engine::new();
+    engine.register(Box::new(fake)).unwrap();
     Fixture {
-        adapter: Box::new(fake),
+        engine,
         config: json!({"repositories": ["o/r"]})
             .as_object()
             .unwrap()

@@ -1,13 +1,13 @@
-//! Transitional adapter for GitHub, Contract 2 and existing test fixtures.
+//! Transitional adapter for Contract 2 and existing test fixtures.
 //! Their scoped adapters still own credential resolution and draft validation.
 
-use std::{collections::HashSet, sync::Arc};
+use std::sync::Arc;
 
 use super::{
-    Asking, ChoiceOption, ConfigValues, ConnectionCheck, Conversation, Conversations,
-    DiscoveryPage, DiscoveryRequest, ExternalIssue, ExternalRef, Facts, FetchedIssue, New,
-    Publication, PublicationCandidates, PublicationSearch, SourceAdapter, SourceDescription,
-    SourceError, TicketSource, Which,
+    Asking, ChoiceOption, ConfigValues, ConnectionCheck, Conversations, DiscoveryPage,
+    DiscoveryRequest, ExternalIssue, ExternalRef, Facts, FetchedIssue, New, Publication,
+    PublicationCandidates, PublicationSearch, SourceAdapter, SourceDescription, SourceError,
+    TicketSource, Which,
 };
 
 #[derive(Clone)]
@@ -28,12 +28,8 @@ impl TicketSource for Bridge {
                 descriptor: self.0.descriptor(),
                 presentation: self.0.presentation(),
             },
-            site: self.0.effective_site(),
-            repository_host: self
-                .0
-                .issue_site()
-                .map(super::github::site_host)
-                .map(str::to_owned),
+            site: None,
+            repository_host: None,
         }
     }
 
@@ -74,19 +70,11 @@ impl TicketSource for Bridge {
     }
 
     fn conversations<'a>(&'a self, by: Asking<'a>, of: &'a [&'a ExternalRef]) -> Conversations<'a> {
-        const BATCH_SIZE: usize = 25;
-        Box::new(of.chunks(BATCH_SIZE).flat_map(move |batch| {
-            let empty: HashSet<_> = self.0.empty_conversations(batch).into_iter().collect();
-            batch.iter().map(move |issue| {
-                if let Some(refresh) = by.refresh {
-                    refresh.check()?;
-                }
-                if empty.contains(&issue.identity) {
-                    Ok(Conversation::default())
-                } else {
-                    self.0.conversation(by.settings, issue)
-                }
-            })
+        Box::new(of.iter().map(move |issue| {
+            if let Some(refresh) = by.refresh {
+                refresh.check()?;
+            }
+            self.0.conversation(by.settings, issue)
         }))
     }
 

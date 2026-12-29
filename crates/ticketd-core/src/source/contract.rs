@@ -11,7 +11,7 @@
 use std::{error::Error, io, ops::Deref, sync::Arc};
 
 use super::schema::{ChoiceOption, ConfigValues, FieldIssue};
-use super::{SignInGuidance, SourcePresentation, SummaryPart};
+use super::{SignInGuidance, SourcePresentation};
 pub use ticketd_source_sdk::{
     CONTRACT_VERSION, Capability, ConnectionCheck, ConnectionInfo,
     ConnectorDescriptor as SourceDescriptor, Conversation, DerivedConfiguration, DestinationRules,
@@ -504,6 +504,7 @@ pub struct Asking<'a> {
     /// May differ from the connection, e.g. when checking a saved GitHub login.
     pub settings: &'a ConfigValues,
     pub refresh: Option<&'a super::RefreshControl>,
+    pub(super) github: &'a super::github::Workflow,
 }
 
 #[derive(Clone, Copy)]
@@ -567,44 +568,9 @@ pub trait SourceAdapter: Send + Sync {
         None
     }
 
-    /// Site known locally before credentials are used, when the adapter can tell.
-    fn effective_site(&self) -> Option<String> {
-        None
-    }
-
-    /// Host for trackers that scope issue identities to a web host.
-    #[doc(hidden)]
-    fn issue_site(&self) -> Option<&str> {
-        None
-    }
-
     /// How ticketd presents this provider and its settings.
     fn presentation(&self) -> SourcePresentation {
         SourcePresentation::default()
-    }
-
-    /// How a saved connection appears in sync status, using only local metadata.
-    fn connection_presentation(
-        &self,
-        _site: &str,
-        _config: &ConfigValues,
-        target_labels: std::collections::BTreeMap<String, String>,
-    ) -> super::SourceConnectionPresentation {
-        let link = self.presentation().connection_link;
-        let (open_url, open_label) =
-            link.map_or((None, None), |link| (Some(link.url), Some(link.label)));
-        super::SourceConnectionPresentation {
-            target_labels,
-            open_url,
-            open_label,
-            target_plural: None,
-        }
-    }
-
-    /// Read the rules aloud in one line. The values can still be a draft, so
-    /// this operation does not validate, contact the provider, or save anything.
-    fn configuration_summary(&self, _config: &ConfigValues) -> Vec<SummaryPart> {
-        Vec::new()
     }
 
     /// Checks normalized settings before previewing or saving them. A problem
@@ -687,13 +653,6 @@ pub trait SourceAdapter: Send + Sync {
         _reference: &ExternalRef,
     ) -> Result<Conversation, SourceError> {
         Err(SourceError::Unsupported("comments"))
-    }
-
-    /// A built-in adapter can prove that selected conversations are empty
-    /// in a single request. The default keeps the existing per-issue read.
-    #[doc(hidden)]
-    fn empty_conversations(&self, _references: &[&ExternalRef]) -> Vec<ExternalIdentity> {
-        Vec::new()
     }
 
     /// Provides all three publication operations when the descriptor declares

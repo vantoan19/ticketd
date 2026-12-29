@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     Capability, ConfigValues, Conversation, DiscoveryRequest, Engine, ErrorClass, ExternalIssue,
     ExternalRef, FieldKind, OptionSource, PublicationSearch, PublishRequest, SourceAdapter,
-    SourceError, StateCategory,
+    SourceError, StateCategory, Which,
     engine::{verify_identity, verify_issue_timestamps},
     publication::check_destination,
 };
@@ -305,7 +305,10 @@ pub(super) fn run(
         Err(error) => report.fail("empty_continuation", error),
     }
     match options.past_end_cursor.as_deref() {
-        Some(cursor) => report.result("past_end_cursor", check_past_end(adapter, &config, cursor)),
+        Some(cursor) => report.result(
+            "past_end_cursor",
+            check_past_end(&engine, provider, &config, cursor),
+        ),
         None => report.unobserved(
             "past_end_cursor",
             "a valid cursor beyond the tracker data requires a seeded fixture",
@@ -373,7 +376,10 @@ pub(super) fn run(
         }
     }
     match options.closure_probes.as_ref() {
-        Some(probes) => report.result("typed_closure", check_closures(adapter, &config, probes)),
+        Some(probes) => report.result(
+            "typed_closure",
+            check_closures(&engine, provider, &config, probes),
+        ),
         None => report.unobserved(
             "typed_closure",
             "known tracker states require a seeded fixture",
@@ -407,14 +413,13 @@ pub(super) fn run(
 }
 
 fn check_past_end(
-    adapter: &dyn SourceAdapter,
+    engine: &Engine,
+    provider: &str,
     config: &ConfigValues,
     cursor: &str,
 ) -> Result<(), SourceError> {
-    let page = adapter.discover(DiscoveryRequest {
-        config,
-        cursor: Some(cursor),
-        page_size: SAMPLE_SIZE,
+    let page = engine.ask(provider, config, false, |source, by| {
+        source.list(by, Some(cursor), SAMPLE_SIZE)
     })?;
     require(
         page.issues.is_empty() && page.next_cursor.is_none() && page.skipped.is_empty(),
@@ -423,17 +428,27 @@ fn check_past_end(
 }
 
 fn check_closures(
-    adapter: &dyn SourceAdapter,
+    engine: &Engine,
+    provider: &str,
     config: &ConfigValues,
     probes: &ClosureProbes,
 ) -> Result<(), SourceError> {
+    // Only the tracker can demonstrate a missing or unreadable issue. A
+    // rejection by the engine's identity check is not a provider failure.
+    let read = |reference: &ExternalRef| {
+        engine.ask(provider, config, false, |source, by| {
+            source
+                .get(by, Which::Known(reference))
+                .map(|found| found.issue)
+        })
+    };
     for (reference, category) in [
         (&probes.open, StateCategory::Open),
         (&probes.completed, StateCategory::Completed),
         (&probes.no_reason, StateCategory::Unknown),
         (&probes.unknown_reason, StateCategory::Unknown),
     ] {
-        let issue = adapter.fetch(config, reference)?;
+        let issue = read(reference)?;
         require(
             issue.reference.identity == reference.identity,
             "a closure probe returned a different issue ID",
@@ -447,7 +462,7 @@ fn check_closures(
     }
     for reference in [&probes.missing, &probes.unreadable] {
         require(
-            adapter.fetch(config, reference).is_err(),
+            read(reference).is_err(),
             "a missing or unreadable issue must return a failure",
         )?;
     }

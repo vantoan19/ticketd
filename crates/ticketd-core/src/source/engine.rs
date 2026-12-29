@@ -104,6 +104,7 @@ struct Registered {
     provider: String,
     source: Source,
     connection: Option<Arc<SourceConnection>>,
+    github: Option<Arc<super::github::Workflow>>,
 }
 
 impl Registered {
@@ -118,6 +119,7 @@ impl Registered {
             provider,
             source,
             connection: None,
+            github: None,
         }
     }
 
@@ -190,13 +192,23 @@ impl Engine {
                     bridge.0 = bound.into();
                 }
             }
-            entry.connection = Some(Arc::new(SourceConnection::open(
+            let mut connection = SourceConnection::open(
                 schema,
                 Some(id),
                 config,
                 references.clone(),
                 permitted_env.cloned(),
-            )));
+            );
+            // The integration selects a host outside the editable settings schema.
+            if provider == super::github::PROVIDER
+                && let Some(site) = config.get(super::github::SITE_CONFIG)
+            {
+                connection
+                    .settings
+                    .insert(super::github::SITE_CONFIG.into(), site.clone());
+            }
+            entry.connection = Some(Arc::new(connection));
+            entry.github = None;
         }
         scoped
     }
@@ -228,6 +240,9 @@ impl Engine {
                     with_guidance(&facts, connection.keys())?;
                 }
                 entry.connection = Some(connection);
+                if provider == super::github::PROVIDER {
+                    entry.github = Some(Arc::new(super::github::Workflow::shared()));
+                }
             }
         }
         Ok(scoped)
@@ -286,12 +301,12 @@ impl Engine {
     /// credentials and the real network.
     pub fn builtin() -> Self {
         // The built-in adapter speaks the current contract by construction (a
-        // test registers it through `register` to prove it), so it is added directly
+        // test registers it through `register_source` to prove it), so it is added directly
         // rather than through a check whose failure could only be ignored.
         Self {
             sources: super::builtin_sources()
                 .into_iter()
-                .map(|adapter| Registered::new(Source::Legacy(Bridge(adapter))))
+                .map(|source| Registered::new(Source::Current(source)))
                 .collect(),
             refresh: None,
             extension_approvals: None,
@@ -373,6 +388,7 @@ impl Engine {
             provider: descriptor.provider,
             source,
             connection: None,
+            github: None,
         });
         Ok(())
     }
@@ -410,9 +426,11 @@ impl Engine {
         provider: &str,
         config: &ConfigValues,
     ) -> Result<Vec<SummaryPart>, SourceError> {
-        Ok(match &self.entry(provider)?.source {
-            Source::Legacy(bridge) => bridge.0.configuration_summary(config),
-            Source::Current(_) => Vec::new(),
+        self.entry(provider)?;
+        Ok(if provider == super::github::PROVIDER {
+            super::github::configuration_summary(config)
+        } else {
+            Vec::new()
         })
     }
 
@@ -714,16 +732,13 @@ impl Engine {
         if provider != super::github::PROVIDER {
             return Ok(None);
         }
-        Ok(match &entry.source {
-            Source::Legacy(bridge) => bridge.0.issue_site().map(str::to_owned),
-            Source::Current(_) => entry.facts().site.map(|site| {
-                if site.is_empty() {
-                    "github.com".into()
-                } else {
-                    site
-                }
-            }),
-        })
+        Ok(entry.facts().site.map(|site| {
+            if site.is_empty() {
+                "github.com".into()
+            } else {
+                site
+            }
+        }))
     }
 
     /// Maps a configured repository or publication destination to a Project remote, offline.
@@ -920,13 +935,8 @@ impl Engine {
         target_labels: std::collections::BTreeMap<String, String>,
     ) -> super::SourceConnectionPresentation {
         let link = match self.entry(provider) {
-            Ok(Registered {
-                source: Source::Legacy(bridge),
-                ..
-            }) => {
-                return bridge
-                    .0
-                    .connection_presentation(site, config, target_labels);
+            Ok(_) if provider == super::github::PROVIDER => {
+                return super::github::connection_presentation(site, config);
             }
             Ok(entry) => entry.facts().description.presentation.connection_link,
             Err(_) => None,
@@ -955,7 +965,7 @@ impl Engine {
         }
     }
 
-    fn ask<T>(
+    pub(super) fn ask<T>(
         &self,
         provider: &str,
         raw: &ConfigValues,
@@ -975,7 +985,11 @@ impl Engine {
             }
             Source::Current(_) => connection.draft_settings(raw),
         };
+        // A bound engine may serve many previews. Scope GitHub credentials to
+        // one workflow or, for unprepared calls, just this one question.
+        let single_call = super::github::Workflow::default();
         let by = Asking {
+            github: entry.github.as_deref().unwrap_or(&single_call),
             connection: &connection,
             settings: &settings,
             refresh: self.refresh.as_ref(),

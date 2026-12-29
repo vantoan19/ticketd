@@ -76,8 +76,15 @@ fn reference(id: u32) -> ExternalRef {
 struct ProcessDriver;
 
 fn fixture<T>(mode: &str, data: T) -> Fixture<T> {
+    let mut engine = crate::source::Engine::new();
+    engine
+        .register(Box::new(fixture_adapter(
+            Arc::new(Host::default()),
+            "fixture",
+        )))
+        .unwrap();
     Fixture {
-        adapter: Box::new(fixture_adapter(Arc::new(Host::default()), "fixture")),
+        engine,
         config: configuration(mode),
         data,
     }

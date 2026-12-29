@@ -1072,7 +1072,7 @@ fn moving_a_ticket_to_a_different_project_login_hides_an_in_flight_observation()
     );
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubSource::using_api(
+        .register_source(Box::new(GithubSource::using_api(
             DEFAULT_API_URL.into(),
             api.clone(),
         )))
@@ -1502,7 +1502,7 @@ fn scheduled_watches_skip_verification_for_a_selected_graphql_primary_pause() {
         .unwrap();
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubSource::using_api(
+        .register_source(Box::new(GithubSource::using_api(
             DEFAULT_API_URL.into(),
             api,
         )))

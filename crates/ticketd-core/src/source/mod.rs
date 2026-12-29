@@ -85,7 +85,7 @@ mod schema;
 mod takeover;
 pub(crate) mod tracking;
 
-fn builtin_sources() -> Vec<std::sync::Arc<dyn SourceAdapter>> {
+fn builtin_sources() -> Vec<std::sync::Arc<dyn TicketSource>> {
     vec![std::sync::Arc::new(github::GithubSource::ambient())]
 }
 
