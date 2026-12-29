@@ -536,6 +536,70 @@ fn workspace_status_files_protect_explicit_ids_and_reconcile_out_of_order() {
 }
 
 #[test]
+fn sync_cannot_reassign_a_status_that_already_has_an_owner() {
+    let mut two = two();
+    let workspace = &mut two.devices.workspaces[0];
+    let color = TicketTagColor::Teal;
+    let shared = workspace
+        .add_workspace_status("Drafting", Status::InProgress, color, None)
+        .unwrap();
+    let local = workspace
+        .add_project_status(&two.project, "Checking", Status::InReview, color, None)
+        .unwrap();
+    for (listed, name, project) in [
+        (shared, "Drafting", None),
+        (local, "Checking", Some(two.project.as_str())),
+    ] {
+        let id = listed
+            .statuses
+            .into_iter()
+            .find(|s| s.name == name)
+            .unwrap()
+            .id
+            .unwrap();
+        let ticket = workspace
+            .create_ticket_in_project("Film the reel", project)
+            .unwrap();
+        workspace
+            .change_ticket(&ticket.reference, named(name))
+            .unwrap();
+        let original = workspace
+            .export_sync_record(SyncKind::ProjectStatus, &id)
+            .unwrap();
+        let mut changed = original.clone();
+        changed.fields.remove("workspace");
+        changed.fields.remove("project");
+        assert!(workspace.apply_sync_record(&changed).is_err());
+        if project.is_some() {
+            changed
+                .fields
+                .insert("workspace".into(), SyncValue::Flag(true));
+        } else {
+            changed
+                .fields
+                .insert("project".into(), SyncValue::Text(two.project.clone()));
+        }
+        assert!(workspace.apply_sync_record(&changed).is_err());
+        assert_eq!(
+            workspace
+                .export_sync_record(SyncKind::ProjectStatus, &id)
+                .unwrap()
+                .fields,
+            original.fields
+        );
+        assert_eq!(
+            workspace
+                .show_ticket(&ticket.reference)
+                .unwrap()
+                .project_status
+                .unwrap()
+                .name,
+            name
+        );
+    }
+}
+
+#[test]
 fn legacy_statuses_without_a_project_stay_dormant() {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();

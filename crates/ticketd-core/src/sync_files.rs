@@ -4181,6 +4181,13 @@ impl Apply<'_> {
                 (created, true)
             }
         };
+        if record.kind == SyncKind::ProjectStatus && !created {
+            let owner = status_owner(&current.fields);
+            // Only a dormant legacy definition can acquire an owner.
+            if owner != Some("") && owner != status_owner(&record.fields) {
+                return Err(bad("a status cannot change its owner"));
+            }
+        }
         if record.kind == SyncKind::Ticket
             && current.fields.contains_key("source_provider")
             && ["source_provider", "source_external_id"]
