@@ -782,9 +782,7 @@ impl From<ChangeEnd> for Terminal {
             },
             ChangeEnd::Blocked { why, next } => Self {
                 state: CallState::Blocked,
-                answer: None,
                 link: None,
-                truncated: false,
                 why: Some(why),
                 next: Some(next),
             },
