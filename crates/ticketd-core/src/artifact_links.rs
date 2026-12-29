@@ -24,7 +24,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use crate::{
-    ArtifactType, Error, RecordOrigin, Workspace, artifacts, backup, embedded_attachments,
+    ArtifactType, Error, RecordOrigin, Workspace, artifacts, embedded_attachments,
     format::{ChangeToken::Moves, Storage, Table, named::Migration},
     provenance, read_scope, relationships, write_scope,
 };
@@ -366,11 +366,35 @@ pub(crate) fn references(
     values: impl rusqlite::Params,
 ) -> Result<Vec<(String, ArtifactReference)>, Error> {
     let prefix = uri_prefix(tx)?;
-    let rows = tx
-        .prepare(&format!(
-            "SELECT owner_kind, owner_id, artifact_id, version_id, via, origin
-             FROM artifact_references WHERE {filter} ORDER BY rowid"
-        ))?
+    let sql = format!(
+        "SELECT r.owner_kind, r.owner_id, r.artifact_id, r.version_id, r.via, r.origin,
+                CASE r.owner_kind
+                    WHEN 'ticket' THEN t.reference
+                    WHEN 'plan' THEN p.id
+                    WHEN 'document' THEN d.id
+                    WHEN 'activity' THEN at.reference
+                    WHEN 'plan_update' THEN pu.plan_id
+                    WHEN 'evidence' THEN et.reference
+                    ELSE pe.plan_id
+                END AS owner_record,
+                a.current_version_id,
+                v.number AS pinned_number
+         FROM (SELECT rowid AS ref_rowid, owner_kind, owner_id, artifact_id, version_id, via, origin FROM artifact_references WHERE {filter}) r
+         LEFT JOIN tickets t ON r.owner_kind = 'ticket' AND t.id = r.owner_id
+         LEFT JOIN plans p ON r.owner_kind = 'plan' AND p.id = r.owner_id
+         LEFT JOIN documents d ON r.owner_kind = 'document' AND d.id = r.owner_id
+         LEFT JOIN activities act ON r.owner_kind = 'activity' AND act.id = r.owner_id
+         LEFT JOIN tickets at ON at.id = act.ticket_id
+         LEFT JOIN plan_updates pu ON r.owner_kind = 'plan_update' AND pu.id = r.owner_id
+         LEFT JOIN evidence ev ON r.owner_kind = 'evidence' AND ev.id = r.owner_id
+         LEFT JOIN tickets et ON et.id = ev.ticket_id
+         LEFT JOIN plan_evidence pe ON r.owner_kind = 'plan_evidence' AND pe.id = r.owner_id
+         LEFT JOIN artifacts a ON a.id = r.artifact_id
+         LEFT JOIN artifact_versions v ON v.artifact_id = r.artifact_id AND v.id = r.version_id
+         ORDER BY r.ref_rowid"
+    );
+    let mut statement = tx.prepare_cached(&sql)?;
+    let rows = statement
         .query_map(values, |row| {
             Ok((
                 row.get::<_, String>(0)?,
@@ -379,15 +403,120 @@ pub(crate) fn references(
                 row.get::<_, String>(3)?,
                 row.get::<_, String>(4)?,
                 row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<String>>(7)?,
+                row.get::<_, Option<u32>>(8)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
+    drop(statement);
+    let mut contenders_cache: std::collections::HashMap<String, Vec<ArtifactCandidate>> =
+        std::collections::HashMap::new();
+    let mut version_num_cache: std::collections::HashMap<(String, String), Option<u32>> =
+        std::collections::HashMap::new();
+    let mut released_cache: std::collections::HashMap<String, bool> =
+        std::collections::HashMap::new();
     let mut found = Vec::with_capacity(rows.len());
-    for (kind, owner_id, artifact_id, version, via, origin) in rows {
-        let Some(record) = record_of(tx, &kind, &owner_id)? else {
+    for (
+        kind,
+        owner_id,
+        artifact_id,
+        version,
+        via,
+        origin,
+        record,
+        current_version_id,
+        pinned_number,
+    ) in rows
+    {
+        let Some(record) = record else {
             continue;
         };
         let pinned = Some(version).filter(|version| !version.is_empty());
+        let target = match pinned.as_deref() {
+            Some(version_id) => match pinned_number {
+                Some(number) => {
+                    let is_released = match released_cache.get(version_id) {
+                        Some(cached) => *cached,
+                        None => {
+                            let val = artifacts::release::ensure_retained(tx, version_id).is_err();
+                            released_cache.insert(version_id.to_owned(), val);
+                            val
+                        }
+                    };
+                    if is_released {
+                        ArtifactTarget::Released {
+                            version_id: version_id.to_owned(),
+                            number,
+                        }
+                    } else {
+                        ArtifactTarget::Version {
+                            version_id: version_id.to_owned(),
+                            number,
+                        }
+                    }
+                }
+                None => ArtifactTarget::Missing,
+            },
+            None => {
+                let candidates = match contenders_cache.get(&artifact_id) {
+                    Some(cached) => cached,
+                    None => {
+                        let list = tx
+                            .prepare_cached(
+                                "SELECT v.id, v.number FROM artifact_contenders c
+                                 JOIN artifact_versions v ON v.id = c.version_id
+                                 WHERE c.artifact_id=?1 ORDER BY v.number, v.id",
+                            )?
+                            .query_map([&artifact_id], |row| {
+                                Ok(ArtifactCandidate {
+                                    version_id: row.get(0)?,
+                                    number: row.get(1)?,
+                                })
+                            })?
+                            .collect::<Result<Vec<_>, _>>()?;
+                        contenders_cache.insert(artifact_id.clone(), list);
+                        &contenders_cache[&artifact_id]
+                    }
+                };
+                if !candidates.is_empty() {
+                    ArtifactTarget::Unresolved {
+                        candidates: candidates.clone(),
+                    }
+                } else if let Some(version_id) = current_version_id {
+                    let key = (artifact_id.clone(), version_id.clone());
+                    let number = match version_num_cache.get(&key) {
+                        Some(cached) => *cached,
+                        None => {
+                            let val = version_number(tx, &artifact_id, &version_id)?;
+                            version_num_cache.insert(key, val);
+                            val
+                        }
+                    };
+                    match number {
+                        Some(number) => {
+                            let is_released = match released_cache.get(&version_id) {
+                                Some(cached) => *cached,
+                                None => {
+                                    let val = artifacts::release::ensure_retained(tx, &version_id)
+                                        .is_err();
+                                    released_cache.insert(version_id.clone(), val);
+                                    val
+                                }
+                            };
+                            if is_released {
+                                ArtifactTarget::Released { version_id, number }
+                            } else {
+                                ArtifactTarget::Version { version_id, number }
+                            }
+                        }
+                        None => ArtifactTarget::Missing,
+                    }
+                } else {
+                    ArtifactTarget::Missing
+                }
+            }
+        };
         let reference = ArtifactReference {
             owner: ArtifactReferenceOwner {
                 kind,
@@ -396,7 +525,7 @@ pub(crate) fn references(
             },
             via,
             uri: uri(&prefix, &artifact_id, pinned.as_deref()),
-            target: resolve(tx, &artifact_id, pinned.as_deref())?,
+            target,
             pinned_version_id: pinned,
             linked_by: origin
                 .map(|origin| serde_json::from_str(&origin))
@@ -409,6 +538,9 @@ pub(crate) fn references(
 
 /// Every Artifact link in the Markdown that belongs to this Workspace.
 fn text_links(markdown: &str, prefix: &str) -> BTreeSet<(String, String)> {
+    if !markdown.contains("ticketd://artifact/") {
+        return BTreeSet::new();
+    }
     Parser::new_ext(
         markdown,
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
@@ -435,17 +567,26 @@ pub(crate) fn index(
     validate_new: bool,
 ) -> Result<(), Error> {
     // Earlier migrations index text before this module's table exists.
-    if !backup::table_exists(tx, "artifact_references")? {
-        return Ok(());
-    }
-    let next = text_links(markdown, &uri_prefix(tx)?);
-    let previous = tx
-        .prepare_cached(
-            "SELECT artifact_id, version_id FROM artifact_references
-             WHERE owner_id=?1 AND via='text'",
-        )?
-        .query_map([source_id], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<Result<BTreeSet<(String, String)>, _>>()?;
+    let previous = match tx.prepare_cached(
+        "SELECT artifact_id, version_id FROM artifact_references
+         WHERE owner_kind IN ('ticket','plan','document','activity','plan_update','evidence','plan_evidence')
+           AND owner_id=?1 AND via='text'",
+    ) {
+        Ok(mut stmt) => stmt
+            .query_map([source_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<BTreeSet<(String, String)>, _>>()?,
+        Err(rusqlite::Error::SqliteFailure(_, Some(ref message)))
+            if message.contains("no such table") =>
+        {
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let next = if markdown.contains("ticketd://artifact/") {
+        text_links(markdown, &uri_prefix(tx)?)
+    } else {
+        BTreeSet::new()
+    };
     if previous == next {
         return Ok(());
     }

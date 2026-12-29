@@ -166,6 +166,51 @@ pub(crate) fn member_target(
     Ok(revision.map(|revision| format!("{file_id}~{revision}")))
 }
 
+/// Batched [`member_target`] preserving input order.
+pub(crate) fn member_targets(
+    connection: &Connection,
+    members: &[(&str, &str, &str)],
+) -> Result<Vec<Option<String>>, Error> {
+    if members.is_empty() {
+        return Ok(Vec::new());
+    }
+    let query_json = serde_json::to_string(members)?;
+    let mut statement = connection.prepare_cached(
+        "SELECT j.key, r.id, r.saved_at
+         FROM json_each(?1) j
+         JOIN attachment_revisions r
+           ON r.attachment_id = json_extract(j.value, '$[0]')
+          AND r.payload_id = json_extract(j.value, '$[1]')",
+    )?;
+    let mut best: Vec<Option<(bool, Option<String>, String)>> = vec![None; members.len()];
+    let mut rows = statement.query([&query_json])?;
+    while let Some(row) = rows.next()? {
+        let index = row.get::<_, usize>(0)?;
+        let rev_id: String = row.get(1)?;
+        let saved_at: Option<String> = row.get(2)?;
+        let exact = rev_id == members[index].2;
+        let replace = match &best[index] {
+            None => true,
+            Some((prev_exact, prev_saved, _)) => (exact, &saved_at) > (*prev_exact, prev_saved),
+        };
+        if replace {
+            best[index] = Some((exact, saved_at, rev_id));
+        }
+    }
+    Ok(members
+        .iter()
+        .zip(best)
+        .map(|((file_id, payload_id, _), found)| {
+            let revision = match found {
+                Some((_, _, rev_id)) => Some(rev_id),
+                None if payload_id == file_id => Some((*file_id).to_owned()),
+                None => None,
+            };
+            revision.map(|revision| format!("{file_id}~{revision}"))
+        })
+        .collect())
+}
+
 fn link_label(connection: &Connection, kind: &str, record: &str) -> Result<Option<String>, Error> {
     let sql = match kind {
         "plan" => "SELECT name FROM plans WHERE id=?1",
@@ -207,32 +252,38 @@ impl Workspace {
         } else {
             self.artifact(&id, Some(&current_version_id))?.version
         };
-        let files = version
+        let target_requests: Vec<(&str, &str, &str)> = version
             .members
             .iter()
             .map(|member| {
-                Ok(ArtifactViewFile {
-                    name: member.name.clone(),
-                    role: member.role.clone(),
-                    primary: member.name == version.primary,
-                    file_id: member.file_id.clone(),
-                    filename: member.filename.clone(),
-                    size_bytes: member.size_bytes,
-                    locator: super::locator(&member.file_id, &member.payload_id, &member.filename),
-                    target: member_target(
-                        &self.connection,
-                        &member.file_id,
-                        &member.payload_id,
-                        &member.revision_id,
-                    )?,
-                    missing: review
-                        .missing
-                        .iter()
-                        .find(|missing| missing.name == member.name)
-                        .map(|missing| missing.reason.clone()),
-                })
+                (
+                    member.file_id.as_str(),
+                    member.payload_id.as_str(),
+                    member.revision_id.as_str(),
+                )
             })
-            .collect::<Result<Vec<_>, Error>>()?;
+            .collect();
+        let targets = member_targets(&self.connection, &target_requests)?;
+        let files = version
+            .members
+            .iter()
+            .zip(targets)
+            .map(|(member, target)| ArtifactViewFile {
+                name: member.name.clone(),
+                role: member.role.clone(),
+                primary: member.name == version.primary,
+                file_id: member.file_id.clone(),
+                filename: member.filename.clone(),
+                size_bytes: member.size_bytes,
+                locator: super::locator(&member.file_id, &member.payload_id, &member.filename),
+                target,
+                missing: review
+                    .missing
+                    .iter()
+                    .find(|missing| missing.name == member.name)
+                    .map(|missing| missing.reason.clone()),
+            })
+            .collect::<Vec<_>>();
         let mut links: Vec<ArtifactViewLink> = Vec::new();
         for ArtifactReference {
             owner,

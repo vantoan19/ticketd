@@ -545,9 +545,14 @@ fn save_snapshot_packed_inner(
     let verify = !check_schema;
     let result = match packing {
         Packing::Embedded => pack(&destination, files, verify),
-        Packing::Shared(store) => {
-            pack_external(&destination, files, store, ExternalFiles::Copied, meter, verify)
-        }
+        Packing::Shared(store) => pack_external(
+            &destination,
+            files,
+            store,
+            ExternalFiles::Copied,
+            meter,
+            verify,
+        ),
         Packing::Linked(_) => pack_external(
             &destination,
             files,

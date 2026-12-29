@@ -225,79 +225,141 @@ pub(crate) fn stands_for(filename: &str, primary: bool, found: Option<&ArtifactT
 }
 
 /// Everything needed to filter and order Artifacts, before inspecting their members.
-fn entries(tx: &Connection) -> Result<HashMap<String, ArtifactLibraryEntry>, Error> {
-    let mut found = tx
-        .prepare_cached(
-            "SELECT a.id, a.title, a.summary, a.type, a.current_version_id, v.number, v.origin,
-                    a.archived,
-                    EXISTS(SELECT 1 FROM artifact_favorites f WHERE f.artifact_id = a.id)
-             FROM artifacts a JOIN artifact_versions v ON v.id = a.current_version_id",
-        )?
-        .query_map([], |row| {
-            let origin: String = row.get(6)?;
-            Ok((
-                ArtifactLibraryEntry {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
-                    summary: row.get(2)?,
-                    artifact_type: artifacts::artifact_type(row, 3)?,
-                    current_version_id: row.get(4)?,
-                    number: row.get(5)?,
-                    changed_at: String::new(),
-                    author: None,
-                    projects: Vec::new(),
-                    plans: Vec::new(),
-                    tickets: Vec::new(),
-                    tags: Vec::new(),
-                    favorite: row.get(8)?,
-                    archived: row.get(7)?,
-                    unresolved: false,
-                    incomplete: false,
-                    member_count: 0,
-                    primary: String::new(),
-                    primary_filename: String::new(),
-                    thumbnail: None,
-                },
-                origin,
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .map(|(mut entry, origin)| {
-            let origin: RecordOrigin = serde_json::from_str(&origin)?;
-            entry.author = origin.agent();
-            entry.changed_at = origin.created_at;
-            Ok((entry.id.clone(), entry))
-        })
-        .collect::<Result<HashMap<_, _>, Error>>()?;
+fn entries(
+    tx: &Connection,
+    scoped_ids: Option<&str>,
+) -> Result<HashMap<String, ArtifactLibraryEntry>, Error> {
+    let mut found = match scoped_ids {
+        Some(ids_json) => tx
+            .prepare_cached(
+                "SELECT a.id, a.title, a.summary, a.type, a.current_version_id, v.number, v.origin,
+                        a.archived,
+                        EXISTS(SELECT 1 FROM artifact_favorites f WHERE f.artifact_id = a.id)
+                 FROM json_each(?1) scope
+                 JOIN artifacts a ON a.id = scope.value
+                 JOIN artifact_versions v ON v.id = a.current_version_id",
+            )?
+            .query_map([ids_json], entry_row)?
+            .collect::<Result<Vec<_>, _>>()?,
+        None => tx
+            .prepare_cached(
+                "SELECT a.id, a.title, a.summary, a.type, a.current_version_id, v.number, v.origin,
+                        a.archived,
+                        EXISTS(SELECT 1 FROM artifact_favorites f WHERE f.artifact_id = a.id)
+                 FROM artifacts a JOIN artifact_versions v ON v.id = a.current_version_id",
+            )?
+            .query_map([], entry_row)?
+            .collect::<Result<Vec<_>, _>>()?,
+    }
+    .into_iter()
+    .map(|(mut entry, origin)| {
+        let origin: RecordOrigin = serde_json::from_str(&origin)?;
+        entry.author = origin.agent();
+        entry.changed_at = origin.created_at;
+        Ok((entry.id.clone(), entry))
+    })
+    .collect::<Result<HashMap<_, _>, Error>>()?;
 
-    let mut statement = tx.prepare_cached(
-        "SELECT c.artifact_id, v.origin FROM artifact_contenders c
-         JOIN artifact_versions v ON v.id = c.version_id ORDER BY v.id",
-    )?;
-    let mut rows = statement.query([])?;
-    while let Some(row) = rows.next()? {
-        let Some(entry) = found.get_mut(&row.get::<_, String>(0)?) else {
-            continue;
-        };
-        entry.unresolved = true;
-        let origin: RecordOrigin = serde_json::from_str(&row.get::<_, String>(1)?)?;
-        if origin.created_at > entry.changed_at {
-            entry.author = origin.agent();
-            entry.changed_at = origin.created_at;
+    if found.is_empty() {
+        return Ok(found);
+    }
+
+    match scoped_ids {
+        Some(ids_json) => {
+            let mut statement = tx.prepare_cached(
+                "SELECT c.artifact_id, v.origin FROM json_each(?1) scope
+                 JOIN artifact_contenders c ON c.artifact_id = scope.value
+                 JOIN artifact_versions v ON v.id = c.version_id ORDER BY v.id",
+            )?;
+            let mut rows = statement.query([ids_json])?;
+            while let Some(row) = rows.next()? {
+                apply_contender(&mut found, row)?;
+            }
+        }
+        None => {
+            let mut statement = tx.prepare_cached(
+                "SELECT c.artifact_id, v.origin FROM artifact_contenders c
+                 JOIN artifact_versions v ON v.id = c.version_id ORDER BY v.id",
+            )?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                apply_contender(&mut found, row)?;
+            }
         }
     }
 
-    let mut statement =
-        tx.prepare_cached("SELECT artifact_id, tag_name FROM artifact_tags ORDER BY tag_name")?;
-    let mut rows = statement.query([])?;
-    while let Some(row) = rows.next()? {
-        if let Some(entry) = found.get_mut(&row.get::<_, String>(0)?) {
-            entry.tags.push(row.get(1)?);
+    match scoped_ids {
+        Some(ids_json) => {
+            let mut statement = tx.prepare_cached(
+                "SELECT t.artifact_id, t.tag_name FROM json_each(?1) scope
+                 JOIN artifact_tags t ON t.artifact_id = scope.value ORDER BY t.tag_name",
+            )?;
+            let mut rows = statement.query([ids_json])?;
+            while let Some(row) = rows.next()? {
+                if let Some(entry) = found.get_mut(&row.get::<_, String>(0)?) {
+                    entry.tags.push(row.get(1)?);
+                }
+            }
+        }
+        None => {
+            let mut statement = tx.prepare_cached(
+                "SELECT artifact_id, tag_name FROM artifact_tags ORDER BY tag_name",
+            )?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                if let Some(entry) = found.get_mut(&row.get::<_, String>(0)?) {
+                    entry.tags.push(row.get(1)?);
+                }
+            }
         }
     }
-    link_work(tx, &mut found)?;
+    link_work(tx, &mut found, scoped_ids)?;
     Ok(found)
+}
+
+fn entry_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(ArtifactLibraryEntry, String)> {
+    let origin: String = row.get(6)?;
+    Ok((
+        ArtifactLibraryEntry {
+            id: row.get(0)?,
+            title: row.get(1)?,
+            summary: row.get(2)?,
+            artifact_type: artifacts::artifact_type(row, 3)?,
+            current_version_id: row.get(4)?,
+            number: row.get(5)?,
+            changed_at: String::new(),
+            author: None,
+            projects: Vec::new(),
+            plans: Vec::new(),
+            tickets: Vec::new(),
+            tags: Vec::new(),
+            favorite: row.get(8)?,
+            archived: row.get(7)?,
+            unresolved: false,
+            incomplete: false,
+            member_count: 0,
+            primary: String::new(),
+            primary_filename: String::new(),
+            thumbnail: None,
+        },
+        origin,
+    ))
+}
+
+fn apply_contender(
+    found: &mut HashMap<String, ArtifactLibraryEntry>,
+    row: &rusqlite::Row<'_>,
+) -> Result<(), Error> {
+    let Some(entry) = found.get_mut(&row.get::<_, String>(0)?) else {
+        return Ok(());
+    };
+    entry.unresolved = true;
+    let origin: RecordOrigin = serde_json::from_str(&row.get::<_, String>(1)?)?;
+    if origin.created_at > entry.changed_at {
+        entry.author = origin.agent();
+        entry.changed_at = origin.created_at;
+    }
+    Ok(())
 }
 
 fn read_members<'a>(
@@ -352,10 +414,22 @@ fn read_members<'a>(
     }
     drop(rows);
     drop(statement);
+    let targets = {
+        let requests: Vec<(&str, &str, &str)> = chosen
+            .iter()
+            .filter_map(|picked| {
+                picked.as_ref().map(|(attachment_id, payload_id, _)| {
+                    (attachment_id.as_str(), payload_id.as_str(), "")
+                })
+            })
+            .collect();
+        artifacts::view::member_targets(tx, &requests)?
+    };
+    let mut target_iter = targets.into_iter();
     for (entry, picked) in entries.iter_mut().zip(chosen) {
-        if let Some((attachment_id, payload_id, locator)) = picked {
+        if let Some((attachment_id, _payload_id, locator)) = picked {
             entry.thumbnail = Some(ArtifactThumbnail {
-                target: artifacts::view::member_target(tx, &attachment_id, &payload_id, "")?,
+                target: target_iter.next().flatten(),
                 attachment_id,
                 locator,
             });
@@ -370,6 +444,7 @@ fn read_members<'a>(
 fn link_work(
     tx: &Connection,
     found: &mut HashMap<String, ArtifactLibraryEntry>,
+    scoped_ids: Option<&str>,
 ) -> Result<(), Error> {
     let projects = tx
         .prepare_cached("SELECT id, name FROM projects")?
@@ -379,41 +454,61 @@ fn link_work(
     let mut tickets: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
     let mut plans: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
     let mut linked: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
-    let mut statement = tx.prepare_cached(
-        "WITH links AS (SELECT DISTINCT artifact_id, owner_kind, owner_id FROM artifact_references
-                        WHERE owner_kind IN ('ticket', 'plan', 'document')),
-         -- The tickets whose Project a link brings with it.
-         through(artifact_id, ticket_id) AS (
-             SELECT artifact_id, owner_id FROM links WHERE owner_kind = 'ticket'
-             UNION
-             SELECT l.artifact_id, t.id FROM links l JOIN tickets t ON t.plan_id = l.owner_id
-             WHERE l.owner_kind = 'plan'
-             UNION
-             SELECT l.artifact_id, d.ticket_id FROM links l
-             JOIN documents x ON x.id = l.owner_id AND NOT x.trashed
-             JOIN ticket_documents d ON d.document_id = x.id
-             WHERE l.owner_kind = 'document'
-             UNION
-             SELECT l.artifact_id, t.id FROM links l
-             JOIN documents x ON x.id = l.owner_id AND NOT x.trashed
-             JOIN plan_documents d ON d.document_id = x.id
-             JOIN tickets t ON t.plan_id = d.plan_id
-             WHERE l.owner_kind = 'document'
+    let links_cte = if scoped_ids.is_some() {
+        "links AS MATERIALIZED (
+             SELECT DISTINCT r.artifact_id, r.owner_kind, r.owner_id
+             FROM json_each(?1) scope
+             JOIN artifact_references r ON r.artifact_id = scope.value
+             WHERE r.owner_kind IN ('ticket', 'plan', 'document')
+         )"
+    } else {
+        "links AS MATERIALIZED (
+             SELECT DISTINCT artifact_id, owner_kind, owner_id
+             FROM artifact_references
+             WHERE owner_kind IN ('ticket', 'plan', 'document')
+         )"
+    };
+    let sql = format!(
+        "WITH {links_cte},
+         plan_projects AS MATERIALIZED (
+             SELECT DISTINCT plan_id, project_id FROM tickets
+             WHERE plan_id IS NOT NULL AND NOT trashed AND project_id IS NOT NULL
          )
          SELECT l.artifact_id, 'ticket', t.id, t.reference FROM links l
-         JOIN tickets t ON t.id = l.owner_id AND NOT t.trashed WHERE l.owner_kind = 'ticket'
+         CROSS JOIN tickets t ON t.id = l.owner_id AND NOT t.trashed WHERE l.owner_kind = 'ticket'
          UNION ALL
          SELECT l.artifact_id, 'plan', p.id, p.name FROM links l
-         JOIN plans p ON p.id = l.owner_id WHERE l.owner_kind = 'plan'
+         CROSS JOIN plans p ON p.id = l.owner_id WHERE l.owner_kind = 'plan'
          UNION ALL
-         SELECT g.artifact_id, 'project', t.project_id, NULL FROM through g
-         JOIN tickets t ON t.id = g.ticket_id AND NOT t.trashed WHERE t.project_id IS NOT NULL
+         SELECT l.artifact_id, 'project', t.project_id, NULL FROM links l
+         CROSS JOIN tickets t ON t.id = l.owner_id AND NOT t.trashed
+         WHERE l.owner_kind = 'ticket' AND t.project_id IS NOT NULL
+         UNION ALL
+         SELECT l.artifact_id, 'project', pp.project_id, NULL FROM links l
+         JOIN plan_projects pp ON pp.plan_id = l.owner_id
+         WHERE l.owner_kind = 'plan'
+         UNION ALL
+         SELECT l.artifact_id, 'project', t.project_id, NULL FROM links l
+         CROSS JOIN documents x ON x.id = l.owner_id AND NOT x.trashed
+         CROSS JOIN ticket_documents d ON d.document_id = x.id
+         CROSS JOIN tickets t ON t.id = d.ticket_id AND NOT t.trashed
+         WHERE l.owner_kind = 'document' AND t.project_id IS NOT NULL
+         UNION ALL
+         SELECT l.artifact_id, 'project', pp.project_id, NULL FROM links l
+         CROSS JOIN documents x ON x.id = l.owner_id AND NOT x.trashed
+         CROSS JOIN plan_documents d ON d.document_id = x.id
+         JOIN plan_projects pp ON pp.plan_id = d.plan_id
+         WHERE l.owner_kind = 'document'
          UNION ALL
          SELECT l.artifact_id, 'project', x.project_id, NULL FROM links l
-         JOIN documents x ON x.id = l.owner_id AND NOT x.trashed
-         WHERE l.owner_kind = 'document' AND x.project_id IS NOT NULL",
-    )?;
-    let mut rows = statement.query([])?;
+         CROSS JOIN documents x ON x.id = l.owner_id AND NOT x.trashed
+         WHERE l.owner_kind = 'document' AND x.project_id IS NOT NULL"
+    );
+    let mut statement = tx.prepare_cached(&sql)?;
+    let mut rows = match scoped_ids {
+        Some(ids_json) => statement.query([ids_json])?,
+        None => statement.query([])?,
+    };
     while let Some(row) = rows.next()? {
         let artifact: String = row.get(0)?;
         let id: String = row.get(2)?;
@@ -611,7 +706,7 @@ impl Workspace {
             .map(str::to_lowercase)
             .collect();
         read_scope::run(&self.connection, |tx| {
-            let mut entries: Vec<_> = entries(tx)?
+            let mut entries: Vec<_> = entries(tx, None)?
                 .into_values()
                 .filter(|entry| query.matches(entry, &words))
                 .collect();
@@ -646,7 +741,18 @@ impl Workspace {
             if attempts.is_empty() {
                 return Ok(Vec::new());
             }
-            let mut entries = entries(tx)?;
+            let scoped: Vec<&str> = attempts
+                .iter()
+                .filter_map(|attempt| attempt.artifact_id.as_deref())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let mut entries = if scoped.is_empty() {
+                HashMap::new()
+            } else {
+                let ids_json = serde_json::to_string(&scoped)?;
+                entries(tx, Some(&ids_json))?
+            };
             attempts.retain(|attempt| {
                 let mut matched = attempt
                     .artifact_id
@@ -692,7 +798,10 @@ impl Workspace {
             let mut plans = BTreeMap::new();
             let mut projects = BTreeMap::new();
             let mut by_person = false;
-            for entry in entries(tx)?.into_values().filter(|entry| !entry.archived) {
+            for entry in entries(tx, None)?
+                .into_values()
+                .filter(|entry| !entry.archived)
+            {
                 match entry.author {
                     Some(author) => {
                         authors.insert(author);

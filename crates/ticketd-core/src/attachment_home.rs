@@ -59,61 +59,83 @@ impl Workspace {
     pub fn attachment_home(&self, id: &str) -> Result<Option<AttachmentHome>, Error> {
         Ok(self
             .connection
-            .query_row(&attachment_home_sql(), [id], home_from_row)
+            .prepare_cached(attachment_home_sql())?
+            .query_row([id], home_from_row)
             .optional()?)
     }
 }
 
-fn attachment_home_sql() -> String {
-    let homes = home_ctes();
-    format!("WITH attachment_ids(id) AS (SELECT ?1), {homes} SELECT * FROM attachment_homes")
+fn attachment_home_sql() -> &'static str {
+    static SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SQL.get_or_init(|| {
+        let homes = home_ctes();
+        format!("WITH attachment_ids(id) AS (SELECT ?1), {homes} SELECT * FROM attachment_homes")
+    })
 }
 
 /// One home per used attachment in the caller's `attachment_ids(id)` CTE.
 /// The winning reference is retained alongside its home for ordering files within a home.
 /// Reference rowids preserve addition order even when a reference has no recorded date.
 /// The cross joins start from the caller's files: SQLite would rather walk every Ticket.
+pub(crate) fn home_key_ctes() -> &'static str {
+    "home_embeds AS MATERIALIZED (
+         SELECT a.attachment_id, a.source_id, a.uri, a.rowid AS reference_order
+         FROM attachment_ids f CROSS JOIN embedded_attachments a ON a.attachment_id = f.id
+     ), home_embed_resolved AS MATERIALIZED (
+         SELECT a.attachment_id, a.source_id, a.uri, a.reference_order,
+                t.id AS direct_ticket_id,
+                n.ticket_id AS activity_ticket_id, n.rowid AS activity_order,
+                d.id AS doc_id,
+                (COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1) AS doc_kept
+         FROM home_embeds a
+         LEFT JOIN tickets t ON t.id = a.source_id AND t.trashed = 0
+         LEFT JOIN activities n ON n.id = a.source_id
+         LEFT JOIN documents d ON d.id = a.source_id AND d.trashed = 0
+     ), home_candidates AS (
+         SELECT a.attachment_id, t.id AS ticket_id, NULL AS document_id, 0 AS priority,
+                a.rowid AS reference_order, 0 AS source_order, t.id AS source_id, NULL AS source_uri
+         FROM attachment_ids f
+         CROSS JOIN ticket_attachments a ON a.attachment_id = f.id
+         CROSS JOIN tickets t ON t.id = a.ticket_id AND t.trashed = 0
+         UNION ALL
+         SELECT a.attachment_id, a.direct_ticket_id, NULL, 1, a.reference_order, 0, a.source_id, a.uri
+         FROM home_embed_resolved a WHERE a.direct_ticket_id IS NOT NULL
+         UNION ALL
+         SELECT a.attachment_id, t.id, NULL, 2, a.reference_order, a.activity_order, a.source_id, a.uri
+         FROM home_embed_resolved a
+         CROSS JOIN tickets t ON t.id = a.activity_ticket_id AND t.trashed = 0
+         WHERE a.activity_ticket_id IS NOT NULL
+         UNION ALL
+         SELECT a.attachment_id, t.id, NULL, 2, a.reference_order, n.rowid, a.source_id, a.uri
+         FROM home_embed_resolved a
+         CROSS JOIN activities n ON n.supporting_document_id = a.doc_id
+         CROSS JOIN tickets t ON t.id = n.ticket_id AND t.trashed = 0
+         WHERE a.doc_id IS NOT NULL
+         UNION ALL
+         SELECT a.attachment_id, NULL, a.doc_id, 3, a.reference_order, 0, a.source_id, a.uri
+         FROM home_embed_resolved a
+         WHERE a.doc_id IS NOT NULL AND a.doc_kept = 1
+     ), ranked_attachment_homes AS (
+         SELECT *, row_number() OVER (
+             PARTITION BY attachment_id ORDER BY priority, reference_order, source_order
+         ) AS rank
+         FROM home_candidates
+     ), attachment_home_keys AS (
+         SELECT attachment_id, ticket_id, document_id, priority, reference_order, source_order, source_id, source_uri
+         FROM ranked_attachment_homes WHERE rank = 1
+     )"
+}
+
 pub(crate) fn home_ctes() -> String {
+    let keys = home_key_ctes();
     format!(
-        "home_embeds AS (
-             SELECT a.attachment_id, a.source_id, a.uri, a.rowid AS reference_order
-             FROM attachment_ids f CROSS JOIN embedded_attachments a ON a.attachment_id = f.id
-         ), home_candidates AS (
-             SELECT a.attachment_id, t.id AS ticket_id, NULL AS document_id, 0 AS priority,
-                    a.rowid AS reference_order, 0 AS source_order, t.id AS source_id, NULL AS source_uri
-             FROM attachment_ids f
-             CROSS JOIN ticket_attachments a ON a.attachment_id = f.id
-             CROSS JOIN tickets t ON t.id = a.ticket_id AND t.trashed = 0
-             UNION ALL
-             SELECT a.attachment_id, t.id, NULL, 1, a.reference_order, 0, a.source_id, a.uri
-             FROM home_embeds a CROSS JOIN tickets t ON t.id = a.source_id AND t.trashed = 0
-             UNION ALL
-             SELECT a.attachment_id, t.id, NULL, 2, a.reference_order, n.rowid, a.source_id, a.uri
-             FROM home_embeds a
-             CROSS JOIN activities n ON n.id = a.source_id
-             CROSS JOIN tickets t ON t.id = n.ticket_id AND t.trashed = 0
-             UNION ALL
-             SELECT a.attachment_id, t.id, NULL, 2, a.reference_order, n.rowid, a.source_id, a.uri
-             FROM home_embeds a
-             CROSS JOIN documents d ON d.id = a.source_id AND d.trashed = 0
-             CROSS JOIN activities n ON n.supporting_document_id = d.id
-             CROSS JOIN tickets t ON t.id = n.ticket_id AND t.trashed = 0
-             UNION ALL
-             SELECT a.attachment_id, NULL, d.id, 3, a.reference_order, 0, a.source_id, a.uri
-             FROM home_embeds a CROSS JOIN documents d ON d.id = a.source_id AND d.trashed = 0
-             WHERE COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1
-         ), ranked_attachment_homes AS (
-             SELECT *, row_number() OVER (
-                 PARTITION BY attachment_id ORDER BY priority, reference_order, source_order
-             ) AS rank
-             FROM home_candidates
-         ), attachment_homes AS (
+        "{keys}, attachment_homes AS MATERIALIZED (
              SELECT h.attachment_id, h.ticket_id, h.document_id, t.reference,
                     coalesce(t.title, {HEADING}) AS title, t.status,
                     p.id AS plan_id, p.name AS plan_name, p.archived AS plan_archived,
                     coalesce(p.spec_document_id = d.id, 0) AS spec,
                     h.priority, h.reference_order, h.source_order, h.source_id, h.source_uri
-             FROM ranked_attachment_homes h
+             FROM attachment_home_keys h
              LEFT JOIN tickets t ON t.id = h.ticket_id
              LEFT JOIN documents d ON d.id = h.document_id
              LEFT JOIN plans p ON p.id = coalesce(t.plan_id, (
@@ -124,7 +146,6 @@ pub(crate) fn home_ctes() -> String {
                  )
                  ORDER BY archived, spec DESC, name, id LIMIT 1
              ))
-             WHERE h.rank = 1
          )"
     )
 }

@@ -14,7 +14,7 @@ use super::{
     },
     invalid, suggest,
 };
-use crate::{Error, Workspace, attachment_revisions, attachments};
+use crate::{Error, Workspace};
 
 /// One saved File of a proposal: what it adds or replaces in the version it makes.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -82,13 +82,50 @@ fn extension(name: &str) -> String {
 
 fn steps(tx: &Connection, proposal: &ArtifactProposal) -> Result<Vec<ArtifactOlderStep>, Error> {
     let mut names = BTreeMap::<(String, String), String>::new();
-    for input in &proposal.inputs {
-        let file = attachments::read_attachment(tx, &input.file_id)?;
-        for revision in attachment_revisions::history(tx, &file)? {
-            names.insert(
-                (input.file_id.clone(), revision.entry.id),
-                revision.entry.filename,
-            );
+    if !proposal.inputs.is_empty() {
+        let ids_json = serde_json::to_string(
+            &proposal
+                .inputs
+                .iter()
+                .map(|input| input.file_id.as_str())
+                .collect::<Vec<_>>(),
+        )?;
+        let mut stmt = tx.prepare_cached(
+            "SELECT attachment_id, id, filename FROM attachment_revisions
+             WHERE attachment_id IN (SELECT value FROM json_each(?1))",
+        )?;
+        let mut has_revisions = std::collections::HashSet::new();
+        for row in stmt.query_map([&ids_json], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })? {
+            let (attachment_id, revision_id, filename) = row?;
+            has_revisions.insert(attachment_id.clone());
+            names.insert((attachment_id, revision_id), filename);
+        }
+        drop(stmt);
+        // Legacy local files without revision rows use their own original_filename.
+        let legacy_ids: Vec<&str> = proposal
+            .inputs
+            .iter()
+            .map(|input| input.file_id.as_str())
+            .filter(|id| !has_revisions.contains(*id))
+            .collect();
+        if !legacy_ids.is_empty() {
+            let legacy_json = serde_json::to_string(&legacy_ids)?;
+            let mut stmt = tx.prepare_cached(
+                "SELECT id, original_filename FROM attachments
+                 WHERE kind = 'local_snapshot' AND id IN (SELECT value FROM json_each(?1))",
+            )?;
+            for row in stmt.query_map([&legacy_json], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })? {
+                let (id, filename) = row?;
+                names.insert((id.clone(), id), filename);
+            }
         }
     }
     let mut before: &[ArtifactGroupingMember] = &[];

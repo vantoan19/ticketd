@@ -199,14 +199,14 @@ impl Revision {
     }
 }
 
-const REVISION_QUERY: &str =
+pub(crate) const REVISION_QUERY: &str =
     "SELECT r.id, r.payload_id, r.filename, r.size_bytes, r.first_saved_at, r.saved_at,
             COALESCE(r.author, CASE WHEN r.id = ?1 THEN
                 (SELECT actor FROM record_origins WHERE kind = 'attachment' AND record_id = ?1
                  ORDER BY created_at LIMIT 1) END), r.label, r.replaced_at, r.expired_at
      FROM attachment_revisions r WHERE r.attachment_id = ?1";
 
-fn revision_from_row(row: &Row<'_>) -> rusqlite::Result<Revision> {
+pub(crate) fn revision_from_row(row: &Row<'_>) -> rusqlite::Result<Revision> {
     Ok(Revision {
         payload_id: row.get(1)?,
         entry: AttachmentRevision {
@@ -244,7 +244,7 @@ fn legacy_revision(tx: &Connection, file: &Attachment) -> Result<Revision, Error
     })
 }
 
-fn mark_current(revision: &mut Revision, file: &Attachment) {
+pub(crate) fn mark_current(revision: &mut Revision, file: &Attachment) {
     revision.entry.current = revision.locator(&file.id) == file.locator;
     if revision.entry.current || revision.entry.label.is_some() || revision.entry.pinned {
         revision.entry.expired_at = None;

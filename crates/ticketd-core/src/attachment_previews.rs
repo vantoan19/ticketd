@@ -367,7 +367,6 @@ pub enum PreviewUseTarget {
 pub struct AttachmentMedia {
     file: File,
     media_type: &'static str,
-    picture: Option<PictureSize>,
     length: u64,
 }
 
@@ -454,21 +453,71 @@ impl Workspace {
         mode: AttachmentPreviewMode,
     ) -> Result<(AttachmentPreview, Option<LiveZipBundle>), Error> {
         let static_only = mode == AttachmentPreviewMode::Card;
+        let is_live = mode == AttachmentPreviewMode::Live;
         let attachment = self.preview_attachment(workspace, id)?;
-        let (mut status, media_type, picture, mut message) = match self.open_media(&attachment) {
-            Ok(media) => (
-                PreviewStatus::Available,
-                Some(media.media_type.into()),
-                media.picture,
-                None,
-            ),
-            Err(error) => (error.status, None, None, Some(error.message)),
+        let mut opened_local: Option<(File, u64, Vec<u8>)> = None;
+        let snapshot_result: Result<(), SnapshotFailure> = if attachment.kind
+            != AttachmentKind::LocalSnapshot
+        {
+            Err(SnapshotFailure::new(
+                PreviewStatus::Unsupported,
+                "Current source content · No local snapshot. Open this external reference in Drive.",
+            ))
+        } else if attachment.purge_state != crate::AttachmentPurgeState::Retained {
+            Err(SnapshotFailure::new(
+                PreviewStatus::Unavailable,
+                crate::attachment_cleanup::purge_unavailable(&attachment),
+            ))
+        } else {
+            open_retained_snapshot(&self.connection, &attachment).and_then(|(_, mut file)| {
+                let length = file.metadata().map_err(snapshot_io)?.len();
+                let mut header = Vec::new();
+                file.by_ref()
+                    .take(TEXT_EXCERPT_BYTES as u64)
+                    .read_to_end(&mut header)
+                    .map_err(snapshot_io)?;
+                #[cfg(test)]
+                tests::count_preview_probe(header.len());
+                opened_local = Some((file, length, header));
+                Ok(())
+            })
         };
-        let can_open = self.attachment_open_target(id).is_ok();
+        let snapshot_ok = snapshot_result.is_ok();
+        let (mut status, media_type, picture, mut message) = match snapshot_result {
+            Err(error) => (error.status, None, None, Some(error.message)),
+            Ok(()) => match opened_local.as_ref() {
+                Some((_, length, header)) => {
+                    match classify_media_head(&attachment, *length, header) {
+                        Ok((mt, pic)) => (PreviewStatus::Available, Some(mt.into()), pic, None),
+                        Err(error) => (error.status, None, None, Some(error.message)),
+                    }
+                }
+                None => (
+                    PreviewStatus::Unavailable,
+                    None,
+                    None,
+                    Some("Cannot read stored bytes.".into()),
+                ),
+            },
+        };
+        let can_open = if is_live {
+            false
+        } else {
+            match attachment.kind {
+                AttachmentKind::LocalSnapshot => {
+                    snapshot_ok && crate::attachments::require_native_openable(&attachment).is_ok()
+                }
+                AttachmentKind::ExternalReference => self
+                    .drive_reference(&attachment.id)
+                    .is_ok_and(|reference| crate::drive::safe_web_url(&reference.metadata.web_url)),
+            }
+        };
         let id = attachment.id.clone();
         let is_pdf = status == PreviewStatus::Unsupported
             && attachment.kind == AttachmentKind::LocalSnapshot
-            && self.is_pdf(&attachment);
+            && opened_local
+                .as_ref()
+                .is_some_and(|(_, _, header)| is_pdf_head(&attachment.original_filename, header));
         let pdf_too_large = is_pdf
             && attachment
                 .size_bytes
@@ -510,7 +559,9 @@ impl Workspace {
             && matches!(status, PreviewStatus::Unsupported | PreviewStatus::TooLarge)
             && attachment.kind == AttachmentKind::LocalSnapshot
         {
-            self.text_excerpt(&attachment)
+            opened_local
+                .as_ref()
+                .and_then(|(_, length, header)| text_excerpt_from_head(header, *length))
         } else {
             None
         };
@@ -532,7 +583,7 @@ impl Workspace {
             if attachment.size_bytes.is_some_and(|size| size > html_limit) {
                 status = PreviewStatus::TooLarge;
                 message = Some(html_limit_message.into());
-            } else if mode == AttachmentPreviewMode::Live {
+            } else if is_live {
                 // Session authorization reads and validates the page it will serve.
                 html = true;
             } else {
@@ -542,7 +593,19 @@ impl Workspace {
                     .as_ref()
                     .is_some_and(|excerpt| !excerpt.lossy && !excerpt.truncated);
                 if !html {
-                    match self.read_html_snapshot(&attachment, html_limit, html_limit_message) {
+                    let read_result = match opened_local.as_mut() {
+                        Some((file, length, header)) => read_html_from_head(
+                            file,
+                            header,
+                            *length,
+                            html_limit,
+                            html_limit_message,
+                        ),
+                        None => {
+                            self.read_html_snapshot(&attachment, html_limit, html_limit_message)
+                        }
+                    };
+                    match read_result {
                         Ok(bytes) if std::str::from_utf8(&bytes).is_ok() => html = true,
                         Ok(_) => {
                             status = PreviewStatus::InvalidHtml;
@@ -561,21 +624,37 @@ impl Workspace {
         }
         let text = (status == PreviewStatus::Unsupported && !html && text_excerpt.is_some())
             .then(|| TextScope::of(attachment.size_bytes.unwrap_or(0)));
+        let (merged_into, uploaded_copy, usage, home) = if is_live {
+            (
+                None,
+                false,
+                PreviewUsage {
+                    total: 0,
+                    entries: Vec::new(),
+                    legacy_drafts_pending: false,
+                },
+                None,
+            )
+        } else {
+            (
+                crate::attachment_revisions::merge::active(&self.connection, &attachment.id)?
+                    .map(|merge| merge.target_id),
+                self.drive_uploaded_copy(&id)?.is_some(),
+                self.preview_usage(&id)?,
+                self.attachment_home(&id)?,
+            )
+        };
         let preview = AttachmentPreview {
-            merged_into: crate::attachment_revisions::merge::active(
-                &self.connection,
-                &attachment.id,
-            )?
-            .map(|merge| merge.target_id),
-            uploaded_copy: self.drive_uploaded_copy(&id)?.is_some(),
+            merged_into,
+            uploaded_copy,
             attachment,
             status,
             media_type,
             picture,
             message,
             can_open,
-            usage: self.preview_usage(&id)?,
-            home: self.attachment_home(&id)?,
+            usage,
+            home,
             text_excerpt,
             html,
             html_bundle,
@@ -720,33 +799,6 @@ impl Workspace {
         text_window_first_line(file, TEXT_WHOLE_BYTES, TEXT_TAIL_BYTES)
     }
 
-    /// Whether a stored local file starts like a PDF. A file that cannot be read is not.
-    fn is_pdf(&self, attachment: &Attachment) -> bool {
-        let Ok((_, file)) = open_snapshot(&self.connection, attachment) else {
-            return false;
-        };
-        let mut head = Vec::new();
-        if file
-            .take(PDF_PROBE_BYTES as u64)
-            .read_to_end(&mut head)
-            .is_err()
-        {
-            return false;
-        }
-        #[cfg(test)]
-        tests::count_preview_probe(head.len());
-        if is_html_name(&attachment.original_filename) {
-            // A valid report can quote a PDF version. Require the actual header
-            // at the start when overriding the named HTML preview.
-            let start = head
-                .strip_prefix(b"\xef\xbb\xbf")
-                .unwrap_or(&head)
-                .trim_ascii_start();
-            return start.get(..PDF_HEADER_BYTES).is_some_and(has_pdf_marker);
-        }
-        has_pdf_marker(&head)
-    }
-
     /// Read a checked HTML or ZIP entry for the live preview. The relative path is
     /// local to the HTML report or bundle.
     pub fn attachment_html_entry(
@@ -820,13 +872,6 @@ impl Workspace {
         )
     }
 
-    /// The start of a stored file when it reads as text; None for anything else,
-    /// including a file that cannot be read now.
-    fn text_excerpt(&self, attachment: &Attachment) -> Option<TextExcerpt> {
-        let (_, file) = open_snapshot(&self.connection, attachment).ok()?;
-        text_excerpt_of(&file).ok().flatten()
-    }
-
     /// Opens a stored file's checked snapshot for a text read. A snapshot that cannot be
     /// opened or read is the storage's error, with how to recover; one that reads but is not
     /// text is `This file is not plain text.`
@@ -876,11 +921,12 @@ impl Workspace {
     }
 
     fn preview_usage(&self, id: &str) -> Result<PreviewUsage, Error> {
-        crate::read_scope::run(&self.connection, |tx| {
+        static SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        let sql = SQL.get_or_init(|| {
             // Use the same references as cleanup and resolve their destinations together.
             let protections = crate::attachment_retention::protection_cte("shown");
             let document_heading = crate::documents::HEADING;
-            let mut statement = tx.prepare(&format!(
+            format!(
                 "WITH shown(attachment_id) AS (SELECT ?1), {protections}
                  SELECT p.kind, p.owner, p.trashed, t.reference,
                         CASE WHEN p.ticket_id IS NOT NULL THEN
@@ -896,7 +942,10 @@ impl Workspace {
                  LEFT JOIN tickets t ON t.id = p.ticket_id
                  LEFT JOIN documents d ON p.kind = 'document_body' AND d.id = p.owner
                  ORDER BY p.kind, p.owner"
-            ))?;
+            )
+        });
+        crate::read_scope::run(&self.connection, |tx| {
+            let mut statement = tx.prepare_cached(sql)?;
             let entries = statement
                 .query_map([id], |row| {
                     let kind: String = row.get(0)?;
@@ -951,39 +1000,102 @@ impl Workspace {
             .map_err(snapshot_io)?;
         #[cfg(test)]
         tests::count_preview_probe(header.len());
-        let media_type = classify(&header).ok_or_else(|| {
-            let message = if is_html_name(&attachment.original_filename) {
-                "HTML reports are not passive media."
-            } else if is_zip_name(&attachment.original_filename) {
-                "Use the Attachment viewer to preview ZIP archives."
-            } else {
-                "Preview unavailable for this format. Export the file or open it explicitly."
-            };
-            SnapshotFailure::new(PreviewStatus::Unsupported, message)
-        })?;
-        let picture = media_type
-            .starts_with("image/")
-            .then(|| {
-                image_dimensions(&header, media_type)
-                    .filter(|&(width, height)| {
-                        (1..=16_384).contains(&width)
-                            && (1..=16_384).contains(&height)
-                            && u64::from(width) * u64::from(height) <= 40_000_000
-                    })
-                    .map(|(width, height)| PictureSize { width, height })
-                    .ok_or_else(|| SnapshotFailure::new(
-                        PreviewStatus::TooLarge,
-                        "Image dimensions exceed preview limits or could not be checked safely. Export it or open it explicitly.",
-                    ))
-            })
-            .transpose()?;
+        let (media_type, _) = classify_media_head(attachment, length, &header)?;
         Ok(AttachmentMedia {
             file,
             media_type,
-            picture,
             length,
         })
     }
+}
+
+fn classify_media_head(
+    attachment: &Attachment,
+    length: u64,
+    header: &[u8],
+) -> Result<(&'static str, Option<PictureSize>), SnapshotFailure> {
+    if length > MAX_PREVIEW_BYTES {
+        return Err(SnapshotFailure::new(
+            PreviewStatus::TooLarge,
+            "This file exceeds the 100 MiB preview limit. Export it or open it explicitly.",
+        ));
+    }
+    let media_type = classify(header).ok_or_else(|| {
+        let message = if is_html_name(&attachment.original_filename) {
+            "HTML reports are not passive media."
+        } else if is_zip_name(&attachment.original_filename) {
+            "Use the Attachment viewer to preview ZIP archives."
+        } else {
+            "Preview unavailable for this format. Export the file or open it explicitly."
+        };
+        SnapshotFailure::new(PreviewStatus::Unsupported, message)
+    })?;
+    let picture = media_type
+        .starts_with("image/")
+        .then(|| {
+            image_dimensions(header, media_type)
+                .filter(|&(width, height)| {
+                    (1..=16_384).contains(&width)
+                        && (1..=16_384).contains(&height)
+                        && u64::from(width) * u64::from(height) <= 40_000_000
+                })
+                .map(|(width, height)| PictureSize { width, height })
+                .ok_or_else(|| SnapshotFailure::new(
+                    PreviewStatus::TooLarge,
+                    "Image dimensions exceed preview limits or could not be checked safely. Export it or open it explicitly.",
+                ))
+        })
+        .transpose()?;
+    Ok((media_type, picture))
+}
+
+fn is_pdf_head(filename: &str, header: &[u8]) -> bool {
+    let head = &header[..header.len().min(PDF_PROBE_BYTES)];
+    if is_html_name(filename) {
+        let start = head
+            .strip_prefix(b"\xef\xbb\xbf")
+            .unwrap_or(head)
+            .trim_ascii_start();
+        return start.get(..PDF_HEADER_BYTES).is_some_and(has_pdf_marker);
+    }
+    has_pdf_marker(head)
+}
+
+fn text_excerpt_from_head(header: &[u8], length: u64) -> Option<TextExcerpt> {
+    let truncated = length > header.len() as u64;
+    let lossy = match std::str::from_utf8(header) {
+        Ok(_) => false,
+        Err(error) => !(truncated && error.error_len().is_none()),
+    };
+    text_of(header, truncated).map(|text| TextExcerpt {
+        text,
+        truncated,
+        lossy,
+    })
+}
+
+fn read_html_from_head(
+    file: &mut File,
+    header: &[u8],
+    length: u64,
+    limit: u64,
+    limit_message: &str,
+) -> Result<Vec<u8>, Error> {
+    if length > limit {
+        return Err(Error::Attachment(limit_message.into()));
+    }
+    let mut bytes = Vec::with_capacity(length as usize + 1);
+    bytes.extend_from_slice(header);
+    let remaining = (length + 1).saturating_sub(header.len() as u64);
+    file.by_ref().take(remaining).read_to_end(&mut bytes)?;
+    #[cfg(test)]
+    tests::count_html_read(bytes.len());
+    if bytes.len() as u64 != length {
+        return Err(Error::Attachment(
+            "Stored bytes are incomplete. Restore the snapshot and retry, or choose a replacement for this reference.".into(),
+        ));
+    }
+    Ok(bytes)
 }
 
 fn read_html_bytes(

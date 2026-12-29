@@ -360,7 +360,8 @@ impl Workspace {
                 FROM classified_work w JOIN attachments a ON a.id = w.attachment_id
              ), shown AS (
                 SELECT w.*,
-                       row_number() OVER (PARTITION BY w.priority, w.source_id ORDER BY w.attachment_id) AS source_row
+                       row_number() OVER (PARTITION BY w.priority, w.source_id ORDER BY w.attachment_id) AS source_row,
+                       count(*) OVER (PARTITION BY w.priority, w.source_id) AS source_count
                 FROM classified_work w WHERE bucket = 'current'
              ), {usage}
              SELECT {ATTACHMENT_COLUMNS}, {ATTACHMENT_TAGS_COLUMN}, w.*, o.last_opened_at, pdf.pages AS pdf_pages,
@@ -538,7 +539,10 @@ impl Workspace {
                        h.priority, h.source_order, h.reference_order, h.source_id, h.source_uri,
                        CASE WHEN NOT m.name_match THEN row_number() OVER (
                            PARTITION BY m.name_match, h.priority, h.source_id ORDER BY m.attachment_id
-                       ) END AS source_row
+                       ) END AS source_row,
+                       CASE WHEN NOT m.name_match THEN count(*) OVER (
+                           PARTITION BY m.name_match, h.priority, h.source_id
+                       ) END AS source_count
                 FROM ranked_entries m LEFT JOIN attachment_homes h ON h.attachment_id = m.attachment_id
                 WHERE entry_rank <= ?3
              ), {usage}
@@ -699,7 +703,8 @@ impl Workspace {
                 WHERE a.quarantined = 0 AND a.purge_state = 'retained'
              ), {homes}, shown AS (
                 SELECT w.*,
-                       row_number() OVER (PARTITION BY w.priority, w.source_id ORDER BY w.attachment_id) AS source_row
+                       row_number() OVER (PARTITION BY w.priority, w.source_id ORDER BY w.attachment_id) AS source_row,
+                       count(*) OVER (PARTITION BY w.priority, w.source_id) AS source_count
                 FROM attachment_homes w {filter}
                   AND (?2 IS NULL OR w.attachment_id IN (SELECT value FROM json_each(?2)))
              ), {usage}
@@ -798,6 +803,131 @@ impl Workspace {
         filter: &LibraryTagFilter,
     ) -> Result<Vec<AttachmentBrowseRow>, Error> {
         self.recover_uploads()?;
+        let usage = usage();
+        if bucket == "unused" {
+            let mut values = vec![
+                file_type.key().to_owned().into(),
+                limit.min(100).into(),
+                offset.into(),
+            ];
+            let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
+            let mut statement = self.connection.prepare_cached(&format!(
+                "WITH shown AS (
+                    SELECT a.id AS attachment_id
+                    FROM attachments a
+                    WHERE a.quarantined = 0 AND a.purge_state = 'retained'
+                      AND NOT EXISTS (SELECT 1 FROM active_attachment_merges m WHERE m.source_id = a.id)
+                      AND (?1 = 'all' OR attachment_browse_type(a.original_filename) = ?1){tags}
+                      AND NOT EXISTS (
+                          SELECT 1 FROM ticket_attachments ta
+                          JOIN tickets t ON t.id = ta.ticket_id AND t.trashed = 0
+                          WHERE ta.attachment_id = a.id
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM embedded_attachments e
+                          WHERE e.attachment_id = a.id AND (
+                              EXISTS (SELECT 1 FROM tickets t WHERE t.id = e.source_id AND t.trashed = 0)
+                              OR EXISTS (SELECT 1 FROM activities n JOIN tickets t ON t.id = n.ticket_id WHERE n.id = e.source_id AND t.trashed = 0)
+                              OR EXISTS (
+                                  SELECT 1 FROM documents d
+                                  WHERE d.id = e.source_id AND d.trashed = 0
+                                    AND (EXISTS (SELECT 1 FROM activities n JOIN tickets t ON t.id = n.supporting_document_id WHERE n.supporting_document_id = d.id AND t.trashed = 0)
+                                         OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL
+                                         OR d.kept = 1)
+                              )
+                          )
+                      )
+                    ORDER BY a.added_at DESC, a.rowid DESC LIMIT ?2 OFFSET ?3
+                 ), {usage}
+                 SELECT {ATTACHMENT_COLUMNS}, {ATTACHMENT_TAGS_COLUMN},
+                        NULL AS ticket_id, NULL AS document_id,
+                        o.last_opened_at, pdf.pages AS pdf_pages,
+                        coalesce(u.used_in, 0) AS used_in,
+                        (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending
+                 FROM shown w JOIN attachments a ON a.id = w.attachment_id
+                 LEFT JOIN usage_counts u ON u.attachment_id = a.id
+                 LEFT JOIN attachment_opens o ON o.attachment_id = a.id
+                 LEFT JOIN attachment_pdf_pages pdf ON pdf.attachment_id = a.id
+                 ORDER BY a.added_at DESC, a.rowid DESC"
+            ))?;
+            return Ok(statement
+                .query_map(params_from_iter(values), Self::browse_row)?
+                .collect::<Result<_, _>>()?);
+        }
+        if bucket == "finished" {
+            let mut values = vec![
+                file_type.key().to_owned().into(),
+                limit.min(100).into(),
+                offset.into(),
+            ];
+            let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
+            let home_keys = crate::attachment_home::home_key_ctes();
+            let linked_tickets = document_linked_tickets_from("hd.document_id", "t");
+            let heading = crate::documents::HEADING;
+            let mut statement = self.connection.prepare_cached(&format!(
+                "WITH attachment_ids AS (
+                     SELECT id FROM attachments a WHERE quarantined = 0 AND purge_state = 'retained'
+                       AND NOT EXISTS (SELECT 1 FROM active_attachment_merges m WHERE m.source_id = a.id)
+                       AND (?1 = 'all' OR attachment_browse_type(original_filename) = ?1){tags}
+                 ), {home_keys}, keyed_homes AS MATERIALIZED (
+                     SELECT h.attachment_id, h.ticket_id, h.document_id, t.status,
+                            (SELECT dp.archived FROM plan_documents pd JOIN plans dp ON dp.id = pd.plan_id
+                             WHERE h.document_id IS NOT NULL AND pd.document_id = h.document_id
+                             ORDER BY dp.archived, coalesce(dp.spec_document_id = pd.document_id, 0) DESC, dp.name, dp.id LIMIT 1) AS doc_plan_archived,
+                            tp.archived AS ticket_plan_archived
+                     FROM attachment_home_keys h
+                     LEFT JOIN tickets t ON t.id = h.ticket_id
+                     LEFT JOIN plans tp ON tp.id = t.plan_id
+                 ), document_home_open_tickets AS MATERIALIZED (
+                     SELECT hd.document_id
+                     FROM (
+                         SELECT DISTINCT h.document_id
+                         FROM keyed_homes h
+                         WHERE h.document_id IS NOT NULL
+                           AND coalesce(h.doc_plan_archived, 1) != 0
+                     ) hd
+                     WHERE EXISTS (
+                         SELECT 1 {linked_tickets}
+                         WHERE t.trashed = 0 AND t.status IN ({OPEN_TICKET_STATUSES})
+                     )
+                 ), shown AS (
+                     SELECT h.attachment_id, h.ticket_id, h.document_id
+                     FROM keyed_homes h
+                     JOIN attachments a ON a.id = h.attachment_id
+                     LEFT JOIN document_home_open_tickets o ON o.document_id = h.document_id
+                     WHERE coalesce(coalesce(h.ticket_plan_archived, h.doc_plan_archived) = 0, 0) = 0
+                       AND coalesce(h.status IN ({OPEN_TICKET_STATUSES}), 0) = 0
+                       AND o.document_id IS NULL
+                     ORDER BY a.added_at DESC, a.rowid DESC LIMIT ?2 OFFSET ?3
+                 ), {usage}
+                 SELECT {ATTACHMENT_COLUMNS}, {ATTACHMENT_TAGS_COLUMN},
+                        w.ticket_id, w.document_id, t.reference,
+                        coalesce(t.title, {heading}) AS title, t.status,
+                        p.id AS plan_id, p.name AS plan_name, p.archived AS plan_archived,
+                        coalesce(p.spec_document_id = d.id, 0) AS spec,
+                        o.last_opened_at, pdf.pages AS pdf_pages,
+                        coalesce(u.used_in, 0) AS used_in,
+                        (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending
+                 FROM shown w JOIN attachments a ON a.id = w.attachment_id
+                 LEFT JOIN tickets t ON t.id = w.ticket_id
+                 LEFT JOIN documents d ON d.id = w.document_id
+                 LEFT JOIN plans p ON p.id = coalesce(t.plan_id, (
+                     SELECT id FROM (
+                         SELECT dp.id, dp.archived, coalesce(dp.spec_document_id = d.id, 0) AS spec, dp.name
+                         FROM plan_documents pd JOIN plans dp ON dp.id = pd.plan_id
+                         WHERE pd.document_id = d.id
+                     )
+                     ORDER BY archived, spec DESC, name, id LIMIT 1
+                 ))
+                 LEFT JOIN usage_counts u ON u.attachment_id = a.id
+                 LEFT JOIN attachment_opens o ON o.attachment_id = a.id
+                 LEFT JOIN attachment_pdf_pages pdf ON pdf.attachment_id = a.id
+                 ORDER BY a.added_at DESC, a.rowid DESC"
+            ))?;
+            return Ok(statement
+                .query_map(params_from_iter(values), Self::browse_row)?
+                .collect::<Result<_, _>>()?);
+        }
         let mut values = vec![
             file_type.key().to_owned().into(),
             bucket.to_owned().into(),
@@ -806,8 +936,7 @@ impl Workspace {
         ];
         let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
         let classified = classified(&tags);
-        let usage = usage();
-        let mut statement = self.connection.prepare(&format!(
+        let mut statement = self.connection.prepare_cached(&format!(
             "WITH {classified}, shown AS (
                 SELECT w.*
                 FROM classified_work w JOIN attachments a ON a.id = w.attachment_id
@@ -830,7 +959,7 @@ impl Workspace {
 
 // Include a Markdown source once even when it contains dozens of files.
 const ORDER_COLUMNS: &str = "a.rowid AS added_order,
-    CASE WHEN w.source_row = 1 AND w.priority > 0 THEN
+    CASE WHEN w.source_row = 1 AND w.source_count > 1 AND w.priority > 0 THEN
         coalesce(d.body, n.brief, t.body)
     END AS source_markdown";
 const ORDER_JOINS: &str = "LEFT JOIN documents d ON d.id = w.source_id AND w.priority IN (2, 3)

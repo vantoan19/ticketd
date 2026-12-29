@@ -785,9 +785,12 @@ impl Workspace {
     pub fn attachment_open_target(&self, id: &str) -> Result<AttachmentOpenTarget, Error> {
         let file = self.attachment_content(id)?;
         match file.kind {
-            AttachmentKind::LocalSnapshot => Ok(AttachmentOpenTarget::LocalPath(
-                self.attachment_open_path(id)?,
-            )),
+            AttachmentKind::LocalSnapshot => {
+                require_native_openable(&file)?;
+                Ok(AttachmentOpenTarget::LocalPath(
+                    self.validate_attachment_bytes(&file)?,
+                ))
+            }
             AttachmentKind::ExternalReference => {
                 let reference = self.drive_reference(&file.id)?;
                 if !crate::drive::safe_web_url(&reference.metadata.web_url) {
@@ -886,7 +889,7 @@ impl Workspace {
     }
 }
 
-fn require_native_openable(attachment: &Attachment) -> Result<(), Error> {
+pub(crate) fn require_native_openable(attachment: &Attachment) -> Result<(), Error> {
     if !valid_filename(&attachment.original_filename)
         || !natively_openable(&attachment.original_filename)
     {

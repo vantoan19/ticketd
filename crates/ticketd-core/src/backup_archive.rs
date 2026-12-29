@@ -258,7 +258,9 @@ pub(crate) fn pack(
             .ok_or_else(|| too_large(&tx, &relative, size))?;
         if size <= INLINE_PACK_MAX {
             buffer.clear();
-            let read = (&mut input).take(size.saturating_add(1)).read_to_end(&mut buffer)?;
+            let read = (&mut input)
+                .take(size.saturating_add(1))
+                .read_to_end(&mut buffer)?;
             if read as u64 != size {
                 return Err(Error::Backup(format!(
                     "attachment changed during backup: {relative}"

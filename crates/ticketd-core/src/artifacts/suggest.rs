@@ -283,10 +283,99 @@ fn candidates(tx: &Connection, read_contents: bool) -> Result<Vec<FileCandidate>
     let files = statement
         .query_map([], attachments::attachment_row)?
         .collect::<Result<Vec<_>, _>>()?;
-    let mut tags = tx.prepare("SELECT tag_name FROM attachment_tags WHERE attachment_id=?1")?;
+    let mut tags_by_file = HashMap::<String, BTreeSet<String>>::new();
+    {
+        let mut statement = tx.prepare_cached(
+            "SELECT attachment_id, tag_name FROM attachment_tags
+             WHERE attachment_id IN (SELECT id FROM attachments WHERE kind='local_snapshot' AND quarantined=0 AND purge_state='retained')",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            tags_by_file
+                .entry(row.get(0)?)
+                .or_default()
+                .insert(row.get(1)?);
+        }
+    }
+    let mut revisions_by_file = HashMap::<String, Vec<FileRevision>>::new();
+    {
+        let mut statement = tx.prepare_cached(
+            "SELECT r.attachment_id, r.id, r.payload_id, r.filename, r.size_bytes,
+                    r.first_saved_at, r.saved_at, r.author, r.label, r.replaced_at, r.expired_at
+             FROM attachment_revisions r
+             ORDER BY r.attachment_id, r.saved_at DESC, r.id DESC",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let attachment_id: String = row.get(0)?;
+            revisions_by_file
+                .entry(attachment_id)
+                .or_default()
+                .push(FileRevision {
+                    payload_id: row.get(2)?,
+                    entry: crate::AttachmentRevision {
+                        id: row.get(1)?,
+                        filename: row.get(3)?,
+                        size_bytes: row.get(4)?,
+                        first_saved_at: row.get(5)?,
+                        saved_at: row.get(6)?,
+                        author: row.get(7)?,
+                        label: row.get(8)?,
+                        replaced_at: row.get(9)?,
+                        expired_at: row.get(10)?,
+                        current: false,
+                        merged_source: None,
+                        pinned: false,
+                    },
+                });
+        }
+    }
+    let mut origins_by_file = HashMap::<String, String>::new();
+    {
+        let mut statement = tx.prepare_cached(
+            "SELECT record_id, actor FROM record_origins
+             WHERE kind = 'attachment' AND actor IS NOT NULL
+             ORDER BY record_id, created_at",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let record_id: String = row.get(0)?;
+            origins_by_file.entry(record_id).or_insert(row.get(1)?);
+        }
+    }
     let mut found = Vec::with_capacity(files.len());
     for file in files {
-        let mut history = attachment_revisions::history(tx, &file)?;
+        let mut history = revisions_by_file.remove(&file.id).unwrap_or_default();
+        if history.is_empty() {
+            history.push(FileRevision {
+                payload_id: file.id.clone(),
+                entry: crate::AttachmentRevision {
+                    id: file.id.clone(),
+                    filename: file.original_filename.clone(),
+                    size_bytes: file.size_bytes.unwrap_or_default(),
+                    first_saved_at: file.added_at.clone(),
+                    saved_at: file.added_at.clone(),
+                    replaced_at: None,
+                    expired_at: None,
+                    author: origins_by_file.get(&file.id).cloned(),
+                    label: None,
+                    current: true,
+                    merged_source: None,
+                    pinned: false,
+                },
+            });
+        } else {
+            for revision in &mut history {
+                if revision.entry.id == file.id && revision.entry.author.is_none() {
+                    revision.entry.author = origins_by_file.get(&file.id).cloned();
+                }
+            }
+        }
+        // Candidates exclude artifact_members and artifact_attempt_files, so pinned is always false.
+        for revision in &mut history {
+            attachment_revisions::mark_current(revision, &file);
+        }
+        history.sort_by_key(|revision| !revision.entry.current);
         history.retain(|revision| revision.ensure_available().is_ok());
         drop_copies(tx, &file, &mut history, read_contents);
         history.sort_by(|a, b| {
@@ -296,9 +385,7 @@ fn candidates(tx: &Connection, read_contents: bool) -> Result<Vec<FileCandidate>
             continue;
         }
         found.push(FileCandidate {
-            tags: tags
-                .query_map([&file.id], |row| row.get(0))?
-                .collect::<Result<_, _>>()?,
+            tags: tags_by_file.remove(&file.id).unwrap_or_default(),
             revisions: history
                 .into_iter()
                 .map(|revision| Revision {
@@ -353,39 +440,81 @@ fn drop_copies(
 type Ownership = (HashMap<String, Vec<OwnerKey>>, BTreeMap<OwnerKey, Owner>);
 
 /// Each File's owners: its direct ticket and Plan links, or without one, its File home.
-fn owners(tx: &Connection, files: &[FileCandidate]) -> Result<Ownership, Error> {
+fn owners(
+    tx: &Connection,
+    files: &[FileCandidate],
+    need_metadata: bool,
+) -> Result<Ownership, Error> {
+    if files.is_empty() {
+        return Ok((HashMap::new(), BTreeMap::new()));
+    }
     let ids = serde_json::to_string(&files.iter().map(|f| &f.id).collect::<Vec<_>>())?;
-    let homes = crate::attachment_home::home_ctes();
-    let mut statement = tx.prepare(&format!(
-        "WITH attachment_ids(id) AS (SELECT value FROM json_each(?1)), {homes},
-         direct(attachment_id, kind, owner_id) AS (
-             SELECT a.attachment_id, 'ticket', t.id FROM ticket_attachments a
-             JOIN attachment_ids f ON f.id = a.attachment_id
-             JOIN tickets t ON t.id = a.ticket_id AND t.trashed = 0
+    let home_keys = crate::attachment_home::home_key_ctes();
+    let sql = if need_metadata {
+        let heading = crate::documents::HEADING;
+        format!(
+            "WITH all_ids(id) AS MATERIALIZED (SELECT value FROM json_each(?1)),
+             direct(attachment_id, kind, owner_id) AS MATERIALIZED (
+                 SELECT a.attachment_id, 'ticket', t.id FROM all_ids f
+                 CROSS JOIN ticket_attachments a ON a.attachment_id = f.id
+                 CROSS JOIN tickets t ON t.id = a.ticket_id AND t.trashed = 0
+                 UNION ALL
+                 SELECT a.attachment_id, 'plan', a.plan_id FROM all_ids f
+                 CROSS JOIN plan_attachments a ON a.attachment_id = f.id
+             ),
+             direct_ids(attachment_id) AS MATERIALIZED (SELECT DISTINCT attachment_id FROM direct),
+             attachment_ids(id) AS MATERIALIZED (
+                 SELECT id FROM all_ids WHERE id NOT IN (SELECT attachment_id FROM direct_ids)
+             ),
+             {home_keys}
+             SELECT d.attachment_id, d.kind, d.owner_id,
+                    CASE d.kind WHEN 'ticket' THEN t.reference || ' ' || t.title ELSE p.name END,
+                    t.project_id,
+                    CASE d.kind WHEN 'ticket' THEN t.plan_id ELSE d.owner_id END
+             FROM direct d
+             LEFT JOIN tickets t ON d.kind = 'ticket' AND t.id = d.owner_id
+             LEFT JOIN plans p ON d.kind = 'plan' AND p.id = d.owner_id
              UNION ALL
-             SELECT a.attachment_id, 'plan', a.plan_id FROM plan_attachments a
-             JOIN attachment_ids f ON f.id = a.attachment_id
-         ), owned AS (
-             SELECT * FROM direct
+             SELECT h.attachment_id, iif(h.ticket_id IS NULL, 'document', 'ticket'),
+                    coalesce(h.ticket_id, h.document_id),
+                    CASE WHEN h.ticket_id IS NOT NULL THEN t.reference || ' ' || t.title ELSE {heading} END,
+                    t.project_id,
+                    CASE WHEN h.ticket_id IS NOT NULL THEN t.plan_id ELSE (
+                        SELECT id FROM (
+                            SELECT dp.id, dp.archived, coalesce(dp.spec_document_id = d.id, 0) AS spec, dp.name
+                            FROM plan_documents pd JOIN plans dp ON dp.id = pd.plan_id
+                            WHERE pd.document_id = d.id
+                        )
+                        ORDER BY archived, spec DESC, name, id LIMIT 1
+                    ) END
+             FROM attachment_home_keys h
+             LEFT JOIN tickets t ON t.id = h.ticket_id
+             LEFT JOIN documents d ON d.id = h.document_id"
+        )
+    } else {
+        format!(
+            "WITH all_ids(id) AS MATERIALIZED (SELECT value FROM json_each(?1)),
+             direct(attachment_id, kind, owner_id) AS MATERIALIZED (
+                 SELECT a.attachment_id, 'ticket', t.id FROM all_ids f
+                 CROSS JOIN ticket_attachments a ON a.attachment_id = f.id
+                 CROSS JOIN tickets t ON t.id = a.ticket_id AND t.trashed = 0
+                 UNION ALL
+                 SELECT a.attachment_id, 'plan', a.plan_id FROM all_ids f
+                 CROSS JOIN plan_attachments a ON a.attachment_id = f.id
+             ),
+             direct_ids(attachment_id) AS MATERIALIZED (SELECT DISTINCT attachment_id FROM direct),
+             attachment_ids(id) AS MATERIALIZED (
+                 SELECT id FROM all_ids WHERE id NOT IN (SELECT attachment_id FROM direct_ids)
+             ),
+             {home_keys}
+             SELECT attachment_id, kind, owner_id, NULL, NULL, NULL FROM direct
              UNION ALL
              SELECT attachment_id, iif(ticket_id IS NULL, 'document', 'ticket'),
-                    coalesce(ticket_id, document_id)
-             FROM attachment_homes WHERE attachment_id NOT IN (SELECT attachment_id FROM direct)
-         )
-         SELECT o.attachment_id, o.kind, o.owner_id,
-                CASE o.kind
-                    WHEN 'ticket' THEN (SELECT reference || ' ' || title FROM tickets WHERE id = o.owner_id)
-                    WHEN 'plan' THEN (SELECT name FROM plans WHERE id = o.owner_id)
-                    ELSE (SELECT title FROM attachment_homes h WHERE h.document_id = o.owner_id LIMIT 1)
-                END,
-                (SELECT project_id FROM tickets WHERE o.kind = 'ticket' AND id = o.owner_id),
-                CASE o.kind
-                    WHEN 'ticket' THEN (SELECT plan_id FROM tickets WHERE id = o.owner_id)
-                    WHEN 'plan' THEN o.owner_id
-                    ELSE (SELECT plan_id FROM attachment_homes h WHERE h.document_id = o.owner_id LIMIT 1)
-                END
-         FROM owned o"
-    ))?;
+                    coalesce(ticket_id, document_id), NULL, NULL, NULL
+             FROM attachment_home_keys"
+        )
+    };
+    let mut statement = tx.prepare_cached(&sql)?;
     let mut by_file = HashMap::<String, Vec<OwnerKey>>::new();
     let mut known = BTreeMap::new();
     let mut rows = statement.query([ids])?;
@@ -466,7 +595,7 @@ impl Workspace {
                 proposals: Vec::new(),
                 uncertain: Vec::new(),
             };
-            walk(tx, filter.as_deref(), true, &mut |group| {
+            walk(tx, filter.as_deref(), true, true, &mut |group| {
                 let found = proposal(
                     tx,
                     group.owner,
@@ -489,7 +618,7 @@ impl Workspace {
 /// How many Files the proposals of the whole Workspace would group. Reads no contents.
 pub(super) fn proposed_files(tx: &Connection) -> Result<usize, Error> {
     let mut files = BTreeSet::new();
-    walk(tx, None, false, &mut |group| {
+    walk(tx, None, false, false, &mut |group| {
         if group.certain {
             files.extend(
                 group
@@ -537,10 +666,11 @@ fn walk(
     tx: &Connection,
     filter: Option<&Keep>,
     read_contents: bool,
+    need_metadata: bool,
     sink: &mut Sink<'_>,
 ) -> Result<(), Error> {
     let files = candidates(tx, read_contents)?;
-    let (by_file, known) = owners(tx, &files)?;
+    let (by_file, known) = owners(tx, &files, need_metadata)?;
     let alone = |file| [Slot { files: vec![file] }];
     let mut certain = Vec::new();
     let mut owned = BTreeMap::<&OwnerKey, Vec<&FileCandidate>>::new();

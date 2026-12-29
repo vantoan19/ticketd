@@ -280,51 +280,49 @@ impl Workspace {
 pub(crate) fn protection_cte(ids: &str) -> String {
     let released = crate::artifacts::release::released_versions!();
     format!(
-        "attachment_protections(attachment_id, kind, owner, ticket_id, trashed) AS (
+        "shown_embeds AS MATERIALIZED (
+            SELECT a.attachment_id, a.source_id
+            FROM {ids} f CROSS JOIN embedded_attachments a ON a.attachment_id = f.attachment_id
+         ), attachment_protections(attachment_id, kind, owner, ticket_id, trashed) AS (
             SELECT a.attachment_id, 'ticket_attachment', t.id, t.id, t.trashed
-            FROM {ids} f JOIN ticket_attachments a ON a.attachment_id = f.attachment_id
+            FROM {ids} f CROSS JOIN ticket_attachments a ON a.attachment_id = f.attachment_id
             JOIN tickets t ON t.id = a.ticket_id
             UNION ALL
             SELECT a.attachment_id, 'ticket_body', t.id, t.id, t.trashed
-            FROM {ids} f JOIN embedded_attachments a ON a.attachment_id = f.attachment_id
-            JOIN tickets t ON t.id = a.source_id
+            FROM shown_embeds a CROSS JOIN tickets t ON t.id = a.source_id
             UNION ALL
             SELECT a.attachment_id, 'document_body', d.id, NULL, d.trashed
-            FROM {ids} f JOIN embedded_attachments a ON a.attachment_id = f.attachment_id
-            JOIN documents d ON d.id = a.source_id
+            FROM shown_embeds a CROSS JOIN documents d ON d.id = a.source_id
             UNION ALL
             SELECT a.attachment_id, 'note_body', n.id, NULL,
                 n.trashed_at IS NOT NULL
                 OR EXISTS (SELECT 1 FROM boards b WHERE b.id = n.board_id AND b.trashed)
-            FROM {ids} f JOIN embedded_attachments a ON a.attachment_id = f.attachment_id
-            JOIN notes n ON n.id = a.source_id
+            FROM shown_embeds a CROSS JOIN notes n ON n.id = a.source_id
             UNION ALL
             SELECT a.attachment_id, 'chat_note', s.note_id, NULL, 0
-            FROM {ids} f JOIN embedded_attachments a ON a.attachment_id = f.attachment_id
-            JOIN chat_input_notes s ON s.id = a.source_id
+            FROM shown_embeds a CROSS JOIN chat_input_notes s ON s.id = a.source_id
             UNION ALL
             SELECT a.attachment_id, 'activity_brief', n.id, t.id, t.trashed
-            FROM {ids} f JOIN embedded_attachments a ON a.attachment_id = f.attachment_id
-            JOIN activities n ON n.id = a.source_id JOIN tickets t ON t.id = n.ticket_id
+            FROM shown_embeds a CROSS JOIN activities n ON n.id = a.source_id
+            JOIN tickets t ON t.id = n.ticket_id
             UNION ALL
             SELECT a.attachment_id, 'plan_attachment', p.id, NULL, 0
-            FROM {ids} f JOIN plan_attachments a ON a.attachment_id = f.attachment_id
+            FROM {ids} f CROSS JOIN plan_attachments a ON a.attachment_id = f.attachment_id
             JOIN plans p ON p.id = a.plan_id
             UNION ALL
             SELECT a.attachment_id, 'plan_update_brief', u.id, NULL, 0
-            FROM {ids} f JOIN embedded_attachments a ON a.attachment_id = f.attachment_id
-            JOIN plan_updates u ON u.id = a.source_id
+            FROM shown_embeds a CROSS JOIN plan_updates u ON u.id = a.source_id
             UNION ALL
             SELECT DISTINCT held.attachment_id, 'artifact_member', version.artifact_id, NULL, 0
-            FROM {ids} f JOIN artifact_members held ON held.attachment_id = f.attachment_id
+            FROM {ids} f CROSS JOIN artifact_members held ON held.attachment_id = f.attachment_id
             JOIN artifact_versions version ON version.id = held.version_id
             WHERE held.version_id NOT IN ({released})
             UNION ALL
             SELECT DISTINCT held.attachment_id, 'artifact_attempt', held.attempt_id, NULL, 0
-            FROM {ids} f JOIN artifact_attempt_files held ON held.attachment_id = f.attachment_id
+            FROM {ids} f CROSS JOIN artifact_attempt_files held ON held.attachment_id = f.attachment_id
             UNION ALL
             SELECT a.attachment_id, d.kind, d.owner, NULL, 0
-            FROM {ids} f JOIN attachment_draft_references a ON a.attachment_id = f.attachment_id
+            FROM {ids} f CROSS JOIN attachment_draft_references a ON a.attachment_id = f.attachment_id
             JOIN attachment_drafts d ON d.owner = a.owner
          )"
     )
