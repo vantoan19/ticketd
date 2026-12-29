@@ -8,6 +8,7 @@ use serde::Serialize;
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 use ticketd_connectors::{BrowserSignIn, Linear, check_sign_in};
+use ticketd_core::connector_calls::RecentConnectorCall;
 use ticketd_core::connector_setup::{
     BrowserSignInError, PendingBrowserSignIn, PluginConnector, PluginConnectorId,
 };
@@ -24,10 +25,26 @@ fn list_plugin_connectors(
     sources: State<'_, SourceRegistry>,
     github: State<'_, GithubReadinessChecks>,
 ) -> Result<Vec<PluginConnector>, BridgeFailure> {
-    let linear = open_workspace()?.linear_connector()?;
+    let linear = {
+        let workspace = open_workspace()?;
+        let mut linear = workspace.linear_connector()?;
+        linear.last_used_at = workspace.connector_last_used_at("linear")?;
+        linear
+    };
     let engine = sources.engine().map_err(ticketd_core::Error::from)?;
     let readiness = github.check(&engine, "github.com", false)?;
     Ok(vec![PluginConnector::github(readiness), linear])
+}
+
+#[tauri::command]
+fn list_recent_connector_calls(
+    connector_id: PluginConnectorId,
+) -> Result<Vec<RecentConnectorCall>, BridgeFailure> {
+    let connector = match connector_id {
+        PluginConnectorId::Github => "github",
+        PluginConnectorId::Linear => "linear",
+    };
+    Ok(open_workspace()?.recent_connector_calls(connector)?)
 }
 
 #[tauri::command]
@@ -254,6 +271,7 @@ fn cancel_plugin_connector_browser(
 
 command_family![
     list_plugin_connectors: blocking,
+    list_recent_connector_calls: blocking,
     connect_plugin_connector,
     disconnect_plugin_connector: blocking,
     prepare_plugin_connector_browser,

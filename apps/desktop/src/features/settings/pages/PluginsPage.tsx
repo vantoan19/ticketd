@@ -28,6 +28,7 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
+import { relativeDateTime } from "@/lib/format";
 import { pluginsClient, type PluginConnector } from "@/lib/api/plugins";
 import "@/features/settings/plugins/plugins.css";
 
@@ -105,7 +106,9 @@ export function PluginsPage({
       current && "connectors" in current
         ? {
             connectors: current.connectors.map((connector) =>
-              connector.id === updated.id ? updated : connector,
+              connector.id === updated.id
+                ? { ...connector, ...updated }
+                : connector,
             ),
           }
         : current,
@@ -248,6 +251,13 @@ function ConnectorRow({
         }
         title={connector.name}
         description={connectorCaption(connector)}
+        detail={
+          connector.last_used_at && (
+            <time dateTime={connector.last_used_at}>
+              Last used {relativeDateTime(connector.last_used_at)}
+            </time>
+          )
+        }
         onOpen={open}
         openControl={
           canOpen ? (

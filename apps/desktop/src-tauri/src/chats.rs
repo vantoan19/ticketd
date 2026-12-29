@@ -930,6 +930,9 @@ fn with_connector_receipt(workspace: &Workspace, chat_id: &str, mut item: Item) 
         && call.connector.is_some()
         && let Ok(Some(receipt)) = workspace.connector_change_receipt(chat_id, turn, id)
     {
+        if receipt.summary.outcome == ticketd_core::connector_calls::ConnectorOutcome::Declined {
+            step.state = "declined";
+        }
         call.receipt = Some(receipt.into());
     }
     item

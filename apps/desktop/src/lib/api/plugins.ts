@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { BrowserConnectorPrompt } from "@/lib/api/bindings/BrowserConnectorPrompt";
 import type { PluginConnector } from "@/lib/api/bindings/PluginConnector";
 import { invoke } from "@/lib/api/bridge-failure";
+import { connectorCallSummarySchema } from "@/lib/api/connector-call";
 import { lazySchema } from "@/lib/api/lazy-schema";
 
 const connectorSchema = lazySchema(() =>
@@ -15,6 +16,7 @@ const connectorSchema = lazySchema(() =>
     asks: z.string(),
     sign_in: z.enum(["github_cli", "api_key", "browser_or_api_key"]),
     uses_browser: z.boolean(),
+    last_used_at: z.string().optional(),
     status: z.enum([
       "disconnected",
       "connected",
@@ -35,11 +37,33 @@ const browserPromptSchema = lazySchema(() =>
 
 const connectorsSchema = lazySchema(() => z.array(connectorSchema));
 
+const recentConnectorCallsSchema = z.array(
+  z.object({
+    id: z.uuid(),
+    tool: z.string(),
+    started_at: z.string(),
+    chat_id: z.string(),
+    chat_title: z.string(),
+    archived: z.boolean(),
+    summary: connectorCallSummarySchema,
+  }),
+);
+export type RecentConnectorCall = z.infer<
+  typeof recentConnectorCallsSchema
+>[number];
+
 export type { PluginConnector };
 
 export const pluginsClient = {
   async list(): Promise<PluginConnector[]> {
     return connectorsSchema.parse(await invoke("list_plugin_connectors"));
+  },
+  async recentCalls(
+    connectorId: PluginConnector["id"],
+  ): Promise<RecentConnectorCall[]> {
+    return recentConnectorCallsSchema.parse(
+      await invoke("list_recent_connector_calls", { connectorId }),
+    );
   },
   async connect(
     connectorId: PluginConnector["id"],
