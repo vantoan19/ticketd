@@ -20,6 +20,13 @@ import {
   type Attention,
 } from "@/features/tickets/use-inbox-attention";
 import { inboxClient, type Entry } from "@/lib/api/inbox";
+import { BridgeFailure } from "@/lib/api/bridge-failure";
+import { client, type Ticket } from "@/lib/api/client";
+import { automationsClient } from "@/features/automations/client";
+import {
+  AutomationNavigation,
+  RunNavigation,
+} from "@/features/automations/navigation";
 beforeEach(() => {
   vi.resetAllMocks();
   bridge.choices.mockResolvedValue({ items: [], has_more: false });
@@ -187,6 +194,212 @@ test("opening a review marks the Inbox entry read and its resolution elsewhere c
     expect(screen.getByText("It was dealt with somewhere else.")).toBeTruthy();
   } finally {
     marks.mockRestore();
+  }
+});
+
+test("a grouped review keeps a ticket's failure after Move all from the context menu", async () => {
+  const timestamp = new Date().toISOString();
+  bridge.list.mockResolvedValue({ day: timestamp.slice(0, 10), rows: [] });
+  const entries: Entry[] = ["Print receipt", "Check delivery"].map(
+    (title, index) => ({
+      id: index + 1,
+      reference: `T-AB${index + 1}`,
+      title,
+      kind: "status",
+      to_value: "In review",
+      from_value: "In progress",
+      timestamp,
+      read: true,
+      editing_agent: "Codex",
+      review_cycle: {
+        id: `review-${index + 1}`,
+        plan_id: "plan-1",
+        plan_name: "Send sample parcel",
+        started_at: timestamp,
+        deferred_until: null,
+      },
+    }),
+  );
+  const tickets = entries.map(({ id, reference, title }): Ticket => ({
+    id: String(id),
+    reference,
+    title,
+    status: "In review",
+    trashed: false,
+    body: "",
+    project_id: null,
+    plan_id: "plan-1",
+    availability: null,
+    tags: [],
+    parent: null,
+    children: [],
+    prerequisites: [],
+  }));
+  const show = vi
+    .spyOn(client, "showTicket")
+    .mockImplementation(async (ref) =>
+      tickets.find(({ reference }) => reference === ref)!,
+    );
+  const change = vi
+    .spyOn(client, "changeTicket")
+    .mockResolvedValueOnce({ ...tickets[0]!, status: "Done" })
+    .mockRejectedValueOnce(
+      new BridgeFailure("conflict", "The review changed."),
+    );
+  try {
+    const attention: Attention = {
+      entries,
+      statuses: new Map(),
+      reminders: new Map(),
+      latestStatusChanges: new Map(),
+      loading: false,
+      needsCount: 1,
+      waitingChats: [],
+      chats: [],
+      error: null,
+      reload: vi.fn(),
+      reviewHistoryNumbers: new Map([
+        ["T-AB1", 11],
+        ["T-AB2", 12],
+      ]),
+    };
+    const content = (value: Attention) => (
+      <InboxAttentionContext value={value}>
+        <Today />
+      </InboxAttentionContext>
+    );
+    const { rerender } = render(content(attention), { wrapper: TestReads });
+    fireEvent.contextMenu(
+      await screen.findByRole("button", {
+        name: "Review Send sample parcel",
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Move all 2 to Done" }),
+    );
+    expect(screen.queryByRole("menu")).toBeNull();
+    await screen.findByRole("button", { name: "Undo" });
+
+    rerender(content({ ...attention, entries: [entries[1]!] }));
+    expect(
+      screen.queryByRole("button", { name: "Review Print receipt" }),
+    ).toBeNull();
+    expect(
+      within(screen.getByRole("list", { name: "What needs you" })).getByRole(
+        "alert",
+      ).textContent,
+    ).toContain("It changed elsewhere since it was loaded.");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Review Check delivery" }),
+    );
+    const remaining = screen.getByRole("region", { name: "Check delivery" });
+    expect(within(remaining).getByRole("alert").textContent).toContain(
+      "It changed elsewhere since it was loaded.",
+    );
+  } finally {
+    show.mockRestore();
+    change.mockRestore();
+  }
+});
+
+test("a failed run's context menu opens its incomplete Automation instead of running it again", async () => {
+  const timestamp = new Date().toISOString();
+  bridge.list.mockResolvedValue({ day: timestamp.slice(0, 10), rows: [] });
+  const entry: Entry = {
+    id: 21,
+    reference: "",
+    title: "Prepare shipping labels",
+    kind: "automation_run",
+    to_value: "The agent reached its limit.",
+    from_value: "run-1",
+    timestamp,
+    read: true,
+    editing_agent: null,
+    run_needs_you: true,
+  };
+  const definition = {
+    name: entry.title,
+    trigger: { kind: "by_hand" as const },
+    conditions: [],
+    steps: [],
+  };
+  const readRun = vi.spyOn(automationsClient, "run").mockResolvedValue({
+    id: "run-1",
+    automation_id: "automation-1",
+    status: "needs_attention",
+    reason: entry.to_value,
+    needs_you: true,
+    answer: null,
+    automation_deleted: false,
+    ticket: null,
+    created_at: timestamp,
+    started_at: timestamp,
+    ended_at: timestamp,
+    definition,
+    steps: [],
+  });
+  const readAutomations = vi
+    .spyOn(automationsClient, "automations")
+    .mockResolvedValue([
+      {
+        ...definition,
+        id: "automation-1",
+        enabled: false,
+        arrived_off: false,
+        has_ticket: false,
+        problems: [{ step_id: null, message: "Add a step" }],
+      },
+    ]);
+  try {
+    const open = vi.fn();
+    const attention: Attention = {
+      entries: [entry],
+      statuses: new Map(),
+      reminders: new Map(),
+      latestStatusChanges: new Map(),
+      loading: false,
+      needsCount: 1,
+      waitingChats: [],
+      chats: [],
+      error: null,
+      reload: vi.fn(),
+    };
+    render(
+      <AutomationNavigation value={open}>
+        <RunNavigation value={vi.fn()}>
+          <InboxAttentionContext value={attention}>
+            <Today />
+          </InboxAttentionContext>
+        </RunNavigation>
+      </AutomationNavigation>,
+      { wrapper: TestReads },
+    );
+    const row = await screen.findByRole("button", {
+      name: "Open Prepare shipping labels",
+    });
+    fireEvent.click(row);
+    expect(
+      await screen.findByRole("button", { name: "Open Automation" }),
+    ).toBeTruthy();
+    fireEvent.contextMenu(
+      screen.getByRole("button", { name: "Close Prepare shipping labels" }),
+    );
+    const menu = screen.getByRole("menu", {
+      name: "Prepare shipping labels actions",
+    });
+    expect(
+      within(menu).getByRole("menuitem", { name: "Open run" }),
+    ).toBeTruthy();
+    expect(
+      within(menu).queryByRole("menuitem", { name: "Run again" }),
+    ).toBeNull();
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: "Open Automation" }),
+    );
+    expect(open).toHaveBeenCalledWith("automation-1");
+  } finally {
+    readRun.mockRestore();
+    readAutomations.mockRestore();
   }
 });
 

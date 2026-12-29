@@ -88,6 +88,9 @@ export function TodayAttention({
   }>();
   const [working, setWorking] = useState(false);
   const [problem, setProblem] = useState<{ key: string; sentence: string }>();
+  const [reviewFailures, setReviewFailures] = useState(
+    new Map<number, string>(),
+  );
   const [departure, setDeparture] = useState("");
   const section = useRef<HTMLDivElement>(null);
   const locked = useRef(false);
@@ -444,6 +447,8 @@ export function TodayAttention({
                       entries={held.entries}
                       history={attention?.reviewHistoryNumbers}
                       disabled={disabled}
+                      failures={reviewFailures}
+                      setFailures={setReviewFailures}
                       menuAsk={() =>
                         setOpen({
                           ...opening(held, rows, 0),
@@ -631,6 +636,8 @@ export function TodayAttention({
                         history={attention?.reviewHistoryNumbers}
                         fallback={fallback}
                         disabled={disabled}
+                        failures={reviewFailures}
+                        setFailures={setReviewFailures}
                         openTicket={onOpenTicket}
                         perform={(operation) => perform(held, operation)}
                       />
@@ -673,6 +680,23 @@ export function TodayAttention({
                     )}
                   </div>
                 )}
+                {!expanded &&
+                  problem?.key !== held.key &&
+                  held.kind === "review" &&
+                  held.entries.map(({ id }) => {
+                    const failure = reviewFailures.get(id);
+                    return (
+                      failure && (
+                        <p
+                          key={id}
+                          role="alert"
+                          className="today-row-details pb-2 text-sm text-destructive"
+                        >
+                          {failure}
+                        </p>
+                      )
+                    );
+                  })}
                 {problem?.key === held.key && (
                   <p
                     role="alert"
@@ -791,12 +815,7 @@ const runRead = read({
       automationsClient.run(id),
       automationsClient.automations(),
     ]);
-    return {
-      run,
-      automation: automations.find(
-        (automation) => automation.id === run.automation_id,
-      ),
-    };
+    return automations.find(({ id }) => id === run.automation_id) ?? null;
   },
   failure: "read the run",
 });
@@ -817,6 +836,12 @@ function TodayRunAttention({
   const openRun = use(RunNavigation);
   const openAutomation = use(AutomationNavigation);
   const run = useRead(runRead, id);
+  const automation = run.value;
+  const canRunAgain = automation?.problems.length === 0;
+  const openIncompleteAutomation =
+    automation?.problems.length && openAutomation
+      ? () => openAutomation(automation.id)
+      : undefined;
   const again = () =>
     perform({
       message: "Run queued",
@@ -831,11 +856,15 @@ function TodayRunAttention({
             Open run
           </ContextMenuItem>
         )}
-        {run.value?.automation?.problems.length === 0 && (
+        {openIncompleteAutomation ? (
+          <ContextMenuItem onSelect={openIncompleteAutomation}>
+            Open Automation
+          </ContextMenuItem>
+        ) : canRunAgain ? (
           <ContextMenuItem disabled={disabled} onSelect={again}>
             Run again
           </ContextMenuItem>
-        )}
+        ) : null}
       </>
     );
   return (
@@ -851,20 +880,19 @@ function TodayRunAttention({
             Open run
           </Button>
         )}
-        {run.value?.automation &&
-          (run.value.automation.problems.length && openAutomation ? (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => openAutomation(run.value!.run.automation_id)}
-            >
-              Open Automation
-            </Button>
-          ) : run.value.automation.problems.length === 0 ? (
-            <Button size="sm" disabled={disabled} onClick={again}>
-              Run again
-            </Button>
-          ) : null)}
+        {openIncompleteAutomation ? (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={openIncompleteAutomation}
+          >
+            Open Automation
+          </Button>
+        ) : canRunAgain ? (
+          <Button size="sm" disabled={disabled} onClick={again}>
+            Run again
+          </Button>
+        ) : null}
         <Button size="sm" variant="ghost" disabled={disabled} onClick={dismiss}>
           Dismiss
         </Button>

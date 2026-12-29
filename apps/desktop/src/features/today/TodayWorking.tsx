@@ -38,6 +38,8 @@ export function TodayWorking({
       new Set(rows.length > 7 ? rows.slice(5).map(({ key }) => key) : []),
     );
   }
+  if (hidden?.size && rows.length <= 7) setHidden(new Set());
+
   const [expanded, setExpanded] = useState<string>();
   const [focusOrder, setFocusOrder] = useState<string[]>();
   const [pending, setPending] = useState<string>();

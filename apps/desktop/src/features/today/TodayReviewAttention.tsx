@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type Dispatch, type SetStateAction } from "react";
 import { ContextMenuItem } from "@/components/ui/context-menu";
 import { Button } from "@/components/ui/button";
 import { useStatusLine } from "@/components/ui/use-status-line";
@@ -30,6 +30,8 @@ export function TodayReviewAttention({
   history,
   fallback,
   disabled,
+  failures,
+  setFailures,
   openTicket,
   perform,
 }: {
@@ -39,11 +41,12 @@ export function TodayReviewAttention({
   history?: ReadonlyMap<string, number> | undefined;
   fallback?: string | null | undefined;
   disabled: boolean;
+  failures: ReadonlyMap<number, string>;
+  setFailures: Dispatch<SetStateAction<Map<number, string>>>;
   openTicket?: ((reference: string) => void) | undefined;
   perform: (operation: TodayOperation) => void;
 }) {
   const [showAll, setShowAll] = useState(false);
-  const [failures, setFailures] = useState(new Map<number, string>());
   const wrote = useWrote();
 
   function complete(items: readonly Entry[]) {
@@ -85,7 +88,12 @@ export function TodayReviewAttention({
             failed.set(entry.id, `${failure.title}. ${failure.sentence}`);
           }
         }
-        setFailures(failed);
+        setFailures((current) => {
+          const next = new Map(current);
+          for (const { entry } of attempts) next.delete(entry.id);
+          for (const [id, failure] of failed) next.set(id, failure);
+          return next;
+        });
         if (!moved.size && failed.size)
           throw new Error([...failed.values()][0]);
         await wrote({ ticket: [...moved.values()] });

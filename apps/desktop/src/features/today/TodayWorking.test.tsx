@@ -58,3 +58,20 @@ test.each([
     }
   },
 );
+
+test("reveals remaining workers when the list shrinks and keeps them visible", () => {
+  const original = Array.from({ length: 8 }, (_, index) => workRow(index));
+  const work = (rows: TodayWorkRow[]) => (
+    <TodayWorking rows={rows} now={now} disabled={false} />
+  );
+  const view = render(work(original), { wrapper: TestReads });
+  const list = within(screen.getByRole("list", { name: "Working now" }));
+  expect(list.getAllByRole("listitem")).toHaveLength(5);
+
+  view.rerender(work(original.slice(5)));
+  expect(list.getAllByRole("listitem")).toHaveLength(3);
+  expect(screen.queryByText(/more at work/)).toBeNull();
+
+  view.rerender(work(original));
+  expect(list.getAllByRole("listitem")).toHaveLength(8);
+});
