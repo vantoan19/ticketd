@@ -87,6 +87,11 @@ async fn say(fake: &FakeAdapter, turn: &str, text: &str) {
 }
 
 async fn begin(fake: &FakeAdapter, turn: &str) {
+    start_turn(fake, turn).await;
+    report_processing(fake, turn).await;
+}
+
+async fn start_turn(fake: &FakeAdapter, turn: &str) {
     assert!(
         fake.emit(EventKind::TurnStarted {
             turn: NativeTurnId::new(turn),
@@ -94,6 +99,9 @@ async fn begin(fake: &FakeAdapter, turn: &str) {
         })
         .await
     );
+}
+
+async fn report_processing(fake: &FakeAdapter, turn: &str) {
     // Claude Code acknowledges nothing: processing is what ties the input to its turn.
     let submission = submits(fake).pop().unwrap().submission;
     assert!(
@@ -801,6 +809,19 @@ async fn a_stop_just_before_publication_stops_the_helper_and_publishes_nothing()
 
     assert_eq!(f.state("a1"), AdviceState::Cancelled);
     assert!(f.replies().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn stopping_a_discussion_request_interrupts_the_turn_before_processing_evidence() {
+    let mut f = Fixture::new();
+    f.queue_invitation("r1").await;
+    f.wait_for_lead_submissions(1).await;
+    start_turn(&f.lead, "turn-1").await;
+    settle().await;
+
+    f.advice.stop_agent_request("r1").await.unwrap();
+    report_processing(&f.lead, "turn-1").await;
+    assert_eq!(interrupts(&f.lead), 1);
 }
 
 #[tokio::test(start_paused = true)]

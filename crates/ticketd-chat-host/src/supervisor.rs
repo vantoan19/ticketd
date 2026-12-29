@@ -476,6 +476,8 @@ fn section_versions(address: Option<&AddressedInput>) -> Vec<(String, String)> {
 
 struct ActiveTurn {
     turn_id: String,
+    /// Stop can arrive after TurnStarted but before processing evidence ties the input to it.
+    start_attempt: Option<String>,
     native: NativeTurnId,
     /// Started by the harness or by ticketd, not by the person's message.
     by_itself: bool,
@@ -2540,7 +2542,10 @@ impl Supervisor {
             && (self
                 .active
                 .as_ref()
-                .is_some_and(|turn| attempt.turn_id.as_ref() == Some(&turn.turn_id))
+                .is_some_and(|turn| match &attempt.turn_id {
+                    Some(id) => id == &turn.turn_id,
+                    None => !turn.by_itself && turn.start_attempt.as_ref() == Some(&attempt.id),
+                })
                 || self
                     .dispatching
                     .as_ref()
@@ -4932,11 +4937,16 @@ impl Supervisor {
         self.sub_agents.clear_grace();
         self.active = Some(ActiveTurn {
             turn_id: turn_id.clone(),
+            start_attempt: self.unconfirmed_start.take().or_else(|| {
+                self.dispatching
+                    .as_ref()
+                    .filter(|dispatch| dispatch.starts_turn)
+                    .map(|dispatch| dispatch.attempt.clone())
+            }),
             native: native.clone(),
             by_itself: origin.is_some(),
             span: tracing::info_span!("chat_turn"),
         });
-        self.unconfirmed_start = None;
         if self.stop_when_turn_known {
             self.stop_when_turn_known = false;
             self.interrupt();
