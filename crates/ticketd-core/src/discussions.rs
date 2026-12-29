@@ -1044,12 +1044,90 @@ impl Workspace {
             {
                 return Err(Error::Artifact(format!("no Artifact '{}'", source.id)));
             }
-            for discussion in &mut discussions {
-                if discussion.source == *source {
-                    complete(conn, discussion, &view)?;
-                } else {
-                    let own = self::view(conn, &discussion.source)?;
-                    complete(conn, discussion, &own)?;
+            if !discussions.is_empty() {
+                let ids_json = serde_json::to_string(
+                    &discussions
+                        .iter()
+                        .map(|discussion| discussion.id.as_str())
+                        .collect::<Vec<_>>(),
+                )?;
+                let mut first_entries: std::collections::HashMap<String, DiscussionEntry> = {
+                    let mut stmt = conn.prepare_cached(
+                        "SELECT e.id, e.discussion_id, e.parent_id, e.body, e.editing_agent, e.created_at, e.updated_at
+                           FROM json_each(?1) j
+                           JOIN discussion_entries e
+                             ON e.id = (SELECT d_e.id FROM discussion_entries d_e
+                                         WHERE d_e.discussion_id = j.value
+                                         ORDER BY d_e.created_at, d_e.id LIMIT 1)",
+                    )?;
+                    let mut map = std::collections::HashMap::with_capacity(discussions.len());
+                    let mut rows = stmt.query([&ids_json])?;
+                    while let Some(row) = rows.next()? {
+                        let entry = entry_row(row)?;
+                        map.insert(entry.discussion_id.clone(), entry);
+                    }
+                    map
+                };
+                let mut all_outcomes = outcomes::of_discussions(conn, &ids_json)?;
+                let needs_anchors = discussions.iter().any(|discussion| {
+                    matches!(
+                        discussion.source.kind,
+                        DiscussionSourceKind::Attachment | DiscussionSourceKind::Artifact
+                    )
+                });
+                let mut file_anchors: std::collections::HashMap<String, (String, String)> =
+                    if needs_anchors {
+                        let mut stmt = conn.prepare_cached(
+                            "SELECT discussion_id, pinned, original
+                               FROM discussion_file_anchors
+                              WHERE discussion_id IN (SELECT value FROM json_each(?1))",
+                        )?;
+                        let mut map = std::collections::HashMap::new();
+                        let mut rows = stmt.query([&ids_json])?;
+                        while let Some(row) = rows.next()? {
+                            map.insert(row.get(0)?, (row.get(1)?, row.get(2)?));
+                        }
+                        map
+                    } else {
+                        std::collections::HashMap::new()
+                    };
+                let mut extra_views: std::collections::HashMap<(&'static str, String), SourceView> =
+                    std::collections::HashMap::new();
+                for discussion in &mut discussions {
+                    let own = if discussion.source == *source {
+                        &view
+                    } else {
+                        let key = (
+                            discussion.source.kind.as_str(),
+                            discussion.source.id.clone(),
+                        );
+                        if !extra_views.contains_key(&key) {
+                            let loaded = self::view(conn, &discussion.source)?;
+                            extra_views.insert(key.clone(), loaded);
+                        }
+                        match extra_views.get(&key) {
+                            Some(loaded) => loaded,
+                            None => continue,
+                        }
+                    };
+                    match own {
+                        SourceView::Document(text) => {
+                            if let Some(anchor) = &discussion.anchor {
+                                discussion.anchor_state = text.locate(anchor);
+                            }
+                        }
+                        SourceView::File(file) => {
+                            let stored = file_anchors.remove(&discussion.id);
+                            file.complete_with_anchor(conn, discussion, stored)?;
+                        }
+                        SourceView::Artifact(artifact) => {
+                            let stored = file_anchors.remove(&discussion.id);
+                            artifact.complete_with_anchor(conn, discussion, stored)?;
+                        }
+                        SourceView::Plan => {}
+                    }
+                    discussion.first_entry = first_entries.remove(&discussion.id);
+                    discussion.outcomes = all_outcomes.remove(&discussion.id).unwrap_or_default();
                 }
             }
             Ok(DiscussionPage {

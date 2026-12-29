@@ -2,6 +2,9 @@
 //! the person reviewed, so replaced, damaged or deleted bytes are reported and never
 //! redirect it. Moving a pin is always the person's own relocation.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -185,8 +188,10 @@ pub struct FileAnchor {
 }
 
 /// The File as it is now, read once for every discussion on it.
+/// The File as it is now, read once for every discussion on it.
 pub(super) struct FileView {
     current: Option<(Attachment, Vec<Revision>)>,
+    opened: RefCell<HashMap<String, bool>>,
 }
 
 impl FileView {
@@ -198,7 +203,10 @@ impl FileView {
             }
             None => None,
         };
-        Ok(Self { current })
+        Ok(Self {
+            current,
+            opened: RefCell::default(),
+        })
     }
 
     pub(super) fn exists(&self) -> bool {
@@ -225,9 +233,19 @@ impl FileView {
             return (unchanged(), false);
         }
         let opens = |revision: &Revision| {
-            revision.available()
-                && crate::attachment_previews::open_snapshot(conn, &revision.snapshot(file.clone()))
-                    .is_ok()
+            if let Some(known) = self.opened.borrow().get(&revision.payload_id) {
+                return *known;
+            }
+            let ok = revision.available()
+                && crate::attachment_previews::open_snapshot(
+                    conn,
+                    &revision.snapshot(file.clone()),
+                )
+                .is_ok();
+            self.opened
+                .borrow_mut()
+                .insert(revision.payload_id.clone(), ok);
+            ok
         };
         let reviewed = revisions
             .iter()
@@ -259,6 +277,15 @@ impl FileView {
             )?
             .query_row([&discussion.id], |row| Ok((row.get(0)?, row.get(1)?)))
             .optional()?;
+        self.complete_with_anchor(conn, discussion, stored)
+    }
+
+    pub(super) fn complete_with_anchor(
+        &self,
+        conn: &Connection,
+        discussion: &mut Discussion,
+        stored: Option<(String, String)>,
+    ) -> Result<(), Error> {
         if let Some((pinned, original)) = stored {
             let pinned: FileRevisionRef = serde_json::from_str(&pinned)?;
             let original = serde_json::from_str(&original)?;

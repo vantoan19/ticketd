@@ -2,6 +2,8 @@
 //! as its destination and keyed by the action ID, so it is also the receipt of the write:
 //! it outlives request bookkeeping and travels with the discussion.
 
+use std::collections::HashMap;
+
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
@@ -252,6 +254,26 @@ pub(super) fn of_discussion(
     discussion_id: &str,
 ) -> Result<Vec<DiscussionOutcome>, Error> {
     outcomes_where(conn, "o.discussion_id = ?1", discussion_id)
+}
+
+pub(super) fn of_discussions(
+    conn: &Connection,
+    ids_json: &str,
+) -> Result<HashMap<String, Vec<DiscussionOutcome>>, Error> {
+    let mut statement = conn.prepare_cached(&format!(
+        "{} WHERE o.discussion_id IN (SELECT value FROM json_each(?1)) ORDER BY o.discussion_id, o.created_at, o.id",
+        select()
+    ))?;
+    let mut grouped: HashMap<String, Vec<DiscussionOutcome>> = HashMap::new();
+    let mut rows = statement.query([ids_json])?;
+    while let Some(row) = rows.next()? {
+        let outcome = outcome_row(row)?;
+        grouped
+            .entry(outcome.discussion_id.clone())
+            .or_default()
+            .push(outcome);
+    }
+    Ok(grouped)
 }
 
 fn by_action(conn: &Connection, action_id: &str) -> Result<Option<DiscussionOutcome>, Error> {

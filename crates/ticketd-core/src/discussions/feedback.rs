@@ -3,6 +3,8 @@
 //! reference shows of its File is decided here, so a File that cannot be opened on this
 //! computer gives the draft its comments and no part of its contents.
 
+use std::collections::HashMap;
+
 use serde::Serialize;
 
 use super::{AnchorState, Discussion, DiscussionSourceKind, FileLocator};
@@ -101,7 +103,7 @@ impl Workspace {
         except: &str,
         artifact_id: &str,
     ) -> Result<Vec<ArtifactFeedback>, Error> {
-        let mut statement = self.connection.prepare(
+        let mut statement = self.connection.prepare_cached(
             "SELECT id FROM discussions
                  WHERE source_kind = 'artifact' AND resolved_at IS NULL AND id != ?1
                  ORDER BY source_id != ?2, updated_at DESC, id",
@@ -109,13 +111,21 @@ impl Workspace {
         let others: Vec<String> = statement
             .query_map([except, artifact_id], |row| row.get(0))?
             .collect::<Result<_, _>>()?;
+        let mut artifacts_cache: HashMap<String, crate::artifacts::Artifact> = HashMap::new();
+        let mut versions_cache: HashMap<(String, String), ArtifactVersion> = HashMap::new();
+        let mut shared_cache: HashMap<(String, u32), bool> = HashMap::new();
         let mut found = Vec::new();
         for id in others {
             if found.len() == RELATED {
                 break;
             }
             let discussion = self.discussion(&id, 1, 0)?.discussion;
-            found.extend(self.feedback_of(&discussion)?);
+            found.extend(self.feedback_of_cached(
+                &discussion,
+                &mut artifacts_cache,
+                &mut versions_cache,
+                &mut shared_cache,
+            )?);
         }
         Ok(found)
     }
@@ -126,11 +136,32 @@ impl Workspace {
         artifact_id: &str,
         version: &ArtifactVersion,
     ) -> Result<Option<String>, Error> {
-        let shared: bool = self.connection.query_row(
-            "SELECT COUNT(*) > 1 FROM artifact_versions WHERE artifact_id = ?1 AND number = ?2",
-            rusqlite::params![artifact_id, version.number],
-            |row| row.get(0),
-        )?;
+        let mut cache = HashMap::new();
+        self.told_apart_cached(artifact_id, version, &mut cache)
+    }
+
+    fn told_apart_cached(
+        &self,
+        artifact_id: &str,
+        version: &ArtifactVersion,
+        cache: &mut HashMap<(String, u32), bool>,
+    ) -> Result<Option<String>, Error> {
+        let key = (artifact_id.to_owned(), version.number);
+        let shared = match cache.get(&key) {
+            Some(known) => *known,
+            None => {
+                let shared: bool = self
+                    .connection
+                    .prepare_cached(
+                        "SELECT COUNT(*) > 1 FROM artifact_versions WHERE artifact_id = ?1 AND number = ?2",
+                    )?
+                    .query_row(rusqlite::params![artifact_id, version.number], |row| {
+                        row.get(0)
+                    })?;
+                cache.insert(key, shared);
+                shared
+            }
+        };
         Ok(shared.then(|| {
             version
                 .origin
@@ -141,6 +172,24 @@ impl Workspace {
     }
 
     fn feedback_of(&self, discussion: &Discussion) -> Result<Option<ArtifactFeedback>, Error> {
+        let mut artifacts_cache = HashMap::new();
+        let mut versions_cache = HashMap::new();
+        let mut shared_cache = HashMap::new();
+        self.feedback_of_cached(
+            discussion,
+            &mut artifacts_cache,
+            &mut versions_cache,
+            &mut shared_cache,
+        )
+    }
+
+    fn feedback_of_cached(
+        &self,
+        discussion: &Discussion,
+        artifacts_cache: &mut HashMap<String, crate::artifacts::Artifact>,
+        versions_cache: &mut HashMap<(String, String), ArtifactVersion>,
+        shared_cache: &mut HashMap<(String, u32), bool>,
+    ) -> Result<Option<ArtifactFeedback>, Error> {
         let Some(file) = &discussion.file else {
             return Ok(None);
         };
@@ -151,17 +200,39 @@ impl Workspace {
             return Ok(None);
         }
         let artifact_id = &discussion.source.id;
-        let artifact = read_artifact(&self.connection, artifact_id, None)?;
-        let version = read_version(&self.connection, artifact_id, &spot.version_id)?;
-        let saved_by = self.told_apart(artifact_id, &version)?;
+        if !artifacts_cache.contains_key(artifact_id) {
+            artifacts_cache.insert(
+                artifact_id.clone(),
+                read_artifact(&self.connection, artifact_id, None)?,
+            );
+        }
+        let artifact = artifacts_cache
+            .get(artifact_id)
+            .ok_or_else(|| Error::Artifact(format!("no Artifact '{artifact_id}'")))?;
+        let version_key = (artifact_id.clone(), spot.version_id.clone());
+        if !versions_cache.contains_key(&version_key) {
+            versions_cache.insert(
+                version_key.clone(),
+                read_version(&self.connection, artifact_id, &spot.version_id)?,
+            );
+        }
+        let version = versions_cache
+            .get(&version_key)
+            .ok_or_else(|| Error::Artifact(format!("no version '{}'", spot.version_id)))?;
+        let saved_by = self.told_apart_cached(artifact_id, version, shared_cache)?;
         let available = discussion.anchor_state != AnchorState::Unavailable;
         let count = discussion.entry_count;
-        let thread = self.discussion(&discussion.id, COMMENTS, count.saturating_sub(COMMENTS))?;
+        let entries = super::entries(
+            &self.connection,
+            &discussion.id,
+            COMMENTS,
+            count.saturating_sub(COMMENTS),
+        )?;
         Ok(Some(ArtifactFeedback {
             discussion_id: Some(discussion.id.clone()),
             artifact_id: artifact_id.clone(),
             version_id: spot.version_id.clone(),
-            title: artifact.title,
+            title: artifact.title.clone(),
             artifact_type: artifact.artifact_type,
             number: version.number,
             saved_by,
@@ -169,8 +240,7 @@ impl Workspace {
             member: spot.member.clone(),
             locator: available.then(|| file.pinned.locator.clone()),
             available,
-            comments: thread
-                .entries
+            comments: entries
                 .into_iter()
                 .map(|entry| ArtifactFeedbackComment {
                     agent: entry.editing_agent,
