@@ -38,7 +38,7 @@ const READS: &[KnownRead] = &[
     },
     KnownRead {
         name: "list_issues",
-        description: "Search for Linear issues",
+        description: "List Linear issues",
         target: "issues",
     },
     KnownRead {
