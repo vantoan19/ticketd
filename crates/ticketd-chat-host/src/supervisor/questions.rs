@@ -420,6 +420,7 @@ mod tests {
             action: "update a note".into(),
             place: "Launch checklist (launch)".into(),
             before: Some("Prior note".into()),
+            preview: None,
             exact: r#"{"id":"launch","text":"New note"}"#.into(),
             prior_uncertain: false,
         };

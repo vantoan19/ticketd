@@ -86,6 +86,16 @@ pub(super) const MIGRATION: Migration = Migration {
     ],
 };
 
+/// An adapter's offline rendering of the normalized input.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ConnectorApprovalPreview {
+    Page { title: String, markdown: String },
+    Comment { markdown: String },
+    Change { replacement: String },
+    Delete,
+}
+
 /// What the person reviews for one exact invocation. The JSON is the normalized
 /// tool input after defaults, not an abbreviated preview or the original command.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -96,6 +106,8 @@ pub struct ConnectorApproval {
     pub action: String,
     pub place: String,
     pub before: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<ConnectorApprovalPreview>,
     pub exact: String,
     pub prior_uncertain: bool,
 }

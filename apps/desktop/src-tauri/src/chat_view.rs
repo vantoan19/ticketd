@@ -285,6 +285,33 @@ pub struct ConnectorApprovalView {
     pub place: String,
     pub before: Option<String>,
     pub exact: String,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<ConnectorApprovalPreviewView>,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ConnectorApprovalPreviewView {
+    Page { title: String, markdown: String },
+    Comment { markdown: String },
+    Change { replacement: String },
+    Delete,
+}
+
+impl From<ticketd_core::connector_calls::ConnectorApprovalPreview>
+    for ConnectorApprovalPreviewView
+{
+    fn from(preview: ticketd_core::connector_calls::ConnectorApprovalPreview) -> Self {
+        use ticketd_core::connector_calls::ConnectorApprovalPreview;
+        match preview {
+            ConnectorApprovalPreview::Page { title, markdown } => Self::Page { title, markdown },
+            ConnectorApprovalPreview::Comment { markdown } => Self::Comment { markdown },
+            ConnectorApprovalPreview::Change { replacement } => Self::Change { replacement },
+            ConnectorApprovalPreview::Delete => Self::Delete,
+        }
+    }
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -2425,6 +2452,7 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
             place: approval.place,
             before: approval.before,
             exact: approval.exact,
+            preview: approval.preview.map(Into::into),
         }),
         options,
         free_text,

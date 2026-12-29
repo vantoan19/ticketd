@@ -1,0 +1,100 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, test } from "vitest";
+import {
+  ConnectorApprovalDetails,
+  ConnectorApprovalWarnings,
+} from "./ConnectorApprovalDetails";
+import type { ComponentProps } from "react";
+
+function Review(props: ComponentProps<typeof ConnectorApprovalDetails>) {
+  return (
+    <>
+      <ConnectorApprovalDetails {...props} />
+      <ConnectorApprovalWarnings {...props} />
+    </>
+  );
+}
+
+afterEach(cleanup);
+
+test("a new page previews its destination and formatting, and Exact text is one key away", async () => {
+  const user = userEvent.setup();
+  const exact =
+    '{"title":"Launch notes","body":"## Checks","other":[true,null]}';
+  render(
+    <Review
+      approval={{
+        place: "Private pages",
+        before: null,
+        exact,
+        preview: { kind: "page", title: "Launch notes", markdown: "## Checks" },
+      }}
+    />,
+  );
+
+  expect(screen.getByText("Private pages")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Launch notes" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Checks" })).toBeTruthy();
+  expect(screen.queryByText(exact)).toBeNull();
+
+  const preview = screen.getByRole("radio", { name: "Preview" });
+  await user.tab();
+  expect(document.activeElement).toBe(preview);
+  fireEvent.keyDown(preview, { key: "ArrowRight" });
+  expect(await screen.findByText(exact)).toBeTruthy();
+  const exactText = screen.getByRole("radio", { name: "Exact text" });
+  expect(document.activeElement).toBe(exactText);
+  fireEvent.keyUp(exactText, { key: "ArrowRight" });
+  fireEvent.keyDown(exactText, { key: "ArrowLeft" });
+  expect(await screen.findByRole("heading", { name: "Checks" })).toBeTruthy();
+});
+
+test("a comment shows link destinations, blocked content and hidden characters without active elements", async () => {
+  const user = userEvent.setup();
+  const markdown = [
+    "**Ready** to send to [mori.example/tests][elsewhere].",
+    "![Photo](https://images.example/card.png)",
+    "[Open](javascript:alert%281%29) \u202e",
+    "<iframe src='https://elsewhere.example/frame'></iframe>",
+    "[elsewhere]: https://files.shared-drop.example/tests",
+  ].join("\n\n");
+  const exact = JSON.stringify({ body: markdown, id: "issue-42" });
+  const { container } = render(
+    <Review
+      approval={{
+        place: "Issue 42",
+        before: null,
+        exact,
+        preview: { kind: "comment", markdown },
+      }}
+    />,
+  );
+  expect(screen.getByText("Ready", { selector: "strong" })).toBeTruthy();
+  expect(screen.getByText(/files\.shared-drop\.example/)).toBeTruthy();
+  expect(screen.getByText(/Images and embedded content/)).toBeTruthy();
+  expect(screen.getByText(/Hidden characters/)).toBeTruthy();
+  expect(container.querySelector("a, img, iframe, [src], [href]")).toBeNull();
+
+  await user.click(screen.getByRole("radio", { name: "Exact text" }));
+  expect(container.querySelector("pre")?.textContent).toBe(
+    exact.replace("\u202e", "\\u202e"),
+  );
+  expect(container.querySelector("a, img, iframe, [src], [href]")).toBeNull();
+});
+
+test("a delete names the irreversible consequence and shows the exact target", () => {
+  render(
+    <Review
+      approval={{
+        place: "Release notes",
+        before: null,
+        exact: '{"id":"note-12"}',
+        preview: { kind: "delete" },
+      }}
+    />,
+  );
+  expect(screen.getByText("This delete can’t be undone.")).toBeTruthy();
+  expect(screen.getByText('{"id":"note-12"}')).toBeTruthy();
+});

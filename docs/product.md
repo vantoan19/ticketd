@@ -124,6 +124,10 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
   request. It stays open if the Harness closes or changes permissions, and
   expires if ticketd exits. An Automation cannot open a person’s request.
   The Harness’s permissions apply separately.
+- **Approval preview:** A page or comment request shows its destination and a
+  formatted preview. **Exact text** shows the full input. Preview links and
+  images are inert. The card points out hidden characters and omitted content
+  next to the decision buttons, and warns when a delete can’t be undone.
 - **Result pickup:** If a command ends before its read does, an Agent in the
   same Chat can retrieve the result by ID and page through long answers. The
   desktop records what was read in the Chat. Its result cache lives in memory
