@@ -10,6 +10,7 @@ import {
   MessageSquarePlus,
   Pencil,
   SquarePen,
+  Workflow,
 } from "@/lib/icons";
 import { menuGroupSeparators, useMenuParts } from "@/components/ui/menu-parts";
 import { fileManagerName } from "@/lib/platform";
@@ -32,6 +33,8 @@ export type ProjectActions = {
   extra?: ReactNode;
   /** "Project instructions…": opens Settings › Instructions on this Project. */
   instructions?: () => void;
+  /** "Workflow…": the page that shapes this Project's statuses. */
+  workflow?: () => void;
   copyId?: () => void;
   archive?: { archived: boolean; run: () => void };
 };
@@ -45,9 +48,13 @@ export function ProjectActionRows({ actions }: { actions: ProjectActions }) {
   const sep = menuGroupSeparators([
     [actions.open, actions.showInFinder].filter(Boolean).length,
     [actions.newTicket, actions.newChat].filter(Boolean).length,
-    [actions.edit, actions.extra, actions.instructions, actions.copyId].filter(
-      Boolean,
-    ).length,
+    [
+      actions.edit,
+      actions.extra,
+      actions.instructions,
+      actions.workflow,
+      actions.copyId,
+    ].filter(Boolean).length,
     actions.archive ? 1 : 0,
   ]);
   return (
@@ -102,6 +109,12 @@ export function ProjectActionRows({ actions }: { actions: ProjectActions }) {
         <Item onSelect={actions.instructions}>
           <FileText aria-hidden />
           Project instructions…
+        </Item>
+      )}
+      {actions.workflow && (
+        <Item onSelect={actions.workflow}>
+          <Workflow aria-hidden />
+          Workflow…
         </Item>
       )}
       {actions.copyId && (

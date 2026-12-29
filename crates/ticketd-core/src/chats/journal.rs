@@ -957,8 +957,8 @@ impl ChatJournal {
     }
 
     pub fn accept(&mut self, batch: impl Borrow<ChatObservationBatch>) -> Result<u64, Error> {
-        let payload = serde_json::to_vec(batch.borrow())
-            .map_err(|error| unavailable(error.into()))?;
+        let payload =
+            serde_json::to_vec(batch.borrow()).map_err(|error| unavailable(error.into()))?;
         self.append_encoded(&payload).map_err(unavailable)
     }
 

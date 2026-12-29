@@ -201,7 +201,7 @@ impl Workspace {
                 ORDER BY {order} LIMIT ?3 OFFSET ?4
              ), {homes}, shown AS (
                 SELECT f.id AS attachment_id, h.ticket_id, h.document_id, h.reference, h.title,
-                       h.status, h.plan_id, h.plan_name, h.plan_archived, h.spec
+                       h.status, h.project_status, h.plan_id, h.plan_name, h.plan_archived, h.spec
                 FROM attachment_ids f LEFT JOIN attachment_homes h ON h.attachment_id = f.id
              ), {usage}
              SELECT {ATTACHMENT_COLUMNS}, {ATTACHMENT_TAGS_COLUMN}, w.*, o.last_opened_at, pdf.pages AS pdf_pages,

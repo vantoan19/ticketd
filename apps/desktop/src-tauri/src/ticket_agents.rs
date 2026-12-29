@@ -64,6 +64,10 @@ pub struct TicketAgentView {
     /// The Chat's id, or `{chat id}:{sub-agent id}`.
     pub id: String,
     pub chat_id: String,
+    /// The Agent this Chat was started for on this ticket, on its main agent's row.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_agent_id: Option<String>,
     #[cfg_attr(test, ts(type = "\"active\" | \"archived\" | \"trashed\""))]
     pub retention: &'static str,
     pub chat_title: String,
@@ -148,6 +152,7 @@ impl Facts {
                 None => chat.id.clone(),
             },
             chat_id: chat.id.clone(),
+            started_agent_id: None,
             retention: retention(chat),
             chat_title: self.summary.title.clone(),
             harness_id: chat.harness.clone(),
@@ -194,6 +199,7 @@ impl Facts {
         Some(TicketAgentView {
             id: work.id.clone(),
             chat_id: work.chat_id.clone(),
+            started_agent_id: None,
             retention: retention(&self.chat),
             chat_title: self.summary.title.clone(),
             sub_agent: native.map(str::to_owned),
@@ -418,7 +424,13 @@ impl<'a> Reader<'a> {
             }
         }
         order(&mut rows);
-        Ok(rows.into_iter().map(|(view, _)| view).collect())
+        let mut agents: Vec<TicketAgentView> = rows.into_iter().map(|(view, _)| view).collect();
+        for view in agents.iter_mut().filter(|view| view.sub_agent.is_none()) {
+            view.started_agent_id = self
+                .workspace
+                .ticket_start_agent(&view.chat_id, ticket_id)?;
+        }
+        Ok(agents)
     }
 
     /// Every ticket that has agents at work now, with them: what a change of the label

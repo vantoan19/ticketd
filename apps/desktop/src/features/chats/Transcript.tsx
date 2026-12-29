@@ -1475,11 +1475,18 @@ function RecordStep({
       words = <NoteSentence change={change} />;
       break;
     case "status":
-      icon = <StatusIcon status={change.to} decorative />;
+      icon = (
+        <StatusIcon
+          status={change.to}
+          own={change.to_project_status}
+          decorative
+        />
+      );
       words = (
         <>
           Moved {ticket(change.reference)}
-          {goneWords(change.gone)} to {change.to}
+          {goneWords(change.gone)} to{" "}
+          {change.to_project_status?.name ?? change.to}
         </>
       );
       break;

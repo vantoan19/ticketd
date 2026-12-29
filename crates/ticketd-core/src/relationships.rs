@@ -27,6 +27,9 @@ pub struct Prerequisite {
     pub reference: String,
     pub title: String,
     pub status: Status,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<crate::ProjectStatusRef>,
     pub trashed: bool,
     /// Still has to be Done before the ticket that depends on it is Ready.
     #[serde(default = "unresolved_by_default")]

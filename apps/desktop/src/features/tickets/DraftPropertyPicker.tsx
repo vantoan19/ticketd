@@ -158,7 +158,13 @@ export function DraftBlockerPicker({
           value: ticket.reference,
           reference: ticket.reference,
           label: ticket.title,
-          icon: <StatusIcon status={ticket.status} decorative />,
+          icon: (
+            <StatusIcon
+              status={ticket.status}
+              own={ticket.project_status}
+              decorative
+            />
+          ),
         })),
         ...values
           .filter(

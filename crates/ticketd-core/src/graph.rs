@@ -19,6 +19,9 @@ pub struct GraphNode {
     pub reference: String,
     pub title: String,
     pub status: Status,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<crate::ProjectStatusRef>,
     pub availability: Option<String>,
     pub boundary: bool,
     pub project_id: Option<String>,
@@ -293,8 +296,9 @@ fn graph_nodes(
 ) -> Result<(Vec<GraphNode>, HashMap<String, String>), Error> {
     let ids_json = serde_json::to_string(&ids)?;
     let sql = format!(
-        "SELECT t.id, t.reference, t.title, t.status, t.trashed, {}, t.project_id FROM tickets t WHERE t.id IN (SELECT value FROM json_each(?1))",
-        crate::readiness::indicator_sql("t")
+        "SELECT t.id, t.reference, t.title, t.status, t.trashed, {}, t.project_id, {} FROM tickets t WHERE t.id IN (SELECT value FROM json_each(?1))",
+        crate::readiness::indicator_sql("t"),
+        crate::statuses::ref_sql("t")
     );
     let mut statement = tx.prepare(&sql)?;
     let rows = statement
@@ -307,12 +311,13 @@ fn graph_nodes(
                 row.get::<_, bool>(4)?,
                 row.get::<_, Option<String>>(5)?,
                 row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<crate::ProjectStatusRef>>(7)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     drop(statement);
     let mut metadata = HashMap::new();
-    for (id, reference, title, status, trashed, availability, project_id) in rows {
+    for (id, reference, title, status, trashed, availability, project_id, project_status) in rows {
         let status: Status = status.parse().map_err(|e| {
             rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(e))
         })?;
@@ -324,6 +329,7 @@ fn graph_nodes(
                 reference,
                 title,
                 status,
+                project_status,
                 availability,
                 boundary: false,
                 project_id,

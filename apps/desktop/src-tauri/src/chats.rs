@@ -45,7 +45,9 @@ pub(crate) use advice::tend_advice;
 mod participation;
 mod readiness;
 use crate::ticket_agents::{self, TicketAgentView};
-pub use participation::{AgentSend, ArtifactAsk, ContinueChatInput, FileAsk, asked_on};
+pub use participation::{
+    AgentSend, ArtifactAsk, ContinueChatInput, FileAsk, StartTicketInput, asked_on,
+};
 pub(crate) use readiness::{HarnessReadiness, HarnessSnapshotView, LiveProfiles};
 #[cfg(test)]
 pub(crate) use readiness::{TargetCatalogView, TargetUsageView};
@@ -1596,6 +1598,8 @@ pub struct Chats {
     context: Option<ContextSource>,
     /// The current Workspace generation and whether replacement is underway.
     restore_state: Mutex<RestoreState>,
+    /// Starts on tickets go one at a time, so that two clicks make one Chat.
+    ticket_starts: tokio::sync::Mutex<()>,
     /// A restore waits here for in-flight New Chat, worktree, and sub-agent link writes.
     worktree_creations: tokio::sync::RwLock<()>,
     restore_owner: tokio::sync::Mutex<()>,
@@ -1689,6 +1693,7 @@ impl Chats {
             context,
             restore_state: Mutex::default(),
             worktree_creations: tokio::sync::RwLock::new(()),
+            ticket_starts: tokio::sync::Mutex::new(()),
             restore_owner: tokio::sync::Mutex::new(()),
             host: Mutex::new(None),
             checked: Mutex::new(HashMap::new()),
@@ -1735,6 +1740,35 @@ impl Chats {
             },
             |(_, reason)| reason.clone(),
         )
+    }
+
+    /// Refuses an Agent whose app can't run here, in the words the app's status says.
+    /// It reads what an earlier check found, so a start waits for no probe.
+    fn check_agent_app(&self, harness: &str) -> Outcome<()> {
+        if !self
+            .adapters
+            .iter()
+            .any(|a| a.harness().key.as_str() == harness)
+        {
+            return Err(failed(self.unavailable(harness)));
+        }
+        let (descriptor, host, target) =
+            self.resolve_harness_target(harness, None, || self.unavailable(harness))?;
+        let status = host
+            .monitor()
+            .snapshot(target)
+            .and_then(|snapshot| self.status_from_snapshot(descriptor, &snapshot));
+        match status {
+            Some(status)
+                if matches!(
+                    status.status,
+                    HarnessState::NotInstalled | HarnessState::Incompatible
+                ) =>
+            {
+                Err(failed(status.message.unwrap_or_default()))
+            }
+            _ => Ok(()),
+        }
     }
 
     fn workspace(&self) -> Outcome<WorkspaceGuard> {
@@ -3034,6 +3068,7 @@ impl Chats {
                 workspace.prepare_chat_input(&first, &chat.id, None, &home.excluded)?;
             }
         }
+        let on_ticket = matches!(follows, Some(participation::Follows::Ticket { .. }));
         if !input.notes.is_empty() {
             self.workspace()?
                 .prepare_chat_input_notes(&first, &chat.id, &input.notes)?;
@@ -3041,14 +3076,21 @@ impl Chats {
         if let Some(board) = &input.board {
             self.workspace()?.set_chat_board(&chat.id, board)?;
         }
-        if let Some(follows) = follows {
-            self.workspace()?.begin_chat_follow_up(
-                &first,
-                &chat.id,
-                &follows.chat_id,
-                &follows.agent_id,
-                &follows.excluded,
-            )?;
+        match follows {
+            Some(participation::Follows::Chat {
+                chat_id,
+                agent_id,
+                excluded,
+            }) => self
+                .workspace()?
+                .begin_chat_follow_up(&first, &chat.id, &chat_id, &agent_id, &excluded)?,
+            Some(participation::Follows::Ticket {
+                ticket_id,
+                agent_id,
+            }) => self
+                .workspace()?
+                .begin_ticket_start(&first, &chat.id, &ticket_id, &agent_id)?,
+            None => {}
         }
         let created = |send_error| Created {
             chat_id: chat.id.clone(),
@@ -3074,6 +3116,11 @@ impl Chats {
                     failed(format!("The agent couldn’t start. {error}"))
                         .with_worktree(id, &chat.execution_folder)
                 })?;
+        } else if on_ticket {
+            // A start says why the Agent couldn't start, so its app opens first.
+            host.prepare_first_send(&chat.id, picks)
+                .await
+                .map_err(ChatFailure::from)?;
         } else if !picks.is_empty() {
             host.start_with(&chat.id, picks)
                 .await

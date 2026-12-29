@@ -66,6 +66,7 @@ impl Workspace {
         let usage = usage();
         let sql = if deferred_labels {
             let heading = crate::documents::HEADING;
+            let shown = crate::statuses::ref_sql("t");
             format!(
                 "WITH {sources}, eligible AS (
                     SELECT w.*, {day} AS stack_day, a.added_at, a.rowid AS added_order,
@@ -98,7 +99,7 @@ impl Workspace {
                         w.attachment_id, w.ticket_id, w.document_id, t.reference,
                         CASE WHEN w.ticket_id IS NOT NULL OR w.document_id IS NOT NULL
                              THEN coalesce(t.title, {heading}) END AS title,
-                        t.status, p.id AS plan_id, p.name AS plan_name, p.archived AS plan_archived,
+                        t.status, {shown} AS project_status, p.id AS plan_id, p.name AS plan_name, p.archived AS plan_archived,
                         coalesce(p.spec_document_id = d.id, 0) AS spec,
                         o.last_opened_at, pdf.pages AS pdf_pages,
                         coalesce(u.used_in, 0) AS used_in,

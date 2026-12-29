@@ -96,3 +96,15 @@
   gap: 4px;
   padding-inline: 4px;
 }
+
+/* The box behind "Before…", "At least…" and "Contains…". */
+.filters-menu-ask {
+  width: 248px;
+  padding: 4px;
+}
+
+.filters-menu-unread {
+  color: var(--destructive);
+  font-size: var(--text-xs);
+  padding-top: 4px;
+}

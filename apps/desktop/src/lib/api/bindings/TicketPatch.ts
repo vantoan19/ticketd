@@ -21,4 +21,34 @@ expected_status?: Status,
  * The status change a decision or Undo applies to, checked in the same
  * transaction. Zero expects a ticket with no recorded status change.
  */
-expected_status_history_number?: number, status: Status | null, editing_agent: string | null, project_id?: string | null, plan_id?: string | null, };
+expected_status_history_number?: number,
+/**
+ * A status named only by its kind. A ticket of that kind already keeps its status.
+ */
+status: Status | null,
+/**
+ * A status by name or id in the ticket's Project, or a kind as people type it.
+ * JSON may also give a name in `status`.
+ */
+project_status?: string,
+/**
+ * The id of the Project status a person acted on, checked like `expected_status`.
+ */
+expected_project_status?: string,
+/**
+ * A saved Agent by name, handle or id to assign; null clears it.
+ */
+assigned_agent?: string | null,
+/**
+ * The id of the Agent a person saw assigned, or null for none, checked like
+ * `expected_status`.
+ */
+expected_assigned_agent?: string | null,
+/**
+ * Field values to set, each by field name or id; null empties a field.
+ */
+fields?: { [key in string]?: string | number | boolean | null },
+/**
+ * The field values a person acted on, each checked like `expected_title`.
+ */
+expected_fields?: { [key in string]?: string | number | boolean | null }, editing_agent: string | null, project_id?: string | null, plan_id?: string | null, };

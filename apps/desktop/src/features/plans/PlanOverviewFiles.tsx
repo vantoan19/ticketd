@@ -72,6 +72,7 @@ export function PlanOverviewFiles({
                       <h3 className="plan-overview-file-ticket text-sm">
                         <StatusIcon
                           status={group.status}
+                          own={group.project_status}
                           size={14}
                           className="plan-overview-row-status"
                         />{" "}
@@ -199,7 +200,11 @@ function PlanFileViewer({
       source={{
         content: (
           <>
-            <StatusIcon status={group.status} size={14} />
+            <StatusIcon
+              status={group.status}
+              own={group.project_status}
+              size={14}
+            />
             <Reference>{group.reference}</Reference>
             <span className="truncate">{group.title}</span>
           </>

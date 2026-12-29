@@ -134,6 +134,33 @@ pub struct HistoryEntry {
     pub to_value: String,
     pub timestamp: String,
     pub editing_agent: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_project_status: Option<crate::ProjectStatusRef>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_project_status: Option<crate::ProjectStatusRef>,
+    /// The Agents' names, on an `assigned_agent` change. The values are their ids.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_agent: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_agent: Option<String>,
+    /// The field of a `field:<id>` change.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<crate::TicketFieldRef>,
+}
+
+impl Status {
+    /// A kind as people type it: any capital letters, and dashes or underscores for spaces.
+    pub(crate) fn parse_loose(text: &str) -> Option<Self> {
+        let normalized = text.trim().replace(['-', '_'], " ").to_lowercase();
+        Self::ALL
+            .into_iter()
+            .find(|status| status.to_string().to_lowercase() == normalized)
+    }
 }
 
 pub(crate) fn migrate(transaction: &Transaction<'_>) -> Result<(), Error> {
@@ -198,6 +225,9 @@ pub(crate) fn record_at(
     timestamp: Option<&str>,
 ) -> Result<(), Error> {
     let agent = clean_agent(agent);
+    // A move within a kind keeps the two kinds equal. It is history, and syncs like
+    // any status change, but the Inbox is not told.
+    let moved_within = kind == "status" && from == to;
     if kind == "status"
         && !matches!(
             crate::events::actor(transaction)?,
@@ -225,8 +255,38 @@ pub(crate) fn record_at(
     } else {
         insert(transaction, ticket_id, kind, from, to, agent)?;
     }
-    if matches!(kind, "status" | "parent" | "dependency") || kind.starts_with("relationship:") {
+    if !moved_within && matches!(kind, "status" | "parent" | "dependency")
+        || kind.starts_with("relationship:")
+    {
         crate::inbox::record(transaction, ticket_id, kind, from, to, agent)?;
+    }
+    Ok(())
+}
+
+/// Name the Project statuses on the ticket's latest status change, and on the record
+/// of its origin that other desktops receive.
+pub(crate) fn set_status_ids(
+    connection: &Connection,
+    ticket_id: &str,
+    from: Option<&str>,
+    to: Option<&str>,
+) -> Result<(), Error> {
+    if from.is_some() || to.is_some() {
+        connection
+            .prepare_cached(
+                "UPDATE ticket_history SET from_status_id = ?2, to_status_id = ?3
+                  WHERE number = (SELECT MAX(number) FROM ticket_history
+                    WHERE ticket_id = ?1 AND kind = 'status')",
+            )?
+            .execute(params![ticket_id, from, to])?;
+        connection
+            .prepare_cached(
+                "UPDATE record_origins SET from_status_id = ?2, to_status_id = ?3
+                  WHERE id = (SELECT CASE WHEN sync_snapshot = 0 THEN origin_id END
+                    FROM ticket_history WHERE ticket_id = ?1 AND kind = 'status'
+                    ORDER BY number DESC LIMIT 1)",
+            )?
+            .execute(params![ticket_id, from, to])?;
     }
     Ok(())
 }
@@ -282,6 +342,7 @@ pub(crate) fn current_status_origin(
               AND (o.kind != 'status' OR o.ticket_id IS NOT h.ticket_id OR o.to_status IS NOT h.to_value)
          ) THEN h.origin_id END
          FROM ticket_history h WHERE h.ticket_id = ?1 AND h.kind = 'status'
+           AND h.from_value <> h.to_value
          ORDER BY h.number DESC LIMIT 1",
         params![ticket_id, status],
         |row| row.get(0),
@@ -294,7 +355,14 @@ pub(crate) fn read(connection: &Connection, ticket_id: &str) -> Result<Vec<Histo
         "h.origin_id",
         "h.ticket_id",
     );
-    let mut statement = connection.prepare(&format!("SELECT kind, from_value, to_value, timestamp, editing_agent, {origin} FROM visible_ticket_history h WHERE ticket_id = ?1 ORDER BY timestamp, number"))?;
+    let field = crate::fields::history_sql("h");
+    let mut statement = connection.prepare(&format!("SELECT kind, from_value, to_value, timestamp, editing_agent, {origin},
+            (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id),
+            (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id),
+            (SELECT name FROM automation_agents a WHERE h.kind = 'assigned_agent' AND a.id = h.from_value),
+            (SELECT name FROM automation_agents a WHERE h.kind = 'assigned_agent' AND a.id = h.to_value),
+            {field}
+           FROM visible_ticket_history h WHERE ticket_id = ?1 ORDER BY timestamp, number"))?;
     let entries = statement
         .query_map([ticket_id], |row| {
             Ok(HistoryEntry {
@@ -304,6 +372,11 @@ pub(crate) fn read(connection: &Connection, ticket_id: &str) -> Result<Vec<Histo
                 timestamp: row.get(3)?,
                 editing_agent: row.get(4)?,
                 origin: crate::provenance::projected(row, 5)?,
+                from_project_status: row.get(6)?,
+                to_project_status: row.get(7)?,
+                from_agent: row.get(8)?,
+                to_agent: row.get(9)?,
+                field: row.get(10)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;

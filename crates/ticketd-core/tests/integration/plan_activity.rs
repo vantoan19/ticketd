@@ -58,6 +58,8 @@ fn plan_activity_reads_the_latest_change_per_current_member_in_bounded_order() {
     assert_eq!(
         changes[1].change,
         PlanActivityChange::Status {
+            from_project_status: None,
+            to_project_status: None,
             from: Status::Todo,
             to: Status::InReview,
         }
@@ -123,6 +125,8 @@ fn plan_activity_can_read_multiple_changes_from_the_same_ticket() {
                 brief: "Shipped.".into()
             },
             PlanActivityChange::Status {
+                from_project_status: None,
+                to_project_status: None,
                 from: Status::Todo,
                 to: Status::Done
             },

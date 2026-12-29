@@ -1,3 +1,13 @@
+import { agentsRead } from "@/features/agents/reads";
+import { assignedName } from "./agent-picking";
+import {
+  AGENT,
+  appliedFilters,
+  fieldMissing,
+  listFields,
+  type FieldChoice,
+  type ListSort,
+} from "./field-views";
 import { tagVocabularyForCollection } from "@/lib/api/ticket-tag-groups";
 import { combineGithubIntegration } from "@/lib/api/github";
 import { useGithubChecks } from "@/features/settings/github-checks";
@@ -13,6 +23,12 @@ import {
 } from "react";
 import { useSourceConnectionRefresh } from "./useSourceConnectionRefresh";
 import { useTicketBoard } from "./useTicketBoard";
+import {
+  builtInBoardColumns,
+  columnById,
+  columnSpec,
+  projectBoardColumns,
+} from "./board-columns";
 import { useBoardStatus } from "./useBoardStatus";
 import {
   client,
@@ -30,7 +46,11 @@ import {
   type SourceHealth,
 } from "@/lib/api/sources";
 import { statusCountKey, ticketStatuses } from "@/lib/statuses";
-import { loadPreferences, usePreferences } from "@/lib/preferences";
+import {
+  loadPreferences,
+  setPreference,
+  usePreferences,
+} from "@/lib/preferences";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import {
@@ -74,6 +94,7 @@ export { PAGE_SIZE } from "./ticket-workspace-reads";
 function boardLimitsOf(
   columns: readonly {
     status: string;
+    id?: string;
     tickets: readonly unknown[];
     error: string;
     loading: boolean;
@@ -83,12 +104,13 @@ function boardLimitsOf(
   const limits: Record<string, number> = {};
   let any = false;
   for (const column of columns) {
+    const id = column.id ?? column.status;
     const extent =
       column.error || column.loading
-        ? (previous?.[column.status] ?? column.tickets.length)
+        ? (previous?.[id] ?? column.tickets.length)
         : column.tickets.length;
     if (extent > PAGE_SIZE) {
-      limits[column.status] = extent;
+      limits[id] = extent;
       any = true;
     }
   }
@@ -114,6 +136,14 @@ async function readPages(filter: FindFilter, pages: number) {
   return [...new Map(tickets.map((ticket) => [ticket.id, ticket])).values()];
 }
 type Filters = TicketsPlace["filters"];
+/** The status filter holds a kind, or one Project status by its ID. */
+function statusCriteria(status: string) {
+  const kind = ticketStatuses.find((known) => known === status);
+  return {
+    status: kind ?? null,
+    ...(status && !kind && { project_statuses: [status] }),
+  };
+}
 /** What each filter holds when it says nothing. */
 const NO_FILTERS: Filters = {
   query: "",
@@ -235,7 +265,17 @@ export function useTicketWorkspace(
   const [pages, setPages] = useState(1);
   const resetPaging = useCallback(() => setPages(1), []);
   const [plan, setPlanFilter] = useState("");
-  const [status, setStatusFilter] = useState("");
+  const [statusKept, setStatusFilter] = useState("");
+  // A status that is gone filters nothing: no chip, every row.
+  const liveStatus = (chosen: string) =>
+    !projectsState.value ||
+    ticketStatuses.some((kind) => kind === chosen) ||
+    projects.some((project) =>
+      project.statuses?.some((own) => own.id === chosen),
+    )
+      ? chosen
+      : "";
+  const status = liveStatus(statusKept);
   const [tags, setTagsFilter] = useState("");
   const [groupChoices, setTagGroupChoices] = useState<TicketTagGroupFilter[]>(
     [],
@@ -263,6 +303,7 @@ export function useTicketWorkspace(
   }, [groupChoices, tagVocabulary]);
   const [availability, setAvailabilityFilter] = useState("");
   const [family, setFamilyFilter] = useState("");
+  const [fieldChoices, setFieldChoiceState] = useState<FieldChoice[]>([]);
   // "all", "local", or a provider id such as "github".
   const [source, setSourceFilter] = useState("all");
   // The connectors and what is saved for each. The source filter appears once one is saved.
@@ -459,6 +500,10 @@ export function useTicketWorkspace(
     () => wrapFilterSetter(setFamilyFilter),
     [wrapFilterSetter],
   );
+  const setFieldChoices = useMemo(
+    () => wrapFilterSetter(setFieldChoiceState),
+    [wrapFilterSetter],
+  );
   const setTrash = useMemo(
     () => wrapFilterSetter(setTrashState),
     [wrapFilterSetter],
@@ -512,8 +557,20 @@ export function useTicketWorkspace(
       tagGroups: groupChoices,
       family,
       source,
+      // Kept only when there is one, so a place without field filters is as before.
+      ...(fieldChoices.length > 0 && { fieldChoices }),
     };
-  }, [query, plan, status, availability, tags, groupChoices, family, source]);
+  }, [
+    query,
+    plan,
+    status,
+    availability,
+    tags,
+    groupChoices,
+    family,
+    source,
+    fieldChoices,
+  ]);
   // The place is written as the person works, while the workspace is on screen.
   // Leaving to the Inbox clears the open ticket without touching the place.
   useEffect(() => {
@@ -675,6 +732,7 @@ export function useTicketWorkspace(
     setTagsFilter(filters.tags);
     setTagGroupChoices(filters.tagGroups);
     setFamilyFilter(filters.family);
+    setFieldChoiceState(filters.fieldChoices ?? []);
     setSourceFilter(filters.source);
     setSearchQuery(filters.query);
     setPages(nextPages);
@@ -716,29 +774,107 @@ export function useTicketWorkspace(
     () => tagCriteria(tags, tagGroups, tagDefinitions),
     [tags, tagGroups, tagDefinitions],
   );
+  const missingField = useCallback(
+    (id: string) => (projectsKnown ? fieldMissing(id, projects, filter) : null),
+    [projectsKnown, projects, filter],
+  );
+  const fields = useMemo(
+    () => listFields(projects, filter),
+    [projects, filter],
+  );
+  const fieldFilters = useMemo(
+    () => appliedFilters(fieldChoices, (id) => missingField(id) !== null),
+    [fieldChoices, missingField],
+  );
+  // Agents are read only where the list can filter by them.
+  const savedAgents = useRead(
+    agentsRead,
+    fields.some(({ type }) => type === "agent") ||
+      fieldChoices.some(({ field }) => field === AGENT)
+      ? null
+      : skip,
+  ).value;
+  // Each Project keeps its own order. A Plan's lists keep the usual one.
+  const { ticketSort } = usePreferences();
+  const chosenSort =
+    !trash && !navigation.plan ? (ticketSort?.[filter] ?? null) : null;
+  const sortMissing =
+    chosenSort && !["updated", "created"].includes(chosenSort.by)
+      ? missingField(chosenSort.by)
+      : null;
+  const sortBy = sortMissing ? undefined : chosenSort?.by;
+  const sortDescending = chosenSort?.descending ?? true;
+  const sortedBy = fields.find(({ id }) => id === sortBy);
+  function setSort(next: ListSort) {
+    const rest = { ...ticketSort };
+    delete rest[filter];
+    // Newest created first is every list's own order: nothing to keep.
+    const usual = next.by === "created" && next.descending;
+    if (
+      !setPreference("ticketSort", usual ? rest : { ...rest, [filter]: next })
+    )
+      setError(
+        "Couldn't remember the sort order. This window can't store preferences right now.",
+      );
+    resetPaging();
+  }
   const filterArgs = useMemo<FindFilter>(
     () => ({
       query,
       project: filter === "all" || filter === "unlinked" ? null : filter,
       unlinked: filter === "unlinked",
       plan: plan || null,
-      status: status || null,
+      ...statusCriteria(status),
       ...tagFilters,
       availability: availability || null,
       family: family || null,
       source: sourceCriterion(source),
+      ...(fieldFilters.length > 0 && { fields: fieldFilters }),
+      ...(sortBy && {
+        sort: { by: sortBy, descending: sortDescending },
+      }),
       order: query ? "Newest" : "Workflow",
       limit: PAGE_SIZE,
       offset: 0,
     }),
-    [query, filter, plan, status, tagFilters, availability, family, source],
+    [
+      query,
+      filter,
+      plan,
+      status,
+      tagFilters,
+      availability,
+      family,
+      source,
+      fieldFilters,
+      sortBy,
+      sortDescending,
+    ],
   );
   const boardLimits = useCallback(() => parts.current.board?.limits, []);
   const boardActive =
     active &&
     layout === "board" &&
     (!navigation.plan || planView === "tickets");
-  const board = useTicketBoard(filterArgs, boardActive, boardLimits);
+  // One chosen Project with its own statuses shows them as columns; otherwise
+  // the columns are the kinds.
+  const ownStatuses = projects.find(
+    (project) => project.id === filterArgs.project,
+  )?.statuses;
+  const columnSource = useMemo(
+    () =>
+      ownStatuses?.length
+        ? projectBoardColumns(ownStatuses)
+        : builtInBoardColumns,
+    [ownStatuses],
+  );
+  const board = useTicketBoard(
+    filterArgs,
+    // Which columns a Project has is not known until the Projects are read.
+    boardActive && !(filterArgs.project && projectsWaiting),
+    boardLimits,
+    columnSource,
+  );
   const retryBoardFailed = board.retryFailed;
   const loadMoreBoard = useRef(board.loadMore);
   useLayoutEffect(() => {
@@ -774,7 +910,9 @@ export function useTicketWorkspace(
     let current = true;
     const step = (targetStatus: string) => {
       if (!current || revealing.current !== reveal) return;
-      const column = board.columns.find((item) => item.status === targetStatus);
+      const column = board.columns.find(
+        (item) => columnSpec(item).id === targetStatus,
+      );
       if (!column || column.loading || !column.current) return;
       if (
         column.error ||
@@ -784,7 +922,7 @@ export function useTicketWorkspace(
         clearReveal();
         return;
       }
-      void loadMoreBoard.current(column.status);
+      void loadMoreBoard.current(targetStatus);
     };
     if (
       revealStatus.current?.reference === reveal &&
@@ -805,12 +943,13 @@ export function useTicketWorkspace(
             clearReveal();
             return;
           }
+          const column = (board.source ?? builtInBoardColumns).columnOf(ticket);
           revealStatus.current = {
             reference: reveal,
-            status: ticket.status,
+            status: column,
             revision,
           };
-          step(ticket.status);
+          step(column);
         },
         () => {
           if (
@@ -832,6 +971,7 @@ export function useTicketWorkspace(
     layout,
     trash,
     board.columns,
+    board.source,
     checkingFilters,
     clearReveal,
   ]);
@@ -846,9 +986,11 @@ export function useTicketWorkspace(
       query: "",
       plan: scopePlan || null,
       status: scopeKind === "progress" ? "In progress" : null,
+      ...(filterArgs.project_statuses && { project_statuses: [] }),
       tags: [],
       ...(filterArgs.tag_ids && { tag_ids: [] }),
       ...(filterArgs.tag_groups && { tag_groups: [] }),
+      ...(filterArgs.fields && { fields: [] }),
       availability: scopeKind === "ready" ? "Ready" : null,
       family: null,
       order: "Workflow",
@@ -872,9 +1014,11 @@ export function useTicketWorkspace(
     { keepPreviousData: true },
   );
   const showAvailabilityCounts = !trash && scopeKind === "all" && !scopePlan;
+  const statusKind = filterArgs.project_statuses?.[0]
+    ? columnById(columnSource, filterArgs.project_statuses[0]).kind
+    : filterArgs.status;
   const todoAvailabilityPossible =
-    showAvailabilityCounts &&
-    (filterArgs.status === null || filterArgs.status === "Todo");
+    showAvailabilityCounts && (statusKind === null || statusKind === "Todo");
   const readyCountRead = useRead(
     statusCountsRead,
     todoAvailabilityPossible ? { ...filterArgs, availability: "Ready" } : skip,
@@ -923,6 +1067,24 @@ export function useTicketWorkspace(
     [layout, board.columns],
   );
   const tickets = layout === "board" ? boardTickets : listTickets;
+  // Saved Agents, and each removed one that a loaded ticket still has.
+  // ponytail: loaded tickets only; listing every held Agent needs a core read.
+  const agents = useMemo(() => {
+    if (!savedAgents) return savedAgents;
+    const removed = new Map(
+      tickets.flatMap(({ assigned_agent: held }) =>
+        held && !held.available
+          ? [
+              [
+                held.id,
+                { ...held, name: `${assignedName(held)} (unavailable)` },
+              ],
+            ]
+          : [],
+      ),
+    );
+    return [...savedAgents, ...removed.values()];
+  }, [savedAgents, tickets]);
   // The counts describe the whole filtered result; they are null in Trash,
   // which lists tickets flat. On Board, column totals authoritatively sum counts.
   const boardCounts = useMemo<StatusCounts | null>(() => {
@@ -939,7 +1101,13 @@ export function useTicketWorkspace(
     };
     for (const column of board.columns) {
       if (column.total === null) return null;
-      next[statusCountKey[column.status]] = column.total;
+      next[statusCountKey[column.status]] += column.total;
+      // A Project's own status is counted by itself, too.
+      if (column.id && column.id !== column.status)
+        next.project_statuses = {
+          ...next.project_statuses,
+          [column.id]: column.total,
+        };
       summed += column.total;
     }
     next.total = summed;
@@ -1102,7 +1270,7 @@ export function useTicketWorkspace(
       : revealStatus.current?.reference !== reveal
         ? true
         : (board.columns.find(
-            (column) => column.status === revealStatus.current?.status,
+            (column) => columnSpec(column).id === revealStatus.current?.status,
           )?.current ?? true);
   const revealCurrent =
     reveal === null
@@ -1233,6 +1401,7 @@ export function useTicketWorkspace(
     requestId?: string,
     followCreated?: boolean,
     blockers: string[] = [],
+    projectStatus?: string,
   ) {
     const ticket = await client.createTicket(
       title,
@@ -1244,6 +1413,7 @@ export function useTicketWorkspace(
       followCreated ?? loadPreferences().followCreated,
       requestId,
       blockers,
+      projectStatus,
     );
     // The new Ticket is known at once; reads catch up behind it.
     const reported = wrote({ ticket });
@@ -1263,7 +1433,10 @@ export function useTicketWorkspace(
           projectsRead,
           undefined,
           (items) =>
-            items.map((item) => (item.id === updated.id ? updated : item)),
+            items.map((item) =>
+              // A write returns the Project without its statuses.
+              item.id === updated.id ? { ...item, ...updated } : item,
+            ),
           EMPTY_PROJECTS,
         ),
       );
@@ -1289,17 +1462,18 @@ export function useTicketWorkspace(
   /** A ticket's place in the whole result; null when it is not among the loaded rows. */
   function positionFor(reference: string | null): TicketListPosition | null {
     const index = tickets.findIndex((item) => item.reference === reference);
-    const status = tickets[index]?.status;
-    if (!status) return null;
-    const group = tickets.filter((item) => item.status === status);
-    const knownStatus = ticketStatuses.find((known) => known === status);
-    const groupCount =
-      counts && knownStatus ? counts[statusCountKey[knownStatus]] : 0;
+    const ticket = tickets[index];
+    if (!ticket) return null;
+    const column = columnById(columnSource, columnSource.columnOf(ticket));
+    const group = tickets.filter(
+      (item) => columnSource.columnOf(item) === column.id,
+    );
+    const groupCount = counts ? columnSource.total(counts, column) : 0;
     return {
       index: index + 1,
       total,
       statusGroup: {
-        status,
+        status: column.name,
         index: group.findIndex((item) => item.reference === reference) + 1,
         // Counts include later pages. A just-saved status can move the row
         // before those counts refresh, so the loaded group is the minimum.
@@ -1329,19 +1503,32 @@ export function useTicketWorkspace(
   // A decision needs the queue before the write can remove its row from the
   // results. Read beyond the loaded page only when the review count requires it.
   async function readReviewQueue(fresh = false) {
-    if (trash || (filterArgs.status && filterArgs.status !== "In review"))
-      return [];
-    const reviewFilter = { ...filterArgs, status: "In review" };
+    const [chosen] = filterArgs.project_statuses ?? [];
+    const kind = chosen
+      ? columnById(columnSource, chosen).kind
+      : filterArgs.status;
+    if (trash || (kind && kind !== "In review")) return [];
+    const reviewFilter = chosen
+      ? filterArgs
+      : { ...filterArgs, status: "In review" };
     if (fresh) {
       const { total } = await client.countTickets(reviewFilter);
       return readPages(reviewFilter, Math.ceil(total / PAGE_SIZE));
     }
-    const column = board.columns.find(({ status }) => status === "In review");
+    // The Board may hold more than one column of this kind.
+    const columns = board.columns.filter(
+      ({ status }) => status === "In review",
+    );
     const loaded =
       layout === "board"
-        ? (column?.tickets ?? [])
+        ? columns.flatMap((column) => column.tickets)
         : tickets.filter(({ status }) => status === "In review");
-    const reviewCount = layout === "board" ? column?.total : counts?.in_review;
+    const reviewCount =
+      layout !== "board"
+        ? counts?.in_review
+        : columns.every((column) => column.total !== null)
+          ? columns.reduce((sum, column) => sum + (column.total ?? 0), 0)
+          : null;
     if (reviewCount == null || loaded.length >= reviewCount) return loaded;
     return readPages(reviewFilter, Math.ceil(reviewCount / PAGE_SIZE));
   }
@@ -1381,6 +1568,7 @@ export function useTicketWorkspace(
     setTagsFilter("");
     setTagGroupChoices([]);
     setFamilyFilter("");
+    setFieldChoiceState([]);
     setPages(1);
   }
   function scope(
@@ -1494,11 +1682,12 @@ export function useTicketWorkspace(
    */
   async function setAsideHiding(
     reference: string,
-    kept: Filters,
+    remembered: Filters,
     keptPages: number,
     visit: number,
     token: number,
   ) {
+    const kept = { ...remembered, status: liveStatus(remembered.status) };
     const base: FindFilter = {
       query: "",
       project: null,
@@ -1516,11 +1705,15 @@ export function useTicketWorkspace(
     const narrowing: [keyof Filters, Partial<FindFilter>][] = [
       ["query", { query: kept.query, order: "Newest" }],
       ["plan", { plan: kept.plan || null }],
-      ["status", { status: kept.status || null }],
+      ["status", statusCriteria(kept.status)],
       ["availability", { availability: kept.availability || null }],
       ["tags", tagCriteria(kept.tags, [], definitions)],
       ["tagGroups", tagCriteria("", kept.tagGroups, undefined)],
       ["family", { family: kept.family || null }],
+      [
+        "fieldChoices",
+        { fields: appliedFilters(kept.fieldChoices ?? [], () => false) },
+      ],
       ["source", { source: sourceCriterion(kept.source) }],
     ];
     const narrowed = narrowing.filter(
@@ -1588,6 +1781,7 @@ export function useTicketWorkspace(
     memory?.onOpen?.(reference, scopeKey);
   }
   return {
+    columnSource,
     layout,
     board,
     statusAction,
@@ -1703,6 +1897,15 @@ export function useTicketWorkspace(
     scope,
     navigation,
     clearFilters,
+    fields,
+    fieldChoices,
+    setFieldChoices,
+    fieldMissing: missingField,
+    agents,
+    sort: chosenSort,
+    sortMissing,
+    sortedBy,
+    setSort,
     queryError,
     refreshFailed,
   };

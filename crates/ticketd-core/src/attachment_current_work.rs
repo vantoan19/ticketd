@@ -143,6 +143,8 @@ pub enum AttachmentSearchSource {
         reference: String,
         title: String,
         status: Status,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project_status: Option<crate::ProjectStatusRef>,
         plan: Option<AttachmentHomePlan>,
     },
     Plan {
@@ -534,7 +536,7 @@ impl Workspace {
                        count(*) FILTER (WHERE NOT name_match) AS work_count
                 FROM ranked_entries
              ), shown AS (
-                SELECT m.*, h.ticket_id, h.document_id, h.reference, h.title, h.status,
+                SELECT m.*, h.ticket_id, h.document_id, h.reference, h.title, h.status, h.project_status,
                        h.plan_id, h.plan_name, h.plan_archived, h.spec,
                        h.priority, h.source_order, h.reference_order, h.source_id, h.source_uri,
                        CASE WHEN NOT m.name_match THEN row_number() OVER (
@@ -581,6 +583,7 @@ impl Workspace {
                                 reference,
                                 title,
                                 status,
+                                project_status,
                                 plan,
                             }) = file.row.home.clone()
                         {
@@ -589,6 +592,7 @@ impl Workspace {
                                 reference,
                                 title,
                                 status,
+                                project_status,
                                 plan,
                             }
                         } else {
@@ -864,6 +868,7 @@ impl Workspace {
             let home_keys = crate::attachment_home::home_key_ctes();
             let linked_tickets = document_linked_tickets_from("hd.document_id", "t");
             let heading = crate::documents::HEADING;
+            let shown = crate::statuses::ref_sql("t");
             let mut statement = self.connection.prepare_cached(&format!(
                 "WITH attachment_ids AS (
                      SELECT id FROM attachments a WHERE quarantined = 0 AND purge_state = 'retained'
@@ -902,7 +907,7 @@ impl Workspace {
                  ), {usage}
                  SELECT {ATTACHMENT_COLUMNS}, {ATTACHMENT_TAGS_COLUMN},
                         w.ticket_id, w.document_id, t.reference,
-                        coalesce(t.title, {heading}) AS title, t.status,
+                        coalesce(t.title, {heading}) AS title, t.status, {shown} AS project_status,
                         p.id AS plan_id, p.name AS plan_name, p.archived AS plan_archived,
                         coalesce(p.spec_document_id = d.id, 0) AS spec,
                         o.last_opened_at, pdf.pages AS pdf_pages,
@@ -988,7 +993,7 @@ pub(crate) fn classified(tags: &str) -> String {
              )
          ), classified_work AS (
              SELECT f.id AS attachment_id, h.ticket_id, h.document_id, h.reference, h.title, h.status,
-                    h.plan_id, h.plan_name, h.plan_archived, h.spec,
+                    h.project_status, h.plan_id, h.plan_name, h.plan_archived, h.spec,
                     h.priority, h.source_order, h.reference_order, h.source_id, h.source_uri,
                     CASE WHEN h.attachment_id IS NULL THEN 'unused'
                          WHEN h.plan_archived = 0 OR h.status IN ({OPEN_TICKET_STATUSES})

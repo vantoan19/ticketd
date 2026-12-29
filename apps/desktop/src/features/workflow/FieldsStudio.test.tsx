@@ -1,0 +1,375 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { StatusLineRegion } from "@/components/ui/status-line";
+import type { Project, Ticket } from "@/lib/api/client";
+import type { ProjectFieldDetail } from "@/lib/api/project-fields";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { compactFixture } from "@/test/ticket-row-fixtures";
+import { TestReads } from "@/lib/workspace-reads/testing";
+import { FieldsStudio } from "./FieldsStudio";
+
+const bridge = vi.hoisted(() => ({
+  calls: [] as [string, Record<string, unknown>][],
+  answer: (() => undefined) as (
+    command: string,
+    args: Record<string, unknown>,
+  ) => unknown,
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: async (command: string, args: Record<string, unknown>) => {
+    if (command === "workspace_change_token") return 1;
+    bridge.calls.push([command, args]);
+    return bridge.answer(command, args);
+  },
+}));
+
+window.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+Element.prototype.scrollIntoView ??= () => {};
+
+const def = (
+  id: string,
+  name: string,
+  more: Partial<ProjectFieldDetail> = {},
+): ProjectFieldDetail => ({
+  id,
+  name,
+  type: "text",
+  on_cards: false,
+  types: [],
+  tickets: 0,
+  kept: 0,
+  options: [],
+  ...more,
+});
+
+let fields: ProjectFieldDetail[];
+let typeTags: string[];
+let groups: { id: string; name: string; scope?: string[] }[];
+const sample = compactFixture({
+  id: "t1",
+  reference: "T-KQ1",
+  title: "Announce the paper collection",
+  status: "In progress",
+  tags: [],
+  project_id: "p1",
+  plan_id: null,
+  trashed: false,
+  fields: [{ id: "w", name: "Word count", type: "number", value: 450 }],
+  availability: null,
+  parent: null,
+  prerequisites: [],
+} as unknown as Ticket);
+const writes = () =>
+  bridge.calls.filter(
+    ([command]) =>
+      !/^(project_fields|find_ticket_rows|agent_list|ticket_tag_vocabulary|list_plans|project_icon)$/.test(
+        command,
+      ),
+  );
+
+beforeEach(() => {
+  fields = [
+    def("h", "Headline"),
+    def("w", "Word count", { type: "number", tickets: 5 }),
+  ];
+  typeTags = ["bug", "task"];
+  groups = [{ id: "g", name: "Type" }];
+  bridge.calls = [];
+  bridge.answer = (command) => {
+    if (command === "find_ticket_rows")
+      return { rows: [sample], next_offset: null };
+    if (command === "agent_list" || command === "list_plans") return [];
+    if (command === "ticket_tag_vocabulary")
+      return {
+        groups,
+        tags: typeTags.map((name) => ({ id: name, name, group_id: "g" })),
+        read_only: false,
+      };
+    if (/^delete_/.test(command))
+      return { id: "w", name: "Word count", tickets: 5 };
+    // As the core sends it: a field without options leaves them out.
+    return fields.map(({ options, ...field }) =>
+      options.length ? { ...field, options } : field,
+    );
+  };
+});
+afterEach(cleanup);
+
+const project: Project = {
+  id: "p1",
+  name: "Marketing",
+  path: "",
+  paths: [],
+};
+const other: Project = {
+  id: "p2",
+  name: "Mori",
+  path: "",
+  paths: [],
+  fields: [
+    {
+      id: "c",
+      name: "Channel",
+      type: "single",
+      on_cards: false,
+      types: [],
+      options: [],
+    },
+  ],
+};
+
+async function open(projects: Project[] = [project, other]) {
+  render(
+    <TestReads signal={fakeChangeSignal()}>
+      <StatusLineRegion>
+        <FieldsStudio project={project} projects={projects} />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  await screen.findAllByText("T-KQ1");
+  await screen.findByRole("button", { name: /^Headline, Text/ });
+}
+const press = async (name: string | RegExp) => {
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name }));
+  });
+};
+const row = (name: RegExp) => screen.getByRole("button", { name });
+const written = () => writes().map(([command, args]) => [command, args]);
+
+test("the sample ticket keeps its values and others show an example", async () => {
+  await open();
+  expect(row(/^Word count, Number/).textContent).toContain("450");
+  expect(row(/^Headline, Text/).textContent).toContain("Paper you can feel");
+  expect(writes()).toEqual([]);
+});
+
+test("a tile adds its type under a free name and opens it", async () => {
+  fields = [def("h", "Headline"), def("c", "Checkbox", { type: "checkbox" })];
+  await open();
+  await press(/^Checkbox\s*Yes$/);
+  expect(written()).toEqual([
+    [
+      "add_project_field",
+      {
+        projectId: "p1",
+        name: "Checkbox 2",
+        kind: "checkbox",
+        onCards: false,
+      },
+    ],
+  ]);
+});
+
+test("a Project shows the Agent only once", async () => {
+  fields.push(def("a", "Agent", { type: "agent" }));
+  await open();
+  expect(screen.getByRole("button", { name: /Already here/ })).toHaveProperty(
+    "disabled",
+    true,
+  );
+});
+
+test("Alt and an arrow move a row and the Board button shows it on cards", async () => {
+  await open();
+  await act(async () => {
+    fireEvent.keyDown(row(/^Word count, Number/), {
+      key: "ArrowUp",
+      altKey: true,
+    });
+  });
+  await press("Show Headline on cards");
+  expect(written()).toEqual([
+    ["move_project_field", { projectId: "p1", field: "w", before: "h" }],
+    ["edit_project_field", { projectId: "p1", field: "h", onCards: true }],
+  ]);
+});
+
+test("Shows on starts at All tickets and lists the ticket types", async () => {
+  fields = [def("h", "Headline", { types: ["bug"], kept: 3, tickets: 4 })];
+  await open();
+  await press(/^Headline, Text, only on bug/);
+  screen.getByText("3 other tickets have a value and keep it.");
+  await act(async () => {
+    fireEvent.pointerDown(
+      screen.getByRole("button", { name: "Shows on: bug" }),
+      {
+        button: 0,
+      },
+    );
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "bug" }));
+  });
+  expect(written()).toEqual([
+    ["edit_project_field", { projectId: "p1", field: "h", types: [] }],
+  ]);
+});
+
+test("Shows on is left out when there are no ticket types", async () => {
+  typeTags = [];
+  await open();
+  await press(/^Headline, Text/);
+  screen.getByRole("switch", { name: "Show on cards" });
+  expect(screen.queryByText("Shows on")).toBeNull();
+});
+
+test("deleting a used field says how many tickets have a value, and Undo restores it", async () => {
+  await open();
+  await press(/^Word count, Number/);
+  await press("Delete field…");
+  screen.getByText(
+    "5 tickets have a value. Undo brings the field and its values back.",
+  );
+  await press("Delete field");
+  expect(written()).toEqual([
+    ["delete_project_field", { projectId: "p1", field: "w" }],
+  ]);
+  await press("Undo");
+  await waitFor(() =>
+    expect(written().at(-1)).toEqual([
+      "restore_project_field",
+      { projectId: "p1", field: "w" },
+    ]),
+  );
+});
+
+test("options save as they change, and a removed one can come back", async () => {
+  fields = [
+    def("h", "Headline"),
+    def("s", "Channel", {
+      type: "single",
+      options: [{ id: "o1", name: "Blog", color: "teal" }],
+    }),
+  ];
+  bridge.answer = ((answer) => (command: string, args: object) =>
+    command === "delete_field_option"
+      ? { id: "o1", name: "Blog", tickets: 2 }
+      : answer(command, args as Record<string, unknown>))(bridge.answer);
+  await open();
+  await press(/^Channel, Single choice/);
+  const name = screen.getByRole("textbox", { name: "Option 1" });
+  await act(async () => {
+    fireEvent.change(name, { target: { value: "Journal" } });
+    fireEvent.blur(name);
+  });
+  await press("Add option");
+  const added = screen.getByRole("textbox", { name: "Option 2" });
+  await act(async () => {
+    fireEvent.change(added, { target: { value: "Video" } });
+    fireEvent.keyDown(added, { key: "Enter" });
+  });
+  await press("Remove Blog");
+  await press("Undo");
+  await waitFor(() =>
+    expect(written().map(([command]) => command)).toEqual([
+      "edit_field_option",
+      "add_field_option",
+      "delete_field_option",
+      "restore_field_option",
+    ]),
+  );
+  expect(written()[0]![1]).toMatchObject({ option: "o1", name: "Journal" });
+  expect(written()[1]![1]).toMatchObject({ field: "s", name: "Video" });
+});
+
+test("a choice field of another Project is reused, and says who shares it", async () => {
+  await open();
+  await press(/^Channel\s*Mori$/);
+  expect(written()).toEqual([
+    ["add_existing_project_field", { projectId: "p1", field: "c" }],
+  ]);
+});
+
+test("Used in names the Projects that share a field's options", async () => {
+  fields = [def("h", "Headline"), def("c", "Channel", { type: "single" })];
+  await open();
+  await press(/^Channel, Single choice/);
+  within(screen.getByRole("complementary", { name: "Channel" })).getByText(
+    "Shared with Mori. Changes to its options apply there too.",
+  );
+});
+
+test("the foot names the tag groups the Workspace has for tickets", async () => {
+  groups = [
+    { id: "g", name: "Area" },
+    { id: "h", name: "Size" },
+    { id: "i", name: "Channel", scope: ["files"] },
+  ];
+  await open();
+  screen.getByText(
+    "Drag a field to move it. Area and Size are in every Project.",
+  );
+});
+
+test("dragging a row onto the card shows it on cards", async () => {
+  await open();
+  const rect = (top: number, left: number, width: number, height: number) =>
+    ({
+      top,
+      left,
+      width,
+      height,
+      bottom: top + height,
+      right: left + width,
+    }) as DOMRect;
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: Element) {
+      if (this.matches(".wf-board")) return rect(0, 500, 200, 200);
+      if (this.matches(".wf-paper")) return rect(0, 0, 300, 300);
+      return rect(0, 0, 300, 36);
+    },
+  );
+  const drag = async (to: { clientX: number; clientY: number }) => {
+    await act(async () => {
+      fireEvent.pointerDown(row(/^Headline, Text/), {
+        button: 0,
+        clientX: 10,
+        clientY: 10,
+      });
+      fireEvent.pointerMove(window, to);
+    });
+  };
+  await drag({ clientX: 560, clientY: 60 });
+  await act(async () => {
+    fireEvent.keyDown(window, { key: "Escape" });
+  });
+  expect(writes()).toEqual([]);
+  await drag({ clientX: 560, clientY: 60 });
+  await act(async () => {
+    fireEvent.pointerUp(window);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  });
+  expect(written()).toEqual([
+    ["edit_project_field", { projectId: "p1", field: "h", onCards: true }],
+  ]);
+  vi.restoreAllMocks();
+});
+
+test("closing a panel by keyboard puts the focus back on the field's row", async () => {
+  await open();
+  const headline = row(/^Headline, Text/);
+  headline.focus();
+  // A button's Enter arrives as a click.
+  await act(async () => {
+    fireEvent.click(headline);
+  });
+  await act(async () => {
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  });
+  expect(document.activeElement).toBe(headline);
+});

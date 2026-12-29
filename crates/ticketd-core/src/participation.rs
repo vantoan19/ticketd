@@ -20,9 +20,11 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) mod chat;
 pub(crate) mod follow_up;
+pub(crate) mod ticket_start;
 mod work;
 pub use chat::{ChatAgentChoice, ChatAgentElsewhere, ChatAgentInput, ChatAgents, ChatInputSkips};
 pub use follow_up::ChatFollowUp;
+pub use ticket_start::{FirstMessage, TicketStart};
 pub use work::{AgentWork, MessageReference, MessageReferences};
 
 use crate::format::{
@@ -1513,10 +1515,8 @@ impl Workspace {
                 return Ok(addressing);
             }
             let Some(discussion_id) = workspace.chat_discussion(chat_id)? else {
-                return match workspace.chat_followed(chat_id)? {
-                    Some(followed) => {
-                        workspace.guest_addressing(chat_id, message_id, followed.to, None)
-                    }
+                return match workspace.chat_started_for(chat_id)? {
+                    Some(to) => workspace.guest_addressing(chat_id, message_id, to, None),
                     None => workspace.address_home_input(chat_id, message_id),
                 };
             };

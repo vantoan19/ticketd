@@ -8,10 +8,11 @@ use clap::{Args, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use std::io::{Read, Write};
 use ticketd_core::{
     ActivityPatch, AdviceState, Availability, BatchOperation, ContextOptions, DiscussionSource,
-    DocumentPatch, EvidenceInput, EvidenceKind, FileLocator, LibraryTagFilter, MemoryScope,
-    NewAdvice, NewAgentMemory, NewSelection, OutcomeTicket, ProjectRemoteChange, RestoreOutcome,
-    Status, TagCollection, TicketFilter, TicketPatch, TicketTagGroupFilter, TicketWorkAction,
-    Workspace, WriteRequest, WriteResult,
+    DocumentPatch, EvidenceInput, EvidenceKind, FieldType, FileLocator, LibraryTagFilter,
+    MemoryScope, NewAdvice, NewAgentMemory, NewSelection, OutcomeTicket, ProjectFieldEdit,
+    ProjectRemoteChange, ProjectStatusEdit, RestoreOutcome, Status, StatusPlace, TagCollection,
+    TicketFilter, TicketPatch, TicketTagColor, TicketTagGroupFilter, TicketWorkAction, Workspace,
+    WriteRequest, WriteResult,
 };
 
 mod artifact;
@@ -1024,6 +1025,10 @@ enum Command {
         /// Add the new ticket to this Plan ID
         #[arg(long)]
         plan: Option<String>,
+        /// Set a field of the ticket's Project, as NAME=VALUE; repeatable. Repeat a multiple
+        /// choice field once per option
+        #[arg(long = "field", value_name = "NAME=VALUE", allow_hyphen_values = true)]
+        fields: Vec<String>,
     },
     /// Patch ticket content; use --body-file - to read stdin
     Change {
@@ -1034,8 +1039,9 @@ enum Command {
         body: Option<String>,
         #[arg(long)]
         body_file: Option<String>,
-        #[arg(long, value_parser = parse_status)]
-        status: Option<Status>,
+        /// A status of the ticket's Project by name, or a kind such as "In progress"
+        #[arg(long)]
+        status: Option<String>,
         #[arg(long)]
         agent: Option<String>,
         /// Link the ticket to this project ID
@@ -1043,6 +1049,18 @@ enum Command {
         project: Option<String>,
         #[arg(long)]
         clear_project: bool,
+        /// A saved Agent by name, handle or ID. Assigning starts no work by itself
+        #[arg(long, conflicts_with = "clear_assigned_agent")]
+        assigned_agent: Option<String>,
+        #[arg(long)]
+        clear_assigned_agent: bool,
+        /// Set a field of the ticket's Project, as NAME=VALUE; repeatable. Repeat a multiple
+        /// choice field once per option
+        #[arg(long = "field", value_name = "NAME=VALUE", allow_hyphen_values = true)]
+        fields: Vec<String>,
+        /// Empty a field; repeatable
+        #[arg(long = "clear-field", value_name = "NAME")]
+        clear_fields: Vec<String>,
     },
     /// List trashed tickets
     TrashList,
@@ -1170,7 +1188,7 @@ enum Command {
     /// List tickets with combined filters
     List {
         #[command(flatten)]
-        filters: FindArgs,
+        filters: Box<FindArgs>,
         #[arg(long)]
         latest_update: bool,
     },
@@ -1218,7 +1236,7 @@ enum Command {
     Search {
         query: String,
         #[command(flatten)]
-        filters: FindArgs,
+        filters: Box<FindArgs>,
         #[arg(long)]
         latest_update: bool,
     },
@@ -1648,8 +1666,10 @@ struct FindArgs {
     /// Only tickets in this Plan ID
     #[arg(long)]
     plan: Option<String>,
-    #[arg(long, value_parser = parse_status)]
-    status: Option<Status>,
+    /// A status of a project, or Todo, In progress, In review, Done, Canceled or Duplicate,
+    /// which covers every status of that kind
+    #[arg(long)]
+    status: Option<String>,
     #[command(flatten)]
     tag_filter: TagFilterArgs,
     #[arg(long, value_enum)]
@@ -1660,6 +1680,28 @@ struct FindArgs {
     /// Only tickets owned by a given provider, or only local ones (local)
     #[arg(long)]
     source: Option<String>,
+    /// Match a field by name, as "Channel=Newsletter"; repeat for more choices or fields.
+    /// A date also takes "this week", "next week", "this month", "before YYYY-MM-DD" and
+    /// "after YYYY-MM-DD"; a number "at least N" and "at most N"; text "contains TEXT";
+    /// a checkbox "yes" or "no"
+    #[arg(long = "field", value_name = "NAME=VALUE", allow_hyphen_values = true)]
+    fields: Vec<String>,
+    /// Include tickets with no value for the named field; repeat for more fields
+    #[arg(long, value_name = "NAME")]
+    no_field_value: Vec<String>,
+    /// Only tickets assigned to this Agent; repeat for more Agents
+    #[arg(long, value_name = "AGENT")]
+    assigned_agent: Vec<String>,
+    /// Include tickets with no assigned Agent
+    #[arg(long)]
+    no_assigned_agent: bool,
+    /// Order by updated, created or a field. Times start with the latest, fields with the
+    /// first value, and tickets without one come last
+    #[arg(long, value_name = "NAME")]
+    sort: Option<String>,
+    /// Turn the order of --sort round
+    #[arg(long, requires = "sort")]
+    reverse: bool,
     /// Return at most this many results (1-100)
     #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..=100))]
     limit: u32,
@@ -1691,12 +1733,12 @@ impl FindArgs {
         let tag_groups = self
             .tag_filter
             .tag_group_filters(workspace, TagCollection::Tickets)?;
-        Ok(TicketFilter {
+        let status = self.status;
+        let mut filter = TicketFilter {
             query,
             project: self.project,
             unlinked: self.unlinked,
             plan: self.plan,
-            status: self.status,
             tags: self.tag_filter.tag,
             tag_groups,
             availability: self.availability.map(|a| match a {
@@ -1714,7 +1756,29 @@ impl FindArgs {
             limit: self.limit,
             offset: self.offset,
             ..TicketFilter::default()
-        })
+        };
+        if let Some(status) = status {
+            workspace.filter_status(&mut filter, &status)?;
+        }
+        for given in &self.fields {
+            let (name, value) = given
+                .split_once('=')
+                .ok_or_else(|| format!("--field takes NAME=VALUE, not '{given}'"))?;
+            workspace.filter_field(&mut filter, name, value)?;
+        }
+        for name in &self.no_field_value {
+            workspace.filter_empty_field(&mut filter, name)?;
+        }
+        for agent in &self.assigned_agent {
+            workspace.filter_assigned_agent(&mut filter, Some(agent))?;
+        }
+        if self.no_assigned_agent {
+            workspace.filter_assigned_agent(&mut filter, None)?;
+        }
+        if let Some(sort) = &self.sort {
+            workspace.sort_tickets(&mut filter, sort, self.reverse)?;
+        }
+        Ok(filter)
     }
 }
 
@@ -1887,6 +1951,20 @@ enum ProposalCommand {
 
 #[derive(Subcommand)]
 enum ProjectCommand {
+    /// List the statuses a project uses, in order
+    Statuses { project: String },
+    /// List the fields of a project, in order
+    Fields { project: String },
+    /// Add or change a project's fields
+    Field {
+        #[command(subcommand)]
+        command: FieldCommand,
+    },
+    /// Add or change a project's own statuses
+    Status {
+        #[command(subcommand)]
+        command: StatusCommand,
+    },
     /// Create a project for a repository path
     Create {
         /// The project's name
@@ -1954,6 +2032,189 @@ enum ProjectCommand {
         id: String,
         /// The registered checkout folder to remove
         path: String,
+    },
+}
+
+/// The options of a choice field, shared by every project that uses it.
+#[derive(Subcommand)]
+enum OptionCommand {
+    /// Add an option, at the end unless placed
+    Add {
+        project: String,
+        /// The field's name or ID
+        field: String,
+        name: String,
+        #[arg(long, value_parser = parse_color, default_value = "neutral")]
+        color: TicketTagColor,
+        /// Put it before this option
+        #[arg(long, conflicts_with = "after")]
+        before: Option<String>,
+        /// Put it after this option
+        #[arg(long)]
+        after: Option<String>,
+    },
+    /// Rename or color an option. No ticket changes
+    Edit {
+        project: String,
+        field: String,
+        /// The option's name or ID
+        option: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long, value_parser = parse_color)]
+        color: Option<TicketTagColor>,
+    },
+    /// Put an option before or after another one
+    #[command(group(clap::ArgGroup::new("place").required(true).args(["before", "after"])))]
+    Move {
+        project: String,
+        field: String,
+        /// The option's name or ID
+        option: String,
+        #[arg(long)]
+        before: Option<String>,
+        #[arg(long)]
+        after: Option<String>,
+    },
+    /// Delete an option and print how many tickets use it. Their values stay
+    Delete {
+        project: String,
+        field: String,
+        /// The option's name or ID
+        option: String,
+    },
+    /// Bring a deleted option back, on the tickets that had it
+    Restore {
+        project: String,
+        field: String,
+        /// The option's name or ID
+        option: String,
+    },
+}
+
+/// Each change prints the fields of the project as they are afterwards.
+#[derive(Subcommand)]
+enum FieldCommand {
+    /// Add or change a choice field's options
+    Option {
+        #[command(subcommand)]
+        command: OptionCommand,
+    },
+    /// Add a new field or one another project uses, at the end unless placed. A field's
+    /// type never changes
+    Add {
+        project: String,
+        name: String,
+        /// text, number, date, link, checkbox, single, multiple or agent, which shows the
+        /// assigned Agent. Leave it out to add a field another project already uses
+        #[arg(long = "type", value_parser = parse_field_type)]
+        kind: Option<FieldType>,
+        /// Show it on the project's cards. A new agent field always starts shown
+        #[arg(long)]
+        on_cards: bool,
+        /// Limit it to these ticket types, tags of the Type group
+        #[arg(long, value_delimiter = ',')]
+        types: Vec<String>,
+        /// Put it before this field
+        #[arg(long, conflicts_with = "after")]
+        before: Option<String>,
+        /// Put it after this field
+        #[arg(long)]
+        after: Option<String>,
+    },
+    /// Rename a field, or change where it shows
+    Edit {
+        project: String,
+        /// The field's name or ID
+        field: String,
+        #[arg(long)]
+        name: Option<String>,
+        /// Whether cards show it
+        #[arg(long)]
+        on_cards: Option<bool>,
+        /// Limit it to these ticket types
+        #[arg(long, value_delimiter = ',', conflicts_with = "all_types")]
+        types: Vec<String>,
+        /// Show it on tickets of every type
+        #[arg(long)]
+        all_types: bool,
+    },
+    /// Put a field before or after another one
+    #[command(group(clap::ArgGroup::new("place").required(true).args(["before", "after"])))]
+    Move {
+        project: String,
+        /// The field's name or ID
+        field: String,
+        #[arg(long)]
+        before: Option<String>,
+        #[arg(long)]
+        after: Option<String>,
+    },
+    /// Remove a field from a project and print how many tickets use it. Values are kept
+    Delete { project: String, field: String },
+    /// Undo a delete: the field returns with its values
+    Restore { project: String, field: String },
+}
+
+/// Each change prints the statuses of the project as they are afterwards. A project's
+/// first change gives it its own Todo, In progress, In review and Done.
+#[derive(Subcommand)]
+enum StatusCommand {
+    /// Add a status, at the end unless placed
+    Add {
+        project: String,
+        name: String,
+        /// Todo, In progress, In review, Done or Canceled
+        #[arg(long, value_parser = parse_status)]
+        kind: Status,
+        #[arg(long, value_parser = parse_color, default_value = "neutral")]
+        color: TicketTagColor,
+        /// Put it before this status
+        #[arg(long, conflicts_with = "after")]
+        before: Option<String>,
+        /// Put it after this status
+        #[arg(long)]
+        after: Option<String>,
+    },
+    /// Rename or color a status, change its kind, or make it its kind's default
+    Edit {
+        project: String,
+        /// The status's name or ID
+        status: String,
+        #[arg(long)]
+        name: Option<String>,
+        /// Its tickets move to this kind with it
+        #[arg(long, value_parser = parse_status)]
+        kind: Option<Status>,
+        #[arg(long, value_parser = parse_color)]
+        color: Option<TicketTagColor>,
+        /// Use it when only its kind is named
+        #[arg(long)]
+        default: bool,
+    },
+    /// Put a status before or after another one
+    #[command(group(clap::ArgGroup::new("place").required(true).args(["before", "after"])))]
+    Move {
+        project: String,
+        /// The status's name or ID
+        status: String,
+        #[arg(long)]
+        before: Option<String>,
+        #[arg(long)]
+        after: Option<String>,
+    },
+    /// Delete a status and move its tickets, those in Trash too
+    Delete {
+        project: String,
+        /// The status's name or ID
+        status: String,
+        /// The status its tickets move to; needed when it has tickets, except for the
+        /// last Canceled status
+        #[arg(long)]
+        to: Option<String>,
+        /// The agent deleting it; omit for the person
+        #[arg(long)]
+        agent: Option<String>,
     },
 }
 
@@ -2269,6 +2530,64 @@ fn read_brief(
     }))
 }
 
+fn parse_color(value: &str) -> Result<TicketTagColor, String> {
+    serde_json::from_value(value.to_lowercase().into()).map_err(|_| {
+        format!("'{value}' is not a color; choose one of: neutral, red, orange, yellow, green, teal, purple")
+    })
+}
+
+fn parse_field_type(value: &str) -> Result<FieldType, String> {
+    FieldType::parse(&value.to_lowercase()).ok_or_else(|| {
+        let valid: Vec<&str> = FieldType::ALL.iter().map(|kind| kind.as_str()).collect();
+        format!(
+            "'{value}' is not a field type; choose one of: {}",
+            valid.join(", ")
+        )
+    })
+}
+
+/// `--field` and `--clear-field` as the values a change sets.
+fn field_values(
+    set: Vec<String>,
+    clear: Vec<String>,
+) -> Result<std::collections::BTreeMap<String, serde_json::Value>, String> {
+    use serde_json::Value;
+    use std::collections::btree_map::Entry;
+
+    let mut values = std::collections::BTreeMap::new();
+    for given in &set {
+        let (name, value) = given
+            .split_once('=')
+            .ok_or_else(|| format!("--field takes NAME=VALUE, not '{given}'"))?;
+        // A name given again makes a list, which only multiple choice takes.
+        match values.entry(name.to_owned()) {
+            Entry::Vacant(entry) => {
+                entry.insert(Value::from(value));
+            }
+            Entry::Occupied(mut entry) => match entry.get_mut() {
+                Value::Array(list) => list.push(value.into()),
+                first => *first = Value::Array(vec![first.take(), value.into()]),
+            },
+        }
+    }
+    for name in clear {
+        if values.insert(name.clone(), Value::Null).is_some() {
+            return Err(format!("the field '{name}' is given twice"));
+        }
+    }
+    Ok(values)
+}
+
+fn status_place<'a>(
+    before: &'a Option<String>,
+    after: &'a Option<String>,
+) -> Option<StatusPlace<'a>> {
+    before
+        .as_deref()
+        .map(StatusPlace::Before)
+        .or_else(|| after.as_deref().map(StatusPlace::After))
+}
+
 /// Parse a ticket status. The canonical spelling ("In progress") is what the app
 /// shows; the lowercase and hyphenated forms agents naturally type are accepted too.
 fn parse_status(value: &str) -> Result<Status, String> {
@@ -2369,6 +2688,7 @@ fn argument_help(parents: &[String], id: &str) -> Option<&'static str> {
         "body" => "The Markdown description",
         "body_file" => "Read the description from a file (- reads stdin)",
         "clear_project" => "Unlink the ticket from its project",
+        "clear_assigned_agent" => "Leave the ticket with no assigned Agent",
         "value" => "The URL, reference, path or verification result",
         "source" => "The source ticket, for example T-KQ12",
         "bodies" => "Include the Documents' text, not only their titles",
@@ -2381,6 +2701,7 @@ fn argument_help(parents: &[String], id: &str) -> Option<&'static str> {
         "evidence" => "Include evidence",
         "backlinks" => "Include incoming references",
         "provider" => "A provider id from `ticketd source list`",
+        "field" if group == "project" => "The field's name or ID",
         "field" => "The setting to suggest values for",
         "search" => "Only items whose title or text contains this",
         "relationship" => "Only this kind of relationship",
@@ -3255,6 +3576,173 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             serde_json::to_string(&advice)?
         }
         Command::Project { command } => match command {
+            ProjectCommand::Statuses { project } => {
+                serde_json::to_string(&workspace.project_statuses(&project)?)?
+            }
+            ProjectCommand::Fields { project } => {
+                serde_json::to_string(&workspace.project_fields(&project)?)?
+            }
+            ProjectCommand::Field { command } => match command {
+                FieldCommand::Add {
+                    project,
+                    name,
+                    kind,
+                    on_cards,
+                    types,
+                    before,
+                    after,
+                } => {
+                    let place = status_place(&before, &after);
+                    serde_json::to_string(&match kind {
+                        Some(kind) => workspace
+                            .add_project_field(&project, &name, kind, on_cards, &types, place)?,
+                        None => workspace.add_existing_project_field(
+                            &project, &name, on_cards, &types, place,
+                        )?,
+                    })?
+                }
+                FieldCommand::Option { command } => match command {
+                    OptionCommand::Add {
+                        project,
+                        field,
+                        name,
+                        color,
+                        before,
+                        after,
+                    } => serde_json::to_string(&workspace.add_field_option(
+                        &project,
+                        &field,
+                        &name,
+                        color,
+                        status_place(&before, &after),
+                    )?)?,
+                    OptionCommand::Edit {
+                        project,
+                        field,
+                        option,
+                        name,
+                        color,
+                    } => serde_json::to_string(&workspace.edit_field_option(
+                        &project,
+                        &field,
+                        &option,
+                        name.as_deref(),
+                        color,
+                    )?)?,
+                    OptionCommand::Move {
+                        project,
+                        field,
+                        option,
+                        before,
+                        after,
+                    } => {
+                        let place = status_place(&before, &after).ok_or("name a place")?;
+                        serde_json::to_string(
+                            &workspace.move_field_option(&project, &field, &option, place)?,
+                        )?
+                    }
+                    OptionCommand::Delete {
+                        project,
+                        field,
+                        option,
+                    } => serde_json::to_string(
+                        &workspace.delete_field_option(&project, &field, &option)?,
+                    )?,
+                    OptionCommand::Restore {
+                        project,
+                        field,
+                        option,
+                    } => serde_json::to_string(
+                        &workspace.restore_field_option(&project, &field, &option)?,
+                    )?,
+                },
+                FieldCommand::Edit {
+                    project,
+                    field,
+                    name,
+                    on_cards,
+                    types,
+                    all_types,
+                } => serde_json::to_string(&workspace.edit_project_field(
+                    &project,
+                    &field,
+                    ProjectFieldEdit {
+                        name,
+                        on_cards,
+                        types: (all_types || !types.is_empty()).then_some(types),
+                    },
+                )?)?,
+                FieldCommand::Move {
+                    project,
+                    field,
+                    before,
+                    after,
+                } => {
+                    let place = status_place(&before, &after).ok_or("name a place")?;
+                    serde_json::to_string(&workspace.move_project_field(&project, &field, place)?)?
+                }
+                FieldCommand::Delete { project, field } => {
+                    serde_json::to_string(&workspace.delete_project_field(&project, &field)?)?
+                }
+                FieldCommand::Restore { project, field } => {
+                    serde_json::to_string(&workspace.restore_project_field(&project, &field)?)?
+                }
+            },
+            ProjectCommand::Status { command } => match command {
+                StatusCommand::Add {
+                    project,
+                    name,
+                    kind,
+                    color,
+                    before,
+                    after,
+                } => serde_json::to_string(&workspace.add_project_status(
+                    &project,
+                    &name,
+                    kind,
+                    color,
+                    status_place(&before, &after),
+                )?)?,
+                StatusCommand::Edit {
+                    project,
+                    status,
+                    name,
+                    kind,
+                    color,
+                    default,
+                } => serde_json::to_string(&workspace.edit_project_status(
+                    &project,
+                    &status,
+                    ProjectStatusEdit {
+                        name,
+                        kind,
+                        color,
+                        default,
+                    },
+                )?)?,
+                StatusCommand::Move {
+                    project,
+                    status,
+                    before,
+                    after,
+                } => {
+                    let place = status_place(&before, &after).ok_or("name a place")?;
+                    serde_json::to_string(
+                        &workspace.move_project_status(&project, &status, place)?,
+                    )?
+                }
+                StatusCommand::Delete {
+                    project,
+                    status,
+                    to,
+                    agent,
+                } => serde_json::to_string(&workspace.delete_project_status(
+                    &project,
+                    &status,
+                    to.as_deref(),
+                    agent.as_deref(),
+                )?)?,
+            },
             ProjectCommand::Create {
                 name,
                 path,
@@ -3365,6 +3853,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             title,
             project,
             plan,
+            fields,
         } => {
             let inferred = if project.is_none() {
                 workspace.resolve_project(&std::env::current_dir()?)?
@@ -3374,10 +3863,11 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             let project = project
                 .as_deref()
                 .or_else(|| inferred.as_ref().map(|p| p.id.as_str()));
-            serde_json::to_string(&workspace.create_ticket_in_context(
+            serde_json::to_string(&workspace.create_ticket_with_fields(
                 &title,
                 project,
                 plan.as_deref(),
+                field_values(fields, Vec::new())?,
             )?)?
         }
         Command::Change {
@@ -3389,6 +3879,10 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             agent,
             project,
             clear_project,
+            assigned_agent,
+            clear_assigned_agent,
+            fields,
+            clear_fields,
         } => {
             let body = match body_file {
                 Some(path) if path == "-" => {
@@ -3404,13 +3898,19 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 TicketPatch {
                     title,
                     body,
-                    status,
+                    project_status: status,
+                    fields: field_values(fields, clear_fields)?,
                     editing_agent: agent,
                     plan_id: None,
                     project_id: if clear_project {
                         Some(None)
                     } else {
                         project.map(Some)
+                    },
+                    assigned_agent: if clear_assigned_agent {
+                        Some(None)
+                    } else {
+                        assigned_agent.map(Some)
                     },
                     // The CLI never guards on a base revision: its change always applies.
                     ..TicketPatch::default()

@@ -9,6 +9,7 @@ import {
   folderName,
   projectName,
   scheduleText,
+  statusText,
   textInWords,
 } from "@/features/automations/automation-text";
 import { TRIGGER_ID } from "@/features/automations/canvas-layout";
@@ -30,6 +31,7 @@ export const TRIGGER_KINDS: Record<AutomationTrigger["kind"], string> = {
   tag_added: "When a tag is added",
   tag_removed: "When a tag is removed",
   activity_created: "When an update is posted",
+  agent_assigned: "When an Agent is assigned",
   schedule: "On a schedule",
   by_hand: "By hand",
 };
@@ -58,16 +60,25 @@ export type Card = {
     | "change"
     | "notify"
     | "if";
+  /**
+   * The two lines of a status trigger, which read on from one to the other:
+   * "Status changes to" / "In review", or "From In progress" / "To In review".
+   */
+  words?: { kind: string; title: string };
   /** Nothing chosen yet: the card is a prompt. */
   unset: boolean;
   /** Which menu the card carries. */
   menu: "choose-trigger" | "change-trigger" | "step";
 };
 
-/** `only` is the line its conditions add (see `conditionsLine`). */
+/**
+ * `only` is the line its conditions add (see `conditionsLine`); `projects` names a
+ * Project status, where the list is at hand.
+ */
 export function triggerCard(
   trigger: AutomationDefinition["trigger"],
   only?: string,
+  projects?: Project[],
 ): Card {
   if (!trigger)
     return {
@@ -81,7 +92,11 @@ export function triggerCard(
   const kind = TRIGGER_KINDS[trigger.kind];
   const detail = only ? { detail: only } : {};
   if (trigger.kind === "status_changed") {
-    const { to, from } = trigger;
+    const to =
+      trigger.to && statusText(trigger.to, trigger.to_project_status, projects);
+    const from =
+      trigger.from &&
+      statusText(trigger.from, trigger.from_project_status, projects);
     return {
       id: TRIGGER_ID,
       kind,
@@ -90,6 +105,11 @@ export function triggerCard(
         : from
           ? `From ${from} to ${to}`
           : `To ${to}`,
+      ...(to && {
+        words: from
+          ? { kind: `From ${from}`, title: `To ${to}` }
+          : { kind: "Status changes to", title: to },
+      }),
       ...detail,
       icon: "trigger",
       unset: !to,
@@ -171,7 +191,10 @@ export function stepCard(
             ? [`Remove tag ${change.tag.trim()}`, true]
             : ["Remove a tag", false]
           : change?.action === "set_status"
-            ? [`Set status to ${change.status}`, true]
+            ? [
+                `Set status to ${statusText(change.status, change.project_status, projects)}`,
+                true,
+              ]
             : change?.action === "post_update"
               ? ["Post an update", change.text.trim() !== ""]
               : ["Choose a change", false];
@@ -243,7 +266,7 @@ export function checkWords(
       : "";
   if (check.kind === "status")
     return check.status
-      ? `status ${check.is ? "is" : "is not"} ${check.status}`
+      ? `status ${check.is ? "is" : "is not"} ${statusText(check.status, check.project_status, projects)}`
       : "";
   if (check.project_id === undefined) return "";
   if (check.project_id === null)
@@ -272,21 +295,14 @@ export const PATH_LABEL_SHAPE = {
 };
 
 export const cardName = (card: Card) => `${card.kind}: ${card.title}`;
-/**
- * The two lines a card shows. A status trigger reads on from one to the other:
- * "Status changes to" / "In review", or "From In progress" / "To In review".
- */
-export function cardWords(card: Card): { kind: string; title: ReactNode } {
-  const { kind, title } = card;
-  if (kind === TRIGGER_KINDS.status_changed) {
-    const [from, to] = title.split(" to ");
-    if (title.startsWith("From ") && to !== undefined)
-      return { kind: from ?? kind, title: `To ${to}` };
-    if (title.startsWith("To "))
-      return { kind: "Status changes to", title: title.slice(3) };
-  }
-  return { kind, title: card.shown ?? title };
-}
+/** The two lines a card shows. */
+export const cardWords = ({
+  kind,
+  title,
+  shown,
+  words,
+}: Card): { kind: string; title: ReactNode } =>
+  words ?? { kind, title: shown ?? title };
 /**
  * What a click or Enter on a card does: opens its panel, which takes focus as
  * it opens. A panel that is already open is given focus again.

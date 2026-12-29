@@ -7,7 +7,12 @@ function Face({ link }: { link: NoteLink }) {
   return (
     <>
       {link.kind === "ticket" ? (
-        <StatusIcon status={link.status ?? "Todo"} size={14} decorative />
+        <StatusIcon
+          status={link.status ?? "Todo"}
+          own={link.project_status}
+          size={14}
+          decorative
+        />
       ) : (
         <DesktopIcon name="FileText" size={14} />
       )}

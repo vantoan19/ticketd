@@ -11,6 +11,14 @@ pub fn agent_list() -> Result<Vec<Agent>, String> {
         .map_err(|error| error.to_string())
 }
 
+/// The Agents a Project already uses, which its picker lists first.
+#[tauri::command]
+pub fn project_agents(project_id: Option<String>) -> Result<Vec<String>, String> {
+    open_workspace()
+        .and_then(|workspace| workspace.project_agents(project_id.as_deref()))
+        .map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 pub fn agent_create(changes: AgentChanges) -> Result<AgentSaved, String> {
     open_workspace()
@@ -53,4 +61,5 @@ command_family![
     agent_home: blocking,
     agent_chats: blocking,
     agent_templates: blocking,
+    project_agents: blocking,
 ];

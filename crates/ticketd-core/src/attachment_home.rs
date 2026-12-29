@@ -23,6 +23,9 @@ pub enum AttachmentHome {
         reference: String,
         title: String,
         status: Status,
+        #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project_status: Option<crate::ProjectStatusRef>,
         plan: Option<AttachmentHomePlan>,
     },
     Document {
@@ -128,10 +131,11 @@ pub(crate) fn home_key_ctes() -> &'static str {
 
 pub(crate) fn home_ctes() -> String {
     let keys = home_key_ctes();
+    let shown = crate::statuses::ref_sql("t");
     format!(
         "{keys}, attachment_homes AS MATERIALIZED (
              SELECT h.attachment_id, h.ticket_id, h.document_id, t.reference,
-                    coalesce(t.title, {HEADING}) AS title, t.status,
+                    coalesce(t.title, {HEADING}) AS title, t.status, {shown} AS project_status,
                     p.id AS plan_id, p.name AS plan_name, p.archived AS plan_archived,
                     coalesce(p.spec_document_id = d.id, 0) AS spec,
                     h.priority, h.reference_order, h.source_order, h.source_id, h.source_uri
@@ -173,6 +177,7 @@ pub(crate) fn home_from_row(row: &Row<'_>) -> rusqlite::Result<AttachmentHome> {
             reference: row.get("reference")?,
             title,
             status,
+            project_status: row.get("project_status")?,
             plan,
         })
     } else {

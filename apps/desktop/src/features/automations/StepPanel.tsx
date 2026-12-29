@@ -52,7 +52,8 @@ export function StepPanel({
       onKeyDown={(event) => {
         if (event.key === "Delete" && event.target === event.currentTarget)
           onDelete?.();
-        if (event.key !== "Escape") return;
+        // An input method's Escape only drops the word being composed.
+        if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
         // A menu or dialog in the panel closes first. A tooltip also takes the
         // key, but it is not what the person is closing.
         if (
@@ -68,7 +69,7 @@ export function StepPanel({
       <div className="flow-panel-head">
         <h3>
           {icon}
-          {title}
+          <span className="truncate">{title}</span>
         </h3>
         <IconButton label="Close panel" onClick={onClose}>
           <DesktopIcon name="X" size="inherit" />

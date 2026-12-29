@@ -142,6 +142,8 @@ pub struct PlanContextTicket {
     pub title: String,
     pub title_truncated: bool,
     pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<crate::ProjectStatusRef>,
 }
 #[derive(Debug, Serialize)]
 pub struct PlanContextDependency {
@@ -262,6 +264,7 @@ fn member_status_times(
             SELECT m.id, m.reference,
                 (SELECT timestamp FROM ticket_history
                  WHERE ticket_id = m.id AND kind = 'status' AND to_value = m.status
+                   AND from_value <> to_value
                  ORDER BY timestamp DESC, number DESC LIMIT 1) AS status_at
             FROM members m
         ),
@@ -680,13 +683,14 @@ impl Workspace {
             let plan = get(tx, id)?;
             let counts = plan_counts(tx, id)?;
             let mut tickets = {
-                let mut stmt = tx.prepare("SELECT reference, substr(title, 1, 256), status, length(title) > 256 FROM tickets WHERE plan_id = ?1 AND trashed = 0 ORDER BY number LIMIT 21")?;
+                let mut stmt = tx.prepare(&format!("SELECT reference, substr(title, 1, 256), status, length(title) > 256, {} FROM tickets t WHERE plan_id = ?1 AND trashed = 0 ORDER BY number LIMIT 21", crate::statuses::ref_sql("t")))?;
                 stmt.query_map([id], |r| {
                     Ok(PlanContextTicket {
                         reference: r.get(0)?,
                         title: r.get(1)?,
                         title_truncated: r.get(3)?,
                         status: r.get(2)?,
+                        project_status: r.get(4)?,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?

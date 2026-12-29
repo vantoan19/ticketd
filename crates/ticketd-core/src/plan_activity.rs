@@ -1,7 +1,7 @@
 use rusqlite::{Connection, Row, params};
 use serde::Serialize;
 
-use crate::{Error, Status, Workspace};
+use crate::{Error, ProjectStatusRef, Status, Workspace};
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -18,9 +18,20 @@ pub struct PlanActivity {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PlanActivityChange {
-    Status { from: Status, to: Status },
+    Status {
+        from: Status,
+        to: Status,
+        #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        from_project_status: Option<ProjectStatusRef>,
+        #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        to_project_status: Option<ProjectStatusRef>,
+    },
     Joined,
-    Update { brief: String },
+    Update {
+        brief: String,
+    },
 }
 
 impl Workspace {
@@ -85,7 +96,8 @@ fn read_plan_activity(
     let mut stmt = conn.prepare(
                 "WITH candidates AS (
                     SELECT t.id, t.reference, t.title, h.kind, h.timestamp, h.editing_agent,
-                           h.from_value, h.to_value, NULL AS brief, 0 AS authored, h.number
+                           h.from_value, h.to_value, NULL AS brief, 0 AS authored, h.number,
+                           h.from_status_id, h.to_status_id
                     FROM tickets t JOIN ticket_history h ON h.number IN (
                         SELECT number FROM ticket_history
                         WHERE ticket_id = t.id AND (kind = 'status' OR (kind = 'plan' AND to_value = ?1))
@@ -94,7 +106,7 @@ fn read_plan_activity(
                     WHERE t.plan_id = ?1 AND t.trashed = 0
                     UNION ALL
                     SELECT t.id, t.reference, t.title, 'update', a.reported_at, a.editing_agent,
-                           NULL, NULL, substr(a.brief, 1, 1024), 1, a.number
+                           NULL, NULL, substr(a.brief, 1, 1024), 1, a.number, NULL, NULL
                     FROM tickets t JOIN activities a ON a.number IN (
                         SELECT number FROM activities WHERE ticket_id = t.id
                         ORDER BY reported_at DESC, number DESC LIMIT ?2
@@ -106,7 +118,9 @@ fn read_plan_activity(
                     ) AS member_order
                     FROM candidates
                 )
-                SELECT reference, title, timestamp, editing_agent, kind, from_value, to_value, brief
+                SELECT reference, title, timestamp, editing_agent, kind, from_value, to_value, brief,
+                    (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = from_status_id),
+                    (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = to_status_id)
                 FROM ranked
                 WHERE NOT ?3 OR member_order = 1
                 ORDER BY timestamp DESC, authored DESC, number DESC
@@ -125,6 +139,8 @@ fn read_event(row: &Row<'_>) -> rusqlite::Result<PlanActivity> {
         "status" => PlanActivityChange::Status {
             from: read_status(row, 5)?,
             to: read_status(row, 6)?,
+            from_project_status: row.get(8)?,
+            to_project_status: row.get(9)?,
         },
         "plan" => PlanActivityChange::Joined,
         "update" => PlanActivityChange::Update { brief: row.get(7)? },

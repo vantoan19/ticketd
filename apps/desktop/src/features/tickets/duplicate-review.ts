@@ -1,3 +1,4 @@
+import { statusWord } from "@/lib/statuses";
 import type {
   DependencyDecision,
   DependencyEdge,
@@ -73,7 +74,7 @@ export function consequence(
   if (waiting === source && !separate)
     return `${waiting} is Duplicate and has no Ready state; ${effect("it")}`;
   if (outcome.after === "no_ready_state")
-    return `${waiting} is ${outcome.trashed ? "in the trash" : outcome.status} and has no Ready state; ${effect("it")}`;
+    return `${waiting} is ${outcome.trashed ? "in the trash" : statusWord(outcome)} and has no Ready state; ${effect("it")}`;
   if (outcome.after === "ready")
     return `${waiting} ${outcome.before === "ready" ? "stays" : "becomes"} Ready; ${effect("it")}`;
   // Blocked afterwards. Name the replacement once: either as the one thing left to wait

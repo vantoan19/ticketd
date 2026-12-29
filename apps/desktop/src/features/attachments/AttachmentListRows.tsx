@@ -215,7 +215,11 @@ function StackRow({
                 <span className="attachment-stack-source" id={captionId}>
                   {unread && <span className="sr-only">Not opened yet</span>}
                   {source.kind === "ticket" ? (
-                    <StatusIcon status={source.status} size={14} />
+                    <StatusIcon
+                      status={source.status}
+                      own={source.project_status}
+                      size={14}
+                    />
                   ) : source.kind === "document" ? (
                     <DesktopIcon name="FileText" size={14} />
                   ) : (

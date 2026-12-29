@@ -1,0 +1,988 @@
+/** The statuses as steps on a line, their tickets under them, and every rule of the line. */
+import { LayoutGroup, m } from "motion/react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
+import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { Presence } from "@/components/ui/motion";
+import { Tooltip } from "@/components/ui/tooltip";
+import { useStatusLine } from "@/components/ui/use-status-line";
+import { StepPanel } from "@/features/automations/StepPanel";
+import "@/features/automations/automations.css";
+import { StatusIcon } from "@/features/tickets/StatusIcon";
+import "@/features/tickets/status-glyph.css";
+import { boardColumnCardsRead } from "@/features/tickets/ticket-workspace-reads";
+import { toFailure } from "@/lib/api/bridge-failure";
+import type { FindFilter, Project } from "@/lib/api/client";
+import { describeFailure } from "@/lib/api/describe-failure";
+import {
+  projectStatusesClient as client,
+  type ProjectStatuses,
+  type StatusEdit,
+} from "@/lib/api/project-statuses";
+import type { TicketTagColor } from "@/lib/api/ticket-tag-groups";
+import { plural } from "@/lib/format";
+import { enterTransition, exitTransition, spring } from "@/lib/motion-tokens";
+import type { TicketStatus } from "@/lib/statuses";
+import { fillRead, skip } from "@/lib/workspace-reads";
+import { usePagedRead } from "@/lib/workspace-reads/use-paged-read";
+import { useRead } from "@/lib/workspace-reads/use-read";
+import { useWrote } from "@/lib/workspace-reads/use-wrote";
+import { aside, dragFrom, landing, moved } from "./drag";
+import "./workflow.css";
+import { NameInput } from "./NameInput";
+import { statusesRead, useSteps, type Step } from "./steps";
+import { PanelStarts, StatusStarts } from "./Starts";
+import { useStartActions, useStarts, type Does } from "./use-starts";
+import { startsAt } from "./starts-at";
+import { ColorIcon, MoveTickets, StepSettings } from "./StepPanels";
+
+/** Colors a new status takes, calm ones first. */
+const NEXT: TicketTagColor[] = ["teal", "orange", "purple", "green", "yellow"];
+/** How many of a step's tickets show under it. */
+const SHOWN = 6;
+
+/** A new status that has no name yet; it is not saved. */
+type Draft = {
+  key: string;
+  after: string;
+  kind: TicketStatus;
+  color: TicketTagColor;
+  isDefault: boolean;
+};
+type Drag = {
+  key: string;
+  steps: Step[];
+  from: number;
+  to: number;
+  /** How far the lifted step has moved, and where it would land from the first step's place. */
+  by: number;
+  at: number;
+  size: number;
+  own: number;
+  settling?: boolean;
+};
+
+export function StatusFlow({
+  project,
+  opened,
+}: {
+  project: Project;
+  /** The status to show open, asked for from its Board column. */
+  opened?: string | undefined;
+}) {
+  const line = useStatusLine();
+  const wrote = useWrote();
+  const statuses = useRead(statusesRead, project.id);
+  const [claims, setClaims] = useState<Record<string, string>>({});
+  const saved = useSteps(statuses.value, claims);
+  /** A move or deletion on show before the core has answered. */
+  const [override, setOverride] = useState<Step[] | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [selected, setSelected] = useState<string | null>(opened ?? null);
+  const { automations, agents } = useStarts();
+  const { add, setOn } = useStartActions({ projectId: project.id });
+  const [naming, setNaming] = useState<string | null>(null);
+  /** The name being typed, on the card or in the panel. A refresh leaves it alone. */
+  const [typing, setTyping] = useState<{ key: string; text: string } | null>(
+    null,
+  );
+  const [refused, setRefused] = useState<{ key: string; why: string } | null>(
+    null,
+  );
+  // As a running save reads it when it lands.
+  const latest = useRef(typing);
+  useLayoutEffect(() => {
+    latest.current = typing;
+  });
+  const [leaving, setLeaving] = useState<{
+    key: string;
+    to: string;
+    count: number;
+    /** How many Automations the deletion switches off. */
+    automations: number;
+  } | null>(null);
+  const [drag, setDrag] = useState<Drag | null>(null);
+  /** Bumped when steps come or go, so only then do the others glide; a drop is already in place. */
+  const [glide, setGlide] = useState(0);
+  const [said, say] = useState("");
+  const flow = useRef<HTMLOListElement>(null);
+  const focusAfter = useRef<string | null>(null);
+  const firstClick = useRef<string | null>(null);
+  const made = useRef(0);
+  const saving = useRef(new Set<string>());
+  /** Changes run one after another, each naming statuses as the last one left them. */
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const ids = useRef(new Map<string, string>());
+  useLayoutEffect(() => {
+    if (!focusAfter.current) return;
+    // The last one: a card that is still leaving has a + of the same name before it.
+    const target = [
+      ...(flow.current?.querySelectorAll<HTMLElement>(focusAfter.current) ??
+        []),
+    ].at(-1);
+    if (!target) return;
+    target.focus();
+    focusAfter.current = null;
+  });
+
+  const readOnly = project.archived === true;
+  const base = override ?? saved;
+  const draftStep: Step | null = draft && {
+    key: draft.key,
+    id: null,
+    name: "",
+    kind: draft.kind,
+    color: draft.color,
+    default: draft.isDefault,
+    tickets: 0,
+  };
+  // The draft gives way to its saved status, which takes its key.
+  let withDraft = base;
+  if (draft && !base.some(({ key }) => key === draft.key)) {
+    withDraft = [...base];
+    const at = base.findIndex((step) => step.key === draft.after) + 1;
+    withDraft.splice(at || base.length, 0, draftStep!);
+  }
+  const steps = drag?.steps ?? withDraft;
+  const step = steps.find(({ key }) => key === selected);
+  // Another writer can take away a status that is open or about to be deleted.
+  const going =
+    leaving &&
+    steps.some(({ key }) => key === leaving.key) &&
+    steps.some(({ key }) => key === leaving.to)
+      ? leaving
+      : null;
+  const same = (kind: TicketStatus) =>
+    steps.filter((item) => item.kind === kind && item.key !== draft?.key);
+  const needed = (item: Step) =>
+    item.key !== draft?.key &&
+    (item.kind === "Todo" || item.kind === "Done") &&
+    same(item.kind).length === 1;
+  const isDefault = (item: Step) =>
+    same(item.kind).length > 1 && item.default && item.key !== draft?.key;
+  const nameOf = (item: Step) =>
+    typing?.key === item.key ? typing.text : item.name;
+  const placeOf = (item: Step) => ({
+    projectId: project.id,
+    id: item.id,
+    kind: item.kind,
+  });
+  /** Nothing starts at a status that is not saved. */
+  const startsOf = (item: Step) =>
+    item.key === draft?.key ? [] : startsAt(automations, placeOf(item));
+  /** A status as the core knows it: by ID, or by name while it is built in. */
+  const refOf = (item: Step) =>
+    ids.current.get(item.key) ?? item.id ?? item.name;
+
+  function change(
+    work: () => Promise<ProjectStatuses | void>,
+    failed: (reason: unknown) => void = fail,
+  ) {
+    const next: Promise<boolean> = queue.current.then(async () => {
+      try {
+        const result = await work();
+        await wrote(
+          result
+            ? { fills: [fillRead(statusesRead, project.id, result)] }
+            : undefined,
+        );
+        return true;
+      } catch (reason) {
+        failed(reason);
+        return false;
+      } finally {
+        // A later change still waits: its order stays on show until it lands.
+        if (queue.current === next) setOverride(null);
+      }
+    });
+    queue.current = next;
+    return next;
+  }
+  function fail(reason: unknown) {
+    const failure = describeFailure(reason, "change the statuses");
+    line.show({
+      tone: "error",
+      message: toFailure(reason).message,
+      details: failure.details,
+    });
+  }
+
+  /** ⚡. A status still being named or saved gets its ID first. */
+  function start(item: Step, does: Does) {
+    select(item.key);
+    void queue.current.then(() => {
+      const id = ids.current.get(item.key) ?? item.id;
+      // A name the core refused leaves nothing to start at.
+      if (id || item.key !== draft?.key)
+        return add({ ...placeOf(item), id }, does);
+    });
+  }
+
+  function patch(item: Step, edit: StatusEdit) {
+    if (draft && item.key === draft.key && !saving.current.has(item.key)) {
+      setDraft({
+        ...draft,
+        ...(edit.color && { color: edit.color }),
+        ...(edit.kind && {
+          kind: edit.kind,
+          isDefault: !same(edit.kind).length,
+        }),
+        ...(edit.default && { isDefault: true }),
+      });
+      return;
+    }
+    void change(async () => {
+      const result = await client.edit(project.id, refOf(item), edit);
+      say(
+        edit.kind
+          ? `${item.name} is now ${edit.kind}.`
+          : edit.color
+            ? `${item.name} is now ${edit.color}.`
+            : `${item.name} is now the default for ${item.kind}.`,
+      );
+      return result;
+    });
+  }
+
+  /** A new status goes. The focus returns to the + it came from. */
+  function dropDraft(focus = true) {
+    if (draft && focus)
+      focusAfter.current = `[data-add-after="${draft.after}"]`;
+    setDraft(null);
+    setGlide((n) => n + 1);
+    if (selected === draft?.key) setSelected(null);
+    if (naming === draft?.key) setNaming(null);
+    setTyping(null);
+    setRefused(null);
+  }
+  function stopNaming() {
+    setNaming(null);
+    setTyping(null);
+    setRefused(null);
+  }
+
+  /** Save the name being typed. `enter` lands on the + after, so Enter again adds the next one. */
+  function commit(key: string, how: "enter" | "leave") {
+    if (saving.current.has(key)) return;
+    const item = steps.find((one) => one.key === key);
+    if (!item) return;
+    const text = (typing?.key === key ? typing.text : item.name).trim();
+    const isNew = key === draft?.key;
+    if (isNew && !text) {
+      // Left unnamed for the panel, it waits there while the panel is in use.
+      if (how === "enter") dropDraft();
+      else setNaming(null);
+      return;
+    }
+    if (!isNew && (!text || text === item.name)) {
+      stopNaming();
+      if (how === "enter") focusAfter.current = `[data-card="${key}"]`;
+      return;
+    }
+    const before = base.find((one) => one.key === draft?.after);
+    const known = new Set(base.map((one) => one.id));
+    saving.current.add(key);
+    void change(
+      async () => {
+        let result = isNew
+          ? await client.add(
+              project.id,
+              { name: text, kind: item.kind, color: item.color },
+              before ? { after: refOf(before) } : {},
+            )
+          : await client.edit(project.id, refOf(item), { name: text });
+        const id = result.statuses.find(
+          (one) =>
+            one.id &&
+            one.name.toLowerCase() === text.toLowerCase() &&
+            (!isNew || !known.has(one.id)),
+        )?.id;
+        if (id) {
+          ids.current.set(key, id);
+          setClaims((old) => ({ ...old, [id]: key }));
+          if (isNew && item.default && same(item.kind).length)
+            result = await client.edit(project.id, id, { default: true });
+        }
+        return result;
+      },
+      (reason) => setRefused({ key, why: toFailure(reason).message }),
+    ).then((done) => {
+      saving.current.delete(key);
+      if (!done) return;
+      if (isNew) setDraft((one) => (one?.key === key ? null : one));
+      setRefused((one) => (one?.key === key ? null : one));
+      say(isNew ? `Added ${text}.` : `Renamed ${item.name} to ${text}.`);
+      const stop = () => {
+        setNaming((one) => (one === key ? null : one));
+        setTyping((one) => (one?.key === key ? null : one));
+      };
+      // Typed while this one saved: with the person still in the box it waits for
+      // them, and else it is saved now.
+      const later = latest.current?.key === key ? latest.current.text : "";
+      const newer = later.trim();
+      const id = ids.current.get(key) ?? item.id;
+      if (newer && newer !== text && id) {
+        const box = document.activeElement;
+        if (box instanceof HTMLInputElement && box.value === later) return;
+        void change(
+          () => client.edit(project.id, id, { name: newer }),
+          (reason) => setRefused({ key, why: toFailure(reason).message }),
+        ).then((saved) => {
+          if (!saved) return;
+          stop();
+          say(`Renamed ${text} to ${newer}.`);
+        });
+        return;
+      }
+      stop();
+      if (how === "enter")
+        focusAfter.current = isNew
+          ? `[data-add-after="${key}"]`
+          : `[data-card="${key}"]`;
+    });
+  }
+  function cancelNaming(key: string) {
+    if (key === draft?.key) return dropDraft();
+    stopNaming();
+    focusAfter.current = `[data-card="${key}"]`;
+  }
+
+  /** Open a step's panel, or none. A new status that never got a name goes. */
+  function select(key: string | null) {
+    if (draft && key !== draft.key) {
+      if (typing?.key === draft.key && typing.text.trim() && !refused)
+        commit(draft.key, "leave");
+      // Another card was chosen: the focus stays there.
+      else dropDraft(key === null);
+    } else if (typing && typing.key !== key && !saving.current.has(typing.key))
+      stopNaming();
+    setSelected(key);
+    setLeaving(null);
+  }
+
+  function insert(index: number) {
+    // A + beside a step that never got a name moves that step.
+    const before =
+      steps[index - 1]!.key === draft?.key
+        ? steps[index - 2]!
+        : steps[index - 1]!;
+    const kind: TicketStatus =
+      before.kind === "Todo"
+        ? index === steps.length
+          ? "Done"
+          : "In progress"
+        : before.kind;
+    const used = new Set(steps.map(({ color }) => color));
+    const key = `new-${(made.current += 1)}`;
+    setGlide((n) => n + 1);
+    setDraft({
+      key,
+      after: before.key,
+      kind,
+      color: NEXT.find((color) => !used.has(color)) ?? "teal",
+      isDefault: !same(kind).length,
+    });
+    setSelected(key);
+    setNaming(key);
+    setTyping({ key, text: "" });
+    setRefused(null);
+    setLeaving(null);
+  }
+
+  /** Put the step at `from` at `to`, beside its new neighbor. */
+  function place(list: Step[], from: number, to: number) {
+    const order = moved(list, from, to);
+    const item = order[to]!;
+    const next = order[to + 1];
+    setOverride(order);
+    say(`Moved ${item.name} to step ${to + 1} of ${order.length}.`);
+    void change(() =>
+      client.move(
+        project.id,
+        refOf(item),
+        next ? { before: refOf(next) } : { after: refOf(order[to - 1]!) },
+      ),
+    );
+  }
+
+  function askDelete(item: Step) {
+    if (readOnly || needed(item)) return;
+    if (item.key === draft?.key) return dropDraft();
+    void change(async () => {
+      const preview = await client.removal(project.id, refOf(item));
+      // Without a suggestion there is nothing to ask: the last Canceled status's
+      // tickets show the built-in one.
+      if (!preview.tickets || !preview.suggested) {
+        await remove(item, null);
+        return;
+      }
+      const suggested = preview.suggested;
+      const to = saved.find(
+        (one) => one.id === suggested?.id || one.name === suggested?.name,
+      );
+      setSelected(item.key);
+      setLeaving({
+        key: item.key,
+        to: (to ?? saved.find((one) => one.key !== item.key))!.key,
+        count: preview.tickets,
+        automations: preview.automations,
+      });
+    });
+  }
+  /** Runs inside a queued change. */
+  async function remove(item: Step, to: Step | null) {
+    setGlide((n) => n + 1);
+    setOverride(base.filter(({ key }) => key !== item.key));
+    // Focus goes to the step that takes this one's place.
+    const index = base.findIndex(({ key }) => key === item.key);
+    const neighbor = base[index + 1] ?? base[index - 1];
+    if (neighbor) focusAfter.current = `[data-card="${neighbor.key}"]`;
+    setSelected(null);
+    setLeaving(null);
+    const removal = await client.remove(
+      project.id,
+      refOf(item),
+      to && refOf(to),
+    );
+    // The first change may just have given the built-in statuses their IDs.
+    const count = removal.tickets.length;
+    ids.current.set(item.key, removal.status.id);
+    setClaims((old) => ({ ...old, [removal.status.id]: item.key }));
+    const moved = !count
+      ? ""
+      : removal.target
+        ? ` ${plural(count, "ticket")} moved to ${removal.target.name}.`
+        : ` ${plural(count, "ticket")} now ${count === 1 ? "shows" : "show"} Canceled.`;
+    // Without a target there was no panel to say what pauses. That then takes the
+    // place of the tickets: the line has no room for both beside Undo.
+    const off = removal.switched_off?.length;
+    const paused = !to && off ? ` ${plural(off, "Automation")} paused.` : "";
+    line.show({
+      message:
+        moved || paused
+          ? `Deleted ${item.name}.${paused || moved}`
+          : `Deleted ${item.name}`,
+      undo: async () => {
+        const left = await client.undoRemoval(removal);
+        setGlide((n) => n + 1);
+        await wrote();
+        if (!left.length) return;
+        line.show({
+          message: `Restored ${item.name}. ${plural(left.length, "ticket")} moved since and stayed.`,
+        });
+      },
+    });
+  }
+
+  /** Drag a card sideways (down, in a narrow window): the others make room, and it lands in the gap. */
+  function grab(event: PointerEvent<HTMLElement>, item: Step, from: number) {
+    if (readOnly || naming || going || draft) return;
+    const list = flow.current!;
+    const tall =
+      getComputedStyle(list).getPropertyValue("--wf-tall").trim() === "1";
+    const zoom = list.getBoundingClientRect().width / list.offsetWidth || 1;
+    const places = [...list.querySelectorAll<HTMLElement>("[data-step]")].map(
+      (node) => {
+        const box = node.getBoundingClientRect();
+        return tall
+          ? { start: box.top, size: box.height }
+          : { start: box.left, size: box.width };
+      },
+    );
+    const gap =
+      places.length > 1
+        ? places[1]!.start - places[0]!.start - places[0]!.size
+        : 0;
+    const size = (places[from]!.size + gap) / zoom;
+    const own = places[from]!.size / zoom;
+    const origin = places[from]!.start - places[0]!.start;
+    const order = steps;
+    let to = from;
+    const land = () => {
+      const there = places[to]!;
+      return (
+        ((to > from
+          ? there.start + there.size - places[from]!.size
+          : there.start) -
+          places[0]!.start) /
+        zoom
+      );
+    };
+    const lifted = { key: item.key, steps: order, from, size, own };
+    dragFrom(event, {
+      move: ({ dx, dy }) => {
+        const by = tall ? dy : dx;
+        to = landing(
+          places,
+          from,
+          places[from]!.start + places[from]!.size / 2 + by,
+        );
+        setDrag({ ...lifted, to, by: by / zoom, at: land() });
+      },
+      end: (keep) => {
+        if (!keep) to = from;
+        const at = land();
+        setDrag({ ...lifted, to, by: at - origin / zoom, at, settling: true });
+        setTimeout(() => {
+          setDrag(null);
+          if (to !== from) place(order, from, to);
+        }, 170);
+      },
+    });
+  }
+
+  function cardKey(event: KeyboardEvent, item: Step, index: number) {
+    if (readOnly) return;
+    if (event.key === "F2") {
+      event.preventDefault();
+      select(item.key);
+      setNaming(item.key);
+      setTyping({ key: item.key, text: item.name });
+    }
+    const by = !event.altKey
+      ? 0
+      : event.key === "ArrowLeft" || event.key === "ArrowUp"
+        ? -1
+        : event.key === "ArrowRight" || event.key === "ArrowDown"
+          ? 1
+          : 0;
+    if (by) {
+      // Alt and an arrow otherwise go back and forward in the window.
+      event.preventDefault();
+      event.stopPropagation();
+      const to = index + by;
+      if (to < 0 || to >= steps.length || draft) return;
+      setGlide((n) => n + 1);
+      focusAfter.current = `[data-card="${item.key}"]`;
+      place(steps, index, to);
+    }
+    if (event.key === "Delete") askDelete(item);
+  }
+
+  if (!statuses.value)
+    return (
+      <div className="flow-body" data-panel="none">
+        {statuses.failure && (
+          <p className="wf-foot" role="alert">
+            {statuses.failure.title}.{" "}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => void statuses.retry()}
+            >
+              Retry
+            </Button>
+          </p>
+        )}
+      </div>
+    );
+
+  return (
+    <div
+      className="flow-body"
+      data-panel={step ? undefined : "none"}
+      onClickCapture={(event) => {
+        // The first click opens the panel and everything moves over, so a second one belongs to the step that was clicked first.
+        if (event.detail === 1)
+          firstClick.current =
+            (event.target as HTMLElement).closest<HTMLElement>("[data-card]")
+              ?.dataset.card ?? null;
+        else if (event.detail === 2 && !going && !readOnly) {
+          const item = steps.find(({ key }) => key === firstClick.current);
+          if (!item) return;
+          event.stopPropagation();
+          event.preventDefault();
+          setSelected(item.key);
+          setNaming(item.key);
+          setTyping({ key: item.key, text: nameOf(item) });
+        }
+      }}
+    >
+      <div
+        className="wf-canvas"
+        onClick={(event) => {
+          const on = event.target as HTMLElement;
+          if (event.currentTarget.contains(on) && !on.closest("button, input"))
+            select(null);
+        }}
+      >
+        <LayoutGroup>
+          <ol
+            ref={flow}
+            className="wf-flow"
+            style={{ "--wf-steps": steps.length } as CSSProperties}
+            data-dragging={drag ? "" : undefined}
+            aria-label={`Statuses of ${project.name}, in order`}
+          >
+            <Presence mode="popLayout" initial={false}>
+              {steps.map((item, index) => {
+                const isLeaving = going?.key === item.key;
+                const isTarget = going?.to === item.key;
+                const before = steps[index - 1];
+                const name = nameOf(item);
+                const shift = drag
+                  ? ({
+                      "--wf-shift": `${drag.key === item.key ? drag.by : aside(index, drag.from, drag.to, drag.size)}px`,
+                    } as CSSProperties)
+                  : undefined;
+                return (
+                  <m.li
+                    key={item.key}
+                    layout="position"
+                    layoutDependency={glide}
+                    data-step=""
+                    className="wf-step"
+                    data-selected={selected === item.key || undefined}
+                    data-lifted={drag?.key === item.key || undefined}
+                    data-leaving={isLeaving || undefined}
+                    data-target={isTarget || undefined}
+                    initial={{ opacity: 0, scale: 0.96 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{
+                      opacity: 0,
+                      scale: 0.96,
+                      transition: exitTransition(),
+                    }}
+                    transition={{
+                      ...enterTransition(),
+                      layout: spring("glide"),
+                    }}
+                  >
+                    <div
+                      className="wf-shift"
+                      data-settling={drag?.settling || undefined}
+                      style={shift}
+                    >
+                      {before && !readOnly && (
+                        <span className="wf-line">
+                          <Tooltip content="Add a status here">
+                            <button
+                              type="button"
+                              className="wf-add"
+                              data-add-after={before.key}
+                              aria-label={`Add a status between ${nameOf(before) || "the new status"} and ${name || "the new status"}`}
+                              onClick={() => insert(index)}
+                            >
+                              <DesktopIcon name="Plus" size={14} />
+                            </button>
+                          </Tooltip>
+                        </span>
+                      )}
+                      {naming === item.key ? (
+                        <div className="wf-card" data-naming="">
+                          <KindLine item={item} count={item.tickets} />
+                          <NameInput
+                            value={name}
+                            invalid={refused?.key === item.key}
+                            onText={(text) => {
+                              setTyping({ key: item.key, text });
+                              setRefused(null);
+                            }}
+                            onEnter={() => commit(item.key, "enter")}
+                            onLeave={() => commit(item.key, "leave")}
+                            onEscape={() => cancelNaming(item.key)}
+                          />
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="wf-card"
+                          data-card={item.key}
+                          aria-pressed={selected === item.key}
+                          aria-disabled={readOnly || undefined}
+                          aria-label={`${name || "New status"}, ${item.kind}${isDefault(item) ? ", default" : ""}, ${plural(item.tickets, "ticket")}, step ${index + 1} of ${steps.length}`}
+                          onPointerDown={(event) => grab(event, item, index)}
+                          onClick={() => {
+                            if (readOnly) return;
+                            if (item.key === draft?.key && !name) {
+                              setSelected(item.key);
+                              setNaming(item.key);
+                            } else if (going && !isLeaving)
+                              setLeaving({ ...going, to: item.key });
+                            else
+                              select(selected === item.key ? null : item.key);
+                          }}
+                          onKeyDown={(event) => cardKey(event, item, index)}
+                        >
+                          <KindLine
+                            item={item}
+                            isDefault={isDefault(item)}
+                            count={
+                              isTarget
+                                ? `${item.tickets} + ${going.count}`
+                                : item.tickets
+                            }
+                          />
+                          <Tooltip content={name} overflowOnly>
+                            <span className="wf-card-name">
+                              {name || <i>Name</i>}
+                            </span>
+                          </Tooltip>
+                        </button>
+                      )}
+                      <StatusStarts
+                        name={name}
+                        automations={startsOf(item)}
+                        agents={agents}
+                        {...(!readOnly && {
+                          onAdd: (does) => start(item, does),
+                        })}
+                      />
+                      <Column
+                        project={project.id}
+                        step={item.key === draft?.key ? null : item}
+                        arriving={
+                          isTarget
+                            ? steps.find(({ key }) => key === going.key)!
+                            : null
+                        }
+                        gone={isLeaving}
+                        glide={glide}
+                      />
+                    </div>
+                  </m.li>
+                );
+              })}
+            </Presence>
+            {drag && (
+              <li
+                className="wf-land"
+                aria-hidden="true"
+                style={
+                  {
+                    "--wf-at": `${drag.at}px`,
+                    "--wf-own": `${drag.own}px`,
+                  } as CSSProperties
+                }
+              />
+            )}
+            {!readOnly && steps.length > 0 && (
+              <li className="wf-end">
+                <Tooltip content="Add status">
+                  <button
+                    type="button"
+                    className="wf-add-end"
+                    data-add-after={steps.at(-1)!.key}
+                    aria-label="Add a status at the end"
+                    onClick={() => insert(steps.length)}
+                  >
+                    <DesktopIcon name="Plus" size={16} />
+                  </button>
+                </Tooltip>
+              </li>
+            )}
+          </ol>
+        </LayoutGroup>
+        <p className="wf-foot">
+          {readOnly ? (
+            `${project.name} is archived. Reactivate it to change its statuses.`
+          ) : (
+            <>
+              {!statuses.value.own &&
+                `${project.name} uses the standard statuses. Change one and it gets its own. `}
+              Drag a step to move it. Tickets can go to any step. Canceled and
+              Duplicate are always there.
+            </>
+          )}
+        </p>
+        <p className="sr-only" role="status">
+          {said}
+        </p>
+      </div>
+      {step &&
+        !readOnly &&
+        (going ? (
+          <StepPanel
+            key="leaving"
+            title={`Delete ${step.name}?`}
+            icon={<ColorIcon item={step} />}
+            onClose={() => {
+              setLeaving(null);
+              focusAfter.current = `[data-card="${step.key}"]`;
+            }}
+          >
+            <MoveTickets
+              count={going.count}
+              others={steps.filter(
+                ({ key }) => key !== step.key && key !== draft?.key,
+              )}
+              to={going.to}
+              automations={going.automations}
+              onTo={(to) => setLeaving({ ...going, to })}
+              onCancel={() => setLeaving(null)}
+              onDelete={() => {
+                const to = steps.find(({ key }) => key === going.to)!;
+                void change(() => remove(step, to));
+              }}
+            />
+          </StepPanel>
+        ) : (
+          <StepPanel
+            key={step.key}
+            title={nameOf(step) || "New status"}
+            icon={<ColorIcon item={step} />}
+            onClose={() => {
+              // A new status that never got a name goes, card and all.
+              select(null);
+              if (step.key !== draft?.key)
+                focusAfter.current = `[data-card="${step.key}"]`;
+            }}
+            onDelete={() => askDelete(step)}
+          >
+            <StepSettings
+              project={project.name}
+              item={step}
+              name={nameOf(step)}
+              refused={refused?.key === step.key ? refused.why : null}
+              twins={same(step.kind).length > (step.key === draft?.key ? 0 : 1)}
+              isDefault={
+                step.key === draft?.key ? step.default : isDefault(step)
+              }
+              needed={needed(step)}
+              onName={(text) => {
+                setTyping({ key: step.key, text });
+                setRefused(null);
+              }}
+              onNamed={(how) => commit(step.key, how)}
+              onRevert={
+                step.key === draft?.key
+                  ? () => dropDraft()
+                  : typing?.key === step.key
+                    ? stopNaming
+                    : undefined
+              }
+              onChange={(edit) => patch(step, edit)}
+              onDelete={() => askDelete(step)}
+              starts={
+                nameOf(step) && (
+                  <PanelStarts
+                    name={nameOf(step)}
+                    automations={startsOf(step)}
+                    agents={agents}
+                    onAdd={(does) => start(step, does)}
+                    onSwitch={(automation, on) => void setOn(automation, on)}
+                  />
+                )
+              }
+            />
+          </StepPanel>
+        ))}
+    </div>
+  );
+}
+
+const KindLine = ({
+  item,
+  count,
+  isDefault = false,
+}: {
+  item: Step;
+  count: ReactNode;
+  isDefault?: boolean;
+}) => (
+  <span className="wf-card-kind">
+    <ColorIcon item={item} />
+    {(item.kind !== item.name || isDefault) && (
+      <span className="truncate">
+        {item.kind !== item.name && item.kind}
+        {isDefault &&
+          (item.kind !== item.name ? (
+            <span className="wf-default"> · default</span>
+          ) : (
+            "Default"
+          ))}
+      </span>
+    )}
+    <span className="wf-count">{count}</span>
+  </span>
+);
+
+/** A step's first tickets, read as its Board column reads them. */
+function Column({
+  project,
+  step,
+  arriving,
+  gone,
+  glide,
+}: {
+  project: string;
+  step: Step | null;
+  /** A status about to be deleted whose tickets would come here. */
+  arriving: Step | null;
+  /** This status is about to be deleted: its tickets show where they would go. */
+  gone: boolean;
+  glide: number;
+}) {
+  const own = useColumnTickets(project, step);
+  const coming = useColumnTickets(project, arriving);
+  const rows = gone
+    ? []
+    : [
+        ...own.map((ticket) => ({ ticket, moving: false })),
+        ...coming.map((ticket) => ({ ticket, moving: true })),
+      ];
+  const total = gone ? 0 : (step?.tickets ?? 0) + (arriving?.tickets ?? 0);
+  return (
+    <div className="wf-column" aria-hidden="true">
+      {rows.slice(0, SHOWN).map(({ ticket, moving }) => (
+        <m.div
+          key={ticket.reference}
+          layoutId={`wf-${ticket.reference}`}
+          layoutDependency={`${moving}${glide}`}
+          transition={spring("glide")}
+          className="wf-ticket"
+          data-moving={moving || undefined}
+        >
+          <span>
+            <StatusIcon
+              status={(step ?? arriving)!.kind}
+              size={14}
+              decorative
+            />
+            {ticket.reference}
+          </span>
+          {ticket.title}
+        </m.div>
+      ))}
+      {total > SHOWN && <span className="wf-more">{total - SHOWN} more</span>}
+    </div>
+  );
+}
+
+function useColumnTickets(project: string, step: Step | null) {
+  const board: FindFilter = {
+    query: "",
+    project,
+    unlinked: false,
+    plan: null,
+    status: null,
+    tags: [],
+    availability: null,
+    family: null,
+    order: "Workflow",
+    limit: 50,
+    offset: 0,
+  };
+  return (
+    usePagedRead(
+      boardColumnCardsRead,
+      step
+        ? {
+            name: step.name,
+            filter: step.id
+              ? { ...board, project_statuses: [step.id] }
+              : { ...board, status: step.kind },
+            board,
+          }
+        : skip,
+    ).value?.tickets ?? []
+  );
+}

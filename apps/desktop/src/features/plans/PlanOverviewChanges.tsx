@@ -123,6 +123,7 @@ function ChangeIcon({ event }: { event: PlanActivity }) {
     return (
       <StatusIcon
         status={event.to}
+        own={event.to_project_status}
         size={14}
         className="plan-overview-row-status"
         decorative
