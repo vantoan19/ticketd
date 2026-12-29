@@ -37,6 +37,7 @@ it.each([
       name: /^Rate-limit failed logins/,
     });
     await user.click(row);
+    expect(screen.queryByText(/Couldn.t turn on file drop/)).toBeNull();
     const earlier = await screen.findByRole("button", {
       name: /^Changed T-12, read 3 files and edited 1 file/,
       expanded: false,
@@ -57,6 +58,12 @@ it.each([
     output.focus();
     expect(document.activeElement).toBe(output);
     expect(screen.queryByText(/Couldn.t turn on file drop/)).toBeNull();
+
+    // Close the Steps so their remembered disclosure state stays at the default.
+    failed.focus();
+    await user.keyboard("{Enter}");
+    earlier.focus();
+    await user.keyboard("{Enter}");
 
     if (layout === "stacked") {
       await user.click(screen.getByRole("button", { name: "Back to Chats" }));
