@@ -432,6 +432,12 @@ button.chat-steps:hover {
   text-align: left;
   font-variant-numeric: tabular-nums;
 }
+.chat-ai .markdown-document code.inline-code {
+  padding: 2px 5px;
+  border-radius: var(--radius-segment);
+  background: var(--chat-selection);
+  box-shadow: none;
+}
 .chat-pane button.chat-fold:hover,
 button.chat-fold:hover {
   color: var(--foreground);

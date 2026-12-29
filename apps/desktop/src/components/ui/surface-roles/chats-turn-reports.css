@@ -154,6 +154,10 @@ div.chat-file-main .chat-file-path {
   font-weight: 400;
   color: var(--muted-foreground);
 }
+.chat-pane .chat-steps[data-running] {
+  font-size: var(--text-conversation);
+  line-height: var(--text-conversation-line);
+}
 .chat-pane .chat-warnings {
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
