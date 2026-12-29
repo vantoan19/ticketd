@@ -929,6 +929,7 @@ impl Session {
                 output: String::new(),
                 tail_start: 0,
                 input: (kind == "commandExecution").then(|| detail.clone()),
+                last_emitted: None,
             };
             child.tools.insert(id.to_owned(), progress);
         }
@@ -954,15 +955,16 @@ impl Session {
         if child.is_other_known_turn(&turn.0) {
             return events;
         }
-        let (title, output, input) = progress_output(&mut child.tools, &item.0, words);
-        events.push(EventKind::SubAgentToolUpdated {
-            sub_agent: NativeSubAgentId::new(thread),
-            item,
-            title,
-            status: ToolStatus::Running,
-            output: Some(output),
-            detail: input,
-        });
+        if let Some((title, output, input)) = progress_output(&mut child.tools, &item.0, words) {
+            events.push(EventKind::SubAgentToolUpdated {
+                sub_agent: NativeSubAgentId::new(thread),
+                item,
+                title,
+                status: ToolStatus::Running,
+                output: Some(output),
+                detail: input,
+            });
+        }
         events
     }
 

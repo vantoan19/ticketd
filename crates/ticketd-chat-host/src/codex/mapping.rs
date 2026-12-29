@@ -4,6 +4,7 @@
 //! Everything here is synchronous and runs on the protocol reader in arrival order.
 
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -26,6 +27,10 @@ use super::steps::tool_detail;
 
 /// Live tool output kept between a command's start and its authoritative completion.
 const MAX_LIVE_TOOL_OUTPUT_BYTES: usize = 64 * 1024;
+/// Above this buffered size, coalesce live `ToolUpdated` snapshots to avoid cloning up to
+/// 64 KiB of output and 16 KiB of detail on every stdout line.
+const LIVE_TOOL_OUTPUT_COALESCE_AFTER_BYTES: usize = 8 * 1024;
+const LIVE_TOOL_OUTPUT_COALESCE_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Notifications that carry nothing a Chat shows. Listed so they are not reported as
 /// unknown traffic; anything absent from this list and unmodeled becomes `Unknown`.
@@ -124,6 +129,7 @@ struct ToolProgress {
     output: String,
     tail_start: usize,
     input: Option<ProviderDetail>,
+    last_emitted: Option<Instant>,
 }
 
 #[derive(Debug, Default)]
@@ -358,7 +364,10 @@ impl Session {
             }),
             "item/commandExecution/outputDelta" => delta(params).map(|(turn, item, text)| {
                 let task = self.command_output(&item.0, text);
-                let mut events = vec![self.tool_output(turn, item, text)];
+                let mut events = Vec::with_capacity(1 + usize::from(task.is_some()));
+                if let Some(tool) = self.tool_output(turn, item, text) {
+                    events.push(tool);
+                }
                 events.extend(task);
                 events
             }),
@@ -712,6 +721,7 @@ impl Session {
                 output: String::new(),
                 tail_start: 0,
                 input: (kind == "commandExecution").then(|| detail.clone()),
+                last_emitted: None,
             };
             self.tools.insert(id.to_owned(), progress);
         }
@@ -725,16 +735,21 @@ impl Session {
         }
     }
 
-    fn tool_output(&mut self, turn: NativeTurnId, item: NativeItemId, delta: &str) -> EventKind {
-        let (title, output, input) = progress_output(&mut self.tools, &item.0, delta);
-        EventKind::ToolUpdated {
+    fn tool_output(
+        &mut self,
+        turn: NativeTurnId,
+        item: NativeItemId,
+        delta: &str,
+    ) -> Option<EventKind> {
+        let (title, output, input) = progress_output(&mut self.tools, &item.0, delta)?;
+        Some(EventKind::ToolUpdated {
             turn,
             item,
             title,
             status: ToolStatus::Running,
             output: Some(output),
             detail: input,
-        }
+        })
     }
 
     // -- requests from the harness ------------------------------------------------
@@ -1007,20 +1022,29 @@ fn item_detail(kind: &str, item: &Value) -> ProviderDetail {
 }
 
 /// Adds the live output of a command to what is kept of it, bounded, and says what the
-/// Step shows now: its title, its output so far and what it ran.
+/// Step shows now: its title, its output so far and what it ran. Once the live tail grows
+/// beyond [`LIVE_TOOL_OUTPUT_COALESCE_AFTER_BYTES`], intermediate snapshots within
+/// [`LIVE_TOOL_OUTPUT_COALESCE_INTERVAL`] are coalesced while the tail still accumulates.
 fn progress_output(
     tools: &mut HashMap<String, ToolProgress>,
     item: &str,
     delta: &str,
-) -> (String, String, Option<ProviderDetail>) {
-    let progress = tools.entry(item.to_owned()).or_insert(ToolProgress {
-        title: "Command".to_owned(),
-        output: String::new(),
-        tail_start: 0,
-        input: None,
-    });
+) -> Option<(String, String, Option<ProviderDetail>)> {
+    if !tools.contains_key(item) {
+        tools.insert(
+            item.to_owned(),
+            ToolProgress {
+                title: "Command".to_owned(),
+                output: String::new(),
+                tail_start: 0,
+                input: None,
+                last_emitted: None,
+            },
+        );
+    }
+    let progress = tools.get_mut(item)?;
     progress.output.push_str(delta);
-    let active_len = progress.output.len().saturating_sub(progress.tail_start);
+    let mut active_len = progress.output.len().saturating_sub(progress.tail_start);
     if active_len > MAX_LIVE_TOOL_OUTPUT_BYTES {
         let mut next_start = progress
             .output
@@ -1030,6 +1054,7 @@ fn progress_output(
             next_start += 1;
         }
         progress.tail_start = next_start;
+        active_len = progress.output.len().saturating_sub(progress.tail_start);
     }
     // Compact only once the discarded prefix matches the live window, keeping
     // outputDelta amortized O(1) instead of memmoving 64 KiB on every line.
@@ -1037,13 +1062,20 @@ fn progress_output(
         progress.output.drain(..progress.tail_start);
         progress.tail_start = 0;
     }
-    // ponytail: each delta re-sends the bounded live tail (64 KiB at most); send
-    // increments if profiling in #267 shows this matters.
-    (
+    let now = Instant::now();
+    if active_len > LIVE_TOOL_OUTPUT_COALESCE_AFTER_BYTES
+        && progress.last_emitted.is_some_and(|last| {
+            now.saturating_duration_since(last) < LIVE_TOOL_OUTPUT_COALESCE_INTERVAL
+        })
+    {
+        return None;
+    }
+    progress.last_emitted = Some(now);
+    Some((
         progress.title.clone(),
         progress.output[progress.tail_start..].to_owned(),
         progress.input.clone(),
-    )
+    ))
 }
 
 fn tool_title(kind: &str, item: &Value) -> Option<String> {

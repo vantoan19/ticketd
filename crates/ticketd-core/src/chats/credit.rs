@@ -774,21 +774,66 @@ pub(super) fn sub_agent_changes(
     from: i64,
     until: Option<i64>,
 ) -> Result<Vec<ChatAgentChange>, Error> {
-    let has_candidate_step: bool = connection
-        .prepare_cached(
-            "SELECT EXISTS(
-                 SELECT 1 FROM chat_tools t
-                 WHERE t.chat_id = ?1 AND t.sub_agent_id = ?2
-                   AND t.position >= ?3 AND (?4 IS NULL OR t.position < ?4)
-                   AND (
-                       EXISTS(SELECT 1 FROM chat_step_windows w WHERE w.tool_id = t.id)
-                       OR EXISTS(SELECT 1 FROM chat_record_writes w WHERE w.chat_id = ?1 AND w.call_id IS NOT NULL)
-                   )
-             )",
-        )?
-        .query_row(params![chat_id, native_id, from, until], |row| row.get(0))?;
-    if !has_candidate_step {
+    struct RunWindow {
+        history: (i64, Option<i64>),
+        activities: (i64, Option<i64>),
+        open: bool,
+    }
+
+    impl RunWindow {
+        fn holds(&self, feed: Feed, number: i64) -> bool {
+            let (start, end) = match feed {
+                Feed::Status => self.history,
+                Feed::Activity => self.activities,
+            };
+            number > start && end.map_or(self.open, |end| number <= end)
+        }
+    }
+
+    let mut step_ids = Vec::new();
+    let mut run_windows = Vec::new();
+    {
+        let mut statement = connection.prepare_cached(
+            "SELECT t.id, w.history_start, w.history_end, w.activities_start, w.activities_end,
+                    t.state = 'running'
+             FROM chat_tools t
+             LEFT JOIN chat_step_windows w ON w.tool_id = t.id
+             WHERE t.chat_id = ?1 AND t.sub_agent_id = ?2
+               AND t.position >= ?3 AND (?4 IS NULL OR t.position < ?4)",
+        )?;
+        let mut rows = statement.query(params![chat_id, native_id, from, until])?;
+        while let Some(row) = rows.next()? {
+            step_ids.push(row.get::<_, String>(0)?);
+            if let (Some(history_start), Some(activities_start)) =
+                (row.get::<_, Option<i64>>(1)?, row.get::<_, Option<i64>>(3)?)
+            {
+                run_windows.push(RunWindow {
+                    history: (history_start, row.get(2)?),
+                    activities: (activities_start, row.get(4)?),
+                    open: row.get(5)?,
+                });
+            }
+        }
+    }
+    if step_ids.is_empty() {
         return Ok(Vec::new());
+    }
+    if run_windows.is_empty() {
+        let has_keyed_writes: bool = connection
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM chat_record_writes WHERE chat_id = ?1 AND call_id IS NOT NULL)",
+            )?
+            .query_row([chat_id], |row| row.get(0))?;
+        if !has_keyed_writes {
+            return Ok(Vec::new());
+        }
+    }
+    let mut candidate_call_ids = HashSet::with_capacity(step_ids.len());
+    for id in &step_ids {
+        candidate_call_ids.insert(id.as_str());
+        for (colon, _) in id.rmatch_indices(':') {
+            candidate_call_ids.insert(&id[colon + 1..]);
+        }
     }
     let mut statement = connection.prepare_cached(
         "SELECT 0, h.number, NULL, w.call_id, t.reference, t.title, h.from_value, h.to_value, h.timestamp,
@@ -805,32 +850,50 @@ pub(super) fn sub_agent_changes(
          WHERE w.chat_id = ?1
          ORDER BY 9, 1, 2",
     )?;
-    let rows = statement
-        .query_map([chat_id], |row| {
-            let status = row.get::<_, i64>(0)? == 0;
-            Ok((
-                Write {
-                    feed: if status { Feed::Status } else { Feed::Activity },
-                    number: row.get(1)?,
-                    activity_id: row.get(2)?,
-                    chat_id: chat_id.to_owned(),
-                    call_id: row.get(3)?,
-                },
-                row.get::<_, String>(4)?,
-                row.get::<_, String>(5)?,
-                row.get::<_, String>(6)?,
-                row.get::<_, String>(7)?,
-                row.get::<_, Option<crate::ProjectStatusRef>>(9)?,
-                row.get::<_, Option<crate::ProjectStatusRef>>(10)?,
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    let placings = Placing::load(connection, rows.iter().map(|(write, ..)| write))?;
+    let mut candidate_rows = Vec::new();
+    let mut rows = statement.query([chat_id])?;
+    while let Some(row) = rows.next()? {
+        let feed = if row.get::<_, i64>(0)? == 0 {
+            Feed::Status
+        } else {
+            Feed::Activity
+        };
+        let number: i64 = row.get(1)?;
+        let call_id: Option<String> = row.get(3)?;
+        let is_candidate = match call_id.as_deref() {
+            Some(key) => candidate_call_ids.contains(key),
+            None => run_windows.iter().any(|window| window.holds(feed, number)),
+        };
+        if !is_candidate {
+            continue;
+        }
+        candidate_rows.push((
+            Write {
+                feed,
+                number,
+                activity_id: row.get(2)?,
+                chat_id: chat_id.to_owned(),
+                call_id,
+            },
+            row.get::<_, String>(4)?,
+            row.get::<_, String>(5)?,
+            row.get::<_, String>(6)?,
+            row.get::<_, String>(7)?,
+            row.get::<_, Option<crate::ProjectStatusRef>>(9)?,
+            row.get::<_, Option<crate::ProjectStatusRef>>(10)?,
+        ));
+    }
+    drop(rows);
+    drop(statement);
+    if candidate_rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let placings = Placing::load(connection, candidate_rows.iter().map(|(write, ..)| write))?;
     let Some(placing) = placings.get(chat_id) else {
         return Ok(Vec::new());
     };
     let mut changes = Vec::new();
-    for (write, reference, title, from_value, to_value, from_ref, to_ref) in rows {
+    for (write, reference, title, from_value, to_value, from_ref, to_ref) in candidate_rows {
         let Some((owner, position)) = placing.place(&write, &reference) else {
             continue;
         };

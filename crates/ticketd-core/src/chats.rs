@@ -1945,6 +1945,16 @@ fn queue_positions(connection: &Connection, chat_id: &str) -> Result<Vec<(String
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+pub(super) fn ensure_chat_exists(connection: &Connection, id: &str) -> Result<(), Error> {
+    let exists: bool = connection
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM chats WHERE id = ?1)")?
+        .query_row([id], |row| row.get(0))?;
+    if !exists {
+        return Err(Error::ChatNotFound(id.to_owned()));
+    }
+    Ok(())
+}
+
 fn read_chat(connection: &Connection, id: &str) -> Result<Chat, Error> {
     let mut chat = connection
         .prepare_cached(&format!("SELECT {CHAT_COLUMNS} FROM chats WHERE id = ?1"))?
@@ -5300,10 +5310,10 @@ impl Workspace {
         record: &str,
         anchor: &str,
     ) -> Result<Chat, Error> {
-        let chat = self.chat(id)?;
+        let mut chat = self.chat(id)?;
         let position: Option<i64> = self
             .connection
-            .query_row(
+            .prepare_cached(
                 "SELECT position FROM (
                      SELECT position, id, chat_id FROM chat_sessions
                      UNION ALL SELECT position, id, chat_id FROM chat_messages
@@ -5313,22 +5323,25 @@ impl Workspace {
                      UNION ALL SELECT position, id, chat_id FROM chat_notices
                      UNION ALL SELECT position, id, chat_id FROM chat_sub_agent_runs)
                  WHERE chat_id = ?1 AND id = ?2",
-                params![id, anchor],
-                |row| row.get(0),
-            )
+            )?
+            .query_row(params![id, anchor], |row| row.get(0))
             .optional()?;
         let Some(position) = position else {
             return Ok(chat);
         };
-        let moved = self.connection.execute(
-            "UPDATE chats SET read_through = ?2, read_through_position = ?3
-             WHERE id = ?1 AND read_through_position < ?3",
-            params![id, record, position],
-        )?;
-        if moved == 0 {
-            return Ok(chat);
+        let updated: Option<Option<String>> = self
+            .connection
+            .prepare_cached(
+                "UPDATE chats SET read_through = ?2, read_through_position = ?3
+                 WHERE id = ?1 AND read_through_position < ?3
+                 RETURNING read_through",
+            )?
+            .query_row(params![id, record, position], |row| row.get(0))
+            .optional()?;
+        if let Some(read_through) = updated {
+            chat.read_through = read_through;
         }
-        self.chat(id)
+        Ok(chat)
     }
 
     /// Mute stops the Chat's notifications and its share of the app-icon count.
@@ -6002,7 +6015,7 @@ impl Workspace {
     /// Queued input in dispatch order, including originals held for editing.
     pub fn chat_queue(&self, chat_id: &str) -> Result<Vec<ChatMessage>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            read_chat(connection, chat_id)?;
+            ensure_chat_exists(connection, chat_id)?;
             let positions = queue_positions(connection, chat_id)?;
             if positions.is_empty() {
                 return Ok(Vec::new());
@@ -6358,7 +6371,7 @@ impl Workspace {
         mut receipt: Option<&mut ChatTurnReceipt>,
     ) -> Result<i64, Error> {
         self.chat_write(|connection| {
-            read_chat(connection, chat_id)?;
+            ensure_chat_exists(connection, chat_id)?;
             if let Some(receipt) = receipt.as_deref_mut() {
                 receipt.capture_end(connection)?;
             }
@@ -6879,17 +6892,24 @@ impl Workspace {
     /// contact and are still lost, oldest first. Empty when there is nothing to tell.
     pub fn chat_restart_notice(&self, chat_id: &str) -> Result<Vec<ChatSubAgent>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            read_chat(connection, chat_id)?;
+            ensure_chat_exists(connection, chat_id)?;
             let kept = sub_agents::notice(connection, chat_id)?;
+            if kept.is_empty() {
+                return Ok(Vec::new());
+            }
+            let record_ids: Vec<String> = kept
+                .iter()
+                .map(|native_id| sub_agents::record_id(chat_id, native_id))
+                .collect();
+            let id_refs: Vec<&str> = record_ids.iter().map(String::as_str).collect();
+            let mut records = sub_agents::read_records_by_ids(connection, &id_refs)?;
             let mut lost = Vec::new();
-            for native_id in kept {
-                let record = sub_agents::read_record(
-                    connection,
-                    &sub_agents::record_id(chat_id, &native_id),
-                )?;
-                lost.extend(record.filter(|record| {
-                    record.latest().map(|run| run.state) == Some(ChatSubAgentState::Lost)
-                }));
+            for record_id in record_ids {
+                if let Some(record) = records.remove(&record_id)
+                    && record.latest().map(|run| run.state) == Some(ChatSubAgentState::Lost)
+                {
+                    lost.push(record);
+                }
             }
             Ok(lost)
         })
@@ -6898,7 +6918,7 @@ impl Workspace {
     /// Every background task of the Chat, oldest first.
     pub fn chat_background_tasks(&self, chat_id: &str) -> Result<Vec<ChatBackgroundTask>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            read_chat(connection, chat_id)?;
+            ensure_chat_exists(connection, chat_id)?;
             background_tasks::read_all(connection, chat_id)
         })
     }
@@ -6909,7 +6929,7 @@ impl Workspace {
         chat_id: &str,
     ) -> Result<std::collections::HashMap<String, ChatBackgroundTaskRuns>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            read_chat(connection, chat_id)?;
+            ensure_chat_exists(connection, chat_id)?;
             background_tasks::read_runs(connection, chat_id)
         })
     }
@@ -6921,7 +6941,7 @@ impl Workspace {
         native_id: &str,
     ) -> Result<Option<ChatBackgroundTask>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            read_chat(connection, chat_id)?;
+            ensure_chat_exists(connection, chat_id)?;
             background_tasks::read_record(
                 connection,
                 &background_tasks::record_id(chat_id, native_id),
@@ -6936,14 +6956,24 @@ impl Workspace {
         chat_id: &str,
     ) -> Result<Vec<ChatBackgroundTask>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            read_chat(connection, chat_id)?;
+            ensure_chat_exists(connection, chat_id)?;
+            let kept = background_tasks::notice(connection, chat_id)?;
+            if kept.is_empty() {
+                return Ok(Vec::new());
+            }
+            let record_ids: Vec<String> = kept
+                .iter()
+                .map(|native_id| background_tasks::record_id(chat_id, native_id))
+                .collect();
+            let id_refs: Vec<&str> = record_ids.iter().map(String::as_str).collect();
+            let mut tasks = background_tasks::read_records_by_ids(connection, &id_refs)?;
             let mut lost = Vec::new();
-            for native_id in background_tasks::notice(connection, chat_id)? {
-                let task = background_tasks::read_record(
-                    connection,
-                    &background_tasks::record_id(chat_id, &native_id),
-                )?;
-                lost.extend(task.filter(|task| task.state == BackgroundTaskState::Lost));
+            for record_id in record_ids {
+                if let Some(task) = tasks.remove(&record_id)
+                    && task.state == BackgroundTaskState::Lost
+                {
+                    lost.push(task);
+                }
             }
             Ok(lost)
         })

@@ -639,42 +639,83 @@ pub(super) fn observe(
             text,
             dropped_bytes,
         } => {
-            let Some(task) = read_by_native(connection, chat_id, native_id)? else {
-                return Ok(());
-            };
-            if text.is_empty() || !matches!(relation(&task, run_id), Run::Current) {
+            if text.is_empty() {
                 return Ok(());
             }
+            let id = record_id(chat_id, native_id);
+            let Some((id, current_run, mut output_preview, payload_raw)) = connection
+                .prepare_cached(
+                    "SELECT id, run_id, output_preview, payload
+                     FROM chat_background_tasks WHERE id = ?1",
+                )?
+                .query_row([&id], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                })
+                .optional()?
+            else {
+                return Ok(());
+            };
+            let mut payload: Map<String, Value> =
+                serde_json::from_str(&payload_raw).unwrap_or_default();
+            let run = classify_run(current_run.as_deref(), run_id, |incoming| {
+                payload
+                    .get("earlier_runs")
+                    .and_then(Value::as_array)
+                    .is_some_and(|runs| {
+                        runs.iter()
+                            .any(|earlier| earlier.as_str() == Some(incoming))
+                    })
+            });
+            if !matches!(run, Run::Current) {
+                return Ok(());
+            }
+            let was_empty = output_preview.is_empty();
+            let prior_preview_len = output_preview.len() as u64;
             // Bytes dropped before this text leave a gap: what was kept before it would sit
             // at the wrong offsets, so the preview starts again after the gap.
-            let mut preview = if dropped_bytes > 0 {
-                String::new()
-            } else {
-                task.output_preview.clone()
-            };
-            preview.push_str(text);
-            if preview.len() > BACKGROUND_TASK_OUTPUT_LIMIT {
-                let mut start = preview.len() - BACKGROUND_TASK_OUTPUT_LIMIT;
-                while !preview.is_char_boundary(start) {
-                    start += 1;
+            let preview: &str = if dropped_bytes > 0 || text.len() >= BACKGROUND_TASK_OUTPUT_LIMIT {
+                if text.len() > BACKGROUND_TASK_OUTPUT_LIMIT {
+                    let mut start = text.len() - BACKGROUND_TASK_OUTPUT_LIMIT;
+                    while !text.is_char_boundary(start) {
+                        start += 1;
+                    }
+                    &text[start..]
+                } else {
+                    text
                 }
-                preview.drain(..start);
-            }
-            let total = task
-                .output_bytes()
+            } else {
+                let total_len = output_preview.len() + text.len();
+                if total_len > BACKGROUND_TASK_OUTPUT_LIMIT {
+                    let mut drop_prefix = total_len - BACKGROUND_TASK_OUTPUT_LIMIT;
+                    while !output_preview.is_char_boundary(drop_prefix) {
+                        drop_prefix += 1;
+                    }
+                    output_preview.drain(..drop_prefix);
+                }
+                output_preview.push_str(text);
+                output_preview.as_str()
+            };
+            let total = payload
+                .get("output_bytes")
+                .and_then(Value::as_u64)
+                .unwrap_or(prior_preview_len)
                 .saturating_add(dropped_bytes)
                 .saturating_add(text.len() as u64);
-            let payload = payload_with(&task, |payload| {
-                payload.insert("output_bytes".into(), Value::from(total));
-            });
+            payload.insert("output_bytes".into(), Value::from(total));
+            let payload_json = Value::Object(payload).to_string();
             connection
                 .prepare_cached(&format!(
                     "UPDATE chat_background_tasks SET output_preview = ?2, payload = ?3, updated_at = {NOW} WHERE id = ?1"
                 ))?
-                .execute(params![task.id, preview, payload])?;
+                .execute(params![id, preview, payload_json])?;
             // Followers read the text on demand; they only learn that there is some.
-            if task.output_preview.is_empty() {
-                touch(connection, chat_id, &task.id)?;
+            if was_empty {
+                touch(connection, chat_id, &id)?;
             }
             Ok(())
         }

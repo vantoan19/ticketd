@@ -110,9 +110,12 @@ impl Views {
         self.retry_history_at
     }
 
-    pub(super) fn clear_expired_retry(&mut self, now: Instant) {
+    pub(super) fn clear_expired_retry(&mut self, now: Instant) -> bool {
         if self.retry_history_at.is_some_and(|at| at <= now) {
             self.retry_history_at = None;
+            true
+        } else {
+            false
         }
     }
 
@@ -258,9 +261,14 @@ impl Views {
     }
 
     pub(super) fn broadcast(&self, update: ChatUpdate) {
-        for subscriber in &self.subscribers {
-            subscriber.publisher.push(update.clone());
+        let Some((last, rest)) = self.subscribers.split_last() else {
+            return;
+        };
+        let bytes = update.bytes();
+        for subscriber in rest {
+            subscriber.publisher.push_with_bytes(update.clone(), bytes);
         }
+        last.publisher.push_with_bytes(update, bytes);
     }
 
     #[cfg(test)]
@@ -290,6 +298,7 @@ impl Views {
     pub(super) fn publish(
         &mut self,
         live: ChatLive,
+        live_changed: bool,
         progress: JournalProgress,
         history: HistorySource<'_>,
         shutting_down: bool,
@@ -307,11 +316,16 @@ impl Views {
             if live.activity == Activity::Idle && !live.saving {
                 self.attached_history = None;
             }
+            if live_changed {
+                self.last_live = Some(live);
+            }
             if self.attached_history.is_none() {
                 self.preview
                     .retire_committed(committed, has_interaction, None);
                 return;
             }
+        } else if live_changed {
+            self.set_live(live);
         }
 
         // A later batch can be blocked even when an earlier batch already committed.
@@ -319,7 +333,6 @@ impl Views {
         if !workspace_waiting && accepted <= committed {
             self.read_history(committed, history, shutting_down);
         }
-        self.publish_live(live);
         if !self.subscribers.is_empty() {
             let through = if preview_available {
                 Some(accepted)
@@ -345,13 +358,17 @@ impl Views {
     }
 
     pub(super) fn publish_previews_through(&mut self, through: u64) {
+        if self.subscribers.is_empty() {
+            return;
+        }
         for (position, items) in self.preview.for_feed(through) {
             if !items.is_empty() {
+                let mut bytes = None;
                 for subscriber in &self.subscribers {
                     if position > subscriber.preview_through {
-                        subscriber
-                            .publisher
-                            .push(ChatUpdate::Preview(items.clone()));
+                        let update = ChatUpdate::Preview(items.clone());
+                        let size = *bytes.get_or_insert_with(|| update.bytes());
+                        subscriber.publisher.push_with_bytes(update, size);
                     }
                 }
             }
@@ -444,15 +461,33 @@ impl Views {
                         message.text = buffer.text[..buffer.shown].to_owned();
                     }
                 }
-                if !changes.is_empty() {
-                    for subscriber in &self.subscribers {
-                        let first = changes.partition_point(|change| {
-                            change.sequence <= subscriber.changes_through
-                        });
+                if !changes.is_empty() && !self.subscribers.is_empty() {
+                    if let [only] = self.subscribers.as_slice() {
+                        let first = changes
+                            .partition_point(|change| change.sequence <= only.changes_through);
                         if first < changes.len() {
-                            subscriber
-                                .publisher
-                                .push(ChatUpdate::Changes(changes[first..].to_vec()));
+                            if first > 0 {
+                                changes.drain(..first);
+                            }
+                            let update = ChatUpdate::Changes(changes);
+                            let bytes = update.bytes();
+                            only.publisher.push_with_bytes(update, bytes);
+                        }
+                    } else {
+                        let mut full_bytes = None;
+                        for subscriber in &self.subscribers {
+                            let first = changes.partition_point(|change| {
+                                change.sequence <= subscriber.changes_through
+                            });
+                            if first < changes.len() {
+                                let update = ChatUpdate::Changes(changes[first..].to_vec());
+                                let bytes = if first == 0 {
+                                    *full_bytes.get_or_insert_with(|| update.bytes())
+                                } else {
+                                    update.bytes()
+                                };
+                                subscriber.publisher.push_with_bytes(update, bytes);
+                            }
                         }
                     }
                 }
@@ -481,13 +516,20 @@ impl Views {
 
     pub(super) fn publish_live(&mut self, live: ChatLive) {
         if self.last_live.as_ref() != Some(&live) {
-            for subscriber in &self.subscribers {
-                subscriber
-                    .publisher
-                    .push(ChatUpdate::Live(Box::new(live.clone())));
-            }
-            self.last_live = Some(live);
+            self.set_live(live);
         }
+    }
+
+    fn set_live(&mut self, live: ChatLive) {
+        if let Some((last, rest)) = self.subscribers.split_last() {
+            let update = ChatUpdate::Live(Box::new(live.clone()));
+            let bytes = update.bytes();
+            for subscriber in rest {
+                subscriber.publisher.push_with_bytes(update.clone(), bytes);
+            }
+            last.publisher.push_with_bytes(update, bytes);
+        }
+        self.last_live = Some(live);
     }
 }
 

@@ -4,7 +4,8 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    ChatObservation, ChatTurnReceipt, Workspace, head, log, lose_contact, observe, read_chat, trim,
+    ChatObservation, ChatTurnReceipt, Workspace, ensure_chat_exists, head, log, lose_contact,
+    observe, trim,
 };
 use crate::Error;
 
@@ -103,7 +104,7 @@ impl Workspace {
 
 pub(crate) fn apply(connection: &Connection, batch: &ChatObservationBatch) -> Result<i64, Error> {
     let chat_id = &batch.chat_id;
-    read_chat(connection, chat_id)?;
+    ensure_chat_exists(connection, chat_id)?;
     if batch.pause_queue {
         super::set_queue_paused(connection, chat_id, true)?;
         log(connection, chat_id, "chat", chat_id)?;

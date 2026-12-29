@@ -81,9 +81,15 @@ impl ChatTurnReceipt {
 /// Reads Ticket feed heads at a live Turn boundary without waiting for a write
 /// checkout. The shared file lock prevents reading across a Workspace replacement.
 #[derive(Clone)]
-pub struct ChatReceiptReader(pub(crate) PathBuf);
+pub struct ChatReceiptReader {
+    path: PathBuf,
+}
 
 impl ChatReceiptReader {
+    pub(crate) fn new(path: PathBuf) -> Self {
+        Self { path }
+    }
+
     pub fn capture(&self, turn_id: String) -> ChatTurnReceipt {
         let observed_at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
         let boundary = self.read_boundary().unwrap_or(EndBoundary {
@@ -97,9 +103,9 @@ impl ChatReceiptReader {
     }
 
     fn read_boundary(&self) -> Result<EndBoundary, Error> {
-        let lock = std::fs::File::open(crate::workspace_lock::lock_path(&self.0))?;
+        let lock = std::fs::File::open(crate::workspace_lock::lock_path(&self.path))?;
         fs2::FileExt::try_lock_shared(&lock)?;
-        let connection = Connection::open_with_flags(&self.0, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let connection = Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         connection.busy_timeout(std::time::Duration::ZERO)?;
         // Take the time after both heads from the same read snapshot. Keep the
         // original observation time as the fallback when this read is unavailable.
@@ -726,7 +732,7 @@ pub(super) fn read_changes(
 
 impl crate::WorkspaceGuard {
     pub fn chat_receipt_reader(&self) -> ChatReceiptReader {
-        ChatReceiptReader(self.workspace_path().to_owned())
+        ChatReceiptReader::new(self.workspace_path().to_owned())
     }
 }
 
@@ -765,7 +771,7 @@ mod tests {
             .unwrap();
         drop(workspace);
 
-        let receipt_reader = ChatReceiptReader(path.canonicalize().unwrap());
+        let receipt_reader = ChatReceiptReader::new(path.canonicalize().unwrap());
         let replacement = crate::session::lock_exclusive(&path, std::time::Duration::ZERO).unwrap();
         let start = receipt_reader.capture("turn".into());
         assert!(start.end.as_ref().unwrap().feed_heads.is_none());

@@ -102,7 +102,7 @@ struct DeferredObservation {
 }
 
 struct AdmittedObservation {
-    batch: ChatObservationBatch,
+    batch: Arc<ChatObservationBatch>,
     ending: Option<String>,
     position: u64,
 }
@@ -214,7 +214,7 @@ impl Journal {
         let encoded = head.encoded.clone();
         let persistence = persistence.clone();
         self.admission = Some(spawn_blocking(move || {
-            persistence.try_accept(generation, &batch, Some(&encoded))
+            persistence.try_accept(generation, batch, Some(&encoded))
         }));
     }
 
@@ -231,7 +231,7 @@ impl Journal {
                 };
                 self.admission_retry_at = (!self.deferred.is_empty()).then(Instant::now);
                 Ok(Some(AdmittedObservation {
-                    batch: Arc::unwrap_or_clone(batch),
+                    batch,
                     ending,
                     position,
                 }))
@@ -734,7 +734,9 @@ impl Supervisor {
                     }
                 },
                 Some(done) = self.finished.recv() => self.on_done(done),
-                () = sleep_until_some(self.stop_deadline) => self.on_timer(),
+                () = sleep_until_some(self.stop_deadline) => {
+                    let _ = self.on_timer();
+                }
                 event = next_event(&mut self.runtime) => {
                     self.on_event(event);
                     self.flush_if_due();

@@ -180,24 +180,39 @@ impl Runner {
 
     /// Starts queued runs up to the limit, and none while Chat is not served (off,
     /// quitting, restoring): they wait until it is again (#387 M3).
-    fn start_queued(&self) -> Result<(), Error> {
-        let mut workspace = (self.inner.open_workspace)()?;
-        self.start_queued_in(&mut workspace)
-    }
-
-    fn start_queued_in(&self, workspace: &mut Workspace) -> Result<(), Error> {
+    async fn start_queued_async(&self) -> Result<(), Error> {
         match (self.inner.host)() {
             Ok(host) if host.serving().is_ok() => {}
             _ => return Ok(()),
         }
-        let started = {
-            let mut going = self.going();
-            // Read each time, so a change in Settings counts from the next run.
-            let at_once = workspace.automation_runs_at_once()?;
-            let started = workspace.start_automation_runs(at_once)?;
-            going.extend(started.iter().map(|run| run.id.clone()));
-            started
-        };
+        let runner = self.clone();
+        let started = self
+            .workspace_task(move |workspace| runner.claim_queued_in(workspace))
+            .await?;
+        self.spawn_started(started);
+        Ok(())
+    }
+
+    fn start_queued_in(&self, workspace: &mut Workspace) -> Result<(), Error> {
+        let started = self.claim_queued_in(workspace)?;
+        self.spawn_started(started);
+        Ok(())
+    }
+
+    fn claim_queued_in(&self, workspace: &mut Workspace) -> Result<Vec<AutomationRun>, Error> {
+        match (self.inner.host)() {
+            Ok(host) if host.serving().is_ok() => {}
+            _ => return Ok(Vec::new()),
+        }
+        let mut going = self.going();
+        // Read each time, so a change in Settings counts from the next run.
+        let at_once = workspace.automation_runs_at_once()?;
+        let started = workspace.start_automation_runs(at_once)?;
+        going.extend(started.iter().map(|run| run.id.clone()));
+        Ok(started)
+    }
+
+    fn spawn_started(&self, started: Vec<AutomationRun>) {
         for run in started {
             let runner = self.clone();
             // A root span: the run outlives the pass that started it, and the pass's own
@@ -208,13 +223,13 @@ impl Runner {
                 async {
                     let _going = Going(&runner, &run.id);
                     if let Err(reason) = runner.execute(&run).await {
-                        runner.abandon(&run.id, &reason);
+                        runner.abandon(&run.id, &reason).await;
                     }
                 }
                 .instrument(span)
                 .await;
                 // A slot is free: the next queued run need not wait for the timer.
-                if let Err(error) = runner.start_queued() {
+                if let Err(error) = runner.start_queued_async().await {
                     tracing::warn!(
                         error_kind = error.kind().code(),
                         %error,
@@ -223,15 +238,19 @@ impl Runner {
                 }
             });
         }
-        Ok(())
     }
 
     /// A run this runner cannot go on with ends as Needs attention with `reason`,
     /// so it never stays Running with nothing behind it. One that has already
     /// ended, because the person stopped it or took it over, is left as it ended.
-    fn abandon(&self, run_id: &str, reason: &str) {
-        let ended = (self.inner.open_workspace)()
-            .and_then(|mut workspace| workspace.fail_automation_run(run_id, reason));
+    async fn abandon(&self, run_id: &str, reason: &str) {
+        let owned_run_id = run_id.to_owned();
+        let owned_reason = reason.to_owned();
+        let ended = self
+            .workspace_task(move |workspace| {
+                workspace.fail_automation_run(&owned_run_id, &owned_reason)
+            })
+            .await;
         match ended {
             // The run stopped before it finished, which is work that stopped. The reason is
             // words for the person and can carry a Harness's text, so only the run is
@@ -256,8 +275,13 @@ impl Runner {
         let lost = |error: Error| format!("ticketd could not keep this run's record. {error}");
         let mut outcome = None;
         loop {
-            let action = (self.inner.open_workspace)()
-                .and_then(|mut workspace| workspace.advance_automation_run(&run.id, outcome))
+            let run_id = run.id.clone();
+            let step_outcome = outcome.take();
+            let action = self
+                .workspace_task(move |workspace| {
+                    workspace.advance_automation_run(&run_id, step_outcome)
+                })
+                .await
                 .map_err(lost)?;
             outcome = Some(match action {
                 RunAction::RunAgent(start) => match self.run_agent(&run.id, &start).await {

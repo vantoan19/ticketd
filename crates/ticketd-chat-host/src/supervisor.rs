@@ -739,6 +739,8 @@ pub(crate) struct Supervisor {
     /// How long queue dispatch waits for one Workspace read. A slow disk delays a
     /// message instead of keeping it; reads that stay quick keep Stop quick.
     queue_read_limit: Duration,
+    /// Whether `pump` still needs to probe Workspace for queued input while idle.
+    queue_probe_needed: bool,
     /// The runtime is being closed on purpose; its connection ending is not a loss.
     closing: bool,
     permissions: permissions::PermissionSettings,
@@ -914,6 +916,7 @@ impl Supervisor {
             queue_read_retry_at: None,
             queue_reader: None,
             queue_read_limit: QUEUE_READ_TIMEOUT,
+            queue_probe_needed: true,
             closing: false,
             permissions: permissions::PermissionSettings::new(chat.effective_settings.clone()),
             lifecycle,
@@ -1089,7 +1092,9 @@ impl Supervisor {
                 }
                 () = wait_for_retired_cleanup(&mut self.retired_cleanup) => {}
                 () = sleep_until_some(timer), if !self.shutting_down => {
-                    self.turn_span().in_scope(|| self.on_timer());
+                    if !self.turn_span().in_scope(|| self.on_timer()) {
+                        continue;
+                    }
                 }
             }
             if self.commands.pending_control.is_some() {
@@ -1253,6 +1258,21 @@ impl Supervisor {
     async fn on_command(&mut self, command: Command) {
         // A command may follow a write made outside this task (links, folder, retention).
         self.views.history_changed();
+        if !matches!(
+            command,
+            Command::Attach { .. }
+                | Command::Stop(_)
+                | Command::StopOrdinary(_)
+                | Command::StopSubAgent { .. }
+                | Command::StopBackgroundTask { .. }
+                | Command::SendSubAgent { .. }
+                | Command::PrepareQueueEdit { .. }
+                | Command::Trash(_)
+                | Command::ChangeSetting { .. }
+                | Command::Shutdown(..)
+        ) {
+            self.queue_probe_needed = true;
+        }
         match command {
             Command::Attach {
                 start,
@@ -1710,6 +1730,7 @@ impl Supervisor {
         mode: SendMode,
         input: Arc<UserInput>,
     ) -> Result<ChatInputReceipt, HostError> {
+        self.queue_probe_needed = true;
         let stop_revision = self.stop_revision;
         // An already saved edit must return the original receipt even when
         // recovery would reject a new input.
@@ -1978,6 +1999,7 @@ impl Supervisor {
     }
 
     async fn resume_queue(&mut self) -> Result<(), HostError> {
+        self.queue_probe_needed = true;
         let stop_revision = self.stop_revision;
         self.recover_pending_storage().await?;
         self.confirm_permission_restart_cleanup().await?;
@@ -2034,6 +2056,7 @@ impl Supervisor {
     }
 
     async fn continue_after_limit(&mut self) -> Result<(), HostError> {
+        self.queue_probe_needed = true;
         if self.shutting_down || self.unattended.is_some() || self.lifecycle.serving().is_err() {
             return Ok(());
         }
@@ -2196,6 +2219,7 @@ impl Supervisor {
     /// that input goes; a paused queue stays paused. Refused while a turn runs that
     /// cannot be steered, since the input could only wait in the queue where it is.
     async fn send_queued_now(&mut self, message_id: String) -> Result<(), HostError> {
+        self.queue_probe_needed = true;
         let stop_revision = self.stop_revision;
         if let Some(detail) = self.journal.failure() {
             return Err(HostError::StorageFailed(detail.clone()));
@@ -2305,6 +2329,7 @@ impl Supervisor {
         message_id: String,
         transfer_id: String,
     ) -> Result<bool, HostError> {
+        self.queue_probe_needed = true;
         if self.is_sending(&message_id) {
             return Ok(false);
         }
@@ -2448,6 +2473,7 @@ impl Supervisor {
     /// Only that input is dispatched, as a new submission: the queue is paused first, so
     /// nothing else follows it until the person resumes the queue.
     async fn request_resend(&mut self, message_id: String) -> Result<(), HostError> {
+        self.queue_probe_needed = true;
         let stop_revision = self.stop_revision;
         if let Some(detail) = self.journal.failure() {
             return Err(HostError::StorageFailed(detail.clone()));
@@ -2776,6 +2802,7 @@ impl Supervisor {
         preamble: Option<String>,
         reply: Option<Reply<()>>,
     ) {
+        self.queue_probe_needed = true;
         let readiness = self.lifecycle.serving().and_then(|()| {
             if self.lifecycle.has_runtime_cleanup(&self.chat_id) {
                 return Err(HostError::PermissionRestartCleanupUnconfirmed);
@@ -2911,18 +2938,7 @@ impl Supervisor {
                     ))
                 });
                 let cli_fut = tokio::task::spawn_blocking(crate::cli::executable);
-                // Reading the context runs the CLI and can take seconds: off the async threads,
-                // overlapped with workspace admission and CLI discovery before claiming the harness start.
-                let context_fut = async move {
-                    match source {
-                        Some(source) => tokio::task::spawn_blocking(move || source(&chat_id))
-                            .await
-                            .unwrap_or_else(|error| Err(error.to_string())),
-                        None => Ok(None),
-                    }
-                };
-                let (admission, ticketd_cli, context) =
-                    tokio::join!(admission_fut, cli_fut, context_fut);
+                let (admission, ticketd_cli) = tokio::join!(admission_fut, cli_fut);
                 let admission = admission
                     .map_err(|error| error.to_string())
                     .and_then(|result| result.map_err(|error| error.to_string()));
@@ -2956,6 +2972,14 @@ impl Supervisor {
                         });
                         return;
                     }
+                };
+                // Reading the context runs the CLI and can take seconds: off the async threads,
+                // after admission locks in the execution folder and before claiming the harness start.
+                let context = match source {
+                    Some(source) => tokio::task::spawn_blocking(move || source(&chat_id))
+                        .await
+                        .unwrap_or_else(|error| Err(error.to_string())),
+                    None => Ok(None),
                 };
                 request.working_directory = folder;
                 request.taken_over = taken_over;
@@ -3317,6 +3341,7 @@ impl Supervisor {
     }
 
     fn on_loss(&mut self, detail: String) {
+        self.queue_probe_needed = true;
         // With nothing in flight, or while ticketd itself closes the runtime, the
         // session simply ended: no turn failed, and the next message opens it again.
         // A setting change on its way is in flight too.
@@ -3430,15 +3455,19 @@ impl Supervisor {
     /// sent goes first; queued input follows only while a runtime is live and the queue
     /// is not paused, so viewing or restoring a Chat never starts work.
     async fn pump(&mut self) {
+        let now = Instant::now();
+        let wake_just_due = self.sub_agents.wake_deadline().is_some_and(|at| at <= now);
         self.sub_agents.mark_polled();
         self.links.arm_retry(false);
-        if self
-            .queue_read_retry_at
-            .is_some_and(|at| at > Instant::now())
-        {
+        if self.queue_read_retry_at.is_some_and(|at| at > now) {
             return;
         }
-        self.queue_read_retry_at = None;
+        if self.queue_read_retry_at.take().is_some()
+            || wake_just_due
+            || self.workspace_generation != self.lifecycle.workspace_generation()
+        {
+            self.queue_probe_needed = true;
+        }
         if self.shutting_down
             || self.direct_held_after_off
             || self.lifecycle.serving().is_err()
@@ -3463,6 +3492,15 @@ impl Supervisor {
         }
         let idle = self.active.is_none();
         if idle && self.links.blocks_automatic_turn() {
+            return;
+        }
+        if idle
+            && !self.queue_probe_needed
+            && self.direct.is_empty()
+            && self.resend.is_none()
+            && self.queue_start.is_none()
+            && !self.continue_state.prompt_pending
+        {
             return;
         }
         if !idle
@@ -3511,6 +3549,7 @@ impl Supervisor {
             self.prepared_queue_edits.clear();
             self.resend = None;
             self.continue_state.cancel();
+            self.queue_probe_needed = false;
             return;
         }
         let folder_changed = self
@@ -3532,6 +3571,7 @@ impl Supervisor {
             return;
         }
         // What the person asked to send again goes alone, as a new turn.
+        let mut first_is_review_handoff: Option<(String, bool)> = None;
         loop {
             let resend = self.resend.clone().filter(|_| idle);
             if idle
@@ -3559,29 +3599,68 @@ impl Supervisor {
                 && (self.runtime.is_some() || self.queue_start.is_some())
             {
                 let lookup = chat_id.clone();
+                let check_review_handoff =
+                    !self.sub_agents.is_empty() || !self.interactions.is_empty();
+                let prepared_edits = self.prepared_queue_edits.clone();
                 let Some(result) = self
-                    .read_queue_workspace(move |core| core.chat_queue(&lookup))
+                    .read_queue_workspace(move |core| {
+                        core.read(|core| {
+                            let queue = core.chat_queue(&lookup)?;
+                            let first_is_review_handoff = if check_review_handoff {
+                                match queue.iter().find(|message| !message.editing) {
+                                    Some(message) if !prepared_edits.contains(&message.id) => Some(
+                                        (message.id.clone(), core.is_review_handoff(&message.id)?),
+                                    ),
+                                    _ => None,
+                                }
+                            } else {
+                                None
+                            };
+                            Ok((queue, first_is_review_handoff))
+                        })
+                    })
                     .await
                 else {
                     return;
                 };
-                match result {
-                    Ok(queue) => {
-                        self.prepared_queue_edits
-                            .retain(|id| queue.iter().any(|message| &message.id == id));
-                        let Some(message) = queue.into_iter().find(|message| !message.editing)
-                        else {
-                            self.queue_start = None;
-                            // Nothing of the person's to send: continue after a limit reset or wake for sub-agents.
-                            if !self.continue_prompt_if_due(&chat) {
-                                self.wake_if_due(&chat);
-                            }
-                            return;
-                        };
-                        if self.prepared_queue_edits.contains(&message.id) {
-                            return;
+                let (queue, prefetched_handoff) = match result {
+                    Ok(found) => found,
+                    Err(error) => {
+                        if !is_refusal(&error) {
+                            self.queue_read_retry_at = Some(Instant::now() + QUEUE_READ_RETRY);
                         }
-                        if !self.sub_agents.is_empty() || !self.interactions.is_empty() {
+                        return;
+                    }
+                };
+                first_is_review_handoff = prefetched_handoff;
+                self.prepared_queue_edits
+                    .retain(|id| queue.iter().any(|message| &message.id == id));
+                let Some(message) = queue.into_iter().find(|message| !message.editing) else {
+                    self.queue_start = None;
+                    // Nothing of the person's to send: continue after a limit reset or wake for sub-agents.
+                    if !self.continue_prompt_if_due(&chat) {
+                        self.wake_if_due(&chat);
+                    }
+                    if self.direct.is_empty()
+                        && self.resend.is_none()
+                        && self.queue_start.is_none()
+                        && !self.continue_state.prompt_pending
+                        && self.dispatching.is_none()
+                        && self.opening.is_none()
+                        && self.commands.ordinary.is_empty()
+                        && self.commands.control.is_empty()
+                    {
+                        self.queue_probe_needed = false;
+                    }
+                    return;
+                };
+                if self.prepared_queue_edits.contains(&message.id) {
+                    return;
+                }
+                if !self.sub_agents.is_empty() || !self.interactions.is_empty() {
+                    let is_handoff = match &first_is_review_handoff {
+                        Some((id, value)) if id == &message.id => *value,
+                        _ => {
                             let message_id = message.id.clone();
                             let Some(result) = self
                                 .read_queue_workspace(move |core| {
@@ -3592,8 +3671,7 @@ impl Supervisor {
                                 return;
                             };
                             match result {
-                                Ok(true) => return,
-                                Ok(false) => {}
+                                Ok(value) => value,
                                 Err(_) => {
                                     self.queue_read_retry_at =
                                         Some(Instant::now() + QUEUE_READ_RETRY);
@@ -3601,21 +3679,30 @@ impl Supervisor {
                                 }
                             }
                         }
-                        self.pending_input(&message)
-                    }
-                    Err(error) => {
-                        if !is_refusal(&error) {
-                            self.queue_read_retry_at = Some(Instant::now() + QUEUE_READ_RETRY);
-                        }
+                    };
+                    if is_handoff {
                         return;
                     }
                 }
+                self.pending_input(&message)
             } else {
                 if chat.queue_paused {
                     self.queue_start = None;
                 }
                 if !self.continue_prompt_if_due(&chat) {
                     self.wake_if_due(&chat);
+                }
+                if idle
+                    && self.direct.is_empty()
+                    && self.resend.is_none()
+                    && self.queue_start.is_none()
+                    && !self.continue_state.prompt_pending
+                    && self.dispatching.is_none()
+                    && self.opening.is_none()
+                    && self.commands.ordinary.is_empty()
+                    && self.commands.control.is_empty()
+                {
+                    self.queue_probe_needed = false;
                 }
                 return;
             };
@@ -3658,6 +3745,10 @@ impl Supervisor {
                     && resend.is_none();
                 let require_native_history = if review_started_queue {
                     true
+                } else if let Some((_, value)) =
+                    first_is_review_handoff.take_if(|(id, _)| id == &input.id)
+                {
+                    value
                 } else {
                     let message = input.id.clone();
                     match self
@@ -4278,6 +4369,15 @@ impl Supervisor {
     // ------------------------------------------------------------------
 
     fn on_done(&mut self, done: Done) {
+        if !matches!(
+            done,
+            Done::HistoryRead { .. }
+                | Done::Interrupted { .. }
+                | Done::TaskStopsRefused { .. }
+                | Done::SubAgentDispatched { .. }
+        ) {
+            self.queue_probe_needed = true;
+        }
         match done {
             Done::OpenCleanupComplete => {}
             Done::HistoryRead {
@@ -4453,6 +4553,7 @@ impl Supervisor {
     }
 
     async fn on_opened(&mut self, opened: FinishedOpen) {
+        self.queue_probe_needed = true;
         let FinishedOpen {
             generation,
             result,
@@ -4536,6 +4637,7 @@ impl Supervisor {
                     self.refresh_context(scope);
                 }
                 self.problem = None;
+                self.queue_probe_needed = true;
                 Ok(())
             }
             Err(problem) => {
@@ -4954,6 +5056,7 @@ impl Supervisor {
                 submission,
                 evidence,
             } => {
+                self.queue_probe_needed = true;
                 let attempt_id = submission.0;
                 self.steers.remove(&attempt_id);
                 let unconfirmed = self.unconfirmed_start.as_ref() == Some(&attempt_id);
@@ -5125,6 +5228,9 @@ impl Supervisor {
             | EventKind::SubAgentStarted(..)
             | EventKind::SubAgentUpdated { .. }
             | EventKind::SubAgentEnded { .. }) => {
+                if matches!(event, EventKind::SubAgentEnded { .. }) {
+                    self.queue_probe_needed = true;
+                }
                 return self.on_sub_agent_event(event, &run, observations);
             }
             EventKind::InteractionRequested(request) => {
@@ -5134,6 +5240,7 @@ impl Supervisor {
                 request,
                 resolution,
             } => {
+                self.queue_probe_needed = true;
                 let interaction_id = format!("{run}:request:{}", request.0);
                 // The harness may confirm an answer before writing it returns: the
                 // answer being written is what was chosen.
@@ -5159,6 +5266,7 @@ impl Supervisor {
                 outcome,
                 submissions,
             } => {
+                self.queue_probe_needed = true;
                 let observed_at = Instant::now();
                 let evidence = match self.turn_evidence.take() {
                     Some((evidenced, evidence)) if evidenced == turn => evidence,
@@ -5607,10 +5715,15 @@ impl Supervisor {
     // Timers and views
     // ------------------------------------------------------------------
 
-    fn on_timer(&mut self) {
+    /// Returns `false` when only the 100 ms text flush timer fired and live state
+    /// has already been published, letting `run` skip redundant `pump`/`publish` work.
+    fn on_timer(&mut self) -> bool {
         let now = Instant::now();
-        self.views.clear_expired_retry(now);
+        let mut needs_work = self.views.clear_expired_retry(now)
+            || self.queue_read_retry_at.is_some_and(|at| at <= now)
+            || self.sub_agents.wake_deadline().is_some_and(|at| at <= now);
         if let Some(opening) = self.opening.take_if(|opening| opening.deadline <= now) {
+            needs_work = true;
             if opening.start_claimed.swap(true, Ordering::SeqCst) {
                 // The adapter may still open a process. The opening worker owns its cleanup.
                 self.lifecycle.hold_pending_open_cleanup(&self.chat_id);
@@ -5632,33 +5745,43 @@ impl Supervisor {
             });
         }
         if self.links.retry_at().is_some_and(|at| at <= now) {
+            needs_work = true;
+            self.queue_probe_needed = true;
             self.retry_link_context();
         }
         if self.show_text_at.is_some_and(|at| at <= now) {
             self.show_text();
         }
         if self.checkpoint_at.is_some_and(|at| at <= now) {
+            needs_work = true;
             self.record(Vec::new());
         }
         if self.stale_tasks_due().is_some_and(|at| at <= now) {
+            needs_work = true;
             self.settle_stale_tasks(now);
         }
         if self.sub_agents.expire_grace(now) {
+            needs_work = true;
+            self.queue_probe_needed = true;
             // The main agent did not resume: the Chat is quiet.
             self.views.history_changed();
         }
         if self.stop_deadline.is_some_and(|at| at <= now) {
+            needs_work = true;
             self.stop_deadline = None;
             if self.stop.is_some() {
                 self.stop = Some(StopState::Unconfirmed);
             }
         }
         if self.unconfirmed_deadline.is_some_and(|at| at <= now) {
+            needs_work = true;
+            self.queue_probe_needed = true;
             self.unconfirmed_deadline = None;
             if let Some(attempt_id) = self.unconfirmed_start.take() {
                 self.delivery_unconfirmed(attempt_id);
             }
         }
+        needs_work || self.views.last_live().is_none()
     }
 
     /// Sends views the streamed text they have not seen, coalesced since the last call.
@@ -5831,7 +5954,8 @@ impl Supervisor {
     fn publish(&mut self) {
         // Reading the changes moves nothing live state is built from: built once.
         let live = self.live();
-        if self.views.last_live() != Some(&live) {
+        let live_changed = self.views.last_live() != Some(&live);
+        if live_changed {
             self.board
                 .report(&self.chat_id, self.number, Some(live.clone()));
         }
@@ -5844,10 +5968,14 @@ impl Supervisor {
             open: &self.open_workspace,
             done: &self.done,
         };
-        self.views
-            .publish(live, progress, history, self.shutting_down, |id| {
-                self.interactions.contains_key(id) || self.journal.resolution_pending(id)
-            });
+        self.views.publish(
+            live,
+            live_changed,
+            progress,
+            history,
+            self.shutting_down,
+            |id| self.interactions.contains_key(id) || self.journal.resolution_pending(id),
+        );
     }
 }
 

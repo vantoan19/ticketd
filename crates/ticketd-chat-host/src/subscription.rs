@@ -33,6 +33,27 @@ pub enum ChatUpdate {
     Resync,
 }
 
+struct CountingWriter(usize);
+
+impl std::io::Write for CountingWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(buf.len());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn serialized_json_len<T: serde::Serialize + ?Sized>(value: &T) -> usize {
+    let mut counter = CountingWriter(0);
+    match serde_json::to_writer(&mut counter, value) {
+        Ok(()) => counter.0,
+        Err(_) => 0,
+    }
+}
+
 impl ChatUpdate {
     fn items(&self) -> usize {
         match self {
@@ -42,11 +63,10 @@ impl ChatUpdate {
         }
     }
 
-    fn bytes(&self) -> usize {
+    pub(crate) fn bytes(&self) -> usize {
         match self {
-            // ponytail: serializes once more than the bridge will; estimate if it shows up in profiles.
-            Self::Changes(changes) => serde_json::to_vec(changes).map_or(0, |json| json.len()),
-            Self::Preview(items) => serde_json::to_vec(items).map_or(0, |json| json.len()),
+            Self::Changes(changes) => serialized_json_len(changes),
+            Self::Preview(items) => serialized_json_len(items),
             Self::Text { delta, .. } => delta.len(),
             Self::Live(_) | Self::Resync => 256,
         }
@@ -139,9 +159,14 @@ impl Publisher {
         Arc::strong_count(&self.shared) > 1 && !self.shared.backlog().closed
     }
 
+    #[cfg(test)]
     pub(crate) fn push(&self, update: ChatUpdate) {
-        let items = update.items();
         let bytes = update.bytes();
+        self.push_with_bytes(update, bytes);
+    }
+
+    pub(crate) fn push_with_bytes(&self, update: ChatUpdate, bytes: usize) {
+        let items = update.items();
         let mut backlog = self.shared.backlog();
         if backlog.closed {
             return;
