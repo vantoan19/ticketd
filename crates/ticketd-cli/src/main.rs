@@ -3920,22 +3920,28 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             plan,
             fields,
         } => {
-            let inferred = if project.is_none() {
-                workspace.resolve_project(&std::env::current_dir()?)?
-            } else {
-                None
-            };
-            let project = project
-                .as_deref()
-                .or_else(|| inferred.as_ref().map(|p| p.id.as_str()));
             let fields = field_values(fields, Vec::new())?;
-            let write = |workspace: &mut Workspace| workspace.create_ticket_with_fields(
-                &title, project, plan.as_deref(), fields,
-            );
             let ticket = if let Some((chat, claim)) = origin.chat_id.as_deref().zip(planning.as_deref()) {
-                workspace.planning_ticket_write(chat, claim, true, &title, write)?
+                workspace.planning_ticket_write(
+                    chat,
+                    claim,
+                    ticketd_core::today::PlanningTicketWrite::Create {
+                        title,
+                        project_id: project,
+                        plan_id: plan,
+                        fields,
+                    },
+                )?
             } else {
-                write(&mut workspace)?
+                let inferred = if project.is_none() {
+                    workspace.resolve_project(&std::env::current_dir()?)?
+                } else {
+                    None
+                };
+                let project = project
+                    .as_deref()
+                    .or_else(|| inferred.as_ref().map(|project| project.id.as_str()));
+                workspace.create_ticket_with_fields(&title, project, plan.as_deref(), fields)?
             };
             serde_json::to_string(&ticket)?
         }
@@ -3982,11 +3988,14 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     // The CLI never guards on a base revision: its change always applies.
                     ..TicketPatch::default()
             };
-            let write = |workspace: &mut Workspace| workspace.change_ticket(&reference, patch);
             let ticket = if let Some((chat, claim)) = origin.chat_id.as_deref().zip(planning.as_deref()) {
-                workspace.planning_ticket_write(chat, claim, false, &reference, write)?
+                workspace.planning_ticket_write(
+                    chat,
+                    claim,
+                    ticketd_core::today::PlanningTicketWrite::Change { reference, patch: Box::new(patch) },
+                )?
             } else {
-                write(&mut workspace)?
+                workspace.change_ticket(&reference, patch)?
             };
             serde_json::to_string(&ticket)?
         }

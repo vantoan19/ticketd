@@ -243,6 +243,15 @@ fn planning_messages_authorize_only_the_named_start_and_never_a_permission() {
             true,
         )
         .unwrap();
+    assert!(
+        !run(
+            &["create", "Printer maintenance", "--field", "Priority=2"],
+            &planner.id,
+            Some(&claim),
+        )
+        .status
+        .success()
+    );
     let created = run(
         &["create", "Printer maintenance"],
         &planner.id,
@@ -254,6 +263,17 @@ fn planning_messages_authorize_only_the_named_start_and_never_a_permission() {
         String::from_utf8_lossy(&created.stderr)
     );
     let ticket: serde_json::Value = serde_json::from_slice(&created.stdout).unwrap();
+    let reference = ticket["reference"].as_str().unwrap();
+    let retry = run(
+        &["create", "Printer maintenance"],
+        &planner.id,
+        Some(&claim),
+    );
+    assert!(retry.status.success());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&retry.stdout).unwrap(),
+        ticket,
+    );
     workspace.finish_planning_turn(&claim, "finished").unwrap();
     let turn = workspace.latest_planning_turn(day).unwrap().unwrap();
     let conversation = workspace.planning_conversation(&turn).unwrap();
@@ -265,6 +285,71 @@ fn planning_messages_authorize_only_the_named_start_and_never_a_permission() {
         )]
     );
     assert!(!conversation.can_undo);
+
+    let claim = workspace
+        .begin_planning_message(&planner.id, &format!("Change {reference}"), true)
+        .unwrap();
+    assert!(
+        !run(
+            &["change", reference, "--status", "Done"],
+            &planner.id,
+            Some(&claim)
+        )
+        .status
+        .success()
+    );
+    workspace.finish_planning_turn(&claim, "finished").unwrap();
+
+    let claim = workspace
+        .begin_planning_message(
+            &planner.id,
+            &format!("Change {reference} title to Service the printer"),
+            true,
+        )
+        .unwrap();
+    for args in [
+        vec!["change", reference, "--title", "Other title"],
+        vec![
+            "change",
+            reference,
+            "--title",
+            "Service the printer",
+            "--status",
+            "Done",
+        ],
+        vec![
+            "change",
+            reference,
+            "--title",
+            "Service the printer",
+            "--body",
+            "extra",
+        ],
+    ] {
+        assert!(
+            !run(&args, &planner.id, Some(&claim)).status.success(),
+            "{args:?}"
+        );
+    }
+    assert_eq!(
+        workspace.show_ticket(reference).unwrap().title,
+        "Printer maintenance"
+    );
+    let renamed = run(
+        &["change", reference, "--title", "Service the printer"],
+        &planner.id,
+        Some(&claim),
+    );
+    assert!(
+        renamed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&renamed.stderr)
+    );
+    assert_eq!(
+        workspace.show_ticket(reference).unwrap().title,
+        "Service the printer"
+    );
+    workspace.finish_planning_turn(&claim, "finished").unwrap();
 
     let give = ["today", "give", row, "--to", "codex"];
     let outside = run(&give, &worker.id, None);

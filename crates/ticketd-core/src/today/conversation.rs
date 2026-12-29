@@ -7,7 +7,10 @@ use super::{
     PlanningHelper, TodayAction, TodayBucket, TodayChange, TodayTodo, invalid, load_tick, load_todo,
 };
 use crate::format::{ChangeToken, Table, named::Migration};
-use crate::{ChatInteractionKind, ChatItem, ChatLinkKind, Error, Ticket, Workspace, WriteRequest};
+use crate::{
+    ChatInteractionKind, ChatItem, ChatLinkKind, Error, Ticket, TicketPatch, Workspace,
+    WriteRequest, WriteResult, write_scope,
+};
 
 pub(crate) const MIGRATION: Migration = Migration {
     id: "today.conversation",
@@ -64,6 +67,85 @@ pub enum PlanningAction {
         question: String,
         text: String,
     },
+}
+
+#[derive(Serialize)]
+#[serde(tag = "operation", rename_all = "snake_case")]
+pub enum PlanningTicketWrite {
+    Create {
+        title: String,
+        project_id: Option<String>,
+        plan_id: Option<String>,
+        fields: std::collections::BTreeMap<String, serde_json::Value>,
+    },
+    Change {
+        reference: String,
+        patch: Box<TicketPatch>,
+    },
+}
+
+impl PlanningTicketWrite {
+    fn authorized_by(&self, message: &str) -> Result<bool, Error> {
+        match self {
+            Self::Create {
+                title,
+                project_id,
+                plan_id,
+                fields,
+            } => {
+                let Some(requested) = directive(
+                    message,
+                    &[
+                        "create a ticket called ",
+                        "create ticket called ",
+                        "create ticket ",
+                        "create a ticket ",
+                        "make a ticket ",
+                    ],
+                ) else {
+                    return Ok(false);
+                };
+                Ok(project_id.is_none()
+                    && plan_id.is_none()
+                    && fields.is_empty()
+                    && planning_value(requested) == title)
+            }
+            Self::Change { reference, patch } => {
+                let Some((requested, edit)) = directive(message, &["change ", "edit ", "update "])
+                    .and_then(|value| value.split_once(char::is_whitespace))
+                else {
+                    return Ok(false);
+                };
+                if !requested.eq_ignore_ascii_case(reference) {
+                    return Ok(false);
+                }
+                let mut expected = TicketPatch::default();
+                if let Some(value) = directive(edit, &["title to "]) {
+                    expected.title = Some(planning_value(value).to_owned());
+                } else if let Some(value) = directive(edit, &["body to "]) {
+                    expected.body = Some(planning_value(value).to_owned());
+                } else if let Some(value) = directive(edit, &["status to "]) {
+                    expected.project_status = Some(planning_value(value).to_owned());
+                } else {
+                    return Ok(false);
+                }
+                Ok(serde_json::to_value(&expected)? == serde_json::to_value(patch)?)
+            }
+        }
+    }
+}
+
+fn planning_value(value: &str) -> &str {
+    let value = value.trim();
+    value
+        .strip_prefix('"')
+        .and_then(|inner| inner.strip_suffix('"'))
+        .or_else(|| {
+            value
+                .strip_prefix('“')
+                .and_then(|inner| inner.strip_suffix('”'))
+        })
+        .unwrap_or(value)
 }
 
 #[derive(Debug, Serialize)]
@@ -185,39 +267,55 @@ impl Workspace {
         &mut self,
         chat: &str,
         claim: &str,
-        create: bool,
-        target: &str,
-        write: impl FnOnce(&mut Workspace) -> Result<Ticket, Error>,
+        write: PlanningTicketWrite,
     ) -> Result<Ticket, Error> {
         self.in_immediate_write(|workspace| {
             let request = workspace.direct_planning_request(chat, claim)?;
-            let allowed = if create {
-                directive(
-                    &request,
-                    &["create ticket ", "create a ticket ", "make a ticket "],
-                )
-                .map(|value| {
-                    value
-                        .trim_start_matches("called ")
-                        .trim_start_matches("for ")
-                })
-                .is_some_and(|value| same_words(value, target))
-            } else {
-                directive(&request, &["change ", "edit ", "update "])
-                    .and_then(|value| value.split_whitespace().next())
-                    .is_some_and(|value| same_words(value, target))
-            };
-            if !allowed {
+            let canonical = serde_json::to_string(&write)?;
+            if !write.authorized_by(&request)? {
                 return Err(invalid(
-                    "ask the person to name the ticket change in their message",
+                    "ask the person to name the exact ticket and change in their message",
                 ));
             }
-            let before = (!create)
-                .then(|| workspace.show_ticket(target))
-                .transpose()?;
-            let saved = write(workspace)?;
+
+            let request_id = format!("planning-ticket:{claim}");
+            if let Some(WriteResult::Ticket(saved)) =
+                write_scope::replay_outcome(&workspace.connection, &request_id, &canonical)?
+            {
+                return Ok(saved);
+            }
+            let (before, saved) = match write {
+                PlanningTicketWrite::Create {
+                    title,
+                    project_id,
+                    plan_id,
+                    fields,
+                } => (
+                    None,
+                    workspace.create_ticket_with_fields(
+                        &title,
+                        project_id.as_deref(),
+                        plan_id.as_deref(),
+                        fields,
+                    )?,
+                ),
+                PlanningTicketWrite::Change { reference, patch } => (
+                    Some(workspace.show_ticket(&reference)?),
+                    workspace.change_ticket(&reference, *patch)?,
+                ),
+            };
+            write_scope::save_outcome(
+                &workspace.connection,
+                &request_id,
+                &canonical,
+                &WriteResult::Ticket(saved.clone()),
+            )?;
             if before.as_ref() != Some(&saved) {
-                let verb = if create { "Created" } else { "Changed" };
+                let verb = if before.is_some() {
+                    "Changed"
+                } else {
+                    "Created"
+                };
                 let outcome = format!("{verb} {} · {}", saved.reference, saved.title);
                 let receipt = serde_json::json!({ "kind": "ticket", "ticket": saved.id });
                 workspace.connection.execute(
