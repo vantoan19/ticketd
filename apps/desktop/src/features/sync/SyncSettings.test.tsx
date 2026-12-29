@@ -110,6 +110,8 @@ test("while the status is read, the page shows the setup track and a row-shaped 
   const { container } = show();
   const track = screen.getByRole("list", { name: "Sync setup" });
   expect(within(track).getAllByRole("listitem")).toHaveLength(4);
+  const map = container.querySelector(".sync-map")!;
+  expect(map.nextElementSibling).toBe(track);
   expect(
     screen.getByRole("status", { name: "Reading Google Drive" }),
   ).toBeTruthy();
@@ -166,12 +168,20 @@ test("downloading an existing Workspace asks once before replacing this one", as
     expect(api.downloadWorkspace).toHaveBeenCalledWith("folder-1"),
   );
   expect(
-    await screen.findByRole("heading", { name: "Computers" }),
+    await screen.findByRole("list", { name: "Workspace sync" }),
   ).toBeTruthy();
-  // What was replaced can be found again.
-  expect(screen.getByText("workspace.sqlite3.safety-1.sqlite3")).toBeTruthy();
+  // Post-join notice is concise: keeps the reassurance and reveal button without a raw path block.
+  const replaced = screen
+    .getByText("This Workspace was replaced")
+    .closest('[data-slot="alert"]') as HTMLElement;
+  expect(replaced.textContent).toContain(
+    "A safety backup of the Workspace this computer had before is kept.",
+  );
+  expect(replaced.textContent).not.toContain(
+    "workspace.sqlite3.safety-1.sqlite3",
+  );
   vi.mocked(workspaceClient.reveal).mockResolvedValue(undefined);
-  fireEvent.click(screen.getByRole("button", { name: /^Show in / }));
+  fireEvent.click(within(replaced).getByRole("button", { name: /^Show in / }));
   expect(workspaceClient.reveal).toHaveBeenCalledWith(
     "C:\\ticketd\\workspace.sqlite3.safety-1.sqlite3",
   );
@@ -214,64 +224,151 @@ test("a download that skipped an unreadable Drive file says so on the replaced c
   ).toBeTruthy();
 });
 
-test("a synced Workspace proves it works: the sign-in, the place and when it was checked", async () => {
+test("a synced Workspace proves it works: this computer, sign-in, place and status on one rail", async () => {
   api.status.mockResolvedValue(syncStatus({ account: "sam.lee@gmail.com" }));
   api.openFolder.mockResolvedValue();
   show();
-  const status = await screen.findByRole("group", { name: "Sync status" });
-  expect(within(status).getByText("Synced")).toBeTruthy();
-  expect(status.textContent).toContain(
-    "Checked a minute ago · signed in as sam.lee@gmail.com",
+  const rail = await screen.findByRole("list", { name: "Workspace sync" });
+  const stops = within(rail).getAllByRole("listitem");
+  expect(stops).toHaveLength(4);
+  expect(stops[0]?.getAttribute("data-setting")).toBe("Computers");
+  expect(stops[1]?.getAttribute("data-setting")).toBe(
+    "Stop syncing on this computer",
   );
-  expect(status.textContent).toContain(
-    "“ticketd · web-app” in your Google Drive. Readable files, not encrypted.",
+  expect(stops[1]?.textContent).toContain("Google Drive");
+  expect(stops[1]?.textContent).toContain("sam.lee@gmail.com");
+  expect(stops[2]?.textContent).toContain("ticketd · web-app");
+  expect(stops[2]?.textContent).toContain("Readable files, not encrypted.");
+  expect(within(stops[3]!).getByRole("status").textContent).toContain(
+    "In sync",
+  );
+  expect(within(stops[3]!).getByRole("status").textContent).toContain(
+    "Checked a minute ago",
   );
   // Nothing is wrong, so nothing is asked.
   expect(screen.queryByRole("alert")).toBeNull();
   expect(
-    within(status).queryByRole("button", { name: /Retry|Sign in/ }),
+    within(rail).queryByRole("button", { name: /Retry|Sign in/ }),
   ).toBeNull();
   fireEvent.click(
-    within(status).getByRole("button", { name: "Open in Drive" }),
+    within(stops[2]!).getByRole("button", { name: "Open in Drive" }),
   );
   expect(api.openFolder).toHaveBeenCalled();
 });
 
-test("the page keeps its order: status, Computers, Options, then the last row", async () => {
+test("the page keeps its order: map, 4-stop rail, then Options", async () => {
   api.status.mockResolvedValue(syncStatus());
-  show();
-  await screen.findByText("Synced");
-  const headings = screen
-    .getAllByRole("heading", { level: 2 })
-    .map((heading) => heading.textContent);
-  expect(headings).toEqual(["Computers", "Options"]);
-  const stop = screen.getByText("Stop syncing on this computer");
-  const options = screen.getByRole("heading", { name: "Options" });
+  const { container } = show();
+  const rail = await screen.findByRole("list", { name: "Workspace sync" });
+  const map = container.querySelector(".sync-map") as HTMLElement;
+  const options = screen.getByRole("heading", { level: 2, name: "Options" });
   expect(
-    options.compareDocumentPosition(stop) & Node.DOCUMENT_POSITION_FOLLOWING,
+    map.compareDocumentPosition(rail) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   expect(
-    screen.getByText("Your files stay in Drive and on this computer."),
+    rail.compareDocumentPosition(options) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
+  // Check now lives on the rail, not duplicated inside Options.
+  expect(screen.getAllByRole("button", { name: "Check now" })).toHaveLength(1);
 });
 
-test("Computers lists this computer first with Rename…, and the others with their last change", async () => {
+test("this computer is on the rail with Rename…, and each other computer has its own line on the map", async () => {
   api.status.mockResolvedValue(syncStatus());
-  show();
-  const section = (
-    await screen.findByRole("heading", { name: "Computers" })
-  ).closest("section")!;
-  await within(section).findByText("Mac mini");
-  const rows = section.querySelectorAll(".settings-list-row");
-  expect(rows).toHaveLength(2);
-  expect(rows[0]?.textContent).toBe(
-    "LaptopThis computer · tickets T-KQ1, T-KQ2…Rename…",
+  const { container } = show();
+  const rail = await screen.findByRole("list", { name: "Workspace sync" });
+  const firstStop = within(rail).getAllByRole("listitem")[0]!;
+  await waitFor(() =>
+    expect(firstStop.textContent).toContain(
+      "New tickets here are T-KQ1, T-KQ2…",
+    ),
   );
-  expect(rows[1]?.textContent).toBe(
-    "Mac miniLast change 3 hours ago · tickets T-PZ1, T-PZ2…",
-  );
+  expect(firstStop.textContent).toContain("Laptop");
+  expect(
+    within(firstStop).getByRole("button", { name: "Rename…" }),
+  ).toBeTruthy();
+
+  const map = container.querySelector(".sync-map") as HTMLElement;
+  expect(within(map).getByText("Laptop")).toBeTruthy();
+  expect(within(map).getByText("This computer")).toBeTruthy();
+  const others = await within(map).findByRole("list", {
+    name: "Your other computers",
+  });
+  const rows = within(others).getAllByRole("listitem");
+  expect(rows).toHaveLength(1);
+  expect(rows[0]?.textContent).toContain("Mac mini");
+  expect(rows[0]?.textContent).toContain("3 hours ago · T-PZ");
   // Only this computer can be renamed here.
-  expect(within(section).getAllByRole("button")).toHaveLength(1);
+  expect(within(others).queryByRole("button")).toBeNull();
+});
+
+test("more than three other computers show three with Show all N / Show fewer", async () => {
+  api.status.mockResolvedValue(syncStatus());
+  api.devices.mockResolvedValue([
+    { id: "d1", name: "Laptop", code: "KQ", last_synced_at: null, this: true },
+    {
+      id: "d2",
+      name: "Mac mini",
+      code: "PZ",
+      last_synced_at: hoursAgo(1),
+      this: false,
+    },
+    {
+      id: "d3",
+      name: "Studio Desktop",
+      code: "AB",
+      last_synced_at: null,
+      this: false,
+    },
+    {
+      id: "d4",
+      name: "Travel Air",
+      code: "CD",
+      last_synced_at: hoursAgo(5),
+      this: false,
+    },
+    {
+      id: "d5",
+      name: "Very Long Workstation Name That Spans Multiple Words For Stress Testing",
+      code: "EF",
+      last_synced_at: hoursAgo(8),
+      this: false,
+    },
+  ]);
+  show();
+  const others = await screen.findByRole("list", {
+    name: "Your other computers",
+  });
+  expect(within(others).getAllByRole("listitem")).toHaveLength(3);
+  expect(others.textContent).toContain("No changes yet · T-AB");
+  const toggle = screen.getByRole("button", { name: "Show all 4" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(toggle);
+  expect(within(others).getAllByRole("listitem")).toHaveLength(4);
+  expect(others.textContent).toContain(
+    "Very Long Workstation Name That Spans Multiple Words For Stress Testing",
+  );
+  const fewer = screen.getByRole("button", { name: "Show fewer" });
+  expect(fewer.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(fewer);
+  expect(within(others).getAllByRole("listitem")).toHaveLength(3);
+});
+
+test("while settings are loading, this computer has a truthful label and Rename… stays disabled", async () => {
+  api.status.mockResolvedValue(syncStatus());
+  api.settings.mockReturnValue(new Promise(() => {}));
+  api.devices.mockResolvedValue([]);
+  const { container } = show();
+  const rail = await screen.findByRole("list", { name: "Workspace sync" });
+  const firstStop = within(rail).getAllByRole("listitem")[0]!;
+  expect(firstStop.textContent).toContain("This computer");
+  expect(
+    within(firstStop).getByRole<HTMLButtonElement>("button", {
+      name: "Rename…",
+    }).disabled,
+  ).toBe(true);
+  const map = container.querySelector(".sync-map") as HTMLElement;
+  expect(within(map).getByText("Your other computers")).toBeTruthy();
+  expect(await within(map).findByText("Join from Settings there")).toBeTruthy();
 });
 
 test("a device list that cannot be read still shows this computer", async () => {
@@ -279,19 +376,27 @@ test("a device list that cannot be read still shows this computer", async () => 
   api.devices.mockRejectedValue(new Error("no list"));
   show();
   expect(
-    await screen.findByText("This computer · tickets T-KQ1, T-KQ2…"),
+    await screen.findByText("New tickets here are T-KQ1, T-KQ2…"),
   ).toBeTruthy();
   expect(screen.queryByText("Mac mini")).toBeNull();
+  expect(await screen.findByText("Couldn't read computers")).toBeTruthy();
+  expect(screen.queryByText("Join from Settings there")).toBeNull();
 });
 
-test("Rename… changes this computer's name, and the list shows it", async () => {
+async function openRenameDialog() {
+  const button = await screen.findByRole<HTMLButtonElement>("button", {
+    name: "Rename…",
+  });
+  await waitFor(() => expect(button.disabled).toBe(false));
+  fireEvent.click(button);
+  return screen.findByRole("dialog", { name: "Rename this computer" });
+}
+
+test("Rename… changes this computer's name on both the rail and the map", async () => {
   api.status.mockResolvedValue(syncStatus());
   api.setSettings.mockResolvedValue(syncSettings({ desktop_name: "Studio" }));
-  show();
-  fireEvent.click(await screen.findByRole("button", { name: "Rename…" }));
-  const dialog = await screen.findByRole("dialog", {
-    name: "Rename this computer",
-  });
+  const { container } = show();
+  const dialog = await openRenameDialog();
   const name = within(dialog).getByLabelText<HTMLInputElement>("Name");
   expect(name.value).toBe("Laptop");
   fireEvent.change(name, { target: { value: " Studio " } });
@@ -308,16 +413,16 @@ test("Rename… changes this computer's name, and the list shows it", async () =
     }),
   );
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(await screen.findByText("Studio")).toBeTruthy();
+  const rail = screen.getByRole("list", { name: "Workspace sync" });
+  const map = container.querySelector(".sync-map") as HTMLElement;
+  expect(await within(rail).findByText("Studio")).toBeTruthy();
+  expect(await within(map).findByText("Studio")).toBeTruthy();
 });
 
 test("a name that is empty is refused in the dialog without saving", async () => {
   api.status.mockResolvedValue(syncStatus());
   show();
-  fireEvent.click(await screen.findByRole("button", { name: "Rename…" }));
-  const dialog = await screen.findByRole("dialog", {
-    name: "Rename this computer",
-  });
+  const dialog = await openRenameDialog();
   fireEvent.change(within(dialog).getByLabelText("Name"), {
     target: { value: "   " },
   });
@@ -338,10 +443,7 @@ test("a rename the host refuses keeps the dialog open and says why", async () =>
     hostFailure("use a shorter name for this desktop"),
   );
   show();
-  fireEvent.click(await screen.findByRole("button", { name: "Rename…" }));
-  const dialog = await screen.findByRole("dialog", {
-    name: "Rename this computer",
-  });
+  const dialog = await openRenameDialog();
   fireEvent.change(within(dialog).getByLabelText("Name"), {
     target: { value: "Studio" },
   });
@@ -384,9 +486,11 @@ test("a check interval under 30 seconds is refused with its caption, without sav
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });
 
-test("a saved interval says Saved under its field", async () => {
+test("a saved interval says Saved under its field, and a failed save keeps the draft with Retry", async () => {
   api.status.mockResolvedValue(syncStatus());
-  api.setSettings.mockResolvedValue(syncSettings({ poll_interval_secs: 90 }));
+  api.setSettings
+    .mockRejectedValueOnce(hostFailure("disk busy"))
+    .mockResolvedValueOnce(syncSettings({ poll_interval_secs: 90 }));
   show();
   const interval = await screen.findByLabelText<HTMLInputElement>(
     "Check for changes every",
@@ -394,6 +498,11 @@ test("a saved interval says Saved under its field", async () => {
   await waitFor(() => expect(interval.value).toBe("60"));
   fireEvent.change(interval, { target: { value: "90" } });
   fireEvent.blur(interval);
+  await waitFor(() =>
+    expect(interval.closest(".sync-field")?.textContent).toContain("Not saved"),
+  );
+  expect(interval.value).toBe("90");
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
   await waitFor(() =>
     expect(interval.closest(".sync-field")?.textContent).toContain("Saved"),
   );
@@ -477,7 +586,7 @@ const item = (id: string) => ({
   title: id,
 });
 
-test("an ended sign-in is the status row: Signed out, what is kept, and one Sign in", async () => {
+test("an ended sign-in is the status stop: Signed out, what is kept, broken map link and one Sign in", async () => {
   api.status.mockResolvedValue(
     syncStatus({
       state: "needs_attention",
@@ -486,21 +595,25 @@ test("an ended sign-in is the status row: Signed out, what is kept, and one Sign
     }),
   );
   api.recover.mockResolvedValue(syncStatus());
-  show();
-  const row = await screen.findByRole("alert");
-  expect(row.textContent).toContain("Signed out");
-  expect(row.textContent).toContain(
+  const { container } = show();
+  const alert = await screen.findByRole("alert");
+  const stop = alert.closest("li")!;
+  expect(alert.textContent).toContain("Signed out");
+  expect(alert.textContent).toContain(
     "Your Google sign-in ended. 3 changes are saved here and upload after you sign in.",
   );
   // The status never sits green beside a warning, and no second box repeats it.
-  expect(screen.queryByText("Synced")).toBeNull();
+  expect(screen.queryByText("In sync")).toBeNull();
   expect(screen.getAllByRole("alert")).toHaveLength(1);
-  expect(row.querySelector('[data-tone="attention"]')).not.toBeNull();
-  expect(within(row).getAllByRole("button", { name: /Sign in/ })).toHaveLength(
+  expect(stop.getAttribute("data-state")).toBe("attention");
+  expect(
+    container.querySelector(".sync-map .map-link")?.getAttribute("data-state"),
+  ).toBe("broken");
+  expect(within(stop).getAllByRole("button", { name: /Sign in/ })).toHaveLength(
     1,
   );
-  fireEvent.click(within(row).getByRole("button", { name: /Sign in/ }));
-  expect(await screen.findByText("Synced")).toBeTruthy();
+  fireEvent.click(within(stop).getByRole("button", { name: /Sign in/ }));
+  expect(await screen.findByText("In sync")).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(api.recover).toHaveBeenCalled();
 });
@@ -531,22 +644,23 @@ test.each([
     "Retry",
   ],
 ] as const)(
-  "%s is the status row with one fix",
+  "%s is the status stop with one fix",
   async (recovery, label, description, action) => {
     api.status.mockResolvedValue(
       syncStatus({ state: "needs_attention", recovery }),
     );
     show();
-    const row = await screen.findByRole("alert");
-    expect(row.textContent).toContain(label + description);
-    expect(row.textContent).toContain(action);
-    // The fix, and the link to the place; nothing else is asked.
+    const alert = await screen.findByRole("alert");
+    const stop = alert.closest("li")!;
+    expect(alert.textContent).toContain(label + description);
     expect(
-      within(row)
+      within(stop)
         .getAllByRole("button")
         .map((button) => button.textContent),
-    ).toEqual([action, "Open in Drive"]);
-    expect(screen.queryByText("Synced")).toBeNull();
+    ).toEqual([action]);
+    // Open in Drive stays reachable on the folder stop above.
+    expect(screen.getByRole("button", { name: "Open in Drive" })).toBeTruthy();
+    expect(screen.queryByText("In sync")).toBeNull();
   },
 );
 
@@ -569,20 +683,24 @@ test.each([
     api.status.mockResolvedValue(conflict);
     api.recover.mockResolvedValue({ ...conflict, recovery: null });
     show();
-    const row = await screen.findByRole("alert", { name: "Sync status" });
-    expect(row.textContent).toContain(
+    const alert = await screen.findByRole("alert");
+    const stop = alert.closest("li")!;
+    expect(alert.textContent).toContain(
       `1 record changed on two computers. ${cause} 2 changes are saved here and upload ${when}.`,
     );
     expect(
-      within(row)
+      within(stop)
         .getByRole("button", { name: "Review" })
         .getAttribute("data-variant"),
     ).toBe("default");
-    const retry = within(row).getByRole("button", { name: "Retry" });
+    const retry = within(stop).getByRole("button", { name: "Retry" });
     expect(retry.getAttribute("data-variant")).toBe("outline");
     fireEvent.click(retry);
-    await screen.findByRole("group", { name: "Sync status" });
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
     expect(api.recover).toHaveBeenCalledTimes(1);
+    expect(within(stop).getByRole("status").textContent).toContain(
+      "Needs review",
+    );
     expect(screen.getByRole("button", { name: "Review" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   },
@@ -598,31 +716,32 @@ test("a sync failure with no state of its own says what stopped it, with Retry",
   );
   api.recover.mockResolvedValue(syncStatus());
   show();
-  const row = await screen.findByRole("alert");
-  expect(row.textContent).toContain("Not syncing");
-  expect(row.textContent).toContain(
+  const alert = await screen.findByRole("alert");
+  const stop = alert.closest("li")!;
+  expect(alert.textContent).toContain("Not syncing");
+  expect(alert.textContent).toContain(
     "Your work is saved on this computer. The last sync stopped with: storage: the storage answered nonsense",
   );
-  fireEvent.click(within(row).getByRole("button", { name: "Retry" }));
-  expect(await screen.findByText("Synced")).toBeTruthy();
+  fireEvent.click(within(stop).getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("In sync")).toBeTruthy();
   expect(api.recover).toHaveBeenCalled();
 });
 
-test("a fix that fails says so under the status row", async () => {
+test("a fix that fails says so under the status stop", async () => {
   api.status.mockResolvedValue(
     syncStatus({ state: "needs_attention", recovery: "storage_full" }),
   );
   api.recover.mockRejectedValue(hostFailure("Google Drive did not answer"));
   show();
-  const row = await screen.findByRole("alert");
-  fireEvent.click(within(row).getByRole("button", { name: "Retry" }));
+  const stop = (await screen.findByRole("alert")).closest("li")!;
+  fireEvent.click(within(stop).getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(api.recover).toHaveBeenCalled());
   // The storage-full alert is already there: wait for the rejection to render beside it.
   await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
   expect(screen.getAllByRole("alert")[1]?.textContent).toMatch(/sync/i);
 });
 
-test("records changed on two computers are reviewed from the status row", async () => {
+test("records changed on two computers are reviewed from the status stop", async () => {
   api.status.mockResolvedValue(
     syncStatus({
       state: "needs_attention",
@@ -632,10 +751,29 @@ test("records changed on two computers are reviewed from the status row", async 
     }),
   );
   show();
-  const status = await screen.findByRole("group", { name: "Sync status" });
-  expect(status.textContent).toContain("Needs review");
-  expect(status.textContent).toContain("1 record changed on two computers.");
-  expect(within(status).getByRole("button", { name: "Review" })).toBeTruthy();
+  const rail = await screen.findByRole("list", { name: "Workspace sync" });
+  const stop = within(rail).getAllByRole("listitem")[3]!;
+  expect(stop.getAttribute("data-state")).toBe("attention");
+  expect(stop.textContent).toContain("Needs review");
+  expect(stop.textContent).toContain("1 record changed on two computers.");
+  expect(within(stop).getByRole("button", { name: "Review" })).toBeTruthy();
+});
+
+test("a failed first download keeps the far link off and this computer empty", async () => {
+  api.status.mockResolvedValue(
+    syncStatus({
+      state: "needs_attention",
+      recovery: "offline",
+      first_sync: { direction: "download", done: 10, total: 100 },
+    }),
+  );
+  const { container } = show();
+  await screen.findByText("Offline");
+  const links = container.querySelectorAll(".sync-map .map-link");
+  expect(links[0]?.getAttribute("data-state")).toBe("broken");
+  expect(links[1]?.getAttribute("data-state")).toBe("off");
+  const firstScreen = container.querySelector(".sync-map .pic-screen");
+  expect(firstScreen?.getAttribute("data-empty")).toBe("true");
 });
 
 test("a first sync that stopped shows why on the status row, with its fix and Disconnect", async () => {
@@ -698,4 +836,82 @@ test("downloading into a computer with no prior Workspace omits the safety backu
   expect(await screen.findByText("This Workspace was replaced")).toBeTruthy();
   expect(screen.queryByText(/A safety backup of the Workspace/)).toBeNull();
   expect(screen.queryByRole("button", { name: /^Show in / })).toBeNull();
+});
+
+test("while other computers are loading on mount, the map says Checking instead of Join from Settings there", async () => {
+  api.status.mockResolvedValue(syncStatus());
+  let resolveDevices: (devices: SyncDevice[]) => void = () => {};
+  api.devices.mockReturnValue(
+    new Promise((resolve) => {
+      resolveDevices = resolve;
+    }),
+  );
+  const { container } = show();
+  await screen.findByRole("list", { name: "Workspace sync" });
+  const map = container.querySelector(".sync-map") as HTMLElement;
+  expect(within(map).getByText("Checking…")).toBeTruthy();
+  expect(within(map).queryByText("Join from Settings there")).toBeNull();
+
+  resolveDevices([computers()[0]!]);
+  expect(await within(map).findByText("Join from Settings there")).toBeTruthy();
+  expect(within(map).queryByText("Checking…")).toBeNull();
+});
+
+test("disconnecting and connecting a different Workspace clears previous devices immediately", async () => {
+  api.status.mockResolvedValue(syncStatus({ folder: { name: "Workspace A" } }));
+  api.disconnect.mockResolvedValue(notConnected());
+  api.connect.mockResolvedValue(choosing());
+  api.setupOptions.mockResolvedValue({ ...options, existing: [] });
+  api.uploadWorkspace.mockResolvedValue(
+    syncStatus({
+      folder: { name: "Workspace B" },
+      last_synced_at: new Date().toISOString(),
+    }),
+  );
+  const { container } = show();
+  const map = container.querySelector(".sync-map") as HTMLElement;
+  expect(await within(map).findByText("Mac mini")).toBeTruthy();
+
+  // Disconnect Workspace A.
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect…" }));
+  fireEvent.click(
+    within(
+      await screen.findByRole("dialog", { name: "Disconnect this computer?" }),
+    ).getByRole("button", { name: "Disconnect" }),
+  );
+  await screen.findByRole("radiogroup", { name: "Start or join" });
+  expect(within(map).queryByText("Mac mini")).toBeNull();
+
+  // Connect Workspace B while its device list is still pending: old devices must not reappear.
+  let resolveWorkspaceBDevices: (devices: SyncDevice[]) => void = () => {};
+  api.devices.mockReturnValue(
+    new Promise((resolve) => {
+      resolveWorkspaceBDevices = resolve;
+    }),
+  );
+  fireEvent.click(screen.getByRole("radio", { name: /Start with this/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Connect Google Drive/ }),
+  );
+  await screen.findByRole("list", { name: "Workspace sync" });
+  expect(within(map).queryByText("Mac mini")).toBeNull();
+  expect(within(map).getByText("Checking…")).toBeTruthy();
+
+  resolveWorkspaceBDevices([computers()[0]!]);
+  expect(await within(map).findByText("Join from Settings there")).toBeTruthy();
+  expect(within(map).queryByText("Mac mini")).toBeNull();
+});
+
+test("connected sync reads settings once and reports a settings read failure", async () => {
+  api.status.mockResolvedValue(syncStatus());
+  show();
+  await screen.findByText("New tickets here are T-KQ1, T-KQ2…");
+  expect(api.settings).toHaveBeenCalledTimes(1);
+  cleanup();
+
+  api.settings.mockRejectedValue(hostFailure("settings unreadable"));
+  show();
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Couldn't read the sync settings");
 });

@@ -98,6 +98,17 @@ fn retained_files(
     if !directory.exists() {
         return Ok(());
     }
+    // An Undo moves a file from `quarantine` to `bytes` without the upload lock. Listing
+    // `quarantine` first, even before `directory` as the move can create `bytes`, may list
+    // the file twice but never misses it.
+    let quarantine = directory.join("quarantine");
+    match quarantine.symlink_metadata() {
+        Ok(metadata) if metadata.is_dir() => retained_files(root, &quarantine, files)?,
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        // The loop below passes over the folder, so a failed look would leave it out.
+        Err(error) => return Err(error.into()),
+    }
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
         let name = entry.file_name();
@@ -114,7 +125,9 @@ fn retained_files(
             )));
         }
         if kind.is_dir() {
-            retained_files(root, &entry.path(), files)?;
+            if name != "quarantine" {
+                retained_files(root, &entry.path(), files)?;
+            }
         } else {
             let relative = entry
                 .path()
@@ -126,6 +139,12 @@ fn retained_files(
             checked_path(&relative)?;
             files.push((relative, entry.path()));
         }
+    }
+    #[cfg(test)]
+    if (directory.ends_with("bytes") || directory.ends_with("quarantine"))
+        && let Some(run) = AFTER_FIRST_LOOK.take()
+    {
+        run();
     }
     Ok(())
 }
@@ -207,6 +226,9 @@ fn transfer_metered(
 #[cfg(test)]
 thread_local! {
     pub(crate) static INVENTORY_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Runs once, after the walk has listed the first `bytes` or `quarantine` folder it meets.
+    pub(crate) static AFTER_FIRST_LOOK: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
 }
 
 /// Capture paths without retaining file handles. The caller holds the upload lock.
@@ -297,7 +319,7 @@ pub(crate) fn retained_file_inventory(root: &Path) -> Result<Vec<(String, PathBu
 /// Points each file an Undo has restored since the inventory was captured at its new place.
 /// The caller holds the upload lock and the database writer barrier.
 pub(crate) fn follow_undo(files: &mut [(String, PathBuf)]) -> Result<(), Error> {
-    for (relative, source) in files {
+    for (relative, source) in files.iter_mut() {
         if relative.contains("/quarantine/") {
             let retained = open_retained(source, relative)?;
             if retained != *source {

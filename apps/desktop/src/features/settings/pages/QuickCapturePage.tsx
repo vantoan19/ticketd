@@ -301,13 +301,13 @@ export function QuickCapturePage({
         </SettingsList>
       </SettingsSection>
 
-      <SettingsSection title="Screen capture">
-        <SettingsList>
-          <SettingsRow
-            title="Screen Recording permission"
-            description="Required on macOS to capture windows and selected regions."
-            trailing={
-              permission.supported ? (
+      {permission.supported && (
+        <SettingsSection title="Screen capture">
+          <SettingsList>
+            <SettingsRow
+              title="Screen Recording permission"
+              description="Required on macOS to capture windows and selected regions."
+              trailing={
                 <div className="quick-capture-permission-controls">
                   {permission.status === "granted" && (
                     <StatusLabel tone="ready">
@@ -328,13 +328,11 @@ export function QuickCapturePage({
                     Open System Settings
                   </Button>
                 </div>
-              ) : (
-                <span className="quick-capture-shortcut-hint">macOS only</span>
-              )
-            }
-          />
-        </SettingsList>
-      </SettingsSection>
+              }
+            />
+          </SettingsList>
+        </SettingsSection>
+      )}
     </SettingsPage>
   );
 }

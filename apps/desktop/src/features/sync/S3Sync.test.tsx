@@ -124,7 +124,7 @@ test("choosing a Workspace in a bucket joins the one there by default, in the bu
   api.uploadWorkspace.mockResolvedValue(
     connected({ first_sync: { direction: "upload", done: 3, total: 23 } }),
   );
-  show();
+  const { container } = show();
   const join = await screen.findByRole("radio", {
     name: /Join “ticketd · web-app”/,
   });
@@ -133,6 +133,13 @@ test("choosing a Workspace in a bucket joins the one there by default, in the bu
   expect(screen.getByText("Signed in")).toBeTruthy();
   expect(screen.getByText(`${ARN} · team-ticketd`)).toBeTruthy();
   expect(screen.queryByText(/Drive/)).toBeNull();
+  // Replacement warning is shown once beside Join, not repeated in the tile.
+  expect(join.textContent).not.toContain("Replaces");
+  expect(
+    screen.getByText(
+      "Replaces the 17 tickets and 2 Documents on this computer. Backed up first.",
+    ),
+  ).toBeTruthy();
   // Starting a separate one is the person's choice, and says what it costs in the bucket.
   const separate = screen.getByRole("radio", {
     name: /Start a separate Workspace/,
@@ -151,6 +158,12 @@ test("choosing a Workspace in a bucket joins the one there by default, in the bu
   expect(
     screen.getByText("To “ticketd Workspace” in bucket team-ticketd"),
   ).toBeTruthy();
+  const map = container.querySelector(".sync-map") as HTMLElement;
+  expect(within(map).getByText("S3")).toBeTruthy();
+  expect(within(map).getByText("13%")).toBeTruthy();
+  expect(map.querySelector(".map-link")?.getAttribute("data-state")).toBe(
+    "out",
+  );
 });
 
 test("a bucket the check turns down says why, and is checked again once it is fixed", async () => {
@@ -263,26 +276,44 @@ test("another bucket is chosen by disconnecting, which deletes nothing", async (
   await waitFor(() => expect(api.disconnect).toHaveBeenCalled());
 });
 
-test("a synced bucket names the profile and sign-in, shows its address and opens the AWS console", async () => {
+test("a synced bucket names the storage, sign-in and address on the rail and opens the AWS console", async () => {
   api.status.mockResolvedValue(connected());
   api.openFolder.mockResolvedValue();
   show();
-  const status = await screen.findByRole("group", { name: "Sync status" });
-  expect(within(status).getByText("Synced")).toBeTruthy();
-  expect(status.textContent).toContain(`profile “work” · signed in as ${ARN}`);
-  expect(status.textContent).toContain(
-    "s3://team-ticketd/ticketd/ · readable files, not encrypted by ticketd.",
+  const rail = await screen.findByRole("list", { name: "Workspace sync" });
+  const stops = within(rail).getAllByRole("listitem");
+  expect(stops).toHaveLength(4);
+  expect(
+    await within(stops[0]!).findByText("New tickets here are T-KQ1, T-KQ2…"),
+  ).toBeTruthy();
+  expect(stops[1]?.textContent).toContain("S3");
+  expect(stops[1]?.textContent).toContain(`profile “work” · ${ARN}`);
+  expect(stops[1]?.textContent).not.toContain("null");
+  expect(
+    within(stops[1]!).getByRole("button", { name: "Disconnect…" }),
+  ).toBeTruthy();
+  expect(stops[2]?.textContent).toContain("ticketd Workspace");
+  expect(stops[2]?.textContent).toContain(
+    "s3://team-ticketd/ticketd/ · Readable files, not encrypted by ticketd.",
   );
+  expect(within(stops[3]!).getByText("In sync")).toBeTruthy();
   fireEvent.click(
-    await within(status).findByRole("button", { name: "Open in AWS console" }),
+    await within(stops[2]!).findByRole("button", {
+      name: "Open in AWS console",
+    }),
   );
   expect(api.openFolder).toHaveBeenCalled();
   expect(screen.queryByRole("button", { name: /Copy s3/ })).toBeNull();
-  // The computers, the options and Disconnect are the page's, as with Drive.
-  expect(
-    await screen.findByText("This computer · tickets T-KQ1, T-KQ2…"),
-  ).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Disconnect…" })).toBeTruthy();
+});
+
+test("a synced bucket without an account string shows only the profile name", async () => {
+  api.status.mockResolvedValue(connected({ account: null }));
+  show();
+  const rail = await screen.findByRole("list", { name: "Workspace sync" });
+  const storageStop = within(rail).getAllByRole("listitem")[1]!;
+  expect(storageStop.textContent).toContain("profile “work”");
+  expect(storageStop.textContent).not.toContain("null");
+  expect(storageStop.textContent).not.toContain("·");
 });
 
 test("another S3 service has no console, so its address is copied", async () => {
@@ -325,25 +356,27 @@ test("an ended AWS session is the status row, signed in again through the profil
     }),
   );
   show();
-  // The row itself, not a dialog and not a second box.
-  const row = await screen.findByRole("alert");
-  expect(row.textContent).toContain("Signed out");
-  expect(row.textContent).toContain(
+  // The stop itself, not a dialog and not a second box.
+  const alert = await screen.findByRole("alert");
+  const stop = alert.closest("li")!;
+  expect(alert.textContent).toContain("Signed out");
+  expect(alert.textContent).toContain(
     "The AWS CLI sign-in for profile “work” ended. 3 changes are saved here and upload after you sign in.",
   );
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull();
 
-  fireEvent.click(within(row).getByRole("button", { name: /^Sign in/ }));
+  fireEvent.click(within(stop).getByRole("button", { name: /^Sign in/ }));
   await waitFor(() => expect(api.recover).toHaveBeenCalled());
   // The sign-in waits for the browser; the button says so and cannot be pressed twice.
-  const waitingButton = await within(row).findByRole("button", {
+  const waitingButton = await within(stop).findByRole("button", {
     name: /Waiting for sign-in…/,
   });
   expect(waitingButton.getAttribute("aria-disabled")).toBe("true");
 
   finish(connected());
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(await screen.findByText("In sync")).toBeTruthy();
 });
 
 const SAID =
@@ -361,16 +394,17 @@ test("a profile that now reaches another service stops sync: Not syncing, the me
     syncStatus({ connection: "not_connected", account: null, folder: null }),
   );
   show();
-  const notice = await screen.findByRole("alert");
+  const alert = await screen.findByRole("alert");
+  const stop = alert.closest("li")!;
   // The sentence as the core wrote it, once, with no internal prefix.
-  expect(notice.textContent).toContain(SAID);
-  expect(notice.textContent).not.toMatch(/sync storage|storage:/i);
+  expect(alert.textContent).toContain(SAID);
+  expect(alert.textContent).not.toMatch(/sync storage|storage:/i);
   expect(document.body.textContent?.split(SAID).length).toBe(2);
   // The page does not claim a working connection.
-  expect(screen.queryByText("Synced")).toBeNull();
-  expect(within(notice).getByText("Not syncing")).toBeTruthy();
+  expect(screen.queryByText("In sync")).toBeNull();
+  expect(within(alert).getByText("Not syncing")).toBeTruthy();
   // The way out the message names is next to it, behind the usual confirmation.
-  fireEvent.click(within(notice).getByRole("button", { name: "Disconnect…" }));
+  fireEvent.click(within(stop).getByRole("button", { name: "Disconnect…" }));
   const dialog = await screen.findByRole("dialog");
   fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
   await waitFor(() => expect(api.disconnect).toHaveBeenCalled());
@@ -381,24 +415,22 @@ test("a stopped service can still be retried once the profile points back", asyn
   api.status.mockResolvedValue(stopped());
   api.recover.mockResolvedValue(connected());
   show();
-  const notice = await screen.findByRole("alert");
-  fireEvent.click(within(notice).getByRole("button", { name: "Retry" }));
+  const stop = (await screen.findByRole("alert")).closest("li")!;
+  fireEvent.click(within(stop).getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(api.recover).toHaveBeenCalled());
-  expect(await screen.findByText("Synced")).toBeTruthy();
+  expect(await screen.findByText("In sync")).toBeTruthy();
 });
 
-test("the status row agrees with the problem: Offline, not a green dot, and nothing above it moves", async () => {
+test("the status stop agrees with the problem: Offline, not a green state, and nothing above it moves", async () => {
   api.status.mockResolvedValue(
     connected({ state: "saved_locally", recovery: "offline" }),
   );
   show();
-  const row = await screen.findByRole("alert");
-  const label = row.querySelector('[data-slot="status-label"]')!;
-  expect(label.textContent).toBe("Offline");
-  expect(label.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe(
-    "neutral",
-  );
-  // One row says it: no separate notice repeats it.
+  const alert = await screen.findByRole("alert");
+  const stop = alert.closest("li")!;
+  expect(within(alert).getByText("Offline")).toBeTruthy();
+  expect(stop.getAttribute("data-state")).toBe("quiet");
+  // One stop says it: no separate notice repeats it.
   expect(screen.getAllByRole("alert")).toHaveLength(1);
 });
 
@@ -416,16 +448,17 @@ test("sync stopped for want of the aws program offers to choose it, then tries a
   api.recover.mockResolvedValue(connected());
   s3.chooseCli.mockResolvedValue(true);
   show();
-  const notice = await screen.findByRole("alert");
-  expect(notice.textContent).toContain(NO_CLI);
-  expect(notice.textContent).not.toMatch(/sync storage|storage:/i);
-  expect(screen.queryByText("Synced")).toBeNull();
+  const alert = await screen.findByRole("alert");
+  const stop = alert.closest("li")!;
+  expect(alert.textContent).toContain(NO_CLI);
+  expect(alert.textContent).not.toMatch(/sync storage|storage:/i);
+  expect(screen.queryByText("In sync")).toBeNull();
   fireEvent.click(
-    within(notice).getByRole("button", { name: "Choose the aws program…" }),
+    within(stop).getByRole("button", { name: "Choose the aws program…" }),
   );
   await waitFor(() => expect(s3.chooseCli).toHaveBeenCalled());
   await waitFor(() => expect(api.recover).toHaveBeenCalled());
-  expect(await screen.findByText("Synced")).toBeTruthy();
+  expect(await screen.findByText("In sync")).toBeTruthy();
 });
 
 test("sync stopped by an old aws program names its version and the one needed", async () => {
@@ -438,17 +471,17 @@ test("sync stopped by an old aws program names its version and the one needed", 
     }),
   );
   show();
-  const notice = await screen.findByRole("alert");
-  expect(notice.textContent).toContain(said);
-  expect(notice.textContent).not.toMatch(/aws-cli\//);
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain(said);
+  expect(alert.textContent).not.toMatch(/aws-cli\//);
 });
 
 test("a cancelled picker changes nothing, and a refused program says why", async () => {
   api.status.mockResolvedValue(noCli());
   s3.chooseCli.mockResolvedValueOnce(false);
   show();
-  const notice = await screen.findByRole("alert");
-  const choose = within(notice).getByRole("button", {
+  const stop = (await screen.findByRole("alert")).closest("li")!;
+  const choose = within(stop).getByRole("button", {
     name: "Choose the aws program…",
   });
   fireEvent.click(choose);

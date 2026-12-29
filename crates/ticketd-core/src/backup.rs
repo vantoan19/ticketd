@@ -530,6 +530,9 @@ fn save_snapshot_packed_inner(
         crate::backup_archive::follow_undo(&mut files)?;
         drop(barrier);
         let barrier_ms = crate::elapsed_ms(barrier_started);
+        // Undo can make both entries point at the same file. Sort after releasing writers.
+        files.sort_unstable();
+        files.dedup_by(|a, b| a.0 == b.0);
         // The copy saved before a migration is made while the migration holds the Workspace
         // exclusively (see `Workspace::open_within`).
         let copy_started = Instant::now();
@@ -805,6 +808,24 @@ mod tests {
 
     #[test]
     fn a_restore_point_includes_a_file_restored_by_undo_after_listing_and_restores_cleanly() {
+        restore_point_racing_undo(&AFTER_INVENTORY, false);
+    }
+
+    #[test]
+    fn a_file_restored_by_undo_between_the_two_looks_is_backed_up_once() {
+        restore_point_racing_undo(&crate::backup_archive::AFTER_FIRST_LOOK, false);
+    }
+
+    /// A restored Workspace has no `bytes` folder for a removed file, so Undo makes it.
+    #[test]
+    fn a_file_restored_into_a_new_folder_during_the_listing_is_backed_up_once() {
+        restore_point_racing_undo(&crate::backup_archive::AFTER_FIRST_LOOK, true);
+    }
+
+    type Hook = std::thread::LocalKey<Cell<Option<Box<dyn FnOnce()>>>>;
+
+    /// Makes a restore point while Undo restores a removed file at the moment `hook` runs.
+    fn restore_point_racing_undo(hook: &'static Hook, without_bytes_folder: bool) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("workspace.sqlite3");
         let mut workspace = Workspace::open(&path).unwrap();
@@ -819,10 +840,15 @@ mod tests {
         assert!(workspace.attachment(&file.id).unwrap().quarantined);
         let quarantine_path = crate::attachment_cleanup::quarantine_locator(&file.locator);
 
+        if without_bytes_folder {
+            let bytes = crate::backup_archive::attachment_root(&path).join(&file.locator);
+            std::fs::remove_dir(bytes.parent().unwrap()).unwrap();
+        }
+
         let mut writer = Workspace::open(&path).unwrap();
         writer.connection.busy_timeout(Duration::ZERO).unwrap();
         let body = format!("[Report]({})", writer.attachment_uri(&file.id).unwrap());
-        AFTER_INVENTORY.set(Some(Box::new(move || {
+        hook.set(Some(Box::new(move || {
             writer
                 .retain_draft(&crate::DraftRetention {
                     owner: "editor-history".into(),
@@ -835,10 +861,7 @@ mod tests {
         })));
 
         let point = workspace.save_daily_restore_point().unwrap().unwrap();
-        assert!(
-            AFTER_INVENTORY.take().is_none(),
-            "undo did not run after listing"
-        );
+        assert!(hook.take().is_none(), "undo did not run during the backup");
         assert_eq!(point.problem, None);
 
         let snapshot = Connection::open(&point.path).unwrap();
@@ -849,15 +872,11 @@ mod tests {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        assert!(
-            archived_paths.contains(&file.locator),
-            "expected {} in {archived_paths:?}",
-            file.locator
-        );
-        assert!(
-            !archived_paths.contains(&quarantine_path),
-            "unexpected {quarantine_path} in {archived_paths:?}"
-        );
+        let report: Vec<&String> = archived_paths
+            .iter()
+            .filter(|path| path.ends_with("/report.txt"))
+            .collect();
+        assert_eq!(report, [&file.locator]);
         drop(snapshot);
         drop(workspace);
 
