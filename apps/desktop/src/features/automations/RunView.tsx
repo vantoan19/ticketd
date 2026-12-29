@@ -496,20 +496,18 @@ export function RunView({
       {run?.automation_deleted && !active && (
         <p className="run-note">Its Automation was deleted.</p>
       )}
-      {failure && !review && (
-        <FailureAlert
-          failure={failure}
-          size="compact"
-          className="run-failure"
-        />
-      )}
-      {run?.chat_save?.kind === "failed" && (
+      {((failure && !review) || run?.chat_save?.kind === "failed") && (
         <div className="run-failure">
-          <Alert size="compact" tone="error">
-            <AlertDescription>
-              Chat storage failed. {run.chat_save.detail}
-            </AlertDescription>
-          </Alert>
+          {failure && !review && (
+            <FailureAlert failure={failure} size="compact" />
+          )}
+          {run?.chat_save?.kind === "failed" && (
+            <Alert size="compact" tone="error">
+              <AlertDescription>
+                Chat storage failed. {run.chat_save.detail}
+              </AlertDescription>
+            </Alert>
+          )}
         </div>
       )}
       {/* A live region and no more: focus stays where the person left it. */}
