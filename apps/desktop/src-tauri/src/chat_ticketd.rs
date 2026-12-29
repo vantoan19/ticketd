@@ -20,6 +20,27 @@ pub struct Call {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recovery: Option<ConnectorRecovery>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<ConnectorChangeReceiptView>,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConnectorChangeReceiptView {
+    summary: ticketd_core::connector_calls::ConnectorCallSummary,
+    approved_input: Option<crate::chat_view::ConnectorApprovalView>,
+    allowed_at: Option<String>,
+}
+
+impl From<ticketd_core::connector_calls::ConnectorChangeReceipt> for ConnectorChangeReceiptView {
+    fn from(receipt: ticketd_core::connector_calls::ConnectorChangeReceipt) -> Self {
+        Self {
+            summary: receipt.summary,
+            approved_input: receipt.approved_input.map(Into::into),
+            allowed_at: receipt.allowed_at,
+        }
+    }
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -87,6 +108,7 @@ fn call(verb: &'static str, words: Vec<Word>) -> Option<Call> {
         words,
         connector: None,
         recovery: None,
+        receipt: None,
     })
 }
 
@@ -110,6 +132,7 @@ pub fn connector_call(step: ticketd_core::connector_calls::CallStep, change: boo
         },
         words: vec![text(&step.target), text("in"), text(name)],
         connector: Some(step.connector),
+        receipt: None,
         recovery: step.recovery.map(|recovery| match recovery {
             ticketd_core::connector_calls::ReadRecovery::Connect => ConnectorRecovery::Connect,
             ticketd_core::connector_calls::ReadRecovery::SignInAgain => {
@@ -328,6 +351,7 @@ pub fn sentences_with_output(calls: &[Vec<String>], output: Option<&str>) -> Opt
                     verb: "run",
                     connector: None,
                     recovery: None,
+                    receipt: None,
                     words: vec![code(&ticketd_chat_host::step_kind::ticketd_command(args))],
                 })
         })

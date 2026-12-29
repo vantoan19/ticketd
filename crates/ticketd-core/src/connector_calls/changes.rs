@@ -290,11 +290,12 @@ impl Workspace {
                 return Ok(false);
             }
             let id = call.id.to_string();
+            let approved_input = serde_json::to_string(approval)?;
             let approved: bool = db.query_row(
                 "SELECT EXISTS (SELECT 1 FROM chat_interactions WHERE id = ?1
                   AND chat_id = ?2 AND kind = 'connector_approval'
                   AND state = 'answered' AND response = 'allow' AND reason = ?3)",
-                params![approval.interaction_id(), call.owner.chat_id, serde_json::to_string(approval)?],
+                params![approval.interaction_id(), call.owner.chat_id, approved_input],
                 |row| row.get(0),
             )?;
             if approval.call_id != call.id || !approved {
@@ -305,12 +306,12 @@ impl Workspace {
                 return Ok(false);
             }
             Ok(db.execute(
-                &format!("UPDATE connector_calls SET state = 'sending', sent_at = {NOW}
+                &format!("UPDATE connector_calls SET state = 'sending', sent_at = {NOW}, approved_input = ?8
                           WHERE id = ?1 AND generation = ?2 AND fingerprint = ?3 AND state = 'waiting'
                             AND chat_id = ?4 AND run_id IS ?5 AND connector = ?6 AND place = ?7
                             AND EXISTS(SELECT 1 FROM chats WHERE id = ?4 AND NOT trashed)"),
                 params![id, call.owner.generation, call.fingerprint, call.owner.chat_id,
-                    call.owner.run_id, call.connector, call.place],
+                    call.owner.run_id, call.connector, call.place, approved_input],
             )? == 1)
         })
     }
