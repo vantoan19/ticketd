@@ -410,6 +410,24 @@ fn review_deferrals_and_dismissals_travel_with_the_current_review_only() {
             .as_deref(),
         Some(tomorrow)
     );
+    assert!(matches!(
+        devices.workspaces[0].set_reviews_dismissed(std::slice::from_ref(&cycle.id), false),
+        Err(ticketd_core::Error::TodayUndoChanged)
+    ));
+    assert!(matches!(
+        devices.workspaces[0].undo_reviews_deferred(
+            std::slice::from_ref(&cycle.id),
+            "2026-12-31".parse().unwrap(),
+        ),
+        Err(ticketd_core::Error::TodayUndoChanged)
+    ));
+    assert_eq!(
+        review(&devices.workspaces[0])
+            .unwrap()
+            .deferred_until
+            .as_deref(),
+        Some(tomorrow)
+    );
 
     devices.workspaces[0]
         .set_reviews_dismissed(std::slice::from_ref(&cycle.id), true)
