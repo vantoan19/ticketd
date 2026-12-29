@@ -138,7 +138,11 @@ export function ConnectorDetails({
                 (onShareLinear ?? onReconnect)(event.currentTarget)
               }
             >
-              {onShareLinear ? "Let agents use it" : reconnect ? "Sign in again" : "Connect"}
+              {onShareLinear
+                ? "Let agents use it"
+                : reconnect
+                  ? "Sign in again"
+                  : "Connect"}
             </Button>
           )
         )
@@ -197,7 +201,13 @@ export function ConnectorDetails({
           ) : (
             <SettingsRow
               title="Sign-in method"
-              description={disconnected && onShareLinear ? "The sign-in your tickets use" : connector.uses_browser ? "Browser" : "API key"}
+              description={
+                disconnected && onShareLinear
+                  ? "The sign-in your tickets use"
+                  : connector.uses_browser
+                    ? "Browser"
+                    : "API key"
+              }
             />
           )}
           {connector.host && (

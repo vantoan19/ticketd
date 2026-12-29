@@ -254,7 +254,11 @@ export const SEARCH_INPUT_ID = "settings-search-input";
  * because no section id has one: `agent-skills` is a section of its own.
  */
 export type SettingsPageId =
-  SettingsSectionId | "search" | "plugin-linear" | `source-${string}` | `agent:${string}`;
+  | SettingsSectionId
+  | "search"
+  | "plugin-linear"
+  | `source-${string}`
+  | `agent:${string}`;
 
 /** The page id of an agent opened in place. */
 export function agentPageId(harnessId: string): SettingsPageId {

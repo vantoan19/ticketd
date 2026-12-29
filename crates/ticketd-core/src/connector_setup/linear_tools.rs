@@ -15,7 +15,9 @@ pub struct LinearChangeTool {
 
 impl LinearChangeTool {
     pub fn supports(&self, input: &serde_json::Value) -> bool {
-        let Some(properties) = input.get("properties").and_then(serde_json::Value::as_object)
+        let Some(properties) = input
+            .get("properties")
+            .and_then(serde_json::Value::as_object)
         else {
             return false;
         };

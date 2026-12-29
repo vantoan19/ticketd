@@ -29,13 +29,14 @@ use crate::{
 fn list_plugin_connectors(
     sources: State<'_, SourceRegistry>,
     github: State<'_, GithubReadinessChecks>,
-) -> Result<Vec<PluginConnector>, BridgeFailure> {
-    let (linear, notion, atlassian) = {
+) -> Result<Vec<ConnectorDirectoryEntry>, BridgeFailure> {
+    let (linear, notion, atlassian, linear_sources) = {
         let workspace = open_workspace()?;
         (
             workspace.plugin_connector(PluginConnectorId::Linear)?,
             workspace.plugin_connector(PluginConnectorId::Notion)?,
             workspace.plugin_connector(PluginConnectorId::Atlassian)?,
+            workspace.linear_source_sign_in_choices(&sources)?,
         )
     };
     let engine = sources.engine().map_err(ticketd_core::Error::from)?;
@@ -55,7 +56,25 @@ fn list_plugin_connectors(
         connectors.push(development);
         connectors
     };
-    Ok(connectors)
+    Ok(connectors
+        .into_iter()
+        .map(|connector| ConnectorDirectoryEntry {
+            linear_sources: if connector.id == PluginConnectorId::Linear {
+                linear_sources.clone()
+            } else {
+                Vec::new()
+            },
+            connector,
+        })
+        .collect())
+}
+
+#[derive(Serialize)]
+struct ConnectorDirectoryEntry {
+    #[serde(flatten)]
+    connector: PluginConnector,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    linear_sources: Vec<LinearSourceChoice>,
 }
 
 #[tauri::command]
@@ -100,13 +119,6 @@ async fn connect_plugin_connector(
     blocking(move || open_workspace()?.complete_plugin_connector_sign_in(checked))
         .await?
         .map_err(Into::into)
-}
-
-#[tauri::command]
-fn list_linear_source_sign_ins(
-    sources: State<'_, SourceRegistry>,
-) -> Result<Vec<LinearSourceChoice>, BridgeFailure> {
-    Ok(open_workspace()?.linear_source_sign_in_choices(&sources)?)
 }
 
 #[tauri::command]
@@ -344,7 +356,6 @@ command_family![
     choose_connector_tool_settings: blocking,
     list_recent_connector_calls: blocking,
     connect_plugin_connector,
-    list_linear_source_sign_ins: blocking,
     share_linear_source_sign_in,
     disconnect_plugin_connector: blocking,
     prepare_plugin_connector_browser,
