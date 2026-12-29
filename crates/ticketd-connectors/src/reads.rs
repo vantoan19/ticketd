@@ -10,6 +10,7 @@ use policy::{ReadPolicy, blocked_tool, changed_tool, unanswered};
 #[cfg(debug_assertions)]
 pub mod development;
 pub mod linear;
+mod notion;
 pub mod remote;
 
 use std::borrow::Cow;
