@@ -4265,7 +4265,10 @@ test("a turn whose only work started background tasks keeps its work line, with 
   // Opened, the Step still shows as itself, not behind a "Ran 1 command" row.
   fireEvent.click(summary);
   expect(button(/^Background task, completed/)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /^Ran 1 command/ })).toBeNull();
+  const work = screen.getByRole("group", { name: "Ran 1 command" });
+  expect(
+    within(work).queryByRole("button", { name: /^Ran 1 command/ }),
+  ).toBeNull();
 });
 
 test("a finished turn with only an answer reads straight through to the reply actions and time", async () => {
@@ -4460,7 +4463,7 @@ test("a finished turn folds under one row, its final response outside, and opens
       inTurn(reply("r1", "The limiter is in.")),
     ]),
   );
-  const row = button("Read 1 file and ran 1 command 1 failed");
+  const row = button("Edited 1 file and ran 1 command · 1 failed");
   expect(row.getAttribute("aria-expanded")).toBe("false");
   // Result first: the answer is outside the fold, the work inside it.
   expect(conversation().getByText("The limiter is in.")).toBeTruthy();
@@ -4468,7 +4471,7 @@ test("a finished turn folds under one row, its final response outside, and opens
   fireEvent.click(row);
   expect(row.getAttribute("aria-expanded")).toBe("true");
   const body = screen.getByRole("group", {
-    name: "Read 1 file and ran 1 command 1 failed",
+    name: "Edited 1 file and ran 1 command · 1 failed",
   });
   expect(row.getAttribute("aria-controls")).toBe(body.id);
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
@@ -4495,7 +4498,7 @@ test("a finished turn folds under one row, its final response outside, and opens
   // Your toggle wins: closing hides the work again.
   fireEvent.click(row);
   expect(
-    screen.queryByRole("group", { name: /Read 1 file and ran 1 command/ }),
+    screen.queryByRole("group", { name: /Edited 1 file and ran 1 command/ }),
   ).toBeNull();
 });
 
@@ -4694,7 +4697,7 @@ test("what the agent changed in ticketd is a step row, verb first", async () => 
       }),
     ]),
   );
-  fireEvent.click(button("Changed T-12"));
+  fireEvent.click(await screen.findByRole("button", { name: "Changed T-12" }));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
   const body = screen.getByRole("group", { name: "Changed T-12" });
   expect(body.textContent).toContain("Moved T-12 to In review");
@@ -4835,14 +4838,14 @@ test("more keeps the turn's fold open with all record changes revealed when alre
       }),
     ]),
   );
-  fireEvent.click(button("Changed 2 records"));
+  fireEvent.click(button("Changed 3 records"));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
   expect(
-    screen.getByRole("group", { name: "Changed 2 records" }).textContent,
+    screen.getByRole("group", { name: "Changed 3 records" }).textContent,
   ).toContain("Created the Document Reset email copy");
   fireEvent.click(button("1 more"));
   expect(
-    screen.getByRole("group", { name: "Changed 2 records" }).textContent,
+    screen.getByRole("group", { name: "Changed 3 records" }).textContent,
   ).toContain("Created the Document Reset email copy");
 });
 
@@ -4975,7 +4978,7 @@ test("opening a row at the bottom keeps following; only scrolling up stops it", 
     ]),
   );
   const jump = document.querySelector<HTMLElement>(".chat-jump")!;
-  fireEvent.click(button("Read 1 file"));
+  fireEvent.click(button("Ran 1 command · 1 failed"));
   expect(jump.hasAttribute("inert")).toBe(true);
 });
 
@@ -8149,13 +8152,13 @@ test("a finished turn opens directly to its notes and steps at one level", async
     ]),
   );
   expect(screen.queryByText("Reading the limiter first.")).toBeNull();
-  fireEvent.click(button("Read 1 file and ran 2 commands 1 failed"));
+  fireEvent.click(button("Read 1 file and ran 2 commands · 1 failed"));
   expect(conversation().getByText("Reading the limiter first.")).toBeTruthy();
   expect(conversation().getByText("Checking the tests.")).toBeTruthy();
   // Flat 1-level disclosure: no nested stretch rows inside Worked for ...
   expect(stretchRows()).toEqual([]);
   const body = screen.getByRole("group", {
-    name: "Read 1 file and ran 2 commands 1 failed",
+    name: "Read 1 file and ran 2 commands · 1 failed",
   });
   expect(button("Ran npm test")).toBeTruthy();
   expect(button("Run npm run lint, Failed")).toBeTruthy();
@@ -8207,7 +8210,12 @@ test("a finished turn with an Explored row reveals it on one click and expands i
   );
   fireEvent.click(button("Explored 1 file · 1 search"));
   expect(stretchRows()).toEqual([]);
-  fireEvent.click(button("Explored 1 file · 1 search"));
+  const work = screen.getByRole("group", {
+    name: "Explored 1 file · 1 search",
+  });
+  fireEvent.click(
+    within(work).getByRole("button", { name: "Explored 1 file · 1 search" }),
+  );
   // The files are right there; the same words are not said a second time.
   expect(button("Open src/auth/limiter.ts")).toBeTruthy();
   expect(screen.getAllByText("Explored 1 file · 1 search")).toHaveLength(1);

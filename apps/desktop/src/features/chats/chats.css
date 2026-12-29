@@ -1180,6 +1180,11 @@
 .chat-turn-steps {
   white-space: nowrap;
 }
+@media (hover: hover) {
+  .chat-turn-unit:not(:hover, :focus-within) .chat-turn-time {
+    opacity: 0;
+  }
+}
 .chat-turn-time {
   flex: none;
   margin-left: auto;
@@ -1234,6 +1239,9 @@
   padding: 4px 12px;
   padding-inline-end: var(--chat-overhang);
 }
+.chat-turnpart[data-fold] {
+  margin-block: -8px;
+}
 .chat-turnpart:focus-within {
   content-visibility: visible;
 }
@@ -1265,6 +1273,9 @@
 }
 .chat-stretch-row {
   align-self: flex-start;
+}
+.chat-current-steps {
+  margin-block-start: 10px;
 }
 .chat-stretch-steps {
   padding-left: 16px;
@@ -2813,7 +2824,7 @@ button.web-source-pill {
   margin: 0 auto;
 }
 .chat-new h2 {
-  margin-bottom: 8px;
+  margin: 0;
   text-wrap: balance;
 }
 /* Worktree adds a third trailing control. Give the harness its own line if

@@ -127,9 +127,6 @@ div.chat-file-main .chat-file-path {
 .chat-pane .chat-col {
   background: var(--surface);
 }
-.chat-pane .chat-you {
-  border-radius: var(--radius-panel);
-}
 .chat-pane .chat-you :not(pre) > code.inline-code,
 .chat-pane .chat-you code.inline-code {
   font-family: var(--font-mono);
@@ -151,8 +148,7 @@ div.chat-file-main .chat-file-path {
   font-size: var(--text-body);
   line-height: var(--text-body-line);
 }
-.chat-pane .chat-steps,
-.chat-pane .chat-fold {
+.chat-pane .chat-steps {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   font-weight: 400;

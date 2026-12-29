@@ -1744,7 +1744,16 @@ function StretchView({
 }) {
   const prefix = `${chatId}:stretch:`;
   const stretchKey = prefix + stretch.key;
-  const members = stretch.rows.flatMap((row) =>
+  const current = stretch.ongoing
+    ? stretch.rows.findIndex(
+        (row) => row.kind === "step" && row.step.state === "running",
+      )
+    : -1;
+  const foldingLive = current > 1 && !always;
+  const previous = foldingLive ? stretch.rows.slice(0, current) : stretch.rows;
+  const label = foldingLive ? stretchWords(previous) : stretch.label;
+  const [summary, failures] = label.split(/ · (?=\d+ failed$)/);
+  const members = previous.flatMap((row) =>
     row.kind === "step" ? (row.step.sourceKeys ?? [row.key]) : [row.key],
   );
   const [toggled, setToggled] = useState(() => savedToggle(prefix, members));
@@ -1763,7 +1772,7 @@ function StretchView({
   const kept = useKeptOpen(!stretch.ongoing, part, inView);
   // Shown bare (steps only) while it is the work going on, or kept after it ends in
   // view, so the row does not appear above steps someone is reading.
-  const bare = always || (toggled === undefined && kept);
+  const bare = always || (!foldingLive && toggled === undefined && kept);
   const open = bare || (toggled ?? defaultOpen) || found;
   const toggle = () => {
     toggles.set(stretchKey, !open);
@@ -1778,22 +1787,21 @@ function StretchView({
   const only = stretch.rows.length === 1 ? stretch.rows[0] : undefined;
   const explored =
     only?.kind === "step" && only.step.explored ? only.step : undefined;
-  const current = beforeCurrent
-    ? stretch.rows.findIndex(
-        (row) => row.kind === "step" && row.step.state === "running",
-      )
-    : -1;
-  const rows = stretch.rows.map((row, index) => (
+  const renderRow = (row: TurnRow) => (
+    <Row
+      key={row.key}
+      row={row}
+      harness={harness}
+      readOnly={readOnly}
+      actions={actions}
+      live={live}
+      hideAuthor={hideAuthor}
+    />
+  );
+  const rows = previous.map((row, index) => (
     <Fragment key={row.key}>
-      {index === current && beforeCurrent}
-      <Row
-        row={row}
-        harness={harness}
-        readOnly={readOnly}
-        actions={actions}
-        live={live}
-        hideAuthor={hideAuthor}
-      />
+      {!foldingLive && index === current && beforeCurrent}
+      {renderRow(row)}
     </Fragment>
   ));
   return (
@@ -1809,7 +1817,8 @@ function StretchView({
           aria-controls={open ? bodyId : undefined}
           onClick={toggle}
         >
-          <span>{stretch.label}</span>
+          <span>{summary}</span>
+          {failures && <span className="chat-turn-failed"> · {failures}</span>}
           {open ? (
             <ChevronDown size={14} aria-hidden />
           ) : (
@@ -1838,6 +1847,12 @@ function StretchView({
             )}
           </div>
         ))}
+      {foldingLive && (
+        <div className="chat-turn-rows chat-current-steps">
+          {beforeCurrent}
+          {stretch.rows.slice(current).map(renderRow)}
+        </div>
+      )}
     </div>
   );
 }
@@ -2112,12 +2127,7 @@ const TurnView = memo(function TurnView({
           live={rowLive}
           // A stretch of only still-running background task Steps has nothing to summarise;
           // finished turns fold at one level behind the turn's summary line.
-          open={
-            showFoldButton ||
-            block.ongoing ||
-            turn.unconfirmed ||
-            block.rows.every(keeps)
-          }
+          open={showFoldButton || turn.unconfirmed || block.rows.every(keeps)}
           defaultOpen={density === "verbose"}
           hideAuthor={summaryLineShowsAuthor}
           revealed={revealed}
@@ -2256,6 +2266,8 @@ const TurnView = memo(function TurnView({
       : "";
   const [summaryDescription, failedSteps] =
     workLabel.split(/ · (?=\d+ failed$)/);
+  const failedCount =
+    (failedSteps ? Number.parseInt(failedSteps, 10) : 0) + failedSubAgentCount;
   const showsDescription = Boolean(
     summaryDescription && summaryDescription !== "Worked",
   );
@@ -2314,12 +2326,10 @@ const TurnView = memo(function TurnView({
                   {showsDescription ? (
                     <>
                       <span>{summaryDescription}</span>
-                      {failedSteps && (
-                        <span className="chat-turn-failed">{failedSteps}</span>
-                      )}
-                      {failedSubAgentCount > 0 && (
+                      {failedCount > 0 && (
                         <span className="chat-turn-failed">
-                          {failedSubAgentCount} failed
+                          {" · "}
+                          {failedCount} failed
                         </span>
                       )}
                     </>

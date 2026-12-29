@@ -128,7 +128,7 @@ test("reasoning reads how long it took and opens its text; one without text leav
     ],
   });
   // Reasoning folds with the turn's steps at one level under Worked.
-  fireEvent.click(screen.getByRole("button", { name: /Worked/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Planned" }));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
   const row = screen.getByRole("button", {
     name: "Show reasoning, thought for 12 seconds",
@@ -1707,13 +1707,15 @@ test("finished turn summary line uses harness name, counts failed sub-agents in 
     });
 
     const foldBtn = screen.getByRole("button", {
-      name: "Antigravity · Worked for 4m 12s · 4 steps · 4 sub-agents · 1 failed",
+      name: "Read 1 file, ran 2 commands and changed T-UB956 · 2 failed",
     });
     expect(foldBtn.getAttribute("aria-expanded")).toBe("false");
-    expect(foldBtn.textContent).not.toContain("Claude Code");
-    expect(foldBtn.querySelector(".chat-turn-failed")?.textContent).toBe(
-      "1 failed",
+    expect(foldBtn.getAttribute("aria-description")).toBe(
+      "Antigravity · Worked for 4m 12s · 4 steps · 4 sub-agents",
     );
+    expect(
+      foldBtn.querySelector(".chat-turn-failed")?.textContent?.trim(),
+    ).toBe("· 2 failed");
     expect(chatsRoles).toMatch(
       /\.chat-turn-failed\s*\{[^}]*color:\s*var\(--error-foreground\)/,
     );
