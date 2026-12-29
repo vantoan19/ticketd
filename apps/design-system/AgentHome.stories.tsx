@@ -1,38 +1,55 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, within } from "storybook/test";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { ChatClientContext } from "@/features/chats/client";
 import { createMockChatClient } from "@/features/chats/mock-client";
 import { NewChat } from "@/features/chats/NewChat";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import "@/features/chats/chats.css";
 
 function AgentHome({ name }: { name: string }) {
   const [client] = useState(() => createMockChatClient());
+  useLayoutEffect(() => {
+    mockIPC((command) => {
+      if (command === "preview_chat_workflow_guide")
+        return {
+          guide: null,
+          source: { kind: "workspace" },
+          workspace_guide_title: null,
+          project: null,
+        };
+      throw new Error("This example uses a local Chat fixture.");
+    });
+    return () => clearMocks();
+  }, []);
   return (
-    <ChatClientContext value={client}>
-      <div className="flex h-dvh min-h-0">
-        <NewChat
-          expanded={false}
-          single={false}
-          resting
-          onExpand={() => {}}
-          onReturn={() => {}}
-          onClose={() => {}}
-          onCreated={() => {}}
-          home={{
-            agentId: "example-agent",
-            avatar: "owl",
-            name,
-            handle: "planner",
-            description:
-              "Turns a goal into small tickets and puts them in order.",
-            replaces: null,
-            harness: "claude-code",
-            model: "default",
-          }}
-        />
-      </div>
-    </ChatClientContext>
+    <TestReads>
+      <ChatClientContext value={client}>
+        <div className="flex h-dvh min-h-0">
+          <NewChat
+            expanded={false}
+            single={false}
+            resting
+            onExpand={() => {}}
+            onReturn={() => {}}
+            onClose={() => {}}
+            onCreated={() => {}}
+            home={{
+              agentId: "example-agent",
+              avatar: "owl",
+              name,
+              handle: "planner",
+              description:
+                "Turns a goal into small tickets and puts them in order.",
+              replaces: null,
+              harness: "claude-code",
+              model: "default",
+            }}
+          />
+        </div>
+      </ChatClientContext>
+    </TestReads>
   );
 }
 
