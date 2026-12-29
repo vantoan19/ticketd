@@ -2312,7 +2312,7 @@ impl Chats {
             let live = live.get(&chat.id).cloned().unwrap_or_else(ChatLive::idle);
             let mut summary = self.summary(workspace, chat, projects, &live, Some(tickets))?;
             summary.today_todo_id = today.get(&chat.id).map(|(row, _)| row.clone());
-            today::hide_answer_for_finished_todo(workspace, &mut summary)?;
+            today::hide_unavailable_today_answer(workspace, &mut summary)?;
             summaries.push(summary);
         }
         Ok(summaries)

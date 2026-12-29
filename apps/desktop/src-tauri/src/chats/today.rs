@@ -188,12 +188,12 @@ fn chat_tickets(chat: &super::Summary) -> impl Iterator<Item = &str> {
         .chain(chat.first_ticket.as_deref())
 }
 
-pub(super) fn hide_answer_for_finished_todo(
+pub(super) fn hide_unavailable_today_answer(
     workspace: &Workspace,
     chat: &mut super::Summary,
 ) -> Outcome<()> {
     if let (Some(row), Some(answer)) = (&chat.today_todo_id, &chat.today_answer)
-        && !workspace.today_reply_pending(row, &answer.ended_at)?
+        && !workspace.today_reply_available(row, &answer.ended_at)?
     {
         chat.today_answer = None;
     }
@@ -309,7 +309,7 @@ pub(super) fn inbox_badges(
             continue;
         }
         if let Some(todo) = &row.today_todo_id
-            && !workspace.today_reply_pending(todo, &answer.ended_at)?
+            && !workspace.today_reply_available(todo, &answer.ended_at)?
         {
             continue;
         }

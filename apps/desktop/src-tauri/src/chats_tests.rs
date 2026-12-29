@@ -11649,6 +11649,111 @@ async fn today_settles_a_delegated_answer_and_releases_it_when_the_chat_goes_to_
 }
 
 #[tokio::test(start_paused = true)]
+async fn today_preserves_the_reply_in_a_stale_closed_ticket_summary() {
+    use ticketd_core::{
+        Status, TicketPatch, WriteRequest,
+        today::{TodayAction, TodayBucket, TodayTarget},
+    };
+    let f = Fixture::new().await;
+    let (ticket, agent) = assigned_ticket(&f);
+    let input = today_start(
+        &f,
+        TodayTarget::ticket(&ticket.reference),
+        None,
+        today::Recipient::Agent { id: agent },
+    );
+    let started = f.chats.give_today(input).await.unwrap();
+    settle().await;
+    f.end_turn().await;
+    let (overview, rows, trashed) = f.chats.overview_digest().unwrap();
+    assert_eq!(overview.tray_attention, Some(1));
+    f.chats.settle_today_delegations(&rows, &trashed);
+    let change_status = |status| {
+        f.core()
+            .change_ticket(
+                &ticket.reference,
+                TicketPatch {
+                    status: Some(status),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    };
+    let answer = |rows: &[Summary]| {
+        rows.iter()
+            .find(|chat| chat.id == started.chat_id)
+            .unwrap()
+            .today_answer
+            .as_ref()
+            .map(|answer| answer.turn.clone())
+    };
+
+    change_status(Status::Done);
+    let closed = f.chats.overview().unwrap();
+    let stale = f.chats.list_attention().unwrap().active;
+    assert_eq!(closed.tray_attention, Some(0));
+    let stale_answer = answer(&stale);
+    assert!(stale_answer.is_some());
+    change_status(Status::Todo);
+    let reopened = f.chats.overview().unwrap();
+    let current = f.chats.list_attention().unwrap().active;
+    assert_eq!(reopened.tray_attention, Some(1));
+    assert_eq!(answer(&current), stale_answer);
+    let today = f.core().today_day(chrono::Local::now()).unwrap();
+    let set_tick = |day, undo| {
+        f.core()
+            .write(
+                None,
+                WriteRequest::Today {
+                    action: TodayAction::Done {
+                        row: started.row.clone(),
+                        day: Some(TodayBucket::Date(day)),
+                        undo,
+                    },
+                },
+            )
+            .unwrap();
+    };
+
+    change_status(Status::Done);
+    let tomorrow = f
+        .core()
+        .today_day(chrono::Local::now() + chrono::TimeDelta::days(1))
+        .unwrap();
+    change_status(Status::Todo);
+    let past = f.chats.overview().unwrap();
+    let summaries = f.chats.list_attention().unwrap().active;
+    assert_eq!(past.tray_attention, Some(0));
+    assert!(answer(&summaries).is_none());
+
+    set_tick(today, true);
+    set_tick(tomorrow, false);
+    change_status(Status::Done);
+    let personally_ticked = f.chats.list_attention().unwrap().active;
+    assert!(answer(&personally_ticked).is_none());
+    change_status(Status::Todo);
+    let personally_ticked = f.chats.list_attention().unwrap().active;
+    assert!(answer(&personally_ticked).is_none());
+    set_tick(tomorrow, true);
+    let unticked = f.chats.list_attention().unwrap().active;
+    assert_eq!(answer(&unticked), stale_answer);
+    f.core()
+        .write(
+            None,
+            WriteRequest::Today {
+                action: TodayAction::Remove {
+                    row: started.row.clone(),
+                },
+            },
+        )
+        .unwrap();
+    let removed = f.chats.overview().unwrap();
+    let summaries = f.chats.list_attention().unwrap().active;
+    assert_eq!(removed.tray_attention, Some(0));
+    assert!(answer(&summaries).is_none());
+}
+
+#[tokio::test(start_paused = true)]
 async fn inbox_badges_replace_an_overlapping_review_with_each_waiting_agent() {
     let f = Fixture::new().await;
     let id = f.chat().await;
