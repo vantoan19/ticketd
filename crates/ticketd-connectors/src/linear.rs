@@ -66,7 +66,9 @@ impl Linear {
                 SignInError::Unavailable | SignInError::RateLimited => {
                     BrowserSignInError::Unavailable
                 }
-                _ => BrowserSignInError::UnexpectedReply,
+                SignInError::InvalidKey | SignInError::UnexpectedReply => {
+                    BrowserSignInError::UnexpectedReply
+                }
             })?;
         pending.check(MCP, grant, tools)
     }
