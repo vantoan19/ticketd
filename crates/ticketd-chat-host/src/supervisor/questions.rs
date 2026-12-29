@@ -1,6 +1,8 @@
 use super::*;
 use ticketd_core::connector_calls::ConnectorApproval;
 
+const MAX_OPEN_QUESTIONS: usize = 8;
+
 pub(super) enum RequestSource {
     Harness {
         generation: RuntimeGeneration,
@@ -50,13 +52,17 @@ impl Supervisor {
         approval: ConnectorApproval,
         reply: Reply<ApprovalDecision>,
     ) {
+        self.expire_stopped_questions();
         if self.unattended.is_some()
             || admission.identity().run_id.is_some()
             || admission.identity().chat_id != self.chat_id
             || admission.with_original_stops(|| ()).is_err()
-            || self.interactions.len() >= 8
         {
             let _ = reply.send(Err(HostError::InteractionExpired));
+            return;
+        }
+        if self.interactions.len() >= MAX_OPEN_QUESTIONS {
+            let _ = reply.send(Err(HostError::QuestionQueueFull));
             return;
         }
         let id = approval.interaction_id();
@@ -288,6 +294,10 @@ impl Supervisor {
                 };
                 format!("choice:{}", option.label)
             }
+            InteractionAnswer::Refuse(_) => {
+                let _ = reply.send(Err(HostError::InteractionExpired));
+                return;
+            }
             InteractionAnswer::Answers(answers) => answers
                 .iter()
                 .map(|answer| answer.values.join(", "))
@@ -329,6 +339,22 @@ impl Supervisor {
         request: InteractionRequest,
         mut observations: Vec<ChatObservation>,
     ) {
+        self.expire_stopped_questions();
+        if self.interactions.len() >= MAX_OPEN_QUESTIONS {
+            self.record(observations);
+            if let Some(runtime) = &self.runtime {
+                let handle = runtime.handle.clone();
+                let response = InteractionResponse {
+                    generation,
+                    request: request.request,
+                    answer: InteractionAnswer::Refuse(HostError::QuestionQueueFull.to_string()),
+                };
+                tokio::spawn(async move {
+                    let _ = timeout(HARNESS_CALL_TIMEOUT, handle.respond(response)).await;
+                });
+            }
+            return;
+        }
         // A sub-agent's request belongs to the sub-agent, not to the turn that happens to
         // be running: it needs no turn, and no turn's end takes it away.
         let (turn_id, owner) = match request.owner {
@@ -626,5 +652,158 @@ mod tests {
                 .any(|item| matches!(item, ChatItem::Interaction(item)
             if item.id == two && item.state == ChatInteractionState::Expired))
         );
+    }
+}
+
+#[cfg(test)]
+mod shared_limit_tests {
+    use super::*;
+    use crate::testing::{FakeAdapter, Written};
+    use ticketd_core::Workspace;
+
+    fn approval() -> ConnectorApproval {
+        ConnectorApproval {
+            call_id: uuid::Uuid::new_v4(),
+            asker: "An agent in this Chat".into(),
+            service: "Fixture".into(),
+            action: "post an update".into(),
+            tool_label: None,
+            place: "Launch".into(),
+            before: None,
+            preview: None,
+            exact: "{}".into(),
+            prior_uncertain: false,
+            prior_uncertain_call: None,
+            tool_review: None,
+            always_allow: false,
+        }
+    }
+
+    fn question(index: usize) -> EventKind {
+        EventKind::InteractionRequested(InteractionRequest {
+            request: NativeRequestId::new(format!("question-{index}")),
+            turn: Some(NativeTurnId::new("turn")),
+            owner: None,
+            item: None,
+            kind: InteractionKind::Question {
+                questions: vec![crate::Question {
+                    id: "input".into(),
+                    prompt: format!("Question {index}?"),
+                    options: Vec::new(),
+                    multi_select: false,
+                }],
+            },
+            detail: None,
+        })
+    }
+
+    #[tokio::test]
+    async fn the_ninth_question_reports_the_same_limit_in_either_arrival_order() {
+        for connector_first in [false, true] {
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join("workspace.sqlite3");
+            let mut workspace = Workspace::open(&path).unwrap();
+            let chat = workspace
+                .create_chat(
+                    None,
+                    ticketd_core::NewChat {
+                        title: None,
+                        harness: "codex".into(),
+                        execution_folder: folder.path().display().to_string(),
+                        folder_managed: false,
+                        links: Vec::new(),
+                    },
+                )
+                .unwrap();
+            drop(workspace);
+            let fake = FakeAdapter::codex();
+            let host = crate::ChatHost::new(
+                crate::test_hooks::warm_opener(&path),
+                vec![Arc::new(fake.clone())],
+            )
+            .unwrap();
+            host.continue_after_limit(&chat.id).await.unwrap();
+            timeout(Duration::from_secs(5), fake.wait_for_submissions(1))
+                .await
+                .unwrap();
+            let proof = fake.opens()[0].secret.unwrap();
+            let admission = host
+                .admit_caller(
+                    Some(proof),
+                    &ticketd_core::app_channel::CallerClaims::default(),
+                )
+                .unwrap();
+            assert!(
+                fake.emit(EventKind::TurnStarted {
+                    turn: NativeTurnId::new("turn"),
+                    origin: None,
+                })
+                .await
+            );
+            let mut connector_waiters = Vec::new();
+            for index in 0..8 {
+                if connector_first {
+                    let host = host.clone();
+                    let admission = admission.clone();
+                    connector_waiters.push(tokio::spawn(async move {
+                        host.ask_connector_approval(admission, approval()).await
+                    }));
+                } else {
+                    assert!(fake.emit(question(index)).await);
+                }
+            }
+            timeout(Duration::from_secs(5), async {
+                while !host
+                    .live()
+                    .get(&chat.id)
+                    .is_some_and(|live| live.interactions.len() == 8)
+                {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+
+            let reason = "This Chat already has eight open questions.";
+            if connector_first {
+                assert!(fake.emit(question(8)).await);
+                timeout(Duration::from_secs(5), async {
+                    while !fake.written().iter().any(|command| {
+                        matches!(
+                            command, Written::Respond(response)
+                                if response.request == NativeRequestId::new("question-8")
+                                    && response.answer == InteractionAnswer::Refuse(reason.into())
+                        )
+                    }) {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .unwrap();
+                // Claude can confirm its denial. There is no history card to resolve.
+                assert!(
+                    fake.emit(EventKind::InteractionResolved {
+                        request: NativeRequestId::new("question-8"),
+                        resolution: InteractionResolution::Answered,
+                    })
+                    .await
+                );
+            } else {
+                let refused = timeout(
+                    Duration::from_secs(5),
+                    host.ask_connector_approval(admission, approval()),
+                )
+                .await
+                .unwrap()
+                .unwrap_err();
+                assert!(matches!(refused, HostError::QuestionQueueFull));
+                assert_eq!(refused.to_string(), reason);
+            }
+            assert_eq!(host.live()[&chat.id].interactions.len(), 8);
+            assert!(host.quit().await.is_empty());
+            for waiter in connector_waiters {
+                assert!(waiter.await.unwrap().is_err());
+            }
+        }
     }
 }

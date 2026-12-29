@@ -84,6 +84,8 @@ pub enum HostError {
     StorageFailed(String),
     #[error("this request is no longer waiting for an answer")]
     InteractionExpired,
+    #[error("This Chat already has eight open questions.")]
+    QuestionQueueFull,
     #[error("contact with the harness was lost; whether the answer arrived is unknown")]
     ContactLost,
     #[error(

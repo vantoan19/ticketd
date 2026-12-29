@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use ticketd_connectors::{
     Atlassian, Notion,
-    reads::{ChangeApproval, ReadAdmission, ReadBroker, ReadCaller, linear::LinearTools},
+    reads::{
+        ChangeApproval, ReadAdmission, ReadBroker, ReadCaller, ReadError, linear::LinearTools,
+    },
 };
 
 use crate::{
@@ -99,15 +101,19 @@ pub(crate) fn part(broker: Arc<ReadBroker>, chats: Arc<crate::chats::Chats>) -> 
                                     let asking = asking.clone();
                                     let host = chats.started_host();
                                     Box::pin(async move {
-                                        use ticketd_chat_host::ApprovalDecision;
-                                        match host?
-                                            .ask_connector_approval(asking, approval)
-                                            .await
-                                            .ok()?
-                                        {
-                                            ApprovalDecision::Allow => Some(true),
-                                            ApprovalDecision::Deny => Some(false),
-                                            ApprovalDecision::AllowForSession => None,
+                                        use ticketd_chat_host::{ApprovalDecision, HostError};
+                                        let Some(host) = host else {
+                                            return Ok(None);
+                                        };
+                                        match host.ask_connector_approval(asking, approval).await {
+                                            Ok(ApprovalDecision::Allow) => Ok(Some(true)),
+                                            Ok(ApprovalDecision::Deny) => Ok(Some(false)),
+                                            Err(error @ HostError::QuestionQueueFull) => Err(ReadError {
+                                                code: "question_queue_full",
+                                                why: error.to_string().into(),
+                                                next: "Wait for an open question to be answered before asking again.",
+                                            }),
+                                            Ok(ApprovalDecision::AllowForSession) | Err(_) => Ok(None),
                                         }
                                     })
                                 }),

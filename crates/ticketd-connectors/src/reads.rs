@@ -92,7 +92,7 @@ pub struct ChangeApproval {
 
 type AskChange =
     dyn Fn(ticketd_core::connector_calls::ConnectorApproval) -> ApprovalReply + Send + Sync;
-pub type ApprovalReply = Pin<Box<dyn Future<Output = Option<bool>> + Send>>;
+pub type ApprovalReply = Pin<Box<dyn Future<Output = Result<Option<bool>, ReadError>> + Send>>;
 
 impl ReadAdmission {
     fn refuse(&self, connector: &str, tool: &str, why: &str) {
@@ -1223,7 +1223,7 @@ impl ReadBroker {
                     always_allow: true,
                 };
                 let decision = self.decide(admission, &approval).await;
-                if decision != Some(true) {
+                if !matches!(decision, Ok(Some(true))) {
                     return Err(unanswered(decision));
                 }
                 Some(approval)

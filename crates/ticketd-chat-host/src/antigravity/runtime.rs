@@ -2883,6 +2883,13 @@ impl HarnessRuntime for AcpRuntime {
                 return Err(Refusal::UnknownRequest);
             }
             let (frame, deny) = session.runtime.answer(&response.request, |request| {
+                if let InteractionAnswer::Refuse(reason) = &response.answer {
+                    let frame = json!({
+                        "id": request.rpc_id.as_ref(),
+                        "error": {"code": -32000, "message": reason}
+                    });
+                    return Ok((frame, Some(request.tool.clone())));
+                }
                 let InteractionAnswer::NativeApproval(selected) = response.answer else {
                     return Err(Refusal::Unsupported);
                 };

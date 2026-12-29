@@ -950,7 +950,7 @@ async fn change_approval_uses_the_reviewed_tool_name_for_its_grant() {
             let observed = observed.clone();
             move |approval| {
                 *observed.lock().unwrap() = Some(approval);
-                Box::pin(async { Some(false) })
+                Box::pin(async { Ok(Some(false)) })
             }
         }),
     });

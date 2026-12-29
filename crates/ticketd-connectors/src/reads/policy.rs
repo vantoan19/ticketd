@@ -146,15 +146,17 @@ impl ReadBroker {
         &self,
         admission: &ReadAdmission,
         approval: &ConnectorApproval,
-    ) -> Option<bool> {
-        let capability = admission.change_approval.as_ref()?;
+    ) -> Result<Option<bool>, ReadError> {
+        let Some(capability) = admission.change_approval.as_ref() else {
+            return Ok(None);
+        };
         if admission.caller.run_id.is_some() {
-            return None;
+            return Ok(None);
         }
         let mut quitting = self.shutdown.subscribe();
         tokio::select! {
             biased;
-            _ = quitting.wait_for(|ended| *ended) => None,
+            _ = quitting.wait_for(|ended| *ended) => Ok(None),
             answer = (capability.ask)(approval.clone()) => answer,
         }
     }
@@ -223,9 +225,10 @@ pub(super) fn changed_tool() -> ReadError {
     }
 }
 
-pub(super) fn unanswered(decision: Option<bool>) -> ReadError {
+pub(super) fn unanswered(decision: Result<Option<bool>, ReadError>) -> ReadError {
     match decision {
-        Some(false) => ReadError {
+        Err(refused) => refused,
+        Ok(Some(false)) => ReadError {
             code: "declined",
             why: "The person declined this connector call.".into(),
             next: "Continue without making the call.",

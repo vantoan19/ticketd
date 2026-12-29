@@ -209,7 +209,7 @@ impl Fixture {
                     })
                     .await
                     .unwrap();
-                    Some(true)
+                    Ok(Some(true))
                 })
             }),
         });
@@ -594,6 +594,32 @@ fn answer_approval(
 }
 
 #[tokio::test]
+async fn a_full_question_queue_keeps_the_reason_on_the_connector_result() {
+    let fixture = Fixture::new();
+    let broker = fixture.broker();
+    let mut caller = fixture.caller(&fixture.chat);
+    caller.change_approval.as_mut().unwrap().ask = Arc::new(|_| {
+        Box::pin(async {
+            Err(ReadError {
+                code: "question_queue_full",
+                why: "This Chat already has eight open questions.".into(),
+                next: "Wait for an open question to be answered before asking again.",
+            })
+        })
+    });
+    let refused = page(
+        broker
+            .answers(caller, request("development", "one", "pending", false))
+            .await,
+    );
+    assert_eq!(
+        refused.why.as_deref(),
+        Some("This Chat already has eight open questions.")
+    );
+    assert_eq!(fixture.sends(), 0);
+}
+
+#[tokio::test]
 async fn decline_and_a_lost_waiter_never_dispatch_a_change_without_approval() {
     let fixture = Fixture::new();
     let broker = fixture.broker();
@@ -602,7 +628,7 @@ async fn decline_and_a_lost_waiter_never_dispatch_a_change_without_approval() {
     caller.change_approval.as_mut().unwrap().ask = Arc::new(move |approval| {
         let (answer, wait) = tokio::sync::oneshot::channel();
         shown.send((approval, answer)).unwrap();
-        Box::pin(async move { wait.await.ok() })
+        Box::pin(async move { Ok(wait.await.ok()) })
     });
     let refused = request(
         "development",
@@ -670,7 +696,7 @@ async fn a_service_read_cannot_approve_a_waiting_change_or_change_its_choice() {
     caller.change_approval.as_mut().unwrap().ask = Arc::new(move |approval| {
         let (answer, wait) = tokio::sync::oneshot::channel();
         shown.send((approval, answer)).unwrap();
-        Box::pin(async move { wait.await.ok() })
+        Box::pin(async move { Ok(wait.await.ok()) })
     });
     let change = request(DEVELOPMENT_CONNECTOR, "launch", "New note", false);
     let change_id = change.id;
@@ -730,7 +756,7 @@ async fn a_change_shows_the_live_passage_and_refuses_to_overwrite_a_new_edit() {
     caller.change_approval.as_mut().unwrap().ask = Arc::new(move |approval| {
         let (answer, wait) = tokio::sync::oneshot::channel();
         shown.send((approval, answer)).unwrap();
-        Box::pin(async move { wait.await.ok() })
+        Box::pin(async move { Ok(wait.await.ok()) })
     });
     let external_edit = |text| {
         service
@@ -1489,7 +1515,7 @@ async fn a_chat_grant_can_be_taken_back_and_never_skips_an_uncertain_place() {
                 &approval,
                 "always_allow",
             );
-            Some(true)
+            Ok(Some(true))
         })
     });
     let first = page(
@@ -1541,7 +1567,7 @@ async fn a_chat_grant_can_be_taken_back_and_never_skips_an_uncertain_place() {
             assert_eq!(approval.prior_uncertain_call, Some(uncertain.id));
             assert!(!approval.always_allow);
             approve(&mut Workspace::open(path).unwrap(), &chat, &approval);
-            Some(true)
+            Ok(Some(true))
         })
     });
     assert_eq!(

@@ -899,6 +899,9 @@ impl Request {
                     .collect();
                 json!({"answers": answers})
             }
+            (_, InteractionAnswer::Refuse(reason)) => {
+                return Ok(json!({"id": self.id, "error": {"code": -32000, "message": reason}}));
+            }
             _ => return Err(Refusal::Unsupported),
         };
         Ok(json!({"id": self.id, "result": result}))

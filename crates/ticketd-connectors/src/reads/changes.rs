@@ -629,7 +629,7 @@ impl ReadBroker {
             .prepare_comparison(&admission, &call, &prepared, &lane.server)
             .await;
         let decision = match &comparison {
-            Err(_) => None,
+            Err(_) => Ok(None),
             Ok(comparison) => {
                 if let Some(comparison) = comparison {
                     approval.preview = Some(ConnectorApprovalPreview::Comparison {
@@ -639,11 +639,11 @@ impl ReadBroker {
                 if asked_person {
                     self.decide(&admission, &approval).await
                 } else {
-                    Some(true)
+                    Ok(Some(true))
                 }
             }
         };
-        let lane_permit = if decision == Some(true) {
+        let lane_permit = if matches!(decision, Ok(Some(true))) {
             tokio::select! {
                 biased;
                 _ = quitting.wait_for(|ended| *ended) => None,
@@ -788,7 +788,7 @@ impl ReadBroker {
                     }
                 }
             }
-            (Ok(_), None) if decision == Some(true) => unsent(ReadError::stopped()),
+            (Ok(_), None) if matches!(decision, Ok(Some(true))) => unsent(ReadError::stopped()),
             (Ok(_), None) => unsent(unanswered(decision)),
         };
         // The transport is finished. Only retry the terminal transaction. Each

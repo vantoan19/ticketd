@@ -5247,12 +5247,14 @@ impl Supervisor {
                 let interaction_id = format!("{run}:request:{}", request.0);
                 // The harness may confirm an answer before writing it returns: the
                 // answer being written is what was chosen.
-                let answering = self
-                    .interactions
-                    .remove(&interaction_id)
-                    .and_then(|live| live.answering);
+                let Some(live) = self.interactions.remove(&interaction_id) else {
+                    // The harness can confirm a refusal for a request never admitted.
+                    return;
+                };
                 let (state, response) = match resolution {
-                    InteractionResolution::Answered => (ChatInteractionState::Answered, answering),
+                    InteractionResolution::Answered => {
+                        (ChatInteractionState::Answered, live.answering)
+                    }
                     InteractionResolution::Withdrawn => (ChatInteractionState::Expired, None),
                 };
                 self.record(vec![ChatObservation::InteractionResolved {

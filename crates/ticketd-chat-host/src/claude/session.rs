@@ -1486,6 +1486,9 @@ impl Session {
         let (decision, declined) = self.runtime.answer_and_retain(request, |live| {
             let decision = match (answer, &live.questions) {
                 (InteractionAnswer::Approval(ApprovalDecision::Deny), _) => json!({"kind": "deny"}),
+                (InteractionAnswer::Refuse(reason), _) => {
+                    json!({"kind": "deny", "message": reason})
+                }
                 (InteractionAnswer::Approval(ApprovalDecision::Allow), None) => {
                     json!({"kind": "allow"})
                 }
@@ -1506,9 +1509,12 @@ impl Session {
                 }
                 _ => return Err(Refusal::Unsupported),
             };
-            let declined = (answer == &InteractionAnswer::Approval(ApprovalDecision::Deny))
-                .then(|| live.tool_use.clone())
-                .flatten();
+            let declined = matches!(
+                answer,
+                InteractionAnswer::Approval(ApprovalDecision::Deny) | InteractionAnswer::Refuse(_)
+            )
+            .then(|| live.tool_use.clone())
+            .flatten();
             Ok((decision, declined))
         })?;
         if let Some(tool_use) = declined {

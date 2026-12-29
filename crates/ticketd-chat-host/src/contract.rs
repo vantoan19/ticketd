@@ -485,6 +485,8 @@ pub enum InteractionAnswer {
     Approval(ApprovalDecision),
     NativeApproval(String),
     Answers(Vec<QuestionAnswer>),
+    /// The host refused admission. Carry the reason to the harness without choosing an answer.
+    Refuse(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
