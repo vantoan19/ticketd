@@ -703,44 +703,207 @@ impl Workspace {
         if manifest.histories.is_empty() {
             return Ok(());
         }
+        struct PendingRevisionDownload<'a> {
+            id: &'a str,
+            stored: &'a StoredRevision,
+            object: &'a Entry,
+            snapshot: crate::Attachment,
+        }
+        struct PendingAttachmentGroup<'a> {
+            order: usize,
+            jobs: Vec<PendingRevisionDownload<'a>>,
+        }
+        enum RevisionDownloadOutcome {
+            Skipped,
+            Staged(tempfile::TempDir),
+            Unavailable(Error),
+        }
+        type CompletedGroup<'a> = (
+            usize,
+            Vec<(
+                PendingRevisionDownload<'a>,
+                Result<RevisionDownloadOutcome, Error>,
+            )>,
+        );
+
         let root = self.attachment_directory()?;
-        let mut root_created = false;
-        let mut needs_sync = false;
+        let mut groups: Vec<PendingAttachmentGroup<'_>> = Vec::new();
         for (id, listed) in &manifest.histories {
             let Some(history) = listed.readable() else {
                 continue;
             };
+            let mut jobs = Vec::new();
             for (revision_id, stored) in &history.entries {
                 if revision_id == &history.current || stored.revision.entry.expired_at.is_some() {
                     continue;
                 }
-                match self.fetch_historical_payload_deferred(
-                    remote,
-                    folder,
-                    &root,
-                    &mut root_created,
-                    id,
-                    stored,
-                    false,
-                ) {
-                    Ok(renamed) => {
-                        needs_sync |= renamed;
+                match self.prepare_historical_payload(id, stored) {
+                    Ok(Some((snapshot, object))) => {
+                        jobs.push(PendingRevisionDownload {
+                            id,
+                            stored,
+                            object,
+                            snapshot,
+                        });
                     }
-                    Err(Error::NotFound(_)) => {}
-                    Err(
-                        error @ (Error::Attachment(_)
-                        | Error::Directory(_)
-                        | Error::Remote(RemoteError::NotFound | RemoteError::Other(_))),
-                    ) => {
+                    Ok(None) | Err(Error::NotFound(_)) => {}
+                    Err(error) if is_unavailable_revision_error(&error) => {
                         self.report_unavailable_revision(id, &stored.revision, &error)?;
                     }
+                    Err(error) => return Err(error),
+                }
+            }
+            if !jobs.is_empty() {
+                let order = groups.len();
+                groups.push(PendingAttachmentGroup { order, jobs });
+            }
+        }
+        if groups.is_empty() {
+            return Ok(());
+        }
+        fs::create_dir_all(&root)?;
+        let mut needs_sync = false;
+        let mut remaining = groups.into_iter();
+        loop {
+            let chunk: Vec<PendingAttachmentGroup<'_>> = remaining
+                .by_ref()
+                .take(super::super::engine::transfers::BATCH)
+                .collect();
+            if chunk.is_empty() {
+                break;
+            }
+            let mut completed_groups: Vec<CompletedGroup<'_>> = Vec::with_capacity(chunk.len());
+            super::super::engine::transfers::run_batch(
+                chunk,
+                |group| {
+                    let mut results = Vec::with_capacity(group.jobs.len());
+                    for (index, job) in group.jobs.iter().enumerate() {
+                        // Re-check local payload validity before subsequent revisions of the same
+                        // attachment so locally installed copies skip redundant remote downloads.
+                        if index > 0
+                            && local_payload_valid(
+                                &root,
+                                job.id,
+                                &job.stored.revision.payload_id,
+                                &job.snapshot.original_filename,
+                                &job.object.sha256,
+                                job.object.size,
+                            )
+                        {
+                            results.push(Ok(RevisionDownloadOutcome::Skipped));
+                            continue;
+                        }
+                        let outcome = match stage_historical_payload(
+                            remote,
+                            folder,
+                            &root,
+                            &job.stored.revision.payload_id,
+                            &job.snapshot.original_filename,
+                            job.object,
+                        ) {
+                            Ok(stage) => Ok(RevisionDownloadOutcome::Staged(stage)),
+                            Err(error) if is_unavailable_revision_error(&error) => {
+                                Ok(RevisionDownloadOutcome::Unavailable(error))
+                            }
+                            Err(error) => Err(error),
+                        };
+                        let stop = outcome.is_err();
+                        results.push(outcome);
+                        if stop {
+                            break;
+                        }
+                    }
+                    Ok(results)
+                },
+                |group, outcomes| {
+                    let results: Vec<_> = group.jobs.into_iter().zip(outcomes?).collect();
+                    completed_groups.push((group.order, results));
+                    Ok(())
+                },
+            )?;
+            completed_groups.sort_by_key(|(order, _)| *order);
+            let mut completed: Vec<(
+                PendingRevisionDownload<'_>,
+                Result<RevisionDownloadOutcome, Error>,
+            )> = completed_groups
+                .into_iter()
+                .flat_map(|(_, results)| results)
+                .collect();
+            let first_fatal_pos = completed
+                .iter()
+                .position(|(_, outcome)| outcome.is_err())
+                .unwrap_or(completed.len());
+            let mut fatal = if first_fatal_pos < completed.len() {
+                completed
+                    .split_off(first_fatal_pos)
+                    .into_iter()
+                    .next()
+                    .and_then(|(_, outcome)| outcome.err())
+            } else {
+                None
+            };
+            let has_staged = completed
+                .iter()
+                .any(|(_, outcome)| matches!(outcome, Ok(RevisionDownloadOutcome::Staged(_))));
+            let mut unavailable = Vec::new();
+            if has_staged {
+                // Nothing below may start upload recovery or take this lock again, and the lock
+                // is never held across the transfers above.
+                let _lock = match attachments::lock_uploads(&root) {
+                    Ok(lock) => lock,
                     Err(error) => {
                         if needs_sync {
                             let _ = attachments::sync_directory(&root);
                         }
                         return Err(error);
                     }
+                };
+                for (job, outcome) in completed {
+                    match outcome {
+                        Ok(RevisionDownloadOutcome::Skipped) | Err(_) => {}
+                        Ok(RevisionDownloadOutcome::Staged(stage)) => {
+                            match self.install_staged_revision(
+                                &root,
+                                job.id,
+                                job.stored,
+                                &job.snapshot,
+                                stage,
+                            ) {
+                                Ok(renamed) => needs_sync |= renamed,
+                                Err(error) if is_unavailable_revision_error(&error) => {
+                                    unavailable.push((job.id, &job.stored.revision, error));
+                                }
+                                Err(error) => {
+                                    fatal = Some(error);
+                                    break;
+                                }
+                            }
+                        }
+                        Ok(RevisionDownloadOutcome::Unavailable(error)) => {
+                            unavailable.push((job.id, &job.stored.revision, error));
+                        }
+                    }
                 }
+            } else {
+                for (job, outcome) in completed {
+                    if let Ok(RevisionDownloadOutcome::Unavailable(error)) = outcome {
+                        unavailable.push((job.id, &job.stored.revision, error));
+                    }
+                }
+            }
+            for (id, revision, error) in unavailable {
+                if let Err(notice_error) = self.report_unavailable_revision(id, revision, &error) {
+                    if needs_sync {
+                        let _ = attachments::sync_directory(&root);
+                    }
+                    return Err(notice_error);
+                }
+            }
+            if let Some(error) = fatal {
+                if needs_sync {
+                    let _ = attachments::sync_directory(&root);
+                }
+                return Err(error);
             }
         }
         if needs_sync {
@@ -765,38 +928,11 @@ impl Workspace {
         )
     }
 
-    fn fetch_historical_payload(
+    fn prepare_historical_payload<'a>(
         &self,
-        remote: &dyn RemoteStorage,
-        folder: &str,
         id: &str,
-        stored: &StoredRevision,
-    ) -> Result<(), Error> {
-        let root = self.attachment_directory()?;
-        let mut root_created = false;
-        self.fetch_historical_payload_deferred(
-            remote,
-            folder,
-            &root,
-            &mut root_created,
-            id,
-            stored,
-            true,
-        )?;
-        Ok(())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn fetch_historical_payload_deferred(
-        &self,
-        remote: &dyn RemoteStorage,
-        folder: &str,
-        root: &std::path::Path,
-        root_created: &mut bool,
-        id: &str,
-        stored: &StoredRevision,
-        sync_now: bool,
-    ) -> Result<bool, Error> {
+        stored: &'a StoredRevision,
+    ) -> Result<Option<(crate::Attachment, &'a Entry)>, Error> {
         let Some(snapshot) = self.recorded_revision_snapshot(id, &stored.revision.entry.id)? else {
             // Report why there is nothing to fetch: the File is gone, or the revision expired.
             attachments::read_attachment(&self.connection, id)?;
@@ -815,31 +951,19 @@ impl Workspace {
             || snapshot.purge_state != crate::AttachmentPurgeState::Retained
             || attachments::validate_attachment_bytes(&self.connection, &snapshot).is_ok()
         {
-            return Ok(false);
+            return Ok(None);
         }
-        if !*root_created {
-            fs::create_dir_all(root)?;
-            *root_created = true;
-        }
-        let stage = tempfile::Builder::new()
-            .prefix(".upload-")
-            .tempdir_in(root)?;
-        let bytes = stage.path().join("bytes");
-        fs::create_dir(&bytes)?;
-        let staged = bytes.join(&snapshot.original_filename);
-        let key = RemoteKey::new(RemoteKind::Attachment, &stored.revision.payload_id);
-        let mut output = super::HashingWriter::new(File::create(&staged)?);
-        remote.download(folder, &key, &object.version, &mut output)?;
-        let (file, sha256, received) = output.finish()?;
-        drop(file);
-        if (sha256, received) != (object.sha256.clone(), object.size) {
-            return Err(Error::Attachment(
-                "The retrieved file revision failed its integrity check.".into(),
-            ));
-        }
-        // Nothing below may start upload recovery or take this lock again, and the lock is
-        // never held across the transfer above.
-        let _lock = attachments::lock_uploads(root)?;
+        Ok(Some((snapshot, object)))
+    }
+
+    fn install_staged_revision(
+        &self,
+        root: &std::path::Path,
+        id: &str,
+        stored: &StoredRevision,
+        snapshot: &crate::Attachment,
+        stage: tempfile::TempDir,
+    ) -> Result<bool, Error> {
         let latest = match self.recorded_revision_snapshot(id, &stored.revision.entry.id) {
             Ok(Some(latest)) => latest,
             // The File is gone, or the revision expired or is gone, while downloading.
@@ -858,14 +982,113 @@ impl Workspace {
                 &stored.revision.payload_id,
             ));
             fs::rename(stage.path(), target)?;
-            if sync_now {
-                attachments::sync_directory(root)?;
-                return Ok(false);
-            }
             return Ok(true);
         }
         Ok(false)
     }
+
+    fn fetch_historical_payload(
+        &self,
+        remote: &dyn RemoteStorage,
+        folder: &str,
+        id: &str,
+        stored: &StoredRevision,
+    ) -> Result<(), Error> {
+        let root = self.attachment_directory()?;
+        let Some((snapshot, object)) = self.prepare_historical_payload(id, stored)? else {
+            return Ok(());
+        };
+        fs::create_dir_all(&root)?;
+        let stage = stage_historical_payload(
+            remote,
+            folder,
+            &root,
+            &stored.revision.payload_id,
+            &snapshot.original_filename,
+            object,
+        )?;
+        // Nothing below may start upload recovery or take this lock again, and the lock is
+        // never held across the transfer above.
+        let _lock = attachments::lock_uploads(&root)?;
+        if self.install_staged_revision(&root, id, stored, &snapshot, stage)? {
+            attachments::sync_directory(&root)?;
+        }
+        Ok(())
+    }
+}
+
+fn is_unavailable_revision_error(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Attachment(_)
+            | Error::Directory(_)
+            | Error::Remote(RemoteError::NotFound | RemoteError::Other(_))
+    )
+}
+
+fn local_payload_valid(
+    root: &std::path::Path,
+    id: &str,
+    payload_id: &str,
+    original_filename: &str,
+    expected_sha256: &str,
+    expected_size: u64,
+) -> bool {
+    let path = root
+        .join(attachment_revisions::payload_directory(id, payload_id))
+        .join("bytes")
+        .join(original_filename);
+    let Ok(mut file) = File::open(&path) else {
+        return false;
+    };
+    let Ok(meta) = file.metadata() else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() != expected_size {
+        return false;
+    }
+    use sha2::Digest as _;
+    let mut hasher = sha2::Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        match std::io::Read::read(&mut file, &mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                total += read as u64;
+                hasher.update(&buffer[..read]);
+            }
+            Err(_) => return false,
+        }
+    }
+    total == expected_size && format!("{:x}", hasher.finalize()) == expected_sha256
+}
+
+fn stage_historical_payload(
+    remote: &dyn RemoteStorage,
+    folder: &str,
+    root: &std::path::Path,
+    payload_id: &str,
+    original_filename: &str,
+    object: &Entry,
+) -> Result<tempfile::TempDir, Error> {
+    let stage = tempfile::Builder::new()
+        .prefix(".upload-")
+        .tempdir_in(root)?;
+    let bytes = stage.path().join("bytes");
+    fs::create_dir(&bytes)?;
+    let staged = bytes.join(original_filename);
+    let key = RemoteKey::new(RemoteKind::Attachment, payload_id);
+    let mut output = super::HashingWriter::new(File::create(&staged)?);
+    remote.download(folder, &key, &object.version, &mut output)?;
+    let (file, sha256, received) = output.finish()?;
+    drop(file);
+    if sha256 != object.sha256 || received != object.size {
+        return Err(Error::Attachment(
+            "The retrieved file revision failed its integrity check.".into(),
+        ));
+    }
+    Ok(stage)
 }
 
 #[cfg(test)]

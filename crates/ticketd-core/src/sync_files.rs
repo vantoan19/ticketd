@@ -2600,11 +2600,16 @@ fn normalize_legacy_source(fields: &mut Fields) {
     }
 }
 
-/// Rows of a query by one id, as fields named by `names`. NULL leaves a field out,
+/// Rows of a query, as fields named by `names`. NULL leaves a field out,
 /// an integer is a flag and anything else is text.
-fn rows(c: &Connection, sql: &str, id: &str, names: &[&str]) -> Result<Vec<Fields>, Error> {
+fn rows_params<P: rusqlite::Params>(
+    c: &Connection,
+    sql: &str,
+    params: P,
+    names: &[&str],
+) -> Result<Vec<Fields>, Error> {
     let mut statement = c.prepare_cached(sql)?;
-    let mut rows = statement.query([id])?;
+    let mut rows = statement.query(params)?;
     let mut found = Vec::new();
     while let Some(row) = rows.next()? {
         let mut fields = Fields::new();
@@ -2621,22 +2626,10 @@ fn rows(c: &Connection, sql: &str, id: &str, names: &[&str]) -> Result<Vec<Field
     Ok(found)
 }
 
-const SOURCE_SQL: &str = "SELECT i.provider, i.external_id, i.locator, i.display, i.url, i.origin, i.linked_at, o.authority, o.changed_at, s.state_category, s.state_name, s.external_updated_at, i.partition FROM external_identities i JOIN external_ownership o ON o.ticket_id = i.ticket_id JOIN source_sync s ON s.ticket_id = i.ticket_id WHERE i.ticket_id = ?1";
-const SOURCE_NAMES: &[&str] = &[
-    "source_provider",
-    "source_external_id",
-    "source_locator",
-    "source_display",
-    "source_url",
-    "source_origin",
-    "source_linked_at",
-    "source_authority",
-    "source_authority_changed_at",
-    "source_state_category",
-    "source_state_name",
-    "source_updated_at",
-    "source_partition",
-];
+/// Rows of a query by one id, as fields named by `names`.
+fn rows(c: &Connection, sql: &str, id: &str, names: &[&str]) -> Result<Vec<Fields>, Error> {
+    rows_params(c, sql, [id], names)
+}
 
 /// Provenance, authority and the external state last seen. When and how this
 /// device last refreshed from the source stays its own.
@@ -2941,8 +2934,38 @@ pub(crate) fn read_ticket_before_source_presentation(
     read_record_inner(c, SyncKind::Ticket, id, false)
 }
 
-const SOURCE_CURRENT_SQL: &str = "SELECT i.provider, i.external_id, i.locator, i.display, i.url, i.origin, i.linked_at, o.authority, o.changed_at, s.state_category, s.state_name, s.external_updated_at, i.partition, i.provider_name, i.provider_icon_svg FROM external_identities i JOIN external_ownership o ON o.ticket_id = i.ticket_id JOIN source_sync s ON s.ticket_id = i.ticket_id WHERE i.ticket_id = ?1";
-const SOURCE_CURRENT_NAMES: &[&str] = &[
+const TICKET_CURRENT_SQL: &str = "SELECT t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, \
+    EXISTS(SELECT 1 FROM ticket_follows WHERE ticket_id = t.id AND person = ?2), \
+    t.project_status_id, t.assigned_agent_id, \
+    tp.parent_id, \
+    dt.canonical_id, dt.restore_status, dt.restore_project_status_id, \
+    tr.due_at, \
+    i.provider, i.external_id, i.locator, i.display, i.url, i.origin, i.linked_at, \
+    o.authority, o.changed_at, \
+    s.state_category, s.state_name, s.external_updated_at, \
+    i.partition, i.provider_name, i.provider_icon_svg \
+    FROM tickets t \
+    LEFT JOIN ticket_parents tp ON tp.child_id = t.id \
+    LEFT JOIN duplicate_tickets dt ON dt.source_id = t.id \
+    LEFT JOIN ticket_reminders tr ON tr.ticket_id = t.id AND tr.person = ?2 \
+    LEFT JOIN (external_identities i JOIN external_ownership o ON o.ticket_id = i.ticket_id JOIN source_sync s ON s.ticket_id = i.ticket_id) ON i.ticket_id = t.id \
+    WHERE t.id = ?1";
+const TICKET_CURRENT_NAMES: &[&str] = &[
+    "ref",
+    "title",
+    "status",
+    "body",
+    "project",
+    "plan",
+    "trashed",
+    "following",
+    PROJECT_STATUS,
+    ASSIGNED_AGENT,
+    "parent",
+    "duplicate_of",
+    "duplicate_restore",
+    DUPLICATE_RESTORE_PROJECT_STATUS,
+    "reminder",
     "source_provider",
     "source_external_id",
     "source_locator",
@@ -2960,217 +2983,201 @@ const SOURCE_CURRENT_NAMES: &[&str] = &[
     "source_provider_icon_svg",
 ];
 
+const TICKET_LEGACY_SQL: &str = "SELECT t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, \
+    EXISTS(SELECT 1 FROM ticket_follows WHERE ticket_id = t.id AND person = ?2), \
+    tp.parent_id, \
+    dt.canonical_id, dt.restore_status, \
+    tr.due_at, \
+    i.provider, i.external_id, i.locator, i.display, i.url, i.origin, i.linked_at, \
+    o.authority, o.changed_at, \
+    s.state_category, s.state_name, s.external_updated_at, \
+    i.partition \
+    FROM tickets t \
+    LEFT JOIN ticket_parents tp ON tp.child_id = t.id \
+    LEFT JOIN duplicate_tickets dt ON dt.source_id = t.id \
+    LEFT JOIN ticket_reminders tr ON tr.ticket_id = t.id AND tr.person = ?2 \
+    LEFT JOIN (external_identities i JOIN external_ownership o ON o.ticket_id = i.ticket_id JOIN source_sync s ON s.ticket_id = i.ticket_id) ON i.ticket_id = t.id \
+    WHERE t.id = ?1";
+const TICKET_LEGACY_NAMES: &[&str] = &[
+    "ref",
+    "title",
+    "status",
+    "body",
+    "project",
+    "plan",
+    "trashed",
+    "following",
+    "parent",
+    "duplicate_of",
+    "duplicate_restore",
+    "reminder",
+    "source_provider",
+    "source_external_id",
+    "source_locator",
+    "source_display",
+    "source_url",
+    "source_origin",
+    "source_linked_at",
+    "source_authority",
+    "source_authority_changed_at",
+    "source_state_category",
+    "source_state_name",
+    "source_updated_at",
+    "source_partition",
+];
+
 fn read_record_inner(
     c: &Connection,
     kind: SyncKind,
     id: &str,
     current: bool,
 ) -> Result<Option<SyncRecord>, Error> {
-    let follows = if current {
-        format!(
-            "SELECT reference, title, status, body, project_id, plan_id, trashed, EXISTS(SELECT 1 FROM ticket_follows WHERE ticket_id = t.id AND person = '{LOCAL_PERSON}'), project_status_id, assigned_agent_id FROM tickets t WHERE id = ?1"
-        )
-    } else {
-        format!(
-            "SELECT reference, title, status, body, project_id, plan_id, trashed, EXISTS(SELECT 1 FROM ticket_follows WHERE ticket_id = t.id AND person = '{LOCAL_PERSON}') FROM tickets t WHERE id = ?1"
-        )
-    };
-    let reminder = format!(
-        "SELECT due_at FROM ticket_reminders WHERE ticket_id = ?1 AND person = '{LOCAL_PERSON}'"
-    );
-    let ticket_names: &[&str] = if current {
-        &[
-            "ref",
-            "title",
-            "status",
-            "body",
-            "project",
-            "plan",
-            "trashed",
-            "following",
-            PROJECT_STATUS,
-            ASSIGNED_AGENT,
-        ]
-    } else {
-        &[
-            "ref",
-            "title",
-            "status",
-            "body",
-            "project",
-            "plan",
-            "trashed",
-            "following",
-        ]
-    };
-    let (duplicate_sql, duplicate_names): (&str, &[&str]) = if current {
-        (
-            "SELECT canonical_id, restore_status, restore_project_status_id FROM duplicate_tickets WHERE source_id = ?1",
-            &[
-                "duplicate_of",
-                "duplicate_restore",
-                DUPLICATE_RESTORE_PROJECT_STATUS,
-            ],
-        )
-    } else {
-        (
-            "SELECT canonical_id, restore_status FROM duplicate_tickets WHERE source_id = ?1",
-            &["duplicate_of", "duplicate_restore"],
-        )
-    };
-    let (source_sql, source_names) = if current {
-        (SOURCE_CURRENT_SQL, SOURCE_CURRENT_NAMES)
-    } else {
-        (SOURCE_SQL, SOURCE_NAMES)
-    };
-    let queries: &[(&str, &[&str])] = match kind {
-        SyncKind::TicketTagLayout
-        | SyncKind::TicketTagAppearance
-        | SyncKind::AttachmentTags
-        | SyncKind::Artifact => {
+    let mut fields = if kind == SyncKind::Ticket {
+        let (sql, names) = if current {
+            (TICKET_CURRENT_SQL, TICKET_CURRENT_NAMES)
+        } else {
+            (TICKET_LEGACY_SQL, TICKET_LEGACY_NAMES)
+        };
+        let Some(row) = rows_params(c, sql, params![id, LOCAL_PERSON], names)?.pop() else {
             return Ok(None);
-        }
-        SyncKind::Project => &[(
-            "SELECT name, archived,
-                    CASE workflow_guide_mode
-                         WHEN 'guide' THEN workflow_guide_id
-                         WHEN 'none' THEN COALESCE('trashed ' || trashed_workflow_guide_id, 'none')
-                    END
-             FROM projects WHERE id = ?1",
-            &["name", "archived", PROJECT_GUIDE_FIELD],
-        )],
-        SyncKind::RecordOrigin => &[(
-            "SELECT kind, record_id, ticket_id, created_at, actor, device_label, checkout_label,
-                    channel, source_label, from_status, to_status, work_action, from_status_id, to_status_id FROM record_origins WHERE id = ?1",
-            &[
-                "record_kind", "record_id", "ticket_id", "created_at", "actor", "device_label",
-                "checkout_label", "channel", "source_label", "from_status", "to_status", "work_action",
-                "from_status_id", "to_status_id",
-            ],
-        )],
-        SyncKind::Document => &[(
-            "SELECT title, summary, body, created_at, originating_activity_id, originating_plan_update_id, trashed, kept, EXISTS(SELECT 1 FROM document_pins WHERE document_id = d.id), role, project_id, instruction_mode FROM documents d WHERE id = ?1",
-            &[
-                "title",
-                "summary",
-                "body",
-                "created_at",
-                "origin_activity",
-                "origin_plan_update",
-                "trashed",
-                "kept",
-                "pinned",
-                "role",
-                "project",
-                "instruction_mode",
-            ],
-        )],
-        SyncKind::WorkspaceInstructions => &[(READ_GUIDE_SELECTION, &[GUIDE_FIELD])],
-        SyncKind::Board => &[(
-            "SELECT name, created_at, trashed, groups, withdrawn, trashed_at FROM boards WHERE id = ?1",
-            &["name", "created_at", "trashed", "groups", "withdrawn", "trashed_at"],
-        )],
-        SyncKind::Note => &[(
-            "SELECT board_id, CAST(x AS TEXT), CAST(y AS TEXT), CAST(width AS TEXT), color, created_at, body, withdrawn, author, group_id, connects, trashed_at FROM notes WHERE id = ?1",
-            &[
-                "board", "x", "y", "width", "color", "created_at", "body", "withdrawn", "author",
-                "group", "connects", "trashed_at",
-            ],
-        )],
-        SyncKind::Plan => &[(
-            "SELECT name, purpose, archived, spec_document_id FROM plans WHERE id = ?1",
-            &["name", "body", "archived", "spec"],
-        )],
-        SyncKind::ProjectStatus => &[(
-            "SELECT NULLIF(project_id, ''), name, kind, color, CAST(position AS TEXT), is_default, trashed FROM project_statuses WHERE id = ?1",
-            &[
-                "project",
-                "name",
-                "status_kind",
-                "color",
-                "position",
-                "default",
-                "trashed",
-            ],
-        )],
-        SyncKind::TicketField => &[(
-            "SELECT name, type FROM ticket_fields WHERE id = ?1",
-            &["name", "type"],
-        )],
-        SyncKind::TicketFieldOption => &[(
-            "SELECT field_id, name, color, CAST(position AS TEXT), trashed FROM ticket_field_options WHERE id = ?1",
-            &["field", "name", "color", "position", "trashed"],
-        )],
-        SyncKind::ProjectField => &[(
-            "SELECT project_id, field_id, CAST(position AS TEXT), on_cards, trashed FROM project_fields WHERE id = ?1",
-            &["project", "field", "position", "on_cards", "trashed"],
-        )],
-        SyncKind::AgentMemory => &[(
-            "SELECT agent_id, project_id, all_projects, source, created_at, forgotten, text FROM agent_memories WHERE id = ?1",
-            &["agent", "project", "all_projects", "source", "created_at", "forgotten", "body"],
-        )],
-        SyncKind::AutomationAgent => &[(
-            "SELECT name, harness, model, CAST(turn_limit AS TEXT), CAST(time_limit_minutes AS TEXT), read_files, edit_files, run_commands, any_command, allowed_commands, use_web, instructions, trashed, NULLIF(handle, ''), NULLIF(avatar, ''), NULLIF(description, ''), NULLIF(preferences, ''), chat_harness, chat_model, NULLIF(advisers, '[]') FROM automation_agents WHERE id = ?1",
-            &[
-                "name",
-                "harness",
-                "model",
-                "turn_limit",
-                "time_limit_minutes",
-                "read_files",
-                "edit_files",
-                "run_commands",
-                "any_command",
-                "allowed_commands",
-                "use_web",
-                "body",
-                "trashed",
-                "handle",
-                "avatar",
-                "description",
-                "preferences",
-                "chat_harness",
-                "chat_model",
-                "advisers",
-            ],
-        )],
-        SyncKind::Automation => &[(
-            "SELECT name, definition, trashed FROM automations WHERE id = ?1",
-            &["name", "body", "trashed"],
-        )],
-        SyncKind::Discussion => &[(
-            "SELECT source_kind, source_id, CASE WHEN quote IS NOT NULL THEN json_object('quote', quote, 'original_quote', original_quote, 'prefix', prefix, 'suffix', suffix, 'position', position, 'revision', revision) END, a.pinned, a.original, resolved_at, created_at, updated_at FROM discussions LEFT JOIN discussion_file_anchors a ON a.discussion_id = discussions.id WHERE id = ?1",
-            &[
-                "source_kind",
-                "source",
-                "anchor",
-                "pinned",
-                "original_pin",
-                "resolved_at",
-                "created_at",
-                "updated_at",
-            ],
-        )],
-        SyncKind::Ticket => &[
-            (&follows, ticket_names),
-            (
-                "SELECT parent_id FROM ticket_parents WHERE child_id = ?1",
-                &["parent"],
+        };
+        row
+    } else {
+        let (sql, names): (&str, &[&str]) = match kind {
+            SyncKind::TicketTagLayout
+            | SyncKind::TicketTagAppearance
+            | SyncKind::AttachmentTags
+            | SyncKind::Artifact
+            | SyncKind::Ticket => {
+                return Ok(None);
+            }
+            SyncKind::Project => (
+                "SELECT name, archived,
+                        CASE workflow_guide_mode
+                             WHEN 'guide' THEN workflow_guide_id
+                             WHEN 'none' THEN COALESCE('trashed ' || trashed_workflow_guide_id, 'none')
+                        END
+                 FROM projects WHERE id = ?1",
+                &["name", "archived", PROJECT_GUIDE_FIELD],
             ),
-            (duplicate_sql, duplicate_names),
-            (&reminder, &["reminder"]),
-            (source_sql, source_names),
-        ],
+            SyncKind::RecordOrigin => (
+                "SELECT kind, record_id, ticket_id, created_at, actor, device_label, checkout_label,
+                        channel, source_label, from_status, to_status, work_action, from_status_id, to_status_id FROM record_origins WHERE id = ?1",
+                &[
+                    "record_kind", "record_id", "ticket_id", "created_at", "actor", "device_label",
+                    "checkout_label", "channel", "source_label", "from_status", "to_status", "work_action",
+                    "from_status_id", "to_status_id",
+                ],
+            ),
+            SyncKind::Document => (
+                "SELECT title, summary, body, created_at, originating_activity_id, originating_plan_update_id, trashed, kept, EXISTS(SELECT 1 FROM document_pins WHERE document_id = d.id), role, project_id, instruction_mode FROM documents d WHERE id = ?1",
+                &[
+                    "title",
+                    "summary",
+                    "body",
+                    "created_at",
+                    "origin_activity",
+                    "origin_plan_update",
+                    "trashed",
+                    "kept",
+                    "pinned",
+                    "role",
+                    "project",
+                    "instruction_mode",
+                ],
+            ),
+            SyncKind::WorkspaceInstructions => (READ_GUIDE_SELECTION, &[GUIDE_FIELD]),
+            SyncKind::Board => (
+                "SELECT name, created_at, trashed, groups, withdrawn, trashed_at FROM boards WHERE id = ?1",
+                &["name", "created_at", "trashed", "groups", "withdrawn", "trashed_at"],
+            ),
+            SyncKind::Note => (
+                "SELECT board_id, CAST(x AS TEXT), CAST(y AS TEXT), CAST(width AS TEXT), color, created_at, body, withdrawn, author, group_id, connects, trashed_at FROM notes WHERE id = ?1",
+                &[
+                    "board", "x", "y", "width", "color", "created_at", "body", "withdrawn", "author",
+                    "group", "connects", "trashed_at",
+                ],
+            ),
+            SyncKind::Plan => (
+                "SELECT name, purpose, archived, spec_document_id FROM plans WHERE id = ?1",
+                &["name", "body", "archived", "spec"],
+            ),
+            SyncKind::ProjectStatus => (
+                "SELECT NULLIF(project_id, ''), name, kind, color, CAST(position AS TEXT), is_default, trashed FROM project_statuses WHERE id = ?1",
+                &[
+                    "project",
+                    "name",
+                    "status_kind",
+                    "color",
+                    "position",
+                    "default",
+                    "trashed",
+                ],
+            ),
+            SyncKind::TicketField => (
+                "SELECT name, type FROM ticket_fields WHERE id = ?1",
+                &["name", "type"],
+            ),
+            SyncKind::TicketFieldOption => (
+                "SELECT field_id, name, color, CAST(position AS TEXT), trashed FROM ticket_field_options WHERE id = ?1",
+                &["field", "name", "color", "position", "trashed"],
+            ),
+            SyncKind::ProjectField => (
+                "SELECT project_id, field_id, CAST(position AS TEXT), on_cards, trashed FROM project_fields WHERE id = ?1",
+                &["project", "field", "position", "on_cards", "trashed"],
+            ),
+            SyncKind::AgentMemory => (
+                "SELECT agent_id, project_id, all_projects, source, created_at, forgotten, text FROM agent_memories WHERE id = ?1",
+                &["agent", "project", "all_projects", "source", "created_at", "forgotten", "body"],
+            ),
+            SyncKind::AutomationAgent => (
+                "SELECT name, harness, model, CAST(turn_limit AS TEXT), CAST(time_limit_minutes AS TEXT), read_files, edit_files, run_commands, any_command, allowed_commands, use_web, instructions, trashed, NULLIF(handle, ''), NULLIF(avatar, ''), NULLIF(description, ''), NULLIF(preferences, ''), chat_harness, chat_model, NULLIF(advisers, '[]') FROM automation_agents WHERE id = ?1",
+                &[
+                    "name",
+                    "harness",
+                    "model",
+                    "turn_limit",
+                    "time_limit_minutes",
+                    "read_files",
+                    "edit_files",
+                    "run_commands",
+                    "any_command",
+                    "allowed_commands",
+                    "use_web",
+                    "body",
+                    "trashed",
+                    "handle",
+                    "avatar",
+                    "description",
+                    "preferences",
+                    "chat_harness",
+                    "chat_model",
+                    "advisers",
+                ],
+            ),
+            SyncKind::Automation => (
+                "SELECT name, definition, trashed FROM automations WHERE id = ?1",
+                &["name", "body", "trashed"],
+            ),
+            SyncKind::Discussion => (
+                "SELECT source_kind, source_id, CASE WHEN quote IS NOT NULL THEN json_object('quote', quote, 'original_quote', original_quote, 'prefix', prefix, 'suffix', suffix, 'position', position, 'revision', revision) END, a.pinned, a.original, resolved_at, created_at, updated_at FROM discussions LEFT JOIN discussion_file_anchors a ON a.discussion_id = discussions.id WHERE id = ?1",
+                &[
+                    "source_kind",
+                    "source",
+                    "anchor",
+                    "pinned",
+                    "original_pin",
+                    "resolved_at",
+                    "created_at",
+                    "updated_at",
+                ],
+            ),
+        };
+        let Some(row) = rows(c, sql, id, names)?.pop() else {
+            return Ok(None);
+        };
+        row
     };
-    let mut fields = Fields::new();
-    for (index, (sql, names)) in queries.iter().enumerate() {
-        match rows(c, sql, id, names)?.pop() {
-            Some(row) => fields.extend(row),
-            // The first query reads the record's own row.
-            None if index == 0 => return Ok(None),
-            None => {}
-        }
-    }
     for (name, _, _) in shape(Block::Record(kind), LATEST_FILE_FORMAT).0 {
         if current && kind == SyncKind::Ticket && *name == "blocked_by" {
             continue;
@@ -4286,14 +4293,82 @@ impl Apply<'_> {
         Ok(())
     }
 
+    /// Build the exact `SyncRecord` that `read_record` would read right after `self.create()`
+    /// for high-volume kinds, skipping the redundant round-trip back to SQLite.
+    fn stub_record(&self) -> Option<SyncRecord> {
+        let mut fields = Fields::new();
+        let insert_text = |fields: &mut Fields, key: &str, value: Option<&str>| {
+            if let Some(value) = value {
+                fields.insert(key.to_owned(), SyncValue::Text(value.to_owned()));
+            }
+        };
+        let src = &self.record.fields;
+        match self.record.kind {
+            SyncKind::Ticket => {
+                insert_text(&mut fields, "ref", text(src, "ref"));
+                insert_text(&mut fields, "title", text(src, "title"));
+                fields.insert("status".into(), SyncValue::Text("Todo".into()));
+                fields.insert("body".into(), SyncValue::Text(String::new()));
+                fields.insert("trashed".into(), SyncValue::Flag(false));
+                fields.insert("following".into(), SyncValue::Flag(false));
+            }
+            SyncKind::Document => {
+                fields.insert("body".into(), SyncValue::Text(String::new()));
+                insert_text(&mut fields, "created_at", text(src, "created_at"));
+                fields.insert("trashed".into(), SyncValue::Flag(false));
+                fields.insert("kept".into(), SyncValue::Flag(false));
+                fields.insert("pinned".into(), SyncValue::Flag(false));
+            }
+            SyncKind::Note => {
+                insert_text(&mut fields, "board", text(src, "board"));
+                fields.insert("x".into(), SyncValue::Text("0".into()));
+                fields.insert("y".into(), SyncValue::Text("0".into()));
+                fields.insert(
+                    "width".into(),
+                    SyncValue::Text(crate::NOTE_WIDTH.to_string()),
+                );
+                insert_text(&mut fields, "created_at", text(src, "created_at"));
+                fields.insert("body".into(), SyncValue::Text(String::new()));
+                fields.insert("withdrawn".into(), SyncValue::Flag(false));
+            }
+            SyncKind::Plan => {
+                insert_text(&mut fields, "name", text(src, "name"));
+                fields.insert("body".into(), SyncValue::Text(String::new()));
+                fields.insert("archived".into(), SyncValue::Flag(false));
+            }
+            SyncKind::Board => {
+                insert_text(&mut fields, "name", text(src, "name"));
+                insert_text(&mut fields, "created_at", text(src, "created_at"));
+                fields.insert("trashed".into(), SyncValue::Flag(false));
+                fields.insert("withdrawn".into(), SyncValue::Flag(false));
+            }
+            SyncKind::Discussion => {
+                insert_text(&mut fields, "source_kind", text(src, "source_kind"));
+                insert_text(&mut fields, "source", text(src, "source"));
+                // `created_at` and `updated_at` default to `now` in SQLite; leaving them out
+                // ensures `Apply::run` always writes the incoming record's timestamps.
+            }
+            _ => return None,
+        }
+        Some(SyncRecord {
+            kind: self.record.kind,
+            id: self.record.id.clone(),
+            fields,
+            parts: Vec::new(),
+        })
+    }
+
     fn run(&mut self) -> Result<(), Error> {
         let (c, record) = (self.c, self.record);
         let (current, created) = match read_record(c, record.kind, &record.id)? {
             Some(current) => (current, false),
             None => {
                 self.create()?;
-                let created = read_record(c, record.kind, &record.id)?
-                    .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+                let created = match self.stub_record() {
+                    Some(stub) => stub,
+                    None => read_record(c, record.kind, &record.id)?
+                        .ok_or(rusqlite::Error::QueryReturnedNoRows)?,
+                };
                 (created, true)
             }
         };
@@ -4365,6 +4440,8 @@ impl Apply<'_> {
         {
             self.write_status(created)?;
         }
+        let mut wrote_source = false;
+        let mut wrote_duplicate = false;
         for name in schema.map(|field| field.0).chain(["body"]).chain(values) {
             if ticket && STATUS.contains(&name) {
                 continue;
@@ -4383,6 +4460,25 @@ impl Apply<'_> {
             let before = present(&current.fields, name);
             let after = present(&record.fields, name);
             if before != after {
+                if ticket
+                    && matches!(
+                        name,
+                        "duplicate_of" | "duplicate_restore" | DUPLICATE_RESTORE_PROJECT_STATUS
+                    )
+                {
+                    if wrote_duplicate {
+                        continue;
+                    }
+                    wrote_duplicate = true;
+                } else if ticket
+                    && name.starts_with("source_")
+                    && !matches!(name, "source_provider_name" | "source_provider_icon_svg")
+                {
+                    if wrote_source {
+                        continue;
+                    }
+                    wrote_source = true;
+                }
                 self.write(name)?;
             }
         }

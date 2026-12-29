@@ -1578,13 +1578,6 @@ impl Workspace {
             &mut gathered,
             received_at,
         )?;
-        struct ConversationJob<'a> {
-            slot: usize,
-            source: &'a super::ConfiguredSource,
-            engine: Engine,
-            eligible: Vec<usize>,
-            batch: Gathered,
-        }
         let unverified_github = preload_unverified_github_identities(&self.connection)?;
         let mut gathered_slots: Vec<Option<(Option<&super::ConfiguredSource>, Gathered)>> =
             Vec::with_capacity(gathered.len());
@@ -1597,15 +1590,24 @@ impl Workspace {
             let work = if let (Some(source_ref), Some(scoped)) =
                 (source, batch.conversation_engine.take())
             {
-                let eligible = select_eligible_conversations(
-                    &self.connection,
-                    &scoped,
-                    source_ref,
-                    &batch,
-                    &transfers,
-                    &unverified_github,
-                )?;
-                (!eligible.is_empty()).then_some((source_ref, scoped, eligible))
+                let supports_comments = scoped
+                    .connector(&source_ref.saved.provider)?
+                    .descriptor()
+                    .capabilities
+                    .contains(&super::Capability::Comments);
+                if supports_comments {
+                    let eligible = select_eligible_conversations(
+                        &self.connection,
+                        &scoped,
+                        source_ref,
+                        &batch,
+                        &transfers,
+                        &unverified_github,
+                    )?;
+                    (!eligible.is_empty()).then_some((source_ref, scoped, eligible))
+                } else {
+                    None
+                }
             } else {
                 None
             };
@@ -1624,22 +1626,9 @@ impl Workspace {
             }
         }
         if !conv_jobs.is_empty() {
-            let outer_workers = conv_jobs.len().min(4);
-            let inner_workers = (4 / outer_workers).max(1);
-            let finished = gather_jobs(conv_jobs, |mut job| {
-                fetch_conversations(
-                    &job.engine,
-                    job.source,
-                    &tracked,
-                    &mut job.batch,
-                    &job.eligible,
-                    inner_workers,
-                    received_at,
-                )?;
-                Ok((job.slot, job.source, job.batch))
-            })?;
-            for (slot, source_ref, batch) in finished {
-                gathered_slots[slot] = Some((Some(source_ref), batch));
+            fetch_conversations_batch(engine, &mut conv_jobs, &tracked, received_at)?;
+            for job in conv_jobs {
+                gathered_slots[job.slot] = Some((Some(job.source), job.batch));
             }
         }
         let gathered: Vec<(Option<&super::ConfiguredSource>, Gathered)> =
@@ -2654,153 +2643,271 @@ fn select_eligible_conversations(
     Ok(eligible)
 }
 
-/// Reads the conversation of each selected issue over the network. A failure
-/// keeps what was stored and leaves the issue due again next time. It is
-/// recorded as a conversation failure only: the issue itself was read, so it
-/// never makes a ticket unavailable. Only a failure of the source as a whole
-/// stops further reads.
-fn fetch_conversations(
+struct ConversationJob<'a> {
+    slot: usize,
+    source: &'a super::ConfiguredSource,
+    engine: Engine,
+    eligible: Vec<usize>,
+    batch: Gathered,
+}
+
+/// Reads conversations across all eligible connection jobs using a single shared
+/// 4-worker pool. Runs `empty_conversations` probes first, probes one non-empty
+/// issue per job so source-interrupting failures stop that job before fan-out,
+/// and flattens all remaining work across jobs into the shared pool. Results are
+/// applied back in deterministic `(job_idx, eligible_pos)` order.
+fn fetch_conversations_batch(
     engine: &Engine,
-    source: &super::ConfiguredSource,
+    conv_jobs: &mut [ConversationJob<'_>],
     tracked: &[Tracked],
-    gathered: &mut Gathered,
-    eligible: &[usize],
-    max_workers: usize,
-    received_at: &dyn Fn() -> Option<String>,
+    received_at: &(dyn Fn() -> Option<String> + Sync),
 ) -> Result<(), Error> {
-    let empty = engine.empty_conversations(
-        &source.saved.provider,
-        &eligible
+    const MAX_WORKERS: usize = 4;
+    type ConversationRead = Result<Option<Conversation>, SourceError>;
+    type ConversationSlot = std::sync::Mutex<Option<ConversationRead>>;
+
+    let empty_sets: Vec<HashSet<ExternalIdentity>> = if conv_jobs.len() == 1 {
+        let job = &conv_jobs[0];
+        let refs: Vec<&ExternalRef> = job
+            .eligible
             .iter()
-            .map(|&idx| &gathered.issues[idx].reference)
-            .collect::<Vec<_>>(),
-    )?;
-    let Some((&first_idx, rest)) = eligible.split_first() else {
-        return Ok(());
-    };
-    engine.check_refresh_canceled()?;
-    let first = gathered.issues[first_idx].clone();
-    let first_read = if empty.contains(&first.reference.identity) {
-        Ok(Some(super::Conversation::default()))
+            .map(|&idx| &job.batch.issues[idx].reference)
+            .collect();
+        vec![
+            job.engine
+                .empty_conversations(&job.source.saved.provider, &refs)?,
+        ]
     } else {
-        engine.conversation(
-            &first.reference.identity.provider,
-            &source.saved.config,
-            &first.reference,
-        )
-    };
-    if apply_conversation_read(&first, first_read, tracked, gathered, received_at).is_break() {
-        return Ok(());
-    }
-    if rest.is_empty() {
-        return Ok(());
-    }
-    if max_workers <= 1 || rest.len() == 1 {
-        for &issue_idx in rest {
-            engine.check_refresh_canceled()?;
-            let issue = gathered.issues[issue_idx].clone();
-            let read = if empty.contains(&issue.reference.identity) {
-                Ok(Some(super::Conversation::default()))
-            } else {
-                engine.conversation(
-                    &issue.reference.identity.provider,
-                    &source.saved.config,
-                    &issue.reference,
-                )
-            };
-            if matches!(read, Err(SourceError::RefreshCanceled)) {
-                engine.check_refresh_canceled()?;
-                return Err(SourceError::RefreshCanceled.into());
+        type EmptySlot = std::sync::Mutex<Option<Result<HashSet<ExternalIdentity>, Error>>>;
+        let jobs: &[ConversationJob<'_>] = conv_jobs;
+        let workers = jobs.len().min(MAX_WORKERS);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let failed = std::sync::atomic::AtomicBool::new(false);
+        let slots: Vec<EmptySlot> = (0..jobs.len())
+            .map(|_| std::sync::Mutex::new(None))
+            .collect();
+        let run_empty_worker = || {
+            loop {
+                if failed.load(std::sync::atomic::Ordering::Acquire) {
+                    break;
+                }
+                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(job) = jobs.get(index) else {
+                    break;
+                };
+                let refs: Vec<&ExternalRef> = job
+                    .eligible
+                    .iter()
+                    .map(|&idx| &job.batch.issues[idx].reference)
+                    .collect();
+                let outcome = job
+                    .engine
+                    .empty_conversations(&job.source.saved.provider, &refs)
+                    .map_err(Error::from);
+                if outcome.is_err() {
+                    failed.store(true, std::sync::atomic::Ordering::Release);
+                }
+                if let Ok(mut slot) = slots[index].lock() {
+                    *slot = Some(outcome);
+                }
             }
-            if apply_conversation_read(&issue, read, tracked, gathered, received_at).is_break() {
-                return Ok(());
+        };
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(workers.saturating_sub(1));
+            for _ in 1..workers {
+                handles.push(scope.spawn(run_empty_worker));
+            }
+            run_empty_worker();
+            for handle in handles {
+                if handle.join().is_err() {
+                    return Err(Error::Source(SourceError::Protocol(
+                        "a conversation probe worker stopped".into(),
+                    )));
+                }
+            }
+            Ok::<_, Error>(())
+        })?;
+        let mut sets = Vec::with_capacity(conv_jobs.len());
+        for slot in slots {
+            let entry = slot
+                .into_inner()
+                .map_err(|_| {
+                    Error::Source(SourceError::Protocol(
+                        "a conversation probe worker stopped".into(),
+                    ))
+                })?
+                .ok_or_else(|| {
+                    Error::Source(SourceError::Protocol(
+                        "a conversation probe worker stopped".into(),
+                    ))
+                })?;
+            sets.push(entry?);
+        }
+        sets
+    };
+
+    let mut results: Vec<Vec<ConversationSlot>> = Vec::with_capacity(conv_jobs.len());
+    let mut probes: Vec<(usize, usize, usize)> = Vec::new();
+    let mut per_job_rest: Vec<Vec<(usize, usize)>> = Vec::with_capacity(conv_jobs.len());
+    for (job_idx, (job, empty)) in conv_jobs.iter().zip(&empty_sets).enumerate() {
+        let mut slots = Vec::with_capacity(job.eligible.len());
+        let mut probed = false;
+        let mut rest = Vec::new();
+        for (eligible_pos, &issue_idx) in job.eligible.iter().enumerate() {
+            let issue = &job.batch.issues[issue_idx];
+            if empty.contains(&issue.reference.identity) {
+                slots.push(std::sync::Mutex::new(Some(Ok(Some(
+                    super::Conversation::default(),
+                )))));
+            } else {
+                slots.push(std::sync::Mutex::new(None));
+                if !probed {
+                    probes.push((job_idx, eligible_pos, issue_idx));
+                    probed = true;
+                } else {
+                    rest.push((eligible_pos, issue_idx));
+                }
             }
         }
-        return Ok(());
+        results.push(slots);
+        per_job_rest.push(rest);
     }
-    type ConversationSlot = std::sync::Mutex<Option<Result<Option<Conversation>, SourceError>>>;
-    let total = rest.len();
-    let workers = total.min(max_workers);
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let stop = std::sync::atomic::AtomicBool::new(false);
+
+    let job_stops: Vec<std::sync::atomic::AtomicBool> = (0..conv_jobs.len())
+        .map(|_| std::sync::atomic::AtomicBool::new(false))
+        .collect();
     let canceled = std::sync::atomic::AtomicBool::new(false);
-    let results: Vec<ConversationSlot> = (0..total).map(|_| std::sync::Mutex::new(None)).collect();
-    let all_issues = &gathered.issues;
-    let run_worker = || {
-        loop {
-            if stop.load(std::sync::atomic::Ordering::Acquire) {
-                break;
+
+    let jobs: &[ConversationJob<'_>] = conv_jobs;
+    let run_pool = |work: &[(usize, usize, usize)]| -> Result<(), Error> {
+        if work.is_empty() {
+            return Ok(());
+        }
+        if work.len() == 1 {
+            let (job_idx, eligible_pos, issue_idx) = work[0];
+            if job_stops[job_idx].load(std::sync::atomic::Ordering::Acquire) {
+                return Ok(());
             }
-            if engine.check_refresh_canceled().is_err() {
-                canceled.store(true, std::sync::atomic::Ordering::Release);
-                stop.store(true, std::sync::atomic::Ordering::Release);
-                break;
-            }
-            let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let Some(&issue_idx) = rest.get(index) else {
-                break;
-            };
-            let issue = &all_issues[issue_idx];
-            let read = if empty.contains(&issue.reference.identity) {
-                Ok(Some(super::Conversation::default()))
-            } else {
-                engine.conversation(
-                    &issue.reference.identity.provider,
-                    &source.saved.config,
-                    &issue.reference,
-                )
-            };
+            let job = &jobs[job_idx];
+            job.engine.check_refresh_canceled()?;
+            let issue = &job.batch.issues[issue_idx];
+            let read = job.engine.conversation(
+                &issue.reference.identity.provider,
+                &job.source.saved.config,
+                &issue.reference,
+            );
             match &read {
-                Ok(None) => stop.store(true, std::sync::atomic::Ordering::Release),
+                Ok(None) => {
+                    job_stops[job_idx].store(true, std::sync::atomic::Ordering::Release);
+                }
                 Err(SourceError::RefreshCanceled) => {
                     canceled.store(true, std::sync::atomic::Ordering::Release);
-                    stop.store(true, std::sync::atomic::Ordering::Release);
                 }
                 Err(error) if error.failure_code().interrupts_source() => {
-                    stop.store(true, std::sync::atomic::Ordering::Release);
+                    job_stops[job_idx].store(true, std::sync::atomic::Ordering::Release);
                 }
                 _ => {}
             }
-            if let Ok(mut slot) = results[index].lock() {
+            if let Ok(mut slot) = results[job_idx][eligible_pos].lock() {
                 *slot = Some(read);
             }
+            return Ok(());
         }
-    };
-    std::thread::scope(|scope| {
-        let mut handles = Vec::with_capacity(workers.saturating_sub(1));
-        for _ in 1..workers {
-            handles.push(scope.spawn(run_worker));
-        }
-        run_worker();
-        for handle in handles {
-            if handle.join().is_err() {
-                return Err(Error::Source(SourceError::Protocol(
-                    "a conversation refresh worker stopped".into(),
-                )));
+        let workers = work.len().min(MAX_WORKERS);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let run_worker = || {
+            loop {
+                if canceled.load(std::sync::atomic::Ordering::Acquire) {
+                    break;
+                }
+                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(&(job_idx, eligible_pos, issue_idx)) = work.get(index) else {
+                    break;
+                };
+                if job_stops[job_idx].load(std::sync::atomic::Ordering::Acquire) {
+                    continue;
+                }
+                let job = &jobs[job_idx];
+                if job.engine.check_refresh_canceled().is_err() {
+                    canceled.store(true, std::sync::atomic::Ordering::Release);
+                    break;
+                }
+                let issue = &job.batch.issues[issue_idx];
+                let read = job.engine.conversation(
+                    &issue.reference.identity.provider,
+                    &job.source.saved.config,
+                    &issue.reference,
+                );
+                match &read {
+                    Ok(None) => {
+                        job_stops[job_idx].store(true, std::sync::atomic::Ordering::Release);
+                    }
+                    Err(SourceError::RefreshCanceled) => {
+                        canceled.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                    Err(error) if error.failure_code().interrupts_source() => {
+                        job_stops[job_idx].store(true, std::sync::atomic::Ordering::Release);
+                    }
+                    _ => {}
+                }
+                if let Ok(mut slot) = results[job_idx][eligible_pos].lock() {
+                    *slot = Some(read);
+                }
             }
-        }
-        Ok::<_, Error>(())
-    })?;
+        };
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(workers.saturating_sub(1));
+            for _ in 1..workers {
+                handles.push(scope.spawn(run_worker));
+            }
+            run_worker();
+            for handle in handles {
+                if handle.join().is_err() {
+                    return Err(Error::Source(SourceError::Protocol(
+                        "a conversation refresh worker stopped".into(),
+                    )));
+                }
+            }
+            Ok::<_, Error>(())
+        })
+    };
+
+    run_pool(&probes)?;
     if canceled.load(std::sync::atomic::Ordering::Acquire) {
         engine.check_refresh_canceled()?;
         return Err(SourceError::RefreshCanceled.into());
     }
-    let mut completed = Vec::with_capacity(total);
-    for slot in results {
-        let entry = slot.into_inner().map_err(|_| {
-            Error::Source(SourceError::Protocol(
-                "a conversation refresh worker stopped".into(),
-            ))
-        })?;
-        completed.push(entry);
+    let mut remaining: Vec<(usize, usize, usize)> = Vec::new();
+    for (job_idx, rest) in per_job_rest.into_iter().enumerate() {
+        if job_stops[job_idx].load(std::sync::atomic::Ordering::Acquire) {
+            continue;
+        }
+        for (eligible_pos, issue_idx) in rest {
+            remaining.push((job_idx, eligible_pos, issue_idx));
+        }
     }
-    for (&issue_idx, read) in rest.iter().zip(completed) {
-        let Some(read) = read else {
-            break;
-        };
-        let issue = gathered.issues[issue_idx].clone();
-        if apply_conversation_read(&issue, read, tracked, gathered, received_at).is_break() {
-            break;
+    run_pool(&remaining)?;
+    if canceled.load(std::sync::atomic::Ordering::Acquire) {
+        engine.check_refresh_canceled()?;
+        return Err(SourceError::RefreshCanceled.into());
+    }
+
+    for (job, slots) in conv_jobs.iter_mut().zip(results) {
+        for (&issue_idx, slot) in job.eligible.iter().zip(slots) {
+            let read = slot.into_inner().map_err(|_| {
+                Error::Source(SourceError::Protocol(
+                    "a conversation refresh worker stopped".into(),
+                ))
+            })?;
+            let Some(read) = read else {
+                break;
+            };
+            let issue = job.batch.issues[issue_idx].clone();
+            if apply_conversation_read(&issue, read, tracked, &mut job.batch, received_at)
+                .is_break()
+            {
+                break;
+            }
         }
     }
     Ok(())

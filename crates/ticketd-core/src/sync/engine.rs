@@ -977,11 +977,13 @@ pub(crate) fn removed_by_sync(
     ticket: &str,
 ) -> Result<[(&'static str, BTreeSet<String>); 2], Error> {
     let mut found = REMOVED.map(|(field, _)| (field, BTreeSet::new()));
-    let mut statement =
-        connection.prepare_cached("SELECT cause FROM sync_notices WHERE cause LIKE ?1")?;
+    let mut statement = connection
+        .prepare_cached("SELECT cause FROM sync_notices WHERE cause >= ?1 AND cause < ?2")?;
     for ((_, items), (_, cause)) in found.iter_mut().zip(REMOVED) {
         let prefix = format!("{cause}:{ticket}:");
-        let causes = statement.query_map([format!("{prefix}%")], |row| row.get::<_, String>(0))?;
+        let upper = format!("{cause}:{ticket};");
+        let causes =
+            statement.query_map(params![&prefix, &upper], |row| row.get::<_, String>(0))?;
         for cause in causes {
             // `<other GUID>` or `<other GUID>:<time>`; a GUID holds no colon.
             let cause = cause?;
@@ -3791,19 +3793,19 @@ impl Workspace {
             // never chosen a guide and has never seen the setting file.
             let changed = match kind {
                 SyncKind::WorkspaceInstructions => {
-                    "AND (active_guide_id IS NOT NULL OR trashed_guide_id IS NOT NULL)"
+                    "AND (t.active_guide_id IS NOT NULL OR t.trashed_guide_id IS NOT NULL)"
                 }
                 SyncKind::Board => {
                     concat!(
-                        "AND (id != '",
+                        "AND (t.id != '",
                         "6b0b1d5e-93a4-4b5f-9a0e-2f4f3f0c7a11",
-                        "' OR groups != '[]')"
+                        "' OR t.groups != '[]')"
                     )
                 }
                 _ => "",
             };
             let mut statement = self.connection.prepare_cached(&format!(
-                "SELECT id FROM {} WHERE id NOT IN (SELECT id FROM sync_files WHERE kind = ?1) AND id NOT IN (SELECT id FROM sync_dirty WHERE kind = ?1) {changed}",
+                "SELECT t.id FROM {} t WHERE NOT EXISTS (SELECT 1 FROM sync_files sf WHERE sf.kind = ?1 AND sf.id = t.id) AND NOT EXISTS (SELECT 1 FROM sync_dirty sd WHERE sd.kind = ?1 AND sd.id = t.id) {changed}",
                 kind.scan_table()
             ))?;
             let unsynced = statement
