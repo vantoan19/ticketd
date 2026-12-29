@@ -23,10 +23,10 @@ const COMMENTS: &str = "notion-get-comments";
 const CREATE: &str = "notion-create-pages";
 const UPDATE: &str = "notion-update-page";
 const COMMENT: &str = "notion-create-comment";
-const TASK_STATUS: &str = "notion-get-async-task";
 const CREATE_ACTION: &str = "Create a page";
 const UPDATE_ACTION: &str = "Change page passages";
 const COMMENT_ACTION: &str = "Add a comment";
+const MAX_PASSAGES: usize = 32;
 
 impl RemoteConnector for Notion {
     fn id(&self) -> ConnectorId {
@@ -67,7 +67,7 @@ impl RemoteConnector for Notion {
             }), &["title", "markdown"])),
             (UPDATE, schema(json!({
                 "page_id":page_input(),
-                "passages":{"type":"array","items":schema(json!({
+                "passages":{"type":"array","minItems":1,"maxItems":MAX_PASSAGES,"items":schema(json!({
                     "old":{"type":"string","description":"Exact lines copied from the current page."},
                     "new":{"type":"string","description":"The replacement passage."}
                 }), &["old", "new"])}
@@ -101,6 +101,7 @@ impl RemoteConnector for Notion {
                 "allow_deleting_content",
             ],
             COMMENT => &["page_id", "markdown"],
+            Self::ASYNC_TASK_TOOL => &["task_id"],
             _ => return false,
         };
         fields.iter().all(|field| {
@@ -243,7 +244,7 @@ impl RemoteConnector for Notion {
             return None;
         }
         Some(ChangePoll {
-            tool: TASK_STATUS,
+            tool: Self::ASYNC_TASK_TOOL,
             input: object(json!({"task_id": id})),
             delay: Duration::from_secs(seconds.max(1)),
         })
@@ -554,7 +555,7 @@ fn update(input: Input) -> Result<PreparedChange, ReadError> {
     let passages = input
         .get("passages")
         .and_then(Value::as_array)
-        .filter(|passages| !passages.is_empty())
+        .filter(|passages| (1..=MAX_PASSAGES).contains(&passages.len()))
         .ok_or_else(invalid)?;
     let passages = passages
         .iter()
