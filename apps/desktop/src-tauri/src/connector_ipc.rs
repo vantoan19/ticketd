@@ -12,6 +12,27 @@ use crate::{
     terminal::registry::OpenWorkspaceFn,
 };
 
+/// Close admission, then settle already dispatched changes while local programs
+/// can still answer. Shut down the shared program registry even if settling fails.
+pub(crate) fn shutdown(
+    channel: Option<&crate::app_channel::AppChannelServer>,
+    broker: Option<&ReadBroker>,
+    sources: Option<&ticketd_core::source::ExtensionRegistry>,
+) -> Result<(), ticketd_core::Error> {
+    if let Some(channel) = channel {
+        channel.shutdown();
+    }
+    let settled = broker.map_or(Ok(()), ReadBroker::shutdown);
+    if let Some(sources) = sources {
+        sources.shutdown();
+    }
+    settled
+}
+
+#[cfg(all(test, unix))]
+#[path = "connector_shutdown_tests.rs"]
+mod shutdown_tests;
+
 pub(crate) fn broker(open_workspace: OpenWorkspaceFn, changes_recovered: bool) -> Arc<ReadBroker> {
     let servers = std::collections::HashMap::new();
     #[cfg(debug_assertions)]

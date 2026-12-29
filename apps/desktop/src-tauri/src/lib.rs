@@ -961,17 +961,16 @@ pub fn run() -> Result<(), tauri::Error> {
             let logs = app
                 .try_state::<Logs>()
                 .and_then(|logs| logs.0.lock().ok()?.take());
-            if let Some(sources) = app.try_state::<SourceRegistry>() {
-                sources.shutdown();
-            }
             app.state::<html_preview::PreviewHost>().shutdown();
-            if let Some(channel) = app.try_state::<app_channel::AppChannelServer>() {
-                channel.shutdown();
-            }
-            if let Some(connectors) =
-                app.try_state::<std::sync::Arc<ticketd_connectors::reads::ReadBroker>>()
-                && let Err(error) = connectors.shutdown()
-            {
+            let channel = app.try_state::<app_channel::AppChannelServer>();
+            let connectors =
+                app.try_state::<std::sync::Arc<ticketd_connectors::reads::ReadBroker>>();
+            let sources = app.try_state::<SourceRegistry>();
+            if let Err(error) = connector_ipc::shutdown(
+                channel.as_deref(),
+                connectors.as_deref().map(std::sync::Arc::as_ref),
+                sources.as_deref().map(std::sync::Arc::as_ref),
+            ) {
                 tracing::warn!(
                     error_kind = error.kind().code(),
                     "could not settle connector changes at shutdown"
