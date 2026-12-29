@@ -100,6 +100,12 @@ pub enum Answer {
 #[derive(Clone)]
 pub struct Program(Arc<Session>);
 
+impl std::fmt::Debug for Program {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Program").finish_non_exhaustive()
+    }
+}
+
 struct Session {
     peer: Peer<RoleClient>,
     wire: Arc<Wire>,
@@ -283,7 +289,13 @@ struct Binding {
     values: BTreeMap<String, String>,
 }
 
-type Slots = Mutex<HashMap<Key, Arc<AsyncMutex<Slot>>>>;
+#[derive(Default)]
+struct ProgramSlot {
+    state: AsyncMutex<Slot>,
+    end: watch::Sender<u64>,
+}
+
+type Slots = Mutex<HashMap<Key, Arc<ProgramSlot>>>;
 static PROGRAMS: OnceLock<Slots> = OnceLock::new();
 
 fn slots() -> &'static Slots {
@@ -291,7 +303,15 @@ fn slots() -> &'static Slots {
 }
 
 impl Key {
-    fn slot(&self) -> Arc<AsyncMutex<Slot>> {
+    fn existing_slot(&self) -> Option<Arc<ProgramSlot>> {
+        slots()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(self)
+            .cloned()
+    }
+
+    fn slot(&self) -> Arc<ProgramSlot> {
         Arc::clone(
             slots()
                 .lock()
@@ -469,6 +489,26 @@ impl PluginRegistry {
         end_matching(|candidate| candidate == &key).await;
     }
 
+    pub fn program_stopped(&self, name: &str, server: &str, purpose: Purpose) -> bool {
+        let key = self.program_key(name, server, purpose);
+        let Some(slot) = key.existing_slot() else {
+            return false;
+        };
+        let Ok(slot) = slot.state.try_lock() else {
+            return false;
+        };
+        let current = slot
+            .crashes
+            .iter()
+            .filter(|time| time.elapsed() <= CRASH_WINDOW)
+            .count();
+        let just_crashed = slot
+            .running
+            .as_ref()
+            .is_some_and(|running| running.program.0.wire.crashed.load(Ordering::Acquire));
+        current + usize::from(just_crashed) >= CRASH_LIMIT
+    }
+
     pub fn end_wait(&self, name: &str, server: &str, purpose: Purpose) {
         let registry = self.clone();
         let name = name.to_owned();
@@ -536,7 +576,7 @@ impl Drop for TrialSlot {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .remove(&self.0)
-            && let Ok(slot) = slot.try_lock()
+            && let Ok(slot) = slot.state.try_lock()
             && let Some(running) = &slot.running
         {
             request_stop(&running.program);
@@ -560,13 +600,20 @@ async fn end_matching(matches: impl Fn(&Key) -> bool) {
         .filter(|(key, _)| matches(key))
         .map(|(_, slot)| Arc::clone(slot))
         .collect();
-    for slot in matched {
-        let mut slot = slot.lock().await;
-        slot.crashes.clear();
-        if let Some(running) = slot.running.take() {
-            stop(&running.program).await;
-        }
+    for slot in &matched {
+        slot.end.send_modify(|epoch| *epoch = epoch.wrapping_add(1));
     }
+    let mut ending = tokio::task::JoinSet::new();
+    for slot in matched {
+        ending.spawn(async move {
+            let mut slot = slot.state.lock().await;
+            slot.crashes.clear();
+            if let Some(running) = slot.running.take() {
+                stop(&running.program).await;
+            }
+        });
+    }
+    while ending.join_next().await.is_some() {}
 }
 
 fn request_stop(program: &Program) {
@@ -588,7 +635,24 @@ async fn start_cached(
     deadline: Instant,
 ) -> Result<Program, StartError> {
     let slot = key.slot();
-    let mut slot = tokio::time::timeout_at(deadline.into(), slot.lock())
+    let mut ended = slot.end.subscribe();
+    let work = start_slot(&registry, &key, revision, given, deadline, &slot);
+    tokio::select! {
+        biased;
+        _ = ended.changed() => Err(StartError::NotStarted("The program was stopped before it started.".into())),
+        result = work => result,
+    }
+}
+
+async fn start_slot(
+    registry: &PluginRegistry,
+    key: &Key,
+    revision: String,
+    given: Given<'_>,
+    deadline: Instant,
+    slot: &ProgramSlot,
+) -> Result<Program, StartError> {
+    let mut slot = tokio::time::timeout_at(deadline.into(), slot.state.lock())
         .await
         .map_err(|_| StartError::Timeout)?;
     if let Some(running) = &slot.running
@@ -596,7 +660,7 @@ async fn start_cached(
         && running.binding.values == program_launch::values(&running.fields, given)
         && !running.program.0.wire.crashed.load(Ordering::Acquire)
         && running.program.0.wire.alive()
-        && registry.program_generation_current(&key.plugin, &revision, running.program.0.generation)
+        && registry.program_approval_current(&key.plugin, &revision, running.program.0.generation)
     {
         drop(Activity::begin(&running.program.0));
         return Ok(running.program.clone());
@@ -639,7 +703,7 @@ async fn start_cached(
             .filter(|field| field.secret)
             .filter_map(|field| binding.values.get(&field.key).map(String::as_str)),
     );
-    let attempt = start(&registry, &key, &binding, redactions, deadline).await;
+    let attempt = start(registry, key, &binding, redactions, deadline).await;
     match attempt {
         Ok(program) => {
             slot.running = Some(Running {
@@ -829,7 +893,7 @@ async fn connect(
     let wire = Arc::new(Wire::new(
         child,
         Box::new(move || {
-            approval_registry.program_generation_current(
+            approval_registry.program_approval_current(
                 &approved_plugin,
                 &approved_revision,
                 generation,
@@ -870,7 +934,7 @@ struct ApprovedRun {
 impl ApprovedRun {
     fn current(&self) -> bool {
         self.registry
-            .program_generation_current(&self.plugin, &self.revision, self.generation)
+            .program_approval_current(&self.plugin, &self.revision, self.generation)
     }
 
     fn cache_tools(&self, tools: &[Tool]) {

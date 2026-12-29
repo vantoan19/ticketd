@@ -267,6 +267,42 @@ pub(super) async fn complete_program_connector(
 }
 
 #[tauri::command]
+async fn retry_program_connector(
+    connector_id: String,
+    sources: State<'_, SourceRegistry>,
+) -> Result<(), BridgeFailure> {
+    use ticketd_core::plugins::Purpose;
+
+    let registry = sources.plugins();
+    let find = registry.clone();
+    let (plugin, entry, sign_in) = blocking(move || {
+        let (plugin, entry) = plugin_folder_commands::find_connector(&find, &connector_id)?;
+        if entry.program().is_none() {
+            return Err(BridgeFailure::rejected(
+                "Choose a connector that runs a program.",
+            ));
+        }
+        let sign_in = open_workspace()?.program_connector_sign_in(&plugin, &entry)?;
+        Ok((plugin, entry, sign_in))
+    })
+    .await??;
+    registry
+        .end(&plugin.folder.name, &entry.name, Purpose::Tools)
+        .await;
+    registry
+        .program(
+            &plugin.folder.name,
+            &entry.name,
+            &plugin.revision,
+            Purpose::Tools,
+            sign_in.given(),
+        )
+        .await
+        .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
+    Ok(())
+}
+
+#[tauri::command]
 async fn share_linear_source_sign_in(
     sources: State<'_, SourceRegistry>,
     source_id: String,
@@ -522,6 +558,7 @@ command_family![
     list_recent_connector_calls: blocking,
     connect_plugin_connector,
     connect_folder_connector,
+    retry_program_connector,
     share_linear_source_sign_in,
     disconnect_plugin_connector: blocking,
     prepare_plugin_connector_browser,

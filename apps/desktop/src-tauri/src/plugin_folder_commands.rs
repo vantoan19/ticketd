@@ -8,7 +8,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use ticketd_connectors::{FolderRemote, reads::ReadBroker};
 use ticketd_core::{
     connector_setup::{ConnectorId, FolderConnectorView},
-    plugins::{ApprovedPlugin, Folder, FolderError, PluginRegistry, PreparedPlugin, ServerEntry},
+    plugins::{
+        ApprovedPlugin, Folder, FolderError, PluginRegistry, PreparedPlugin, Purpose, ServerEntry,
+    },
 };
 use uuid::Uuid;
 
@@ -49,7 +51,10 @@ pub(crate) fn connector_views(
     let mut views = Vec::new();
     for plugin in plugins {
         for entry in &plugin.folder.servers {
-            views.push(workspace.folder_connector_view(&plugin, entry)?);
+            let mut view = workspace.folder_connector_view(&plugin, entry)?;
+            view.program_stopped = entry.program().is_some()
+                && registry.program_stopped(&plugin.folder.name, &entry.name, Purpose::Tools);
+            views.push(view);
         }
     }
     Ok(views)

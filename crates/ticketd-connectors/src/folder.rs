@@ -307,6 +307,11 @@ impl RemoteConnector for FolderRemote {
     }
 
     fn prepare_change(&self, tool: &str, input: Input) -> Result<PreparedChange, ReadError> {
+        if self.entry.tickets.is_some() && tool == "tickets_create" {
+            return Err(ReadError::invalid(
+                "Use the plugin’s ticket source to create an issue.",
+            ));
+        }
         let comparison = self.comparison(tool, &input);
         let action = tool.replace('_', " ");
         let target = self.service().to_owned();
@@ -396,6 +401,9 @@ fn invalid_header() -> ReadError {
 }
 
 fn classify(entry: &ServerEntry, tool: &Tool) -> ToolKind {
+    if entry.tickets.is_some() && tool.name == "tickets_create" {
+        return ToolKind::Change;
+    }
     let annotations = tool.annotations.as_ref();
     let read = annotations.and_then(|hints| hints.read_only_hint);
     let declared = entry
