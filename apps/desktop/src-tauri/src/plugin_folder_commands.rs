@@ -306,7 +306,7 @@ pub(crate) async fn refresh_connector(
             .map_err(|error| {
                 BridgeFailure::coded(
                     error.bridge_code(),
-                    "The program returned an invalid tool list.",
+                    "The program returned an invalid tool list.".into(),
                 )
             })?;
         let revision = sign_in.revision();
@@ -325,7 +325,7 @@ pub(crate) async fn refresh_connector(
         let checked = adapter.check_sign_in(pending).await.map_err(|error| {
             BridgeFailure::coded(
                 error.bridge_code(),
-                "Could not reconnect to the plugin’s server.",
+                "Could not reconnect to the plugin’s server.".into(),
             )
         })?;
         blocking(move || {

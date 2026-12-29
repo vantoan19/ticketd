@@ -355,17 +355,17 @@ test("a stopped plugin starts review on Cancel and displays only the changes", a
   fireEvent.click(review);
   const dialog = within(await screen.findByRole("dialog"));
   await waitFor(() =>
-    expect(dialog.getByRole("button", { name: "Cancel" })).toHaveFocus(),
+    expect(document.activeElement).toBe(
+      dialog.getByRole("button", { name: "Cancel" }),
+    ),
   );
-  expect(dialog.getByText("New tools · Blocked")).toBeInTheDocument();
-  expect(dialog.getByText("list_customers")).toBeInTheDocument();
-  expect(dialog.getByText("new.harbor.test")).toBeInTheDocument();
-  expect(dialog.getByText("1 file changed")).toBeInTheDocument();
-  expect(dialog.queryByText("read_customer")).not.toBeInTheDocument();
+  expect(dialog.getByText("New tools · Blocked")).toBeTruthy();
+  expect(dialog.getByText("list_customers")).toBeTruthy();
+  expect(dialog.getByText("new.harbor.test")).toBeTruthy();
+  expect(dialog.getByText("1 file changed")).toBeTruthy();
+  expect(dialog.queryByText("read_customer")).toBeNull();
   fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
-  await waitFor(() =>
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
-  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(invoke).not.toHaveBeenCalledWith(
     "plugin_folder_approve",
     expect.anything(),

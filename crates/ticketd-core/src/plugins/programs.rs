@@ -1029,11 +1029,7 @@ async fn connect(
     let wire = Arc::new(Wire::new(
         child,
         Box::new(move || {
-            approval_registry.program_approval_current(
-                &approved_plugin,
-                &approved_revision,
-                generation,
-            )
+            approval_registry.lock_current_program(&approved_plugin, &approved_revision, generation)
         }),
     ));
     let attempt = tokio::time::timeout_at(
@@ -1096,7 +1092,9 @@ async fn monitor(session: Arc<Session>, line: Line, run: ApprovedRun, done: watc
                     }
                     break;
                 }
-                if !run.current()
+                let check = run.clone();
+                let current = tokio::task::spawn_blocking(move || check.current()).await.unwrap_or(false);
+                if !current
                     || (session.active.load(Ordering::Acquire) == 0
                         && session.used.lock().unwrap_or_else(|error| error.into_inner()).elapsed() >= run.idle)
                 {

@@ -288,7 +288,13 @@ impl Workspace {
                             &binding,
                             reference,
                         )?;
-                        policy::review(tx, pending.id.as_str(), &reviewed, true)?;
+                        policy::review_plugin(
+                            tx,
+                            pending.id.as_str(),
+                            &reviewed,
+                            true,
+                            pending.plugin.added_tools(&pending.server),
+                        )?;
                         Ok(current.into_references())
                     })
                     .map_err(|_| ConnectorFailure::Damaged)?
@@ -314,29 +320,35 @@ impl Workspace {
         updated: &ApprovedPlugin,
         server: &ServerEntry,
     ) -> Result<bool, Error> {
-        if !updated.can_resume(previous, server) {
-            return Ok(false);
-        }
         let id = ConnectorId::from_plugin(&updated.folder, &server.name)
             .ok_or(ConnectorFailure::Damaged)?;
         let _writer = keys::lock_writer(&self.connection)?;
         registry
             .with_current(updated, || {
                 let tx = self.connection.unchecked_transaction()?;
+                policy::mark_plugin_changes(&tx, id.as_str(), updated.changed_tools(&server.name))?;
+                if !updated.can_resume(previous, server) {
+                    tx.commit()?;
+                    return Ok(false);
+                }
                 let saved = storage::read(&tx, &id)?;
                 if saved.address.as_deref() != Some(previous.revision.as_str()) {
+                    tx.commit()?;
                     return Ok(false);
                 }
                 let Some(mut binding) = saved.binding else {
+                    tx.commit()?;
                     return Ok(false);
                 };
                 if binding.key_refused || binding.folder.is_none() {
+                    tx.commit()?;
                     return Ok(false);
                 }
                 binding.revision = Uuid::new_v4();
                 binding.folder = Some(Vec::new());
                 if let Some(mut program) = saved.program {
                     if program.generation != previous.generation {
+                        tx.commit()?;
                         return Ok(false);
                     }
                     program.generation = updated.generation;
@@ -398,6 +410,7 @@ impl Workspace {
         self.refresh_resumed_plugin_tools(
             registry,
             &pending.plugin,
+            &pending.server,
             &pending.id,
             pending.before,
             tools,
@@ -426,13 +439,14 @@ impl Workspace {
         {
             return Err(ConnectorFailure::Changed.into());
         }
-        self.refresh_resumed_plugin_tools(registry, plugin, &id, saved, tools)
+        self.refresh_resumed_plugin_tools(registry, plugin, &server.name, &id, saved, tools)
     }
 
     fn refresh_resumed_plugin_tools(
         &self,
         registry: &PluginRegistry,
         plugin: &ApprovedPlugin,
+        server: &str,
         id: &ConnectorId,
         saved: Snapshot,
         tools: Vec<FolderTool>,
@@ -470,7 +484,13 @@ impl Workspace {
                         saved.reference.map(|key| (API_KEY, key)),
                     )?;
                 }
-                policy::review(&tx, id.as_str(), &reviewed, true)?;
+                policy::review_plugin(
+                    &tx,
+                    id.as_str(),
+                    &reviewed,
+                    true,
+                    plugin.added_tools(server),
+                )?;
                 tx.commit()?;
                 Ok(())
             })
