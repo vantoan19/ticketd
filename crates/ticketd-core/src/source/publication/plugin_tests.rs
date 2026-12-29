@@ -327,7 +327,7 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
                     input: Value::Object((*tool.input_schema).clone()),
                     output: None,
                 },
-                description: "Create an issue".into(),
+                description: tool.description.as_deref().unwrap_or_default().into(),
             }],
             Some(ProgramAccount {
                 id: "owner".into(),
@@ -364,11 +364,13 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
         expected_fingerprint: None,
     };
     let caller = || PublicationCaller {
+        participant_id: None,
+        advice_lead_chat_id: None,
         chat_id: chat.id.clone(),
         agent_id: None,
         run_id: None,
     };
-    let start = |workspace: &Workspace| {
+    let start = |workspace: &mut Workspace| {
         workspace.prepare_command_publication(&engine, &registry, command(), caller())
     };
     assert!(
@@ -385,7 +387,7 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
             )
             .is_err()
     );
-    let initial = start(&workspace).unwrap();
+    let initial = start(&mut workspace).unwrap();
     let approval = initial.approval.unwrap();
     let key = approval.tool_review.unwrap();
     assert_eq!(key.tool, "tickets_create");
@@ -398,7 +400,7 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
     workspace
         .choose_connector_tools(std::slice::from_ref(&key), true, ToolChoice::Allow)
         .unwrap();
-    let authorized = start(&workspace).unwrap();
+    let authorized = start(&mut workspace).unwrap();
     assert!(authorized.approval.is_none());
     fs::write(tracker.data.join("mode"), "lost").unwrap();
     let forward = |write: &mut dyn FnMut()| {
@@ -414,9 +416,32 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
     let sent = tracker.requests().remove(0);
     let attempt_id = sent["once"].as_str().unwrap();
     assert!(tracker.repeat(attempt_id).is_err());
-    let repeat = start(&workspace).unwrap();
+    let repeat = start(&mut workspace).unwrap();
     let confirm = repeat.approval.unwrap();
     assert!(confirm.prior_uncertain);
+    let prior = confirm.prior_uncertain_call.unwrap();
+    let turn = workspace.chat(&chat.id).unwrap().active_turn.unwrap();
+    let receipt = workspace
+        .connector_change_receipt(&chat.id, &turn.id, prior)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        receipt.summary.outcome,
+        crate::connector_calls::ConnectorOutcome::NotConfirmed
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&receipt.approved_input.unwrap().exact).unwrap(),
+        sent
+    );
+    let place: String = workspace
+        .connection
+        .query_row(
+            "SELECT place FROM connector_calls WHERE id = ?1",
+            [prior.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(place, plugin.folder.display_name);
     assert_eq!(serde_json::from_str::<Value>(&confirm.exact).unwrap(), sent);
     workspace
         .choose_connector_tools(&[key], true, ToolChoice::Block)
@@ -426,7 +451,7 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
             .publish_admitted_command(&engine, repeat.publication, forward)
             .is_err()
     );
-    assert!(start(&workspace).is_err());
+    assert!(start(&mut workspace).is_err());
     tracker.check_unresolved(attempt_id);
     fs::write(tracker.data.join("mode"), "").unwrap();
     let attached = workspace

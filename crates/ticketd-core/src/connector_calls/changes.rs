@@ -440,29 +440,8 @@ impl Workspace {
     ) -> Result<Option<T>, Error> {
         let mut dispatched = None;
         let checked = self.chat_write(|db| {
-            ensure_generation(db, &call.owner)?;
-            let selected = policy::current_choice(db, &call.review)?;
+            let allowed = dispatch_allowed(db, call, approval)?;
             let automation = call.owner.run_id.is_some();
-            let allowed = if automation {
-                approval.is_none()
-                    && automation_allowed(db, call, &call.review)?
-                    && latest_uncertain(db, call)?.is_none()
-            } else {
-                match (selected, approval) {
-                    (ToolChoice::Block, _) => false,
-                    (_, Some(approval)) => {
-                        approval_is_current(db, &call.owner.chat_id, approval, selected)?
-                    }
-                    (ToolChoice::Allow, None) => true,
-                    (ToolChoice::Ask, None) => false,
-                }
-            };
-            let sending: bool = db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM connector_calls WHERE id = ?1
-                 AND generation = ?2 AND state = 'sending')",
-                params![call.id.to_string(), call.owner.generation],
-                |row| row.get(0),
-            )?;
             let comparison_allowed = match comparison {
                 Some(key) if automation => automation_allowed(db, call, key)?,
                 Some(key) => policy::current_choice(db, key)? == ToolChoice::Allow,
@@ -471,7 +450,7 @@ impl Workspace {
             let bound = binding.is_none_or(|binding| {
                 binding.connector().as_str() == call.connector && binding.check_on(db).is_ok()
             });
-            if allowed && sending && comparison_allowed && bound {
+            if allowed && comparison_allowed && bound {
                 dispatched = Some(effect());
             }
             Ok(())
@@ -694,6 +673,29 @@ fn latest_uncertain(db: &Connection, call: &NewChange) -> Result<Option<Uuid>, E
     prior
         .map(|id| Uuid::parse_str(&id).map_err(|error| Error::Chat(error.to_string())))
         .transpose()
+}
+
+/// The final check is shared with publication. Recheck the exact earlier
+/// outcome that the person saw, under the lock held through the first write.
+pub(crate) fn dispatch_allowed(
+    db: &Connection,
+    call: &NewChange,
+    approval: Option<&ConnectorApproval>,
+) -> Result<bool, Error> {
+    ensure_generation(db, &call.owner)?;
+    let sending: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM connector_calls WHERE id = ?1
+         AND generation = ?2 AND state = 'sending')",
+        params![call.id.to_string(), call.owner.generation],
+        |row| row.get(0),
+    )?;
+    if !sending || latest_uncertain(db, call)? != approval.and_then(|a| a.prior_uncertain_call) {
+        return Ok(false);
+    }
+    if call.owner.run_id.is_some() {
+        return Ok(approval.is_none() && automation_allowed(db, call, &call.review)?);
+    }
+    read_allowed(db, &call.review, &call.owner.chat_id, approval)
 }
 
 fn approval_is_current(

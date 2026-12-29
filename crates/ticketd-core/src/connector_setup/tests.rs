@@ -754,7 +754,7 @@ async fn a_source_change_during_verification_cannot_grant_linear_access() {
 async fn linear_publication_needs_the_app_and_the_exact_create_issue_approval() {
     use crate::{
         ChatInteractionKind, ChatInteractionState, ChatObservation, ChatOwner, NewChat,
-        connector_calls::ToolChoice,
+        connector_calls::{ChangeEnd, ChangeOwner, ChangeStart, NewChange, ToolChoice},
         source::{
             DerivedConfiguration, DestinationRules, PublicationCaller, PublicationCommand,
             PublishOptions,
@@ -847,6 +847,8 @@ async fn linear_publication_needs_the_app_and_the_exact_create_issue_approval() 
         expected_fingerprint: None,
     };
     let caller = || PublicationCaller {
+        participant_id: None,
+        advice_lead_chat_id: None,
         chat_id: chat.id.clone(),
         run_id: None,
         agent_id: None,
@@ -903,7 +905,11 @@ async fn linear_publication_needs_the_app_and_the_exact_create_issue_approval() 
         .unwrap();
 
     workspace
-        .choose_connector_tools(&[approval.tool_review.unwrap()], true, ToolChoice::Block)
+        .choose_connector_tools(
+            std::slice::from_ref(approval.tool_review.as_ref().unwrap()),
+            true,
+            ToolChoice::Block,
+        )
         .unwrap();
     assert!(
         workspace
@@ -915,6 +921,87 @@ async fn linear_publication_needs_the_app_and_the_exact_create_issue_approval() 
             .publication_attempts(&ticket.reference)
             .unwrap()
             .is_empty()
+    );
+    // Even Allow cannot authorize a create after a different caller lost its
+    // answer for this team. A change arriving during review invalidates it.
+    let review = approval.tool_review.unwrap();
+    workspace
+        .choose_connector_tools(std::slice::from_ref(&review), true, ToolChoice::Allow)
+        .unwrap();
+    let turn_id = workspace.chat(&chat.id).unwrap().active_turn.unwrap().id;
+    let generic = |workspace: &mut Workspace, place: &str| {
+        let id = Uuid::new_v4();
+        let call = NewChange {
+            id,
+            owner: ChangeOwner {
+                chat_id: chat.id.clone(),
+                run_id: None,
+                generation: workspace.chat_change_cursor().unwrap().0,
+            },
+            turn_id: turn_id.clone(),
+            participant_id: None,
+            agent_id: None,
+            advice_lead_chat_id: None,
+            connector: review.connector.clone(),
+            tool: review.tool.clone(),
+            review: review.clone(),
+            fingerprint: [1; 32],
+            place: place.to_owned(),
+            target: place.to_owned(),
+            again: true,
+        };
+        assert!(matches!(
+            workspace
+                .open_connector_change(&call, false, || true)
+                .unwrap(),
+            ChangeStart::Opened { .. }
+        ));
+        workspace
+            .finish_connector_change(
+                id,
+                &call.owner,
+                ChangeEnd::NotConfirmed {
+                    why: "Lost answer".into(),
+                },
+            )
+            .unwrap();
+        id
+    };
+    generic(&mut workspace, "unrelated team");
+    let pending = workspace
+        .prepare_command_publication(&engine, &registry, command(), caller())
+        .unwrap();
+    assert!(pending.approval.is_none());
+    let prior = generic(&mut workspace, TEAM);
+    assert!(
+        workspace
+            .publish_admitted_command(&engine, pending.publication, |_| panic!(
+                "stale authorization"
+            ))
+            .is_err()
+    );
+    assert!(
+        workspace
+            .publication_attempts(&ticket.reference)
+            .unwrap()
+            .is_empty()
+    );
+    let pending = workspace
+        .prepare_command_publication(&engine, &registry, command(), caller())
+        .unwrap();
+    let prompt = pending.approval.unwrap();
+    assert!(prompt.prior_uncertain);
+    assert_eq!(prompt.prior_uncertain_call, Some(prior));
+    workspace
+        .decline_command_publication(pending.publication)
+        .unwrap();
+    let receipt = workspace
+        .connector_change_receipt(&chat.id, &turn_id, prompt.call_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        receipt.summary.outcome,
+        crate::connector_calls::ConnectorOutcome::NotMade
     );
 }
 

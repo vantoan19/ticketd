@@ -17,7 +17,17 @@ use crate::{
 pub(crate) fn part(store: OpenWorkspaceFn, registry: SourceRegistry, chats: Arc<Chats>) -> AppPart {
     AppPart::new(PublicationCommand::PART, move |admission, command| {
         let (store, registry, chats) = (store.clone(), registry.clone(), chats.clone());
-        async move { answer(store, registry, chats, admission, command).await }
+        async move {
+            // A disconnected CLI must not strand a waiting change or its receipt.
+            tokio::spawn(answer(store, registry, chats, admission, command))
+                .await
+                .unwrap_or_else(|_| {
+                    AppReply::error(
+                        "publication_interrupted",
+                        "Check the publication in ticketd.",
+                    )
+                })
+        }
     })
 }
 
@@ -35,6 +45,8 @@ async fn answer(
     let identity = admission.identity();
     let caller = PublicationCaller {
         chat_id: identity.chat_id.clone(),
+        participant_id: identity.participant_id.clone(),
+        advice_lead_chat_id: admission.advice_lead_chat_id().map(str::to_owned),
         run_id: identity.run_id.clone(),
         agent_id: identity.agent_id.clone(),
     };
@@ -42,7 +54,7 @@ async fn answer(
         let store = store.clone();
         move || {
             let engine = registry.engine()?;
-            let workspace = store()?;
+            let mut workspace = store()?;
             let start =
                 workspace.prepare_command_publication(&engine, &registry, command, caller)?;
             Ok::<_, Error>((engine, start))
@@ -68,6 +80,18 @@ async fn answer(
             None => None,
         };
         if answer != Some(ApprovalDecision::Allow) {
+            if !matches!(
+                tokio::task::spawn_blocking(move || {
+                    store()?.decline_command_publication(start.publication)
+                })
+                .await,
+                Ok(Ok(()))
+            ) {
+                return AppReply::error(
+                    "workspace_unavailable",
+                    "Could not record the declined publication.",
+                );
+            }
             return AppReply::error(
                 "publication_declined",
                 "Publication was declined or its approval expired.",
