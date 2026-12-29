@@ -99,7 +99,10 @@ test("undo sends the original write ID and restores the deleted row", async () =
   );
   const removed = bridge.write.mock.calls.at(-1)?.[1];
   await act(async () =>
-    fireEvent.click(screen.getByRole("button", { name: "Undo" })),
+    fireEvent.keyDown(screen.getByRole("button", { name: "Undo" }), {
+      key: "z",
+      ctrlKey: true,
+    }),
   );
   expect(bridge.write.mock.calls.at(-1)?.[0]).toEqual({
     operation: "undo",
