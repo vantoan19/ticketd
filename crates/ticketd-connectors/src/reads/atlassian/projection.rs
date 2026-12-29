@@ -102,9 +102,12 @@ pub(super) fn change(
         }
         (result, call.target.clone())
     } else if call.input.contains_key("commentBody") {
-        let result = if call.input.contains_key("pageId") {
+        let result = if let Some(page) = call.input.get("pageId") {
+            require_matching_value(&payload, "/pageId", page)?;
             confluence_comment(&payload, &call.target)?
         } else {
+            let issue = call.input.get("issueIdOrKey").ok_or_else(unexpected)?;
+            require_matching_value(&payload, "/issueKey", issue)?;
             jira_comment(&payload, &call.target)?
         };
         if value_text(result.get("body")) != value_text(call.input.get("commentBody")) {
@@ -122,6 +125,15 @@ pub(super) fn change(
         {
             return Err(unexpected());
         }
+        for (field, path) in [
+            ("summary", "/fields/summary"),
+            ("description", "/fields/description"),
+            ("issueTypeName", "/fields/issuetype/name"),
+        ] {
+            if let Some(expected) = call.input.get(field) {
+                require_matching_value(&payload, path, expected)?;
+            }
+        }
         (json!({"key":key}), issue_link(site, key))
     } else {
         let id = text_at(&payload, "/id")?;
@@ -130,6 +142,12 @@ pub(super) fn change(
         {
             return Err(unexpected());
         }
+        if let Some(expected) = call.input.get("title") {
+            require_matching_value(&payload, "/title", expected)?;
+        }
+        if let Some(expected) = call.input.get("body") {
+            require_matching_value(&payload, "/body/markdown/value", expected)?;
+        }
         (json!({"id":id}), page_link(site, id))
     };
     Ok(ReadAnswer {
@@ -137,6 +155,16 @@ pub(super) fn change(
         link: Some(link),
         target: None,
     })
+}
+
+fn require_matching_value(payload: &Value, path: &str, expected: &Value) -> Result<(), ReadError> {
+    if payload
+        .pointer(path)
+        .is_some_and(|actual| actual != expected)
+    {
+        return Err(unexpected());
+    }
+    Ok(())
 }
 
 fn jira_issue(source: &Value, issue: &str) -> Result<Value, ReadError> {
