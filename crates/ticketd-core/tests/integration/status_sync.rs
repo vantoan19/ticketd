@@ -406,6 +406,12 @@ fn a_move_within_a_kind_reaches_the_other_desktops_history() {
         (name(last.from_project_status), name(last.to_project_status)),
         (Some("In progress".into()), Some("Drafting".into()))
     );
+    let id = two.devices.workspaces[0].show_ticket(&ticket).unwrap().id;
+    let (_, file) = two
+        .devices
+        .desks
+        .file(&RemoteKey::new(RemoteKind::Ticket, id));
+    assert!(String::from_utf8(file).unwrap().contains("\nformat: 20\n"));
     two.assert_same(&[(&ticket, is(Status::InProgress, "Drafting"))]);
 }
 
@@ -459,6 +465,15 @@ fn a_ticket_that_arrives_before_its_status_shows_its_kind_and_waits() {
 
 #[test]
 fn workspace_status_files_protect_explicit_ids_and_reconcile_out_of_order() {
+    workspace_status_round_trip(false);
+}
+
+#[test]
+fn sharing_projects_protect_workspace_status_ids_and_accept_handwritten_names() {
+    workspace_status_round_trip(true);
+}
+
+fn workspace_status_round_trip(linked: bool) {
     let mut two = two();
     let ws = &mut two.devices.workspaces[0];
     let plain = ws.create_ticket("Implicit default").unwrap();
@@ -467,7 +482,10 @@ fn workspace_status_files_protect_explicit_ids_and_reconcile_out_of_order() {
     let statuses = ws
         .add_workspace_status("Awaiting", Status::InReview, TicketTagColor::Purple, None)
         .unwrap();
-    let ticket = ws.create_ticket("Explicit status").unwrap();
+    let project = linked.then_some(two.project.as_str());
+    let ticket = ws
+        .create_ticket_in_project("Explicit status", project)
+        .unwrap();
     ws.change_ticket(&ticket.reference, named("Drafting"))
         .unwrap();
     two.devices.sync(0);
@@ -478,7 +496,7 @@ fn workspace_status_files_protect_explicit_ids_and_reconcile_out_of_order() {
     assert!(written.contains("\nformat: 21\n"), "{written}");
     assert!(written.contains("\nstatus: \"In progress\"\n"), "{written}");
     assert!(written.contains("\nproject_status: "), "{written}");
-    assert!(!written.contains("\nproject: "), "{written}");
+    assert_eq!(written.contains("\nproject: "), linked, "{written}");
     let (_, bytes) = two
         .devices
         .desks
@@ -540,11 +558,11 @@ fn sync_cannot_reassign_a_status_that_already_has_an_owner() {
     let mut two = two();
     let workspace = &mut two.devices.workspaces[0];
     let color = TicketTagColor::Teal;
-    let shared = workspace
-        .add_workspace_status("Drafting", Status::InProgress, color, None)
-        .unwrap();
     let local = workspace
         .add_project_status(&two.project, "Checking", Status::InReview, color, None)
+        .unwrap();
+    let shared = workspace
+        .add_workspace_status("Drafting", Status::InProgress, color, None)
         .unwrap();
     for (listed, name, project) in [
         (shared, "Drafting", None),
@@ -600,6 +618,64 @@ fn sync_cannot_reassign_a_status_that_already_has_an_owner() {
 }
 
 #[test]
+fn sharing_project_keeps_a_workspace_choice_while_private_statuses_arrive_and_leave() {
+    let mut two = two();
+    two.devices.workspaces[0]
+        .add_workspace_status("Drafting", Status::InProgress, TicketTagColor::Teal, None)
+        .unwrap();
+    let ticket = two.ticket(0, "Film the reel");
+    two.change(0, &ticket, named("Drafting"));
+    two.settle(FIRST);
+    let id = two.devices.workspaces[0].show_ticket(&ticket).unwrap().id;
+    let ticket_key = RemoteKey::new(RemoteKind::Ticket, id);
+    let protected = two.devices.desks.file(&ticket_key);
+
+    let private = "fecaee02-61c9-437b-89bf-67950c38cb2f";
+    let key = RemoteKey::new(RemoteKind::ProjectStatus, private);
+    let file = format!(
+        "---\nkind: project_status\nformat: 1\nid: \"{private}\"\nproject: \"{}\"\nname: \"Private draft\"\nstatus_kind: \"In progress\"\ncolor: \"teal\"\nposition: \"100\"\ndefault: true\ntrashed: false\n---\n",
+        two.project
+    );
+    let version = two
+        .devices
+        .remote
+        .write(
+            &two.devices.folder,
+            &key,
+            "Private draft.md",
+            None,
+            &mut std::io::Cursor::new(&file),
+        )
+        .unwrap()
+        .version;
+    two.settle(FIRST);
+    assert_eq!(
+        two.shown(0, &ticket),
+        is(Status::InProgress, "Private draft")
+    );
+    assert_eq!(
+        two.shown(1, &ticket),
+        is(Status::InProgress, "Private draft")
+    );
+    assert_eq!(two.devices.desks.file(&ticket_key), protected);
+
+    let removed = file.replace("trashed: false", "trashed: true");
+    two.devices
+        .remote
+        .write(
+            &two.devices.folder,
+            &key,
+            "Private draft.md",
+            Some(&version),
+            &mut std::io::Cursor::new(removed),
+        )
+        .unwrap();
+    two.settle([1, 0]);
+    two.assert_same(&[(&ticket, is(Status::InProgress, "Drafting"))]);
+    assert_eq!(two.devices.desks.file(&ticket_key), protected);
+}
+
+#[test]
 fn legacy_statuses_without_a_project_stay_dormant() {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
@@ -626,6 +702,15 @@ fn legacy_statuses_without_a_project_stay_dormant() {
 
 #[test]
 fn restored_workspace_statuses_keep_their_ids_and_export_names() {
+    restored_workspace_statuses(false);
+}
+
+#[test]
+fn a_restored_sharing_project_keeps_its_workspace_status_choices() {
+    restored_workspace_statuses(true);
+}
+
+fn restored_workspace_statuses(linked: bool) {
     let dir = tempfile::tempdir().unwrap();
     let database = dir.path().join("workspace.sqlite3");
     let mut workspace = Workspace::open(&database).unwrap();
@@ -639,7 +724,15 @@ fn restored_workspace_statuses_keep_their_ids_and_export_names() {
         .unwrap()
         .id
         .unwrap();
-    let ticket = workspace.create_ticket("Film the reel").unwrap();
+    let project = linked.then(|| {
+        workspace
+            .create_project("Press kit", dir.path().to_str().unwrap())
+            .unwrap()
+            .id
+    });
+    let ticket = workspace
+        .create_ticket_in_project("Film the reel", project.as_deref())
+        .unwrap();
     workspace
         .change_ticket(&ticket.reference, named("Drafting"))
         .unwrap();
@@ -669,6 +762,9 @@ fn restored_workspace_statuses_keep_their_ids_and_export_names() {
         .unwrap();
     assert!(definition["project_id"].is_null());
     assert_eq!(definition["name"], "Drafting");
+    let exported = &export["tickets"][0];
+    assert_eq!(exported["project_id"], serde_json::json!(project));
+    assert_eq!(exported["project_status_id"], id);
     let markdown = workspace.ticket_export_markdown(&ticket.reference).unwrap();
     assert!(
         markdown.contains("project_status: \"Drafting\""),

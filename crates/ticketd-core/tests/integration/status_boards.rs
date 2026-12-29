@@ -75,6 +75,55 @@ fn kind(status: Status) -> TicketPatch {
 }
 
 #[test]
+fn an_unconfigured_project_uses_the_workspace_status_ids_and_filters() {
+    let mut world = world();
+    let ticket = world.create("Film the reel", true);
+    let workspace = world
+        .workspace
+        .add_workspace_status("Drafting", Status::InProgress, TicketTagColor::Teal, None)
+        .unwrap();
+    let draft = workspace
+        .statuses
+        .into_iter()
+        .find(|status| status.name == "Drafting")
+        .unwrap()
+        .id
+        .unwrap();
+    let project = world.workspace.project_statuses(&world.project).unwrap();
+    assert!(!project.own);
+    assert_eq!(
+        project
+            .statuses
+            .iter()
+            .find(|status| status.name == "Drafting")
+            .and_then(|status| status.id.as_deref()),
+        Some(draft.as_str())
+    );
+    world.set(
+        &ticket,
+        TicketPatch {
+            project_status: Some("drafting".into()),
+            ..Default::default()
+        },
+    );
+    let mut filter = TicketFilter {
+        project: Some(world.project.clone()),
+        ..Default::default()
+    };
+    world
+        .workspace
+        .filter_status(&mut filter, "Drafting")
+        .unwrap();
+    assert_eq!(
+        world.workspace.find_ticket_rows(&filter).unwrap()[0].reference,
+        ticket
+    );
+    let (kinds, named) = world.workspace.count_board(&filter).unwrap();
+    assert_eq!(kinds.in_progress, 1);
+    assert_eq!(named.get(&draft), Some(&1));
+}
+
+#[test]
 fn workspace_statuses_show_on_unlinked_tickets_and_can_be_filtered() {
     let mut world = world();
     let ticket = world.create("Outside", false);
@@ -120,6 +169,7 @@ fn workspace_statuses_show_on_unlinked_tickets_and_can_be_filtered() {
 #[test]
 fn workspace_statuses_carry_by_name_across_scopes_and_return_after_restoring() {
     let mut world = world();
+    let project_id = world.add("Drafting", Status::InProgress);
     let workspace_id = world
         .workspace
         .add_workspace_status("Drafting", Status::InProgress, TicketTagColor::Teal, None)
@@ -130,7 +180,6 @@ fn workspace_statuses_carry_by_name_across_scopes_and_return_after_restoring() {
         .unwrap()
         .id
         .unwrap();
-    let project_id = world.add("Drafting", Status::InProgress);
     let ticket = world.create("Film the reel", false);
     world.set(
         &ticket,
@@ -187,8 +236,164 @@ fn workspace_statuses_carry_by_name_across_scopes_and_return_after_restoring() {
 }
 
 #[test]
+fn sharing_projects_keep_exact_ids_across_moves_and_in_workspace_impact() {
+    use ticketd_core::ProjectStatusSource;
+
+    let mut world = world();
+    let other_path = world._dir.path().join("Second checkout");
+    std::fs::create_dir(&other_path).unwrap();
+    let other = world
+        .workspace
+        .create_project("Edit room", other_path.to_str().unwrap())
+        .unwrap()
+        .id;
+    let statuses = world
+        .workspace
+        .add_workspace_status("Drafting", Status::InProgress, TicketTagColor::Teal, None)
+        .unwrap();
+    let id = statuses
+        .statuses
+        .into_iter()
+        .find(|status| status.name == "Drafting")
+        .unwrap()
+        .id
+        .unwrap();
+    world
+        .workspace
+        .add_workspace_status("Editing", Status::InProgress, TicketTagColor::Purple, None)
+        .unwrap();
+    let catalog = world.workspace.project_status_catalog().unwrap();
+    assert_eq!(
+        catalog.project_sources[&world.project],
+        ProjectStatusSource::Workspace
+    );
+    assert_eq!(
+        catalog.project_sources[&other],
+        ProjectStatusSource::Workspace
+    );
+    assert!(catalog.project_statuses.is_empty());
+
+    let ticket = world.create("Film the reel", true);
+    world.set(
+        &ticket,
+        TicketPatch {
+            project_status: Some("Drafting".into()),
+            ..Default::default()
+        },
+    );
+    for project in [Some(other.clone()), None, Some(world.project.clone())] {
+        world.set(
+            &ticket,
+            TicketPatch {
+                project_id: Some(project),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            world
+                .workspace
+                .show_ticket(&ticket)
+                .unwrap()
+                .project_status
+                .unwrap()
+                .id,
+            id
+        );
+    }
+    let archived = world
+        .workspace
+        .create_ticket_in_project("Archive the footage", Some(&other))
+        .unwrap()
+        .reference;
+    world.set(
+        &archived,
+        TicketPatch {
+            project_status: Some("Drafting".into()),
+            ..Default::default()
+        },
+    );
+    world.workspace.set_trashed(&archived, true, None).unwrap();
+    world.workspace.set_project_archived(&other, true).unwrap();
+
+    let refusal = world
+        .workspace
+        .edit_project_status(
+            &world.project,
+            "Drafting",
+            ProjectStatusEdit {
+                name: Some("Writing".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert!(refusal.to_string().contains("uses Workspace statuses"));
+    let preview = world
+        .workspace
+        .preview_workspace_status_delete("Drafting", Some("Editing"))
+        .unwrap();
+    assert_eq!((preview.tickets, preview.trashed_tickets), (2, 1));
+    assert!(
+        preview
+            .projects
+            .iter()
+            .any(|project| project.id == other && project.trashed_tickets == 1)
+    );
+    assert!(
+        preview
+            .projects
+            .iter()
+            .any(|project| project.id == world.project && project.tickets == 1)
+    );
+    let removal = world
+        .workspace
+        .delete_workspace_status("Drafting", Some("Editing"), None)
+        .unwrap();
+    assert_eq!(removal.tickets.len(), 2);
+    assert_eq!(
+        world
+            .workspace
+            .show_ticket(&ticket)
+            .unwrap()
+            .project_status
+            .unwrap()
+            .name,
+        "Editing"
+    );
+    assert!(
+        world
+            .workspace
+            .undo_workspace_status_removal(&removal)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        world
+            .workspace
+            .show_ticket(&ticket)
+            .unwrap()
+            .project_status
+            .unwrap()
+            .id,
+        id
+    );
+}
+
+#[test]
 fn workspace_default_pins_existing_tickets_and_deletion_moves_trash_too() {
     let mut world = world();
+    world.add("Private status", Status::InProgress);
+    let shared_path = world._dir.path().join("Shared checkout");
+    std::fs::create_dir(&shared_path).unwrap();
+    let shared = world
+        .workspace
+        .create_project("Shared project", shared_path.to_str().unwrap())
+        .unwrap()
+        .id;
+    let linked = world
+        .workspace
+        .create_ticket_in_project("Earlier project ticket", Some(&shared))
+        .unwrap()
+        .reference;
     let earlier = world.create("Earlier", false);
     world
         .workspace
@@ -215,6 +420,7 @@ fn workspace_default_pins_existing_tickets_and_deletion_moves_trash_too() {
             .name
     };
     assert_eq!(shown(&world, &earlier), "Todo");
+    assert_eq!(shown(&world, &linked), "Todo");
     assert_eq!(shown(&world, &next), "Next");
     world.workspace.set_trashed(&next, true, None).unwrap();
     let preview = world

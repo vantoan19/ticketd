@@ -106,6 +106,7 @@ struct UploadPayload {
     stored: Stored,
     local: SyncRecord,
     text: String,
+    ticket_format: Option<i64>,
     page_evidence_history: bool,
 }
 
@@ -133,7 +134,7 @@ fn execute_remote_upload(
             remote,
             folder,
             payload.kind,
-            payload.local.ticket_entries_format(),
+            payload.ticket_format,
             &payload.text,
         )?
     {
@@ -3660,12 +3661,8 @@ impl Workspace {
             }
             _ => None,
         };
-        let text = with_header_comments(
-            &self.sync_file_text(&local)?,
-            device,
-            status_origin.as_deref(),
-            kind,
-        );
+        let (text, ticket_format) = self.sync_file_text_and_ticket_format(&local)?;
+        let text = with_header_comments(&text, device, status_origin.as_deref(), kind);
         let page_evidence_history = if text.len() as u64 > MAX_FILE_BYTES
             && let Some(without_history) = record_pages::without_evidence_history(&local)
         {
@@ -3693,6 +3690,7 @@ impl Workspace {
             stored,
             local,
             text,
+            ticket_format,
             page_evidence_history,
         })))
     }

@@ -219,11 +219,12 @@ mod projects;
 mod relationships;
 pub use relationships::RelationshipKind;
 mod status_columns;
-pub use status_columns::ProjectStatusColumn;
+pub use status_columns::{ProjectStatusCatalog, ProjectStatusColumn, ProjectStatusSource};
 mod statuses;
 pub use statuses::{
     ProjectStatus, ProjectStatusEdit, ProjectStatusRef, ProjectStatusRemovalPreview,
-    ProjectStatuses, RemovedProjectStatus, RemovedStatusTicket, StatusChangePreview, StatusPlace,
+    ProjectStatuses, RemovedProjectStatus, RemovedStatusTicket, StatusChangePreview,
+    StatusImpactProject, StatusPlace,
 };
 mod search;
 pub use search::{

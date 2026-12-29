@@ -2097,10 +2097,10 @@ impl SyncRecord {
 
     /// The record's file text. The same record always gives the same bytes.
     pub fn to_markdown(&self) -> String {
-        self.to_text(&Labels::new())
+        self.to_text(&Labels::new(), 1)
     }
 
-    fn to_text(&self, labels: &Labels) -> String {
+    fn to_text(&self, labels: &Labels, minimum_format: i64) -> String {
         let mut out = String::new();
         let block = Block::Record(self.kind);
         let at_least = if self
@@ -2115,7 +2115,8 @@ impl SyncRecord {
             FILE_FORMAT_WITH_ARTIFACT_DISCUSSIONS
         } else {
             1
-        };
+        }
+        .max(minimum_format);
         write_block(&mut out, block, &self.id, &self.fields, labels, at_least);
         let mut parts: Vec<&SyncPart> = self.parts.iter().collect();
         parts.sort_by(|a, b| a.order().cmp(&b.order()));
@@ -4525,6 +4526,14 @@ impl Workspace {
     /// Ticket reference as a comment beside each ticket GUID this Workspace knows.
     /// Reading ignores the comments, so the GUID alone is the identity.
     pub fn sync_file_text(&self, record: &SyncRecord) -> Result<String, Error> {
+        self.sync_file_text_and_ticket_format(record)
+            .map(|(text, _)| text)
+    }
+
+    pub(crate) fn sync_file_text_and_ticket_format(
+        &self,
+        record: &SyncRecord,
+    ) -> Result<(String, Option<i64>), Error> {
         let mut labels = Labels::new();
         let mut statement = self
             .connection
@@ -4543,7 +4552,10 @@ impl Workspace {
         }
         let mut statement = self
             .connection
-            .prepare("SELECT name FROM project_statuses WHERE id = ?1")?;
+            .prepare("SELECT name, project_id FROM project_statuses WHERE id = ?1")?;
+        let mut ticket_format = record.ticket_entries_format();
+        let linked_ticket =
+            record.kind == SyncKind::Ticket && record.fields.contains_key("project");
         for name in [PROJECT_STATUS, DUPLICATE_RESTORE_PROJECT_STATUS]
             .into_iter()
             .chain(ORIGIN_STATUS_IDS.iter().map(|field| field.0))
@@ -4551,10 +4563,16 @@ impl Workspace {
             let Some(id) = text(&record.fields, name) else {
                 continue;
             };
-            if let Some(status) = statement
-                .query_row([id], |row| row.get::<_, String>(0))
-                .optional()?
-            {
+            let status = statement
+                .query_row([id], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+                })
+                .optional()?;
+            // A Project status whose definition has not arrived could still be shared.
+            if linked_ticket && status.as_ref().is_none_or(|(_, owner)| owner.is_none()) {
+                ticket_format = Some(FILE_FORMAT_WITH_WORKSPACE_STATUS);
+            }
+            if let Some((status, _)) = status {
                 labels.insert(id.to_owned(), status.replace(['\n', '\r'], " "));
             }
         }
@@ -4596,7 +4614,10 @@ impl Workspace {
         {
             labels.insert(id.to_owned(), name.replace(['\n', '\r'], " "));
         }
-        Ok(record.to_text(&labels))
+        Ok((
+            record.to_text(&labels, ticket_format.unwrap_or(1)),
+            ticket_format,
+        ))
     }
 
     /// Make the Workspace hold exactly this record, creating it or updating the record

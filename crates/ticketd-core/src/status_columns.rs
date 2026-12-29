@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use rusqlite::{Connection, OptionalExtension, params_from_iter, types::Value};
 use serde::Serialize;
 
-use crate::statuses::default_sql;
+use crate::statuses::{default_sql, owner_of, owner_sql};
 use crate::{Error, Status, StatusCounts, TicketFilter, TicketTagColor, Workspace};
 
 /// One of a Project's own statuses, as a column shows it.
@@ -21,6 +21,23 @@ pub struct ProjectStatusColumn {
     pub default: bool,
 }
 
+/// Which status set a Project uses.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectStatusSource {
+    Workspace,
+    Private,
+}
+
+/// Private Board columns and the status source of every Project.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProjectStatusCatalog {
+    pub project_sources: BTreeMap<String, ProjectStatusSource>,
+    pub project_statuses: BTreeMap<String, Vec<ProjectStatusColumn>>,
+}
+
 /// The condition "has this kind, or shows one of these statuses", over `tickets t`. Each
 /// status is read once here, so no ticket is looked up to find what it shows.
 pub(crate) fn condition(
@@ -31,7 +48,7 @@ pub(crate) fn condition(
     let mut any = Vec::new();
     let mut values: Vec<Value> = Vec::new();
     if let Some(status) = status {
-        any.push("t.status = ?");
+        any.push("t.status = ?".to_owned());
         values.push(status.to_string().into());
     }
     let mut read = connection.prepare_cached(&format!(
@@ -53,11 +70,17 @@ pub(crate) fn condition(
             continue;
         };
         // A ticket that names only its kind shows the kind's default.
-        any.push(if default {
-            "(t.status = ? AND t.project_id IS ? AND (t.project_status_id = ? OR t.project_status_id IS NULL))"
+        let scope = if project.is_some() {
+            "t.project_id".into()
         } else {
-            "(t.status = ? AND t.project_id IS ? AND t.project_status_id = ?)"
-        });
+            owner_sql("t.project_id")
+        };
+        let stored = if default {
+            "(t.project_status_id = ? OR t.project_status_id IS NULL)"
+        } else {
+            "t.project_status_id = ?"
+        };
+        any.push(format!("(t.status = ? AND {scope} IS ? AND {stored})"));
         values.extend([
             kind.into(),
             project.map_or(Value::Null, Value::from),
@@ -71,15 +94,21 @@ pub(crate) fn condition(
     })
 }
 
+enum ColumnScope<'a> {
+    All,
+    Projects,
+    Owner(Option<&'a str>),
+}
+
 /// Named status columns in order, by owner. A NULL owner is the Workspace.
 fn columns(
     connection: &Connection,
-    owner: Option<Option<&str>>,
+    scope: ColumnScope<'_>,
 ) -> Result<BTreeMap<Option<String>, Vec<ProjectStatusColumn>>, Error> {
-    let scope = if owner.is_some() {
-        " AND s.project_id IS ?1"
-    } else {
-        ""
+    let (scope, owner) = match scope {
+        ColumnScope::All => ("", None),
+        ColumnScope::Projects => (" AND s.project_id IS NOT NULL", None),
+        ColumnScope::Owner(owner) => (" AND s.project_id IS ?1", Some(owner)),
     };
     let mut statement = connection.prepare_cached(&format!(
         "SELECT s.project_id, s.id, s.name, s.kind, s.color, s.id IS {}
@@ -115,12 +144,49 @@ fn columns(
 }
 
 impl Workspace {
+    /// Read private definitions once and report the source of every Project, including archived ones.
+    pub fn project_status_catalog(&self) -> Result<ProjectStatusCatalog, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            let mut definitions = columns(connection, ColumnScope::Projects)?;
+            let mut project_sources = BTreeMap::new();
+            let mut project_statuses = BTreeMap::new();
+            let mut statement = connection.prepare("SELECT id FROM projects")?;
+            for id in statement.query_map([], |row| row.get::<_, String>(0))? {
+                let id = id?;
+                let source = match definitions.remove(&Some(id.clone())) {
+                    Some(statuses) => {
+                        project_statuses.insert(id.clone(), statuses);
+                        ProjectStatusSource::Private
+                    }
+                    None => ProjectStatusSource::Workspace,
+                };
+                project_sources.insert(id, source);
+            }
+            Ok(ProjectStatusCatalog {
+                project_sources,
+                project_statuses,
+            })
+        })
+    }
+
+    /// The status source for a single Project.
+    pub fn project_status_source(&self, project: &str) -> Result<ProjectStatusSource, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            crate::projects::find(connection, project)?;
+            Ok(if owner_of(connection, Some(project))?.is_some() {
+                ProjectStatusSource::Private
+            } else {
+                ProjectStatusSource::Workspace
+            })
+        })
+    }
+
     /// The statuses of every Project that has its own.
     pub fn project_status_columns(
         &self,
     ) -> Result<BTreeMap<String, Vec<ProjectStatusColumn>>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            Ok(columns(connection, None)?
+            Ok(columns(connection, ColumnScope::Projects)?
                 .into_iter()
                 .filter_map(|(owner, rows)| owner.map(|project| (project, rows)))
                 .collect())
@@ -130,7 +196,7 @@ impl Workspace {
     /// The Workspace's named statuses, in Board column order.
     pub fn workspace_status_columns(&self) -> Result<Vec<ProjectStatusColumn>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            Ok(columns(connection, Some(None))?
+            Ok(columns(connection, ColumnScope::Owner(None))?
                 .remove(&None)
                 .unwrap_or_default())
         })
@@ -145,8 +211,8 @@ impl Workspace {
         self.read(|workspace| {
             let mut shown = BTreeMap::new();
             let own = if filter.project.is_some() || filter.unlinked {
-                columns(&workspace.connection, Some(filter.project.as_deref()))?
-                    .remove(&filter.project)
+                let owner = owner_of(&workspace.connection, filter.project.as_deref())?;
+                columns(&workspace.connection, ColumnScope::Owner(owner.as_deref()))?.remove(&owner)
             } else {
                 None
             };
@@ -192,9 +258,14 @@ impl Workspace {
             filter.status = Some(kind);
             return Ok(());
         }
-        let owner =
-            (filter.project.is_some() || filter.unlinked).then_some(filter.project.as_deref());
-        let own = columns(&self.connection, owner)?;
+        let owner;
+        let scope = if filter.project.is_some() || filter.unlinked {
+            owner = owner_of(&self.connection, filter.project.as_deref())?;
+            ColumnScope::Owner(owner.as_deref())
+        } else {
+            ColumnScope::All
+        };
+        let own = columns(&self.connection, scope)?;
         let in_reach = || own.values().flatten();
         let lower = text.trim().to_lowercase();
         let ids: Vec<String> = in_reach()
