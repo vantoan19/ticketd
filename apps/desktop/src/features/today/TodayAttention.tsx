@@ -694,7 +694,7 @@ function TodayRunAttention({
               onClick={() =>
                 perform({
                   message: "Run queued",
-                  send: () => automationsClient.runAgain(id),
+                  send: () => automationsClient.runAgain(id, true),
                 })
               }
             >
