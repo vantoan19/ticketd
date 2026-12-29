@@ -519,7 +519,7 @@ export function TodayPlanning({
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-y py-2">
             {picker}
             <p
-              className="min-w-0 flex-1 wrap-anywhere text-sm"
+              className="min-w-0 flex-1 basis-44 wrap-anywhere text-sm"
               aria-live="polite"
             >
               {lineText}

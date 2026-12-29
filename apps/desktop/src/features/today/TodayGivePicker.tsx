@@ -15,12 +15,14 @@ import type { GiveChoice } from "./use-today-recipients";
 
 export function TodayGiveMenu({
   reference,
+  expanded,
   title,
   choices,
   disabled,
   onChoose,
 }: {
   reference: string | null | undefined;
+  expanded?: boolean;
   title: string;
   choices: GiveChoice[] | undefined;
   disabled: boolean;
@@ -50,7 +52,7 @@ export function TodayGiveMenu({
         <Button
           type="button"
           size="sm"
-          variant="ghost"
+          variant={expanded ? "outline" : "ghost"}
           aria-label={`Give ${title} to an agent`}
           disabled={disabled}
         >

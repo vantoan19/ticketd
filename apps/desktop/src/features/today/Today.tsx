@@ -90,96 +90,104 @@ export function Today(props: TodayProps) {
   const waiting = useWaitingDelay(result.status === "loading");
   const content = (
     <div
-      className="today-scroll min-h-0 flex-1 overflow-auto"
+      className="flex min-h-0 flex-1 flex-col"
       role="tabpanel"
       id={`${tabId}-panel`}
       aria-labelledby={`${tabId}-${tab}`}
       onFocusCapture={onFocusCapture}
       onBlurCapture={onBlurCapture}
     >
-      <div className="today-list mx-auto px-4 py-8 sm:px-8 sm:py-10">
-        {result.failure && (
-          <div
-            role="alert"
-            className="mb-4 flex flex-wrap items-center gap-2 text-sm"
+      {result.failure && (
+        <div
+          role="alert"
+          className="today-list mx-auto flex w-full flex-wrap items-center gap-2 px-4 pt-4 text-sm sm:px-8"
+        >
+          <p>
+            {result.failure.title}. {result.failure.sentence}
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void result.retry()}
           >
-            <p>
-              {result.failure.title}. {result.failure.sentence}
-            </p>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void result.retry()}
-            >
-              Retry
-            </Button>
-          </div>
-        )}
-        {list ? (
-          <TodayPlaces.Provider
-            value={{ projects: props.projects, plans: props.plans }}
-          >
-            <TodayFinishedNotices
-              day={list.day}
-              visible={tab === "Today"}
-              onLook={() => setTab("Today")}
-            />
-            <TodayPlanning
-              day={list.day}
-              recipients={recipients ?? []}
-              place={
-                tab === "Today" ? "today" : tab === "Past" ? "past" : "upcoming"
-              }
-              onNewAgent={props.onNewAgent}
-              onOpenChat={
-                props.onOpenRecord
-                  ? (id) =>
-                      props.onOpenRecord?.({ type: "record", kind: "chat", id })
-                  : undefined
-              }
-              render={(suggestions, conversation) => (
-                <>
-                  {tab === "Today" && (
-                    <CurrentDay
-                      {...props}
-                      list={list}
-                      recipients={recipients}
-                      suggestions={suggestions}
-                      onSeeTomorrow={() => setTab("Upcoming")}
-                    />
-                  )}
-                  {tab === "Past" && <PastDays day={list.day} {...props} />}
-                  {tab === "Upcoming" && (
-                    <UpcomingDays
+            Retry
+          </Button>
+        </div>
+      )}
+      {list ? (
+        <TodayPlaces.Provider
+          value={{ projects: props.projects, plans: props.plans }}
+        >
+          <TodayPlanning
+            day={list.day}
+            recipients={recipients ?? []}
+            place={
+              tab === "Today" ? "today" : tab === "Past" ? "past" : "upcoming"
+            }
+            onNewAgent={props.onNewAgent}
+            onOpenChat={
+              props.onOpenRecord
+                ? (id) =>
+                    props.onOpenRecord?.({ type: "record", kind: "chat", id })
+                : undefined
+            }
+            render={(suggestions, conversation) => (
+              <>
+                <div className="today-scroll min-h-0 flex-1 overflow-auto">
+                  <div className="today-list mx-auto px-4 pt-8 pb-6 sm:px-8 sm:pt-10">
+                    <TodayFinishedNotices
                       day={list.day}
-                      onOpenAutomation={openAutomation ?? undefined}
-                    >
-                      {(group) => (
-                        <TodayListContent
-                          {...props}
-                          key={
-                            typeof group.bucket === "object"
-                              ? group.bucket.date
-                              : "later"
-                          }
-                          list={{ ...list, rows: group.rows }}
-                          bucket={group.bucket}
-                          recipients={recipients}
-                        />
-                      )}
-                    </UpcomingDays>
-                  )}
-                  {conversation}
-                </>
-              )}
-            />
-          </TodayPlaces.Provider>
-        ) : (
-          <WaitingGate when={waiting} label="Reading Today">
-            <p className="text-sm text-muted-foreground">Reading Today…</p>
-          </WaitingGate>
-        )}
-      </div>
+                      visible={tab === "Today"}
+                      onLook={() => setTab("Today")}
+                    />
+                    {tab === "Today" && (
+                      <CurrentDay
+                        {...props}
+                        list={list}
+                        recipients={recipients}
+                        suggestions={suggestions}
+                        onSeeTomorrow={() => setTab("Upcoming")}
+                      />
+                    )}
+                    {tab === "Past" && <PastDays day={list.day} {...props} />}
+                    {tab === "Upcoming" && (
+                      <UpcomingDays
+                        day={list.day}
+                        onOpenAutomation={openAutomation ?? undefined}
+                      >
+                        {(group) => (
+                          <TodayListContent
+                            {...props}
+                            key={
+                              typeof group.bucket === "object"
+                                ? group.bucket.date
+                                : "later"
+                            }
+                            list={{ ...list, rows: group.rows }}
+                            bucket={group.bucket}
+                            recipients={recipients}
+                          />
+                        )}
+                      </UpcomingDays>
+                    )}
+                  </div>
+                </div>
+                {conversation && (
+                  <div className="today-list mx-auto w-full px-4 pt-2 pb-4 sm:px-8">
+                    {conversation}
+                  </div>
+                )}
+              </>
+            )}
+          />
+        </TodayPlaces.Provider>
+      ) : (
+        <WaitingGate when={waiting} label="Reading Today">
+          <p className="today-list mx-auto w-full p-8 text-sm text-muted-foreground">
+            Reading Today…
+          </p>
+        </WaitingGate>
+      )}
     </div>
   );
   return (
@@ -795,6 +803,7 @@ function TodayListContent({
           delegatable && (
             <TodayGiveMenu
               reference={reference}
+              expanded={expanded === id}
               title={source.title}
               choices={recipients}
               disabled={
@@ -931,7 +940,7 @@ function TodayListContent({
             </span>
           </span>
           <div className="min-w-0">
-            <h2 className="text-2xl font-semibold">
+            <h2 className="text-xl font-medium sm:text-2xl">
               {needsCount
                 ? needsCount === 1
                   ? "1 thing needs you"

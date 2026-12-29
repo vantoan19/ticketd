@@ -268,13 +268,13 @@ export function TodayTodo({
       )}
     >
       <li
-        className="border-b border-border"
+        className="after:ms-9 after:block after:border-b after:border-(--group-hairline)"
         data-arrive="row"
         onKeyDown={rowKeys}
         onDragOver={finished ? undefined : onDragOver}
         onDrop={finished ? undefined : onDrop}
       >
-        <div className="today-row-main">
+        <div className="today-row-main today-task">
           {externalDone || todo.bucket === "later" ? (
             <span />
           ) : (
@@ -282,6 +282,7 @@ export function TodayTodo({
               type="button"
               size="icon-sm"
               variant="ghost"
+              className="justify-self-center"
               role="checkbox"
               aria-checked={finished}
               aria-label={`${finished ? "Untick" : "Tick"} ${title}`}
@@ -290,7 +291,10 @@ export function TodayTodo({
                 if (!disabled && !busy) onTick();
               }}
             >
-              <DesktopIcon name={finished ? "CheckSquare" : "Square"} />
+              <DesktopIcon
+                name={finished ? "CheckSquare" : "Square"}
+                size={20}
+              />
             </Button>
           )}
           {editingTitle && draft ? (
@@ -298,7 +302,7 @@ export function TodayTodo({
               ref={titleEditor}
               form={editId}
               aria-label={`Edit ${title}`}
-              className="field-sizing-content min-w-0 resize-none rounded-sm bg-transparent py-2 text-sm focus-visible:ring-2 focus-visible:ring-ring"
+              className="today-inline field-sizing-content min-w-0 resize-none rounded-sm bg-transparent py-2 text-sm"
               rows={Math.min(4, draft.words.split("\n").length)}
               value={draft.words}
               readOnly={!canEdit || busy}
@@ -423,7 +427,7 @@ export function TodayTodo({
             )}
             <button
               type="button"
-              className="rounded-sm p-1 text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="today-disclosure rounded-sm p-1 text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
               aria-label={`${expanded ? "Close" : "Open"} ${title}`}
               aria-expanded={expanded}
               onClick={onToggle}
@@ -461,7 +465,7 @@ export function TodayTodo({
                 <textarea
                   ref={noteEditor}
                   aria-label={`Note for ${title}`}
-                  className="block w-full resize-y rounded-sm border border-border bg-(--surface) px-2 py-1 text-sm focus-visible:ring-2 focus-visible:ring-ring"
+                  className="today-inline block w-full resize-y rounded-sm bg-transparent py-1 text-sm"
                   rows={1}
                   placeholder="Add a note"
                   value={draft.note}
@@ -528,7 +532,7 @@ export function TodayTodo({
                         variant="outline"
                         disabled={disabled || busy}
                       >
-                        Another day
+                        Another day <DesktopIcon name="ChevronDown" size={14} />
                       </Button>
                     </PopoverTrigger>
                     <PopoverContent className="w-auto" align="start">

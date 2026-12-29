@@ -130,7 +130,7 @@ export function TodayComposer({
   return (
     <div ref={container}>
       <form
-        className="flex min-h-11 items-center gap-3"
+        className="today-row-main"
         onSubmit={(event) => {
           event.preventDefault();
           void submit();
@@ -140,6 +140,7 @@ export function TodayComposer({
           type="submit"
           variant="ghost"
           size="icon-sm"
+          className="justify-self-center"
           aria-label="Add to-dos"
           disabled={busy || !query || disabled}
         >
@@ -147,7 +148,7 @@ export function TodayComposer({
         </Button>
         <textarea
           ref={inputRef}
-          className="min-w-0 flex-1 resize-none rounded-sm bg-transparent py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="today-inline min-w-0 resize-none rounded-sm bg-transparent py-2 text-sm"
           aria-label="Add a to-do"
           placeholder={
             choosing ? "Write a to-do, or find a ticket" : "Add a to-do"
@@ -247,7 +248,7 @@ export function TodayComposer({
         <div className="mt-4">
           {choosing && (
             <div className="flex items-center justify-between">
-              <h3 className="font-medium">
+              <h3 className="text-base font-medium">
                 {searchable ? "Tickets" : "Choose tickets"}
               </h3>
               <Button
@@ -294,7 +295,7 @@ export function TodayComposer({
                         }
                       >
                         <span
-                          className="size-4 shrink-0 rounded-sm border border-dashed border-muted-foreground"
+                          className="mx-1 size-4 shrink-0 rounded-sm border border-dashed border-muted-foreground"
                           aria-hidden="true"
                         />
                         <span className="min-w-0 break-words">

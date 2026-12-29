@@ -71,7 +71,7 @@ function DayHeading({
         </time>
       )}
       <div className="min-w-0">
-        <h2 className="mb-1 font-medium">
+        <h2 className="mb-1 text-base font-medium">
           {title}
           {count !== undefined && (
             <span className="ms-2 text-xs font-normal text-muted-foreground">

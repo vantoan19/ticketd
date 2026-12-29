@@ -2,7 +2,10 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Input } from "@/components/ui/input";
-import { useStatusLine } from "@/components/ui/use-status-line";
+import {
+  useStatusLine,
+  useStatusLineAbove,
+} from "@/components/ui/use-status-line";
 import { describeFailure } from "@/lib/api/describe-failure";
 import {
   planningClient,
@@ -59,6 +62,8 @@ export function TodayPlanningConversation({
   const field = useRef<HTMLInputElement>(null);
   const send = useTodaySend();
   const line = useStatusLine();
+  const [tray, setTray] = useState<HTMLElement | null>(null);
+  useStatusLineAbove(tray);
   const wrote = useWrote();
   const turn = data.turn;
   const conversation = data.conversation;
@@ -229,11 +234,12 @@ export function TodayPlanningConversation({
       : null;
   return (
     <section
+      ref={setTray}
       aria-label="Planning conversation"
-      className="mt-6 min-w-0 rounded-md border"
+      className="min-w-0 rounded-xl border"
     >
       {(showReply || failure || queued.length > 0) && (
-        <div className="space-y-2 border-b px-3 py-2.5">
+        <div className="max-h-[35vh] space-y-2 overflow-auto border-b px-3 py-2.5">
           {failure ? (
             <div className="flex flex-wrap items-start gap-2">
               <p role="alert" className="min-w-0 flex-1 wrap-anywhere text-sm">
@@ -427,7 +433,7 @@ export function TodayPlanningConversation({
       )}
       <form
         aria-label="Ask your planning helper"
-        className="flex flex-wrap items-center gap-1 p-1.5"
+        className="today-planning-form flex flex-wrap items-center gap-1 p-2 text-sm"
         onSubmit={(event) => {
           event.preventDefault();
           queue(text, helper, undefined, Boolean(failure));
@@ -467,7 +473,7 @@ export function TodayPlanningConversation({
         <Button
           type="submit"
           variant="outline"
-          size="icon"
+          size="icon-sm"
           aria-label="Send planning message"
           disabled={!text.trim() || Boolean(helper.unavailable)}
         >

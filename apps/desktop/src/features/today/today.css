@@ -26,6 +26,15 @@
   min-height: 44px;
 }
 
+.today-list .today-inline,
+.today-planning-form .ui-input-inline {
+  box-shadow: none;
+}
+
+.today-list .today-inline {
+  padding-inline: 0;
+}
+
 .today-row-details {
   padding-inline-start: 36px;
 }
@@ -46,12 +55,30 @@
   .today-attention-action-icon {
     display: none;
   }
-}
 
-@media (min-width: 680px) {
+  .today-task {
+    position: relative;
+  }
+
   .today-row-handle {
     display: block;
+    position: absolute;
+    inset-inline-start: -24px;
+    padding: 5px;
     cursor: grab;
+  }
+
+  .today-disclosure {
+    position: absolute;
+    inset-inline-end: -22px;
+  }
+}
+
+@media (min-width: 680px) and (hover: hover) {
+  .today-task:not(:hover, :focus-within) .today-row-handle,
+  .today-task:not(:hover, :focus-within)
+    .today-disclosure[aria-expanded="false"] {
+    opacity: 0;
   }
 }
 
