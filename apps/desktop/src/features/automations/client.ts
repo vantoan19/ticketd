@@ -554,10 +554,15 @@ export const automationsClient = {
    * Queues a new run for the event that started a finished one, which then no
    * longer needs the person.
    */
-  async runAgain(id: string, reviewed?: readonly AutomationConnectorEffect[]) {
+  async runAgain(
+    id: string,
+    requestId: string,
+    reviewed?: readonly AutomationConnectorEffect[],
+  ) {
     return runAgainSchema.parse(
-      await invoke("automation_run_again", {
+      await invokeStructured("automation_run_again", {
         id,
+        requestId,
         ...(reviewed && { reviewed }),
       }),
     );

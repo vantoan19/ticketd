@@ -1929,11 +1929,23 @@ async fn automation_changes_use_only_the_step_agents_choices_and_review_reruns()
                 .count(),
             1
         );
-        assert!(matches!(
-            workspace
-                .run_automation_again_after_review(&run.id, &connector_effects)
-                .unwrap(),
-            AutomationRunAgain::Queued(_)
-        ));
+        let request_id = uuid::Uuid::new_v4();
+        let AutomationRunAgain::Queued(again) = workspace
+            .run_automation_again_with_receipt(&run.id, &connector_effects, Some(request_id))
+            .unwrap()
+        else {
+            panic!("expected the reviewed run to be queued");
+        };
+        workspace.stop_automation_run(&again.id).unwrap();
+        drop(workspace);
+        let mut workspace = fixture.workspace();
+        let AutomationRunAgain::Queued(replay) = workspace
+            .run_automation_again_with_receipt(&run.id, &connector_effects, Some(request_id))
+            .unwrap()
+        else {
+            panic!("expected the same run after reopening the Workspace");
+        };
+        assert_eq!(again.id, replay.id);
+        assert!(workspace.start_automation_runs(2).unwrap().is_empty());
     }
 }

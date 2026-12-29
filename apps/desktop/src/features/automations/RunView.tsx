@@ -5,6 +5,11 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
+import { FailureAlert } from "@/components/ui/failure-alert";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
 import { IconButton } from "@/components/ui/icon-button";
 import { ReturnCrumb } from "@/components/ui/list-header";
 import { conditionsLine } from "@/features/automations/automation-text";
@@ -142,12 +147,14 @@ export function RunView({
   /** The Chat of an agent step, open in place of the run. */
   const [chat, setChat] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [review, setReview] = useState<AutomationConnectorEffect[] | null>(
-    null,
-  );
+  const [review, setReview] = useState<{
+    requestId: string;
+    effects: AutomationConnectorEffect[];
+  } | null>(null);
+  const pendingRunAgain = useRef<string | null>(null);
   const runAgainButton = useRef<HTMLButtonElement>(null);
   /** What Stop or Run again last failed with, shown here until one works. */
-  const [failure, setFailure] = useState("");
+  const [failure, setFailure] = useState<FailureDescription | null>(null);
   /** The step that last finished or failed while this was open, for a screen reader. */
   const [ended, setEnded] = useState("");
   const last = useRef<AutomationRunDetail | null>(null);
@@ -324,23 +331,27 @@ export function RunView({
     void action
       .then(
         (result) => {
-          setFailure("");
+          setFailure(null);
           done(result);
         },
-        (reason: unknown) =>
-          setFailure(
-            `${what} ${reason instanceof Error ? reason.message : String(reason)}`,
-          ),
+        (reason: unknown) => setFailure(describeFailure(reason, what)),
       )
       .finally(() => setBusy(false));
   };
-  const runAgain = (reviewed?: AutomationConnectorEffect[]) =>
+  const runAgain = (
+    requestId: string,
+    reviewed?: AutomationConnectorEffect[],
+  ) =>
     act(
-      "It could not be run again.",
-      automationsClient.runAgain(id, reviewed),
+      "run this Automation again",
+      automationsClient.runAgain(id, requestId, reviewed),
       (again) => {
+        pendingRunAgain.current = null;
         if ("connector_effects" in again) {
-          setReview(again.connector_effects);
+          setReview({
+            requestId: crypto.randomUUID(),
+            effects: again.connector_effects,
+          });
         } else {
           setReview(null);
           onOpenRun(again.id);
@@ -411,7 +422,7 @@ export function RunView({
                   disabled={busy}
                   onClick={() =>
                     act(
-                      "It could not be dismissed.",
+                      "dismiss the run",
                       automationsClient.dismissRun(id),
                       () => void load(),
                     )
@@ -427,7 +438,7 @@ export function RunView({
                   disabled={busy}
                   onClick={() =>
                     act(
-                      "The run could not be stopped.",
+                      "stop the run",
                       automationsClient.stopRun(id),
                       (loaded) => {
                         reads.current.applied = reads.current.started;
@@ -445,7 +456,10 @@ export function RunView({
                   variant={run.needs_you ? "default" : "outline"}
                   size="sm"
                   disabled={busy}
-                  onClick={() => runAgain()}
+                  onClick={() => {
+                    pendingRunAgain.current ??= crypto.randomUUID();
+                    runAgain(pendingRunAgain.current);
+                  }}
                 >
                   <DesktopIcon name="RotateCcw" />
                   Run again
@@ -482,13 +496,18 @@ export function RunView({
       {run?.automation_deleted && !active && (
         <p className="run-note">Its Automation was deleted.</p>
       )}
-      {(failure || run?.chat_save?.kind === "failed") && (
+      {failure && !review && (
+        <FailureAlert
+          failure={failure}
+          size="compact"
+          className="run-failure"
+        />
+      )}
+      {run?.chat_save?.kind === "failed" && (
         <div className="run-failure">
           <Alert size="compact" tone="error">
             <AlertDescription>
-              {failure ||
-                (run?.chat_save?.kind === "failed" &&
-                  `Chat storage failed. ${run.chat_save.detail}`)}
+              Chat storage failed. {run.chat_save.detail}
             </AlertDescription>
           </Alert>
         </div>
@@ -528,12 +547,12 @@ export function RunView({
         </div>
       )}
       <RunAgainReview
-        effects={review}
+        effects={review?.effects ?? null}
         busy={busy}
         onClose={() => setReview(null)}
-        onRunAgain={() => review && runAgain(review)}
+        onRunAgain={() => review && runAgain(review.requestId, review.effects)}
         returnFocus={runAgainButton}
-        error={failure || undefined}
+        failure={failure}
       />
     </section>
   );

@@ -923,7 +923,30 @@ impl Workspace {
         run_id: &str,
         reviewed: &[AutomationConnectorEffect],
     ) -> Result<AutomationRunAgain, Error> {
+        self.run_automation_again_with_receipt(run_id, reviewed, None)
+    }
+
+    /// Replay a desktop confirmation if its new run was already queued.
+    pub fn run_automation_again_with_receipt(
+        &mut self,
+        run_id: &str,
+        reviewed: &[AutomationConnectorEffect],
+        request_id: Option<Uuid>,
+    ) -> Result<AutomationRunAgain, Error> {
+        let receipt = request_id
+            .map(|id| {
+                Ok::<_, Error>((
+                    id.to_string(),
+                    serde_json::to_string(&("run_automation_again", run_id, reviewed))?,
+                ))
+            })
+            .transpose()?;
         crate::write_scope::run(&self.connection, |transaction| {
+            if let Some((id, request)) = &receipt
+                && let Some(again) = crate::write_scope::replay_outcome(transaction, id, request)?
+            {
+                return Ok(AutomationRunAgain::Queued(Box::new(again)));
+            }
             let run = one(transaction, run_id)?;
             if matches!(
                 run.status,
@@ -966,6 +989,9 @@ impl Workspace {
             };
             answer(transaction, run_id, RAN_AGAIN)?;
             let again = one(transaction, &id)?;
+            if let Some((id, request)) = &receipt {
+                crate::write_scope::save_outcome(transaction, id, request, &again)?;
+            }
             Ok(AutomationRunAgain::Queued(Box::new(again)))
         })
     }

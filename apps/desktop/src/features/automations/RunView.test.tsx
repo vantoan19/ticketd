@@ -151,10 +151,14 @@ const connectorEffects = [
   },
 ];
 let reviewConnectorEffects = false;
+let loseConfirmation = false;
+let savedConfirmation: { id: unknown; run: AutomationRunDetail } | undefined;
 let nextRunRead: Promise<AutomationRunDetail> | undefined;
 beforeEach(() => {
   projects = [];
   reviewConnectorEffects = false;
+  loseConfirmation = false;
+  savedConfirmation = undefined;
   runReadFailure = undefined;
   nextRunRead = undefined;
   vi.mocked(invoke).mockClear();
@@ -196,7 +200,18 @@ beforeEach(() => {
         if (reviewConnectorEffects && !("reviewed" in (args ?? {}))) {
           return { connector_effects: connectorEffects };
         }
+        if (savedConfirmation && savedConfirmation.id === args?.requestId) {
+          runReadFailure = undefined;
+          return savedConfirmation.run;
+        }
         const again = run({ id: "run-2", status: "queued", started_at: null });
+        if (loseConfirmation) {
+          loseConfirmation = false;
+          savedConfirmation = { id: args?.requestId, run: again };
+          runs = [{ ...again, status: "completed" }, ...runs];
+          runReadFailure = "synthetic saved run read failure";
+          throw { code: "failed", message: "synthetic bridge diagnostic" };
+        }
         runs = [again, ...runs];
         return again;
       }
@@ -337,7 +352,10 @@ test("a run that needs attention opens on the canvas with each step's status and
   await waitFor(() =>
     expect(cards()[1]).toBe("Run agent: Verifier, step 1 of 2, Waiting"),
   );
-  expect(invoke).toHaveBeenCalledWith("automation_run_again", { id: "run-1" });
+  expect(invoke).toHaveBeenCalledWith("automation_run_again", {
+    id: "run-1",
+    requestId: expect.any(String),
+  });
 });
 
 test("Run again asks the person to review confirmed and unclear connector changes", async () => {
@@ -362,7 +380,37 @@ test("Run again asks the person to review confirmed and unclear connector change
   expect(invoke).toHaveBeenCalledWith("automation_run_again", {
     id: "run-1",
     reviewed: connectorEffects,
+    requestId: expect.any(String),
   });
+});
+
+test("a reviewed run replays its saved enqueue after the reply is lost", async () => {
+  reviewConnectorEffects = true;
+  loseConfirmation = true;
+  runs = [
+    run({ status: "needs_attention", ended_at: new Date().toISOString() }),
+  ];
+  await openRun();
+
+  fireEvent.click(screen.getByRole("button", { name: "Run again" }));
+  const review = await screen.findByRole("dialog", { name: "Run again?" });
+  const confirm = within(review).getByRole("button", { name: "Run again" });
+  await waitFor(() => expect(confirm.hasAttribute("aria-busy")).toBe(false));
+  fireEvent.click(confirm);
+
+  const details = await within(review).findByRole("button", {
+    name: "Details",
+  });
+  expect(within(review).queryByText("synthetic bridge diagnostic")).toBeNull();
+  fireEvent.click(details);
+  expect(within(review).getByText("synthetic bridge diagnostic")).toBeTruthy();
+  expect(runs[0]?.status).toBe("completed");
+
+  fireEvent.click(confirm);
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Run again?" })).toBeNull(),
+  );
+  expect(runs.map(({ id }) => id)).toEqual(["run-2", "run-1"]);
 });
 
 test("a run that needs you can be dismissed from its own view", async () => {

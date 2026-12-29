@@ -55,6 +55,7 @@ export function RunNotices({
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState<{
     id: string;
+    requestId: string;
     effects: AutomationConnectorEffect[];
   } | null>(null);
   const runAgainButton = useRef<HTMLButtonElement | null>(null);
@@ -74,12 +75,10 @@ export function RunNotices({
   ) => {
     setBusy(true);
     void (async () => {
-      let failed = false;
       try {
         await action();
         setFailure(null);
       } catch (reason) {
-        failed = true;
         if (!retryable) setNeedsCheck(true);
         setFailure({
           description: describeFailure(reason, verb),
@@ -90,17 +89,24 @@ export function RunNotices({
       // read establishes whether the earlier request already queued that run.
       const known = await reload();
       if (known && !retryable) setNeedsCheck(false);
-      if (known && failed && !retryable) setFailure(null);
       setBusy(false);
     })();
   };
-  const runAgain = (id: string, reviewed?: AutomationConnectorEffect[]) =>
+  const runAgain = (
+    id: string,
+    requestId: string,
+    reviewed?: AutomationConnectorEffect[],
+  ) =>
     act(
       async () => {
-        const result = await automationsClient.runAgain(id, reviewed);
+        const result = await automationsClient.runAgain(
+          id,
+          requestId,
+          reviewed,
+        );
         setReview(
           "connector_effects" in result
-            ? { id, effects: result.connector_effects }
+            ? { id, requestId, effects: result.connector_effects }
             : null,
         );
       },
@@ -178,7 +184,7 @@ export function RunNotices({
                       disabled={busy || needsCheck}
                       onClick={(event) => {
                         runAgainButton.current = event.currentTarget;
-                        runAgain(run.id);
+                        runAgain(run.id, crypto.randomUUID());
                       }}
                     >
                       <RotateCw aria-hidden="true" />
@@ -195,9 +201,11 @@ export function RunNotices({
         effects={review?.effects ?? null}
         busy={busy}
         onClose={() => setReview(null)}
-        onRunAgain={() => review && runAgain(review.id, review.effects)}
+        onRunAgain={() =>
+          review && runAgain(review.id, review.requestId, review.effects)
+        }
         returnFocus={runAgainButton}
-        error={failure?.description.sentence}
+        failure={failure?.description ?? null}
       />
       {visibleCount === undefined && folded > 0 && (
         <Button
@@ -211,7 +219,7 @@ export function RunNotices({
             : `Show ${folded} more runs that need attention`}
         </Button>
       )}
-      {failure && (
+      {failure && !review && (
         <FailureAlert
           failure={failure.description}
           {...(failure.retry && { onRetry: failure.retry })}

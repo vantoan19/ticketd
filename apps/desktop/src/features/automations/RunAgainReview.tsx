@@ -20,14 +20,14 @@ export function RunAgainReview({
   onClose,
   onRunAgain,
   returnFocus,
-  error,
+  failure,
 }: {
   effects: AutomationConnectorEffect[] | null;
   busy: boolean;
   onClose: () => void;
   onRunAgain: () => void;
   returnFocus: RefObject<HTMLButtonElement | null>;
-  error: string | undefined;
+  failure: FailureDescription | null;
 }) {
   const [linkFailure, setLinkFailure] = useState<FailureDescription | null>(
     null,
@@ -51,8 +51,8 @@ export function RunAgainReview({
       onSubmit={onRunAgain}
       busy={busy}
       preventDismiss={busy}
-      error={error}
     >
+      {failure && <FailureAlert failure={failure} size="compact" />}
       {linkFailure && <FailureAlert failure={linkFailure} size="compact" />}
       <SettingsList aria-label="Changes from the earlier run">
         {effects?.map((effect) => (

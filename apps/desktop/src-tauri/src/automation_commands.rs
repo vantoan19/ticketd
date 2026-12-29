@@ -327,13 +327,18 @@ pub async fn automation_run_stop(
 #[tauri::command]
 pub fn automation_run_again(
     id: String,
+    request_id: uuid::Uuid,
     reviewed: Option<Vec<ticketd_core::connector_calls::AutomationConnectorEffect>>,
-) -> Result<AutomationRunAgain, String> {
+) -> Result<AutomationRunAgain, crate::BridgeFailure> {
     open_workspace()
         .and_then(|mut workspace| {
-            workspace.run_automation_again_after_review(&id, reviewed.as_deref().unwrap_or(&[]))
+            workspace.run_automation_again_with_receipt(
+                &id,
+                reviewed.as_deref().unwrap_or(&[]),
+                Some(request_id),
+            )
         })
-        .map_err(|error| error.to_string())
+        .map_err(Into::into)
 }
 
 /// "Run now": queues a run of an Automation that is run by hand. The runner starts
