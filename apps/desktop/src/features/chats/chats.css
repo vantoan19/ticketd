@@ -2343,7 +2343,11 @@ button.web-source-pill {
   min-height: 44px;
   padding: 8px 8px 8px 16px;
 }
-[data-wait-card].ui-notice {
+/* Docked notices keep the card inset even with the flat alert's footer. */
+[data-wait-card].ui-notice,
+[data-wait-card].ui-notice-flat:has(
+    > [data-slot="alert-actions"][data-layout="footer"]
+  ) {
   display: block;
   padding: 14px 16px 16px;
 }
