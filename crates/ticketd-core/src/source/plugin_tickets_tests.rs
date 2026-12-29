@@ -124,6 +124,7 @@ fn refresh_reopens_registry_and_keeps_matching_ids_on_two_installations_separate
         first.preview.issues[0].url,
         format!("{ADDRESS}/issues/DOC-42")
     );
+    fs::write(fixture.flag("private-refused"), "true").unwrap();
     fixture.registry.shutdown();
     drop(workspace);
 
@@ -340,12 +341,12 @@ fn retry_of_saved_plugin_source_restarts_its_paused_program() {
         .registry
         .retry(&workspace, &engine, &saved.id)
         .unwrap();
+    assert!(!engine.plugin_source_program_stopped(PROVIDER, &saved.id));
     let resumed = workspace
         .refresh_connection(&engine, &saved.id, &options)
         .unwrap();
     assert!(resumed.failures.is_empty());
     assert_eq!(resumed.imported.len(), 1);
-    assert!(!engine.plugin_source_program_stopped(PROVIDER, &saved.id));
     assert!(
         tools
             .call_wait("agent_ping", Map::new(), Duration::from_secs(2))

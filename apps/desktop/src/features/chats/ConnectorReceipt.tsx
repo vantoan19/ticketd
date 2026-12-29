@@ -1,7 +1,11 @@
 import { ExternalLink, Plug } from "lucide-react";
+import { m } from "motion/react";
+import { useContext } from "react";
+import { arrival, rowTokens, type RowTokens } from "@/components/ui/row-motion";
 import { Button } from "@/components/ui/button";
 import type { ConnectorChangeReceipt } from "@/features/chats/client";
 import { ConnectorApprovalDetails } from "@/features/chats/ConnectorApprovalDetails";
+import { useArrived } from "@/features/chats/use-arrivals";
 import { ConnectorMark } from "@/features/settings/plugins/PluginsPicture";
 import {
   isHttpWebUrl,
@@ -13,6 +17,7 @@ import {
   type ConnectorCallSummary,
 } from "@/lib/api/connector-call";
 import { formatDateTime, plural } from "@/lib/format";
+import { ConnectorNamesContext } from "./connector-names";
 
 function OpenConnectorItem({
   change,
@@ -22,9 +27,10 @@ function OpenConnectorItem({
   compact?: boolean;
 }) {
   const { openWebLink } = useWebLinkNavigation();
+  const connectorNames = useContext(ConnectorNamesContext);
   const link = change.link;
   if (change.outcome !== "made" || !link || !isHttpWebUrl(link)) return null;
-  const service = connectorName(change.connector);
+  const service = connectorName(change.connector, connectorNames);
   return (
     <Button asChild variant="link" size="inline">
       <a
@@ -44,17 +50,67 @@ function OpenConnectorItem({
   );
 }
 
-export function ConnectorReceipt({
-  changes,
+export type ConnectorReceiptEntry = {
+  id: string;
+  change: ConnectorCallSummary;
+};
+
+function ConnectorReceiptRow({
+  row,
+  index,
+  tokens,
 }: {
-  changes: readonly ConnectorCallSummary[];
+  row: ConnectorReceiptEntry;
+  index: number;
+  tokens: RowTokens;
 }) {
-  if (!changes.length) return null;
-  const made = changes.filter((change) => change.outcome === "made").length;
-  const unclear = changes.filter(
-    (change) => change.outcome === "not_confirmed",
+  const isNew = useArrived(row.id);
+  const connectorNames = useContext(ConnectorNamesContext);
+  const { change } = row;
+  return (
+    <m.li
+      className="chat-connector-receipt-row"
+      {...(isNew && tokens.enter.duration > 0
+        ? arrival(index + 1, { settle: "enter" }, tokens)
+        : {})}
+    >
+      <ConnectorMark id={change.connector} />
+      <div className="chat-connector-receipt-target">
+        <div>{change.target}</div>
+        <div className="chat-fine">
+          {connectorName(change.connector, connectorNames)}
+        </div>
+      </div>
+      {change.outcome === "made" ? (
+        <OpenConnectorItem change={change} compact />
+      ) : (
+        <div className="chat-fine">
+          {change.outcome === "declined"
+            ? "You declined it"
+            : connectorOutcomeLabel(change.outcome)}
+        </div>
+      )}
+      {change.why && change.outcome !== "declined" && (
+        <p className="chat-connector-receipt-reason chat-fine">{change.why}</p>
+      )}
+    </m.li>
+  );
+}
+
+export function ConnectorReceipt({
+  id,
+  rows,
+}: {
+  id: string;
+  rows: readonly ConnectorReceiptEntry[];
+}) {
+  const isNew = useArrived(id);
+  const tokens = rowTokens();
+  const made = rows.filter(({ change }) => change.outcome === "made").length;
+  const unclear = rows.filter(
+    ({ change }) => change.outcome === "not_confirmed",
   ).length;
-  const notMade = changes.length - made - unclear;
+  const notMade = rows.length - made - unclear;
   const caption = [
     made > 0 && `${plural(made, "change")} made`,
     notMade > 0 && `${notMade} not made`,
@@ -64,9 +120,12 @@ export function ConnectorReceipt({
     .join(" · ");
 
   return (
-    <section
+    <m.section
       className="rich-card chat-connector-receipt"
       aria-label="Outside ticketd"
+      {...(isNew && tokens.enter.duration > 0
+        ? arrival(0, { settle: "enter" }, tokens)
+        : {})}
     >
       <div className="rich-card-head">
         <h3 className="rich-chart-title text-sm font-medium">
@@ -76,31 +135,16 @@ export function ConnectorReceipt({
         <span className="chat-fine">{caption}</span>
       </div>
       <ul className="chat-connector-receipt-list">
-        {changes.map((change, index) => (
-          <li key={index} className="chat-connector-receipt-row">
-            <ConnectorMark id={change.connector} />
-            <div className="chat-connector-receipt-target">
-              <div>{change.target}</div>
-              <div className="chat-fine">{connectorName(change.connector)}</div>
-            </div>
-            {change.outcome === "made" ? (
-              <OpenConnectorItem change={change} compact />
-            ) : (
-              <div className="chat-fine">
-                {change.outcome === "declined"
-                  ? "You declined it"
-                  : connectorOutcomeLabel(change.outcome)}
-              </div>
-            )}
-            {change.why && change.outcome !== "declined" && (
-              <p className="chat-connector-receipt-reason chat-fine">
-                {change.why}
-              </p>
-            )}
-          </li>
+        {rows.map((row, index) => (
+          <ConnectorReceiptRow
+            key={row.id}
+            row={row}
+            index={index}
+            tokens={tokens}
+          />
         ))}
       </ul>
-    </section>
+    </m.section>
   );
 }
 

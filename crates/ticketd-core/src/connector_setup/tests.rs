@@ -708,11 +708,13 @@ async fn a_shared_linear_key_lives_until_both_connections_have_released_it() {
         .find(|choice| choice.id == "linear-1")
         .unwrap();
     let source = workspace.saved_source(&choice.id).unwrap().unwrap();
+    let original_keys = keychain.entries.lock().unwrap().clone();
+    assert_eq!(original_keys.len(), 2);
     assert_eq!(
         workspace.linear_connector().unwrap().status,
         PluginConnectorStatus::Disconnected
     );
-    for _ in 0..2 {
+    for remove_source_first in [false, true] {
         let pending = workspace
             .begin_linear_source_sign_in(&registry, &choice.id, &choice.revision)
             .unwrap();
@@ -720,7 +722,7 @@ async fn a_shared_linear_key_lives_until_both_connections_have_released_it() {
             .complete_linear_source_sign_in(&registry, check_shared(pending).await)
             .unwrap();
         assert_eq!(saved.status, PluginConnectorStatus::Connected);
-        assert_eq!(keychain.entries.lock().unwrap().len(), 2);
+        assert_eq!(*keychain.entries.lock().unwrap(), original_keys);
         assert_eq!(workspace.saved_source(&choice.id).unwrap().unwrap(), source);
         let publish = workspace
             .linear_publication_tool(&registry, &choice.id)
@@ -735,23 +737,27 @@ async fn a_shared_linear_key_lives_until_both_connections_have_released_it() {
                 .linear_publication_tool(&registry, "linear-2")
                 .is_err()
         );
-        if workspace.saved_source("linear-2").unwrap().is_some() {
-            workspace
-                .disconnect_plugin_connector(PluginConnectorId::Linear)
-                .unwrap();
-            assert_eq!(keychain.entries.lock().unwrap().len(), 2);
-            workspace.remove_source_connection("linear-2").unwrap();
+        if remove_source_first {
+            workspace.remove_source_connection(&choice.id).unwrap();
+            assert_eq!(
+                workspace.linear_connector().unwrap().status,
+                PluginConnectorStatus::Connected
+            );
+            assert_eq!(*keychain.entries.lock().unwrap(), original_keys);
+        }
+        workspace
+            .disconnect_plugin_connector(PluginConnectorId::Linear)
+            .unwrap();
+        if !remove_source_first {
+            assert_eq!(*keychain.entries.lock().unwrap(), original_keys);
         }
     }
-    workspace.remove_source_connection(&choice.id).unwrap();
-    assert_eq!(
-        workspace.linear_connector().unwrap().status,
-        PluginConnectorStatus::Connected
-    );
-    assert_eq!(keychain.entries.lock().unwrap().len(), 1);
-    workspace
-        .disconnect_plugin_connector(PluginConnectorId::Linear)
-        .unwrap();
+    let independent_key = original_keys
+        .into_iter()
+        .filter(|(_, value)| value == REPLACEMENT.as_bytes())
+        .collect::<HashMap<_, _>>();
+    assert_eq!(*keychain.entries.lock().unwrap(), independent_key);
+    workspace.remove_source_connection("linear-2").unwrap();
     assert!(keychain.entries.lock().unwrap().is_empty());
 }
 

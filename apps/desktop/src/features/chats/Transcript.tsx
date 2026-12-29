@@ -1,7 +1,12 @@
 import {
   ConnectorReceipt,
+  type ConnectorReceiptEntry,
   ConnectorStepDetails,
 } from "@/features/chats/ConnectorReceipt";
+import {
+  ConnectorNamesContext,
+  useInstalledConnectorNames,
+} from "@/features/chats/connector-names";
 import { ChatConnectorRecovery } from "@/features/chats/ChatConnectorRecovery";
 import { ConnectorMark } from "@/features/settings/plugins/PluginsPicture";
 import { NoteSentence } from "@/features/chats/note-receipt";
@@ -1232,7 +1237,23 @@ export const StepRow = memo(function StepRow({
   const reading = useReading();
   const id = useId();
   const described = useId();
-  const words = stepWords(step, useRecordName());
+  const call = step.kind === "run" ? step.ticketd?.[0] : undefined;
+  const connectorNames = useContext(ConnectorNamesContext);
+  const service = call?.connector && connectorNames.get(call.connector);
+  const namedStep =
+    service && call && step.ticketd
+      ? {
+          ...step,
+          ticketd: [
+            {
+              ...call,
+              words: [...call.words.slice(0, -1), { text: service }],
+            },
+            ...step.ticketd.slice(1),
+          ],
+        }
+      : step;
+  const words = stepWords(namedStep, useRecordName());
   const running = live && step.state === "running";
   // MOTION-8: a step that finishes in view starts at its running verb's width,
   // then eases to its own, so the name after it neither jumps nor leaves a gap.
@@ -1286,7 +1307,6 @@ export const StepRow = memo(function StepRow({
     );
   // A row that opens is a button already, so its names cannot be buttons too.
   const files = !detail && opensFiles(step) ? (step.targets ?? []) : [];
-  const call = step.kind === "run" ? step.ticketd?.[0] : undefined;
   // A step that started a background task wears its kind's icon: Shell, Monitor, Long-running.
   const Icon = task
     ? KIND_ICONS[task.kind]
@@ -1476,7 +1496,7 @@ export const StepRow = memo(function StepRow({
         (call?.receipt ? (
           <ConnectorStepDetails id={id} receipt={call.receipt} />
         ) : (
-          <StepDetail id={id} step={step} harness={harness} />
+          <StepDetail id={id} step={namedStep} harness={harness} />
         ))}
     </>
   );
@@ -1960,6 +1980,18 @@ function savedToggle(prefix: string, ids: readonly string[]) {
   }
 }
 
+/** The separate arrival keys become known only when the receipt can be shown. */
+function connectorReceipt(turn: Turn) {
+  if (turn.live) return null;
+  const rows = turn.rows.flatMap((row): ConnectorReceiptEntry[] => {
+    const receipt = row.kind === "step" ? row.step.ticketd?.[0]?.receipt : null;
+    return receipt
+      ? [{ id: `connector-receipt-row:${row.key}`, change: receipt.summary }]
+      : [];
+  });
+  return rows.length ? { id: `connector-receipt:${turn.key}`, rows } : null;
+}
+
 /**
  * A turn. While it runs its rows show as they come. Once it ends they fold under
  * one muted row, and the final response and end marker stay outside. A turn the
@@ -1989,11 +2021,7 @@ const TurnView = memo(function TurnView({
   alwaysOpen?: boolean;
   isLatestAnswer?: boolean;
 }) {
-  const connectorChanges = turn.rows.flatMap((row) =>
-    row.kind === "step" && row.step.ticketd?.[0]?.receipt
-      ? [row.step.ticketd[0].receipt.summary]
-      : [],
-  );
+  const outsideChanges = connectorReceipt(turn);
   const density = useTranscriptDetail();
   const inSubAgent = useContext(InSubAgent);
   const subAgentBranch = useContext(SubAgentsContext);
@@ -2422,7 +2450,7 @@ const TurnView = memo(function TurnView({
           />
         </div>
       )}
-      {!turn.live && <ConnectorReceipt changes={connectorChanges} />}
+      {outsideChanges && <ConnectorReceipt {...outsideChanges} />}
       <ChatGitCommitCards
         chat={chat}
         turn={turn}
@@ -2946,6 +2974,17 @@ export function Transcript({
   const { jump } = useReading();
   const selectedMatch = useChatSearchMarks(searchable, parts, jump);
   const chatId = chat.id;
+  const needsConnectorNames = items.some(
+    (item) =>
+      item.kind === "steps" &&
+      item.steps.some((step) =>
+        step.ticketd?.[0]?.connector?.startsWith("plugin:"),
+      ),
+  );
+  const connectorNames = useInstalledConnectorNames(
+    chatId,
+    needsConnectorNames,
+  );
   const folder = chat.folder.name;
   const folderPath = chat.folder.path;
   const missing = chat.folder.missing;
@@ -2983,16 +3022,16 @@ export function Transcript({
   const visible = useContext(ChatPresentationVisible);
   const arrivals = useArrivals(
     chat.id,
-    parts.flatMap((part) =>
-      part.kind === "turn"
-        ? [
-            ...part.turn.rows.map((row) => row.key),
-            ...(part.turn.final ? [part.turn.final.id] : []),
-          ]
-        : part.kind === "item"
-          ? [part.item.id]
-          : [],
-    ),
+    parts.flatMap((part) => {
+      if (part.kind !== "turn")
+        return part.kind === "item" ? [part.item.id] : [];
+      const receipt = connectorReceipt(part.turn);
+      return [
+        ...part.turn.rows.map((row) => row.key),
+        ...(part.turn.final ? [part.turn.final.id] : []),
+        ...(receipt ? [receipt.id, ...receipt.rows.map((row) => row.id)] : []),
+      ];
+    }),
     chat.catching_up || !visible,
   );
   // Only sub-agents run after the reply: the strip is the live signal, not a working line.
@@ -3156,7 +3195,7 @@ export function Transcript({
       : lastAnswerPart?.kind === "item"
         ? lastAnswerPart.item.id
         : undefined;
-  return (
+  const transcript = (
     <ArrivalsContext value={arrivals}>
       <SubAgentsContext value={subAgentBranch}>
         <ChatQuoteContext.Provider value={quoteSource}>
@@ -3341,5 +3380,10 @@ export function Transcript({
         </ChatQuoteContext.Provider>
       </SubAgentsContext>
     </ArrivalsContext>
+  );
+  return (
+    <ConnectorNamesContext value={connectorNames}>
+      {transcript}
+    </ConnectorNamesContext>
   );
 }

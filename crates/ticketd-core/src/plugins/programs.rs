@@ -593,6 +593,12 @@ impl PluginRegistry {
         end_matching(|candidate| candidate == &key, true).await;
     }
 
+    /// The explicit Try again action for a blocking caller.
+    pub(crate) fn retry_wait(&self, name: &str, server: &str, purpose: Purpose) {
+        let key = self.program_key(name, server, purpose);
+        let _ = wait(async move { end_matching(|candidate| candidate == &key, true).await });
+    }
+
     pub fn program_stopped(&self, name: &str, server: &str, purpose: Purpose) -> bool {
         let key = self.program_key(name, server, purpose);
         let Some(slot) = key.existing_slot() else {

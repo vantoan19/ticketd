@@ -235,14 +235,17 @@ impl Workspace {
         }
         // Neither an environment variable nor a password command can
         // impersonate the sign-in the person chose explicitly.
-        Ok(engine.for_connection_with_secret_refs(
-            provider,
-            id,
-            raw,
-            origin.references(),
-            Some(&CredentialEnvironment::default()),
-            None,
-        ))
+        Ok(engine
+            .clone()
+            .using_keys(self.keys.clone())
+            .for_connection_with_secret_refs(
+                provider,
+                id,
+                raw,
+                origin.references(),
+                Some(&CredentialEnvironment::default()),
+                None,
+            ))
     }
 
     pub fn program_connector_source_choices(

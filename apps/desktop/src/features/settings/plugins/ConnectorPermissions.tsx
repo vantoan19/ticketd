@@ -9,6 +9,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { CrossfadeText, Expand } from "@/components/ui/motion";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
   SettingsList,
@@ -113,7 +114,11 @@ export function ConnectorPermissions({
   return (
     <SettingsSection
       title="What agents can do"
-      caption={tools?.length ? summarize(tools) : undefined}
+      caption={
+        tools?.length ? (
+          <CrossfadeText>{summarize(tools)}</CrossfadeText>
+        ) : undefined
+      }
     >
       {failure && (
         <FailureAlert
@@ -143,7 +148,7 @@ export function ConnectorPermissions({
             const expanded = openKind === kind;
             const groupId = `${prefix}-${kind}`;
             return (
-              <div key={kind}>
+              <div key={kind} className="connector-tool-group">
                 <SettingsRow
                   title={
                     <Button
@@ -151,13 +156,12 @@ export function ConnectorPermissions({
                       variant="ghost"
                       size="sm"
                       className="-ml-2"
+                      data-connector-tool-toggle=""
                       aria-expanded={expanded}
                       aria-controls={groupId}
                       onClick={() => setOpenKind(expanded ? null : kind)}
                     >
-                      <DesktopIcon
-                        name={expanded ? "ChevronDown" : "ChevronRight"}
-                      />
+                      <DesktopIcon name="ChevronRight" />
                       {kinds[kind]}
                     </Button>
                   }
@@ -201,11 +205,7 @@ export function ConnectorPermissions({
                     </DropdownMenu>
                   }
                 />
-                <div
-                  id={groupId}
-                  hidden={!expanded}
-                  className="connector-tool-list"
-                >
+                <Expand id={groupId} open={expanded}>
                   {group.map((tool) => (
                     <SettingsRow
                       key={tool.tool}
@@ -233,7 +233,7 @@ export function ConnectorPermissions({
                       }
                     />
                   ))}
-                </div>
+                </Expand>
               </div>
             );
           })}
