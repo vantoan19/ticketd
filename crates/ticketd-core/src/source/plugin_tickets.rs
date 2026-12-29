@@ -96,6 +96,7 @@ pub(in crate::source) struct PluginSource {
     pub(in crate::source) plugin: String,
     pub(in crate::source) revision: String,
     pub(in crate::source) generation: uuid::Uuid,
+    pub(in crate::source) approval: String,
     pub(in crate::source) server: ServerEntry,
     pub(in crate::source) provider: String,
     pub(in crate::source) name: String,
@@ -118,6 +119,7 @@ impl PluginSource {
             plugin: plugin.folder.name.clone(),
             revision: plugin.revision.clone(),
             generation: plugin.generation,
+            approval: plugin.approval_id(),
             server: server.clone(),
             provider: tickets.id.clone(),
             name: plugin.folder.display_name.clone(),
@@ -209,10 +211,10 @@ impl PluginSource {
         let deadline = Instant::now() + CALL_LIMIT;
         let program = self
             .registry
-            .program_until(
+            .program_generation_until(
                 &self.plugin,
                 &self.server.name,
-                &self.revision,
+                (&self.revision, self.generation),
                 Purpose::TicketSource(sign_in.connection.clone()),
                 Given {
                     settings: &sign_in.settings,
@@ -226,7 +228,7 @@ impl PluginSource {
         Ok(program)
     }
 
-    fn answer<T: DeserializeOwned>(
+    fn answer<T: DeserializeOwned + Send + 'static>(
         &self,
         by: Asking<'_>,
         tool: &'static str,
