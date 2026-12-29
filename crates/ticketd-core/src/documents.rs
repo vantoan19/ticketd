@@ -647,7 +647,14 @@ impl Workspace {
         let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
         let columns = summary_columns();
         let sql = format!(
-            "SELECT {columns} FROM documents d WHERE d.trashed = 0 AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1){tags} ORDER BY d.updated_at DESC, d.id LIMIT ?1 OFFSET ?2"
+            "WITH page AS (
+                SELECT d.id AS doc_id, d.updated_at AS doc_updated_at
+                FROM documents d
+                WHERE d.trashed = 0 AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1){tags}
+                ORDER BY d.updated_at DESC, d.id LIMIT ?1 OFFSET ?2
+             )
+             SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
+             ORDER BY page.doc_updated_at DESC, page.doc_id"
         );
         let mut statement = self.connection.prepare(&sql)?;
         Ok(statement
@@ -755,11 +762,15 @@ impl Workspace {
             );
         }
         let sql = format!(
-            "SELECT * FROM (
-                SELECT {columns}, 0 AS source, rank AS score FROM document_fts JOIN documents d ON d.rowid = document_fts.rowid WHERE d.trashed = 0 AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1) AND document_fts MATCH ?{expression}{tags}
-                UNION ALL
-                SELECT {columns}, 1, 0 FROM documents d WHERE d.trashed = 0 AND COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL AND (?3 OR d.kept = 1) AND d.rowid NOT IN (SELECT rowid FROM document_fts WHERE document_fts MATCH ?{expression}){tags}{heading_match}
-            ) ORDER BY source, score, 1 LIMIT ?1 OFFSET ?2"
+            "WITH page AS (
+                SELECT doc_id, source, score FROM (
+                    SELECT d.id AS doc_id, 0 AS source, rank AS score FROM document_fts JOIN documents d ON d.rowid = document_fts.rowid WHERE d.trashed = 0 AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1) AND document_fts MATCH ?{expression}{tags}
+                    UNION ALL
+                    SELECT d.id AS doc_id, 1 AS source, 0 AS score FROM documents d WHERE d.trashed = 0 AND COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL AND (?3 OR d.kept = 1) AND d.rowid NOT IN (SELECT rowid FROM document_fts WHERE document_fts MATCH ?{expression}){tags}{heading_match}
+                ) ORDER BY source, score, doc_id LIMIT ?1 OFFSET ?2
+             )
+             SELECT {columns}, page.source, page.score FROM page JOIN documents d ON d.id = page.doc_id
+             ORDER BY page.source, page.score, page.doc_id"
         );
         let mut statement = self.connection.prepare(&sql)?;
         Ok(statement
@@ -904,7 +915,13 @@ impl Workspace {
         let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
         let columns = summary_columns();
         let sql = format!(
-            "SELECT {columns} FROM documents d WHERE d.trashed = 1{tags} ORDER BY d.updated_at DESC, d.id LIMIT ?1 OFFSET ?2"
+            "WITH page AS (
+                SELECT d.id AS doc_id, d.updated_at AS doc_updated_at
+                FROM documents d WHERE d.trashed = 1{tags}
+                ORDER BY d.updated_at DESC, d.id LIMIT ?1 OFFSET ?2
+             )
+             SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
+             ORDER BY page.doc_updated_at DESC, page.doc_id"
         );
         let mut statement = self.connection.prepare(&sql)?;
         Ok(statement
@@ -1065,10 +1082,12 @@ mod tests {
         assert_eq!(search_text.len(), 1);
         assert_eq!(search_text[0].id, fixture.open_doc_id);
         assert_eq!(search_text[0].tickets, row.tickets);
+        // `search_documents_filtered` now projects `summary_columns()` once over the
+        // paged `WITH page` CTE instead of once per `UNION ALL` branch.
         search_text_plan.assert_target_first_branches(
             "search_documents (query)",
             |sql| sql.contains("document_fts MATCH") && sql.contains("UNION ALL"),
-            2,
+            1,
         );
 
         let (search_tag, search_tag_plan) = inspect_query_plans(&fixture.workspace, |ws| {
@@ -1154,10 +1173,11 @@ mod tests {
             .map(|ticket| ticket.reference.as_str())
             .collect();
         assert_eq!(fallback_refs, ["T-KQ1", "T-KQ2"]);
+        // Same single outer `summary_columns()` projection over the paged CTE.
         search_fallback_plan.assert_target_first_branches(
             "search_documents (brief fallback)",
             |sql| sql.contains("document_fts MATCH") && sql.contains("UNION ALL"),
-            2,
+            1,
         );
     }
 }

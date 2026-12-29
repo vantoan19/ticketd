@@ -273,7 +273,14 @@ impl Workspace {
         let classified = classified();
         let columns = summary_columns();
         let mut statement = self.connection.prepare(&format!(
-            "SELECT {columns} FROM documents d JOIN ({classified}{tags}) c ON c.id = d.id WHERE {condition} ORDER BY d.updated_at DESC, d.id LIMIT ?2 OFFSET ?3"
+            "WITH page AS (
+                SELECT d.id AS doc_id, d.updated_at AS doc_updated_at
+                FROM documents d JOIN ({classified}{tags}) c ON c.id = d.id
+                WHERE {condition}
+                ORDER BY d.updated_at DESC, d.id LIMIT ?2 OFFSET ?3
+             )
+             SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
+             ORDER BY page.doc_updated_at DESC, page.doc_id"
         ))?;
         Ok(statement
             .query_map(params_from_iter(values), |row| summary_from_row(row, None))?
@@ -308,7 +315,14 @@ impl Workspace {
         let columns = summary_columns();
         let heading = crate::documents::HEADING;
         let mut statement = self.connection.prepare(&format!(
-            "SELECT {columns} FROM documents d WHERE d.trashed = 0 AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1){tags} ORDER BY lower({heading}), d.id LIMIT ?1 OFFSET ?2"
+            "WITH page AS (
+                SELECT d.id AS doc_id, lower({heading}) AS doc_title
+                FROM documents d
+                WHERE d.trashed = 0 AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1){tags}
+                ORDER BY doc_title, d.id LIMIT ?1 OFFSET ?2
+             )
+             SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
+             ORDER BY page.doc_title, page.doc_id"
         ))?;
         Ok(statement
             .query_map(params_from_iter(values), |row| summary_from_row(row, None))?
@@ -391,7 +405,7 @@ mod tests {
         .unwrap();
         assert!(!by_title_rows.is_empty());
         by_title_plan.assert_target_first_document_tickets_plan("documents_by_title_page", |sql| {
-            sql.contains("ORDER BY lower(")
+            sql.contains("ORDER BY page.doc_title")
         });
     }
 
