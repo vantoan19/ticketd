@@ -33,7 +33,7 @@ use crate::{
 #[serde(untagged)]
 enum ConnectorView {
     BuiltIn(PluginConnector),
-    Folder(FolderConnectorView),
+    Folder(Box<FolderConnectorView>),
 }
 
 #[tauri::command]
@@ -83,7 +83,7 @@ fn list_plugin_connectors(
         plugin_folder_commands::connector_views(&sources.plugins(), &operations)?
             .into_iter()
             .map(|connector| ConnectorDirectoryEntry {
-                connector: ConnectorView::Folder(connector),
+                connector: ConnectorView::Folder(Box::new(connector)),
                 linear_sources: Vec::new(),
             }),
     );
@@ -387,7 +387,7 @@ fn disconnect_plugin_connector(
             registry.end_wait(&plugin.folder.name, &entry.name, Purpose::Tools);
         }
         plugin_folder_commands::register(&broker, &registry, plugin, entry, changes.0)?;
-        return Ok(ConnectorView::Folder(view));
+        return Ok(ConnectorView::Folder(Box::new(view)));
     }
     let connector_id: PluginConnectorId =
         serde_json::from_value(serde_json::Value::String(connector_id))

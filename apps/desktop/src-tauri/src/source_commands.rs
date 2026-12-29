@@ -436,6 +436,10 @@ fn plugin_source_connector_sign_in(
     )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Tauri decodes the named bridge arguments separately"
+)]
 #[tauri::command]
 async fn source_options(
     provider: String,

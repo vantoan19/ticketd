@@ -480,7 +480,7 @@ pub enum Item {
         ticketd: Option<Vec<Call>>,
         #[cfg_attr(test, ts(optional))]
         #[serde(skip_serializing_if = "Option::is_none")]
-        connector_approval: Option<ConnectorApprovalView>,
+        connector_approval: Option<Box<ConnectorApprovalView>>,
     },
     Marker {
         id: String,
@@ -2486,7 +2486,7 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
             }),
             None => interaction.reason.clone().filter(|reason| !reason.is_empty()),
         },
-        connector_approval: connector.map(Into::into),
+        connector_approval: connector.map(|approval| Box::new(approval.into())),
         options,
         free_text,
         parts,
