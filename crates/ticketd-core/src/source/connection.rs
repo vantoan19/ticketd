@@ -1,0 +1,116 @@
+//! Settings and credentials belong to one connection for one workflow.
+
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::OnceLock,
+};
+
+use super::{ConfigSchema, ConfigValues, FieldKind, SourceError, credentials};
+
+/// Kept out of ordinary settings and diagnostic output.
+pub struct SourceKey(String);
+
+impl SourceKey {
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+pub struct SourceConnection {
+    pub id: Option<String>,
+    pub settings: ConfigValues,
+    schema: ConfigSchema,
+    typed: ConfigValues,
+    references: credentials::References,
+    permitted_env: Option<HashSet<String>>,
+    keys: OnceLock<BTreeMap<String, SourceKey>>,
+}
+
+impl SourceConnection {
+    pub(super) fn open(
+        schema: ConfigSchema,
+        id: Option<&str>,
+        raw: &ConfigValues,
+        references: credentials::References,
+        permitted_env: Option<HashSet<String>>,
+    ) -> Self {
+        let (settings, typed) = split(&schema, raw);
+        Self {
+            id: id.map(str::to_owned),
+            settings,
+            schema,
+            typed,
+            references,
+            permitted_env,
+            keys: OnceLock::new(),
+        }
+    }
+
+    /// Resolve active fields once so every page uses the account we checked.
+    /// A failed lookup can be retried.
+    pub fn keys(&self) -> Result<&BTreeMap<String, SourceKey>, SourceError> {
+        if let Some(keys) = self.keys.get() {
+            return Ok(keys);
+        }
+        let mut raw = self.settings.clone();
+        raw.extend(self.typed.clone());
+        // An unbound request has no authority to read environment overrides.
+        let none = HashSet::new();
+        let (id, permitted) = self
+            .id
+            .as_deref()
+            .map_or(("", Some(&none)), |id| (id, self.permitted_env.as_ref()));
+        let resolved = credentials::resolve(&self.schema, id, &self.references, permitted, &raw)?;
+        let (_, secrets) = split(&self.schema, &resolved);
+        Ok(self.keys.get_or_init(|| {
+            secrets
+                .into_iter()
+                .filter_map(|(name, value)| {
+                    value.as_str().map(|key| (name, SourceKey(key.to_owned())))
+                })
+                .collect()
+        }))
+    }
+
+    /// Include keys in schema checks. Only freshly typed ones may be staged for saving.
+    pub(super) fn checked(&self, raw: &ConfigValues) -> Result<ConfigValues, SourceError> {
+        let (mut settings, typed) = split(&self.schema, raw);
+        if has_key(&self.schema) {
+            for (field, value) in self.keys()? {
+                settings.insert(field.clone(), value.expose().into());
+            }
+        }
+        let mut checked = self
+            .schema
+            .validate(&settings)
+            .map_err(SourceError::InvalidConfiguration)?;
+        for field in &self.schema.fields {
+            if matches!(field.kind, FieldKind::Secret)
+                && !typed.get(&field.key).is_some_and(super::schema::has_value)
+            {
+                checked.remove(&field.key);
+            }
+        }
+        Ok(checked)
+    }
+}
+
+pub(super) fn has_key(schema: &ConfigSchema) -> bool {
+    schema
+        .fields
+        .iter()
+        .any(|field| matches!(field.kind, FieldKind::Secret))
+}
+
+pub(super) fn split(schema: &ConfigSchema, raw: &ConfigValues) -> (ConfigValues, ConfigValues) {
+    let mut settings = raw.clone();
+    let mut typed = ConfigValues::new();
+    for field in &schema.fields {
+        if matches!(field.kind, FieldKind::Secret)
+            && let Some(value) = settings.remove(&field.key)
+        {
+            typed.insert(field.key.clone(), value);
+        }
+    }
+    (settings, typed)
+}

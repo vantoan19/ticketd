@@ -1644,7 +1644,7 @@ fn gather_discovery(
                 if summary.complete && summary.skipped.is_empty() {
                     gathered.discovery.push(DiscoveryMembership {
                         provider: provider.clone(),
-                        site: engine.issue_site(&provider)?.map(str::to_owned),
+                        site: engine.issue_site(&provider)?,
                         seen: seen.clone(),
                     });
                 }
@@ -1960,96 +1960,91 @@ fn gather_conversations(
         }
     }
 
-    let empty = engine.empty_conversations(
+    let references: Vec<_> = eligible.iter().map(|issue| &issue.reference).collect();
+    engine.conversations(
         &source.saved.provider,
-        &eligible
-            .iter()
-            .map(|issue| &issue.reference)
-            .collect::<Vec<_>>(),
-    )?;
-    for issue in eligible {
-        engine.check_refresh_canceled()?;
-        let identity = &issue.reference.identity;
-        let key = (identity.provider.clone(), identity.id.clone());
-        let read = if empty.contains(identity) {
-            Ok(Some(super::Conversation::default()))
-        } else {
-            engine.conversation(&identity.provider, &source.saved.config, &issue.reference)
-        };
-        match read {
-            Ok(Some(mut read)) => {
-                // REST timeline closes may omit a reason. Only the latest
-                // state event can borrow the issue's currently observed closure.
-                // An unreadable time makes the latest event unknown, and
-                // offsets must be compared as instants, not text.
-                let latest = read
-                    .events
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, event)| {
-                        matches!(
-                            event.kind,
-                            super::ExternalEventKind::Closed(_)
-                                | super::ExternalEventKind::Reopened
-                        )
-                    })
-                    .map(|(index, event)| {
-                        chrono::DateTime::parse_from_rfc3339(&event.created_at)
-                            .map(|time| (index, time))
-                    })
-                    .collect::<Result<Vec<_>, _>>()
-                    .ok()
-                    .and_then(|events| events.into_iter().max_by(|a, b| a.1.cmp(&b.1)))
-                    .map(|(index, _)| index);
-                if issue.state.category != StateCategory::Open
-                    && let Some(index) = latest
-                    && let Some(event) = read.events.get_mut(index)
-                    && matches!(event.kind, super::ExternalEventKind::Closed(_))
-                {
-                    if event.kind == super::ExternalEventKind::Closed(StateCategory::Unknown) {
-                        event.kind = super::ExternalEventKind::Closed(issue.state.category);
-                    }
-                    if event.kind == super::ExternalEventKind::Closed(StateCategory::Duplicate)
-                        && event.subject.is_none()
+        &source.saved.config,
+        &references,
+        |index, read| {
+            let issue = eligible[index];
+            let identity = &issue.reference.identity;
+            let key = (identity.provider.clone(), identity.id.clone());
+            match read {
+                Ok(mut read) => {
+                    // REST timeline closes may omit a reason. Only the latest
+                    // state event can borrow the issue's currently observed closure.
+                    // An unreadable time makes the latest event unknown, and
+                    // offsets must be compared as instants, not text.
+                    let latest = read
+                        .events
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, event)| {
+                            matches!(
+                                event.kind,
+                                super::ExternalEventKind::Closed(_)
+                                    | super::ExternalEventKind::Reopened
+                            )
+                        })
+                        .map(|(index, event)| {
+                            chrono::DateTime::parse_from_rfc3339(&event.created_at)
+                                .map(|time| (index, time))
+                        })
+                        .collect::<Result<Vec<_>, _>>()
+                        .ok()
+                        .and_then(|events| events.into_iter().max_by(|a, b| a.1.cmp(&b.1)))
+                        .map(|(index, _)| index);
+                    if issue.state.category != StateCategory::Open
+                        && let Some(index) = latest
+                        && let Some(event) = read.events.get_mut(index)
+                        && matches!(event.kind, super::ExternalEventKind::Closed(_))
                     {
-                        event.subject = issue
-                            .duplicate_of
-                            .as_ref()
-                            .map(|target| target.locator.clone());
+                        if event.kind == super::ExternalEventKind::Closed(StateCategory::Unknown) {
+                            event.kind = super::ExternalEventKind::Closed(issue.state.category);
+                        }
+                        if event.kind == super::ExternalEventKind::Closed(StateCategory::Duplicate)
+                            && event.subject.is_none()
+                        {
+                            event.subject = issue
+                                .duplicate_of
+                                .as_ref()
+                                .map(|target| target.locator.clone());
+                        }
+                    }
+                    gathered.conversations.insert(key, read);
+                }
+                Err(error) => {
+                    let mut failure =
+                        refresh_failure(&error, &mut gathered.retry_limit, received_at);
+                    failure.stable.message = format!(
+                        "comments of {} could not be read: {}",
+                        issue.display, failure.stable.message
+                    );
+                    let known = tracked
+                        .iter()
+                        .find(|t| t.provider == identity.provider && t.external_id == identity.id)
+                        .or_else(|| {
+                            let transfer = gathered.transfers.get(&key)?;
+                            match transfer.origins.as_slice() {
+                                [origin] => Some(origin),
+                                _ => None,
+                            }
+                        });
+                    gathered.failures.push(Found {
+                        scope: FailureScope::Conversation,
+                        reference: known.map(|t| t.reference.clone()),
+                        conversation_of: Some(identity.clone()),
+                        provider: identity.provider.clone(),
+                        failure,
+                    });
+                    if error.failure_code().interrupts_source() {
+                        return ControlFlow::Break(());
                     }
                 }
-                gathered.conversations.insert(key, read);
             }
-            Ok(None) => break,
-            Err(error) => {
-                let mut failure = refresh_failure(&error, &mut gathered.retry_limit, received_at);
-                failure.stable.message = format!(
-                    "comments of {} could not be read: {}",
-                    issue.display, failure.stable.message
-                );
-                let known = tracked
-                    .iter()
-                    .find(|t| t.provider == identity.provider && t.external_id == identity.id)
-                    .or_else(|| {
-                        let transfer = gathered.transfers.get(&key)?;
-                        match transfer.origins.as_slice() {
-                            [origin] => Some(origin),
-                            _ => None,
-                        }
-                    });
-                gathered.failures.push(Found {
-                    scope: FailureScope::Conversation,
-                    reference: known.map(|t| t.reference.clone()),
-                    conversation_of: Some(identity.clone()),
-                    provider: identity.provider.clone(),
-                    failure,
-                });
-                if error.failure_code().interrupts_source() {
-                    break;
-                }
-            }
-        }
-    }
+            ControlFlow::Continue(())
+        },
+    )?;
     Ok(())
 }
 

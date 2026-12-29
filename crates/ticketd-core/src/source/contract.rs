@@ -431,6 +431,95 @@ pub struct FetchedIssue {
     pub(crate) transferred_from: Option<ExternalRef>,
 }
 
+impl From<ExternalIssue> for FetchedIssue {
+    fn from(issue: ExternalIssue) -> Self {
+        Self {
+            issue,
+            transferred_from: None,
+        }
+    }
+}
+
+/// The questions ticketd asks a tracker. Only facts are known offline.
+/// The engine owns forms, keys, paging, identity checks and publication attempts.
+pub trait TicketSource: Send + Sync {
+    fn facts(&self, settings: &ConfigValues) -> Facts;
+
+    /// When saving or previewing, also check the complete form and report field errors.
+    fn account(&self, by: Asking<'_>, saving: bool) -> Result<ConnectionCheck, SourceError>;
+
+    fn choices(
+        &self,
+        by: Asking<'_>,
+        field: &str,
+        typed: &str,
+    ) -> Result<Vec<ChoiceOption>, SourceError>;
+
+    /// One page across all selected destinations.
+    fn list(
+        &self,
+        by: Asking<'_>,
+        page: Option<&str>,
+        size: usize,
+    ) -> Result<DiscoveryPage, SourceError>;
+
+    fn get(&self, by: Asking<'_>, which: Which<'_>) -> Result<FetchedIssue, SourceError>;
+
+    /// Read lazily in request order so cancellation can stop between issues.
+    fn conversations<'a>(
+        &'a self,
+        _by: Asking<'a>,
+        of: &'a [&'a ExternalRef],
+    ) -> Conversations<'a> {
+        Box::new(of.iter().map(|_| Err(SourceError::Unsupported("comments"))))
+    }
+
+    /// Send once. Only a proven refusal may rule out creation.
+    fn create(&self, _by: Asking<'_>, _new: New<'_>) -> Result<ExternalIssue, SourceError> {
+        Err(SourceError::Unsupported("publishing"))
+    }
+
+    fn recent(
+        &self,
+        _by: Asking<'_>,
+        _lost: &PublicationSearch,
+    ) -> Result<PublicationCandidates, SourceError> {
+        Err(SourceError::Unsupported("publishing"))
+    }
+}
+
+pub type Conversations<'a> = Box<dyn Iterator<Item = Result<Conversation, SourceError>> + 'a>;
+
+pub struct Facts {
+    pub description: super::SourceDescription,
+    /// Empty for the public site. None if unknown.
+    pub site: Option<String>,
+    /// Destinations name repositories on this host, ignoring case.
+    pub repository_host: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Asking<'a> {
+    pub connection: &'a super::SourceConnection,
+    /// May differ from the connection, e.g. when checking a saved GitHub login.
+    pub settings: &'a ConfigValues,
+    pub refresh: Option<&'a super::RefreshControl>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Which<'a> {
+    Known(&'a ExternalRef),
+    Named { place: &'a str, text: &'a str },
+}
+
+#[derive(Clone, Copy)]
+pub struct New<'a> {
+    pub request: &'a PublishRequest,
+    /// The durable publication attempt ID.
+    pub once: &'a str,
+    pub until: Option<std::time::Instant>,
+}
+
 /// A provider integration. Every method is synchronous and may block on the
 /// network; the engine never calls one while holding a database transaction.
 pub trait SourceAdapter: Send + Sync {

@@ -498,3 +498,202 @@ fn version_twentyone_workspaces_gain_the_source_table_on_open() {
         .unwrap();
     assert_eq!(workspace.saved_sources().unwrap().len(), 1);
 }
+
+mod ticket_source {
+    use super::{discovery_page, issue, values, workspace};
+    use serde_json::json;
+    use ticketd_core::source::{
+        Asking, CONTRACT_VERSION, Capability, ChoiceOption, ConfigValues, ConnectionCheck,
+        ConnectionInfo, Conversation, ConversationEntry, Conversations, DerivedConfiguration,
+        DestinationRules, DiscoveryPage, Engine, ExternalComment, ExternalIssue, ExternalRef,
+        Facts, FetchedIssue, New, PublicationCandidates, PublicationSearch, PublishOptions,
+        RefreshOptions, SourceDescription, SourceDescriptor, SourceError, TicketSource, Which,
+    };
+
+    enum Script {
+        Private,
+        Public,
+    }
+
+    impl TicketSource for Script {
+        fn facts(&self, settings: &ConfigValues) -> Facts {
+            assert!(!settings.contains_key("token"));
+            let mut fields =
+                vec![json!({"type":"text", "key":"team", "label":"Team", "required":true})];
+            if matches!(self, Self::Private) {
+                fields.push(
+                    json!({"type":"secret", "key":"token", "label":"Token", "required":true}),
+                );
+            }
+            Facts {
+                description: SourceDescription {
+                    descriptor: SourceDescriptor {
+                        provider: "fake".into(),
+                        name: "Example".into(),
+                        contract_version: CONTRACT_VERSION,
+                        capabilities: vec![
+                            Capability::Discover,
+                            Capability::Fetch,
+                            Capability::Comments,
+                            Capability::Publish,
+                        ],
+                        schema: serde_json::from_value(json!({"fields":fields})).unwrap(),
+                    },
+                    presentation: Default::default(),
+                },
+                site: None,
+                repository_host: None,
+            }
+        }
+
+        fn account(&self, by: Asking<'_>, saving: bool) -> Result<ConnectionCheck, SourceError> {
+            if matches!(self, Self::Private) {
+                assert!(saving);
+            }
+            assert!(!by.connection.settings.contains_key("token"));
+            assert_eq!(by.settings, &values(json!({"team":"west"})));
+            if matches!(self, Self::Private) {
+                assert_eq!(by.connection.keys()?["token"].expose(), "test key");
+            }
+            Ok(ConnectionCheck {
+                connection: ConnectionInfo {
+                    account: "tester".into(),
+                    account_id: None,
+                    site: String::new(),
+                    tracker_time: None,
+                    publication_requires_tracker_time: false,
+                },
+                derived: DerivedConfiguration {
+                    partitions: vec!["o/r".into()],
+                    publication: DestinationRules {
+                        destinations: vec!["o/r".into()],
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            })
+        }
+
+        fn choices(
+            &self,
+            _: Asking<'_>,
+            _: &str,
+            _: &str,
+        ) -> Result<Vec<ChoiceOption>, SourceError> {
+            Err(SourceError::Unsupported("choices"))
+        }
+
+        fn list(
+            &self,
+            by: Asking<'_>,
+            page: Option<&str>,
+            _: usize,
+        ) -> Result<DiscoveryPage, SourceError> {
+            assert_eq!(by.settings, &values(json!({"team":"west"})));
+            if matches!(self, Self::Private) {
+                assert_eq!(by.connection.keys()?["token"].expose(), "test key");
+            }
+            Ok(match page {
+                None => discovery_page(vec![issue(1)], Some("more".into())),
+                Some("more") => discovery_page(vec![issue(1), issue(2)], None),
+                _ => return Err(SourceError::Protocol("unknown page".into())),
+            })
+        }
+
+        fn get(&self, _: Asking<'_>, which: Which<'_>) -> Result<FetchedIssue, SourceError> {
+            let mut item = issue(3);
+            item.title = "Updated at source".into();
+            item.updated_at = "2026-02-02T00:00:00Z".into();
+            match which {
+                Which::Known(reference) if reference == &item.reference => Ok(item.into()),
+                Which::Named {
+                    place: "o/r",
+                    text: "3",
+                } => Ok(item.into()),
+                _ => Err(SourceError::NotFound("issue".into())),
+            }
+        }
+
+        fn conversations<'a>(
+            &'a self,
+            _: Asking<'a>,
+            of: &'a [&'a ExternalRef],
+        ) -> Conversations<'a> {
+            Box::new(of.iter().map(|reference| {
+                Ok(Conversation {
+                    comments: vec![ExternalComment {
+                        id: "first".into(),
+                        author: "Alice".into(),
+                        body: reference.locator.clone(),
+                        created_at: "2026-02-02T00:00:00Z".into(),
+                        updated_at: "2026-02-02T00:00:00Z".into(),
+                        url: "https://example.test/comment".into(),
+                    }],
+                    events: vec![],
+                })
+            }))
+        }
+
+        fn create(&self, _: Asking<'_>, new: New<'_>) -> Result<ExternalIssue, SourceError> {
+            assert!(new.until.is_some());
+            let mut item = issue(3);
+            item.title = new.request.title.clone();
+            item.body = new.request.body.clone();
+            item.url = format!("https://example.test/requests/{}", new.once);
+            Ok(item)
+        }
+
+        fn recent(
+            &self,
+            _: Asking<'_>,
+            _: &PublicationSearch,
+        ) -> Result<PublicationCandidates, SourceError> {
+            Ok(PublicationCandidates {
+                matches: vec![issue(3)],
+                recent: vec![],
+                complete: false,
+            })
+        }
+    }
+
+    #[test]
+    fn preview_keeps_keys_out_of_settings_and_counts_distinct_issues_across_pages() {
+        let (_dir, ws) = workspace();
+        let mut engine = Engine::new();
+        engine.register_source(Box::new(Script::Private)).unwrap();
+        let raw = values(json!({"team":" west ", "token":"test key"}));
+        let preview = ws.preview_source(&engine, "fake", None, &raw).unwrap();
+        assert_eq!(preview.account, "tester");
+        assert_eq!(preview.matched, 2);
+        assert!(preview.complete);
+    }
+
+    #[test]
+    fn a_published_issue_outside_discovery_refreshes_with_its_own_comments() {
+        let (_dir, mut ws) = workspace();
+        let mut engine = Engine::new();
+        engine.register_source(Box::new(Script::Public)).unwrap();
+        let raw = values(json!({"team":"west"}));
+        ws.save_source(&engine, "fake", &raw).unwrap();
+        let reference = ws.create_ticket("Publish me").unwrap().reference;
+        let result = ws
+            .publish_ticket(&engine, &reference, &PublishOptions::default())
+            .unwrap();
+        assert_eq!(
+            result.attempt.issue.unwrap().url,
+            format!("https://example.test/requests/{}", result.attempt.id)
+        );
+        let report = ws
+            .refresh_sources(&engine, &RefreshOptions::default())
+            .unwrap();
+        assert_eq!(report.imported.len(), 2);
+        assert_eq!(
+            ws.show_ticket(&reference).unwrap().title,
+            "Updated at source"
+        );
+        assert!(
+            matches!(ws.source_conversation(&reference).unwrap().as_slice(),
+            [ConversationEntry::Comment { body, .. }] if body == "o/r#3")
+        );
+    }
+}

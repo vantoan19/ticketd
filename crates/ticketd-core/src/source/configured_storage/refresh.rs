@@ -139,7 +139,7 @@ impl Workspace {
         {
             let scoped = source.bind(engine);
             if source.verify_effective_site(&scoped).is_ok()
-                && scoped.issue_site(github::PROVIDER)? == Some(host.as_str())
+                && scoped.issue_site(github::PROVIDER)?.as_deref() == Some(host.as_str())
             {
                 candidates.push(source);
             }

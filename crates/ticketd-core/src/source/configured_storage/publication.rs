@@ -39,7 +39,7 @@ pub(super) fn fingerprint(
     ]
     .into_iter()
     .chain(repository.as_deref())
-    .chain(site)
+    .chain(site.as_deref())
     {
         for byte in part.bytes().chain(std::iter::once(0)) {
             hash ^= u64::from(byte);
@@ -55,7 +55,7 @@ pub(super) fn configured_destination_site(
     destination: &str,
 ) -> Result<Option<String>, SourceError> {
     if provider == source::github::PROVIDER {
-        return Ok(engine.issue_site(provider)?.map(str::to_owned));
+        return engine.issue_site(provider);
     }
     Ok(engine
         .repository_for_destination(provider, destination)?
@@ -664,7 +664,9 @@ pub(super) fn preview_destinations(
         });
     }
     let available = github_publication_repositories(connection, ticket)?;
-    let site = scoped.issue_site(provider)?.unwrap_or("github.com");
+    let site = scoped
+        .issue_site(provider)?
+        .unwrap_or_else(|| "github.com".into());
     let empty_help = (selected.is_none() && available.is_empty())
         .then_some("Set a Project remote or add a GitHub repository in Settings › Ticket sources.");
     Ok(PreviewDestinations {

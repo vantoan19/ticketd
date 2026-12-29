@@ -998,10 +998,10 @@ impl Workspace {
             .for_connection(GITHUB_INTEGRATION, GITHUB_INTEGRATION, &config)
             .with_workflow_credentials(GITHUB_INTEGRATION, &config)?;
         config.remove(github::SITE_CONFIG);
-        let validated = scoped.validate_configuration(GITHUB_INTEGRATION, &config)?;
+        let validated = scoped.normalize_draft(GITHUB_INTEGRATION, &config)?;
         let (preview, _, checked) =
             self.preview_source_with_config(&scoped, GITHUB_INTEGRATION, &validated)?;
-        if scoped.issue_site(GITHUB_INTEGRATION)? != Some(host) {
+        if scoped.issue_site(GITHUB_INTEGRATION)?.as_deref() != Some(host) {
             return Err(Error::InvalidProjectRemote);
         }
         Ok((preview, route, checked))

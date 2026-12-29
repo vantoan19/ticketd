@@ -1319,6 +1319,7 @@ impl Workspace {
                             &started.source.saved.provider,
                             &started.source.saved.config,
                             &started.request,
+                            &started.attempt_id,
                             Some(deadline),
                         ),
                         true,

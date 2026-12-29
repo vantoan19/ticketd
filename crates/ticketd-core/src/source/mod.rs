@@ -2,7 +2,7 @@
 //! and the persisted source configuration.
 //!
 //! Layering, outermost last:
-//! - [`contract`]: provider-neutral types and the [`SourceAdapter`] trait.
+//! - [`contract`]: provider-neutral types and the [`TicketSource`] trait.
 //! - [`schema`]: configuration fields, selectors and validation.
 //! - [`engine`]: runs adapters, pages, bounds and de-duplicates.
 //! - [`github`]: the built-in adapter and its GitHub CLI transport.
@@ -58,7 +58,9 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[
     ),
 ]);
 
+mod bridge;
 mod configured_storage;
+mod connection;
 use configured_storage::{
     bind_ticket, clear_discovery_matches, configured_source, configured_sources,
     refresh_sources_configuration, selected_connection,
@@ -99,13 +101,14 @@ pub use connect_source::{
     ConnectSourceAction, ConnectSourceMatchCount, ConnectSourceOutcome, ConnectSourcePreview,
     ProjectSourceCandidate,
 };
+pub use connection::{SourceConnection, SourceKey};
 pub use contract::{
-    CONTRACT_VERSION, Capability, ConnectionCheck, ConnectionInfo, Conversation,
-    DerivedConfiguration, DestinationRules, DestinationValidation, DiscoveryPage, DiscoveryRequest,
-    ErrorClass, ExternalComment, ExternalEvent, ExternalEventKind, ExternalIdentity, ExternalIssue,
-    ExternalRef, ExternalState, Publication, PublicationCandidates, PublicationSearch,
-    PublishRequest, SkippedPartition, SourceAdapter, SourceDescriptor, SourceError, StateCategory,
-    Surface,
+    Asking, CONTRACT_VERSION, Capability, ConnectionCheck, ConnectionInfo, Conversation,
+    Conversations, DerivedConfiguration, DestinationRules, DestinationValidation, DiscoveryPage,
+    DiscoveryRequest, ErrorClass, ExternalComment, ExternalEvent, ExternalEventKind,
+    ExternalIdentity, ExternalIssue, ExternalRef, ExternalState, Facts, New, Publication,
+    PublicationCandidates, PublicationSearch, PublishRequest, SkippedPartition, SourceAdapter,
+    SourceDescriptor, SourceError, StateCategory, Surface, TicketSource, Which,
 };
 #[doc(hidden)]
 pub use contract::{ExtensionLifecycleFailure, FetchedIssue};
@@ -762,18 +765,12 @@ impl Workspace {
             .into_iter()
             .map(|source| {
                 let target_labels = source.derived.publication.destination_labels;
-                let presentation = if let Ok(adapter) = engine.adapter(&source.saved.provider) {
-                    adapter.connection_presentation(
-                        &source.site,
-                        &source.saved.config,
-                        target_labels,
-                    )
-                } else {
-                    SourceConnectionPresentation {
-                        target_labels,
-                        ..Default::default()
-                    }
-                };
+                let presentation = engine.connection_presentation(
+                    &source.saved.provider,
+                    &source.site,
+                    &source.saved.config,
+                    target_labels,
+                );
                 (source.saved, presentation, source.revision)
             })
             .collect())
@@ -1024,7 +1021,7 @@ impl Workspace {
             saved.verify_effective_site(&scoped)?;
         }
         let scoped = scoped.with_workflow_credentials(provider, raw)?;
-        let config = scoped.validate_configuration(provider, raw)?;
+        let config = scoped.normalize_draft(provider, raw)?;
         let check_config = saved.as_ref().map_or(Cow::Borrowed(&config), |source| {
             source.account_check_configuration(&config)
         });
@@ -1169,9 +1166,14 @@ impl Workspace {
         let scoped = self.source_draft_engine(engine, provider, Some(id), &raw)?;
         previous.verify_effective_site(&scoped)?;
         let scoped = scoped.with_workflow_credentials(provider, &raw)?;
-        let normalized = scoped.validate_configuration(provider, &raw)?;
+        let normalized = scoped.normalize_draft(provider, &raw)?;
         let verified = scoped
-            .check_connection(provider, &previous.account_check_configuration(&normalized))?;
+            .account(
+                provider,
+                &previous.account_check_configuration(&normalized),
+                true,
+            )?
+            .connection;
         previous.verify_account(&verified)?;
         let (_, staged) = stage_credentials(&schema, id, normalized)?;
         let approval = engine.lock_extension_approval(provider, Some(id))?;
@@ -1248,7 +1250,7 @@ impl Workspace {
             previous.verify_effective_site(&scoped)?;
         }
         let scoped = scoped.with_workflow_credentials(provider, raw)?;
-        let config = scoped.validate_configuration(provider, raw)?;
+        let config = scoped.normalize_draft(provider, raw)?;
         let check_config = previous.map_or(Cow::Borrowed(&config), |source| {
             source.account_check_configuration(&config)
         });
