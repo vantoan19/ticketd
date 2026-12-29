@@ -163,7 +163,12 @@ impl Chats {
         Ok(TodayGiven {
             chat_id,
             row,
-            notice: launch.warning.map(FolderWarning::sentence),
+            notice: launch.warning.map(FolderWarning::sentence).or_else(|| {
+                launch
+                    .base_ref
+                    .is_some()
+                    .then_some("Starting in its own worktree")
+            }),
         })
     }
 
@@ -247,6 +252,19 @@ impl Chats {
             (None, None) => return Err(failed("Choose a to-do first.")),
         };
         let todo = workspace.today_todo_for_start(&row)?;
+        let launches = workspace.today_chat_rows()?;
+        if let Some(saved) = workspace.latest_today_chat_start(&row)?
+            && let Some(chat_id) = saved.chat_id
+            && launches.get(&chat_id).is_some_and(|(_, spoken)| !spoken)
+        {
+            let launch: Launch =
+                serde_json::from_str(&saved.plan).map_err(|error| failed(error.to_string()))?;
+            if launch.request.to == request.to
+                && launch.request.earlier_chat == request.earlier_chat
+            {
+                return Ok((row, launch, Some(chat_id)));
+            }
+        }
         let mut folder = earlier
             .as_ref()
             .filter(|chat| !chat.folder_managed)
@@ -297,7 +315,9 @@ impl Chats {
                 let physical = std::fs::canonicalize(path).ok();
                 let shares = folder_users(&workspace)?.into_iter().any(|chat| {
                     live.get(&chat.id).is_some_and(|state| {
-                        state.activity != Activity::Idle || state.background_tasks > 0
+                        state.activity != Activity::Idle
+                            || state.background_tasks > 0
+                            || state.opening.is_some()
                     }) && (chat.execution_folder == *path
                         || physical.as_ref().is_some_and(|physical| {
                             std::fs::canonicalize(&chat.execution_folder).as_ref().ok()
@@ -315,7 +335,6 @@ impl Chats {
             }
         }
 
-        let launches = workspace.today_chat_rows()?;
         for (chat_id, (todo_id, spoken)) in launches {
             if todo_id != row || spoken || earlier.as_ref().is_some_and(|chat| chat.id == chat_id) {
                 continue;

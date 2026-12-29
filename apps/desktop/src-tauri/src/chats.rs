@@ -2503,7 +2503,9 @@ impl Chats {
         read: impl FnOnce(&mut ticket_agents::Reader<'_>) -> Outcome<T>,
     ) -> Outcome<T> {
         let live = self.live_states();
-        let chats = folder_users(workspace)?;
+        let today = workspace.today_chat_rows()?;
+        let mut chats = folder_users(workspace)?;
+        chats.retain(|chat| visible_today_chat(chat, &today, &live));
         let projects = workspace.list_projects()?;
         let summarize =
             |chat: &Chat, live: &ChatLive| self.summary(workspace, chat, &projects, live, None);

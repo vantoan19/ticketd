@@ -7,7 +7,7 @@ import {
   type TodayTarget,
 } from "@/lib/api/today";
 import { read, useRead } from "@/lib/workspace-reads";
-import { mentionOnToday, type GiveChoice } from "./TodayGivePicker";
+import type { GiveChoice } from "./use-today-recipients";
 import { TodayTicketDetails } from "./TodayTicketDetails";
 
 const choiceRead = read({
@@ -374,4 +374,24 @@ export function TodayComposer({
       )}
     </div>
   );
+}
+
+function mentionOnToday(draft: string, choices: GiveChoice[] | undefined) {
+  if (draft.includes("\n")) return null;
+  const match = /(?:^|\s)@([^@\r\n]*)$/.exec(draft);
+  if (!match) return null;
+  const query = match[1]!.trim().toLocaleLowerCase();
+  const words = draft.slice(0, match.index).trimEnd();
+  const matches =
+    choices?.filter(
+      ({ name, handle }) =>
+        name.toLocaleLowerCase().includes(query) ||
+        handle?.toLocaleLowerCase().replace(/^@/, "").includes(query),
+    ) ?? [];
+  const exact = matches.filter(
+    ({ name, handle }) =>
+      query === name.toLocaleLowerCase() ||
+      query === handle?.toLocaleLowerCase().replace(/^@/, ""),
+  );
+  return { words, matches, exact: exact.length === 1 ? exact[0] : undefined };
 }

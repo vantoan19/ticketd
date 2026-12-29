@@ -50,11 +50,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  TodayGiveMenu,
-  useTodayRecipients,
-  type GiveChoice,
-} from "./TodayGivePicker";
+import { TodayGiveMenu } from "./TodayGivePicker";
+import { useTodayRecipients, type GiveChoice } from "./use-today-recipients";
 import { useTodayGive } from "./use-today-give";
 import { TodayComposer } from "./TodayComposer";
 import { TodayPictures } from "./TodayPictures";

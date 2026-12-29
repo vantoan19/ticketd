@@ -40,6 +40,13 @@ impl Workspace {
     pub fn today_todo_for_start(&self, row: &str) -> Result<TodayTodo, Error> {
         let todo = self.find_todo(row)?;
         let source = self.today_source(&todo.target)?;
+        if let Some(owner) = &todo.delegation
+            && owner.device_id != workspace_generation(&self.connection)?
+        {
+            return Err(invalid(
+                "this to-do was given to an agent on another computer",
+            ));
+        }
         if source.trashed || source.missing || source.archived {
             return Err(invalid("the to-do’s record is unavailable"));
         }
@@ -59,6 +66,26 @@ impl Workspace {
             .query_row(
                 "SELECT todo_id, chat_id, plan FROM today_chat_starts WHERE request_id = ?1",
                 [request.to_string()],
+                |row| {
+                    Ok(TodayChatStart {
+                        todo_id: row.get(0)?,
+                        chat_id: row.get(1)?,
+                        plan: row.get(2)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(Error::from)
+    }
+
+    /// The last start whose Chat has not been discarded.
+    pub fn latest_today_chat_start(&self, row: &str) -> Result<Option<TodayChatStart>, Error> {
+        self.connection
+            .query_row(
+                "SELECT s.todo_id, s.chat_id, s.plan FROM today_chat_starts s
+             JOIN chats c ON c.id = s.chat_id WHERE s.todo_id = ?1 AND c.trashed = 0
+             ORDER BY s.rowid DESC LIMIT 1",
+                [row],
                 |row| {
                     Ok(TodayChatStart {
                         todo_id: row.get(0)?,
