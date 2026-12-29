@@ -5397,3 +5397,45 @@ button.web-source-pill {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.chat-connector-paper,
+.chat-connector-exact {
+  min-inline-size: 0;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--recessed);
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+
+.chat-connector-paper {
+  display: grid;
+  gap: 8px;
+}
+
+.chat-connector-page-title {
+  font-size: var(--text-reading-heading);
+  line-height: var(--text-reading-heading-line);
+  font-weight: 600;
+}
+
+.chat-connector-markdown {
+  min-inline-size: 0;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+
+.chat-connector-link {
+  text-decoration: underline;
+}
+
+.chat-connector-exact {
+  font-family: var(--font-mono);
+  font-size: var(--text-code);
+  line-height: var(--text-code-line);
+}
+
+[data-connector-warnings][data-slot="alert"] {
+  padding-inline: 16px;
+  padding-block: 8px 0;
+}

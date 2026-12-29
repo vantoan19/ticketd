@@ -1,4 +1,7 @@
-import { ConnectorApprovalDetails } from "./ConnectorApprovalDetails";
+import {
+  ConnectorApprovalDetails,
+  ConnectorApprovalWarnings,
+} from "./ConnectorApprovalDetails";
 import { useSharedNotes } from "@/features/chats/use-shared-notes";
 import { useChatClient } from "@/features/chats/client";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -681,6 +684,9 @@ function Request({
               {useChoiceRows && choiceRows}
             </div>
           </div>
+          {request.connector_approval && (
+            <ConnectorApprovalWarnings approval={request.connector_approval} />
+          )}
           {indexedOptions.length > 0 && !useChoiceRows && (
             <div className="chat-request-footer" data-slot="approval-footer">
               {footerGroups.map(

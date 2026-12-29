@@ -950,7 +950,7 @@ test("connector approval shows the exact input and a quick second choice cannot 
   const view = render(renderDock([change, next]));
   expect(screen.getByText("Launch checklist (launch)")).toBeTruthy();
   expect(screen.getByText("Prior note")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Exact text" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Exact text" }));
   expect(
     document.querySelector(".chat-connector-approval pre")?.textContent,
   ).toBe(change.connector_approval?.exact);

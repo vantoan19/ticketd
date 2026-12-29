@@ -2,7 +2,8 @@
 
 mod changes;
 pub use changes::{
-    ChangeEnd, ChangeOwner, ChangeRecord, ChangeStart, ConnectorApproval, NewChange,
+    ChangeEnd, ChangeOwner, ChangeRecord, ChangeStart, ConnectorApproval, ConnectorApprovalPreview,
+    NewChange,
 };
 
 use rusqlite::{OptionalExtension, params};

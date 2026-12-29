@@ -3,7 +3,8 @@
 use std::sync::Condvar;
 
 use ticketd_core::connector_calls::{
-    ChangeEnd, ChangeOwner, ChangeRecord, ChangeStart, ConnectorApproval, NewChange,
+    ChangeEnd, ChangeOwner, ChangeRecord, ChangeStart, ConnectorApproval, ConnectorApprovalPreview,
+    NewChange,
 };
 
 use super::*;
@@ -17,6 +18,7 @@ pub type ChangeReply =
 pub struct PreparedChange {
     pub action: String,
     pub before: Option<String>,
+    pub preview: Option<ConnectorApprovalPreview>,
     pub place: String,
     pub target: String,
     pub input: Input,
@@ -212,6 +214,7 @@ impl ReadBroker {
                         action: prepared.action.clone(),
                         place: format!("{} ({})", prepared.target, prepared.place),
                         before: prepared.before.clone(),
+                        preview: prepared.preview.clone(),
                         exact: serde_json::to_string_pretty(&prepared.input)
                             .unwrap_or_else(|_| Value::Object(prepared.input.clone()).to_string()),
                         prior_uncertain,

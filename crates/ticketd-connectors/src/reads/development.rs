@@ -201,6 +201,11 @@ impl DevelopmentChanges for Development {
         Ok(PreparedChange {
             action: "update a note".into(),
             before: Some(self.note()?),
+            preview: Some(
+                ticketd_core::connector_calls::ConnectorApprovalPreview::Change {
+                    replacement: update.text,
+                },
+            ),
             place: NOTE_ID.into(),
             target: TITLE.into(),
             input,

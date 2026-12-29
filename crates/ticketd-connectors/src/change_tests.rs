@@ -65,6 +65,7 @@ impl DevelopmentChanges for Service {
         Ok(PreparedChange {
             action: "update a note".into(),
             before: None,
+            preview: None,
             place: input["id"].as_str().unwrap().to_ascii_lowercase(),
             target: "Fixture note".into(),
             input,
@@ -622,6 +623,7 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
         action: "update a note".into(),
         place: sending.place.clone(),
         before: None,
+        preview: None,
         exact: "{}".into(),
         prior_uncertain: false,
     };
