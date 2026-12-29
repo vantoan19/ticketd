@@ -117,6 +117,13 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
   command follows the Harness's existing permission rules and a read needs
   no approval in ticketd. Development builds include a synthetic connector
   for testing this path.
+- **Changes from a Chat:** Development builds can ask for approval before
+  changing a synthetic note. The Chat request names the Agent when known, the
+  connector and the note. Exact text shows every value ticketd will send.
+  **Allow once** applies to that invocation. **Decline** and Stop close the
+  request. It stays open if the Harness closes or changes permissions, and
+  expires if ticketd exits. An Automation cannot open a person’s request.
+  The Harness’s permissions apply separately.
 - **Result pickup:** If a command ends before its read does, an Agent in the
   same Chat can retrieve the result by ID and page through long answers. The
   desktop records what was read in the Chat. Its result cache lives in memory

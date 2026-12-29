@@ -109,8 +109,9 @@ impl Supervisor {
         self.expire_stopped_questions();
         let Some(LiveRequest {
             from: RequestSource::Part { admission, .. },
+            answering,
             ..
-        }) = self.interactions.get(&id)
+        }) = self.interactions.get_mut(&id)
         else {
             let _ = reply.send(Err(HostError::InteractionExpired));
             return;
@@ -122,6 +123,7 @@ impl Supervisor {
             ApprovalDecision::Allow => "allow",
             _ => "deny",
         };
+        *answering = Some(response.into());
         let saved = self
             .write_workspace_command(move |core| {
                 if admission.with_original_stops(|| ()).is_err() {
@@ -146,6 +148,8 @@ impl Supervisor {
             {
                 let _ = waiting.send(Ok(decision));
             }
+        } else if let Some(live) = self.interactions.get_mut(&id) {
+            live.answering = None;
         }
         self.expire_stopped_questions();
         let _ = reply.send(saved.and_then(|yes| {
@@ -169,6 +173,7 @@ impl Supervisor {
         let mut expired = Vec::new();
         self.interactions.retain(|id, live| {
             if let RequestSource::Part { admission, .. } = &live.from
+                && live.answering.is_none()
                 && should_expire(admission)
             {
                 expired.push(ChatObservation::InteractionResolved {
@@ -345,6 +350,166 @@ impl Supervisor {
                 kind: request.kind,
                 answering: None,
             },
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ticketd_core::Workspace;
+    use ticketd_test_support::FakeAdapter;
+
+    async fn shown(host: &crate::ChatHost, chat: &str, id: &str) {
+        timeout(Duration::from_secs(5), async {
+            while !host.live().get(chat).is_some_and(|live| {
+                live.interactions
+                    .iter()
+                    .any(|item| item.interaction_id == id)
+            }) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn connector_approval_survives_harness_loss_and_only_a_person_can_answer_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
+        let chat = workspace
+            .create_chat(
+                None,
+                ticketd_core::NewChat {
+                    title: None,
+                    harness: "claude-code".into(),
+                    execution_folder: folder.path().to_string_lossy().into_owned(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        workspace
+            .set_chat_effective_settings(&chat.id, r#"{"permission":"full"}"#)
+            .unwrap();
+        drop(workspace);
+        let fake = FakeAdapter::claude();
+        let host = crate::ChatHost::new(
+            crate::test_hooks::warm_opener(&path),
+            vec![Arc::new(fake.clone())],
+        )
+        .unwrap();
+        host.continue_after_limit(&chat.id).await.unwrap();
+        timeout(Duration::from_secs(5), fake.wait_for_submissions(1))
+            .await
+            .unwrap();
+        let proof = fake.opens()[0].secret.unwrap();
+        let admit = || {
+            host.admit_caller(
+                Some(proof),
+                &ticketd_core::app_channel::CallerClaims::default(),
+            )
+            .unwrap()
+        };
+        let ask = || ConnectorApproval {
+            call_id: uuid::Uuid::new_v4(),
+            asker: "An agent in this Chat".into(),
+            service: "Development Connector".into(),
+            action: "update a note".into(),
+            place: "Launch checklist (launch)".into(),
+            before: Some("Prior note".into()),
+            exact: r#"{"id":"launch","text":"New note"}"#.into(),
+            prior_uncertain: false,
+        };
+        let first = ask();
+        let stopped = ask();
+        let one = first.interaction_id();
+        let two = stopped.interaction_id();
+        let admission = admit();
+        let first_wait = tokio::spawn({
+            let host = host.clone();
+            let admission = admission.clone();
+            let approval = first.clone();
+            async move { host.ask_connector_approval(admission, approval).await }
+        });
+        let stopped_wait = tokio::spawn({
+            let host = host.clone();
+            let admission = admission.clone();
+            async move { host.ask_connector_approval(admission, stopped).await }
+        });
+        shown(&host, &chat.id, &one).await;
+        shown(&host, &chat.id, &two).await;
+        assert!(
+            host.respond(
+                &chat.id,
+                &one,
+                InteractionAnswer::Approval(ApprovalDecision::AllowForSession)
+            )
+            .await
+            .is_err()
+        );
+
+        fake.lose_process().await;
+        timeout(Duration::from_secs(5), async {
+            while admission.check().is_ok() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let workspace = Workspace::open(&path).unwrap();
+        let pending = workspace.chat_pending_interactions(&chat.id).unwrap();
+        assert_eq!(pending.len(), 2);
+        assert!(
+            pending
+                .iter()
+                .any(|item| matches!(item, ChatItem::Interaction(item)
+            if ConnectorApproval::stored(item).as_ref() == Some(&first)))
+        );
+        drop(workspace);
+
+        host.respond(
+            &chat.id,
+            &one,
+            InteractionAnswer::Approval(ApprovalDecision::Allow),
+        )
+        .await
+        .unwrap();
+        assert_eq!(first_wait.await.unwrap().unwrap(), ApprovalDecision::Allow);
+        assert_eq!(fake.respond_calls(), 0);
+        assert!(
+            host.respond(
+                &chat.id,
+                &one,
+                InteractionAnswer::Approval(ApprovalDecision::Allow)
+            )
+            .await
+            .is_err()
+        );
+        host.stop(&chat.id).await.unwrap();
+        assert!(stopped_wait.await.unwrap().is_err());
+        assert!(admission.with_original_stops(|| ()).is_err());
+        assert!(
+            host.respond(
+                &chat.id,
+                &two,
+                InteractionAnswer::Approval(ApprovalDecision::Allow)
+            )
+            .await
+            .is_err()
+        );
+        assert!(host.quit().await.is_empty());
+
+        let workspace = Workspace::open(&path).unwrap();
+        let snapshot = workspace.chat_snapshot(&chat.id, 30).unwrap();
+        assert!(
+            snapshot
+                .items
+                .iter()
+                .any(|item| matches!(item, ChatItem::Interaction(item)
+            if item.id == two && item.state == ChatInteractionState::Expired))
         );
     }
 }

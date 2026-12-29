@@ -398,8 +398,9 @@ function Request({
             aria-describedby={described ? descriptionId : undefined}
             aria-keyshortcuts={index < 9 ? String(index + 1) : undefined}
             onClick={(event) => {
-        if (!request.connector_approval || event.detail < 2) pick(option.id);
-      }}
+              if (!request.connector_approval || event.detail < 2)
+                pick(option.id);
+            }}
           >
             {!question && isDenyOption(option) && (
               <X className="chat-option-deny" aria-hidden />
@@ -659,7 +660,9 @@ function Request({
                 )
               )}
               {request.connector_approval && (
-                <ConnectorApprovalDetails approval={request.connector_approval} />
+                <ConnectorApprovalDetails
+                  approval={request.connector_approval}
+                />
               )}
               {command && (
                 <CommandWell
@@ -1000,13 +1003,22 @@ export function ActivityDock({
     setPagerFocus(byKeyboard ? { id: next.id, dir: direction } : null);
     setSelection({ selectedId: next.id, targetKey });
   };
-  const lastChoice = useRef<{ id: string; at: number; connector: boolean } | null>(null);
+  const lastChoice = useRef<{
+    id: string;
+    at: number;
+    connector: boolean;
+  } | null>(null);
   const canChoose = () => {
     if (!request) return false;
     const connector = Boolean(request.connector_approval);
     const now = performance.now();
     const previous = lastChoice.current;
-    if (previous && previous.id !== request.id && (connector || previous.connector) && now - previous.at < 350) {
+    if (
+      previous &&
+      previous.id !== request.id &&
+      (connector || previous.connector) &&
+      now - previous.at < 350
+    ) {
       return false;
     }
     lastChoice.current = { id: request.id, at: now, connector };
