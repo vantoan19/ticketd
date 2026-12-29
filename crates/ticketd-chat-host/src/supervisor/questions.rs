@@ -94,15 +94,20 @@ impl Supervisor {
                             ("allow", "Allow once"),
                             ("always_allow", "Always allow"),
                             ("deny", "Decline"),
-                        ].into_iter().map(|(id, label)| crate::ApprovalOption {
+                        ]
+                        .into_iter()
+                        .map(|(id, label)| crate::ApprovalOption {
                             id: id.into(),
                             label: label.into(),
                             warning: None,
-                        }).collect(),
+                        })
+                        .collect(),
                     }
                 } else {
                     InteractionKind::approval(
-                        Some(&approval.action), None, "Connector change",
+                        Some(&approval.action),
+                        None,
+                        "Connector change",
                         vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
                     )
                 },
@@ -119,22 +124,31 @@ impl Supervisor {
             kind,
             answering,
             ..
-        }) = self.interactions.get_mut(&id).filter(|live| live.answering.is_none())
+        }) = self
+            .interactions
+            .get_mut(&id)
+            .filter(|live| live.answering.is_none())
         else {
             let _ = reply.send(Err(HostError::InteractionExpired));
             return;
         };
         let (decision, response) = match answer {
-            InteractionAnswer::Approval(ApprovalDecision::Allow) => (ApprovalDecision::Allow, "allow"),
+            InteractionAnswer::Approval(ApprovalDecision::Allow) => {
+                (ApprovalDecision::Allow, "allow")
+            }
             InteractionAnswer::Approval(ApprovalDecision::Deny) => (ApprovalDecision::Deny, "deny"),
-            InteractionAnswer::NativeApproval(option) if matches!(kind,
-                InteractionKind::NativeApproval { options, .. }
-                    if options.iter().any(|item| item.id == option)
-            ) => match option.as_str() {
-                "always_allow" => (ApprovalDecision::Allow, "always_allow"),
-                "allow" => (ApprovalDecision::Allow, "allow"),
-                _ => (ApprovalDecision::Deny, "deny"),
-            },
+            InteractionAnswer::NativeApproval(option)
+                if matches!(kind,
+                    InteractionKind::NativeApproval { options, .. }
+                        if options.iter().any(|item| item.id == option)
+                ) =>
+            {
+                match option.as_str() {
+                    "always_allow" => (ApprovalDecision::Allow, "always_allow"),
+                    "allow" => (ApprovalDecision::Allow, "allow"),
+                    _ => (ApprovalDecision::Deny, "deny"),
+                }
+            }
             _ => {
                 let _ = reply.send(Err(HostError::InteractionExpired));
                 return;

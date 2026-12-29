@@ -114,8 +114,8 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
   backup preserves the sign-ins already on this computer. See [ADR 0074](adr/0074-keep-connector-sign-ins-on-this-computer.md).
 - **Reads from a Chat:** Agents discover reviewed tools with
   `ticketd connector tools` and call them through the running desktop. The
-  command follows the Harness's existing permission rules and a read needs
-  no approval in ticketd. Development builds include a synthetic connector
+  command follows the Harness's existing permission rules. Reads run without
+  asking by default. Development builds include a synthetic connector
   for testing this path. The Linear connector offers reviewed tools for
   issues, comments, projects and teams. ticketd checks the saved connection
   and live tool before each read. A missing or ended sign-in offers recovery
@@ -128,6 +128,13 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
   request. It stays open if the Harness closes or changes permissions, and
   expires if ticketd exits. An Automation cannot open a person’s request.
   The Harness’s permissions apply separately.
+- **Tool settings:** Settings › Plugins lets you allow, ask or block a kind of
+  tool or one tool. New and changed tools stay blocked until you choose.
+  **Always allow** from a Chat records the tool and date. Change its setting
+  to take that choice back. Deletes always ask when enabled. After an
+  unconfirmed change, another change by the same tool at the same place needs
+  fresh approval. Choices stay on this computer, survive signing in again,
+  and are cleared by Disconnect.
 - **Approval preview:** A page or comment request shows its destination and a
   formatted preview. **Exact text** shows the full input. Preview links and
   images are inert. The card points out hidden characters and omitted content

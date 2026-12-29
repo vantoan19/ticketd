@@ -1,7 +1,8 @@
 use ticketd_core::{
     Workspace,
     connector_calls::{
-        ConnectorApproval, ConnectorToolKey, ConnectorToolSetting, ReviewedConnectorTool, ToolChoice,
+        ConnectorApproval, ConnectorToolKey, ConnectorToolSetting, ReviewedConnectorTool,
+        ToolChoice,
     },
     connector_setup::ToolKind,
 };
@@ -9,11 +10,22 @@ use ticketd_core::{
 use super::*;
 
 impl ReadBroker {
-    fn reviewed_inventory(&self, workspace: &Workspace, connector: &str) -> Vec<ReviewedConnectorTool> {
-        let mut inventory = self.servers.get(connector)
+    fn reviewed_inventory(
+        &self,
+        workspace: &Workspace,
+        connector: &str,
+    ) -> Vec<ReviewedConnectorTool> {
+        let mut inventory = self
+            .servers
+            .get(connector)
             .map(|server| server.policy_tools(workspace))
             .unwrap_or_default();
-        inventory.extend(self.changes.reviewed_tools().into_iter().filter(|tool| tool.connector == connector));
+        inventory.extend(
+            self.changes
+                .reviewed_tools()
+                .into_iter()
+                .filter(|tool| tool.connector == connector),
+        );
         inventory
     }
 
@@ -36,13 +48,17 @@ impl ReadBroker {
         let mut workspace = (self.open_workspace)()?;
         let inventory = self.reviewed_inventory(&workspace, connector);
         let settings = workspace.review_connector_tools(connector, &inventory)?;
-        let keys: Vec<_> = settings.into_iter()
-            .filter(|setting| setting.key.kind == kind
-                && tool.as_ref().is_none_or(|tool| &setting.key == tool))
+        let keys: Vec<_> = settings
+            .into_iter()
+            .filter(|setting| {
+                setting.key.kind == kind && tool.as_ref().is_none_or(|tool| &setting.key == tool)
+            })
             .map(|setting| setting.key)
             .collect();
         if tool.is_some() && keys.is_empty() {
-            return Err(ticketd_core::Error::Chat("This tool changed. Reopen its settings and choose again.".into()));
+            return Err(ticketd_core::Error::Chat(
+                "This tool changed. Reopen its settings and choose again.".into(),
+            ));
         }
         workspace.choose_connector_tools(&keys, tool.is_some(), choice)?;
         workspace.review_connector_tools(connector, &inventory)
@@ -56,7 +72,9 @@ impl ReadBroker {
     ) -> Result<Option<(ConnectorToolSetting, ReviewedConnectorTool)>, ticketd_core::Error> {
         let inventory = self.reviewed_inventory(workspace, connector);
         let settings = workspace.review_connector_tools(connector, &inventory)?;
-        let setting = settings.into_iter().find(|setting| setting.key.tool == tool);
+        let setting = settings
+            .into_iter()
+            .find(|setting| setting.key.tool == tool);
         let shape = inventory.into_iter().find(|entry| entry.tool == tool);
         Ok(setting.zip(shape))
     }
@@ -92,13 +110,19 @@ pub(super) struct ReadPolicy {
 impl ReadPolicy {
     pub(super) fn check(&self, chat: &str) -> Result<WorkspaceGuard, ReadError> {
         let workspace = (self.store)().map_err(|_| ReadError::stopped())?;
-        if workspace.chat_change_cursor().map_err(|_| ReadError::stopped())?.0 != self.generation {
+        if workspace
+            .chat_change_cursor()
+            .map_err(|_| ReadError::stopped())?
+            .0
+            != self.generation
+        {
             return Err(ReadError::stopped());
         }
         if !self.server.policy_tools(&workspace).contains(&self.shape) {
             return Err(changed_tool());
         }
-        if !workspace.connector_read_allowed(&self.key, chat, self.approval.as_ref())
+        if !workspace
+            .connector_read_allowed(&self.key, chat, self.approval.as_ref())
             .map_err(|_| ReadError::stopped())?
         {
             return Err(blocked_tool());

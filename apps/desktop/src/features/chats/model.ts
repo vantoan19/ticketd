@@ -232,6 +232,7 @@ export const partsText = (parts: StepWords["parts"]) =>
 
 const OUTCOME_WORDS = {
   failed: "Failed",
+  blocked: "Blocked",
   declined: "Declined",
   not_finished: "Not finished",
   unknown: "Not confirmed",
@@ -746,6 +747,7 @@ export type SubAgentWords =
 
 const PROBLEM_COUNTS = [
   ["failed", "failed"],
+  ["blocked", "blocked"],
   ["declined", "declined"],
   ["not_finished", "not finished"],
   ["unknown", "not confirmed"],

@@ -27,6 +27,7 @@ const BROWSER_GRANT: &str = "browser_grant";
 pub enum PluginConnectorId {
     Github,
     Linear,
+    Development,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -36,6 +37,7 @@ pub enum PluginConnectorSignIn {
     GithubCli,
     ApiKey,
     BrowserOrApiKey,
+    NoneRequired,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -95,6 +97,23 @@ impl PluginConnector {
                 name,
                 details: Some(readiness.host),
             }),
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn development() -> Self {
+        Self {
+            id: PluginConnectorId::Development,
+            name: "Development Connector",
+            description: "Synthetic notes for testing connector tools.",
+            host: None,
+            opens: "Synthetic notes in this development build.",
+            reads: "Search and read synthetic notes.",
+            asks: "Change a synthetic note.",
+            sign_in: PluginConnectorSignIn::NoneRequired,
+            uses_browser: false,
+            status: PluginConnectorStatus::Connected,
+            account: None,
         }
     }
 
@@ -484,6 +503,11 @@ impl Workspace {
         match connector {
             PluginConnectorId::Github => return Err(ConnectorFailure::UseGithubCli.into()),
             PluginConnectorId::Linear => {}
+            PluginConnectorId::Development => {
+                return Err(Error::Chat(
+                    "The development connector does not use a sign-in".into(),
+                ));
+            }
         }
         let key = key.trim();
         validate_pasted_api_key(key).map_err(ConnectorFailure::Service)?;
@@ -500,6 +524,11 @@ impl Workspace {
         match connector {
             PluginConnectorId::Github => return Err(ConnectorFailure::UseGithubCli.into()),
             PluginConnectorId::Linear => {}
+            PluginConnectorId::Development => {
+                return Err(Error::Chat(
+                    "The development connector does not use a sign-in".into(),
+                ));
+            }
         }
         Ok(PendingBrowserSignIn(self.connector_sign_in_context()?))
     }
@@ -556,6 +585,7 @@ impl Workspace {
                     return Err(BrowserSignInError::Cancelled.into());
                 }
                 storage::replace_linear(tx, address, &binding, Some((field, reference)))?;
+                seed_linear_tools(tx, &binding, true)?;
                 Ok(current.reference.into_iter().collect())
             },
         )?;
@@ -577,6 +607,11 @@ impl Workspace {
         match connector {
             PluginConnectorId::Github => return Err(ConnectorFailure::UseGithubCli.into()),
             PluginConnectorId::Linear => {}
+            PluginConnectorId::Development => {
+                return Err(Error::Chat(
+                    "The development connector does not use a sign-in".into(),
+                ));
+            }
         }
         let before = storage::linear(&self.connection)?;
         let _writer = keys::lock_writer(&self.connection)?;
@@ -625,6 +660,49 @@ impl Workspace {
         self.keys.clean_pending(&self.connection);
         Ok((connector, revoke))
     }
+}
+
+pub(crate) fn seed_saved_linear_tools(db: &rusqlite::Connection) -> Result<(), Error> {
+    // A damaged local binding can still be disconnected or recovered after upgrade.
+    if let Ok(saved) = storage::linear(db)
+        && let Some(binding) = saved.binding
+        && saved.reference.is_some()
+    {
+        seed_linear_tools(db, &binding, false)?;
+    }
+    Ok(())
+}
+
+fn seed_linear_tools(
+    db: &rusqlite::Connection,
+    binding: &Binding,
+    rotate_revision: bool,
+) -> Result<(), Error> {
+    let tools: &[ToolShape] = binding
+        .browser_tools
+        .as_deref()
+        .or_else(|| {
+            binding
+                .sign_in
+                .as_ref()
+                .map(|sign_in| sign_in.tools.as_slice())
+        })
+        .unwrap_or_default();
+    let inventory: Vec<_> = tools
+        .iter()
+        .filter(|tool| tool.kind == ToolKind::Read)
+        .map(|tool| {
+            crate::connector_calls::ReviewedConnectorTool::new(
+                "linear",
+                &tool.name,
+                "",
+                tool.kind,
+                &tool.input,
+            )
+        })
+        .collect();
+    crate::connector_calls::policy::review(db, "linear", &inventory, rotate_revision)?;
+    Ok(())
 }
 
 fn connector_workspace_path(db: &rusqlite::Connection) -> Result<PathBuf, Error> {

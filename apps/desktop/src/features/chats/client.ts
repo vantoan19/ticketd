@@ -509,7 +509,15 @@ const stepSchema = z.object({
    * `not_finished`: the turn ended first; `unknown`: contact was lost.
    */
   state: z
-    .enum(["running", "done", "failed", "declined", "not_finished", "unknown"])
+    .enum([
+      "running",
+      "done",
+      "failed",
+      "declined",
+      "not_finished",
+      "unknown",
+      "blocked",
+    ])
     .optional(),
   /** A note about the output, already readable. */
   result: z.string().nullish(),

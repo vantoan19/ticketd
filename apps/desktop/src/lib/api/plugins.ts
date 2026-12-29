@@ -6,14 +6,19 @@ import { lazySchema } from "@/lib/api/lazy-schema";
 
 const connectorSchema = lazySchema(() =>
   z.object({
-    id: z.enum(["github", "linear"]),
+    id: z.enum(["github", "linear", "development"]),
     name: z.string(),
     description: z.string(),
     host: z.string().nullable(),
     opens: z.string(),
     reads: z.string(),
     asks: z.string(),
-    sign_in: z.enum(["github_cli", "api_key", "browser_or_api_key"]),
+    sign_in: z.enum([
+      "github_cli",
+      "api_key",
+      "browser_or_api_key",
+      "none_required",
+    ]),
     uses_browser: z.boolean(),
     status: z.enum([
       "disconnected",
@@ -35,9 +40,53 @@ const browserPromptSchema = lazySchema(() =>
 
 const connectorsSchema = lazySchema(() => z.array(connectorSchema));
 
+const toolSettingsSchema = lazySchema(() =>
+  z.array(
+    z.object({
+      connector: z.string(),
+      tool: z.string(),
+      kind: z.enum(["read", "send", "change", "delete"]),
+      revision: z.uuid(),
+      description: z.string(),
+      choice: z.enum(["allow", "ask", "block"]),
+      review: z.enum(["new", "changed"]).nullable(),
+      always_at: z.string().nullable(),
+    }),
+  ),
+);
+
+export type ConnectorToolSetting = z.infer<typeof toolSettingsSchema>[number];
 export type { PluginConnector };
 
 export const pluginsClient = {
+  async tools(connectorId: PluginConnector["id"]) {
+    return toolSettingsSchema.parse(
+      await invoke("list_connector_tool_settings", { connectorId }),
+    );
+  },
+  async chooseTools(
+    connectorId: PluginConnector["id"],
+    kind: ConnectorToolSetting["kind"],
+    choice: ConnectorToolSetting["choice"],
+    setting?: ConnectorToolSetting,
+  ) {
+    const tool = setting
+      ? {
+          connector: setting.connector,
+          tool: setting.tool,
+          kind: setting.kind,
+          revision: setting.revision,
+        }
+      : null;
+    return toolSettingsSchema.parse(
+      await invoke("choose_connector_tool_settings", {
+        connectorId,
+        kind,
+        tool,
+        choice,
+      }),
+    );
+  },
   async list(): Promise<PluginConnector[]> {
     return connectorsSchema.parse(await invoke("list_plugin_connectors"));
   },

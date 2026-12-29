@@ -2,12 +2,12 @@
 
 pub(crate) mod changes;
 pub(crate) mod policy;
-pub use policy::{ConnectorToolKey, ConnectorToolSetting, ReviewedConnectorTool, ToolChoice};
 pub use changes::{
     ChangeEnd, ChangeOwner, ChangeRecord, ChangeStart, ConnectorApproval, ConnectorApprovalPreview,
     NewChange,
 };
 pub(crate) use changes::{attach_later_notes, read_later_notes, settle_later_notes};
+pub use policy::{ConnectorToolKey, ConnectorToolSetting, ReviewedConnectorTool, ToolChoice};
 
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -124,6 +124,8 @@ pub enum ReadRecovery {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallStep {
+    #[serde(default)]
+    pub blocked: bool,
     pub connector: String,
     pub tool: String,
     pub target: String,

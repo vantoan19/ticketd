@@ -233,7 +233,11 @@ function ConnectorRow({
       }
       openIcon={canOpen ? "ArrowUpRight" : "Plus"}
       onOpen={open}
-      onDisconnect={connected ? () => onDisconnect(button) : undefined}
+      onDisconnect={
+        connected && connector.sign_in !== "none_required"
+          ? () => onDisconnect(button)
+          : undefined
+      }
     />
   );
 

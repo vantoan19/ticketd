@@ -16,6 +16,7 @@ import {
 } from "@/lib/api/describe-failure";
 import type { PluginConnector } from "@/lib/api/plugins";
 import { ConnectorMark } from "./PluginsPicture";
+import { ConnectorPermissions } from "./ConnectorPermissions";
 
 export function ConnectorDetails({
   connector,
@@ -108,15 +109,7 @@ export function ConnectorDetails({
       scrollTitleIntoView
     >
       {failure && <FailureAlert size="compact" failure={failure} />}
-      <SettingsSection title="What agents can do">
-        <SettingsList>
-          <SettingsRow title="Read" description={connector.reads} />
-          <SettingsRow
-            title="Ask before changing anything"
-            description={connector.asks}
-          />
-        </SettingsList>
-      </SettingsSection>
+      <ConnectorPermissions connectorId={connector.id} />
       {connector.uses_browser &&
         (status === "connected" || status === "session_only") && (
           <SettingsSection title="Try in a Chat">
@@ -138,27 +131,33 @@ export function ConnectorDetails({
               description={connector.account.details}
             />
           )}
-          <SettingsRow
-            title="Sign-in method"
-            description={connector.uses_browser ? "Browser" : "API key"}
-          />
+          {connector.sign_in === "none_required" ? (
+            <SettingsRow title="Available in this development build" />
+          ) : (
+            <SettingsRow
+              title="Sign-in method"
+              description={connector.uses_browser ? "Browser" : "API key"}
+            />
+          )}
           {connector.host && (
             <SettingsRow title="Connects to" description={connector.host} />
           )}
-          <SettingsListFooter
-            actions={
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={(event) => onDisconnect(event.currentTarget)}
-              >
-                Disconnect…
-              </Button>
-            }
-          >
-            {storageNote}
-          </SettingsListFooter>
+          {connector.sign_in !== "none_required" && (
+            <SettingsListFooter
+              actions={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={(event) => onDisconnect(event.currentTarget)}
+                >
+                  Disconnect…
+                </Button>
+              }
+            >
+              {storageNote}
+            </SettingsListFooter>
+          )}
         </SettingsList>
       </SettingsSection>
     </SettingsDrillIn>

@@ -13,6 +13,13 @@ import { afterEach, expect, test, vi } from "vitest";
 import { PluginsPage } from "./PluginsPage";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock(import("@/lib/api/plugins"), async (load) => {
+  const api = await load();
+  return {
+    ...api,
+    pluginsClient: { ...api.pluginsClient, tools: async () => [] },
+  };
+});
 
 afterEach(() => {
   cleanup();

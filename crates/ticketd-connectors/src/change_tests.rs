@@ -539,6 +539,15 @@ async fn lead_stop_refuses_a_queued_adviser_but_records_the_send_that_left() {
 }
 
 fn approve(workspace: &mut Workspace, chat: &str, approval: &ConnectorApproval) {
+    answer_approval(workspace, chat, approval, "allow");
+}
+
+fn answer_approval(
+    workspace: &mut Workspace,
+    chat: &str,
+    approval: &ConnectorApproval,
+    response: &str,
+) {
     let id = approval.interaction_id();
     workspace
         .record_chat_observations(
@@ -557,7 +566,7 @@ fn approve(workspace: &mut Workspace, chat: &str, approval: &ConnectorApproval) 
                 ChatObservation::InteractionResolved {
                     interaction_id: id,
                     state: ChatInteractionState::Answered,
-                    response: Some("allow".into()),
+                    response: Some(response.into()),
                 },
             ],
         )
@@ -705,7 +714,12 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
         .active_turn
         .unwrap()
         .id;
-    let review = fixture.broker().tool_settings(DEVELOPMENT_CONNECTOR).unwrap()[0].key.clone();
+    let review = fixture
+        .broker()
+        .tool_settings(DEVELOPMENT_CONNECTOR)
+        .unwrap()[0]
+        .key
+        .clone();
     let open = |fingerprint, place: &str| NewChange {
         id: Uuid::new_v4(),
         owner: owner.clone(),
@@ -725,9 +739,12 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
     let sending = open(2, "Sending cut");
     for call in [&waiting, &sending] {
         assert!(matches!(
-            workspace.open_connector_change(call, false, || true).unwrap(),
+            workspace
+                .open_connector_change(call, false, || true)
+                .unwrap(),
             ChangeStart::Opened {
-                prior_uncertain: None, ..
+                prior_uncertain: None,
+                ..
             }
         ));
     }
@@ -1038,4 +1055,200 @@ async fn a_permanent_completion_failure_is_reported_without_retrying_transport()
         .unwrap()
         .unwrap();
     assert_eq!(record.state, CallState::Waiting);
+}
+
+#[tokio::test]
+async fn a_chat_grant_can_be_taken_back_and_never_skips_an_uncertain_place() {
+    use ticketd_core::{connector_calls::ToolChoice, connector_setup::ToolKind};
+
+    let fixture = Fixture::new();
+    let broker = fixture.broker();
+    let mut asker = fixture.caller(&fixture.chat);
+    let path = fixture.path.clone();
+    let chat = fixture.chat.clone();
+    asker.change_approval.as_mut().unwrap().ask = Arc::new(move |approval| {
+        let path = path.clone();
+        let chat = chat.clone();
+        Box::pin(async move {
+            assert!(approval.always_allow);
+            answer_approval(
+                &mut Workspace::open(path).unwrap(),
+                &chat,
+                &approval,
+                "always_allow",
+            );
+            Some(true)
+        })
+    });
+    let first = page(
+        broker
+            .clone()
+            .answers(asker, request("development", "one", "okay", true))
+            .await,
+    );
+    assert_eq!(first.state, CallState::Made);
+    let chosen = broker
+        .tool_settings(DEVELOPMENT_CONNECTOR)
+        .unwrap()
+        .remove(0);
+    assert_eq!(chosen.choice, ToolChoice::Allow);
+    assert!(chosen.always_at.is_some());
+
+    let no_prompt = caller(&fixture.chat);
+    let uncertain = page(
+        broker
+            .clone()
+            .answers(
+                no_prompt.clone(),
+                request("development", "one", "lost reply", true),
+            )
+            .await,
+    );
+    assert_eq!(uncertain.state, CallState::NotConfirmed);
+    let denied_without_prompt = page(
+        broker
+            .clone()
+            .answers(
+                no_prompt.clone(),
+                request("development", "one", "new words", true),
+            )
+            .await,
+    );
+    assert_eq!(denied_without_prompt.state, CallState::NotMade);
+    assert_eq!(fixture.sends(), 2);
+
+    let mut confirm = fixture.caller(&fixture.chat);
+    let path = fixture.path.clone();
+    let chat = fixture.chat.clone();
+    confirm.change_approval.as_mut().unwrap().ask = Arc::new(move |approval| {
+        let path = path.clone();
+        let chat = chat.clone();
+        Box::pin(async move {
+            assert_eq!(approval.prior_uncertain_call, Some(uncertain.id));
+            assert!(!approval.always_allow);
+            approve(&mut Workspace::open(path).unwrap(), &chat, &approval);
+            Some(true)
+        })
+    });
+    assert_eq!(
+        page(
+            broker
+                .clone()
+                .answers(
+                    confirm,
+                    request("development", "one", "another wording", true)
+                )
+                .await
+        )
+        .state,
+        CallState::Made
+    );
+    broker
+        .choose_tools(
+            DEVELOPMENT_CONNECTOR,
+            ToolKind::Change,
+            Some(chosen.key),
+            ToolChoice::Block,
+        )
+        .unwrap();
+    let blocked = page(
+        broker
+            .clone()
+            .answers(no_prompt, request("development", "two", "blocked", true))
+            .await,
+    );
+    assert_eq!(blocked.state, CallState::Blocked);
+    assert_eq!(fixture.sends(), 3);
+    assert!(
+        broker.tool_settings(DEVELOPMENT_CONNECTOR).unwrap()[0]
+            .always_at
+            .is_none()
+    );
+}
+
+#[test]
+fn approving_an_earlier_uncertain_result_does_not_cover_a_newer_one() {
+    use ticketd_core::connector_calls::ChangeEnd;
+
+    let fixture = Fixture::new();
+    let review = fixture
+        .broker()
+        .tool_settings(DEVELOPMENT_CONNECTOR)
+        .unwrap()[0]
+        .key
+        .clone();
+    let mut workspace = fixture.workspace();
+    let turn = workspace
+        .chat(&fixture.chat)
+        .unwrap()
+        .active_turn
+        .unwrap()
+        .id;
+    let owner = fixture.owner(&fixture.chat);
+    let invocation = |fingerprint| NewChange {
+        id: Uuid::new_v4(),
+        owner: owner.clone(),
+        turn_id: turn.clone(),
+        participant_id: None,
+        agent_id: None,
+        advice_lead_chat_id: None,
+        connector: DEVELOPMENT_CONNECTOR,
+        tool: "update_note",
+        review: review.clone(),
+        fingerprint: [fingerprint; 32],
+        place: "same note".into(),
+        target: "Same note".into(),
+        again: true,
+    };
+    let first = invocation(1);
+    let waiting = invocation(2);
+    let newer = invocation(3);
+    let unclear = ChangeEnd::NotConfirmed {
+        why: "service did not confirm".into(),
+    };
+    workspace
+        .open_connector_change(&first, false, || true)
+        .unwrap();
+    workspace
+        .finish_connector_change(first.id, &owner, unclear.clone())
+        .unwrap();
+    let start = workspace
+        .open_connector_change(&waiting, false, || true)
+        .unwrap();
+    assert!(
+        matches!(start, ChangeStart::Opened { prior_uncertain: Some(id), .. } if id == first.id)
+    );
+
+    let stale_approval = ConnectorApproval {
+        call_id: waiting.id,
+        asker: "Agent".into(),
+        service: "Development Connector".into(),
+        action: "change the note".into(),
+        place: waiting.place.clone(),
+        before: None,
+        preview: None,
+        exact: "{}".into(),
+        prior_uncertain: true,
+        prior_uncertain_call: Some(first.id),
+        tool_review: Some(review),
+        always_allow: false,
+    };
+    approve(&mut workspace, &fixture.chat, &stale_approval);
+    workspace
+        .open_connector_change(&newer, false, || true)
+        .unwrap();
+    workspace
+        .finish_connector_change(newer.id, &owner, unclear)
+        .unwrap();
+
+    assert!(
+        !workspace
+            .claim_connector_change(&waiting, Some(&stale_approval), || true)
+            .unwrap()
+    );
+    let outcome = workspace
+        .connector_change_result(&owner, waiting.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(outcome.state, CallState::Blocked);
 }

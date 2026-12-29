@@ -2754,6 +2754,11 @@ fn steps_while(
     {
         return vec![Step {
             kind: "run",
+            state: if record.blocked {
+                "blocked"
+            } else {
+                base.state
+            },
             target: record.target.clone(),
             targets: Vec::new(),
             result: record.why.clone(),
@@ -4706,6 +4711,7 @@ mod tests {
         use ticketd_core::connector_calls::{CallStep, DEVELOPMENT_CONNECTOR, STEP_RECORD};
 
         let input = serde_json::to_string(&CallStep {
+            blocked: false,
             connector: DEVELOPMENT_CONNECTOR.into(),
             tool: "read_note".into(),
             target: "Launch checklist".into(),

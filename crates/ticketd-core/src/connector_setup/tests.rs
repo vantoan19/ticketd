@@ -409,3 +409,102 @@ fn browser_grant() -> BrowserGrant {
 }
 
 mod renewal;
+
+#[tokio::test]
+async fn a_replaced_sign_in_keeps_choices_and_fences_stale_reviews() {
+    use crate::connector_calls::{ReviewedConnectorTool, ToolChoice};
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("workspace.sqlite3");
+    let keychain = Arc::new(MemoryKeychain::default());
+    let mut workspace = open(&path, &keychain);
+    workspace
+        .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Riley Hart").await)
+        .unwrap();
+
+    let shape = ReviewedConnectorTool::new(
+        "linear",
+        "list_issues",
+        "List issues",
+        ToolKind::Read,
+        &serde_json::json!({"type": "object"}),
+    );
+    let old = workspace
+        .review_connector_tools("linear", std::slice::from_ref(&shape))
+        .unwrap()
+        .remove(0);
+    workspace
+        .choose_connector_tools(std::slice::from_ref(&old.key), true, ToolChoice::Ask)
+        .unwrap();
+    workspace
+        .complete_plugin_connector_sign_in(
+            checked(begin(&workspace, REPLACEMENT), "Riley Hart").await,
+        )
+        .unwrap();
+
+    let current = workspace
+        .review_connector_tools("linear", std::slice::from_ref(&shape))
+        .unwrap()
+        .remove(0);
+    assert_eq!(current.choice, ToolChoice::Ask);
+    assert_ne!(current.key, old.key);
+    assert_eq!(
+        workspace.connector_tool_choice(&old.key).unwrap(),
+        ToolChoice::Block
+    );
+
+    let new = ReviewedConnectorTool::new(
+        "linear",
+        "get_issue",
+        "Get an issue",
+        ToolKind::Read,
+        &serde_json::json!({}),
+    );
+    let changed = ReviewedConnectorTool::new(
+        "linear",
+        "list_issues",
+        "List issues",
+        ToolKind::Read,
+        &serde_json::json!({"type":"object","required":["limit"]}),
+    );
+    let tools = [changed, new];
+    let pending = workspace.review_connector_tools("linear", &tools).unwrap();
+    assert_eq!(
+        pending
+            .iter()
+            .map(|row| row.review.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("changed"), Some("new")]
+    );
+    let keys = pending.into_iter().map(|row| row.key).collect::<Vec<_>>();
+    workspace
+        .choose_connector_tools(&keys, false, ToolChoice::Allow)
+        .unwrap();
+    assert!(
+        workspace
+            .review_connector_tools("linear", &tools)
+            .unwrap()
+            .iter()
+            .all(|row| row.choice == ToolChoice::Block)
+    );
+    workspace
+        .choose_connector_tools(&keys[..1], true, ToolChoice::Ask)
+        .unwrap();
+    assert_eq!(
+        workspace.connector_tool_choice(&keys[0]).unwrap(),
+        ToolChoice::Ask
+    );
+
+    workspace
+        .disconnect_plugin_connector(PluginConnectorId::Linear)
+        .unwrap();
+    workspace
+        .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Riley Hart").await)
+        .unwrap();
+    let reconnected = workspace
+        .review_connector_tools("linear", &[shape])
+        .unwrap()
+        .remove(0);
+    assert_eq!(reconnected.choice, ToolChoice::Allow);
+    assert!(reconnected.review.is_none());
+}
