@@ -177,7 +177,7 @@ button.chat-files-summary.chat-steps:hover {
   color: var(--foreground);
 }
 .step-detail-box {
-  border-radius: var(--radius-card);
+  border-radius: var(--radius);
   background: var(--surface);
   box-shadow: var(--shadow-border-base);
 }
@@ -195,13 +195,11 @@ button.chat-files-summary.chat-steps:hover {
   outline-offset: 2px;
 }
 .step-detail-head {
-  border-bottom: 1px solid var(--group-hairline);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   color: var(--muted-foreground);
 }
 .step-detail-path {
-  font-family: var(--font-mono);
   color: var(--foreground);
 }
 .web-source-pill {

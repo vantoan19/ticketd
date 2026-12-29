@@ -260,7 +260,7 @@ export const diffstat = (added: number, removed: number) =>
 
 export type StepWords = {
   /**
-   * The row's words in order; `code` ones are targets, shown in mono. A `path` is a
+   * The row's words in order; `code` ones are targets. A `path` is a
    * file or folder (its folder muted, its name in ink); the `command` of a command
    * with no description is one muted line.
    */
@@ -340,6 +340,7 @@ export function commandLine(command: string): string {
 export function stepWords(
   step: ViewStep,
   name: RecordName = () => undefined,
+  chatFolder?: string,
 ): StepWords {
   const state = step.state ?? "done";
   const targets = step.targets ?? [];
@@ -394,7 +395,13 @@ export function stepWords(
     // The harness's own account of the command; opened, the row shows what ran.
     parts = [{ text: step.description }];
   } else if (step.kind === "other" && targets.length === 0) {
-    parts = [{ text: step.target }];
+    parts = [
+      {
+        text: /^[\w.:-]+$/.test(step.target)
+          ? `${verb} ${step.target}`
+          : step.target,
+      },
+    ];
   } else if (step.kind === "run" && step.variant === "script") {
     parts = [
       { text: `${verb} a` },
@@ -473,7 +480,7 @@ export function stepWords(
         ? `Exit ${step.exit_code}`
         : "",
     step.timed_out ? "" : took,
-    step.folder ? `in ${step.folder}` : "",
+    step.folder && step.folder !== chatFolder ? `in ${step.folder}` : "",
     single ? targetLines(single) : "",
   ]
     .filter(Boolean)
