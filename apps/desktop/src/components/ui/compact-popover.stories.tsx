@@ -17,24 +17,22 @@ import { Spinner } from "./spinner";
 function ReportExports() {
   const [result, setResult] = useState("");
   const [running, setRunning] = useState(true);
-  const focus = useCompactPopoverFocus();
+  const { attachTrigger, attachContent, noteLeaving } =
+    useCompactPopoverFocus();
   return (
     <div className="grid h-96 content-end justify-items-start gap-2">
       <span role="status">{result}</span>
       <CompactPopover>
-        <CompactPopoverTrigger asChild ref={focus.attachTrigger}>
+        <CompactPopoverTrigger asChild ref={attachTrigger}>
           <Button variant="outline" size="compact">
             Report exports
           </Button>
         </CompactPopoverTrigger>
-        <CompactPopoverContent
-          ref={focus.attachContent}
-          aria-label="Report exports"
-        >
+        <CompactPopoverContent ref={attachContent} aria-label="Report exports">
           {running && (
             <CompactPopoverGroup label="Working">
               <CompactPopoverRow
-                ref={focus.noteLeaving}
+                ref={noteLeaving}
                 icon={<Spinner size={12} />}
                 title="Quarterly review"
                 detail="Combining the public summary, usage reports and notes into a single PDF"
