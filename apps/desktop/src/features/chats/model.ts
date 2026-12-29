@@ -64,26 +64,26 @@ export function applyChange(
       ],
     };
   }
-  if (change.kind === "text")
-    return {
-      ...snapshot,
-      cursor,
-      items: snapshot.items.map((item) =>
-        item.id === change.item_id && item.kind === "response"
-          ? { ...item, text: item.text + change.text }
-          : item,
-      ),
-    };
-  const known = snapshot.items.some((item) => item.id === change.item.id);
-  return {
-    ...snapshot,
-    cursor,
-    items: known
-      ? snapshot.items.map((item) =>
-          item.id === change.item.id ? change.item : item,
-        )
-      : [...snapshot.items, change.item],
-  };
+  if (change.kind === "text") {
+    for (let i = snapshot.items.length - 1; i >= 0; i--) {
+      const item = snapshot.items[i];
+      if (item && item.id === change.item_id) {
+        if (item.kind !== "response") return { ...snapshot, cursor };
+        const items = snapshot.items.slice();
+        items[i] = { ...item, text: item.text + change.text };
+        return { ...snapshot, cursor, items };
+      }
+    }
+    return { ...snapshot, cursor };
+  }
+  for (let i = snapshot.items.length - 1; i >= 0; i--) {
+    if (snapshot.items[i]?.id === change.item.id) {
+      const items = snapshot.items.slice();
+      items[i] = change.item;
+      return { ...snapshot, cursor, items };
+    }
+  }
+  return { ...snapshot, cursor, items: [...snapshot.items, change.item] };
 }
 
 /**
@@ -505,6 +505,7 @@ const exploring = (step: ViewStep) =>
 
 export function mergeSteps(steps: ViewStep[]): ViewStep[] {
   const rows: ViewStep[] = [];
+  let owned = false;
   for (const step of steps) {
     const last = rows.at(-1);
     const explore =
@@ -525,16 +526,34 @@ export function mergeSteps(steps: ViewStep[]): ViewStep[] {
           Boolean(last.timed_out) === Boolean(step.timed_out)));
     if (!last || !same) {
       rows.push(step);
+      owned = false;
       continue;
     }
     // A merged row opens to its targets, so no one step's output comes with it.
-    const merged: ViewStep = { ...last };
-    if (step.sourceKeys)
-      merged.sourceKeys = [...(last.sourceKeys ?? []), ...step.sourceKeys];
-    delete merged.output;
-    delete merged.full_output;
-    delete merged.result;
-    delete merged.truncated;
+    let merged: ViewStep;
+    if (owned) {
+      merged = last;
+    } else {
+      merged = { ...last };
+      if (last.targets) merged.targets = last.targets.slice();
+      if (last.sourceKeys) merged.sourceKeys = last.sourceKeys.slice();
+      if (last.explored) {
+        merged.explored = {
+          files: last.explored.files.slice(),
+          searches: last.explored.searches.slice(),
+        };
+      }
+      delete merged.output;
+      delete merged.full_output;
+      delete merged.result;
+      delete merged.truncated;
+      rows[rows.length - 1] = merged;
+      owned = true;
+    }
+    if (step.sourceKeys) {
+      if (merged.sourceKeys) merged.sourceKeys.push(...step.sourceKeys);
+      else merged.sourceKeys = step.sourceKeys.slice();
+    }
     if (last.omitted_files || step.omitted_files) {
       merged.omitted_files = {
         count:
@@ -545,34 +564,33 @@ export function mergeSteps(steps: ViewStep[]): ViewStep[] {
               (step.omitted_files?.count ?? 0),
       };
     }
-    const targets = [...(last.targets ?? []), ...(step.targets ?? [])];
-    if (explore) {
-      // What each kind named, so the opened row lists files apart from searches.
-      const kindOf = (each: ViewStep) => ({
-        files: each.kind === "read" ? (each.targets ?? []) : [],
-        searches: each.kind === "search" ? (each.targets ?? []) : [],
-      });
-      const before = last.explored ?? kindOf(last);
-      const next = kindOf(step);
-      rows[rows.length - 1] = {
-        ...merged,
-        targets,
-        no_matches: false,
-        explored: {
-          files: [...before.files, ...next.files],
-          searches: [...before.searches, ...next.searches],
-        },
+    if (explore && !merged.explored) {
+      merged.explored = {
+        files: merged.kind === "read" ? (merged.targets?.slice() ?? []) : [],
+        searches:
+          merged.kind === "search" ? (merged.targets?.slice() ?? []) : [],
       };
+    }
+    if (step.targets && step.targets.length > 0) {
+      if (merged.targets) merged.targets.push(...step.targets);
+      else merged.targets = step.targets.slice();
+    } else if (!merged.targets) {
+      merged.targets = [];
+    }
+    if (explore && merged.explored) {
+      // What each kind named, so the opened row lists files apart from searches.
+      if (step.kind === "read" && step.targets) {
+        merged.explored.files.push(...step.targets);
+      } else if (step.kind === "search" && step.targets) {
+        merged.explored.searches.push(...step.targets);
+      }
+      merged.no_matches = false;
       continue;
     }
-    rows[rows.length - 1] = {
-      ...merged,
-      targets,
-      no_matches: Boolean(last.no_matches && step.no_matches),
-      // Diffstats add up only when every merged step has one.
-      added_lines: sum(last.added_lines, step.added_lines),
-      removed_lines: sum(last.removed_lines, step.removed_lines),
-    };
+    merged.no_matches = Boolean(last.no_matches && step.no_matches);
+    // Diffstats add up only when every merged step has one.
+    merged.added_lines = sum(last.added_lines, step.added_lines);
+    merged.removed_lines = sum(last.removed_lines, step.removed_lines);
   }
   return rows;
 }

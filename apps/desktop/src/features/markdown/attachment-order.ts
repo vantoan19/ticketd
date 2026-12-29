@@ -57,6 +57,9 @@ type FileDestination = { url: string; label: string; image: boolean };
 
 /** The Markdown links and images that can be opened as files, including reference uses. */
 export function markdownFileDestinations(source: string): FileDestination[] {
+  if (!source.includes("![") && !source.includes(ATTACHMENT_LINK_PREFIX)) {
+    return [];
+  }
   const definitions = new Map<string, string>();
   const mentions: (FileDestination & { reference?: string })[] = [];
   const text = (node: Nodes): string => {

@@ -814,8 +814,8 @@ export function RightChatSidebar({
   const tree = treeState ?? localTree;
   const setTree = onTreeStateChange ?? setLocalTree;
   const conversation = useMemo(
-    () => conversationFiles(items, visible),
-    [items, visible],
+    () => conversationFiles(items, open && visible),
+    [items, open, visible],
   );
   const { files, attachments, images, links } = conversation;
   const subAgent = selected ? selectedBranch(branches, selected) : undefined;

@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ReactFlow,
   SelectionMode,
@@ -59,6 +59,33 @@ type NoteData = {
 };
 type NoteNode = Node<NoteData, "note">;
 
+function areNotePropsEqual(
+  prev: NodeProps<NoteNode>,
+  next: NodeProps<NoteNode>,
+): boolean {
+  const a = prev.data;
+  const b = next.data;
+  return (
+    prev.selected === next.selected &&
+    a.note === b.note &&
+    a.selected === b.selected &&
+    a.focused === b.focused &&
+    a.aimed === b.aimed &&
+    a.linked === b.linked &&
+    a.ringed === b.ringed &&
+    a.grip === b.grip &&
+    a.dimmed === b.dimmed &&
+    a.fresh === b.fresh &&
+    a.writer === b.writer &&
+    a.links === b.links &&
+    a.onOpenLink === b.onOpenLink &&
+    a.going === b.going &&
+    a.onOrigin === b.onOrigin &&
+    a.mark === b.mark &&
+    a.onResize === b.onResize
+  );
+}
+
 const Card = memo(function Card({ data }: NodeProps<NoteNode>) {
   const { note, selected, focused, aimed, linked, grip, fresh, writer } = data;
   return (
@@ -98,7 +125,7 @@ const Card = memo(function Card({ data }: NodeProps<NoteNode>) {
       )}
     </div>
   );
-});
+}, areNotePropsEqual);
 
 const NODE_TYPES = { note: Card };
 const NONE: ReadonlySet<string> = new Set();
@@ -223,93 +250,104 @@ export function NoteCanvas({
   const saved = useRef<readonly Note[]>(notes);
   const dragging = useRef<Map<string, NoteChange>>(new Map());
   const zoom = view.z;
-  const resize = (note: Note, down: React.PointerEvent) => {
+  const resizeLatest = useRef({ notes, zoom, onShow, onMoved });
+  useEffect(() => {
+    resizeLatest.current = { notes, zoom, onShow, onMoved };
+  });
+  const resize = useCallback((note: Note, down: React.PointerEvent) => {
     if (down.button) return;
     down.preventDefault();
     down.stopPropagation();
-    const before = notes;
+    const {
+      notes: before,
+      zoom: currentZoom,
+      onShow: show,
+      onMoved: moved,
+    } = resizeLatest.current;
     const at = (event: PointerEvent) => [
       {
         id: note.id,
         width: Math.round(
           Math.min(
             560,
-            Math.max(160, note.width + (event.clientX - down.clientX) / zoom),
+            Math.max(
+              160,
+              note.width + (event.clientX - down.clientX) / currentZoom,
+            ),
           ),
         ),
       },
     ];
-    const move = (event: PointerEvent) => onShow(at(event));
+    const move = (event: PointerEvent) => show(at(event));
     const up = (event: PointerEvent) => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
-      onMoved(at(event), before);
+      moved(at(event), before);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
-  };
-  const nodes = useMemo(
-    () =>
-      notes.map((note): NoteNode => {
-        const selected = selection.has(note.id);
-        const height = heights.get(note.id);
-        const written = writer?.id === note.id ? writer : null;
-        return {
-          id: note.id,
-          type: "note",
-          position: { x: note.x, y: note.y },
-          data: {
-            note,
-            selected,
-            focused: focused === note.id,
-            aimed: aimed.has(note.id) && !aimedGroup,
-            linked: drawing?.to === note.id,
-            ringed: ringed !== null && note.group === ringed,
-            grip: selected && single && !written && mode === "select",
-            dimmed: dimmed.has(note.id),
-            fresh: fresh?.id === note.id ? fresh : null,
-            writer: written,
-            links: links.get(note.id),
-            onOpenLink: mode === "card" ? undefined : onOpenLink,
-            going: Boolean(going?.has(note.id)),
-            onOrigin,
-            mark: marked?.id === note.id ? marked.words : undefined,
-            onResize: resize,
-          },
+  }, []);
+  const nodes = useMemo(() => {
+    const onOpenLinkForMode = mode === "card" ? undefined : onOpenLink;
+    return notes.map((note): NoteNode => {
+      const selected = selection.has(note.id);
+      const height = heights.get(note.id);
+      const written = writer?.id === note.id ? writer : null;
+      return {
+        id: note.id,
+        type: "note",
+        position: { x: note.x, y: note.y },
+        data: {
+          note,
           selected,
-          draggable: mode === "select" && !written,
-          ...(written && { zIndex: 3 }),
-          initialWidth: note.width,
-          initialHeight: estimatedHeight(note),
-          ...(height !== undefined && {
-            measured: { width: note.width, height },
-          }),
-          // Given, so an unmeasured note is still left out while out of sight.
-          handles: [],
-        };
-      }),
-    // `resize` reads this render's notes and zoom, which are dependencies.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      notes,
-      selection,
-      single,
-      focused,
-      aimed,
-      fresh,
-      mode,
-      writer,
-      dimmed,
-      links,
-      heights,
-      zoom,
-      drawing?.to,
-      ringed,
-      aimedGroup,
-      going,
-      marked,
-    ],
-  );
+          focused: focused === note.id,
+          aimed: aimed.has(note.id) && !aimedGroup,
+          linked: drawing?.to === note.id,
+          ringed: ringed !== null && note.group === ringed,
+          grip: selected && single && !written && mode === "select",
+          dimmed: dimmed.has(note.id),
+          fresh: fresh?.id === note.id ? fresh : null,
+          writer: written,
+          links: links.get(note.id),
+          onOpenLink: onOpenLinkForMode,
+          going: Boolean(going?.has(note.id)),
+          onOrigin,
+          mark: marked?.id === note.id ? marked.words : undefined,
+          onResize: resize,
+        },
+        selected,
+        draggable: mode === "select" && !written,
+        ...(written && { zIndex: 3 }),
+        initialWidth: note.width,
+        initialHeight: estimatedHeight(note),
+        ...(height !== undefined && {
+          measured: { width: note.width, height },
+        }),
+        // Given, so an unmeasured note is still left out while out of sight.
+        handles: [],
+      };
+    });
+  }, [
+    notes,
+    selection,
+    single,
+    focused,
+    aimed,
+    fresh,
+    mode,
+    writer,
+    dimmed,
+    links,
+    heights,
+    drawing?.to,
+    ringed,
+    aimedGroup,
+    going,
+    marked,
+    onOpenLink,
+    onOrigin,
+    resize,
+  ]);
 
   const changed = (changes: NodeChange<NoteNode>[]) => {
     const measured: [string, number][] = [];

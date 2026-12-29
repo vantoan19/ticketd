@@ -63,7 +63,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useStatusLine } from "@/components/ui/use-status-line";
-import { useNow } from "@/lib/use-now";
+import { useNowSelector } from "@/lib/use-now";
 import { BoardColumnSkeleton } from "./BoardColumnSkeleton";
 import { BoardQuickLook } from "./BoardQuickLook";
 import { coverAttachment, type CoverImage } from "./board-cover";
@@ -330,6 +330,24 @@ export function TicketBoard({
   const needsReview = new Set(
     conflicts.filter((item) => item.kind === "ticket").map((item) => item.id),
   );
+  const reminders = useTicketReminders();
+  const hasReminders = (reminders?.size ?? 0) > 0;
+  const reminderNow = useNowSelector((now) => (hasReminders ? now : 0));
+  const badge = useInboxBadge();
+  const unreadRefs = useMemo(() => {
+    const refs = new Set<string>();
+    if (!badge) return refs;
+    for (const entry of badge.entries) {
+      if (entry.kind === "activity" && !entry.read && entry.reference) {
+        refs.add(entry.reference);
+      }
+    }
+    return refs;
+  }, [badge]);
+  const isReminderDue = (reference: string) => {
+    const reminder = reminders?.get(reference);
+    return Boolean(reminder && Date.parse(reminder) <= reminderNow);
+  };
   const [folded, setFolded] = useState<ReadonlySet<string>>(
     () => new Set(FOLDED_BY_DEFAULT),
   );
@@ -736,6 +754,8 @@ export function TicketBoard({
                   selected={workspace.selected === ticket.reference}
                   dragging={drag?.ticket.reference === ticket.reference}
                   needsReview={needsReview.has(ticket.id)}
+                  unread={unreadRefs.has(ticket.reference)}
+                  reminderDue={isReminderDue(ticket.reference)}
                   prAttention={pullRequestAttention.get(ticket.reference)}
                   pending={statusAction.pending.has(ticket.reference)}
                   failure={statusAction.failures[ticket.reference]}
@@ -1027,6 +1047,8 @@ export function TicketBoard({
               selected={false}
               dragging={false}
               needsReview={needsReview.has(drag.ticket.id)}
+              unread={unreadRefs.has(drag.ticket.reference)}
+              reminderDue={isReminderDue(drag.ticket.reference)}
               prAttention={pullRequestAttention.get(drag.ticket.reference)}
               pending={false}
               failure={undefined}
@@ -1064,6 +1086,8 @@ export function TicketBoard({
                   selected={false}
                   dragging={false}
                   needsReview={needsReview.has(ticket.id)}
+                  unread={unreadRefs.has(ticket.reference)}
+                  reminderDue={isReminderDue(ticket.reference)}
                   prAttention={pullRequestAttention.get(ticket.reference)}
                   pending={statusAction.pending.has(ticket.reference)}
                   failure={statusAction.failures[ticket.reference]}
@@ -1239,6 +1263,8 @@ const BoardCard = memo(function BoardCard({
   selected,
   dragging,
   needsReview,
+  unread,
+  reminderDue,
   prAttention,
   pending,
   failure,
@@ -1260,6 +1286,8 @@ const BoardCard = memo(function BoardCard({
   selected: boolean;
   dragging: boolean;
   needsReview: boolean;
+  unread: boolean;
+  reminderDue: boolean;
   prAttention: PullRequestAttention | undefined;
   /** Its status change is saving. */
   pending: boolean;
@@ -1289,11 +1317,7 @@ const BoardCard = memo(function BoardCard({
     fresh && !copy && smooth.duration > 0 ? cardEntrance(smooth) : null,
   );
   const [entered, setEntered] = useState(false);
-  const reminders = useTicketReminders();
-  const badge = useInboxBadge();
-  const now = useNow();
-  const reminder = reminders?.get(ticket.reference);
-  const due = reminder && Date.parse(reminder) <= now;
+  const due = reminderDue;
   // Read the full attention context only when no host digest is supplied.
   const chats =
     agents === undefined
@@ -1325,12 +1349,6 @@ const BoardCard = memo(function BoardCard({
           ? "Ready for review"
           : "";
   const state = readiness(ticket);
-  const unread = badge?.entries.some(
-    (entry) =>
-      entry.reference === ticket.reference &&
-      entry.kind === "activity" &&
-      !entry.read,
-  );
   const cover = "cover_image" in ticket ? ticket.cover_image : null;
   const [looking, setLooking] = useState(false);
   const { tagsFor, primaryHasIcons } = useContext(BoardTagDisplay);
