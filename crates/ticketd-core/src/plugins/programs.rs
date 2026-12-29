@@ -202,7 +202,7 @@ impl Program {
                     wait,
                 })
             }
-            _ if !pending.sent.load(Ordering::Acquire) => Err(Fault::NotSent(
+            _ if pending.cancel_before_write() => Err(Fault::NotSent(
                 "The program or call permission changed before sending.".into(),
             )),
             _ => Err(Fault::NoAnswer),
