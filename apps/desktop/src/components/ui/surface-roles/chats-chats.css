@@ -1164,12 +1164,15 @@ button.chat-steps:hover .chat-step-command {
   font: inherit;
   outline: none;
 }
-.chat-question-asker,
-.chat-question-progress,
-[data-request="question"] .chat-request-reason {
+.chat-question-asker {
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+.chat-question-progress {
+  color: var(--muted-foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
 }
 .chat-question-asker .ui-record-link {
   font-size: inherit;
