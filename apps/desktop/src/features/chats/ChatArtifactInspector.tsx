@@ -1022,6 +1022,17 @@ export function ChatArtifactInspector({
           </IconButton>
         </div>
       )}
+      {showFloatingComposer && !quickLook && (
+        <div className="inspect-floating-dock">
+          <OverlayBoundary element={inspectorRoot}>
+            <FloatingComposerPill
+              key={chat.id}
+              snapshot={snapshot}
+              bridgeStore={composerBridge}
+            />
+          </OverlayBoundary>
+        </div>
+      )}
       {!quickLook && (hasReviewBar || footer) && (
         <div className="inspect-footer">
           {hasReviewBar && (
@@ -1032,17 +1043,6 @@ export function ChatArtifactInspector({
             />
           )}
           {footer}
-        </div>
-      )}
-      {showFloatingComposer && !quickLook && (
-        <div className="inspect-floating-dock">
-          <OverlayBoundary element={inspectorRoot}>
-            <FloatingComposerPill
-              key={chat.id}
-              snapshot={snapshot}
-              bridgeStore={composerBridge}
-            />
-          </OverlayBoundary>
         </div>
       )}
     </dialog>

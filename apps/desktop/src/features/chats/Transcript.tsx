@@ -1384,6 +1384,9 @@ export const StepRow = memo(function StepRow({
       type="button"
       className="chat-steps"
       data-step-row=""
+      data-step-account={
+        running && step.kind === "run" && step.description ? "" : undefined
+      }
       data-step-failed={step.state === "failed" ? "" : undefined}
       {...anchor}
       data-chat-search={step.sourceKeys?.[0]}
@@ -1836,7 +1839,7 @@ function StretchView({
       ))}
     </ReadingContext>
   );
-  return (
+  const view = (
     <div ref={part} className="chat-stretch">
       {!bare && (
         <button
@@ -1888,11 +1891,18 @@ function StretchView({
         ))}
       {foldingLive && (
         <div className="chat-turn-rows chat-current-steps">
-          {beforeCurrent}
           {stretch.rows.slice(current).map(renderRow)}
         </div>
       )}
     </div>
+  );
+  return foldingLive && beforeCurrent ? (
+    <>
+      {beforeCurrent}
+      {view}
+    </>
+  ) : (
+    view
   );
 }
 

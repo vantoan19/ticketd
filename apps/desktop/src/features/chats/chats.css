@@ -1002,6 +1002,14 @@
   margin-block-start: -6px;
   margin-inline-start: -6px;
 }
+/* A one-line action bar for an older answer can use the turn break. If
+   zoom or a narrow pane wraps the controls, its extra lines still take space. */
+@media (pointer: fine) {
+  .chat-turn-unit:has(+ :is(.chat-part, .chat-turn-unit))
+    > .turn-actions-bar[data-quiet] {
+    margin-block-end: -30px;
+  }
+}
 .turn-actions-bar > .ui-button.ui-button-compact-caption {
   padding-inline: 8px;
 }
@@ -1269,6 +1277,38 @@
 }
 .chat-stretch-row {
   align-self: flex-start;
+}
+/* Keep the live work line on the same rhythm as a finished work summary. */
+.chat-turnpart:not([data-fold]) > .chat-turn-rows > .chat-stretch:first-child {
+  margin-block-start: -4px;
+}
+@media (pointer: fine) {
+  .chat-stretch
+    > .chat-turn-rows:not([data-step-group])
+    > [data-step-row]:not([aria-expanded="true"]) {
+    align-items: center;
+    min-height: var(--text-conversation-line);
+    padding-block: 0;
+  }
+  .chat-stretch
+    > .chat-turn-rows:not([data-step-group], .chat-current-steps):has(
+      [data-step-row]:not([data-running])
+    )
+    > [data-step-row][data-running] {
+    margin-block-start: 10px;
+  }
+  [data-step-account][aria-expanded="false"] .chat-step-words {
+    display: flex;
+    white-space: nowrap;
+  }
+  [data-step-account][aria-expanded="false"] .chat-step-verb {
+    min-width: 0;
+  }
+  [data-step-account][aria-expanded="false"] .ui-shimmer {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 .chat-current-steps {
   margin-block-start: 10px;
@@ -4995,6 +5035,13 @@ button.web-source-pill {
   color: var(--icon-foreground);
 }
 
+.chat-stretch + .chat-turn-response {
+  margin-block-start: 12px;
+}
+.chat-turn-response + .chat-subagent-group,
+.chat-subagent-group + .chat-stretch {
+  margin-block-start: 16px;
+}
 .chat-turn-response + :is(.chat-subagent-row, .chat-subagent-crowd) {
   margin-top: 8px;
 }
