@@ -84,3 +84,6 @@ fn process(
         Err(error) => AppReply::error(error.kind().code(), error.to_string()),
     }
 }
+
+#[cfg(test)]
+mod tests;
