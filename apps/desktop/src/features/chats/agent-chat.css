@@ -513,19 +513,31 @@
   font-size: var(--text-entry);
   font-weight: 400;
   line-height: var(--text-entry-line);
+  letter-spacing: var(--text-hero-tracking);
 }
-.agent-intro > p,
+.agent-intro > p {
+  color: var(--muted-foreground);
+  font-size: var(--text-conversation);
+  line-height: var(--text-conversation-line);
+}
 .agent-starts > p {
   color: var(--muted-foreground);
   font-size: var(--text-row);
   line-height: var(--text-row-line);
 }
 .agent-starts {
-  gap: 6px;
+  gap: 0;
   margin-block-start: 20px;
 }
+.agent-starts > p {
+  margin-block-end: 4px;
+}
 .agent-starts > [data-slot="button"] {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 36px;
   padding-inline: 0 8px;
+  gap: 10px;
   font-size: var(--text-row);
   line-height: var(--text-row-line);
 }

@@ -44,7 +44,7 @@ export function AgentHomeStarts({
           key={idea.label}
           type="button"
           variant="ghost-foreground"
-          size="compact"
+          size="control"
           disabled={disabled}
           onClick={() => onStart(idea.prompt)}
         >
