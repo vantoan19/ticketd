@@ -1451,6 +1451,22 @@ impl ChatHost {
         .await
     }
 
+    /// Ask the person in the caller's Chat. Dropping the command's wait does not
+    /// close the question. Only the desktop's existing answer path can answer it.
+    pub async fn ask_connector_approval(
+        &self,
+        admission: crate::CallerAdmission,
+        approval: ticketd_core::connector_calls::ConnectorApproval,
+    ) -> Result<crate::ApprovalDecision, HostError> {
+        let chat_id = admission.identity().chat_id.clone();
+        self.ask(&chat_id, |reply| Command::AskConnectorApproval {
+            admission,
+            approval,
+            reply,
+        })
+        .await
+    }
+
     pub async fn respond(
         &self,
         chat_id: &str,

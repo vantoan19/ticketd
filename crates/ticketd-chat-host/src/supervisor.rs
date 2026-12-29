@@ -20,6 +20,8 @@ use link_context::MAX_PENDING_CONTEXTS;
 use link_context::{ContextRefreshScope, LinkContext, SessionContext};
 use sub_agents::lost_work_note;
 
+mod questions;
+
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::{Future, pending};
 use std::path::{Path, PathBuf};
@@ -168,6 +170,11 @@ pub(crate) enum Command {
         message_id: String,
         transfer_id: String,
         reply: Reply<bool>,
+    },
+    AskConnectorApproval {
+        admission: crate::CallerAdmission,
+        approval: ticketd_core::connector_calls::ConnectorApproval,
+        reply: Reply<ApprovalDecision>,
     },
     Respond {
         interaction_id: String,
@@ -495,8 +502,7 @@ struct ActiveTurn {
 }
 
 struct LiveRequest {
-    generation: RuntimeGeneration,
-    request: NativeRequestId,
+    from: questions::RequestSource,
     /// The turn it arrived in; `None` for a sub-agent's, which no turn ends.
     turn_id: Option<String>,
     /// The sub-agent that asked, as the Chat stores it.
@@ -1231,6 +1237,10 @@ impl Supervisor {
                 let _ = reply.send(Err(superseded()));
                 None
             }
+            Command::AskConnectorApproval { reply, .. } => {
+                let _ = reply.send(Err(superseded()));
+                None
+            }
             Command::SendUnattended { reply, .. } => {
                 let _ = reply.send(Err(superseded()));
                 None
@@ -1447,11 +1457,19 @@ impl Supervisor {
             } => {
                 let _ = reply.send(self.confirm_queue_edit(message_id, transfer_id).await);
             }
+            Command::AskConnectorApproval {
+                admission,
+                approval,
+                reply,
+            } => {
+                self.ask_connector_approval(admission, approval, reply)
+                    .await;
+            }
             Command::Respond {
                 interaction_id,
                 answer,
                 reply,
-            } => self.respond(interaction_id, answer, reply),
+            } => self.respond(interaction_id, answer, reply).await,
             Command::Resume { mode, reply } => self.resume(mode, reply).await,
             Command::Resend { message_id, reply } => {
                 let _ = reply.send(self.request_resend(message_id).await);
@@ -2391,6 +2409,7 @@ impl Supervisor {
     }
 
     async fn stop_requested(&mut self, write_in_progress: bool) -> Result<(), HostError> {
+        self.expire_part_questions();
         self.continue_state.cancel();
         self.clear_continue_at_if_set().await;
         // A claimed write may add input after an otherwise empty queue is inspected.
@@ -2450,6 +2469,7 @@ impl Supervisor {
         let gone: Vec<String> = self
             .interactions
             .iter()
+            .filter(|(_, live)| live.from.is_harness())
             .filter(|(_, live)| match (&live.owner, native) {
                 (ChatOwner::Main, _) => false,
                 (ChatOwner::SubAgent { .. }, None) => true,
@@ -2617,68 +2637,6 @@ impl Supervisor {
             // each to stop too, after the turn, in one order.
             let _ = timeout(CLOSE_TIMEOUT, handle.interrupt_sub_agents(generation)).await;
             background_tasks::ask_task_stops(&handle, generation, &done, tasks).await;
-        });
-    }
-
-    /// Only a request in the live registry, issued by the current runtime and not yet
-    /// answered, can receive an answer.
-    fn respond(&mut self, interaction_id: String, answer: InteractionAnswer, reply: Reply<()>) {
-        let current = self.runtime.as_ref().map(|runtime| runtime.generation);
-        let live = self
-            .interactions
-            .get_mut(&interaction_id)
-            .filter(|live| Some(live.generation) == current && live.answering.is_none());
-        let (Some(live), Some(runtime)) = (live, &self.runtime) else {
-            let _ = reply.send(Err(HostError::InteractionExpired));
-            return;
-        };
-        // The harness still holds the native request if it refuses a mismatched answer.
-        if matches!(live.kind, InteractionKind::NativeApproval { .. })
-            && !matches!(answer, InteractionAnswer::NativeApproval(_))
-        {
-            let _ = reply.send(Err(HostError::InteractionExpired));
-            return;
-        }
-        let response = match &answer {
-            InteractionAnswer::Approval(ApprovalDecision::Allow) => "allow".to_owned(),
-            InteractionAnswer::Approval(ApprovalDecision::AllowForSession) => {
-                "allow for session".to_owned()
-            }
-            InteractionAnswer::Approval(ApprovalDecision::Deny) => "deny".to_owned(),
-            InteractionAnswer::NativeApproval(id) => {
-                let InteractionKind::NativeApproval { options, .. } = &live.kind else {
-                    let _ = reply.send(Err(HostError::InteractionExpired));
-                    return;
-                };
-                let Some(option) = options.iter().find(|option| option.id == *id) else {
-                    let _ = reply.send(Err(HostError::InteractionExpired));
-                    return;
-                };
-                format!("choice:{}", option.label)
-            }
-            InteractionAnswer::Answers(answers) => answers
-                .iter()
-                .map(|answer| answer.values.join(", "))
-                .collect::<Vec<_>>()
-                .join("\n"),
-        };
-        live.answering = Some(response.clone());
-        let request = InteractionResponse {
-            generation: live.generation,
-            request: live.request.clone(),
-            answer,
-        };
-        let (handle, done) = (runtime.handle.clone(), self.done.clone());
-        tokio::spawn(async move {
-            let outcome = timeout(HARNESS_CALL_TIMEOUT, handle.respond(request))
-                .await
-                .unwrap_or(RespondOutcome::UnknownAfterLoss);
-            let _ = done.send(Done::Responded {
-                interaction_id,
-                response,
-                outcome,
-                reply,
-            });
         });
     }
 
@@ -3136,6 +3094,12 @@ impl Supervisor {
     /// Stops the owned runtime with bounded cleanup and records that contact ended.
     /// Returns why cleanup could not be confirmed, if it could not.
     async fn stop_runtime(&mut self, why: StopReason) -> Option<String> {
+        if matches!(
+            why,
+            StopReason::Quit | StopReason::Trashed | StopReason::TurnedOff | StopReason::Restore
+        ) {
+            self.expire_part_questions();
+        }
         self.stop_runtime_inner(why, false).await
     }
 
@@ -3394,7 +3358,7 @@ impl Supervisor {
         self.turn_evidence = None;
         self.unconfirmed_deadline = None;
         self.links.runtime_gone();
-        self.interactions.clear();
+        self.interactions.retain(|_, live| !live.from.is_harness());
         self.sub_agents.reset();
         self.text.clear();
         self.pending_tools.clear();
@@ -5617,87 +5581,6 @@ impl Supervisor {
         if !observations.is_empty() {
             self.record(observations);
         }
-    }
-
-    fn on_interaction(
-        &mut self,
-        run: &str,
-        generation: RuntimeGeneration,
-        request: InteractionRequest,
-        mut observations: Vec<ChatObservation>,
-    ) {
-        // A sub-agent's request belongs to the sub-agent, not to the turn that happens to
-        // be running: it needs no turn, and no turn's end takes it away.
-        let (turn_id, owner) = match request.owner {
-            Some(owner) => (None, ChatOwner::SubAgent { native_id: owner.0 }),
-            None => {
-                let native_turn = request
-                    .turn
-                    .or_else(|| self.active.as_ref().map(|active| active.native.clone()));
-                let Some(turn_id) =
-                    native_turn.and_then(|turn| self.turn(&turn, &mut observations))
-                else {
-                    // It cannot be recorded, so it cannot be offered; it stays unanswered.
-                    self.notice(
-                        "The harness asked something outside a turn; it was not answered."
-                            .to_owned(),
-                    );
-                    return;
-                };
-                (Some(turn_id), ChatOwner::Main)
-            }
-        };
-        let interaction_id = format!("{run}:request:{}", request.request.0);
-        let (kind, prompt, reason) = match &request.kind {
-            InteractionKind::Approval {
-                description,
-                reason,
-                ..
-            }
-            | InteractionKind::NativeApproval {
-                description,
-                reason,
-                ..
-            } => (
-                ChatInteractionKind::Approval,
-                description.clone(),
-                reason.clone(),
-            ),
-            InteractionKind::Question { questions } => (
-                ChatInteractionKind::Question,
-                questions
-                    .iter()
-                    .map(|question| question.prompt.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                None,
-            ),
-        };
-        observations.push(ChatObservation::InteractionRequested {
-            interaction_id: interaction_id.clone(),
-            turn_id: turn_id.clone(),
-            owner: owner.clone(),
-            kind,
-            native_request_id: Some(request.request.0.clone()),
-            prompt,
-            reason,
-            tool_id: request
-                .item
-                .as_ref()
-                .map(|item| format!("{run}:{}", item.0)),
-        });
-        self.record(observations);
-        self.interactions.insert(
-            interaction_id,
-            LiveRequest {
-                generation,
-                request: request.request,
-                turn_id,
-                owner,
-                kind: request.kind,
-                answering: None,
-            },
-        );
     }
 
     // ------------------------------------------------------------------
@@ -8945,8 +8828,10 @@ mod tests {
         supervisor.interactions.insert(
             "ask".to_owned(),
             LiveRequest {
-                generation,
-                request: NativeRequestId::new("ask"),
+                from: questions::RequestSource::Harness {
+                    generation,
+                    request: NativeRequestId::new("ask"),
+                },
                 turn_id: None,
                 owner: ChatOwner::SubAgent {
                     native_id: "child".to_owned(),
@@ -9149,8 +9034,10 @@ mod tests {
             supervisor.interactions.insert(
                 id.to_owned(),
                 LiveRequest {
-                    generation,
-                    request: NativeRequestId::new(id),
+                    from: questions::RequestSource::Harness {
+                        generation,
+                        request: NativeRequestId::new(id),
+                    },
                     turn_id: None,
                     owner: ChatOwner::SubAgent {
                         native_id: "child".to_owned(),

@@ -64,6 +64,7 @@ impl ReadServer for SlowService {
 
 fn admission(chat: &str) -> ReadAdmission {
     ReadAdmission {
+        change_approval: None,
         caller: ReadCaller {
             chat_id: chat.to_owned(),
             participant_id: None,
