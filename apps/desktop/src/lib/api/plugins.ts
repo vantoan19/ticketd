@@ -6,35 +6,39 @@ import { connectorCallSummarySchema } from "@/lib/api/connector-call";
 import { lazySchema } from "@/lib/api/lazy-schema";
 
 const connectorSchema = lazySchema(() =>
-  z.object({
-    id: z.enum(["github", "linear", "notion", "development"]),
-    name: z.string(),
-    description: z.string(),
-    host: z.string().nullable(),
-    opens: z.string(),
-    reads: z.string(),
-    asks: z.string(),
-    sign_in: z.enum([
-      "github_cli",
-      "api_key",
-      "browser_or_api_key",
-      "browser",
-      "none_required",
-    ]),
-    uses_browser: z.boolean(),
-    last_used_at: z.string().optional(),
-    status: z.enum([
-      "disconnected",
-      "connected",
-      "session_only",
-      "sign_in_again",
-      "keychain_locked",
-      "unavailable",
-    ]),
-    account: z
-      .object({ name: z.string(), details: z.string().nullable() })
-      .nullable(),
-  }),
+  z
+    .object({
+      id: z.enum(["github", "linear", "notion", "atlassian", "development"]),
+      name: z.string(),
+      description: z.string(),
+      host: z.string().nullable(),
+      opens: z.string(),
+      reads: z.string(),
+      asks: z.string(),
+      sign_in: z.enum([
+        "github_cli",
+        "api_key",
+        "browser_or_api_key",
+        "browser",
+        "none_required",
+      ]),
+      uses_browser: z.boolean(),
+      last_used_at: z.string().optional(),
+      status: z.enum([
+        "disconnected",
+        "connected",
+        "session_only",
+        "sign_in_again",
+        "keychain_locked",
+        "unavailable",
+      ]),
+      account: z
+        .object({ name: z.string(), details: z.string().nullable() })
+        .nullable(),
+    })
+    .transform(({ last_used_at, ...connector }): PluginConnector =>
+      last_used_at === undefined ? connector : { ...connector, last_used_at },
+    ),
 );
 
 const browserPromptSchema = lazySchema(() =>
@@ -42,6 +46,18 @@ const browserPromptSchema = lazySchema(() =>
 );
 
 const connectorsSchema = lazySchema(() => z.array(connectorSchema));
+
+const linearSourcesSchema = lazySchema(() =>
+  z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      account: z.string(),
+      revision: z.string(),
+    }),
+  ),
+);
+export type LinearSourceChoice = z.infer<typeof linearSourcesSchema>[number];
 
 const toolSettingsSchema = lazySchema(() =>
   z.array(
@@ -107,6 +123,21 @@ export const pluginsClient = {
   },
   async list(): Promise<PluginConnector[]> {
     return connectorsSchema.parse(await invoke("list_plugin_connectors"));
+  },
+  async linearSourceSignIns(): Promise<LinearSourceChoice[]> {
+    return linearSourcesSchema.parse(
+      await invoke("list_linear_source_sign_ins"),
+    );
+  },
+  async shareLinearSourceSignIn(
+    source: LinearSourceChoice,
+  ): Promise<PluginConnector> {
+    return connectorSchema.parse(
+      await invoke("share_linear_source_sign_in", {
+        sourceId: source.id,
+        revision: source.revision,
+      }),
+    );
   },
   async recentCalls(
     connectorId: PluginConnector["id"],

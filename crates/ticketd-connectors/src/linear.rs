@@ -2,7 +2,8 @@ use reqwest::{Client, StatusCode, header};
 use serde::Deserialize;
 use serde_json::json;
 use ticketd_core::connector_setup::{
-    BrowserGrant, BrowserSignInError, CheckedConnectorSignIn, PendingBrowserSignIn,
+    BrowserGrant, BrowserSignInError, CheckedConnectorSignIn, CheckedLinearSourceSignIn,
+    LINEAR_CHANGES, LINEAR_MCP_ADDRESS as MCP, PendingBrowserSignIn, PendingLinearSourceSignIn,
     PluginConnectorId, validate_pasted_api_key,
 };
 
@@ -10,7 +11,6 @@ use crate::{Account, BrowserSignIn, Server, SignIn, SignInError, ToolKind, ToolS
 use setup_mcp::{DEADLINE, http_error, http_request_error, setup_client};
 pub(crate) use setup_mcp::{RESPONSE_LIMIT, TOOL_COUNT_LIMIT, TOOL_PAGE_LIMIT};
 
-const MCP: &str = "https://mcp.linear.app/mcp";
 const GRAPHQL: &str = "https://api.linear.app/graphql";
 /// Linear's connector uses the services' published endpoints. Alternate
 /// addresses are available only to the loopback protocol tests.
@@ -28,6 +28,15 @@ impl Server for Linear {
 }
 
 impl Linear {
+    pub async fn check_source_sign_in(
+        &self,
+        pending: PendingLinearSourceSignIn,
+    ) -> Result<CheckedLinearSourceSignIn, ticketd_core::Error> {
+        pending
+            .check(self, |server, key| Box::pin(server.sign_in(key)))
+            .await
+    }
+
     pub async fn prepare_browser(&self) -> Result<BrowserSignIn, BrowserSignInError> {
         // No Client ID Metadata Document has been published for ticketd.
         BrowserSignIn::prepare(MCP, None).await
@@ -73,7 +82,10 @@ async fn discover(
             Some(if crate::reads::linear::is_reviewed_tool(name) {
                 ToolKind::Read
             } else {
-                ToolKind::Change
+                LINEAR_CHANGES
+                    .iter()
+                    .find(|tool| tool.wire == name)
+                    .map_or(ToolKind::Change, |tool| tool.kind)
             })
         })
     })

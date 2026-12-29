@@ -2160,7 +2160,13 @@ test("a saved connector result still belongs to its original reply when it finis
         turn_id: "t1",
         state: "complete",
       },
-      { id: "u2", at, kind: "user", text: "Another request" },
+      {
+        id: "u2",
+        at,
+        kind: "user",
+        text: "Another request",
+        delivery: "delivered",
+      },
       {
         id: "a2",
         at,

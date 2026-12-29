@@ -989,6 +989,23 @@ impl ExtensionRegistry {
             .collect())
     }
 
+    /// Pin the approved bundled program for a local sign-in check or commit.
+    pub(crate) fn lock_bundled_source(
+        &self,
+        provider: &str,
+    ) -> Result<Option<(File, String)>, SourceError> {
+        let guard = approval_lock(&self.store, false)?;
+        let record = match self.read_record(provider) {
+            Ok(record) => record,
+            Err(SourceError::UnknownProvider(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if !record.launch.is_bundled() || record.launch.verify_trust().is_err() {
+            return Ok(None);
+        }
+        Ok(Some((guard, record.launch.approval_revision()?)))
+    }
+
     /// Every registered extension and whether it still matches what was approved.
     /// An installed folder is hashed, so this reads its files.
     pub fn states(&self) -> Result<Vec<ExtensionState>, SourceError> {

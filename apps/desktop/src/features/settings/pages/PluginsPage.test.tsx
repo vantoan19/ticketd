@@ -372,6 +372,42 @@ test("Notion shows browser consent and the verified workspace without offering a
   ).toBeTruthy();
 });
 
+test("Jira and Confluence use one site-scoped sign-in and explain organization denial", async () => {
+  const atlassian = {
+    ...notion,
+    id: "atlassian",
+    name: "Jira and Confluence",
+    opens: "Everything you can open on the sites you select at Atlassian.",
+  };
+  vi.mocked(invoke)
+    .mockResolvedValueOnce([atlassian])
+    .mockResolvedValueOnce({ ...browserAttempt, host: "mcp.atlassian.com" })
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce({
+      code: "atlassian_admin_approval",
+      message: "planted-provider-secret",
+    });
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Connect Jira and Confluence" }),
+  );
+  expect(screen.getByText(/sites you select at Atlassian/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Use your browser" }));
+  expect(await screen.findByText("mcp.atlassian.com")).toBeTruthy();
+  expect(invoke).toHaveBeenLastCalledWith("prepare_plugin_connector_browser", {
+    connectorId: "atlassian",
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Continue in browser" }));
+  expect(
+    await screen.findByText(
+      "Ask an Atlassian administrator to allow ticketd for your organization.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Use an API key" })).toBeNull();
+  expect(screen.queryByText(/planted-provider-secret/)).toBeNull();
+});
+
 test.each(["denied", "cancelled"])(
   "a browser sign-in that is %s leaves the connector disconnected",
   async (outcome) => {

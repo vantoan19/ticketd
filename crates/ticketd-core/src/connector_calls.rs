@@ -3,7 +3,9 @@
 pub(crate) mod automation;
 pub(crate) mod changes;
 mod history;
-pub use automation::{AutomationConnectorChoice, AutomationConnectorEffect};
+pub use automation::{
+    AutomationConnectorChoice, AutomationConnectorEffect, AutomationConnectorRequest,
+};
 pub(crate) mod policy;
 pub use changes::{
     ChangeEnd, ChangeOwner, ChangeRecord, ChangeStart, ConnectorApproval, ConnectorApprovalPreview,
@@ -67,6 +69,7 @@ pub(crate) const STORAGE: Storage = Storage {
         policy::MIGRATION,
         history::MIGRATION,
         automation::MIGRATION,
+        automation::REQUESTS_MIGRATION,
     ],
 };
 

@@ -1736,6 +1736,41 @@ struct ConfiguredSource {
     github_integration: bool,
 }
 
+/// The saved authorization and settings used when checking a shared Linear key.
+#[derive(PartialEq, Eq)]
+pub(crate) struct LinearSourceSignIn {
+    pub(crate) source: SavedSource,
+    pub(crate) revision: String,
+    pub(crate) site: String,
+    pub(crate) account_id: String,
+    pub(crate) reference: uuid::Uuid,
+}
+
+pub(crate) fn linear_source_sign_ins(
+    db: &Connection,
+    id: Option<&str>,
+) -> Result<Vec<LinearSourceSignIn>, Error> {
+    let sources = match id {
+        Some(id) => configured_source(db, id)?.into_iter().collect(),
+        None => configured_sources(db)?,
+    };
+    Ok(sources
+        .into_iter()
+        .filter_map(|source| {
+            if source.saved.provider != "linear" {
+                return None;
+            }
+            Some(LinearSourceSignIn {
+                source: source.saved,
+                revision: source.revision,
+                site: source.site,
+                account_id: source.account_key,
+                reference: *source.credentials.get("api_key")?,
+            })
+        })
+        .collect())
+}
+
 impl ConfiguredSource {
     fn bind(&self, engine: &Engine) -> Engine {
         let config = if self.github_integration {

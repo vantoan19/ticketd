@@ -301,8 +301,14 @@ export function SettingsView({
           void refreshGithubReadiness?.(false);
         }}
       />
-      {selected === "plugins" && (
-        <PluginsPage onOpenSourceControl={() => onSelect?.("source-control")} />
+      {(selected === "plugins" || selected === "plugin-linear") && (
+        <PluginsPage
+          key={selected}
+          initialLinear={selected === "plugin-linear"}
+          onBackToPlugins={() => onSelect?.("plugins")}
+          onOpenTicketSources={() => onSelect?.("ticket-sources")}
+          onOpenSourceControl={() => onSelect?.("source-control")}
+        />
       )}
       {selected === "ticket-sources" && (
         <SourcesPage

@@ -4,13 +4,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Poll;
 
-use futures::stream::BoxStream;
+use futures::stream::{BoxStream, StreamExt};
 use reqwest::{
     Client,
     header::{HeaderName, HeaderValue},
 };
 use rmcp::{
-    model::{ClientJsonRpcMessage, ClientRequest},
+    model::{
+        ClientJsonRpcMessage, ClientRequest, ServerJsonRpcMessage, ServerNotification,
+        ServerRequest,
+    },
     transport::streamable_http_client::{
         SseError, StreamableHttpClient, StreamableHttpError, StreamableHttpPostResponse,
         StreamableHttpResponseLimits,
@@ -19,7 +22,7 @@ use rmcp::{
 use sse_stream::Sse;
 use ticketd_core::connector_setup::ConnectorCredentials;
 
-use super::super::{Input, ReadError, ReadPermit, changed_tool, linear::credential_error};
+use super::super::{Input, ReadError, ReadPermit, changed_tool, remote::mcp::credential_error};
 
 type Headers = HashMap<HeaderName, HeaderValue>;
 type HttpError = StreamableHttpError<reqwest::Error>;
@@ -35,6 +38,34 @@ pub(in crate::reads) struct GuardedClient {
 }
 
 impl GuardedClient {
+    // Observe notifications and unsupported callbacks before rmcp can deliver
+    // a following Complete result to the caller on a different task.
+    fn observe_stream(
+        &self,
+        stream: BoxStream<'static, Result<Sse, SseError>>,
+    ) -> BoxStream<'static, Result<Sse, SseError>> {
+        #[derive(serde::Deserialize)]
+        struct RpcEnvelope<'a> {
+            #[serde(borrow)]
+            method: Option<std::borrow::Cow<'a, str>>,
+            id: Option<serde::de::IgnoredAny>,
+        }
+        let changed = self.inventory_changed.clone();
+        stream
+            .inspect(move |event| {
+                if let Ok(event) = event
+                    && let Some(data) = &event.data
+                    && let Ok(message) = serde_json::from_str::<RpcEnvelope<'_>>(data)
+                    && let Some(method) = message.method
+                    && (method == "notifications/tools/list_changed"
+                        || (message.id.is_some() && method != "ping"))
+                {
+                    changed.store(true, Ordering::Release);
+                }
+            })
+            .boxed()
+    }
+
     async fn send<T>(
         &self,
         call: Option<&rmcp::model::CallToolRequestParams>,
@@ -122,18 +153,45 @@ impl StreamableHttpClient for GuardedClient {
             },
             _ => None,
         };
-        self.send(
-            call.as_ref(),
-            self.client.post_message_with_response_limits(
-                uri,
-                message,
-                session_id,
-                auth_header,
-                headers,
-                limits,
+        let response = self
+            .send(
+                call.as_ref(),
+                self.client.post_message_with_response_limits(
+                    uri,
+                    message,
+                    session_id,
+                    auth_header,
+                    headers,
+                    limits,
+                ),
+            )
+            .await?;
+        match response {
+            StreamableHttpPostResponse::Sse(stream, session) => Ok(
+                StreamableHttpPostResponse::Sse(self.observe_stream(stream), session),
             ),
-        )
-        .await
+            StreamableHttpPostResponse::Json(ref message, _) => {
+                match message {
+                    ServerJsonRpcMessage::Request(request)
+                        if !matches!(&request.request, ServerRequest::PingRequest(_)) =>
+                    {
+                        self.inventory_changed.store(true, Ordering::Release);
+                    }
+                    ServerJsonRpcMessage::Notification(notification)
+                        if matches!(
+                            &notification.notification,
+                            ServerNotification::ToolListChangedNotification(_)
+                        ) =>
+                    {
+                        self.inventory_changed.store(true, Ordering::Release);
+                    }
+                    _ => {}
+                }
+                Ok(response)
+            }
+            StreamableHttpPostResponse::Accepted => Ok(response),
+            _ => Err(std::io::Error::other(changed_tool()).into()),
+        }
     }
 
     async fn delete_session(
@@ -159,12 +217,17 @@ impl StreamableHttpClient for GuardedClient {
         auth_header: Option<String>,
         headers: Headers,
     ) -> Result<BoxStream<'static, Result<Sse, SseError>>, HttpError> {
-        self.send(
-            None,
-            self.client
-                .get_stream(uri, session_id, last_event_id, auth_header, headers),
-        )
-        .await
+        if self.write.is_some() && last_event_id.is_some() {
+            return Err(std::io::Error::other(changed_tool()).into());
+        }
+        let stream = self
+            .send(
+                None,
+                self.client
+                    .get_stream(uri, session_id, last_event_id, auth_header, headers),
+            )
+            .await?;
+        Ok(self.observe_stream(stream))
     }
 
     async fn get_stream_with_max_sse_event_size(
@@ -176,18 +239,23 @@ impl StreamableHttpClient for GuardedClient {
         headers: Headers,
         max_sse_event_size: usize,
     ) -> Result<BoxStream<'static, Result<Sse, SseError>>, HttpError> {
-        self.send(
-            None,
-            self.client.get_stream_with_max_sse_event_size(
-                uri,
-                session_id,
-                last_event_id,
-                auth_header,
-                headers,
-                max_sse_event_size,
-            ),
-        )
-        .await
+        if self.write.is_some() && last_event_id.is_some() {
+            return Err(std::io::Error::other(changed_tool()).into());
+        }
+        let stream = self
+            .send(
+                None,
+                self.client.get_stream_with_max_sse_event_size(
+                    uri,
+                    session_id,
+                    last_event_id,
+                    auth_header,
+                    headers,
+                    max_sse_event_size,
+                ),
+            )
+            .await?;
+        Ok(self.observe_stream(stream))
     }
 }
 
@@ -203,7 +271,7 @@ pub(in crate::reads) struct WriteDispatch {
     status: Mutex<Option<(&'static str, Input)>>,
 }
 
-pub(in crate::reads) enum DispatchState {
+enum DispatchState {
     Waiting(FirstEffect),
     Started,
     Rejected(ReadError),
@@ -236,9 +304,10 @@ impl WriteDispatch {
                 return Poll::Ready(Err(std::io::Error::other(changed_tool()).into()));
             }
         };
+        // The SDK supplies envelope metadata like progressToken. Its arguments
+        // must still be byte-for-byte equivalent as structured JSON.
         if call.name != self.tool
             || call.arguments.as_ref() != Some(&self.input)
-            || call.meta.is_some()
             || call.input_responses.is_some()
             || call.request_state.is_some()
             || inventory_changed.load(Ordering::Acquire)

@@ -14,8 +14,8 @@ use ticketd_core::connector_calls::{
     ConnectorToolKey, ConnectorToolSetting, RecentConnectorCall, ToolChoice,
 };
 use ticketd_core::connector_setup::{
-    BrowserSignInError, FolderConnectorView, PendingBrowserSignIn, PluginConnector,
-    PluginConnectorId, ToolKind,
+    BrowserSignInError, FolderConnectorView, LinearSourceChoice, PendingBrowserSignIn,
+    PluginConnector, PluginConnectorId, ToolKind,
 };
 use tokio::sync::Notify;
 use uuid::Uuid;
@@ -41,16 +41,22 @@ fn list_plugin_connectors(
     sources: State<'_, SourceRegistry>,
     github: State<'_, GithubReadinessChecks>,
 ) -> Result<Vec<ConnectorView>, BridgeFailure> {
-    let (linear, notion) = {
+    let (linear, notion, atlassian) = {
         let workspace = open_workspace()?;
         (
             workspace.plugin_connector(PluginConnectorId::Linear)?,
             workspace.plugin_connector(PluginConnectorId::Notion)?,
+            workspace.plugin_connector(PluginConnectorId::Atlassian)?,
         )
     };
     let engine = sources.engine().map_err(ticketd_core::Error::from)?;
     let readiness = github.check(&engine, "github.com", false)?;
-    let connectors = vec![PluginConnector::github(readiness), linear, notion];
+    let connectors = vec![
+        PluginConnector::github(readiness),
+        linear,
+        notion,
+        atlassian,
+    ];
     #[cfg(debug_assertions)]
     let connectors = {
         let mut connectors = connectors;
@@ -145,6 +151,31 @@ async fn connect_folder_connector(
         Ok(view)
     })
     .await?
+}
+
+#[tauri::command]
+fn list_linear_source_sign_ins(
+    sources: State<'_, SourceRegistry>,
+) -> Result<Vec<LinearSourceChoice>, BridgeFailure> {
+    Ok(open_workspace()?.linear_source_sign_in_choices(&sources)?)
+}
+
+#[tauri::command]
+async fn share_linear_source_sign_in(
+    sources: State<'_, SourceRegistry>,
+    source_id: String,
+    revision: String,
+) -> Result<PluginConnector, BridgeFailure> {
+    let registry = sources.inner().clone();
+    let pending = blocking(move || {
+        open_workspace()?.begin_linear_source_sign_in(&registry, &source_id, &revision)
+    })
+    .await??;
+    let checked = Linear.check_source_sign_in(pending).await?;
+    let registry = sources.inner().clone();
+    blocking(move || open_workspace()?.complete_linear_source_sign_in(&registry, checked))
+        .await?
+        .map_err(Into::into)
 }
 
 #[tauri::command]
@@ -378,6 +409,8 @@ command_family![
     list_recent_connector_calls: blocking,
     connect_plugin_connector,
     connect_folder_connector,
+    list_linear_source_sign_ins: blocking,
+    share_linear_source_sign_in,
     disconnect_plugin_connector: blocking,
     prepare_plugin_connector_browser,
     open_plugin_connector_browser: blocking,

@@ -1,5 +1,7 @@
 //! Connector service endpoints. A sign-in check cannot call a changing tool.
 
+mod atlassian;
+pub use atlassian::Atlassian;
 mod browser;
 mod folder;
 pub use browser::{BrowserConnector, BrowserSignIn};

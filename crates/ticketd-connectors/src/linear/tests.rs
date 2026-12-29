@@ -187,6 +187,61 @@ async fn notion_projects_its_verified_workspace_and_only_offers_reviewed_tools()
     );
 }
 
+#[tokio::test]
+async fn atlassian_checks_sites_before_identity_and_excludes_unreviewed_tools() {
+    let (result, requests) = fixture_with(
+        &[
+            Response::Initialize,
+            Response::Initialized,
+            Response::AtlassianTools,
+            Response::AtlassianRead("getAccessibleAtlassianResources", r#"[{"id":"2a962466-22df-4b8d-a96e-cc6b91d74cde","url":"https://mori.atlassian.net"}]"#),
+            Response::AtlassianRead("atlassianUserInfo", r#"{"account_id":"sample-id","name":"Sample Person","email":"sample@example.test"}"#),
+        ],
+        async |mcp, _, key| crate::atlassian::verify(mcp, key).await,
+    )
+    .await;
+    assert_eq!(
+        requests,
+        [INITIALIZE, NOTIFY, LIST, "tools/call", "tools/call"]
+    );
+    let checked = result.unwrap();
+    assert_eq!(checked.account.name, "Sample Person");
+    assert_eq!(checked.account.workspace, "mori.atlassian.net");
+    assert_eq!(
+        checked
+            .tools
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "getAccessibleAtlassianResources",
+            "getConfluenceContent",
+            "getJiraIssue"
+        ]
+    );
+    assert!(
+        !serde_json::to_string(&checked)
+            .unwrap()
+            .contains("sample@example.test")
+    );
+}
+
+#[tokio::test]
+async fn atlassian_organization_denial_fails_sign_in_before_requesting_identity() {
+    let (result, requests) = fixture_with(
+        &[
+            Response::Initialize,
+            Response::Initialized,
+            Response::AtlassianTools,
+            Response::AtlassianRead("getAccessibleAtlassianResources", r#"{"error":{"code":"organization_policy_denied","message":"Private explanation"}}"#),
+        ],
+        async |mcp, _, key| crate::atlassian::verify(mcp, key).await,
+    )
+    .await;
+    assert_eq!(requests, [INITIALIZE, NOTIFY, LIST, "tools/call"]);
+    assert_eq!(result, Err(SignInError::AdministratorApproval));
+}
+
 #[derive(Clone, Copy)]
 enum Response {
     Initialize,
@@ -202,6 +257,8 @@ enum Response {
     ViewerRefused,
     NotionTools,
     NotionAccount,
+    AtlassianTools,
+    AtlassianRead(&'static str, &'static str),
     Status(&'static str, &'static str),
     Redirect,
 }
@@ -292,6 +349,33 @@ async fn fixture_with(
                             "workspace": {"id": "workspace-id", "name": "Sample Notion Workspace"},
                             "user": {"id": "user-id", "type": "person", "name": "Sample Person", "email": "sample@example.test"}
                         }).to_string()}]})),
+                    )
+                }
+                Response::AtlassianTools => {
+                    let site = json!({"type":"string"});
+                    let schema = |target| json!({"type":"object","properties":{"cloudId":site,(target):{"type":"string"}}});
+                    ("200 OK", "application/json", String::new(), rpc(json!({"tools":[
+                        {"name":"getAccessibleAtlassianResources","inputSchema":{"type":"object"}},
+                        {"name":"atlassianUserInfo","inputSchema":{"type":"object"}},
+                        {"name":"getJiraIssue","inputSchema":schema("issueIdOrKey")},
+                        {"name":"getConfluenceContent","inputSchema":schema("pageId")},
+                        {"name":"updateConfluenceContent","inputSchema":{"type":"object","properties":{"cloudId":site,"pageId":site,"body":site}}},
+                        {"name":"executeWrite","inputSchema":{"type":"object"}},
+                        {"name":"enrichedSearch","inputSchema":{"type":"object"}},
+                        {"name":"deleteJiraIssue","inputSchema":{"type":"object"}}
+                    ]})))
+                }
+                Response::AtlassianRead(tool, text) => {
+                    assert_eq!(request["params"]["name"], tool);
+                    assert_eq!(request["params"]["arguments"], json!({}));
+                    (
+                        "200 OK",
+                        "application/json",
+                        String::new(),
+                        rpc(json!({
+                            "isError":text.contains("organization_policy_denied"),
+                            "content":[{"type":"text","text":text}]
+                        })),
                     )
                 }
                 Response::Tools => (
