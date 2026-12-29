@@ -123,7 +123,7 @@ impl RemoteConnector for Atlassian {
             _ => return Err(invalid()),
         };
         Ok(PreparedRead {
-            tool: entry.name,
+            tool: entry.name.into(),
             target,
             input,
         })
@@ -154,7 +154,7 @@ impl RemoteConnector for Atlassian {
             .map(|(tool, key)| {
                 let target = input.get(key).cloned().ok_or_else(invalid)?;
                 Ok::<_, ReadError>(ComparisonSource {
-                    tool,
+                    tool: tool.into(),
                     input: Input::from_iter([
                         ("cloudId".into(), Value::String(site.clone())),
                         (key.into(), target),
@@ -226,8 +226,8 @@ fn visible_tools(include: impl Fn(ToolKind) -> bool) -> Vec<ReadTool> {
         .filter(|entry| include(entry.kind))
         .map(|entry| ReadTool {
             connector: "atlassian".into(),
-            tool: entry.name,
-            description: entry.description,
+            tool: entry.name.into(),
+            description: entry.description.into(),
             input: schema(entry.name),
         })
         .collect()

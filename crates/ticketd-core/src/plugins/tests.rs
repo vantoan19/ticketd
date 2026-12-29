@@ -390,3 +390,297 @@ fn only_an_approved_copy_can_supply_an_online_connector() {
             .contains("already uses")
     );
 }
+
+#[cfg(unix)]
+mod programs {
+    use std::{
+        collections::BTreeMap,
+        fs,
+        os::unix::fs::PermissionsExt,
+        path::PathBuf,
+        time::{Duration, Instant},
+    };
+
+    use serde_json::Map;
+
+    use super::{ExtensionRegistry, folder};
+    use crate::plugins::{
+        Answer, ApprovedPlugin, Fault, Given, PluginRegistry, Purpose, StartError,
+    };
+
+    const FIXTURE: &str = r#"#!/bin/sh
+printf '%s\n' "$$" >> "$PLUGIN_DATA/starts"
+while IFS= read -r request; do
+    id=$(printf '%s\n' "$request" | /usr/bin/sed -E 's/.*"id":([0-9]+).*/\1/')
+    method=$(printf '%s\n' "$request" | /usr/bin/sed -E 's/.*"method":"([^"]+)".*/\1/')
+    printf '%s\n' "$method" >> "$PLUGIN_DATA/methods"
+    case "$method" in
+        initialize)
+            case "$MODE" in
+                modern) printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"Use discovery"}}\n' "$id";;
+                auth) printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"Sign in required"}}\n' "$id";;
+                *) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"fixture","version":"1"}}}\n' "$id";;
+            esac;;
+        server/discover)
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"resultType":"complete","supportedVersions":["2026-07-28"],"capabilities":{"tools":{}},"ttlMs":0,"cacheScope":"private"}}\n' "$id";;
+        tools/list)
+            case "$request" in
+                *'"cursor":"next"'*)
+                    printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"second","inputSchema":{"type":"object"}}]}}\n' "$id";;
+                *)
+                    printf '{"jsonrpc":"2.0","id":%s,"result":{"nextCursor":"next","tools":[{"name":"first","inputSchema":{"type":"object"}}]}}\n' "$id";;
+            esac;;
+        tools/call)
+            case "$MODE" in
+                crash) exit 1;;
+                hang) continue;;
+                *)
+                    printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"safe"}],"structuredContent":{"key":"%s"},"isError":false}}\n' "$id" "$TEST_KEY";;
+            esac;;
+    esac
+done
+"#;
+
+    struct Fixture {
+        _registry_root: tempfile::TempDir,
+        registry: PluginRegistry,
+        approved: ApprovedPlugin,
+        data: PathBuf,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let origin = folder(
+                "local.program",
+                r#""server":{"type":"stdio","command":"./server","extensions":{"dev.ticketd":{"signIn":{"MODE":{"title":"Mode"},"TEST_KEY":{"title":"Key","secret":true}}}}}"#,
+            );
+            let file = origin.path().join("server");
+            fs::write(&file, FIXTURE).unwrap();
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+            let root = tempfile::tempdir().unwrap();
+            let extension_path = root.path().join("extensions");
+            let registry = ExtensionRegistry::new(extension_path.clone()).plugins();
+            let approved = registry
+                .add(registry.prepare(origin.path()).unwrap())
+                .unwrap();
+            let data = extension_path.join("agent-plugins/plugin-data/local-program");
+            assert!(!data.exists(), "approval does not start the program");
+            Self {
+                _registry_root: root,
+                registry,
+                approved,
+                data,
+            }
+        }
+
+        async fn start(
+            &self,
+            purpose: Purpose,
+            mode: &str,
+            key: &str,
+        ) -> Result<crate::plugins::Program, StartError> {
+            let settings = BTreeMap::from([("MODE".into(), mode.into())]);
+            let secrets = BTreeMap::from([("TEST_KEY".into(), key.into())]);
+            self.registry
+                .program(
+                    "local.program",
+                    "server",
+                    &self.approved.revision,
+                    purpose,
+                    Given {
+                        settings: &settings,
+                        secrets: &secrets,
+                    },
+                )
+                .await
+        }
+
+        fn observed(&self, file: &str) -> Vec<String> {
+            fs::read_to_string(self.data.join(file))
+                .unwrap()
+                .lines()
+                .map(str::to_owned)
+                .collect()
+        }
+    }
+
+    #[tokio::test]
+    async fn one_approved_process_lists_all_pages_and_withholds_echoed_keys() {
+        let fixture = Fixture::new();
+        let (first, second) = tokio::join!(
+            fixture.start(Purpose::Tools, "", "planted-key-384"),
+            fixture.start(Purpose::Tools, "", "planted-key-384"),
+        );
+        let first = first.unwrap();
+        let second = second.unwrap();
+        assert_eq!(fixture.observed("starts").len(), 1);
+        assert_eq!(
+            first
+                .tools()
+                .iter()
+                .map(|tool| tool.name.as_ref())
+                .collect::<Vec<_>>(),
+            ["first", "second"]
+        );
+        assert_eq!(
+            fixture
+                .registry
+                .cached_program_tools("local.program", "server", &fixture.approved.revision)
+                .unwrap()
+                .len(),
+            2
+        );
+        assert!(matches!(
+            second
+                .call("second", Map::new(), Duration::from_secs(2))
+                .await
+                .unwrap(),
+            Answer::Withheld {
+                succeeded: true,
+                ..
+            }
+        ));
+        assert!(
+            !fixture
+                .observed("methods")
+                .join("\n")
+                .contains("planted-key-384")
+        );
+        fixture.registry.end_all().await;
+    }
+
+    #[tokio::test]
+    async fn protocol_refusal_uses_fresh_discovery_and_remembers_it_but_sign_in_refusal_does_not() {
+        let denied = Fixture::new();
+        assert!(matches!(
+            denied.start(Purpose::Tools, "auth", "").await,
+            Err(StartError::NotStarted(_))
+        ));
+        assert_eq!(denied.observed("starts").len(), 1);
+
+        let fixture = Fixture::new();
+        fixture.start(Purpose::Tools, "modern", "").await.unwrap();
+        fixture
+            .registry
+            .end("local.program", "server", Purpose::Tools)
+            .await;
+        fixture.start(Purpose::Tools, "modern", "").await.unwrap();
+        fixture.registry.end_all().await;
+        let methods = fixture.observed("methods");
+        assert_eq!(
+            methods
+                .iter()
+                .filter(|method| *method == "initialize")
+                .count(),
+            1
+        );
+        assert_eq!(
+            methods
+                .iter()
+                .filter(|method| *method == "server/discover")
+                .count(),
+            2
+        );
+        assert_eq!(fixture.observed("starts").len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_denied_transport_check_writes_nothing_and_an_abandoned_call_notifies_the_program() {
+        let fixture = Fixture::new();
+        let program = fixture.start(Purpose::Tools, "hang", "").await.unwrap();
+        let refused = program
+            .call_checked(
+                "first",
+                Map::new(),
+                Instant::now() + Duration::from_secs(2),
+                |tool| {
+                    assert_eq!(tool.name, "first");
+                    Err("The standing permission was revoked.".into())
+                },
+            )
+            .await;
+        assert!(matches!(refused, Err(Fault::NotSent(_))));
+        assert!(
+            !fixture
+                .observed("methods")
+                .iter()
+                .any(|method| method == "tools/call")
+        );
+
+        let task = tokio::spawn(async move {
+            program
+                .call("first", Map::new(), Duration::from_secs(10))
+                .await
+        });
+        wait_for_method(&fixture, "tools/call").await;
+        task.abort();
+        wait_for_method(&fixture, "notifications/cancelled").await;
+        fixture.registry.end_all().await;
+    }
+
+    #[tokio::test]
+    async fn five_crashes_quarantine_only_their_purpose_and_try_again_resets_it() {
+        let fixture = Fixture::new();
+        let tickets = fixture.start(Purpose::Tickets, "", "").await.unwrap();
+        for _ in 0..5 {
+            let tools = fixture.start(Purpose::Tools, "crash", "").await.unwrap();
+            assert!(matches!(
+                tools
+                    .call("first", Map::new(), Duration::from_secs(2))
+                    .await,
+                Err(Fault::NoAnswer)
+            ));
+        }
+        assert!(matches!(
+            fixture.start(Purpose::Tools, "crash", "").await,
+            Err(StartError::Crashed)
+        ));
+        assert!(matches!(
+            tickets
+                .call("first", Map::new(), Duration::from_secs(2))
+                .await,
+            Ok(Answer::Result(_))
+        ));
+        fixture
+            .registry
+            .end("local.program", "server", Purpose::Tools)
+            .await;
+        let recovered = fixture.start(Purpose::Tools, "", "").await.unwrap();
+        assert!(matches!(
+            recovered
+                .call("first", Map::new(), Duration::from_secs(2))
+                .await,
+            Ok(Answer::Result(_))
+        ));
+        fixture.registry.end_all().await;
+    }
+
+    #[tokio::test]
+    async fn program_caches_are_allowed_but_a_same_size_change_to_an_approved_file_blocks_restart()
+    {
+        let fixture = Fixture::new();
+        fs::write(fixture.approved.installed.join("program-cache"), "cache").unwrap();
+        fixture.start(Purpose::Tools, "", "").await.unwrap();
+        fixture.registry.end_all().await;
+        let file = fixture.approved.installed.join("server");
+        fs::write(&file, FIXTURE.replace("safe", "oops")).unwrap();
+        assert!(matches!(
+            fixture.start(Purpose::Tools, "", "").await,
+            Err(StartError::NotApproved)
+        ));
+    }
+
+    async fn wait_for_method(fixture: &Fixture, method: &str) {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while !fixture
+                .observed("methods")
+                .iter()
+                .any(|actual| actual == method)
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+}

@@ -818,8 +818,8 @@ impl RemoteConnector for RemoteFixture {
     fn change_tools(&self) -> Vec<ReadTool> {
         vec![ReadTool {
             connector: "notion".into(),
-            tool: WRITE_TOOL,
-            description: "Add a comment",
+            tool: WRITE_TOOL.into(),
+            description: "Add a comment".into(),
             input: write_shape().input,
         }]
     }

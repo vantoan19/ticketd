@@ -12,8 +12,8 @@ use std::{
 use rmcp::{
     model::{
         CallToolRequestParams, ClientCapabilities, ClientConfig, ClientJsonRpcMessage,
-        ClientRequest, ErrorCode, Implementation, JsonObject, ProtocolVersion, RequestMetaObject,
-        ServerJsonRpcMessage, ServerNotification, Tool,
+        ClientRequest, ErrorCode, Implementation, JsonObject, PaginatedRequestParams,
+        ProtocolVersion, RequestMetaObject, ServerJsonRpcMessage, ServerNotification, Tool,
     },
     service::{
         ClientInitializeError, ClientLifecycleMode, ClientServiceExt, Peer, RoleClient,
@@ -71,6 +71,7 @@ struct Admitted {
 
 pub(super) struct Wire {
     child: Mutex<Option<OwnedChild>>,
+    approved: Box<dyn Fn() -> bool + Send + Sync>,
     catalogue: RwLock<Option<Vec<Tool>>>,
     calls: Mutex<HashMap<String, Admitted>>,
     pub list_changed: Notify,
@@ -79,9 +80,10 @@ pub(super) struct Wire {
 }
 
 impl Wire {
-    pub(super) fn new(child: OwnedChild) -> Self {
+    pub(super) fn new(child: OwnedChild, approved: Box<dyn Fn() -> bool + Send + Sync>) -> Self {
         Self {
             child: Mutex::new(Some(child)),
+            approved,
             catalogue: RwLock::new(None),
             calls: Mutex::default(),
             list_changed: Notify::new(),
@@ -159,7 +161,7 @@ impl Wire {
         })
     }
 
-    async fn authorize(&self, id: &str) -> io::Result<Arc<AtomicBool>> {
+    async fn authorize(&self, id: &str) -> io::Result<()> {
         let (tool, check) = {
             let mut calls = self.calls.lock().unwrap_or_else(|error| error.into_inner());
             let entry = calls
@@ -190,6 +192,7 @@ impl Wire {
             .unwrap_or_else(|error| error.into_inner());
         if Instant::now() >= entry.deadline
             || !self.alive()
+            || !(self.approved)()
             || !catalogue
                 .as_ref()
                 .is_some_and(|tools| tools.contains(&entry.tool))
@@ -199,7 +202,7 @@ impl Wire {
             ));
         }
         entry.sent.store(true, Ordering::Release);
-        Ok(Arc::clone(&entry.sent))
+        Ok(())
     }
 }
 
@@ -248,6 +251,10 @@ impl Transport<RoleClient> for CheckedPipes {
 
     async fn receive(&mut self) -> Option<ServerJsonRpcMessage> {
         let message = self.pipes.receive().await;
+        if message.is_none() && !self.gate.stopped.load(Ordering::Acquire) {
+            self.gate.crashed.store(true, Ordering::Release);
+        }
+
         if matches!(
             &message,
             Some(ServerJsonRpcMessage::Notification(notification))
@@ -316,20 +323,42 @@ pub(super) fn protocol_refusal(error: &ClientInitializeError) -> bool {
 }
 
 pub(super) async fn list_tools(peer: &Peer<RoleClient>) -> io::Result<Vec<Tool>> {
-    let tools = peer
-        .list_all_tools()
-        .await
-        .map_err(|_| io::Error::other("the program did not return a complete tool list"))?;
+    let incomplete = || io::Error::other("the program did not return a complete tool list");
+    let mut cursor = None;
+    let mut cursors = HashSet::new();
+    let mut tools = Vec::new();
     let mut names = HashSet::new();
-    if !tools
-        .iter()
-        .all(|tool| !tool.name.is_empty() && names.insert(tool.name.as_ref()))
-    {
-        return Err(io::Error::other(
-            "the program listed a tool with an empty or duplicate name",
-        ));
+    let mut bytes = 0;
+    for _ in 0..64 {
+        let params = cursor
+            .take()
+            .map(|cursor| PaginatedRequestParams::default().with_cursor(Some(cursor)));
+        let page = peer.list_tools(params).await.map_err(|_| incomplete())?;
+        bytes += serde_json::to_vec(&page.tools)
+            .map_err(|_| incomplete())?
+            .len();
+        if bytes > 16 * 1024 * 1024 || tools.len() + page.tools.len() > 4096 {
+            return Err(incomplete());
+        }
+        if !page
+            .tools
+            .iter()
+            .all(|tool| !tool.name.is_empty() && names.insert(tool.name.clone()))
+        {
+            return Err(io::Error::other(
+                "the program listed a tool with an empty or duplicate name",
+            ));
+        }
+        tools.extend(page.tools);
+        let Some(next) = page.next_cursor else {
+            return Ok(tools);
+        };
+        if !cursors.insert(next.clone()) {
+            return Err(incomplete());
+        }
+        cursor = Some(next);
     }
-    Ok(tools)
+    Err(incomplete())
 }
 
 pub(super) async fn shutdown(line: Option<Line>, wire: &Wire) {

@@ -1,4 +1,4 @@
-use super::folder::{ServerEntry, Tickets, Tool, Transport, extensions};
+use super::folder::{ProgramPreview, ServerEntry, Tickets, Tool, Transport, extensions};
 use std::{collections::BTreeMap, fmt};
 
 use serde_json::{Map, Value};
@@ -47,6 +47,24 @@ pub struct ProgramDescriptor {
     pub args: Vec<String>,
     pub cwd: Option<String>,
     pub env: BTreeMap<String, String>,
+}
+
+impl ProgramDescriptor {
+    /// Launchers that can download their target package at startup.
+    pub fn downloads_code(&self) -> bool {
+        let file = self
+            .command
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let command = file
+            .strip_suffix(".cmd")
+            .or_else(|| file.strip_suffix(".exe"))
+            .or_else(|| file.strip_suffix(".bat"))
+            .unwrap_or(&file);
+        matches!(command, "npx" | "uvx")
+    }
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -222,7 +240,7 @@ pub(super) fn entry(
     server: &Value,
     id: &str,
 ) -> Result<ServerEntry, String> {
-    if name.trim().is_empty() || name.chars().any(char::is_control) {
+    if name.trim().is_empty() || name.trim() != name || name.chars().any(char::is_control) {
         return Err("Use a nonempty server name without control characters".into());
     }
     let (transport, hosts, address, descriptor) = match server["type"].as_str().unwrap_or_default()
@@ -259,6 +277,22 @@ pub(super) fn entry(
         sign_in: Vec::new(),
         sign_in_fields: Vec::new(),
         address,
+        program: match &descriptor {
+            ServerDescriptor::Program(program) => Some(ProgramPreview {
+                command: program.command.clone(),
+                args: program.args.clone(),
+                cwd: program.cwd.clone(),
+                downloads_code: matches!(
+                    program.command.as_str(),
+                    "npx" | "uvx" | "bunx" | "npx.cmd" | "uvx.exe" | "bunx.exe"
+                ) || (matches!(program.command.as_str(), "npm" | "pnpm" | "yarn")
+                    && program
+                        .args
+                        .first()
+                        .is_some_and(|arg| matches!(arg.as_str(), "exec" | "dlx"))),
+            }),
+            ServerDescriptor::Remote(_) => None,
+        },
         descriptor,
         tools: Default::default(),
         tickets: None,

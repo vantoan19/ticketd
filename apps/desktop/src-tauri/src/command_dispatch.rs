@@ -27,11 +27,12 @@ use crate::{
     diagnostics_commands, discussion_commands, document_commands, drive_commands, github_commands,
     graph_commands, html_preview, inbox_commands, instruction_commands, notification_permission,
     participation_commands, plan_commands, plan_record_commands, plugin_connector_commands,
-    project_commands, project_field_commands, project_status_commands, proposal_commands,
-    pull_request_refresh, quick_capture, quick_capture_prefs, restore_points, review_commands,
-    s3_commands, screen_capture, source_commands, sync_commands, tag_group_organizing_commands,
-    terminal, ticket_commands, ticket_record_commands, updates, upgrade_progress, webview_report,
-    whiteboard_commands, workspace_commands, worktree_storage_commands,
+    plugin_folder_commands, project_commands, project_field_commands, project_status_commands,
+    proposal_commands, pull_request_refresh, quick_capture, quick_capture_prefs, restore_points,
+    review_commands, s3_commands, screen_capture, source_commands, sync_commands,
+    tag_group_organizing_commands, terminal, ticket_commands, ticket_record_commands, updates,
+    upgrade_progress, webview_report, whiteboard_commands, workspace_commands,
+    worktree_storage_commands,
 };
 
 const COMMAND_FAMILIES: &[CommandFamily] = &[
@@ -66,6 +67,7 @@ const COMMAND_FAMILIES: &[CommandFamily] = &[
     plan_commands::COMMAND_FAMILY,
     plan_record_commands::COMMAND_FAMILY,
     plugin_connector_commands::COMMAND_FAMILY,
+    plugin_folder_commands::COMMAND_FAMILY,
     project_commands::COMMAND_FAMILY,
     project_field_commands::COMMAND_FAMILY,
     project_status_commands::COMMAND_FAMILY,
@@ -166,11 +168,17 @@ pub(crate) fn window_may_call(label: &str, command: &str) -> bool {
             | "source_extension_prepare"
             | "source_extension_add"
             | "source_extension_cancel"
+            | "list_plugin_folders"
+            | "take_plugin_folder_request"
+            | "plugin_folder_prepare"
+            | "plugin_folder_approve"
+            | "plugin_folder_cancel"
             | "list_plugin_connectors"
             | "list_connector_tool_settings"
             | "choose_connector_tool_settings"
             | "list_recent_connector_calls"
             | "connect_plugin_connector"
+            | "connect_folder_connector"
             | "share_linear_source_sign_in"
             | "disconnect_plugin_connector"
             | "prepare_plugin_connector_browser"

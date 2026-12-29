@@ -18,9 +18,10 @@ mod webview;
 use std::path::Path;
 
 use chrono::{SecondsFormat, Utc};
+use tracing_subscriber::filter::filter_fn;
 use tracing_subscriber::fmt::format::Writer;
 use tracing_subscriber::fmt::time::FormatTime;
-use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::layer::{Layer, SubscriberExt};
 use tracing_subscriber::{EnvFilter, Registry, fmt};
 
 pub use crash::{UncleanExit, install_panic_hook};
@@ -46,11 +47,20 @@ pub fn init_cli() {
                 .compact()
                 .without_time()
                 .with_ansi(false)
-                .with_writer(std::io::stderr),
+                .with_writer(std::io::stderr)
+                .with_filter(excludes_mcp()),
         );
     let _ = tracing_log::LogTracer::init();
     let _ = tracing::subscriber::set_global_default(subscriber);
     requested.report_if_invalid();
+}
+
+// The MCP SDK can trace response content and notifications even when our
+// own diagnostics only report the lifecycle or error type.
+fn excludes_mcp() -> tracing_subscriber::filter::FilterFn<fn(&tracing::Metadata<'_>) -> bool> {
+    filter_fn(|metadata| {
+        !matches!(metadata.target(), "rmcp") && !metadata.target().starts_with("rmcp::")
+    })
 }
 
 /// Installs the desktop's subscriber and returns the handle that controls it. If `log_dir`

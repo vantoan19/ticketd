@@ -172,7 +172,7 @@ impl<'a> ExtensionApprovals<'a> {
         if let Some(plugin) = registry.plugins.get(provider) {
             self.lock.as_ref().map_err(ApprovalRejection::LockFailed)?;
             let plugins = crate::plugins::PluginRegistry::new(registry.store.clone());
-            return if plugins.program_approval_current(&plugin.plugin, &plugin.revision) {
+            return if plugins.program_approval_current(&plugin.plugin, &plugin.revision, plugin.generation) {
                 Ok(())
             } else {
                 Err(ApprovalRejection::Retired(retired_approval_error(provider)))
@@ -846,6 +846,7 @@ impl ExtensionRegistry {
     }
 
     pub fn shutdown(&self) {
+        self.plugins().end_all_wait();
         self.host.shutdown();
     }
 

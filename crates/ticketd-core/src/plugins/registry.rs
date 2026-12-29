@@ -1,5 +1,5 @@
 use std::{
-    fs::File,
+    fs::{self, File},
     io,
     path::{Path, PathBuf},
 };
@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    Folder, FolderError, ProgramDescriptor, ServerEntry, StartError,
+    Folder, FolderError, ProgramDescriptor, ServerEntry, StartError, approved_files,
     folder::inspect,
     paths::copy_plugin,
     store::{PackageCopy, Store, folder_digest, remove_package},
@@ -46,6 +46,8 @@ pub struct ApprovedPlugin {
     pub revision: String,
     #[serde(skip)]
     pub installed: PathBuf,
+    #[serde(skip)]
+    pub(crate) generation: Uuid,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -54,6 +56,8 @@ struct Record {
     origin: PathBuf,
     revision: String,
     warnings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    files: Option<[u8; 32]>,
 }
 
 impl PluginRegistry {
@@ -71,6 +75,7 @@ impl PluginRegistry {
         })?;
         let mut folder = inspect(copy.path(), |id| self.registration_exists(id))?;
         folder.warnings.extend(warnings);
+        Self::populate_program_paths(&mut folder, copy.source());
         let revision = folder_digest(copy.path())?;
         Ok(PreparedPlugin {
             registry: self.approved.clone(),
@@ -103,14 +108,13 @@ impl PluginRegistry {
         }
         let registry = self.approved.registry_dir()?;
         let _approval = self.approved.lock_approvals(true)?;
-        let record = Record {
+        let mut record = Record {
             package: Uuid::new_v4(),
             origin: copy.source().to_owned(),
             revision,
             warnings: folder.warnings.clone(),
+            files: None,
         };
-        let bytes = serde_json::to_vec(&record).map_err(io::Error::other)?;
-        let staged = self.approved.stage_record(&id, &bytes)?;
         let destination = registry.join(record.package.to_string());
         copy.install(&registry, &destination)?;
         let installed = destination.join(super::store::PACKAGE_DIR);
@@ -120,7 +124,9 @@ impl PluginRegistry {
                     "The copy changed. Choose the folder again.",
                 ));
             }
-            staged.commit()
+            record.files = Some(approved_files::write(&destination, &installed)?);
+            let bytes = serde_json::to_vec(&record).map_err(io::Error::other)?;
+            self.approved.stage_record(&id, &bytes)?.commit()
         })();
         if let Err(error) = commit {
             remove_package(&destination);
@@ -131,6 +137,7 @@ impl PluginRegistry {
             origin: record.origin,
             installed,
             revision: record.revision,
+            generation: record.package,
         })
     }
 
@@ -154,6 +161,261 @@ impl PluginRegistry {
                 }
             })
             .collect())
+    }
+
+    pub(super) fn program_entry(
+        &self,
+        plugin: &str,
+        server: &str,
+        revision: &str,
+    ) -> Result<ServerEntry, StartError> {
+        let id = plugin.replace('.', "-");
+        if !valid_plugin_id(&id) {
+            return Err(StartError::NotApproved);
+        }
+        let registry = self
+            .approved
+            .registry_dir()
+            .map_err(|_| StartError::NotApproved)?;
+        let _approval = self
+            .approved
+            .lock_approvals(false)
+            .map_err(|_| StartError::NotApproved)?;
+        self.read_program_record(&registry, &id, plugin, revision, false)?
+            .folder
+            .servers
+            .into_iter()
+            .find(|entry| entry.name == server && entry.program().is_some())
+            .ok_or(StartError::MissingServer)
+    }
+
+    pub(super) fn approved_program(
+        &self,
+        plugin: &str,
+        server: &str,
+        revision: &str,
+    ) -> Result<(ApprovedPlugin, ProgramDescriptor, File, PathBuf), StartError> {
+        let id = plugin.replace('.', "-");
+        if !valid_plugin_id(&id) {
+            return Err(StartError::NotApproved);
+        }
+        let registry = self
+            .approved
+            .registry_dir()
+            .map_err(|_| StartError::NotApproved)?;
+        let approval = self
+            .approved
+            .lock_approvals(false)
+            .map_err(|_| StartError::NotApproved)?;
+        let approved = self.read_program_record(&registry, &id, plugin, revision, true)?;
+        let descriptor = approved
+            .folder
+            .servers
+            .iter()
+            .find(|entry| entry.name == server)
+            .and_then(ServerEntry::program)
+            .cloned()
+            .ok_or(StartError::MissingServer)?;
+        let data = super::program_launch::data_folder(&registry, &id)
+            .map_err(|_| StartError::NotStarted("The plugin data folder is unavailable.".into()))?;
+        Ok((approved, descriptor, approval, data))
+    }
+
+    fn read_program_record(
+        &self,
+        registry: &Path,
+        id: &str,
+        plugin: &str,
+        revision: &str,
+        verify: bool,
+    ) -> Result<ApprovedPlugin, StartError> {
+        let approval = self
+            .read_copy(registry, id, verify)
+            .map_err(|_| StartError::NotApproved)?;
+        if approval.folder.name != plugin || approval.revision != revision {
+            return Err(StartError::NotApproved);
+        }
+        Ok(approval)
+    }
+
+    pub(crate) fn program_approval_current(
+        &self,
+        plugin: &str,
+        revision: &str,
+        generation: Uuid,
+    ) -> bool {
+        self.program_record(plugin, revision)
+            .is_ok_and(|record| record.package == generation)
+    }
+
+    /// The most recent complete listing for this approved server. Callers may
+    /// use it offline for discovery, but must check the live shape to dispatch.
+    pub fn cached_program_tools(
+        &self,
+        plugin: &str,
+        server: &str,
+        revision: &str,
+    ) -> Result<Vec<rmcp::model::Tool>, StartError> {
+        let record = self.program_record(plugin, revision)?;
+        let path = self.program_tools_path(record.package, server)?;
+        match File::open(path) {
+            Ok(file) => serde_json::from_reader(std::io::BufReader::new(file)).map_err(|_| {
+                StartError::NotStarted("The saved tool list could not be read.".into())
+            }),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(_) => Err(StartError::NotStarted(
+                "The saved tool list is unavailable.".into(),
+            )),
+        }
+    }
+
+    pub(super) fn save_program_tools(
+        &self,
+        generation: Uuid,
+        server: &str,
+        tools: &[rmcp::model::Tool],
+    ) {
+        let result = (|| -> io::Result<()> {
+            let path = self
+                .program_tools_path(generation, server)
+                .map_err(io::Error::other)?;
+            let parent = path
+                .parent()
+                .ok_or_else(|| io::Error::other("missing plugin approval"))?;
+            let file = tempfile::NamedTempFile::new_in(parent)?;
+            serde_json::to_writer(file.as_file(), tools).map_err(io::Error::other)?;
+            file.as_file().sync_all()?;
+            file.persist(path).map_err(|error| error.error)?;
+            Ok(())
+        })();
+        if let Err(error) = result {
+            tracing::debug!(error_kind = ?error.kind(), "could not save a plugin tool list");
+        }
+    }
+
+    fn program_tools_path(&self, generation: Uuid, server: &str) -> Result<PathBuf, StartError> {
+        use sha2::{Digest, Sha256};
+
+        let registry = self
+            .approved
+            .registry_dir()
+            .map_err(|_| StartError::NotApproved)?;
+        let package = registry.join(generation.to_string());
+        if package.canonicalize().ok().as_ref() != Some(&package) {
+            return Err(StartError::NotApproved);
+        }
+        let key = Sha256::digest(server.as_bytes());
+        Ok(package.join(format!("tools-{key:x}.json")))
+    }
+
+    fn program_record(&self, plugin: &str, revision: &str) -> Result<Record, StartError> {
+        let id = plugin.replace('.', "-");
+        if !valid_plugin_id(&id) {
+            return Err(StartError::NotApproved);
+        }
+        let bytes = self
+            .approved
+            .read_record(&id)
+            .map_err(|_| StartError::NotApproved)?;
+        let record: Record = serde_json::from_slice(&bytes).map_err(|_| StartError::NotApproved)?;
+        if record.revision != revision {
+            return Err(StartError::NotApproved);
+        }
+        Ok(record)
+    }
+
+    /// Called after removing a plugin approval and ending its processes.
+    pub fn remove_program_data(&self, plugin: &str) -> Result<(), FolderError> {
+        let id = plugin.replace('.', "-");
+        if !valid_plugin_id(&id) {
+            return Err(io::Error::other("Invalid plugin name.").into());
+        }
+        let registry = self.approved.registry_dir()?;
+        let parent = registry.join("plugin-data");
+        let data = parent.join(id);
+        if !data.try_exists()? {
+            return Ok(());
+        }
+        if data.canonicalize()? != data {
+            return Err(io::Error::other("The plugin data folder was moved or replaced.").into());
+        }
+        fs::remove_dir_all(data)?;
+        Ok(())
+    }
+
+    fn registration_exists(&self, id: &str) -> io::Result<bool> {
+        Ok(self.extensions.registration_exists(id)? || self.approved.registration_exists(id)?)
+    }
+
+    fn read(&self, registry: &Path, id: &str) -> Result<ApprovedPlugin, FolderError> {
+        self.read_copy(registry, id, true)
+    }
+
+    pub fn with_current<T>(
+        &self,
+        plugin: &ApprovedPlugin,
+        use_approval: impl FnOnce() -> T,
+    ) -> Result<Option<T>, FolderError> {
+        let _approval = self.approved.lock_approvals(false)?;
+        let id = plugin.folder.name.replace('.', "-");
+        let bytes = match self.approved.read_record(&id) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let record: Record = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+        let installed = self
+            .approved
+            .registry_dir()?
+            .join(record.package.to_string())
+            .join(super::store::PACKAGE_DIR);
+        Ok(
+            (record.revision == plugin.revision && installed == plugin.installed)
+                .then(use_approval),
+        )
+    }
+
+    pub fn list(&self) -> Result<Vec<ApprovedPlugin>, FolderError> {
+        let files = self.approved.record_files()?;
+        if files.is_empty() {
+            return Ok(Vec::new());
+        }
+        let _approval = self.approved.lock_approvals(false)?;
+        let registry = self.approved.registry_dir()?;
+        Ok(files
+            .into_iter()
+            .filter_map(|(path, _)| {
+                let id = path.file_stem()?.to_str()?;
+                match self.read(&registry, id) {
+                    Ok(plugin) => Some(plugin),
+                    Err(_) => {
+                        tracing::warn!("could not load a plugin approval");
+                        None
+                    }
+                }
+            })
+            .collect())
+    }
+
+    fn populate_program_paths(folder: &mut Folder, origin: &Path) {
+        for server in &mut folder.servers {
+            let Some(program) = &mut server.program else {
+                continue;
+            };
+            if let Some(path) = program.command.strip_prefix("./") {
+                program.command = origin.join(path).display().to_string();
+            }
+            let cwd = match program.cwd.as_deref() {
+                None | Some("${PLUGIN_ROOT}") => Some(origin.to_owned()),
+                Some(path) => path
+                    .strip_prefix("./")
+                    .or_else(|| path.strip_prefix("${PLUGIN_ROOT}/"))
+                    .map(|path| origin.join(path)),
+            };
+            if let Some(cwd) = cwd {
+                program.cwd = Some(cwd.display().to_string());
+            }
+        }
     }
 
     pub(super) fn program_entry(
@@ -230,7 +492,7 @@ impl PluginRegistry {
         Ok(approval)
     }
 
-    pub(crate) fn program_approval_current(&self, plugin: &str, revision: &str) -> bool {
+    pub(super) fn program_approval_current(&self, plugin: &str, revision: &str) -> bool {
         let id = plugin.replace('.', "-");
         super::store::valid_id(&id)
             && self.approved.read_record(&id).is_ok_and(|bytes| {
@@ -243,13 +505,21 @@ impl PluginRegistry {
         Ok(self.extensions.registration_exists(id)? || self.approved.registration_exists(id)?)
     }
 
-    fn read(&self, registry: &Path, id: &str) -> Result<ApprovedPlugin, FolderError> {
+    fn read_copy(
+        &self,
+        registry: &Path,
+        id: &str,
+        verify: bool,
+    ) -> Result<ApprovedPlugin, FolderError> {
         let bytes = self.approved.read_record(id)?;
         let record: Record = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
-        let installed = registry
-            .join(record.package.to_string())
-            .join(super::store::PACKAGE_DIR);
-        if installed.canonicalize()? != installed || folder_digest(&installed)? != record.revision {
+        let package = registry.join(record.package.to_string());
+        let installed = package.join(super::store::PACKAGE_DIR);
+        let matches = |files| match files {
+            Some(files) => approved_files::matches(&package, &installed, files),
+            None => Ok(folder_digest(&installed)? == record.revision),
+        };
+        if installed.canonicalize()? != installed || (verify && !matches(record.files)?) {
             return Err(io::Error::other(
                 "The approved copy changed. Choose the plugin folder again.",
             )
@@ -262,11 +532,23 @@ impl PluginRegistry {
         // The approved copy omits unsupported entries. Keep their original
         // explanations for future visits without reopening the source folder.
         folder.warnings = record.warnings;
+        Self::populate_program_paths(&mut folder, &record.origin);
         Ok(ApprovedPlugin {
             folder,
             origin: record.origin,
             revision: record.revision,
             installed,
+            generation: record.package,
         })
     }
+}
+
+fn valid_plugin_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        && !id.starts_with('-')
+        && !id.ends_with('-')
 }

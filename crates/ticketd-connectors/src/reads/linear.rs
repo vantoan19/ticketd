@@ -81,8 +81,8 @@ impl KnownRead {
     fn offered(&self, input: Value) -> ReadTool {
         ReadTool {
             connector: CONNECTOR.into(),
-            tool: self.name,
-            description: self.description,
+            tool: self.name.into(),
+            description: self.description.into(),
             input,
         }
     }
@@ -147,8 +147,8 @@ impl RemoteConnector for LinearTools {
                     .collect();
                 ReadTool {
                     connector: CONNECTOR.into(),
-                    tool: tool.name,
-                    description: tool.description,
+                    tool: tool.name.into(),
+                    description: tool.description.into(),
                     input: json!({"type":"object", "properties": properties,
                     "required": required, "additionalProperties": false}),
                 }
@@ -160,7 +160,7 @@ impl RemoteConnector for LinearTools {
         linear_change_tool(tool).map_or(ToolKind::Read, |tool| tool.kind)
     }
 
-    fn wire_tool(&self, tool: &'static str) -> &'static str {
+    fn wire_tool<'a>(&self, tool: &'a str) -> &'a str {
         linear_change_tool(tool).map_or(tool, |tool| tool.wire)
     }
 
@@ -200,7 +200,7 @@ impl RemoteConnector for LinearTools {
             .find(|entry| entry.name == tool)
             .ok_or_else(changed)?;
         Ok(PreparedRead {
-            tool: tool.name,
+            tool: tool.name.into(),
             target: tool.target.into(),
             input,
         })
@@ -245,7 +245,7 @@ impl RemoteConnector for LinearTools {
                     id.into(),
                     "Linear issues".into(),
                     Some(ComparisonSource {
-                        tool: ISSUE,
+                        tool: ISSUE.into(),
                         input: Input::from_iter([("id".into(), Value::String(id.into()))]),
                     }),
                     None,
@@ -438,7 +438,7 @@ fn linear_link(value: &str) -> Option<String> {
 
 // Only a credential-checked issue reference becomes a persisted Step label.
 fn issue_reference(call: &PreparedRead) -> Option<String> {
-    let field = match call.tool {
+    let field = match call.tool.as_ref() {
         ISSUE => "id",
         "list_comments" => "issueId",
         _ => return None,
