@@ -1,6 +1,9 @@
 //! Settings and credentials belong to one connection for one workflow.
 
-use std::{collections::BTreeMap, sync::OnceLock};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, OnceLock},
+};
 
 use super::{
     ConfigSchema, ConfigValues, CredentialEnvironment, FieldKind, SourceError, credentials,
@@ -44,6 +47,21 @@ impl SourceConnection {
         };
         connection.settings = connection.draft_settings(raw);
         connection
+    }
+
+    /// A binding may serve many requests. Only a workflow prepared by the engine
+    /// has resolved keys to reuse across its account check, pages and writes.
+    pub(super) fn for_request(self: &Arc<Self>, raw: &ConfigValues) -> Arc<Self> {
+        if !has_key(&self.schema) || self.keys.get().is_some() {
+            return self.clone();
+        }
+        Arc::new(Self::open(
+            self.schema.clone(),
+            self.id.as_deref(),
+            raw,
+            self.references.clone(),
+            self.permitted_env.clone(),
+        ))
     }
 
     pub(super) fn draft_settings(&self, raw: &ConfigValues) -> ConfigValues {
@@ -94,13 +112,31 @@ impl SourceConnection {
         }))
     }
 
-    /// Include keys in schema checks. Only freshly typed ones may be staged for saving.
-    pub(super) fn checked(&self, raw: &ConfigValues) -> Result<ConfigValues, SourceError> {
+    /// Validate the original field names before filtering a draft. An older
+    /// connection may name an address the current extension no longer knows.
+    pub(super) fn account_settings(&self, raw: &ConfigValues) -> Result<ConfigValues, SourceError> {
+        let (resolved, _) = self.resolved(raw)?;
+        let checked = self
+            .schema
+            .validate_connection_draft(&resolved)
+            .map_err(SourceError::InvalidConfiguration)?;
+        Ok(split(&self.schema, &checked).0)
+    }
+
+    fn resolved(&self, raw: &ConfigValues) -> Result<(ConfigValues, ConfigValues), SourceError> {
         let (mut settings, typed) = split(&self.schema, raw);
         if has_key(&self.schema) {
             for (field, value) in self.keys()? {
                 settings.insert(field.clone(), value.expose().into());
             }
+        }
+        Ok((settings, typed))
+    }
+
+    /// Include keys in schema checks. Only freshly typed ones may be staged for saving.
+    pub(super) fn checked(&self, raw: &ConfigValues) -> Result<ConfigValues, SourceError> {
+        let (settings, typed) = self.resolved(raw)?;
+        if has_key(&self.schema) {
             super::extension::reject_copied_credentials(&self.schema, &settings)?;
         }
         let mut checked = self

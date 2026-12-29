@@ -52,7 +52,7 @@ impl Fixture {
     fn new() -> Self {
         let fake = FakeSource::default();
         let mut engine = Engine::new();
-        engine.register(Box::new(fake.clone())).unwrap();
+        engine.register_source(Box::new(fake.clone())).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
         let config = json!({"repositories": ["o/r"]})
@@ -1045,7 +1045,7 @@ fn a_late_desktop_failure_cannot_back_off_after_a_newer_full_refresh() {
         remote.before_discovery = Some(Arc::new(move || {
             cli_clock.advance(60);
             let mut engine = Engine::new();
-            engine.register(Box::new(fake.clone())).unwrap();
+            engine.register_source(Box::new(fake.clone())).unwrap();
             let mut cli = Workspace::open(&cli_path).unwrap();
             let report = cli
                 .refresh_sources(
@@ -1209,7 +1209,7 @@ fn a_manual_refresh_failure_still_backs_off_and_a_success_reschedules() {
 
 fn engine_for(fake: &FakeSource) -> Engine {
     let mut engine = Engine::new();
-    engine.register(Box::new(fake.clone())).unwrap();
+    engine.register_source(Box::new(fake.clone())).unwrap();
     engine
 }
 

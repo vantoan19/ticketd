@@ -112,7 +112,7 @@ fn assert_portable_boundary(path: &Path, folder: &Path) {
     let mut workspace = Workspace::open(path).unwrap();
     let mut engine = Engine::new();
     engine
-        .register(Box::new(fake_source::FakeSource::default()))
+        .register_source(Box::new(fake_source::FakeSource::default()))
         .unwrap();
     let settings =
         serde_json::from_value(serde_json::json!({"repositories": ["work/fixture"]})).unwrap();
@@ -255,7 +255,7 @@ fn a_provider_account_id_deduplicates_different_display_names() {
         remote.account_id = Some("stable-account-1".into());
     }
     let mut engine = Engine::new();
-    engine.register(Box::new(remote.clone())).unwrap();
+    engine.register_source(Box::new(remote.clone())).unwrap();
     let folder = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(folder.path().join("workspace.sqlite3")).unwrap();
     let alice = values("alice", "owner/repository");
@@ -279,7 +279,7 @@ fn a_provider_account_id_deduplicates_different_display_names() {
 fn a_settings_edit_refuses_to_overwrite_a_newer_configuration() {
     let mut engine = Engine::new();
     engine
-        .register(Box::new(fake_source::FakeSource::default()))
+        .register_source(Box::new(fake_source::FakeSource::default()))
         .unwrap();
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("workspace.sqlite3");
@@ -332,7 +332,7 @@ fn connection_ids_do_not_collide_with_cli_commands() {
 fn conversation_of_an_unbound_ticket_uses_the_live_discovery_parts() {
     let remote = fake_source::FakeSource::default();
     let mut engine = Engine::new();
-    engine.register(Box::new(remote.clone())).unwrap();
+    engine.register_source(Box::new(remote.clone())).unwrap();
     let folder = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(folder.path().join("workspace.sqlite3")).unwrap();
     workspace
@@ -384,7 +384,7 @@ fn conversation_of_an_unbound_ticket_uses_the_live_discovery_parts() {
 fn conversation_survives_removal_of_the_first_connection_that_found_an_issue() {
     let remote = fake_source::FakeSource::default();
     let mut engine = Engine::new();
-    engine.register(Box::new(remote.clone())).unwrap();
+    engine.register_source(Box::new(remote.clone())).unwrap();
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("workspace.sqlite3");
     let mut workspace = Workspace::open(&path).unwrap();
@@ -461,7 +461,7 @@ fn publication_review_uses_the_bound_connection_until_it_is_removed() {
         remote.publish_mode = fake_source::PublishMode::LoseResponse;
     }
     let mut engine = Engine::new();
-    engine.register(Box::new(source)).unwrap();
+    engine.register_source(Box::new(source)).unwrap();
     let folder = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(folder.path().join("workspace.sqlite3")).unwrap();
     let destination = "owner/shared";
@@ -528,7 +528,7 @@ fn refresh_prefers_discovery_then_the_first_local_connection_covering_the_part()
         remote.matching.push(1);
     }
     let mut engine = Engine::new();
-    engine.register(Box::new(remote.clone())).unwrap();
+    engine.register_source(Box::new(remote.clone())).unwrap();
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("workspace.sqlite3");
     let mut workspace = Workspace::open(&path).unwrap();
@@ -667,7 +667,7 @@ fn canceling_during_the_second_connections_conversation_leaves_both_unapplied() 
             .insert(2, std::sync::Arc::new(move || control.cancel()));
     }
     let mut engine = Engine::new();
-    engine.register(Box::new(remote.clone())).unwrap();
+    engine.register_source(Box::new(remote.clone())).unwrap();
     let folder = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(folder.path().join("workspace.sqlite3")).unwrap();
     for (account, part) in [("alice", "owner/first"), ("bob", "owner/second")] {
@@ -717,7 +717,7 @@ fn removing_a_connection_preserves_work_and_only_rediscovery_resumes_sync() {
         remote.matching = vec![1, 2];
     }
     let mut engine = Engine::new();
-    engine.register(Box::new(remote.clone())).unwrap();
+    engine.register_source(Box::new(remote.clone())).unwrap();
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("workspace.sqlite3");
     let mut workspace = Workspace::open(&path).unwrap();
@@ -882,7 +882,7 @@ fn a_synced_ticket_without_a_connection_uses_its_cached_provider_and_allows_take
         remote.matching = vec![1];
     }
     let mut engine = Engine::new();
-    engine.register(Box::new(remote)).unwrap();
+    engine.register_source(Box::new(remote)).unwrap();
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("origin.sqlite3");
     let mut origin = Workspace::open(&path).unwrap();
@@ -987,7 +987,7 @@ fn activity_follows_the_saved_connection_selected_by_the_coordinator() {
     let remote = fake_source::FakeSource::default();
     remote.0.lock().unwrap().account_from_assignee = true;
     let mut engine = Engine::new();
-    engine.register(Box::new(remote.clone())).unwrap();
+    engine.register_source(Box::new(remote.clone())).unwrap();
     let mut workspace = open().unwrap();
     for (account, repository) in [("alice", "owner/alice"), ("bob", "owner/bob")] {
         workspace
@@ -1064,7 +1064,7 @@ fn a_staggered_second_connection_runs_while_the_first_is_rate_limited() {
     let remote = fake_source::FakeSource::default();
     remote.0.lock().unwrap().account_from_assignee = true;
     let mut engine = Engine::new();
-    engine.register(Box::new(remote.clone())).unwrap();
+    engine.register_source(Box::new(remote.clone())).unwrap();
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("workspace.sqlite3");
     let open = || Workspace::open(&path);
@@ -1114,7 +1114,7 @@ fn an_oversized_rate_limit_clamps_to_one_hour_keeps_a_healthy_batch_and_allows_r
         let remote = fake_source::FakeSource::default();
         remote.0.lock().unwrap().account_from_assignee = true;
         let mut engine = Engine::new();
-        engine.register(Box::new(remote.clone())).unwrap();
+        engine.register_source(Box::new(remote.clone())).unwrap();
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("workspace.sqlite3");
         let open = || Workspace::open(&path);
@@ -1202,7 +1202,7 @@ fn values(account: &str, repository: &str) -> ticketd_core::source::ConfigValues
 fn project_can_set_up_a_compatible_extension_alongside_github() {
     let mut engine = Engine::builtin();
     engine
-        .register(Box::new(fake_source::FakeSource::default()))
+        .register_source(Box::new(fake_source::FakeSource::default()))
         .unwrap();
     let folder = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(folder.path().join("workspace.sqlite3")).unwrap();
@@ -1242,7 +1242,7 @@ fn project_source_review_binds_to_the_selected_connection() {
     let fake = fake_source::FakeSource::default();
     fake.0.lock().unwrap().account_from_assignee = true;
     let mut engine = Engine::new();
-    engine.register(Box::new(fake)).unwrap();
+    engine.register_source(Box::new(fake)).unwrap();
     let folder = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(folder.path().join("workspace.sqlite3")).unwrap();
     let first = workspace
@@ -1338,81 +1338,6 @@ fn restoring_a_legacy_backup_preserves_the_devices_own_settings() {
     assert_eq!(account, "device-account");
 }
 
-struct NamedFakeSource {
-    provider: &'static str,
-    inner: fake_source::FakeSource,
-}
-
-impl ticketd_core::source::SourceAdapter for NamedFakeSource {
-    fn descriptor(&self) -> ticketd_core::source::SourceDescriptor {
-        let mut descriptor = self.inner.descriptor();
-        descriptor.provider = self.provider.into();
-        descriptor
-    }
-
-    fn presentation(&self) -> ticketd_core::source::SourcePresentation {
-        self.inner.presentation()
-    }
-
-    fn validate(
-        &self,
-        config: &ticketd_core::source::ConfigValues,
-    ) -> Result<Vec<ticketd_core::source::FieldIssue>, ticketd_core::source::SourceError> {
-        self.inner.validate(config)
-    }
-
-    fn check_connection(
-        &self,
-        config: &ticketd_core::source::ConfigValues,
-    ) -> Result<ticketd_core::source::ConnectionCheck, ticketd_core::source::SourceError> {
-        self.inner.check_connection(config)
-    }
-
-    fn options(
-        &self,
-        field: &str,
-        query: &str,
-        config: &ticketd_core::source::ConfigValues,
-    ) -> Result<Vec<ticketd_core::source::ChoiceOption>, ticketd_core::source::SourceError> {
-        self.inner.options(field, query, config)
-    }
-
-    fn discover(
-        &self,
-        request: ticketd_core::source::DiscoveryRequest<'_>,
-    ) -> Result<ticketd_core::source::DiscoveryPage, ticketd_core::source::SourceError> {
-        self.inner.discover(request)
-    }
-
-    fn fetch(
-        &self,
-        config: &ticketd_core::source::ConfigValues,
-        reference: &ticketd_core::source::ExternalRef,
-    ) -> Result<ticketd_core::source::ExternalIssue, ticketd_core::source::SourceError> {
-        self.inner.fetch(config, reference)
-    }
-
-    fn conversation(
-        &self,
-        config: &ticketd_core::source::ConfigValues,
-        reference: &ticketd_core::source::ExternalRef,
-    ) -> Result<ticketd_core::source::Conversation, ticketd_core::source::SourceError> {
-        self.inner.conversation(config, reference)
-    }
-
-    fn repository_for_destination(&self, destination: &str) -> Option<String> {
-        self.inner.repository_for_destination(destination)
-    }
-
-    fn same_destination(&self, first: &str, second: &str) -> bool {
-        self.inner.same_destination(first, second)
-    }
-
-    fn publication(&self) -> Option<&dyn ticketd_core::source::Publication> {
-        self.inner.publication()
-    }
-}
-
 #[test]
 fn save_source_refuses_to_overwrite_a_different_providers_connection_and_add_creates_its_own() {
     use ticketd_core::source::SourceError;
@@ -1425,18 +1350,10 @@ fn save_source_refuses_to_overwrite_a_different_providers_connection_and_add_cre
     desk_next.0.lock().unwrap().display_name = Some("Desk Next".into());
 
     let mut engine = Engine::new();
-    engine
-        .register(Box::new(NamedFakeSource {
-            provider: "desk",
-            inner: desk.clone(),
-        }))
-        .unwrap();
-    engine
-        .register(Box::new(NamedFakeSource {
-            provider: "desk-2",
-            inner: desk_next.clone(),
-        }))
-        .unwrap();
+    desk.0.lock().unwrap().provider = Some("desk".into());
+    desk_next.0.lock().unwrap().provider = Some("desk-2".into());
+    engine.register_source(Box::new(desk.clone())).unwrap();
+    engine.register_source(Box::new(desk_next.clone())).unwrap();
 
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("workspace.sqlite3");
@@ -1526,18 +1443,10 @@ fn update_source_connection_for_provider_refuses_mismatch_before_and_during_writ
     desk_next.0.lock().unwrap().display_name = Some("Desk Next".into());
 
     let mut engine = Engine::new();
-    engine
-        .register(Box::new(NamedFakeSource {
-            provider: "desk",
-            inner: desk.clone(),
-        }))
-        .unwrap();
-    engine
-        .register(Box::new(NamedFakeSource {
-            provider: "desk-2",
-            inner: desk_next.clone(),
-        }))
-        .unwrap();
+    desk.0.lock().unwrap().provider = Some("desk".into());
+    desk_next.0.lock().unwrap().provider = Some("desk-2".into());
+    engine.register_source(Box::new(desk.clone())).unwrap();
+    engine.register_source(Box::new(desk_next.clone())).unwrap();
 
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("workspace.sqlite3");

@@ -31,7 +31,7 @@ fn values(value: Value) -> ConfigValues {
 fn setup() -> (FakeSource, Engine) {
     let fake = FakeSource::default();
     let mut engine = Engine::new();
-    engine.register(Box::new(fake.clone())).unwrap();
+    engine.register_source(Box::new(fake.clone())).unwrap();
     (fake, engine)
 }
 
@@ -172,7 +172,7 @@ fn a_required_credential_is_checked_by_the_registered_source_schema() {
     let fake = FakeSource::default();
     fake.0.lock().unwrap().extra_fields = schema.fields;
     let mut engine = Engine::new();
-    engine.register(Box::new(fake)).unwrap();
+    engine.register_source(Box::new(fake)).unwrap();
     let mut config = values(json!({"repositories": ["o/r"]}));
     let error = engine.validate("fake", &config).unwrap_err();
     assert!(error.to_string().contains("api_key is required"));
@@ -342,7 +342,7 @@ fn a_adapter_with_another_contract_version_is_refused() {
     let fake = FakeSource::default();
     fake.0.lock().unwrap().version = Some(CONTRACT_VERSION + 1);
     let mut engine = Engine::new();
-    let error = engine.register(Box::new(fake)).unwrap_err();
+    let error = engine.register_source(Box::new(fake)).unwrap_err();
     assert_eq!(error.code(), "incompatible_contract");
     assert!(engine.descriptors().is_empty());
     assert_eq!(

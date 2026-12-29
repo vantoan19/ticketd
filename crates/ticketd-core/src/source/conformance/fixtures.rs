@@ -491,7 +491,7 @@ impl Driver for FakeDriver {
 
 fn fake_fixture<T>(fake: FakeSource, data: T) -> Fixture<T> {
     let mut engine = Engine::new();
-    engine.register(Box::new(fake)).unwrap();
+    engine.register_source(Box::new(fake)).unwrap();
     Fixture {
         engine,
         config: json!({"repositories": ["o/r"]})

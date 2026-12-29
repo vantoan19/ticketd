@@ -58,7 +58,6 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[
     ),
 ]);
 
-mod bridge;
 mod configured_storage;
 mod connection;
 use configured_storage::{
@@ -105,10 +104,10 @@ pub use connection::{SourceConnection, SourceKey};
 pub use contract::{
     Asking, CONTRACT_VERSION, Capability, ConnectionCheck, ConnectionInfo, Conversation,
     Conversations, DerivedConfiguration, DestinationRules, DestinationValidation, DiscoveryPage,
-    DiscoveryRequest, ErrorClass, ExternalComment, ExternalEvent, ExternalEventKind,
-    ExternalIdentity, ExternalIssue, ExternalRef, ExternalState, Facts, New, Publication,
-    PublicationCandidates, PublicationSearch, PublishRequest, SkippedPartition, SourceAdapter,
-    SourceDescriptor, SourceError, StateCategory, Surface, TicketSource, Which,
+    ErrorClass, ExternalComment, ExternalEvent, ExternalEventKind, ExternalIdentity, ExternalIssue,
+    ExternalRef, ExternalState, Facts, New, PublicationCandidates, PublicationSearch,
+    PublishRequest, SkippedPartition, SourceDescriptor, SourceError, StateCategory, Surface,
+    TicketSource, Which,
 };
 #[doc(hidden)]
 pub use contract::{ExtensionLifecycleFailure, FetchedIssue};

@@ -16,13 +16,12 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Asking, Facts, New, SourceConnection, SourceDescription, SummaryPart, TicketSource, Which,
-    bridge::Bridge,
     connection,
     contract::{
         CONTRACT_VERSION, Capability, ConnectionCheck, ConnectionInfo, Conversation,
         DerivedConfiguration, ExternalIdentity, ExternalIssue, ExternalRef, ExternalState,
         FetchedIssue, PublicationCandidates, PublicationSearch, PublishRequest, SkippedPartition,
-        SourceAdapter, SourceDescriptor, SourceError, StateCategory,
+        SourceDescriptor, SourceError, StateCategory,
     },
     extension::{ExtensionApprovals, RegistryApprovals},
     schema::{ChoiceOption, ConfigValues, FieldKind, OptionSource},
@@ -85,32 +84,16 @@ pub struct DiscoverySummary {
 }
 
 #[derive(Clone)]
-enum Source {
-    Current(Arc<dyn TicketSource>),
-    Legacy(Bridge),
-}
-
-impl Source {
-    fn port(&self) -> &dyn TicketSource {
-        match self {
-            Self::Current(source) => source.as_ref(),
-            Self::Legacy(bridge) => bridge,
-        }
-    }
-}
-
-#[derive(Clone)]
 struct Registered {
     provider: String,
-    source: Source,
+    source: Arc<dyn TicketSource>,
     connection: Option<Arc<SourceConnection>>,
     github: Option<Arc<super::github::Workflow>>,
 }
 
 impl Registered {
-    fn new(source: Source) -> Self {
+    fn new(source: Arc<dyn TicketSource>) -> Self {
         let provider = source
-            .port()
             .facts(&ConfigValues::new())
             .description
             .descriptor
@@ -125,21 +108,24 @@ impl Registered {
 
     fn facts(&self) -> Facts {
         match &self.connection {
-            Some(connection) => self.source.port().facts(&connection.settings),
-            None => self.source.port().facts(&ConfigValues::new()),
+            Some(connection) => self.source.facts(&connection.settings),
+            None => self.source.facts(&ConfigValues::new()),
         }
     }
 
     fn connection(&self, raw: &ConfigValues) -> Arc<SourceConnection> {
-        self.connection.clone().unwrap_or_else(|| {
-            Arc::new(SourceConnection::open(
-                self.facts().description.descriptor.schema,
-                None,
-                raw,
-                Default::default(),
-                None,
-            ))
-        })
+        self.connection
+            .as_ref()
+            .map(|bound| bound.for_request(raw))
+            .unwrap_or_else(|| {
+                Arc::new(SourceConnection::open(
+                    self.facts().description.descriptor.schema,
+                    None,
+                    raw,
+                    Default::default(),
+                    None,
+                ))
+            })
     }
 }
 
@@ -177,21 +163,6 @@ impl Engine {
             .find(|entry| entry.provider == provider)
         {
             let schema = entry.facts().description.descriptor.schema;
-            if let Source::Legacy(bridge) = &mut entry.source {
-                if let Some(bound) = bridge.0.for_connection_with_secret_refs(
-                    id,
-                    config,
-                    references.clone(),
-                    permitted_env.cloned(),
-                ) {
-                    bridge.0 = bound.into();
-                }
-                if let Some(refresh) = &self.refresh
-                    && let Some(bound) = bridge.0.for_refresh(refresh)
-                {
-                    bridge.0 = bound.into();
-                }
-            }
             let mut connection = SourceConnection::open(
                 schema,
                 Some(id),
@@ -226,37 +197,19 @@ impl Engine {
             .find(|entry| entry.provider == provider)
             .ok_or_else(|| SourceError::UnknownProvider(provider.to_owned()))?;
         let facts = entry.facts();
-        match &mut entry.source {
-            Source::Legacy(bridge) => {
-                if let Some(prepared) =
-                    with_guidance(&facts, bridge.0.with_workflow_credentials(config))?
-                {
-                    bridge.0 = prepared.into();
-                }
-            }
-            Source::Current(_) => {
-                let connection = entry.connection(config);
-                if connection::has_key(&facts.description.descriptor.schema) {
-                    with_guidance(&facts, connection.keys())?;
-                }
-                entry.connection = Some(connection);
-                if provider == super::github::PROVIDER {
-                    entry.github = Some(Arc::new(super::github::Workflow::shared()));
-                }
-            }
+        let connection = entry.connection(config);
+        if connection::has_key(&facts.description.descriptor.schema) {
+            with_guidance(&facts, connection.keys())?;
+        }
+        entry.connection = Some(connection);
+        if provider == super::github::PROVIDER {
+            entry.github = Some(Arc::new(super::github::Workflow::shared()));
         }
         Ok(scoped)
     }
 
     /// Scopes progress and cancellation to this refresh and its connection calls.
     pub fn with_refresh_control(mut self, control: super::RefreshControl) -> Self {
-        for entry in &mut self.sources {
-            if let Source::Legacy(bridge) = &mut entry.source
-                && let Some(scoped) = bridge.0.for_refresh(&control)
-            {
-                bridge.0 = scoped.into();
-            }
-        }
         self.refresh = Some(control);
         self
     }
@@ -306,7 +259,7 @@ impl Engine {
         Self {
             sources: super::builtin_sources()
                 .into_iter()
-                .map(|source| Registered::new(Source::Current(source)))
+                .map(Registered::new)
                 .collect(),
             refresh: None,
             extension_approvals: None,
@@ -341,21 +294,8 @@ impl Engine {
 
     /// Adds an adapter, refusing one that speaks another contract version or
     /// reuses a provider id.
-    pub fn register(&mut self, adapter: Box<dyn SourceAdapter>) -> Result<(), SourceError> {
-        self.add(Source::Legacy(Bridge(adapter.into())))
-    }
-
-    /// Registers a tracker without requiring the legacy adapter or publication traits.
     pub fn register_source(&mut self, source: Box<dyn TicketSource>) -> Result<(), SourceError> {
-        self.add(Source::Current(source.into()))
-    }
-
-    fn add(&mut self, source: Source) -> Result<(), SourceError> {
-        let descriptor = source
-            .port()
-            .facts(&ConfigValues::new())
-            .description
-            .descriptor;
+        let descriptor = source.facts(&ConfigValues::new()).description.descriptor;
         if descriptor.contract_version != CONTRACT_VERSION {
             return Err(SourceError::IncompatibleContract {
                 provider: descriptor.provider,
@@ -376,17 +316,9 @@ impl Engine {
                 descriptor.provider
             )));
         }
-        if let Source::Legacy(bridge) = &source
-            && descriptor.capabilities.contains(&Capability::Publish)
-                != bridge.0.publication().is_some()
-        {
-            return Err(SourceError::Protocol(
-                "the source must declare and implement publication together".into(),
-            ));
-        }
         self.sources.push(Registered {
             provider: descriptor.provider,
-            source,
+            source: source.into(),
             connection: None,
             github: None,
         });
@@ -457,10 +389,9 @@ impl Engine {
         provider: &str,
         raw: &ConfigValues,
     ) -> Result<ConfigValues, SourceError> {
-        let config = self.normalize_draft(provider, raw)?;
-        if matches!(self.entry(provider)?.source, Source::Current(_)) {
-            self.account(provider, &config, true)?;
-        }
+        let scoped = self.with_workflow_credentials(provider, raw)?;
+        let config = scoped.normalize_draft(provider, raw)?;
+        scoped.account(provider, &config, true)?;
         Ok(config)
     }
 
@@ -471,13 +402,7 @@ impl Engine {
         raw: &ConfigValues,
     ) -> Result<ConfigValues, SourceError> {
         let entry = self.entry(provider)?;
-        with_guidance(
-            &entry.facts(),
-            match &entry.source {
-                Source::Legacy(bridge) => bridge.0.validate_draft(raw),
-                Source::Current(_) => entry.connection(raw).checked(raw),
-            },
-        )
+        with_guidance(&entry.facts(), entry.connection(raw).checked(raw))
     }
 
     /// Verifies credentials and permissions for validated or unvalidated values.
@@ -504,7 +429,19 @@ impl Engine {
         saving: bool,
     ) -> Result<ConnectionCheck, SourceError> {
         self.ask(provider, raw, false, |source, by| {
-            source.account(by, saving)
+            // Saving already checked the full form. GitHub binds its host
+            // separately and accepts settings outside the editable schema.
+            if saving || provider == super::github::PROVIDER {
+                return source.account(by, saving);
+            }
+            let settings = by.connection.account_settings(raw)?;
+            source.account(
+                Asking {
+                    settings: &settings,
+                    ..by
+                },
+                saving,
+            )
         })
     }
 
@@ -748,12 +685,9 @@ impl Engine {
         destination: &str,
     ) -> Result<Option<String>, SourceError> {
         let entry = self.entry(provider)?;
-        Ok(match &entry.source {
-            Source::Legacy(bridge) => bridge.0.repository_for_destination(destination),
-            Source::Current(_) => entry.facts().repository_host.and_then(|host| {
-                crate::project_remote::normalize_project_remote(&format!("{host}/{destination}"))
-            }),
-        })
+        Ok(entry.facts().repository_host.and_then(|host| {
+            crate::project_remote::normalize_project_remote(&format!("{host}/{destination}"))
+        }))
     }
 
     /// Whether both spellings name the same destination under the provider's rules.
@@ -764,13 +698,8 @@ impl Engine {
         second: &str,
     ) -> Result<bool, SourceError> {
         let entry = self.entry(provider)?;
-        Ok(match &entry.source {
-            Source::Legacy(bridge) => bridge.0.same_destination(first, second),
-            Source::Current(_) => {
-                first == second
-                    || entry.facts().repository_host.is_some() && first.eq_ignore_ascii_case(second)
-            }
-        })
+        Ok(first == second
+            || entry.facts().repository_host.is_some() && first.eq_ignore_ascii_case(second))
     }
 
     /// Whether `provider` declares the optional publication capability.
@@ -958,13 +887,6 @@ impl Engine {
             .ok_or_else(|| SourceError::UnknownProvider(provider.to_owned()))
     }
 
-    pub(super) fn adapter(&self, provider: &str) -> Result<&dyn SourceAdapter, SourceError> {
-        match &self.entry(provider)?.source {
-            Source::Legacy(bridge) => Ok(bridge.0.as_ref()),
-            Source::Current(_) => Err(SourceError::Unsupported("legacy conformance")),
-        }
-    }
-
     pub(super) fn ask<T>(
         &self,
         provider: &str,
@@ -972,18 +894,15 @@ impl Engine {
         full: bool,
         question: impl FnOnce(&dyn TicketSource, Asking<'_>) -> Result<T, SourceError>,
     ) -> Result<T, SourceError> {
+        self.check_refresh_canceled()?;
         let entry = self.entry(provider)?;
         let facts = entry.facts();
         let connection = entry.connection(raw);
-        let settings = match &entry.source {
-            // The old adapter still resolves typed credentials from the request.
-            Source::Legacy(bridge) if full => bridge.0.configuration_for_request(raw)?,
-            Source::Legacy(_) => raw.clone(),
-            Source::Current(_) if full => {
-                let normalized = with_guidance(&facts, connection.checked(raw))?;
-                connection::split(&facts.description.descriptor.schema, &normalized).0
-            }
-            Source::Current(_) => connection.draft_settings(raw),
+        let settings = if full {
+            let normalized = with_guidance(&facts, connection.checked(raw))?;
+            connection::split(&facts.description.descriptor.schema, &normalized).0
+        } else {
+            connection.draft_settings(raw)
         };
         // A bound engine may serve many previews. Scope GitHub credentials to
         // one workflow or, for unprepared calls, just this one question.
@@ -994,7 +913,7 @@ impl Engine {
             settings: &settings,
             refresh: self.refresh.as_ref(),
         };
-        with_guidance(&facts, question(entry.source.port(), by))
+        with_guidance(&facts, question(entry.source.as_ref(), by))
     }
 }
 

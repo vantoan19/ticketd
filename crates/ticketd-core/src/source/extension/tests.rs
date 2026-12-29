@@ -15,7 +15,7 @@ use std::{
 use serde_json::json;
 
 use crate::source::{
-    ExtensionLifecycleFailure,
+    Engine, ExtensionLifecycleFailure, PublishRequest,
     conformance::{self, ClosureProbes, CommentProbe, Driver, Fixture, PublishFailure},
 };
 
@@ -37,25 +37,23 @@ fn the_published_schema_matches_the_source_contract() {
     );
 }
 
-fn fixture_adapter(host: Arc<Host>, connection: &str) -> ExtensionSource {
+fn fixture_engine(host: Arc<Host>, connection: &str) -> Engine {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/source-extension");
     let launch = Arc::new(Launch::load(&folder).unwrap());
     let probe = Host::default();
     let hello = probe.probe(launch.clone(), &[CONTRACT_VERSION]).unwrap();
-    ExtensionSource {
+    let source = ExtensionSource {
         description: hello.description.clone().unwrap(),
         definition: Definition {
             approval: None,
             launch,
             cached: Some(Arc::new(hello)),
         },
-        connection_id: Some(connection.into()),
-        credentials: Default::default(),
-        permitted_env: None,
-        workflow_credentials: None,
         host,
-        refresh: None,
-    }
+    };
+    let mut engine = Engine::new();
+    engine.register_source(Box::new(source)).unwrap();
+    engine.for_connection("scripted", connection, &configuration("valid"))
 }
 
 fn configuration(mode: &str) -> ConfigValues {
@@ -76,15 +74,8 @@ fn reference(id: u32) -> ExternalRef {
 struct ProcessDriver;
 
 fn fixture<T>(mode: &str, data: T) -> Fixture<T> {
-    let mut engine = crate::source::Engine::new();
-    engine
-        .register(Box::new(fixture_adapter(
-            Arc::new(Host::default()),
-            "fixture",
-        )))
-        .unwrap();
     Fixture {
-        engine,
+        engine: fixture_engine(Arc::new(Host::default()), "fixture"),
         config: configuration(mode),
         data,
     }
@@ -171,19 +162,59 @@ fn registration_reports_that_a_future_field_kind_needs_a_newer_host() {
 }
 
 #[test]
+fn reusing_a_bound_engine_checks_the_credential_of_each_preview() {
+    let engine = fixture_engine(Arc::new(Host::default()), "first");
+    let preview = |key: &str| {
+        let mut config = configuration("credential_account");
+        config.insert("fixture_key".into(), key.into());
+        engine.preview("scripted", &config).unwrap().account
+    };
+    assert_eq!(preview("private-first"), "octo");
+    assert_eq!(preview("private-second"), "another-account");
+}
+
+#[test]
+fn account_checks_reject_obsolete_settings_but_choices_allow_incomplete_drafts() {
+    let engine = fixture_engine(Arc::new(Host::default()), "first");
+    let mut draft = ConfigValues::new();
+    draft.insert("old_address".into(), "old.example".into());
+    engine.options("scripted", "teams", "", &draft).unwrap();
+    let error = engine.check_connection("scripted", &draft).unwrap_err();
+    assert_eq!(error.issues()[0].field.as_deref(), Some("old_address"));
+    draft.remove("old_address");
+    engine.check_connection("scripted", &draft).unwrap();
+}
+
+#[test]
+fn a_canceled_refresh_stops_before_validating_the_discovery_form() {
+    let engine = fixture_engine(Arc::new(Host::default()), "first");
+    let control = RefreshControl::default();
+    control.cancel();
+    let result =
+        engine
+            .with_refresh_control(control)
+            .discover("scripted", &ConfigValues::new(), |_| {
+                ControlFlow::Continue(())
+            });
+    assert!(matches!(result, Err(SourceError::RefreshCanceled)));
+}
+
+#[test]
 fn a_process_issue_requires_both_timestamps() {
-    let adapter = fixture_adapter(Arc::new(Host::default()), "first");
-    let disclosure = adapter.discover(DiscoveryRequest {
-        config: &configuration("missing_creation"),
-        cursor: None,
-        page_size: 10,
+    let engine = fixture_engine(Arc::new(Host::default()), "first");
+    let disclosure = engine.discover("scripted", &configuration("missing_creation"), |_| {
+        ControlFlow::Break(())
     });
     assert!(matches!(
         disclosure,
         Err(SourceError::Protocol(message)) if message.contains("created_at")
     ));
 
-    let issue = adapter.fetch(&configuration("malformed_update"), &reference(1));
+    let issue = engine.fetch(
+        "scripted",
+        &configuration("malformed_update"),
+        &reference(1),
+    );
     assert!(matches!(
         issue,
         Err(SourceError::Protocol(message)) if message.contains("updated_at")
@@ -192,9 +223,10 @@ fn a_process_issue_requires_both_timestamps() {
 
 #[test]
 fn a_future_event_kind_does_not_hide_known_conversation_entries() {
-    let adapter = fixture_adapter(Arc::new(Host::default()), "first");
-    let conversation = adapter
-        .conversation(&configuration("future_events"), &reference(1))
+    let engine = fixture_engine(Arc::new(Host::default()), "first");
+    let conversation = engine
+        .conversation("scripted", &configuration("future_events"), &reference(1))
+        .unwrap()
         .unwrap();
     assert_eq!(conversation.comments.len(), 2);
     assert_eq!(conversation.events.len(), 1);
@@ -303,9 +335,9 @@ fn a_rate_limited_receipt_after_creation_leaves_one_unresolved_attempt() {
 
 #[test]
 fn malformed_and_oversized_stdout_fail_without_poisoning_the_next_call() {
-    let adapter = fixture_adapter(Arc::new(Host::default()), "first");
-    let malformed = adapter
-        .check_connection(&configuration("broken"))
+    let engine = fixture_engine(Arc::new(Host::default()), "first");
+    let malformed = engine
+        .check_connection("scripted", &configuration("broken"))
         .unwrap_err();
     assert!(matches!(malformed, SourceError::Unavailable(_)));
     assert!(
@@ -314,39 +346,40 @@ fn malformed_and_oversized_stdout_fail_without_poisoning_the_next_call() {
             .contains("unexpected source extension stdout")
     );
     assert!(!malformed.to_string().contains("not a protocol message"));
-    let large = adapter
-        .check_connection(&configuration("oversized"))
+    let large = engine
+        .check_connection("scripted", &configuration("oversized"))
         .unwrap_err();
     assert!(matches!(large, SourceError::Unavailable(_)));
     assert!(large.to_string().contains("line exceeds"));
-    let checked = adapter.check_connection(&configuration("noisy")).unwrap();
-    assert_eq!(checked.connection.account, "octo");
+    let checked = engine
+        .check_connection("scripted", &configuration("noisy"))
+        .unwrap();
+    assert_eq!(checked.account, "octo");
 }
 
 #[test]
 fn framing_faults_interrupt_the_source_and_count_toward_its_crash_latch() {
-    let adapter = fixture_adapter(Arc::new(Host::default()), "first");
+    let engine = fixture_engine(Arc::new(Host::default()), "first");
     for _ in 0..5 {
-        let error = adapter
-            .check_connection(&configuration("broken"))
+        let error = engine
+            .check_connection("scripted", &configuration("broken"))
             .unwrap_err();
         assert!(error.failure_code().interrupts_source());
         assert_eq!(error.code(), "unavailable");
     }
-    let error = adapter
-        .check_connection(&configuration("valid"))
+    let error = engine
+        .check_connection("scripted", &configuration("valid"))
         .unwrap_err();
     assert!(matches!(error, SourceError::ExtensionCrashLimit));
 }
 
 #[test]
 fn idle_stdout_restarts_the_process_without_failing_the_next_request() {
-    let adapter = fixture_adapter(Arc::new(Host::default()), "first");
+    let engine = fixture_engine(Arc::new(Host::default()), "first");
     let account = |mode| {
-        adapter
-            .check_connection(&configuration(mode))
+        engine
+            .check_connection("scripted", &configuration(mode))
             .unwrap()
-            .connection
             .account
     };
     let before = account("idle_noise");
@@ -392,15 +425,13 @@ fn progress_keeps_a_slow_discovery_call_alive() {
         request: Duration::from_millis(350),
         ..Limits::default()
     }));
-    let adapter = fixture_adapter(host, "first");
-    let page = adapter
-        .discover(DiscoveryRequest {
-            config: &configuration("slow_progress"),
-            cursor: None,
-            page_size: 10,
+    let engine = fixture_engine(host, "first");
+    let page = engine
+        .discover("scripted", &configuration("slow_progress"), |_| {
+            ControlFlow::Break(())
         })
         .unwrap();
-    assert_eq!(page.issues.len(), 1);
+    assert_eq!(page.seen, 1);
 }
 
 #[test]
@@ -411,26 +442,23 @@ fn progress_cannot_extend_discovery_past_its_hard_limit() {
         // Keep the normal grace for the child to read and answer the cancel.
         ..Limits::default()
     }));
-    let adapter = fixture_adapter(host, "first");
-    let process = |adapter: &dyn SourceAdapter| {
-        adapter
-            .check_connection(&configuration("session"))
+    let engine = fixture_engine(host, "first");
+    let process = |engine: &Engine| {
+        engine
+            .check_connection("scripted", &configuration("session"))
             .unwrap()
-            .connection
             .account
     };
-    let before = process(&adapter);
+    let before = process(&engine);
     let started = Instant::now();
-    let error = adapter
-        .discover(DiscoveryRequest {
-            config: &configuration("cooperative"),
-            cursor: None,
-            page_size: 10,
+    let error = engine
+        .discover("scripted", &configuration("cooperative"), |_| {
+            ControlFlow::Break(())
         })
         .unwrap_err();
     assert!(error.to_string().contains("timed out"), "{error}");
     assert!((Duration::from_millis(600)..Duration::from_secs(3)).contains(&started.elapsed()));
-    assert_eq!(process(&adapter), before);
+    assert_eq!(process(&engine), before);
 }
 
 #[tokio::test]
@@ -451,24 +479,19 @@ async fn a_canceled_discovery_restarts_a_process_that_ignores_cancel() {
 
 async fn cancel_discovery(mode: &'static str, limits: Limits) -> (String, String) {
     let host = Arc::new(Host::with_limits(limits));
-    let adapter = fixture_adapter(host, "first");
+    let engine = fixture_engine(host, "first");
     let process = || {
-        adapter
-            .check_connection(&configuration("session"))
+        engine
+            .check_connection("scripted", &configuration("session"))
             .unwrap()
-            .connection
             .account
     };
     let before = process();
     let control = RefreshControl::default();
     let mut progress = control.progress();
-    let controlled = adapter.for_refresh(&control).unwrap();
+    let controlled = engine.clone().with_refresh_control(control.clone());
     let operation = tokio::task::spawn_blocking(move || {
-        controlled.discover(DiscoveryRequest {
-            config: &configuration(mode),
-            cursor: None,
-            page_size: 10,
-        })
+        controlled.discover("scripted", &configuration(mode), |_| ControlFlow::Break(()))
     });
     tokio::time::timeout(Duration::from_secs(3), progress.changed())
         .await
@@ -486,10 +509,11 @@ async fn cancel_discovery(mode: &'static str, limits: Limits) -> (String, String
 
 #[test]
 fn a_request_larger_than_the_pipe_reaches_a_reading_extension() {
-    let adapter = fixture_adapter(Arc::new(Host::default()), "first");
-    adapter
+    let engine = fixture_engine(Arc::new(Host::default()), "first");
+    engine
         .options(
-            "field",
+            "scripted",
+            "teams",
             &"a".repeat(2 * 1024 * 1024),
             &configuration("valid"),
         )
@@ -502,40 +526,55 @@ fn a_timeout_covers_reads_and_blocked_writes() {
         request: Duration::from_millis(300),
         ..Limits::default()
     }));
-    let adapter = fixture_adapter(host, "first");
-    let read = adapter
-        .check_connection(&configuration("hang"))
+    let engine = fixture_engine(host, "first");
+    let read = engine
+        .check_connection("scripted", &configuration("hang"))
         .unwrap_err();
     assert!(read.to_string().contains("timed out"));
-    adapter
-        .check_connection(&configuration("stop_reading"))
+    engine
+        .check_connection("scripted", &configuration("stop_reading"))
         .unwrap();
-    let output = adapter.options(
-        "field",
+    let output = engine.options(
+        "scripted",
+        "teams",
         &"a".repeat(2 * 1024 * 1024),
         &configuration("valid"),
     );
     let error = output.unwrap_err();
     assert!(error.to_string().contains("timed out"), "{error:?}");
-    assert!(adapter.check_connection(&configuration("valid")).is_ok());
+    assert!(
+        engine
+            .check_connection("scripted", &configuration("valid"))
+            .is_ok()
+    );
 }
 
 #[test]
 fn a_crash_latch_is_specific_to_one_connection_and_retry_clears_it() {
     let host = Arc::new(Host::default());
-    let first = fixture_adapter(host.clone(), "first");
-    let second = first
-        .for_connection("second", &configuration("valid"))
-        .unwrap();
+    let first = fixture_engine(host.clone(), "first");
+    let second = first.for_connection("scripted", "second", &configuration("valid"));
     for _ in 0..5 {
-        let error = first.check_connection(&configuration("crash")).unwrap_err();
+        let error = first
+            .check_connection("scripted", &configuration("crash"))
+            .unwrap_err();
         assert!(matches!(error, SourceError::Unavailable(_)), "{error}");
     }
-    let error = first.check_connection(&configuration("valid")).unwrap_err();
+    let error = first
+        .check_connection("scripted", &configuration("valid"))
+        .unwrap_err();
     assert!(matches!(error, SourceError::ExtensionCrashLimit), "{error}");
-    assert!(second.check_connection(&configuration("valid")).is_ok());
+    assert!(
+        second
+            .check_connection("scripted", &configuration("valid"))
+            .is_ok()
+    );
     host.retry("first");
-    assert!(first.check_connection(&configuration("valid")).is_ok());
+    assert!(
+        first
+            .check_connection("scripted", &configuration("valid"))
+            .is_ok()
+    );
 }
 
 #[test]
@@ -545,42 +584,43 @@ fn slow_calls_reset_the_timeout_counter_on_success_or_extension_error() {
         hard: Duration::from_millis(350),
         ..Limits::default()
     }));
-    let adapter = fixture_adapter(host, "first");
+    let engine = fixture_engine(host, "first");
     let cooperative = || {
-        adapter
-            .discover(DiscoveryRequest {
-                config: &configuration("cooperative"),
-                cursor: None,
-                page_size: 10,
+        engine
+            .discover("scripted", &configuration("cooperative"), |_| {
+                ControlFlow::Break(())
             })
             .unwrap_err()
     };
 
     for _ in 0..2 {
-        let error = adapter
-            .check_connection(&configuration("hang"))
+        let error = engine
+            .check_connection("scripted", &configuration("hang"))
             .unwrap_err();
         assert!(matches!(error, SourceError::Unavailable(_)), "{error}");
         assert!(error.to_string().contains("timed out"), "{error}");
     }
-    assert!(adapter.check_connection(&configuration("valid")).is_ok());
+    assert!(
+        engine
+            .check_connection("scripted", &configuration("valid"))
+            .is_ok()
+    );
 
     for _ in 0..2 {
         let error = cooperative();
         assert!(matches!(error, SourceError::Unavailable(_)), "{error}");
         assert!(error.to_string().contains("timed out"), "{error}");
     }
-    let error = adapter
-        .fetch(&configuration("closure"), &reference(5))
+    let error = engine
+        .fetch("scripted", &configuration("closure"), &reference(5))
         .unwrap_err();
     assert!(matches!(error, SourceError::NotFound(_)), "{error}");
 
     let error = cooperative();
     assert!(matches!(error, SourceError::Unavailable(_)), "{error}");
-    let error = adapter
-        .publication()
-        .unwrap()
+    let error = engine
         .publish(
+            "scripted",
             &configuration("lose_response"),
             &conformance::publication_search().request,
         )
@@ -593,7 +633,11 @@ fn slow_calls_reset_the_timeout_counter_on_success_or_extension_error() {
         assert!(matches!(error, SourceError::Unavailable(_)), "{error}");
         assert!(error.to_string().contains("timed out"), "{error}");
     }
-    assert!(adapter.check_connection(&configuration("valid")).is_ok());
+    assert!(
+        engine
+            .check_connection("scripted", &configuration("valid"))
+            .is_ok()
+    );
 }
 
 #[test]
@@ -603,18 +647,20 @@ fn three_unresponsive_timeouts_latch_off_the_extension_until_retry() {
         grace: Duration::from_millis(100),
         ..Limits::default()
     }));
-    let first = fixture_adapter(host.clone(), "first");
-    let second = first
-        .for_connection("second", &configuration("valid"))
-        .unwrap();
+    let first = fixture_engine(host.clone(), "first");
+    let second = first.for_connection("scripted", "second", &configuration("valid"));
     for _ in 0..3 {
-        let error = first.check_connection(&configuration("hang")).unwrap_err();
+        let error = first
+            .check_connection("scripted", &configuration("hang"))
+            .unwrap_err();
         assert!(matches!(error, SourceError::Unavailable(_)), "{error}");
         assert!(error.to_string().contains("timed out"), "{error}");
     }
 
     let started = Instant::now();
-    let error = first.check_connection(&configuration("valid")).unwrap_err();
+    let error = first
+        .check_connection("scripted", &configuration("valid"))
+        .unwrap_err();
     assert!(
         matches!(error, SourceError::ExtensionTimeoutLimit),
         "{error}"
@@ -628,10 +674,18 @@ fn three_unresponsive_timeouts_latch_off_the_extension_until_retry() {
         started.elapsed() < Duration::from_millis(200),
         "latched call should fail immediately without waiting or spawning"
     );
-    assert!(second.check_connection(&configuration("valid")).is_ok());
+    assert!(
+        second
+            .check_connection("scripted", &configuration("valid"))
+            .is_ok()
+    );
 
     host.retry("first");
-    assert!(first.check_connection(&configuration("valid")).is_ok());
+    assert!(
+        first
+            .check_connection("scripted", &configuration("valid"))
+            .is_ok()
+    );
 }
 
 #[test]
@@ -641,24 +695,24 @@ fn two_timeouts_then_a_crash_then_one_timeout_latches_off_the_extension() {
         grace: Duration::from_millis(100),
         ..Limits::default()
     }));
-    let adapter = fixture_adapter(host.clone(), "first");
+    let engine = fixture_engine(host.clone(), "first");
 
     for fault_mode in ["crash", "broken"] {
         for _ in 0..2 {
-            let error = adapter
-                .check_connection(&configuration("hang"))
+            let error = engine
+                .check_connection("scripted", &configuration("hang"))
                 .unwrap_err();
             assert!(matches!(error, SourceError::Unavailable(_)), "{error}");
             assert!(error.to_string().contains("timed out"), "{error}");
         }
-        let fault = adapter
-            .check_connection(&configuration(fault_mode))
+        let fault = engine
+            .check_connection("scripted", &configuration(fault_mode))
             .unwrap_err();
         assert!(matches!(fault, SourceError::Unavailable(_)), "{fault}");
         assert!(!fault.to_string().contains("timed out"), "{fault}");
 
-        let third_timeout = adapter
-            .check_connection(&configuration("hang"))
+        let third_timeout = engine
+            .check_connection("scripted", &configuration("hang"))
             .unwrap_err();
         assert!(
             matches!(third_timeout, SourceError::Unavailable(_)),
@@ -670,8 +724,8 @@ fn two_timeouts_then_a_crash_then_one_timeout_latches_off_the_extension() {
         );
 
         let started = Instant::now();
-        let latched = adapter
-            .check_connection(&configuration("valid"))
+        let latched = engine
+            .check_connection("scripted", &configuration("valid"))
             .unwrap_err();
         assert!(
             matches!(latched, SourceError::ExtensionTimeoutLimit),
@@ -683,7 +737,11 @@ fn two_timeouts_then_a_crash_then_one_timeout_latches_off_the_extension() {
         );
 
         host.retry("first");
-        assert!(adapter.check_connection(&configuration("valid")).is_ok());
+        assert!(
+            engine
+                .check_connection("scripted", &configuration("valid"))
+                .is_ok()
+        );
     }
 }
 
@@ -694,21 +752,18 @@ fn three_cancel_acked_timeouts_latch_off_the_extension_until_retry() {
         hard: Duration::from_millis(350),
         ..Limits::default()
     }));
-    let adapter = fixture_adapter(host.clone(), "first");
+    let engine = fixture_engine(host.clone(), "first");
     let session_pid = || {
-        adapter
-            .check_connection(&configuration("session"))
+        engine
+            .check_connection("scripted", &configuration("session"))
             .unwrap()
-            .connection
             .account
     };
     let pid_before = session_pid();
     for _ in 0..2 {
-        let error = adapter
-            .discover(DiscoveryRequest {
-                config: &configuration("cooperative"),
-                cursor: None,
-                page_size: 10,
+        let error = engine
+            .discover("scripted", &configuration("cooperative"), |_| {
+                ControlFlow::Break(())
             })
             .unwrap_err();
         assert!(matches!(error, SourceError::Unavailable(_)), "{error}");
@@ -721,11 +776,9 @@ fn three_cancel_acked_timeouts_latch_off_the_extension_until_retry() {
     );
 
     for _ in 0..3 {
-        let error = adapter
-            .discover(DiscoveryRequest {
-                config: &configuration("cooperative"),
-                cursor: None,
-                page_size: 10,
+        let error = engine
+            .discover("scripted", &configuration("cooperative"), |_| {
+                ControlFlow::Break(())
             })
             .unwrap_err();
         assert!(matches!(error, SourceError::Unavailable(_)), "{error}");
@@ -733,8 +786,8 @@ fn three_cancel_acked_timeouts_latch_off_the_extension_until_retry() {
     }
 
     let started = Instant::now();
-    let error = adapter
-        .check_connection(&configuration("valid"))
+    let error = engine
+        .check_connection("scripted", &configuration("valid"))
         .unwrap_err();
     assert!(
         matches!(error, SourceError::ExtensionTimeoutLimit),
@@ -785,24 +838,22 @@ fn three_handshake_timeouts_latch_off_the_extension_until_retry() {
             },
             ..Limits::default()
         }));
-        let adapter = ExtensionSource {
+        let source = ExtensionSource {
             description: hello.description.clone().unwrap(),
             definition: Definition {
                 approval: None,
                 launch: launch.clone(),
                 cached: Some(hello.clone()),
             },
-            connection_id: Some("first".into()),
-            credentials: Default::default(),
-            permitted_env: None,
-            workflow_credentials: None,
             host: host.clone(),
-            refresh: None,
         };
+        let mut engine = Engine::new();
+        engine.register_source(Box::new(source)).unwrap();
+        let engine = engine.for_connection("scripted", "first", &configuration("valid"));
         std::fs::write(&hang_flag, mode).unwrap();
         for _ in 0..3 {
-            let error = adapter
-                .check_connection(&configuration("valid"))
+            let error = engine
+                .check_connection("scripted", &configuration("valid"))
                 .unwrap_err();
             assert!(
                 matches!(error, SourceError::Unavailable(_)),
@@ -812,8 +863,8 @@ fn three_handshake_timeouts_latch_off_the_extension_until_retry() {
         }
         std::fs::remove_file(&hang_flag).unwrap();
         let started = Instant::now();
-        let error = adapter
-            .check_connection(&configuration("valid"))
+        let error = engine
+            .check_connection("scripted", &configuration("valid"))
             .unwrap_err();
         assert!(
             matches!(error, SourceError::ExtensionTimeoutLimit),
@@ -822,7 +873,9 @@ fn three_handshake_timeouts_latch_off_the_extension_until_retry() {
         assert!(started.elapsed() < Duration::from_millis(200), "{mode}");
         host.retry("first");
         host.set_limits(Limits::default());
-        adapter.check_connection(&configuration("valid")).unwrap();
+        engine
+            .check_connection("scripted", &configuration("valid"))
+            .unwrap();
     }
 }
 
@@ -832,20 +885,19 @@ fn connections_reuse_their_own_process_until_idle() {
         idle: Duration::from_millis(500),
         ..Limits::default()
     }));
-    let first = fixture_adapter(host, "first");
+    let first = fixture_engine(host, "first");
     let config = configuration("session");
-    let second = first.for_connection("second", &config).unwrap();
-    let account = |adapter: &dyn SourceAdapter| {
-        adapter
-            .check_connection(&config)
+    let second = first.for_connection("scripted", "second", &config);
+    let account = |engine: &Engine| {
+        engine
+            .check_connection("scripted", &config)
             .unwrap()
-            .connection
             .account
     };
     let first_process = account(&first);
     assert!(first_process.starts_with("first:"));
     assert_eq!(account(&first), first_process);
-    let second_process = account(second.as_ref());
+    let second_process = account(&second);
     assert!(second_process.starts_with("second:"));
     assert_ne!(
         first_process.split_once(':').unwrap().1,
@@ -857,7 +909,7 @@ fn connections_reuse_their_own_process_until_idle() {
 
 #[test]
 fn an_exited_leader_is_unavailable_and_its_descendant_is_stopped() {
-    let adapter = fixture_adapter(Arc::new(Host::default()), "first");
+    let engine = fixture_engine(Arc::new(Host::default()), "first");
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let mut config = configuration("orphan");
     config.insert(
@@ -865,7 +917,7 @@ fn an_exited_leader_is_unavailable_and_its_descendant_is_stopped() {
         listener.local_addr().unwrap().port().to_string().into(),
     );
     let start = Instant::now();
-    let error = adapter.check_connection(&config).unwrap_err();
+    let error = engine.check_connection("scripted", &config).unwrap_err();
     assert!(matches!(error, SourceError::Unavailable(_)), "{error}");
     assert!(
         start.elapsed() < Duration::from_secs(4),

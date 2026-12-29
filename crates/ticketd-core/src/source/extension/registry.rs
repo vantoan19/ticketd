@@ -673,7 +673,7 @@ impl ExtensionRegistry {
                     let id = record.launch.manifest.id.clone();
                     let development = record.launch.is_development();
                     let (adapter, approval) = self.adapter(record)?;
-                    engine.register(Box::new(adapter))?;
+                    engine.register_source(Box::new(adapter))?;
                     approvals.insert(id.clone(), approval);
                     Ok((id, development))
                 })();
@@ -1173,7 +1173,7 @@ impl ExtensionRegistry {
                 "the extension description is too large".into(),
             ));
         }
-        validation.register(Box::new(self.adapter(record)?.0))?;
+        validation.register_source(Box::new(self.adapter(record)?.0))?;
         fs::create_dir_all(&self.folder).map_err(storage_error)?;
         let mut file = tempfile::NamedTempFile::new_in(&self.folder).map_err(storage_error)?;
         file.write_all(&bytes).map_err(storage_error)?;
@@ -1245,12 +1245,7 @@ impl ExtensionRegistry {
                     cached: Some(Arc::new(record.hello)),
                 },
                 description,
-                connection_id: None,
-                credentials: Default::default(),
-                permitted_env: None,
-                workflow_credentials: None,
                 host: self.host.clone(),
-                refresh: None,
             },
             approval,
         ))

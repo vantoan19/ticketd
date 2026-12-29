@@ -1,22 +1,20 @@
-//! The versioned contract between the ticketd engine and a ticket source
-//! adapter.
+//! The internal interface between the engine and ticket sources.
 //!
 //! An adapter translates one provider's operations into the neutral types
 //! below. It never touches the workspace database: ticketd's engine decides
 //! when to call it, and ticketd's workflows persist whatever it returns.
 //!
-//! Changes to existing operations and types require a version bump. Adding an
-//! optional field or capability keeps the version.
+//! Only the wire contract with out-of-process extensions is versioned.
 
 use std::{error::Error, io, ops::Deref, sync::Arc};
 
+use super::SignInGuidance;
 use super::schema::{ChoiceOption, ConfigValues, FieldIssue};
-use super::{SignInGuidance, SourcePresentation};
 pub use ticketd_source_sdk::{
     CONTRACT_VERSION, Capability, ConnectionCheck, ConnectionInfo,
     ConnectorDescriptor as SourceDescriptor, Conversation, DerivedConfiguration, DestinationRules,
-    DestinationValidation, DiscoveryPage, DiscoveryRequest, ErrorClass, ExternalComment,
-    ExternalEvent, ExternalEventKind, ExternalIdentity, ExternalIssue, ExternalRef, ExternalState,
+    DestinationValidation, DiscoveryPage, ErrorClass, ExternalComment, ExternalEvent,
+    ExternalEventKind, ExternalIdentity, ExternalIssue, ExternalRef, ExternalState,
     PublicationCandidates, PublicationSearch, PublishRequest, SkippedPartition, StateCategory,
     Surface,
 };
@@ -519,194 +517,6 @@ pub struct New<'a> {
     /// The durable publication attempt ID.
     pub once: &'a str,
     pub until: Option<std::time::Instant>,
-}
-
-/// A provider integration. Every method is synchronous and may block on the
-/// network; the engine never calls one while holding a database transaction.
-pub trait SourceAdapter: Send + Sync {
-    fn descriptor(&self) -> SourceDescriptor;
-
-    /// Normalize settings before an adapter operation. The process adapter
-    /// does this after resolving its credentials in the operation itself.
-    #[doc(hidden)]
-    fn configuration_for_request(&self, raw: &ConfigValues) -> Result<ConfigValues, SourceError> {
-        self.descriptor()
-            .schema
-            .validate(raw)
-            .map_err(SourceError::InvalidConfiguration)
-    }
-
-    /// Supplies connection-specific credentials where the adapter supports them.
-    fn for_connection(&self, _id: &str, _config: &ConfigValues) -> Option<Box<dyn SourceAdapter>> {
-        None
-    }
-
-    /// Binds the vault references belonging to a connection without reading them.
-    #[doc(hidden)]
-    fn for_connection_with_secret_refs(
-        &self,
-        id: &str,
-        config: &ConfigValues,
-        _references: std::collections::BTreeMap<String, uuid::Uuid>,
-        _permitted_env: Option<super::CredentialEnvironment>,
-    ) -> Option<Box<dyn SourceAdapter>> {
-        self.for_connection(id, config)
-    }
-
-    /// Resolves credentials once for a workflow that can make several calls
-    /// with the same settings. Single requests and drafts may resolve on demand.
-    #[doc(hidden)]
-    fn with_workflow_credentials(
-        &self,
-        _config: &ConfigValues,
-    ) -> Result<Option<Box<dyn SourceAdapter>>, SourceError> {
-        Ok(None)
-    }
-
-    /// Attaches controls to a connection-scoped adapter that supports them.
-    fn for_refresh(&self, _control: &super::RefreshControl) -> Option<Box<dyn SourceAdapter>> {
-        None
-    }
-
-    /// How ticketd presents this provider and its settings.
-    fn presentation(&self) -> SourcePresentation {
-        SourcePresentation::default()
-    }
-
-    /// Checks normalized settings before previewing or saving them. A problem
-    /// can point at one field, or describe the configuration as a whole.
-    fn validate(&self, _config: &ConfigValues) -> Result<Vec<FieldIssue>, SourceError> {
-        Ok(Vec::new())
-    }
-
-    #[doc(hidden)]
-    fn validate_draft(&self, raw: &ConfigValues) -> Result<ConfigValues, SourceError> {
-        let config = self
-            .descriptor()
-            .schema
-            .validate(raw)
-            .map_err(SourceError::InvalidConfiguration)?;
-        let issues = self.validate(&config)?;
-        if issues.is_empty() {
-            Ok(config)
-        } else {
-            Err(SourceError::InvalidConfiguration(issues))
-        }
-    }
-
-    /// Verifies credentials and permissions, and derives how ticketd will use
-    /// this configuration. A failed check leaves previously derived data valid
-    /// for offline workflows.
-    fn check_connection(&self, config: &ConfigValues) -> Result<ConnectionCheck, SourceError>;
-
-    /// Dynamic options for a schema field. `config` holds the current, not yet
-    /// validated, values of the fields this field depends on.
-    fn options(
-        &self,
-        field: &str,
-        query: &str,
-        config: &ConfigValues,
-    ) -> Result<Vec<ChoiceOption>, SourceError>;
-
-    /// Returns one page of issues matching `request.config`. Must exclude
-    /// anything that is not an issue (for GitHub, pull requests).
-    fn discover(&self, request: DiscoveryRequest<'_>) -> Result<DiscoveryPage, SourceError>;
-
-    /// Returns the current form of one issue, whether or not it still matches
-    /// the discovery configuration.
-    fn fetch(
-        &self,
-        config: &ConfigValues,
-        reference: &ExternalRef,
-    ) -> Result<ExternalIssue, SourceError>;
-
-    /// Refreshes a tracked issue, with optional verified transfer evidence.
-    #[doc(hidden)]
-    fn fetch_tracked(
-        &self,
-        config: &ConfigValues,
-        reference: &ExternalRef,
-    ) -> Result<FetchedIssue, SourceError> {
-        Ok(FetchedIssue {
-            issue: self.fetch(config, reference)?,
-            transferred_from: None,
-        })
-    }
-
-    /// The Project remote of a configured repository or publication destination.
-    /// An offline answer for adapters that can map repositories.
-    fn repository_for_destination(&self, _destination: &str) -> Option<String> {
-        None
-    }
-
-    /// Whether both spellings name the same destination.
-    fn same_destination(&self, first: &str, second: &str) -> bool {
-        first == second
-    }
-
-    /// Returns every comment and timeline event of one issue, following the
-    /// provider's paging itself. Only called when the descriptor declares
-    /// [`Capability::Comments`].
-    fn conversation(
-        &self,
-        _config: &ConfigValues,
-        _reference: &ExternalRef,
-    ) -> Result<Conversation, SourceError> {
-        Err(SourceError::Unsupported("comments"))
-    }
-
-    /// Provides all three publication operations when the descriptor declares
-    /// [`Capability::Publish`]. This method does no provider work.
-    fn publication(&self) -> Option<&dyn Publication> {
-        None
-    }
-}
-
-/// Publication is optional as a whole. An adapter that offers it must
-/// implement both creation and recovery.
-pub trait Publication: Send + Sync {
-    /// Creates an ordinary open issue and returns it as the provider now reports
-    /// it. Only called when the descriptor declares [`Capability::Publish`].
-    ///
-    /// An error must classify honestly through
-    /// [`SourceError::ruled_out_creation`]: report a variant that proves nothing
-    /// was created only when that is certain.
-    fn publish(
-        &self,
-        config: &ConfigValues,
-        request: &PublishRequest,
-    ) -> Result<ExternalIssue, SourceError>;
-
-    /// Refuse dispatch once the workflow's durable send window has closed.
-    #[doc(hidden)]
-    fn publish_before(
-        &self,
-        config: &ConfigValues,
-        request: &PublishRequest,
-        deadline: std::time::Instant,
-    ) -> Result<ExternalIssue, SourceError> {
-        check_publication_deadline(Some(deadline))?;
-        self.publish(config, request)
-    }
-
-    /// Reads one issue the person named (`text`: a number, a reference or a
-    /// link), which must belong to `destination`. Used to attach an issue to an
-    /// uncertain publication, so it must refuse an issue elsewhere. Only called
-    /// when the descriptor declares [`Capability::Publish`].
-    fn locate(
-        &self,
-        config: &ConfigValues,
-        destination: &str,
-        text: &str,
-    ) -> Result<ExternalIssue, SourceError>;
-
-    /// Looks for issues in the destination that the described publish may have
-    /// created. See [`PublicationCandidates::complete`] for what an answer proves.
-    fn find_published(
-        &self,
-        config: &ConfigValues,
-        search: &PublicationSearch,
-    ) -> Result<PublicationCandidates, SourceError>;
 }
 
 pub(super) fn check_publication_deadline(

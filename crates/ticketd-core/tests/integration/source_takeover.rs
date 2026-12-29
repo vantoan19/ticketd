@@ -51,7 +51,7 @@ impl Fixture {
     fn new() -> Self {
         let fake = FakeSource::default();
         let mut engine = Engine::new();
-        engine.register(Box::new(fake.clone())).unwrap();
+        engine.register_source(Box::new(fake.clone())).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
         let config = json!({"repositories": ["o/r"]})

@@ -16,11 +16,10 @@ use std::{borrow::Cow, sync::Arc};
 use serde::de::DeserializeOwned;
 
 use super::{
-    CONTRACT_VERSION, Capability, ChoiceOption, ConfigValues, ConnectionCheck, Conversation,
-    DiscoveryPage, DiscoveryRequest, ExternalIssue, ExternalRef, FieldIssue, FieldKind,
-    Publication, PublicationCandidates, PublicationSearch, PublishRequest, RefreshControl,
-    SourceAdapter, SourceDescription, SourceDescriptor, SourceError, SourcePresentation,
-    credentials, engine::verify_issue_timestamps,
+    Asking, CONTRACT_VERSION, Capability, ChoiceOption, ConfigValues, ConnectionCheck,
+    Conversations, DiscoveryPage, ExternalIssue, ExternalRef, Facts, FetchedIssue, FieldIssue,
+    FieldKind, New, PublicationCandidates, PublicationSearch, RefreshControl, SourceDescription,
+    SourceError, TicketSource, Which, engine::verify_issue_timestamps,
 };
 use host::{Definition, Host};
 use registry::Launch;
@@ -72,348 +71,165 @@ pub(super) fn reject_copied_credentials(
     Ok(())
 }
 
-#[derive(Clone)]
 struct ExtensionSource {
     definition: Definition,
     description: SourceDescription,
-    connection_id: Option<String>,
-    credentials: credentials::References,
-    permitted_env: Option<super::CredentialEnvironment>,
-    workflow_credentials: Option<Arc<ConfigValues>>,
     host: Arc<Host>,
-    refresh: Option<RefreshControl>,
 }
 
 impl ExtensionSource {
     fn request<'a, T: DeserializeOwned>(
-        &'a self,
-        config: &'a ConfigValues,
-        call: impl FnOnce(ConnectionParams<'a>) -> Call<'a>,
-    ) -> Result<T, SourceError> {
-        self.request_before(config, call, None)
-    }
-
-    fn request_before<'a, T: DeserializeOwned>(
-        &'a self,
-        config: &'a ConfigValues,
+        &self,
+        by: Asking<'a>,
         call: impl FnOnce(ConnectionParams<'a>) -> Call<'a>,
         deadline: Option<std::time::Instant>,
     ) -> Result<T, SourceError> {
-        if let Some(refresh) = &self.refresh {
+        if let Some(refresh) = by.refresh {
             refresh.check()?;
         }
-        let id = self.connection_id()?;
-        let resolved = self.resolve_credentials(id, config)?;
+        let id = by.connection.id.as_deref().ok_or_else(|| {
+            SourceError::Protocol("a source extension operation requires a connection ID".into())
+        })?;
+        // Contract 2 carries the active secrets alongside ordinary settings.
+        // Recombine them only for this request, registering them for redaction.
+        let keys = by.connection.keys()?;
+        let mut config = by.settings.clone();
+        for (field, key) in keys {
+            config.insert(field.clone(), key.expose().into());
+        }
         let call = call(ConnectionParams {
             connection_id: id.into(),
-            config: Cow::Borrowed(config),
+            config: Cow::Owned(config),
         });
-        // Setup can load options and verify credentials before discovery rules
-        // are complete. Issue operations always require a full configuration.
-        let schema = &self.description.descriptor.schema;
-        let resolved = match &call {
-            Call::Options { .. } => Ok(resolved),
-            Call::CheckConnection(_) => schema.validate_connection_draft(&resolved),
-            _ => schema.validate(&resolved),
-        }
-        .map_err(SourceError::InvalidConfiguration)?;
-        self.call(id, &resolved, call, deadline)
-    }
-
-    fn request_issue<'a>(
-        &'a self,
-        config: &'a ConfigValues,
-        call: impl FnOnce(ConnectionParams<'a>) -> Call<'a>,
-        deadline: Option<std::time::Instant>,
-    ) -> Result<ExternalIssue, SourceError> {
-        let issue = self.request_before(config, call, deadline)?;
-        verify_issue_timestamps(&issue, true)?;
-        Ok(issue)
-    }
-
-    fn resolve_credentials(
-        &self,
-        id: &str,
-        raw: &ConfigValues,
-    ) -> Result<ConfigValues, SourceError> {
-        if let Some(credentials) = &self.workflow_credentials {
-            let mut resolved = raw.clone();
-            for field in &self.description.descriptor.schema.fields {
-                if matches!(field.kind, FieldKind::Secret) {
-                    resolved.remove(&field.key);
-                }
-            }
-            resolved.extend(
-                credentials
-                    .iter()
-                    .map(|(key, value)| (key.clone(), value.clone())),
-            );
-            return Ok(resolved);
-        }
-        credentials::resolve(
-            &self.description.descriptor.schema,
-            id,
-            &self.credentials,
-            self.permitted_env.as_ref(),
-            raw,
-        )
-    }
-
-    fn connection_id(&self) -> Result<&str, SourceError> {
-        self.connection_id.as_deref().ok_or_else(|| {
-            SourceError::Protocol("a source extension operation requires a connection ID".into())
-        })
-    }
-
-    fn call<T: DeserializeOwned>(
-        &self,
-        id: &str,
-        resolved: &ConfigValues,
-        call: Call<'_>,
-        deadline: Option<std::time::Instant>,
-    ) -> Result<T, SourceError> {
-        let secrets = self
-            .description
-            .descriptor
-            .schema
-            .fields
-            .iter()
-            .filter(|field| matches!(field.kind, FieldKind::Secret))
-            .filter_map(|field| resolved.get(&field.key).and_then(serde_json::Value::as_str));
         self.host.call_controlled(
             &self.definition,
             Some(id),
-            call.with_config(resolved),
-            self.refresh.as_ref(),
-            &secrets.collect::<Vec<_>>(),
+            call,
+            by.refresh,
+            &keys.values().map(|key| key.expose()).collect::<Vec<_>>(),
             deadline,
         )
     }
 }
 
-impl SourceAdapter for ExtensionSource {
-    fn descriptor(&self) -> SourceDescriptor {
-        self.description.descriptor.clone()
-    }
-
-    fn presentation(&self) -> SourcePresentation {
-        self.description.presentation.clone()
-    }
-
-    fn configuration_for_request(&self, raw: &ConfigValues) -> Result<ConfigValues, SourceError> {
-        Ok(raw.clone())
-    }
-
-    fn for_connection(&self, id: &str, config: &ConfigValues) -> Option<Box<dyn SourceAdapter>> {
-        self.for_connection_with_secret_refs(id, config, Default::default(), None)
-    }
-
-    fn for_connection_with_secret_refs(
-        &self,
-        id: &str,
-        _config: &ConfigValues,
-        credentials: credentials::References,
-        permitted_env: Option<super::CredentialEnvironment>,
-    ) -> Option<Box<dyn SourceAdapter>> {
-        Some(Box::new(Self {
-            connection_id: Some(id.to_owned()),
-            credentials,
-            permitted_env,
-            workflow_credentials: None,
-            ..self.clone()
-        }))
-    }
-
-    fn validate_draft(&self, raw: &ConfigValues) -> Result<ConfigValues, SourceError> {
-        let id = self.connection_id()?;
-        let schema = &self.description.descriptor.schema;
-        let resolved = self.resolve_credentials(id, raw)?;
-        reject_copied_credentials(schema, &resolved)?;
-        let mut config = schema
-            .validate(&resolved)
-            .map_err(SourceError::InvalidConfiguration)?;
-        let issues: Vec<FieldIssue> = self.call(
-            id,
-            &config,
-            Call::Validate(ConnectionParams {
-                connection_id: id.into(),
-                config: Cow::Borrowed(&config),
-            }),
-            None,
-        )?;
-        if !issues.is_empty() {
-            return Err(SourceError::InvalidConfiguration(issues));
+impl TicketSource for ExtensionSource {
+    fn facts(&self, _: &ConfigValues) -> Facts {
+        Facts {
+            description: self.description.clone(),
+            site: None,
+            repository_host: None,
         }
-        for field in &schema.fields {
-            if matches!(field.kind, FieldKind::Secret)
-                && raw
-                    .get(&field.key)
-                    .is_none_or(|value| !super::schema::has_value(value))
-            {
-                config.remove(&field.key);
+    }
+
+    fn account(&self, by: Asking<'_>, saving: bool) -> Result<ConnectionCheck, SourceError> {
+        if saving {
+            let issues: Vec<FieldIssue> = self.request(by, Call::Validate, None)?;
+            if !issues.is_empty() {
+                return Err(SourceError::InvalidConfiguration(issues));
             }
         }
-        Ok(config)
+        self.request(by, Call::CheckConnection, None)
     }
 
-    fn with_workflow_credentials(
+    fn choices(
         &self,
-        config: &ConfigValues,
-    ) -> Result<Option<Box<dyn SourceAdapter>>, SourceError> {
-        if self.workflow_credentials.is_some() {
-            return Ok(None);
-        }
-        let mut resolved = self.resolve_credentials(self.connection_id()?, config)?;
-        let schema = &self.description.descriptor.schema;
-        resolved.retain(|key, _| {
-            schema
-                .field(key)
-                .is_some_and(|field| matches!(field.kind, FieldKind::Secret))
-        });
-        Ok(Some(Box::new(Self {
-            workflow_credentials: Some(Arc::new(resolved)),
-            ..self.clone()
-        })))
-    }
-
-    fn for_refresh(&self, control: &RefreshControl) -> Option<Box<dyn SourceAdapter>> {
-        Some(Box::new(Self {
-            refresh: Some(control.clone()),
-            ..self.clone()
-        }))
-    }
-
-    fn validate(&self, config: &ConfigValues) -> Result<Vec<FieldIssue>, SourceError> {
-        self.request(config, Call::Validate)
-    }
-
-    fn check_connection(&self, config: &ConfigValues) -> Result<ConnectionCheck, SourceError> {
-        self.request(config, Call::CheckConnection)
-    }
-
-    fn options(
-        &self,
+        by: Asking<'_>,
         field: &str,
-        query: &str,
-        config: &ConfigValues,
+        typed: &str,
     ) -> Result<Vec<ChoiceOption>, SourceError> {
-        self.request(config, |connection| Call::Options {
-            connection,
-            field: field.into(),
-            query: query.into(),
-        })
+        self.request(
+            by,
+            |connection| Call::Options {
+                connection,
+                field: field.into(),
+                query: typed.into(),
+            },
+            None,
+        )
     }
 
-    fn discover(&self, request: DiscoveryRequest<'_>) -> Result<DiscoveryPage, SourceError> {
-        let page: DiscoveryPage = self.request(request.config, |connection| Call::Discover {
-            connection,
-            cursor: request.cursor.map(Cow::Borrowed),
-            page_size: request.page_size,
-        })?;
+    fn list(
+        &self,
+        by: Asking<'_>,
+        page: Option<&str>,
+        size: usize,
+    ) -> Result<DiscoveryPage, SourceError> {
+        let page: DiscoveryPage = self.request(
+            by,
+            |connection| Call::Discover {
+                connection,
+                cursor: page.map(Cow::Borrowed),
+                page_size: size,
+            },
+            None,
+        )?;
         for issue in &page.issues {
             verify_issue_timestamps(issue, true)?;
         }
         Ok(page)
     }
 
-    fn fetch(
-        &self,
-        config: &ConfigValues,
-        reference: &ExternalRef,
-    ) -> Result<ExternalIssue, SourceError> {
-        self.request_issue(
-            config,
-            |connection| {
-                Call::Fetch(IssueParams {
+    fn get(&self, by: Asking<'_>, which: Which<'_>) -> Result<FetchedIssue, SourceError> {
+        let issue = self.request(
+            by,
+            |connection| match which {
+                Which::Known(reference) => Call::Fetch(IssueParams {
                     connection,
                     reference: Cow::Borrowed(reference),
-                })
+                }),
+                Which::Named { place, text } => Call::Locate {
+                    connection,
+                    destination: place.into(),
+                    text: text.into(),
+                },
             },
             None,
-        )
+        )?;
+        verify_issue_timestamps(&issue, true)?;
+        Ok(issue.into())
     }
 
-    fn conversation(
-        &self,
-        config: &ConfigValues,
-        reference: &ExternalRef,
-    ) -> Result<Conversation, SourceError> {
-        self.request(config, |connection| {
-            Call::Conversation(IssueParams {
-                connection,
-                reference: Cow::Borrowed(reference),
-            })
-        })
+    fn conversations<'a>(&'a self, by: Asking<'a>, of: &'a [&'a ExternalRef]) -> Conversations<'a> {
+        Box::new(of.iter().map(move |reference| {
+            self.request(
+                by,
+                |connection| {
+                    Call::Conversation(IssueParams {
+                        connection,
+                        reference: Cow::Borrowed(reference),
+                    })
+                },
+                None,
+            )
+        }))
     }
 
-    fn publication(&self) -> Option<&dyn Publication> {
-        self.description
-            .descriptor
-            .capabilities
-            .contains(&Capability::Publish)
-            .then_some(self)
-    }
-}
-
-impl Publication for ExtensionSource {
-    fn publish(
-        &self,
-        config: &ConfigValues,
-        request: &PublishRequest,
-    ) -> Result<ExternalIssue, SourceError> {
-        self.request_issue(
-            config,
+    fn create(&self, by: Asking<'_>, new: New<'_>) -> Result<ExternalIssue, SourceError> {
+        let issue = self.request(
+            by,
             |connection| Call::Publish {
                 connection,
-                request: Cow::Borrowed(request),
+                request: Cow::Borrowed(new.request),
             },
-            None,
-        )
+            new.until,
+        )?;
+        verify_issue_timestamps(&issue, true)?;
+        Ok(issue)
     }
 
-    fn publish_before(
+    fn recent(
         &self,
-        config: &ConfigValues,
-        request: &PublishRequest,
-        deadline: std::time::Instant,
-    ) -> Result<ExternalIssue, SourceError> {
-        self.request_issue(
-            config,
-            |connection| Call::Publish {
-                connection,
-                request: Cow::Borrowed(request),
-            },
-            Some(deadline),
-        )
-    }
-
-    fn locate(
-        &self,
-        config: &ConfigValues,
-        destination: &str,
-        text: &str,
-    ) -> Result<ExternalIssue, SourceError> {
-        self.request_issue(
-            config,
-            |connection| Call::Locate {
-                connection,
-                destination: destination.into(),
-                text: text.into(),
-            },
-            None,
-        )
-    }
-
-    fn find_published(
-        &self,
-        config: &ConfigValues,
-        search: &PublicationSearch,
+        by: Asking<'_>,
+        lost: &PublicationSearch,
     ) -> Result<PublicationCandidates, SourceError> {
-        let candidates: PublicationCandidates =
-            self.request(config, |connection| Call::FindPublished {
+        let candidates: PublicationCandidates = self.request(
+            by,
+            |connection| Call::FindPublished {
                 connection,
-                search: Cow::Borrowed(search),
-            })?;
+                search: Cow::Borrowed(lost),
+            },
+            None,
+        )?;
         for issue in candidates.matches.iter().chain(&candidates.recent) {
             verify_issue_timestamps(issue, true)?;
         }

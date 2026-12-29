@@ -9,9 +9,8 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Capability, ConfigValues, Conversation, DiscoveryRequest, Engine, ErrorClass, ExternalIssue,
-    ExternalRef, FieldKind, OptionSource, PublicationSearch, PublishRequest, SourceAdapter,
-    SourceError, StateCategory, Which,
+    Capability, ConfigValues, Conversation, Engine, ErrorClass, ExternalIssue, ExternalRef,
+    FieldKind, OptionSource, PublicationSearch, PublishRequest, SourceError, StateCategory, Which,
     engine::{verify_identity, verify_issue_timestamps},
     publication::check_destination,
 };
@@ -190,10 +189,11 @@ pub(super) fn run(
             return Ok(report);
         }
     };
-    let adapter = engine.adapter(provider)?;
-    let checked = engine
-        .validate_configuration(provider, raw)
-        .and_then(|config| engine.check(provider, &config).map(|check| (config, check)));
+    let checked = engine.normalize_draft(provider, raw).and_then(|config| {
+        engine
+            .account(provider, &config, true)
+            .map(|check| (config, check))
+    });
     let (config, connection) = match checked {
         Ok(checked) => {
             report.pass("handshake");
@@ -271,30 +271,27 @@ pub(super) fn run(
     }
 
     let control = super::RefreshControl::cancellation_probe();
-    if let Some(cancellable) = adapter.for_refresh(&control) {
-        let canceled = cancellable.discover(DiscoveryRequest {
-            config: &config,
-            cursor: None,
-            page_size: SAMPLE_SIZE,
-        });
-        match canceled {
-            Err(SourceError::RefreshCanceled) if control.acknowledged() => {
-                report.pass("cancellation")
-            }
-            Err(SourceError::RefreshCanceled) => report.fail(
-                "cancellation",
-                "the extension did not acknowledge cancellation before the grace period expired",
-            ),
-            Ok(_) => report.unobserved(
-                "cancellation",
-                "the discover request returned before reporting progress",
-                options,
-            ),
-            Err(error) => report.fail("cancellation", error),
-        }
+    let canceled = engine.clone().with_refresh_control(control.clone()).ask(
+        provider,
+        &config,
+        true,
+        |source, by| source.list(by, None, SAMPLE_SIZE),
+    );
+    match canceled {
+        Err(SourceError::RefreshCanceled) if control.acknowledged() => report.pass("cancellation"),
+        Err(SourceError::RefreshCanceled) => report.fail(
+            "cancellation",
+            "the extension did not acknowledge cancellation before the grace period expired",
+        ),
+        Ok(_) => report.unobserved(
+            "cancellation",
+            "the discover request returned before reporting progress",
+            options,
+        ),
+        Err(error) => report.fail("cancellation", error),
     }
 
-    let paging = probe_pages(adapter, &config);
+    let paging = probe_pages(&engine, provider, &config);
     match paging {
         Ok(true) => report.pass("empty_continuation"),
         Ok(false) => report.unobserved(
@@ -354,7 +351,7 @@ pub(super) fn run(
         );
     } else {
         match first {
-            Ok(issues) => match verify_conversation(adapter, &config, &issues) {
+            Ok(issues) => match verify_conversation(&engine, provider, &config, &issues) {
                 Ok(ConversationCheck::Stable) => report.pass("conversation"),
                 Ok(ConversationCheck::Changed) => report.unobserved(
                     "conversation",
@@ -469,15 +466,17 @@ fn check_closures(
     Ok(())
 }
 
-fn probe_pages(adapter: &dyn SourceAdapter, config: &ConfigValues) -> Result<bool, SourceError> {
+fn probe_pages(
+    engine: &Engine,
+    provider: &str,
+    config: &ConfigValues,
+) -> Result<bool, SourceError> {
     let mut cursor = None;
     let mut seen = HashSet::new();
     let mut empty_continuation = false;
     for _ in 0..PROBE_PAGES {
-        let page = adapter.discover(DiscoveryRequest {
-            config,
-            cursor: cursor.as_deref(),
-            page_size: 1,
+        let page = engine.ask(provider, config, true, |source, by| {
+            source.list(by, cursor.as_deref(), 1)
         })?;
         let Some(next) = page.next_cursor else {
             return Ok(empty_continuation);
@@ -558,18 +557,28 @@ enum ConversationCheck {
 }
 
 fn verify_conversation(
-    adapter: &dyn SourceAdapter,
+    engine: &Engine,
+    provider: &str,
     config: &ConfigValues,
     issues: &[ExternalIssue],
 ) -> Result<ConversationCheck, SourceError> {
+    // Inspect raw records before the engine drops repeated comment and event IDs.
+    let read = |reference: &ExternalRef| {
+        engine.ask(provider, config, true, |source, by| {
+            source
+                .conversations(by, &[reference])
+                .next()
+                .unwrap_or_else(|| Err(SourceError::Protocol("a conversation is missing".into())))
+        })
+    };
     let mut observed = ConversationCheck::Empty;
     for issue in issues {
         let reference = &issue.reference;
-        let initial = adapter.conversation(config, reference)?;
+        let initial = read(reference)?;
         if initial.comments.is_empty() && initial.events.is_empty() {
             continue;
         }
-        let repeated = adapter.conversation(config, reference)?;
+        let repeated = read(reference)?;
         if compare_conversation(&initial, &repeated)? {
             return Ok(ConversationCheck::Stable);
         }
