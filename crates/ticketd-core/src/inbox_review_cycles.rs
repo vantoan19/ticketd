@@ -25,7 +25,8 @@ fn migrate(tx: &Transaction<'_>) -> Result<(), Error> {
     tx.execute_batch(
         "CREATE TABLE inbox_review_settings (
            id INTEGER PRIMARY KEY CHECK(id = 1), imported_before TEXT NOT NULL);
-         INSERT INTO inbox_review_settings VALUES (1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+         INSERT INTO inbox_review_settings SELECT 1, strftime('%Y-%m-%dT%H:%M:%fZ','now')
+           WHERE EXISTS (SELECT 1 FROM tickets WHERE status = 'In review');
          CREATE TABLE inbox_review_decisions (
            id TEXT PRIMARY KEY, dismissed INTEGER NOT NULL, changed_at TEXT NOT NULL);
          CREATE TABLE inbox_review_reads (id TEXT PRIMARY KEY, read INTEGER NOT NULL);
@@ -106,7 +107,7 @@ pub(super) fn overlay(
             COALESCE(o.actor, h.editing_agent, 'Command line'),
             COALESCE((SELECT read FROM inbox_review_reads WHERE id = {ID}),
                 julianday(COALESCE(o.created_at, h.timestamp)) <
-                julianday((SELECT imported_before FROM inbox_review_settings WHERE id = 1))),
+                COALESCE(julianday((SELECT imported_before FROM inbox_review_settings WHERE id = 1)), 0)),
             COALESCE((SELECT dismissed FROM inbox_review_decisions WHERE id = {ID}), 0),
             (SELECT MAX(n.number) FROM ticket_history n WHERE n.ticket_id = t.id AND n.kind = 'status'),
             (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s
