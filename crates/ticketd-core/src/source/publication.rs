@@ -62,6 +62,8 @@ use super::{
 use crate::{Error, Status, Ticket, Workspace, activities, history};
 
 mod command;
+#[cfg(test)]
+mod plugin_tests;
 #[path = "configured_storage/publication.rs"]
 mod target;
 pub use command::{CommandPublication, PublicationCaller, PublicationCommand, PublicationStart};
@@ -1338,24 +1340,32 @@ impl Workspace {
                     }
                 };
                 match claim {
-                    Ok(deadline) => (
-                        scoped.publish_fenced_before(
-                            &started.source.saved.provider,
-                            &started.source.saved.config,
-                            &started.request,
-                            &started.attempt_id,
-                            PublicationSend {
-                                deadline: Some(deadline),
-                                fence,
-                            },
-                        ),
-                        true,
-                    ),
+                    Ok(deadline) => {
+                        #[cfg(test)]
+                        plugin_tests::checkpoint("before");
+                        (
+                            scoped.publish_fenced_before(
+                                &started.source.saved.provider,
+                                &started.source.saved.config,
+                                &started.request,
+                                &started.attempt_id,
+                                PublicationSend {
+                                    deadline: Some(deadline),
+                                    fence,
+                                },
+                            ),
+                            true,
+                        )
+                    }
                     Err(error) => (Err(error), false),
                 }
             }
             Err(error) => (Err(error), false),
         };
+        #[cfg(test)]
+        if sent {
+            plugin_tests::checkpoint(if result.is_ok() { "confirmed" } else { "lost" });
+        }
         match result {
             Ok(issue) => self.finish_created(engine, &started, &provider_name, &issue, options),
             Err(error) if !sent || error.ruled_out_creation() => {
