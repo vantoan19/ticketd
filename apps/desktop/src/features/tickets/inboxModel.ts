@@ -42,6 +42,8 @@ export function summarize(
   sources: readonly SourceEntry[] = [],
 ): string {
   // A run that needs attention: its Automation, then why.
+  if (entry.kind === "automation_run" && entry.run_needs_you)
+    return `This run didn’t finish.${entry.to_value ? ` ${entry.to_value}` : ""}`;
   if (entry.kind === "automation_run")
     return `${entry.editing_agent ?? "An Automation"} needs attention${
       entry.to_value && `: ${entry.to_value}`
@@ -168,6 +170,7 @@ export function needsYou(
   context: AttentionContext,
   now: Date,
 ): boolean {
+  if (entry.kind === "automation_run") return entry.run_needs_you === true;
   if (entry.review_cycle) return !olderReview(entry, now);
   if (entry.kind === "status") {
     // Local changes stay in history even when they do not notify the Inbox.

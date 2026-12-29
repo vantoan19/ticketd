@@ -26,4 +26,8 @@ detail: string | null,
  * Running monitors and long-running processes: a quiet count beside Done or Idle,
  * never a reason to hold Done or to show Monitoring. Zero is omitted when serialised.
  */
-quiet_tasks?: number, };
+quiet_tasks?: number,
+/**
+ * The exact turn an explicit Dismiss or Continue may act on.
+ */
+attention_turn?: string, can_continue?: boolean, };

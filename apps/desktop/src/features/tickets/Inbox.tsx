@@ -65,6 +65,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader } from "@/components/ui/list-header";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
+import { automationsClient } from "@/features/automations/client";
 import { RunNavigation } from "@/features/automations/navigation";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
@@ -405,8 +406,8 @@ function InboxRow({
   opens = true,
   wrap = false,
   more = 0,
+  action,
   onDismiss,
-  trailing,
 }: {
   reference: string | null;
   title: React.ReactNode;
@@ -433,8 +434,8 @@ function InboxRow({
   wrap?: boolean;
   /** Older updates on the same Ticket that this row also stands for. */
   more?: number;
+  action?: React.ReactNode;
   onDismiss?: () => void;
-  trailing?: React.ReactNode;
 }) {
   const [snoozeRequest, setSnoozeRequest] = useState(0);
   return (
@@ -547,7 +548,7 @@ function InboxRow({
               </IconButton>
             </span>
           </span>
-          {trailing && <span className="inbox-review-actions">{trailing}</span>}
+          {action}
           {more > 0 && (
             <span className="inbox-more" aria-hidden="true">
               {more} more
@@ -1009,20 +1010,18 @@ function InboxContent({
         !(sync.entries.find((current) => current.id === e.id)?.read ?? e.read),
     )
     .map((e) => e.id);
-  // A conflict still waiting for review needs you as much as an approval does,
-  // even though it is listed under Updates.
+  // A conflict still waiting for review needs you as much as an approval does.
   const unreadConflicts = syncShown.some(
     (e) => e.conflict && unreadSync.includes(e.id),
   );
   // A held row shows what the Chat is now, not what it was when held: the
   // live waiting list, then the live active list (a Chat that resumed has left
   // the first), and the held value only for one in neither (an archived Chat).
-  const chatUnseen = (chat: ChatSummary) =>
-    (
-      attention.waitingChats.find((current) => current.id === chat.id) ??
-      attention.chats.find((current) => current.id === chat.id) ??
-      chat
-    ).status.unseen;
+  const currentChat = (chat: ChatSummary) =>
+    attention.waitingChats.find((current) => current.id === chat.id) ??
+    attention.chats.find((current) => current.id === chat.id) ??
+    chat;
+  const chatUnseen = (chat: ChatSummary) => currentChat(chat).status.unseen;
   const unreadWaiting = projection.waitingChats.filter(chatUnseen);
   const unreadCount =
     unreadShown.length + unreadSync.length + unreadWaiting.length;
@@ -1047,7 +1046,9 @@ function InboxContent({
       together && "summary" in entry && entry.conflict
         ? CONFLICT_GROUP
         : "summary" in entry
-          ? attentionGroup(entry, new Date(now))
+          ? entry.conflict
+            ? "Needs you"
+            : attentionGroup(entry, new Date(now))
           : olderReview(entry, new Date(now))
             ? OLDER_REVIEWS
             : needsYou(entry, projection, new Date(now))
@@ -1057,8 +1058,11 @@ function InboxContent({
   }
   grouped.get("Needs you")?.sort((a, b) => {
     const priority = (entry: Entry | SyncEntry) =>
-      "kind" in entry && entry.kind === "status" ? 0 : 1;
-    return priority(a) - priority(b);
+      "kind" in entry && entry.kind === "status" ? 1 : 0;
+    return (
+      priority(a) - priority(b) ||
+      (priority(a) === 0 ? a.timestamp.localeCompare(b.timestamp) : 0)
+    );
   });
   const isRead = (entry: Entry) =>
     attention.entries.find(({ id }) => id === entry.id)?.read ?? entry.read;
@@ -1597,50 +1601,96 @@ function InboxContent({
               hidden={group === OLDER_REVIEWS && !olderOpen}
             >
               {group === "Needs you" &&
-                projection.waitingChats.map((chat) => (
-                  <InboxRow
-                    key={`chat:${chat.id}`}
-                    arriving={arrivals.has(`chat:${chat.id}`)}
-                    reference={null}
-                    title={
-                      <>
-                        {chat.title}
-                        <span className="sr-only">, {chat.harness_name},</span>
-                      </>
-                    }
-                    summary={
-                      <ChatStatus
-                        status={chat.status}
-                        activity={chat.activity}
-                      />
-                    }
-                    icon={
-                      <HarnessMark
-                        harness={chat.harness_id ?? ""}
-                        name={chat.harness_name}
-                        decorative
-                      />
-                    }
-                    read={!chatUnseen(chat)}
-                    timestamp={chat.updated_at}
-                    current={
-                      triage?.selection?.kind === "chat" &&
-                      triage.selection.chat.id === chat.id
-                    }
-                    markLabel={`Mark ${chat.title} ${chatUnseen(chat) ? "read" : "unread"}`}
-                    disabledReason={blocked}
-                    onMark={() => void markChat(chat)}
-                    onOpen={() =>
-                      triage
-                        ? openSelection({ kind: "chat", chat })
-                        : chatFeature.requestChat({
-                            kind: "open",
-                            chatId: chat.id,
-                            retention: chat.retention,
-                          })
-                    }
-                  />
-                ))}
+                projection.waitingChats.map((heldChat) => {
+                  const chat = currentChat(heldChat);
+                  const turn = chat.status.attention_turn;
+                  const open = () =>
+                    triage
+                      ? openSelection({ kind: "chat", chat })
+                      : chatFeature.requestChat({
+                          kind: "open",
+                          chatId: chat.id,
+                          retention: chat.retention,
+                        });
+                  const resume = !!(
+                    turn &&
+                    chat.status.can_continue &&
+                    chats.continueInterrupted
+                  );
+                  return (
+                    <InboxRow
+                      key={`chat:${chat.id}`}
+                      arriving={arrivals.has(`chat:${chat.id}`)}
+                      reference={null}
+                      title={
+                        <>
+                          {chat.title}
+                          <span className="sr-only">
+                            , {chat.harness_name},
+                          </span>
+                        </>
+                      }
+                      summary={
+                        <ChatStatus
+                          status={chat.status}
+                          activity={chat.activity}
+                        />
+                      }
+                      icon={
+                        <HarnessMark
+                          harness={chat.harness_id ?? ""}
+                          name={chat.harness_name}
+                          decorative
+                        />
+                      }
+                      read={!chatUnseen(chat)}
+                      timestamp={chat.updated_at}
+                      current={
+                        triage?.selection?.kind === "chat" &&
+                        triage.selection.chat.id === chat.id
+                      }
+                      markLabel={`Mark ${chat.title} ${chatUnseen(chat) ? "read" : "unread"}`}
+                      disabledReason={blocked}
+                      onMark={() => void markChat(chat)}
+                      onOpen={open}
+                      action={
+                        turn && (
+                          <Button
+                            data-inbox-primary
+                            variant="outline"
+                            size="sm"
+                            disabled={resume && (pending || !!blocked)}
+                            onClick={() =>
+                              resume
+                                ? void perform("Chat continued", () =>
+                                    chats.continueInterrupted!(chat.id, turn),
+                                  )
+                                : open()
+                            }
+                          >
+                            {resume ? "Continue" : "Fix"}
+                          </Button>
+                        )
+                      }
+                      {...(turn &&
+                        chats.dismissTurnAttention && {
+                          onDismiss: () =>
+                            void perform("Dismissed", async () => {
+                              await chats.dismissTurnAttention!(chat.id, turn);
+                              setHeld(
+                                (value) =>
+                                  value && {
+                                    ...value,
+                                    waitingChats: value.waitingChats.filter(
+                                      ({ id }) => id !== chat.id,
+                                    ),
+                                  },
+                              );
+                            }),
+                        })}
+                    />
+                  );
+                })}
               {(group === CONFLICT_GROUP && !allConflicts
                 ? items.slice(0, GROUPED_CONFLICTS)
                 : items
@@ -1820,7 +1870,7 @@ function InboxContent({
                   <InboxRow
                     key={e.id}
                     arriving={arrivals.has(String(e.id))}
-                    reference={e.reference}
+                    reference={e.reference || null}
                     title={e.title}
                     summary={
                       reviewStatus && reviewStatus !== "In review" ? (
@@ -1868,12 +1918,48 @@ function InboxContent({
                         ? row.some((one) => selectedId === `entry:${one.id}`)
                         : selected === e.reference
                     }
-                    markLabel={`Mark ${e.reference} ${noun} ${currentRead ? "unread" : "read"}`}
-                    onOpen={() => openReview(e)}
+                    markLabel={`Mark ${e.reference || e.title} ${noun} ${currentRead ? "unread" : "read"}`}
+                    onOpen={() => openSelection({ kind: "entry", entry: e })}
+                    action={
+                      e.run_needs_you &&
+                      openRun && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          data-inbox-primary
+                          onClick={() =>
+                            openSelection({ kind: "entry", entry: e })
+                          }
+                        >
+                          Fix
+                        </Button>
+                      )
+                    }
+                    {...(e.run_needs_you && {
+                      onDismiss: () =>
+                        void perform("Dismissed", async () => {
+                          await automationsClient.dismissRun(e.from_value);
+                          setHeld(
+                            (value) =>
+                              value && {
+                                ...value,
+                                entries: value.entries.map((one) =>
+                                  one.id === e.id
+                                    ? {
+                                        ...one,
+                                        read: true,
+                                        run_needs_you: false,
+                                      }
+                                    : one,
+                                ),
+                              },
+                          );
+                        }),
+                    })}
                     {...(e.review_cycle && {
                       onDismiss: () => dismissReviews([e]),
-                      trailing: (
-                        <>
+                      action: (
+                        <span className="inbox-review-actions">
                           {old && (
                             <Button
                               variant="ghost"
@@ -1891,7 +1977,7 @@ function InboxContent({
                           >
                             Review
                           </Button>
-                        </>
+                        </span>
                       ),
                     })}
                     disabledReason={blocked}

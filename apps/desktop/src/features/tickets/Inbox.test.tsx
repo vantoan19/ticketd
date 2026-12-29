@@ -36,6 +36,7 @@ import { InboxTriageProvider } from "./InboxTriageProvider";
 import { needsYou, type Entry } from "./inboxModel";
 import type { Entry as HistoryEntry } from "@/lib/api/history";
 import type { TicketStatus } from "@/lib/statuses";
+import { RunNavigation } from "@/features/automations/navigation";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { setPreference } from "@/lib/preferences";
@@ -624,6 +625,57 @@ test("an unread waiting Chat's mark button marks it read, not unread", async () 
   );
   await waitFor(() => expect(markRead).toHaveBeenCalledWith("chat-approval"));
   expect(markUnread).not.toHaveBeenCalled();
+});
+
+test("read failures and standalone runs stay in Needs you, and Continue targets the interrupted turn", async () => {
+  const openRun = vi.fn();
+  store = [
+    {
+      id: 1,
+      reference: "",
+      title: "Nightly link check",
+      kind: "automation_run",
+      from_value: "run-1",
+      to_value: "The shop didn’t answer.",
+      timestamp: hours(3),
+      read: true,
+      editing_agent: "Nightly link check",
+      run_needs_you: true,
+    },
+  ];
+  const client = createMockChatClient();
+  client.continueInterrupted = vi.fn().mockResolvedValue(undefined);
+  const stopped = chatSummarySchema.parse({
+    ...approvalSummary(),
+    activity: "failed",
+    status: {
+      rank: "failed",
+      unseen: false,
+      word: "Stopped",
+      attention_turn: "turn-7",
+      can_continue: true,
+    },
+  });
+  vi.spyOn(client, "listAttentionChats").mockImplementation(
+    attentionListing(stopped),
+  );
+  render(
+    <RunNavigation.Provider value={openRun}>
+      {chatInbox(client)}
+    </RunNavigation.Provider>,
+  );
+  const needs = await screen.findByRole("region", { name: /Needs you/ });
+  await userEvent.click(
+    within(needs).getByRole("button", { name: "Continue" }),
+  );
+  await waitFor(() =>
+    expect(client.continueInterrupted).toHaveBeenCalledWith(
+      stopped.id,
+      "turn-7",
+    ),
+  );
+  await userEvent.click(within(needs).getByRole("button", { name: "Fix" }));
+  expect(openRun).toHaveBeenCalledWith("run-1");
 });
 
 test("a held waiting Chat that resumed reads as read from the live Chat list", async () => {

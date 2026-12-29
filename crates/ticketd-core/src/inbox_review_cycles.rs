@@ -172,6 +172,7 @@ pub(super) fn overlay(
             editing_agent: row.get(8)?,
             deleted: false,
             review_cycle: Some(cycle),
+            run_needs_you: false,
         };
         let history = HistoryEntry {
             origin: None,

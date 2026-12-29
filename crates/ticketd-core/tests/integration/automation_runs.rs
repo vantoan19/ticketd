@@ -1072,8 +1072,42 @@ fn a_run_that_needs_attention_is_counted_and_enters_the_inbox_for_its_ticket() {
 
     // Looking at the run, or at the inbox entry, is not acting on it.
     workspace.set_inbox_read(&[entry.id], true).unwrap();
+    let entry = workspace.inbox_attention().unwrap().entries.remove(0);
+    assert!(entry.read && entry.run_needs_you);
     assert!(workspace.automation_run(&run.id).unwrap().needs_you);
     assert_eq!(needing_you(&workspace), 1);
+}
+
+#[test]
+fn an_unfinished_run_without_a_ticket_stays_in_inbox_attention_until_dismissed() {
+    let (_dir, mut workspace) = workspace();
+    let automation = triage(&mut workspace);
+    workspace
+        .update_automation(
+            &automation.id,
+            AutomationDefinition {
+                trigger: Some(Trigger::ByHand),
+                ..automation.definition
+            },
+        )
+        .unwrap();
+    let queued = workspace.run_automation_now(&automation.id).unwrap();
+    let started = workspace.start_automation_runs(1).unwrap().remove(0);
+    assert_eq!(started.id, queued.id);
+    assert!(started.ticket.is_none());
+    workspace
+        .end_running_automation_runs(&[], "ticketd closed")
+        .unwrap();
+
+    let entry = workspace.inbox_attention().unwrap().entries.remove(0);
+    assert_eq!(entry.from_value, started.id);
+    assert_eq!(entry.title, "Triage");
+    assert!(entry.reference.is_empty());
+    assert!(entry.run_needs_you);
+    workspace.set_inbox_read(&[entry.id], true).unwrap();
+    assert!(workspace.inbox_attention().unwrap().entries[0].run_needs_you);
+    workspace.dismiss_automation_run(&started.id).unwrap();
+    assert!(!workspace.inbox_attention().unwrap().entries[0].run_needs_you);
 }
 
 #[test]
@@ -1093,7 +1127,7 @@ fn a_run_that_completed_or_is_still_going_does_not_need_you() {
 }
 
 #[test]
-fn a_run_the_person_stopped_or_ticketd_left_behind_needs_them_too() {
+fn only_a_run_ticketd_left_behind_needs_the_person() {
     let (_dir, mut workspace) = workspace();
     let automation = triage(&mut workspace);
     let (stopped, _chat) = on_agent_step(&mut workspace);
@@ -1102,19 +1136,19 @@ fn a_run_the_person_stopped_or_ticketd_left_behind_needs_them_too() {
     workspace
         .end_running_automation_runs(&[], "closed")
         .unwrap();
-    let (turned_off, _chat) = on_agent_step(&mut workspace);
+    let (_turned_off, _chat) = on_agent_step(&mut workspace);
     workspace
         .stop_and_turn_off_automation(&automation.id)
         .unwrap();
 
-    assert_eq!(needing_you(&workspace), 3);
+    assert_eq!(needing_you(&workspace), 1);
     let inbox = workspace.inbox(10, 0).unwrap();
     assert_eq!(
         inbox
             .iter()
             .map(|entry| &entry.from_value)
             .collect::<Vec<_>>(),
-        [&turned_off.id, &left.id, &stopped.id]
+        [&left.id]
     );
 }
 

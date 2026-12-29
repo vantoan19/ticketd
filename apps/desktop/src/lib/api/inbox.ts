@@ -30,6 +30,7 @@ const entrySchema = lazySchema(() =>
         started_at: z.string().nullable(),
       })
       .optional(),
+    run_needs_you: z.boolean().optional(),
     editing_agent: z
       .string()
       .nullish()

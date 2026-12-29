@@ -246,14 +246,14 @@ pub(crate) fn migrate_attention(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
-/// Adds an Attention inbox entry, on its ticket, for each run that needs the person
+/// Adds an Attention inbox entry for each run that needs the person
 /// and has none yet. Called wherever a run ends as Needs attention.
 pub(crate) fn announce(connection: &Connection) -> Result<(), Error> {
     connection.execute(
         &format!(
-            "INSERT INTO inbox_entries (person, ticket_id, kind, from_value, to_value, editing_agent)
-             SELECT ?1, r.ticket_id, 'automation_run', r.id, COALESCE(r.reason, ''), NULLIF(TRIM(json_extract(r.definition, '$.name')), '')
-             FROM automation_runs r WHERE r.{NEEDS_YOU} AND r.ticket_id IS NOT NULL
+            "INSERT INTO inbox_entries (person, ticket_id, kind, from_value, to_value, timestamp, editing_agent)
+             SELECT ?1, r.ticket_id, 'automation_run', r.id, COALESCE(r.reason, ''), COALESCE(r.ended_at, r.created_at), a.name
+             FROM automation_runs r JOIN automations a ON a.id = r.automation_id WHERE r.{NEEDS_YOU}
              AND NOT EXISTS (SELECT 1 FROM inbox_entries i WHERE i.kind = 'automation_run' AND i.from_value = r.id)"
         ),
         [crate::inbox::LOCAL_PERSON],
