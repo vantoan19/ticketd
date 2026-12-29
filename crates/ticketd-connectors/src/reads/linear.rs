@@ -257,6 +257,23 @@ impl ReadServer for LinearRead {
             .collect()
     }
 
+    fn policy_tools(&self, workspace: &ticketd_core::Workspace) -> Vec<super::ReviewedConnectorTool> {
+        let Ok(Some(tools)) = workspace.linear_tool_inventory(&self.address) else {
+            return Vec::new();
+        };
+        READS.iter().filter_map(|tool| {
+            let saved = tools.iter().find(|saved| saved.name == tool.name && saved.kind == ToolKind::Read)?;
+            Some(tool.offered(saved.input.clone()).reviewed(ToolKind::Read))
+        }).collect()
+    }
+
+    fn unavailable_policy(&self, workspace: &ticketd_core::Workspace) -> ReadError {
+        match workspace.linear_credentials(&self.address) {
+            Err(error) => credential_error(error),
+            Ok(_) => changed(),
+        }
+    }
+
     fn discover<'a>(
         &'a self,
         permit: &'a ReadPermit,
