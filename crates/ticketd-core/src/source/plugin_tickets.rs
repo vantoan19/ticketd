@@ -226,7 +226,7 @@ impl PluginSource {
         Ok(program)
     }
 
-    fn answer<T: DeserializeOwned>(
+    fn answer<T: DeserializeOwned + Send + 'static>(
         &self,
         by: Asking<'_>,
         tool: &'static str,
