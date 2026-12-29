@@ -20,6 +20,7 @@ use ticketd_core::terminal_ipc::{
 };
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
+use tracing::Instrument;
 
 use crate::extension_requests::ExtensionDialogs;
 use crate::terminal::registry::OpenWorkspaceFn;
@@ -219,7 +220,10 @@ impl Channel {
         };
         let id = request.command.id;
         // Dispatch belongs to this task, independently of whether the client still waits.
-        let PartReply { reply, printed } = self.answer(request).await;
+        let PartReply { reply, printed } = self
+            .answer(request)
+            .instrument(tracing::debug_span!("app_channel.request", request_id = %id))
+            .await;
         if write_reply(&mut writer, &reply).await
             && read_frame(&mut reader, 128)
                 .await

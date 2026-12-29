@@ -91,14 +91,16 @@ fn call(verb: &'static str, words: Vec<Word>) -> Option<Call> {
 }
 
 /// This label comes from the broker's local record, independently of shell output.
-pub fn connector_read(step: ticketd_core::connector_calls::CallStep) -> Call {
+pub fn connector_call(step: ticketd_core::connector_calls::CallStep, change: bool) -> Call {
     let name = match step.connector.as_str() {
         ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR => "Development",
         "linear" => "Linear",
         other => other,
     };
     Call {
-        verb: if matches!(step.tool.as_str(), "search_notes" | "list_issues") {
+        verb: if change {
+            "change"
+        } else if matches!(step.tool.as_str(), "search_notes" | "list_issues") {
             "search"
         } else {
             "read"

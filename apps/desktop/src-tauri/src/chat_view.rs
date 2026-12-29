@@ -2678,7 +2678,8 @@ fn steps_while(
         ChatToolState::Unknown => "unknown",
     };
     let base = Step { state, ..base };
-    if tool.name == ticketd_core::connector_calls::STEP_RECORD
+    let connector_change = tool.name == ticketd_core::connector_calls::CHANGE_STEP_RECORD;
+    if (connector_change || tool.name == ticketd_core::connector_calls::STEP_RECORD)
         && tool.id.starts_with("ticketd:connector:")
         && let Ok(record) =
             serde_json::from_str::<ticketd_core::connector_calls::CallStep>(&tool.input)
@@ -2688,7 +2689,7 @@ fn steps_while(
             target: record.target.clone(),
             targets: Vec::new(),
             result: record.why.clone(),
-            ticketd: Some(vec![chat_ticketd::connector_read(record)]),
+            ticketd: Some(vec![chat_ticketd::connector_call(record, connector_change)]),
             ..base
         }];
     }
@@ -4630,6 +4631,43 @@ mod tests {
                 .is_none(),
             "an older record still parses without it"
         );
+    }
+
+    #[test]
+    fn a_connector_step_uses_the_saved_call_across_harnesses() {
+        use ticketd_core::connector_calls::{CallStep, DEVELOPMENT_CONNECTOR, STEP_RECORD};
+
+        let input = serde_json::to_string(&CallStep {
+            connector: DEVELOPMENT_CONNECTOR.into(),
+            tool: "read_note".into(),
+            target: "Launch checklist".into(),
+            why: None,
+        })
+        .expect("the call record serializes");
+        let mut observed = tool(STEP_RECORD, &input, ChatToolState::Completed, None);
+        observed.id = "ticketd:connector:f4beea9b-038b-4cd0-a3b6-3591f68b0001".into();
+
+        for harness in ["claude-code", "codex", "antigravity"] {
+            let mut chat_record = chat(None);
+            chat_record.harness = harness.to_owned();
+            let steps = steps(&observed, harness, &chat_record, None);
+            let [step] = steps.as_slice() else {
+                panic!("expected one connector step for {harness}");
+            };
+            assert_eq!(step.state, "done");
+            assert_eq!(step.target, "Launch checklist");
+            assert!(step.command.is_none() && step.output.is_none());
+            let call = &step.ticketd.as_ref().expect("connector sentence")[0];
+            assert_eq!(call.verb, "read");
+            assert_eq!(call.connector.as_deref(), Some(DEVELOPMENT_CONNECTOR));
+            assert_eq!(
+                call.words
+                    .iter()
+                    .map(|word| word.text.as_str())
+                    .collect::<Vec<_>>(),
+                ["Launch checklist", "in", "Development"],
+            );
+        }
     }
 
     #[test]

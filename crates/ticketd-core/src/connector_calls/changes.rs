@@ -1,0 +1,519 @@
+//! Durable ownership of a connector change, independent of the command awaiting it.
+
+use rusqlite::{Connection, OptionalExtension, params};
+use uuid::Uuid;
+
+use super::{CHANGE_STEP_RECORD, CallState, CallStep};
+use crate::{
+    ChatObservation, ChatOwner, ChatToolState, Error, Workspace,
+    chats::journal::workspace_generation,
+    format::{ChangeToken::Unchanged, Table, named::Migration},
+};
+
+const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+
+pub(super) const MIGRATION: Migration = Migration {
+    id: "connectors.changes",
+    requires: &["connectors.calls"],
+    apply: |db| {
+        db.execute_batch(
+            "ALTER TABLE connector_calls RENAME TO connector_reads_before_changes;
+             CREATE TABLE connector_calls (
+                 id TEXT PRIMARY KEY NOT NULL,
+                 connector TEXT NOT NULL, tool TEXT NOT NULL,
+                 kind TEXT NOT NULL CHECK (kind IN ('read','send','change','delete')),
+                 chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+                 turn_id TEXT NOT NULL REFERENCES chat_turns(id) ON DELETE CASCADE,
+                 participant_id TEXT, run_id TEXT, agent_id TEXT, advice_lead_chat_id TEXT,
+                 state TEXT NOT NULL CHECK (state IN
+                     ('waiting','sending','made','not_made','not_confirmed','blocked')),
+                 target TEXT NOT NULL, link TEXT, why TEXT,
+                 started_at TEXT NOT NULL, ended_at TEXT, sent_at TEXT,
+                 generation TEXT, fingerprint BLOB, place TEXT,
+                 answer TEXT, truncated INTEGER, next TEXT,
+                 CHECK (state NOT IN ('waiting','sending') OR
+                     (generation IS NOT NULL AND fingerprint IS NOT NULL AND place IS NOT NULL)),
+                 CHECK (state <> 'sending' OR sent_at IS NOT NULL),
+                 CHECK ((ended_at IS NULL) = (state IN ('waiting','sending')))
+             );
+             INSERT INTO connector_calls (id, connector, tool, kind, chat_id, turn_id,
+                 participant_id, run_id, agent_id, advice_lead_chat_id, state, target, link,
+                 why, started_at, ended_at)
+             SELECT id, connector, tool, kind, chat_id, turn_id, participant_id, run_id, agent_id,
+                 advice_lead_chat_id, state, target, link, why, started_at, ended_at
+             FROM connector_reads_before_changes;
+             DROP TABLE connector_reads_before_changes;
+             CREATE INDEX connector_calls_chat ON connector_calls(chat_id, started_at);
+             CREATE INDEX connector_changes_same ON connector_calls(chat_id, generation, fingerprint)
+                 WHERE kind <> 'read';
+             CREATE UNIQUE INDEX connector_changes_open
+                 ON connector_calls(chat_id, ifnull(run_id,''), generation, fingerprint)
+                 WHERE state IN ('waiting','sending');
+             CREATE INDEX connector_changes_uncertain ON connector_calls(connector, place)
+                 WHERE state = 'not_confirmed';
+             CREATE TRIGGER connector_changes_forward BEFORE UPDATE OF state ON connector_calls
+             WHEN NOT (
+                 (OLD.state = 'waiting' AND NEW.state IN ('sending','not_made','not_confirmed','blocked'))
+                 OR (OLD.state = 'sending' AND NEW.state IN ('made','not_made','not_confirmed'))
+             )
+             BEGIN SELECT RAISE(ABORT, 'a connector call only moves forward'); END;
+             CREATE TABLE connector_call_aliases (
+                 id TEXT PRIMARY KEY NOT NULL,
+                 call_id TEXT NOT NULL REFERENCES connector_calls(id) ON DELETE CASCADE
+             );
+             CREATE INDEX connector_call_aliases_original ON connector_call_aliases(call_id);
+             CREATE TABLE chat_later_notes (
+                 call_id TEXT PRIMARY KEY NOT NULL REFERENCES connector_calls(id) ON DELETE CASCADE,
+                 chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+                 text TEXT NOT NULL
+             );
+             CREATE INDEX chat_later_notes_chat ON chat_later_notes(chat_id);",
+        )?;
+        Ok(())
+    },
+    tables: &[
+        Table::omitted(
+            "connector_call_aliases",
+            "connector call aliases belong to local call history",
+            Unchanged,
+        ),
+        Table::omitted(
+            "chat_later_notes",
+            "pending connector outcomes belong to local call history",
+            Unchanged,
+        ),
+    ],
+};
+
+#[derive(Clone)]
+pub struct ChangeOwner {
+    pub chat_id: String,
+    pub run_id: Option<String>,
+    pub generation: String,
+}
+
+pub struct NewChange {
+    pub id: Uuid,
+    pub owner: ChangeOwner,
+    pub turn_id: String,
+    pub participant_id: Option<String>,
+    pub agent_id: Option<String>,
+    pub advice_lead_chat_id: Option<String>,
+    pub connector: &'static str,
+    pub tool: &'static str,
+    pub fingerprint: [u8; 32],
+    pub place: String,
+    pub target: String,
+    pub again: bool,
+}
+
+pub enum ChangeStart {
+    Opened,
+    Reused,
+    Blocked,
+    Unavailable,
+}
+
+pub enum ChangeEnd {
+    Made {
+        answer: String,
+        link: Option<String>,
+        truncated: bool,
+    },
+    NotMade {
+        why: &'static str,
+        next: &'static str,
+    },
+    NotConfirmed {
+        why: &'static str,
+    },
+}
+
+pub struct ChangeRecord {
+    pub id: Uuid,
+    pub state: CallState,
+    pub link: Option<String>,
+    pub why: Option<String>,
+    pub next: Option<String>,
+    pub answer: Option<String>,
+    pub truncated: bool,
+}
+
+const UNKNOWN_NEXT: &str =
+    "Check the item in the service or use a read tool before making another change.";
+const APPROVAL_WHY: &str =
+    "An earlier change at this place was not confirmed. A new change needs approval.";
+
+impl Workspace {
+    /// Use the command ID before checking same-turn intent. Even --again cannot reuse an ID.
+    pub fn open_connector_change(
+        &mut self,
+        call: &NewChange,
+        still_current: impl FnOnce() -> bool,
+    ) -> Result<ChangeStart, Error> {
+        self.chat_write(|db| {
+            ensure_generation(db, &call.owner)?;
+            if !still_current() {
+                return Ok(ChangeStart::Unavailable);
+            }
+            let id = call.id.to_string();
+            if super::call_id_exists(db, call.id)? {
+                let matches: bool = db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM connector_calls
+                     WHERE id = COALESCE((SELECT call_id FROM connector_call_aliases WHERE id = ?1), ?1)
+                       AND chat_id = ?2 AND run_id IS ?3 AND generation = ?4 AND fingerprint = ?5)",
+                    params![id, call.owner.chat_id, call.owner.run_id, call.owner.generation, call.fingerprint],
+                    |row| row.get(0),
+                )?;
+                return Ok(if matches { ChangeStart::Reused } else { ChangeStart::Unavailable });
+            }
+
+            let previous: Option<(String, String)> = db.query_row(
+                "SELECT id, state FROM connector_calls
+                 WHERE kind <> 'read' AND chat_id = ?1 AND run_id IS ?2
+                   AND generation = ?3 AND fingerprint = ?4
+                   AND (state IN ('waiting','sending') OR (NOT ?5 AND turn_id = ?6))
+                 ORDER BY state IN ('waiting','sending') DESC, rowid DESC LIMIT 1",
+                params![call.owner.chat_id, call.owner.run_id, call.owner.generation,
+                        call.fingerprint, call.again, call.turn_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            ).optional()?;
+            if let Some((previous, state)) = previous
+                && matches!(state.as_str(), "waiting" | "sending" | "made" | "not_confirmed")
+            {
+                db.execute("INSERT INTO connector_call_aliases VALUES (?1, ?2)", params![id, previous])?;
+                return Ok(ChangeStart::Reused);
+            }
+
+            db.execute(
+                &format!("INSERT INTO connector_calls
+                    (id, connector, tool, kind, chat_id, turn_id, participant_id, run_id, agent_id,
+                     advice_lead_chat_id, state, target, started_at, generation, fingerprint, place)
+                    VALUES (?1, ?2, ?3, 'change', ?4, ?5, ?6, ?7, ?8, ?9, 'waiting', ?10, {NOW}, ?11, ?12, ?13)"),
+                params![id, call.connector, call.tool, call.owner.chat_id, call.turn_id,
+                        call.participant_id, call.owner.run_id, call.agent_id, call.advice_lead_chat_id,
+                        call.target, call.owner.generation, call.fingerprint, call.place],
+            )?;
+            if blocked_at(db, &id, call.connector, &call.place, false)? {
+                finish(db, &id, &Terminal::blocked())?;
+                return Ok(ChangeStart::Blocked);
+            }
+            Ok(ChangeStart::Opened)
+        })
+    }
+
+    /// A successful transition is the only authorization to attempt transport.
+    pub fn claim_connector_change(
+        &mut self,
+        call: &NewChange,
+        still_current: impl FnOnce() -> bool,
+    ) -> Result<bool, Error> {
+        self.chat_write(|db| {
+            ensure_generation(db, &call.owner)?;
+            if !still_current() {
+                return Ok(false);
+            }
+            let id = call.id.to_string();
+            if blocked_at(db, &id, call.connector, &call.place, true)? {
+                finish(db, &id, &Terminal::blocked())?;
+                return Ok(false);
+            }
+            Ok(db.execute(
+                &format!("UPDATE connector_calls SET state = 'sending', sent_at = {NOW}
+                          WHERE id = ?1 AND generation = ?2 AND fingerprint = ?3 AND state = 'waiting'
+                            AND chat_id = ?4 AND run_id IS ?5 AND connector = ?6 AND place = ?7"),
+                params![id, call.owner.generation, call.fingerprint, call.owner.chat_id,
+                    call.owner.run_id, call.connector, call.place],
+            )? == 1)
+        })
+    }
+
+    pub fn finish_connector_change(
+        &mut self,
+        id: Uuid,
+        owner: &ChangeOwner,
+        end: ChangeEnd,
+    ) -> Result<(), Error> {
+        self.chat_write(|db| {
+            ensure_generation(db, owner)?;
+            let id = id.to_string();
+            let owns: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM connector_calls WHERE id = ?1
+                    AND generation = ?2 AND chat_id = ?3 AND run_id IS ?4)",
+                params![id, owner.generation, owner.chat_id, owner.run_id],
+                |row| row.get(0),
+            )?;
+            if owns {
+                finish(db, &id, &end.into())?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn connector_change_result(
+        &self,
+        owner: &ChangeOwner,
+        id: Uuid,
+    ) -> Result<Option<ChangeRecord>, Error> {
+        ensure_generation(&self.connection, owner)?;
+        let result = self
+            .connection
+            .query_row(
+                "SELECT id, state, link, why, next, answer, coalesce(truncated, 0)
+             FROM connector_calls
+             WHERE id = COALESCE((SELECT call_id FROM connector_call_aliases WHERE id = ?1), ?1)
+               AND kind <> 'read' AND chat_id = ?2 AND run_id IS ?3 AND generation = ?4",
+                params![
+                    id.to_string(),
+                    owner.chat_id,
+                    owner.run_id,
+                    owner.generation
+                ],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                    ))
+                },
+            )
+            .optional()?;
+        result
+            .map(|(id, state, link, why, next, answer, truncated)| {
+                let state = match state.as_str() {
+                    "waiting" | "sending" => CallState::Waiting,
+                    "made" => CallState::Made,
+                    "not_made" => CallState::NotMade,
+                    "not_confirmed" => CallState::NotConfirmed,
+                    "blocked" => CallState::Blocked,
+                    _ => return Err(Error::Chat("Unexpected connector change state.".into())),
+                };
+                Ok(ChangeRecord {
+                    id: Uuid::parse_str(&id)
+                        .map_err(|_| Error::Chat("Invalid connector change ID.".into()))?,
+                    state,
+                    link,
+                    why,
+                    next,
+                    answer,
+                    truncated,
+                })
+            })
+            .transpose()
+    }
+
+    /// Pending summaries, for delivery with a later message in the same Chat.
+    pub fn pending_connector_change_notes(
+        &self,
+        chat_id: &str,
+    ) -> Result<Vec<(String, String)>, Error> {
+        let mut query = self.connection.prepare_cached(
+            "SELECT call_id, text FROM chat_later_notes WHERE chat_id = ?1 ORDER BY rowid",
+        )?;
+        Ok(query
+            .query_map([chat_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Run once before serving commands on desktop startup.
+    pub fn recover_connector_changes(&mut self) -> Result<(), Error> {
+        self.chat_write(|db| recover(db, false))
+    }
+}
+
+fn ensure_generation(db: &Connection, owner: &ChangeOwner) -> Result<(), Error> {
+    if workspace_generation(db)? != owner.generation {
+        return Err(Error::Chat(
+            "The Workspace changed after this connector call started.".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn blocked_at(
+    db: &Connection,
+    id: &str,
+    connector: &str,
+    place: &str,
+    include_sending: bool,
+) -> Result<bool, Error> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM connector_calls
+            WHERE connector = ?1 AND place = ?2 AND id <> ?3
+              AND (state = 'not_confirmed' OR (?4 AND state = 'sending')))",
+        params![connector, place, id, include_sending],
+        |row| row.get(0),
+    )?)
+}
+
+struct Terminal {
+    state: CallState,
+    answer: Option<String>,
+    link: Option<String>,
+    truncated: bool,
+    why: Option<&'static str>,
+    next: Option<&'static str>,
+}
+
+impl Terminal {
+    fn blocked() -> Self {
+        Self {
+            state: CallState::Blocked,
+            answer: None,
+            link: None,
+            truncated: false,
+            why: Some(APPROVAL_WHY),
+            next: Some(UNKNOWN_NEXT),
+        }
+    }
+}
+
+impl From<ChangeEnd> for Terminal {
+    fn from(end: ChangeEnd) -> Self {
+        match end {
+            ChangeEnd::Made {
+                answer,
+                link,
+                truncated,
+            } => Self {
+                state: CallState::Made,
+                answer: Some(answer),
+                link,
+                truncated,
+                why: None,
+                next: None,
+            },
+            ChangeEnd::NotMade { why, next } => Self {
+                state: CallState::NotMade,
+                answer: None,
+                link: None,
+                truncated: false,
+                why: Some(why),
+                next: Some(next),
+            },
+            ChangeEnd::NotConfirmed { why } => Self {
+                state: CallState::NotConfirmed,
+                answer: None,
+                link: None,
+                truncated: false,
+                why: Some(why),
+                next: Some(UNKNOWN_NEXT),
+            },
+        }
+    }
+}
+
+fn finish(db: &Connection, id: &str, end: &Terminal) -> Result<(), Error> {
+    let state = end.state.name();
+    let outcome = db
+        .query_row(
+            &format!(
+                "UPDATE connector_calls SET state = ?2, ended_at = {NOW}, link = ?3, why = ?4,
+                 answer = ?5, truncated = ?6, next = ?7
+                 WHERE id = ?1 AND state IN ('waiting','sending') AND kind <> 'read'
+                 RETURNING chat_id, turn_id, connector, tool, target"
+            ),
+            params![
+                id,
+                state,
+                end.link,
+                end.why,
+                end.answer,
+                end.truncated,
+                end.next
+            ],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((chat_id, turn_id, connector, tool, target)) = outcome else {
+        return Ok(());
+    };
+    let step = CallStep {
+        connector,
+        tool,
+        target,
+        why: end.why.map(str::to_owned),
+        recovery: None,
+    };
+    crate::chats::observe(
+        db,
+        &chat_id,
+        ChatObservation::Tool {
+            tool_id: format!("ticketd:connector:{id}"),
+            turn_id: Some(turn_id),
+            owner: ChatOwner::Main,
+            name: CHANGE_STEP_RECORD.into(),
+            input: serde_json::to_string(&step)?,
+            state: match end.state {
+                CallState::Made => ChatToolState::Completed,
+                CallState::NotConfirmed => ChatToolState::Unknown,
+                _ => ChatToolState::Failed,
+            },
+            output: None,
+        },
+        None,
+    )?;
+    let label = state.replace('_', " ");
+    let text = format!(
+        "Connector change ({}) at {}: {label}. {}",
+        step.connector,
+        step.target,
+        end.why.unwrap_or_default()
+    );
+    db.execute(
+        "INSERT INTO chat_later_notes VALUES (?1, ?2, ?3)",
+        params![id, chat_id, text.trim()],
+    )?;
+    Ok(())
+}
+
+fn recover(db: &Connection, restored: bool) -> Result<(), Error> {
+    let mut query =
+        db.prepare("SELECT id, state FROM connector_calls WHERE state IN ('waiting','sending')")?;
+    let open = query
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, state) in open {
+        let end = if restored {
+            ChangeEnd::NotConfirmed {
+                why: "The backup was saved before this change finished.",
+            }
+        } else if state == "sending" {
+            ChangeEnd::NotConfirmed {
+                why: "ticketd closed before this change was confirmed.",
+            }
+        } else {
+            ChangeEnd::NotMade {
+                why: "ticketd closed before sending this change.",
+                next: "Open the Workspace and make a new call if needed.",
+            }
+        };
+        finish(db, &id, &end.into())?;
+    }
+    Ok(())
+}
+
+pub(crate) fn end_restored(db: &mut Connection) -> Result<(), Error> {
+    // Earlier backups may have the read ledger but no durable changes.
+    if !crate::backup::table_exists(db, "chat_later_notes")? {
+        return Ok(());
+    }
+    let tx = db.transaction()?;
+    recover(&tx, true)?;
+    tx.commit()?;
+    Ok(())
+}

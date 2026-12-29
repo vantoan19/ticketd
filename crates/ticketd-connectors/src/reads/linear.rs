@@ -13,7 +13,7 @@ use rmcp::{
     model::{CallToolRequestParams, CallToolResponse, ClientConfig, ProtocolVersion, Tool},
     service::{ClientInitializeError, NotificationContext, RunningService},
     transport::{
-        common::client_side_sse::SseRetryPolicy,
+        common::client_side_sse::NeverRetry,
         streamable_http_client::{
             StreamableHttpClientTransport, StreamableHttpClientTransportConfig, StreamableHttpError,
         },
@@ -134,7 +134,7 @@ impl LinearRead {
             .max_sse_event_size(MAX_RESPONSE)
             .max_error_response_size(0)
             .reinit_on_expired_session(false);
-        config.retry_config = Arc::new(NoResume);
+        config.retry_config = Arc::new(NeverRetry);
         let client = Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -307,22 +307,13 @@ impl ClientHandler for InventoryClient {
     }
 }
 
-#[derive(Debug)]
-struct NoResume;
-
-impl SseRetryPolicy for NoResume {
-    fn retry(&self, _: usize) -> Option<Duration> {
-        None
-    }
-}
-
 async fn inventory(line: &RunningService<RoleClient, InventoryClient>) -> Result<Vec<Tool>, Fault> {
     let mut cursor = None;
     let mut tools = Vec::new();
     for _ in 0..MAX_PAGES {
         let params = cursor
             .take()
-            .map(|cursor| rmcp::model::PaginatedRequestParams::default().with_cursor(cursor));
+            .map(|cursor| rmcp::model::PaginatedRequestParams::default().with_cursor(Some(cursor)));
         let page = line.list_tools(params).await.map_err(service_fault)?;
         if page.tools.len() > MAX_TOOLS - tools.len() {
             return Err(unexpected().into());

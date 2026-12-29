@@ -1,4 +1,8 @@
-//! Authenticated Connector discovery, read dispatch, and result pickup.
+//! Authenticated Connector discovery, dispatch, and result pickup.
+
+mod changes;
+#[cfg(debug_assertions)]
+pub use changes::{ChangeReply, DevelopmentChanges, PreparedChange};
 
 #[cfg(debug_assertions)]
 pub mod development;
@@ -74,9 +78,8 @@ impl ReadPermit {
         let mut result = None;
         let mut effect = Some(effect);
         let active = (self.admission.while_current)(&mut || {
-            if !*self.shutdown.borrow()
-                && let Some(effect) = effect.take()
-            {
+            let shutdown = self.shutdown.borrow();
+            if !*shutdown && let Some(effect) = effect.take() {
                 result = Some(effect());
             }
         });
@@ -199,21 +202,7 @@ impl CallOutcome {
     }
 
     fn page(&self, from: usize) -> CallPage {
-        let (answer, more) = self.answer.as_deref().map_or((None, None), |answer| {
-            let end = from.saturating_add(READ_PAGE_CHARS);
-            let start_byte = answer
-                .char_indices()
-                .nth(from)
-                .map_or(answer.len(), |(offset, _)| offset);
-            let end_byte = answer[start_byte..].char_indices().nth(READ_PAGE_CHARS);
-            match end_byte {
-                Some((offset, _)) => (
-                    Some(answer[start_byte..start_byte + offset].into()),
-                    Some(end),
-                ),
-                None => (Some(answer[start_byte..].into()), None),
-            }
-        });
+        let (answer, more) = page_answer(self.answer.as_deref(), from);
         CallPage {
             id: self.id,
             state: self.state,
@@ -234,6 +223,7 @@ impl CallOutcome {
                         format!("ticketd connector result {} --from {offset}", self.id)
                     })
                 }),
+            reused: None,
             answer,
         }
     }
@@ -311,6 +301,7 @@ pub struct ReadBroker {
     calls: Mutex<Calls>,
     lanes: HashMap<&'static str, Arc<Semaphore>>,
     shutdown: watch::Sender<bool>,
+    changes: changes::Changes,
 }
 
 impl ReadBroker {
@@ -328,11 +319,13 @@ impl ReadBroker {
             calls: Mutex::default(),
             lanes,
             shutdown: watch::channel(false).0,
+            changes: changes::Changes::default(),
         }
     }
 
     pub fn shutdown(&self) {
         self.shutdown.send_replace(true);
+        self.changes.wait_for_shutdown();
     }
 
     pub async fn answers(
@@ -393,7 +386,10 @@ impl ReadBroker {
             let permit = permit.clone();
             discoveries.spawn(async move { server.discover(&permit).await });
         }
-        let mut matches = Vec::new();
+        let mut matches: Vec<_> = self.changes.tools().into_iter().filter_map(|tool| {
+            let score = matches_query(&tool, &query);
+            (score > 0 || query.is_empty()).then_some((score, tool))
+        }).collect();
         let mut failure = None;
         while let Some(result) = discoveries.join_next().await {
             match result {
@@ -452,6 +448,15 @@ impl ReadBroker {
             );
         }
         let canonical = connector.trim().to_ascii_lowercase();
+        if canonical == ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR
+            && let Some(shape) = self
+                .changes
+                .tools()
+                .into_iter()
+                .find(|shape| shape.tool == tool.trim())
+        {
+            return self.change(admission, shape, id, input, set, again).await;
+        }
         let Some((&connector, server)) = self.servers.get_key_value(canonical.as_str()) else {
             return AppReply::error(
                 "unknown_connector",
@@ -476,32 +481,10 @@ impl ReadBroker {
                 .page(0),
             );
         };
-        let mut input = input;
-        for value in set {
-            let Some((name, value)) = value.split_once('=') else {
-                return app_error(ReadError::invalid("Pass each input as --set=NAME=VALUE."));
-            };
-            if name.is_empty() || input.contains_key(name) {
-                return app_error(ReadError::invalid("Give each named input only once."));
-            }
-            let value = if shape
-                .input
-                .get("properties")
-                .and_then(|properties| properties.get(name))
-                .and_then(|property| property.get("type"))
-                .and_then(Value::as_str)
-                == Some("string")
-            {
-                Value::String(value.into())
-            } else {
-                serde_json::from_str(value).unwrap_or_else(|_| Value::String(value.into()))
-            };
-            input.insert(name.into(), value);
-        }
-        let count = serde_json::to_vec(&input).map_or(usize::MAX, |bytes| bytes.len());
-        if count > MAX_INPUT_BYTES {
-            return app_error(ReadError::invalid("Connector input exceeds 128 KiB."));
-        }
+        let input = match fill_input(&shape.input, input, set) {
+            Ok(input) => input,
+            Err(error) => return app_error(error),
+        };
         let prepared = match server.prepare(tool, input) {
             Ok(prepared) if prepared.tool == tool => prepared,
             Ok(_) => {
@@ -547,7 +530,7 @@ impl ReadBroker {
         if !admission.is_current() || *self.shutdown.borrow() {
             return app_error(ReadError::stopped());
         }
-        let fingerprint = fingerprint(connector, &prepared);
+        let fingerprint = fingerprint(connector, prepared.tool, &prepared.input);
         let owner = Owner::new(&admission.caller, generation.clone());
         let (result, worker) = {
             let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
@@ -761,7 +744,12 @@ impl ReadBroker {
         if let Some(result) = result {
             return self.wait(result, id, from, admission).await;
         }
-        if recorded { expired() } else { unavailable() }
+        if recorded {
+            expired()
+        } else {
+            self.wait_change(admission, owner.generation, id, from, false)
+                .await
+        }
     }
 
     async fn wait(
@@ -822,7 +810,7 @@ fn matches_query(tool: &ReadTool, query: &str) -> usize {
     score + 100 * usize::from(tool.tool == query || name == query)
 }
 
-fn fingerprint(connector: &str, call: &PreparedRead) -> [u8; 32] {
+fn fingerprint(connector: &str, tool: &str, input: &Input) -> [u8; 32] {
     use sha2::{Digest, Sha256};
 
     fn sort(value: &mut Value) {
@@ -835,7 +823,7 @@ fn fingerprint(connector: &str, call: &PreparedRead) -> [u8; 32] {
             _ => (),
         }
     }
-    let mut key = serde_json::json!([connector, call.tool, call.input]);
+    let mut key = serde_json::json!([connector, tool, input]);
     sort(&mut key);
     Sha256::digest(key.to_string().as_bytes()).into()
 }
@@ -865,4 +853,50 @@ fn unavailable() -> AppReply {
         "result_unavailable",
         "No connector result with that ID is available in this Chat. Check the ID printed by the original call.",
     )
+}
+
+fn fill_input(shape: &Value, mut input: Input, set: Vec<String>) -> Result<Input, ReadError> {
+    for value in set {
+        let Some((name, value)) = value.split_once('=') else {
+            return Err(ReadError::invalid("Pass each input as --set=NAME=VALUE."));
+        };
+        if name.is_empty() || input.contains_key(name) {
+            return Err(ReadError::invalid("Give each named input only once."));
+        }
+        let value = if shape
+            .get("properties")
+            .and_then(|properties| properties.get(name))
+            .and_then(|property| property.get("type"))
+            .and_then(Value::as_str)
+            == Some("string")
+        {
+            Value::String(value.into())
+        } else {
+            serde_json::from_str(value).unwrap_or_else(|_| Value::String(value.into()))
+        };
+        input.insert(name.into(), value);
+    }
+    let count = serde_json::to_vec(&input).map_or(usize::MAX, |bytes| bytes.len());
+    if count > MAX_INPUT_BYTES {
+        return Err(ReadError::invalid("Connector input exceeds 128 KiB."));
+    }
+    Ok(input)
+}
+
+fn page_answer(answer: Option<&str>, from: usize) -> (Option<String>, Option<usize>) {
+    answer.map_or((None, None), |answer| {
+        let end = from.saturating_add(READ_PAGE_CHARS);
+        let start_byte = answer
+            .char_indices()
+            .nth(from)
+            .map_or(answer.len(), |(offset, _)| offset);
+        let end_byte = answer[start_byte..].char_indices().nth(READ_PAGE_CHARS);
+        match end_byte {
+            Some((offset, _)) => (
+                Some(answer[start_byte..start_byte + offset].into()),
+                Some(end),
+            ),
+            None => (Some(answer[start_byte..].into()), None),
+        }
+    })
 }

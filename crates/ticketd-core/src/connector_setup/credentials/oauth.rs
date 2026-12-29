@@ -136,9 +136,8 @@ fn post<'a>(
         .build()
         .into();
     let mut request = agent.post(endpoint);
-    fields.push(("client_id", &grant.client_id));
     match grant.auth_method {
-        BrowserClientAuth::None => (),
+        BrowserClientAuth::None => fields.push(("client_id", &grant.client_id)),
         BrowserClientAuth::ClientSecretBasic => {
             let secret = grant.client_secret.as_deref()?;
             let id =
@@ -150,6 +149,7 @@ fn post<'a>(
             request = request.header(ureq::http::header::AUTHORIZATION, header);
         }
         BrowserClientAuth::ClientSecretPost => {
+            fields.push(("client_id", &grant.client_id));
             fields.push(("client_secret", grant.client_secret.as_deref()?));
         }
     }

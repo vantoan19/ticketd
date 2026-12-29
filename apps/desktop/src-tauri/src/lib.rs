@@ -792,7 +792,18 @@ pub fn run() -> Result<(), tauri::Error> {
                         .map(std::path::PathBuf::from)
                 }),
             ));
-            let connectors = connector_ipc::broker(terminal_registry.open_workspace_fn());
+            let connector_recovery = terminal_registry.open_workspace_fn()()
+                .and_then(|mut workspace| workspace.recover_connector_changes());
+            let connectors = connector_ipc::broker(
+                terminal_registry.open_workspace_fn(),
+                connector_recovery.is_ok(),
+            );
+            if let Err(error) = connector_recovery {
+                tracing::warn!(
+                    error_kind = error.kind().code(),
+                    "could not recover unfinished connector changes"
+                );
+            }
             match ticketd_core::default_workspace_path() {
                 Ok(workspace_path) => {
                     let tauri::async_runtime::RuntimeHandle::Tokio(runtime_handle) =

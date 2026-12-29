@@ -6,22 +6,32 @@ use ticketd_connectors::reads::{ReadAdmission, ReadBroker, ReadCaller, ReadServe
 
 use crate::{app_channel::AppPart, terminal::registry::OpenWorkspaceFn};
 
-pub(crate) fn broker(open_workspace: OpenWorkspaceFn) -> Arc<ReadBroker> {
+pub(crate) fn broker(open_workspace: OpenWorkspaceFn, changes_recovered: bool) -> Arc<ReadBroker> {
     let servers = [(
         linear::CONNECTOR,
         Arc::new(linear::LinearRead::new(open_workspace.clone())) as Arc<dyn ReadServer>,
     )]
     .into();
     #[cfg(debug_assertions)]
-    let servers = {
+    let broker = {
         use ticketd_connectors::reads::development::Development;
         use ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR;
-
+        let service = Arc::new(Development::default());
         let mut servers: std::collections::HashMap<_, Arc<dyn ReadServer>> = servers;
-        servers.insert(DEVELOPMENT_CONNECTOR, Arc::new(Development));
-        servers
+        servers.insert(DEVELOPMENT_CONNECTOR, service.clone());
+        let broker = ReadBroker::new(open_workspace, servers);
+        if changes_recovered {
+            broker.with_development_changes(service)
+        } else {
+            broker
+        }
     };
-    Arc::new(ReadBroker::new(open_workspace, servers))
+    #[cfg(not(debug_assertions))]
+    let broker = {
+        let _ = changes_recovered;
+        ReadBroker::new(open_workspace, servers)
+    };
+    Arc::new(broker)
 }
 
 pub(crate) fn part(broker: Arc<ReadBroker>) -> AppPart {

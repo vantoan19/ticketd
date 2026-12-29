@@ -13,7 +13,7 @@ pub enum Command {
         /// Optional words to match against tool names and descriptions
         words: Vec<String>,
     },
-    /// Call a reviewed read tool
+    /// Call a reviewed connector tool
     Call {
         /// Connector name from connector tools
         connector: String,
@@ -25,7 +25,7 @@ pub enum Command {
         /// A JSON input object from a file or from standard input (-)
         #[arg(long, value_name = "FILE")]
         input: Option<PathBuf>,
-        /// Intentionally make a new read even if this turn already made the same one
+        /// Request a new call even if this turn already made the same one
         #[arg(long)]
         again: bool,
     },

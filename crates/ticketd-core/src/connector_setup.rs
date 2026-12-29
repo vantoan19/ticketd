@@ -104,7 +104,7 @@ impl PluginConnector {
             description: "Issues, projects, and comments.",
             host: Some("mcp.linear.app".into()),
             opens: "One Linear workspace, limited to the data and teams your sign-in can access.",
-            reads: "When Linear tools are available in a Chat, agents can find and read issues, projects, and comments.",
+            reads: "When Linear tools are available in a Chat, agents can search Linear and read issues, comments, projects, and teams.",
             asks: "Agents ask before creating or changing issues or posting comments.",
             sign_in: PluginConnectorSignIn::BrowserOrApiKey,
             uses_browser,
@@ -131,6 +131,14 @@ pub struct Account {
 pub struct SignIn {
     pub account: Account,
     pub tools: Vec<ToolShape>,
+}
+
+/// Validate a pasted API key before storing it or sending it to a service.
+pub fn validate_pasted_api_key(key: &str) -> Result<(), SignInError> {
+    if key.is_empty() || key.len() > 4096 || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return Err(SignInError::InvalidKey);
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -281,6 +289,8 @@ struct Binding {
     sign_in: Option<SignIn>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     browser_tools: Option<Vec<ToolShape>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    key_refused: bool,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -372,6 +382,7 @@ impl PendingBrowserSignIn {
                 revision: Uuid::new_v4(),
                 sign_in: None,
                 browser_tools: Some(tools),
+                key_refused: false,
             },
             key: Key::new(key),
         })
@@ -384,6 +395,7 @@ impl Binding {
             revision: Uuid::new_v4(),
             sign_in: Some(sign_in),
             browser_tools: None,
+            key_refused: false,
         }
     }
 }
@@ -427,6 +439,25 @@ impl Workspace {
         let Some(reference) = saved.reference else {
             return Disconnected;
         };
+        if saved
+            .binding
+            .as_ref()
+            .is_some_and(|binding| binding.key_refused)
+        {
+            return SignInAgain;
+        }
+        // Status reads must not observe a partially replaced browser grant.
+        let _entry = if saved.browser {
+            let Ok(workspace) = connector_workspace_path(&self.connection) else {
+                return Unavailable;
+            };
+            let Ok(entry) = keys::lock_entry(&workspace, reference, Duration::ZERO) else {
+                return Unavailable;
+            };
+            Some(entry)
+        } else {
+            None
+        };
         match self.keys.read(reference) {
             Ok(value) if saved.browser => match StoredBrowserGrant::parse(&value) {
                 Ok(grant) if grant.needs_sign_in() => SignInAgain,
@@ -446,13 +477,12 @@ impl Workspace {
         connector: PluginConnectorId,
         key: String,
     ) -> Result<PendingConnectorSignIn, Error> {
-        if connector == PluginConnectorId::Github {
-            return Err(ConnectorFailure::UseGithubCli.into());
+        match connector {
+            PluginConnectorId::Github => return Err(ConnectorFailure::UseGithubCli.into()),
+            PluginConnectorId::Linear => {}
         }
         let key = key.trim();
-        if key.is_empty() || key.len() > 4096 || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
-            return Err(ConnectorFailure::Service(SignInError::InvalidKey).into());
-        }
+        validate_pasted_api_key(key).map_err(ConnectorFailure::Service)?;
         Ok(PendingConnectorSignIn {
             context: self.connector_sign_in_context()?,
             key: Key::new(key.to_owned()),
@@ -463,8 +493,9 @@ impl Workspace {
         &self,
         connector: PluginConnectorId,
     ) -> Result<PendingBrowserSignIn, Error> {
-        if connector == PluginConnectorId::Github {
-            return Err(ConnectorFailure::UseGithubCli.into());
+        match connector {
+            PluginConnectorId::Github => return Err(ConnectorFailure::UseGithubCli.into()),
+            PluginConnectorId::Linear => {}
         }
         Ok(PendingBrowserSignIn(self.connector_sign_in_context()?))
     }
@@ -539,8 +570,9 @@ impl Workspace {
         &self,
         connector: PluginConnectorId,
     ) -> Result<(PluginConnector, Option<BrowserRevocation>), Error> {
-        if connector == PluginConnectorId::Github {
-            return Err(ConnectorFailure::UseGithubCli.into());
+        match connector {
+            PluginConnectorId::Github => return Err(ConnectorFailure::UseGithubCli.into()),
+            PluginConnectorId::Linear => {}
         }
         let before = storage::linear(&self.connection)?;
         let _writer = keys::lock_writer(&self.connection)?;
@@ -575,6 +607,7 @@ impl Workspace {
                     revision: Uuid::new_v4(),
                     sign_in: None,
                     browser_tools: None,
+                    key_refused: false,
                 },
                 None,
             )?;
