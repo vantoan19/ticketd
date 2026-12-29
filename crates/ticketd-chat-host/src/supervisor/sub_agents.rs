@@ -1,6 +1,7 @@
 //! Running sub-agents, their direct input, and when to wake the main agent.
 
 use super::*;
+use ticketd_core::Workspace;
 
 pub(super) enum PreparedSubAgentInput {
     Ready {
@@ -1158,80 +1159,6 @@ impl Supervisor {
         }
     }
 
-    /// The note the person's message carries after sub-agents lost contact: what ticketd
-    /// says to the harness about them, kept on the message so the person sees exactly it,
-    /// and told once. A message that was sent before keeps the note it carried.
-    pub(super) async fn lost_sub_agents_note(
-        &mut self,
-        message: &ChatMessage,
-    ) -> Result<Option<ChatMessageNote>, HostError> {
-        if let Some(note) = &message.note {
-            return Ok(Some(note.clone()));
-        }
-        if self.unattended.is_some() || message.role != ChatRole::User {
-            return Ok(None);
-        }
-        let chat = self.chat_id.clone();
-        let resume = self
-            .adapter
-            .as_ref()
-            .is_some_and(|adapter| adapter.harness().sub_agents.resume);
-        let message_id = message.id.clone();
-        let note = self
-            .run_input_storage(Duration::ZERO, move |core| {
-                let (Ok(lost), Ok(lost_tasks)) = (
-                    core.chat_restart_notice(&chat),
-                    core.chat_background_restart_notice(&chat),
-                ) else {
-                    return Ok(None);
-                };
-                if lost.is_empty() && lost_tasks.is_empty() {
-                    return Ok(None);
-                }
-                let titles: Vec<String> = lost.iter().map(ChatSubAgent::title).collect();
-                let task_labels: Vec<String> = lost_tasks
-                    .iter()
-                    .map(background_tasks::task_label)
-                    .collect();
-                // Sub-agents first; a note about both says both, one line each.
-                let mut lines = Vec::new();
-                if !lost.is_empty() {
-                    lines.push(lost_sub_agents_text(&titles, resume));
-                }
-                if !lost_tasks.is_empty() {
-                    lines.push(background_tasks::lost_background_tasks_text(&task_labels));
-                }
-                let note = ChatMessageNote {
-                    kind: if lost.is_empty() {
-                        ChatMessageNoteKind::LostBackgroundTasks
-                    } else {
-                        ChatMessageNoteKind::LostSubAgents
-                    },
-                    sub_agents: lost.into_iter().map(|record| record.native_id).collect(),
-                    background_tasks: lost_tasks.into_iter().map(|task| task.native_id).collect(),
-                    text: lines.join("\n"),
-                };
-                // Told with this message, whether or not it gets through: a resend carries the
-                // stored note again.
-                // On failure the caller records that the submission never went out before
-                // marking storage failed, which stops accepting observations.
-                let written = core.record_chat_message_note(&chat, &message_id, &note);
-                Ok(Some(written.map(|()| note)))
-            })
-            .await;
-        let note = match note {
-            Ok(note) => note.transpose().map_err(HostError::Core)?,
-            // History cannot say which work was lost. Keep sending without a
-            // note, as when the original history lookup was unavailable.
-            Err(HostError::Core(_)) => None,
-            Err(error) => return Err(error),
-        };
-        if note.is_some() {
-            self.views.history_changed();
-        }
-        Ok(note)
-    }
-
     /// Records a sub-agent's reasoning or files as the tool record that keeps it, owned by
     /// it. Like its Steps, it belongs to the turn that is active, if one is, and opens none.
     pub(super) fn sub_agent_record<T: serde::Serialize>(
@@ -1263,4 +1190,48 @@ impl Supervisor {
     pub(super) fn wake_waiting(&self) -> bool {
         self.sub_agents.finished_waiting() && !self.queue_paused
     }
+}
+
+/// What the harness and the person will both see on the next accepted message.
+pub(super) fn lost_work_note(
+    core: &Workspace,
+    chat: &str,
+    resume: bool,
+) -> Result<Option<ChatMessageNote>, Error> {
+    let lost = core.chat_restart_notice(chat).and_then(|lost| {
+        let tasks = core.chat_background_restart_notice(chat)?;
+        Ok((lost, tasks))
+    });
+    let (lost, lost_tasks) = match lost {
+        Ok(lost) => lost,
+        Err(error) if error.kind() == FailureKind::WorkspaceLocked => return Err(error),
+        // History cannot say which work was lost: send without a note.
+        Err(_) => return Ok(None),
+    };
+    if lost.is_empty() && lost_tasks.is_empty() {
+        return Ok(None);
+    }
+    let titles: Vec<String> = lost.iter().map(ChatSubAgent::title).collect();
+    let task_labels: Vec<String> = lost_tasks
+        .iter()
+        .map(background_tasks::task_label)
+        .collect();
+    // Sub-agents first; a note about both says both, one line each.
+    let mut lines = Vec::new();
+    if !lost.is_empty() {
+        lines.push(lost_sub_agents_text(&titles, resume));
+    }
+    if !lost_tasks.is_empty() {
+        lines.push(background_tasks::lost_background_tasks_text(&task_labels));
+    }
+    Ok(Some(ChatMessageNote {
+        kind: if lost.is_empty() {
+            ChatMessageNoteKind::LostBackgroundTasks
+        } else {
+            ChatMessageNoteKind::LostSubAgents
+        },
+        sub_agents: lost.into_iter().map(|record| record.native_id).collect(),
+        background_tasks: lost_tasks.into_iter().map(|task| task.native_id).collect(),
+        text: lines.join("\n"),
+    }))
 }

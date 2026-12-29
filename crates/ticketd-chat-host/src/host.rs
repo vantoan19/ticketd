@@ -2297,6 +2297,22 @@ pub fn problem_kind(key: &str) -> ProblemKind {
 }
 
 #[cfg(test)]
+impl ChatHost {
+    /// Runs `hook` on the write worker just before the Chat next writes a message note.
+    pub(crate) async fn before_next_note_write(
+        &self,
+        chat_id: &str,
+        hook: Box<dyn FnOnce() + Send + Sync>,
+    ) {
+        let route = self.sender(chat_id).expect("the Chat has a supervisor");
+        route
+            .send(Command::BeforeNextNoteWrite(hook))
+            .await
+            .expect("the supervisor runs");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::Unattended;
@@ -2336,7 +2352,7 @@ mod tests {
             .unwrap();
         let fake = FakeAdapter::codex();
         let host = ChatHost::new(
-            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+            crate::test_hooks::warm_opener(&path),
             vec![Arc::new(fake.clone())],
         )
         .unwrap();
@@ -2514,7 +2530,7 @@ mod tests {
         drop(Workspace::open(&path).unwrap());
         let lifecycle = Arc::new(std::sync::OnceLock::new());
         let host = ChatHost::with_observation_store(
-            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+            crate::test_hooks::warm_opener(&path),
             Vec::new(),
             None,
             Box::new(RebindingStore(lifecycle.clone())),

@@ -27,6 +27,25 @@ const ADMISSION_RETRY: Duration = Duration::from_millis(125);
 /// cleanly while prolonged external Workspace locks still fail promptly.
 const SEND_INPUT_BUSY_TIMEOUT: Duration = Duration::from_millis(400);
 const INPUT_CHECKOUT_TIMEOUT: Duration = Duration::from_millis(700);
+
+/// Set only by `test_hooks`: integration tests run many hosts at once, and a real
+/// 700 ms is not enough for a loaded machine to check out input.
+#[cfg(any(test, feature = "test-support"))]
+static LONG_INPUT_CHECKOUT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn raise_input_checkout_timeout() {
+    LONG_INPUT_CHECKOUT.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn input_checkout_timeout() -> Duration {
+    #[cfg(any(test, feature = "test-support"))]
+    if LONG_INPUT_CHECKOUT.load(std::sync::atomic::Ordering::Relaxed) {
+        return Duration::from_secs(10);
+    }
+    INPUT_CHECKOUT_TIMEOUT
+}
 /// How long a write that no person waits on may wait for its checkout to start: the
 /// Workspace's own busy wait, so a loaded computer does not fail what nobody retries.
 const UNATTENDED_CHECKOUT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -129,6 +148,8 @@ pub(super) struct Journal {
     input_checkout: Option<JoinHandle<()>>,
     #[cfg(test)]
     pub(super) before_claimed_write: Option<Box<dyn FnOnce() + Send + Sync>>,
+    #[cfg(test)]
+    pub(super) before_note_write: Option<Box<dyn FnOnce() + Send + Sync>>,
     admission_unconfirmed: bool,
     /// A refused attempt left an intact FIFO that Retry storage can admit.
     retained_prefix: bool,
@@ -151,6 +172,8 @@ impl Journal {
             input_checkout: None,
             #[cfg(test)]
             before_claimed_write: None,
+            #[cfg(test)]
+            before_note_write: None,
             admission_unconfirmed: false,
             retained_prefix: false,
             pending_stop_pause: None,
@@ -305,6 +328,14 @@ impl Journal {
         self.deferred.iter().map(|deferred| deferred.batch.as_ref())
     }
 
+    /// Whether an answer or withdrawal of this request still waits to be admitted. Its
+    /// preview is made from the request, so the request is kept until then.
+    pub(super) fn resolution_pending(&self, id: &str) -> bool {
+        self.deferred_batches().flat_map(|batch| &batch.observations).any(|observation| {
+            matches!(observation, ChatObservation::InteractionResolved { interaction_id, .. } if interaction_id == id)
+        })
+    }
+
     pub(super) fn pending_recorded_settings(&self) -> Option<&str> {
         self.deferred
             .iter()
@@ -429,7 +460,7 @@ impl Supervisor {
         call: impl FnOnce(&Workspace) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, HostError> {
         self.run_workspace_io(
-            INPUT_CHECKOUT_TIMEOUT,
+            input_checkout_timeout(),
             WorkspaceAccess::Read,
             Some(SEND_INPUT_BUSY_TIMEOUT),
             move |workspace| call(workspace),
@@ -454,7 +485,7 @@ impl Supervisor {
         self.views.history_changed();
         let result = self
             .run_workspace_io(
-                INPUT_CHECKOUT_TIMEOUT,
+                input_checkout_timeout(),
                 WorkspaceAccess::Write,
                 Some(busy_timeout),
                 call,
@@ -474,7 +505,7 @@ impl Supervisor {
         call: impl FnOnce(&Workspace) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, HostError> {
         self.run_workspace_io(
-            INPUT_CHECKOUT_TIMEOUT,
+            input_checkout_timeout(),
             WorkspaceAccess::Read,
             None,
             move |workspace| call(workspace),
@@ -487,7 +518,7 @@ impl Supervisor {
         &mut self,
         call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, HostError> {
-        self.write_workspace_command_within(INPUT_CHECKOUT_TIMEOUT, call)
+        self.write_workspace_command_within(input_checkout_timeout(), call)
             .await
     }
 
@@ -528,7 +559,7 @@ impl Supervisor {
         let chat_id = self.chat_id.clone();
         let scheduled = matches!(
             self.run_workspace_io(
-                INPUT_CHECKOUT_TIMEOUT,
+                input_checkout_timeout(),
                 WorkspaceAccess::Read,
                 None,
                 move |core| Ok(core.chat(&chat_id)?.continue_at.is_some()),
@@ -542,7 +573,7 @@ impl Supervisor {
         let chat_id = self.chat_id.clone();
         match self
             .run_workspace_io(
-                INPUT_CHECKOUT_TIMEOUT,
+                input_checkout_timeout(),
                 WorkspaceAccess::Write,
                 None,
                 move |core| core.set_chat_continue_at(&chat_id, None),
@@ -565,21 +596,6 @@ impl Supervisor {
                 );
             }
         }
-    }
-
-    pub(super) async fn run_input_storage<T: Send + 'static>(
-        &mut self,
-        busy_timeout: Duration,
-        call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
-    ) -> Result<T, HostError> {
-        self.run_workspace_io(
-            INPUT_CHECKOUT_TIMEOUT,
-            WorkspaceAccess::Write,
-            Some(busy_timeout),
-            call,
-        )
-        .await?
-        .map_err(Into::into)
     }
 
     async fn run_workspace_io<T: Send + 'static>(
