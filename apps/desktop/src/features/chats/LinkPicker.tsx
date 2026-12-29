@@ -1,5 +1,5 @@
 import { Tooltip } from "@/components/ui/tooltip";
-import { useContext, useId, useState } from "react";
+import { memo, useContext, useId, useState } from "react";
 import { FileText, Layers, Plus, X } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -40,9 +40,10 @@ import { RecordPicker, type PickRecord } from "@/features/tickets/RecordPicker";
 /**
  * The icon, reference and title of a linked record. A
  * ticket whose title is the Chat's own shows its reference alone: the header
- * already says the title.
+ * already says the title. Chat snapshots retain unchanged linked records, so
+ * a Step update can redraw the header without redrawing this label and icon.
  */
-export function RecordLabel({
+const RecordLabel = memo(function RecordLabel({
   record,
   chatTitle,
   ticketExtra,
@@ -85,7 +86,7 @@ export function RecordLabel({
       <span className="chat-chip-title">{record.title}</span>
     </>
   );
-}
+});
 
 /** A linked record: opens it, with a small button to remove the link. */
 export function RecordChip({
