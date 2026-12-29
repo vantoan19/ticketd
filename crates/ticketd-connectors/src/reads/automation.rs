@@ -69,7 +69,7 @@ impl ReadBroker {
                     continue;
                 }
                 let tools: Vec<_> = self
-                    .saved_tool_settings(workspace, id)?
+                    .automation_tool_settings(workspace, id)?
                     .into_iter()
                     .map(|tool| {
                         let enabled = choices.iter().any(|choice| {
@@ -143,7 +143,7 @@ impl ReadBroker {
                     "The connector tool selection is invalid.".into(),
                 ));
             }
-            let tools = self.saved_tool_settings(&workspace, connector)?;
+            let tools = self.automation_tool_settings(&workspace, connector)?;
             if enabled && !tools.iter().any(|tool| tool.key == key) {
                 return Err(Error::Chat(
                     "This connector tool changed. Open the editor again.".into(),

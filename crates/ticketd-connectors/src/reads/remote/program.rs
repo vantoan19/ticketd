@@ -6,7 +6,7 @@ use std::{
 use rmcp::model::Tool;
 use ticketd_core::{
     connector_setup::{ConnectorCredentials, ToolShape},
-    plugins::{Answer, Fault, Program, StartError},
+    plugins::{Answer, Fault, Program, ReadFault, StartError},
 };
 
 use super::{
@@ -29,15 +29,52 @@ pub(super) fn start_error(error: StartError) -> ReadError {
 }
 
 fn read_fault(error: Fault) -> ReadError {
+    let code = match error {
+        Fault::NotSent(_) => "program_not_sent",
+        Fault::NoAnswer => "program_no_answer",
+        Fault::Error { said, wait, .. } => {
+            return service_read_fault(ReadFault::from_message(&said, wait));
+        }
+    };
     ReadError {
-        code: match error {
-            Fault::NotSent(_) => "program_not_sent",
-            Fault::NoAnswer => "program_no_answer",
-            Fault::Error { .. } => "service_refused",
-        },
+        code,
         why: error.to_string().into(),
         next: "Check the program and the signed-in account in Settings → Plugins.",
     }
+}
+
+fn service_read_fault(fault: ReadFault) -> ReadError {
+    let (code, why, next) = match fault {
+        ReadFault::SignIn => (
+            "sign_in_again",
+            "The plugin did not accept this sign-in.".into(),
+            "Sign in again in Settings → Plugins.",
+        ),
+        ReadFault::NotFound => (
+            "not_found",
+            "The plugin could not find the requested item.".into(),
+            "Check the item in the service.",
+        ),
+        ReadFault::Refused => (
+            "service_refused",
+            "The plugin refused access to the requested item.".into(),
+            "Check access with the signed-in account.",
+        ),
+        ReadFault::Wait { seconds } => (
+            "rate_limited",
+            seconds.map_or_else(
+                || "The plugin asked ticketd to wait.".into(),
+                |seconds| format!("The plugin asked ticketd to wait {seconds} seconds.").into(),
+            ),
+            "Try the read again later.",
+        ),
+        ReadFault::Other => (
+            "service_refused",
+            "The plugin could not complete the read.".into(),
+            "Check the program and the signed-in account in Settings → Plugins.",
+        ),
+    };
+    ReadError { code, why, next }
 }
 
 impl RemoteRead {
@@ -86,7 +123,7 @@ impl RemoteRead {
         let offered = if call.is_none() {
             self.searchable_tools()
         } else {
-            self.tools()
+            self.reviewed_reads()
         };
         let tools = self.live(offered, binding, &program.tools());
         let Some(call) = call else {
@@ -137,8 +174,7 @@ impl RemoteRead {
         match answer {
             Answer::Withheld { .. } => Err(withheld()),
             Answer::Result(answer) if answer.is_error == Some(true) => {
-                let result = serde_json::to_value(answer).map_err(|_| unexpected())?;
-                Err(self.adapter.read_error(&result).unwrap_or_else(unexpected))
+                Err(service_read_fault(ReadFault::from_result(&answer)))
             }
             Answer::Result(answer) => {
                 let result = serde_json::to_value(answer).map_err(|_| unexpected())?;

@@ -776,9 +776,7 @@ impl ReadBroker {
             .server(&call.connector)
             .ok_or_else(comparison_missing)?;
         let tool = server
-            .tools()
-            .into_iter()
-            .find(|tool| tool.connector == call.connector && tool.tool == source.tool)
+            .comparison_tool(&call.connector, &source.tool)
             .ok_or_else(comparison_missing)?;
         let input = fill_input(&tool.input, source.input.clone(), Vec::new())?;
         let read = server.prepare(&source.tool, input)?;

@@ -112,13 +112,16 @@ fn installed_plugin_check_requires_open_desktop_for_names_and_approved_paths() {
     fs::write(folder.join("mcp.json"), mcp).unwrap();
     let extensions = root.path().join("extensions");
     let registry = ticketd_core::source::ExtensionRegistry::new(extensions.clone()).plugins();
-    registry.add(registry.prepare(&folder).unwrap()).unwrap();
+    let workspace = root.path().join("workspace.sqlite3");
+    let opened = ticketd_core::Workspace::open(&workspace).unwrap();
+    registry
+        .add(registry.prepare(&folder).unwrap(), &opened)
+        .unwrap();
+    drop(opened);
     let same_name = alternate.join("fixture");
     fs::create_dir(&same_name).unwrap();
     fs::write(same_name.join("plugin.json"), manifest("other")).unwrap();
     fs::write(same_name.join("mcp.json"), mcp).unwrap();
-    let workspace = root.path().join("workspace.sqlite3");
-
     let check = |target: &std::ffi::OsStr| {
         Command::new(env!("CARGO_BIN_EXE_ticketd"))
             .args(["plugin", "check"])

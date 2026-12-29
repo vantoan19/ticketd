@@ -6,6 +6,7 @@ import {
   ConnectorApprovalDetails,
   ConnectorApprovalWarnings,
 } from "./ConnectorApprovalDetails";
+import { transcriptItemSchema } from "./client";
 import type { ComponentProps } from "react";
 
 function Review(props: ComponentProps<typeof ConnectorApprovalDetails>) {
@@ -97,6 +98,34 @@ test("a delete names the irreversible consequence and shows the exact target", (
   );
   expect(screen.getByText("This delete can’t be undone.")).toBeTruthy();
   expect(screen.getByText('{"id":"note-12"}')).toBeTruthy();
+});
+
+test("a delete retains its warning when a comparison is available", () => {
+  const item = transcriptItemSchema.parse({
+    kind: "request",
+    id: "delete-approval",
+    at: "2026-12-30T00:00:00Z",
+    request: "approval",
+    title: "Delete a page",
+    options: [],
+    state: "pending",
+    connector_approval: {
+      place: "Release notes",
+      before: null,
+      exact: '{"id":"note-12"}',
+      irreversible: true,
+      preview: {
+        kind: "comparison",
+        passages: [{ before: "Current title", after: "Proposed input" }],
+      },
+    },
+  });
+  if (item.kind !== "request" || !item.connector_approval) {
+    throw new Error("Expected a connector approval in the Chat request");
+  }
+  render(<Review approval={item.connector_approval} />);
+  expect(screen.getByText("This delete can’t be undone.")).toBeTruthy();
+  expect(screen.getByText("Current title")).toBeTruthy();
 });
 
 test("an edit lists each old passage and its replacement independently of Exact text", async () => {

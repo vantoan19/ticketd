@@ -2,6 +2,11 @@ use super::read;
 use crate::source::ExtensionRegistry;
 use std::{fs, path::Path};
 
+fn approval_workspace(root: &std::path::Path) -> crate::Workspace {
+    crate::Workspace::open_with_keys(&root.join("approval.sqlite3"), crate::keys::Keys::memory())
+        .unwrap()
+}
+
 fn folder(name: &str, servers: &str) -> tempfile::TempDir {
     let folder = tempfile::tempdir().unwrap();
     fs::write(
@@ -370,7 +375,9 @@ fn only_an_approved_copy_can_supply_an_online_connector() {
     assert!(inspection.contains("https://docs.example/mcp"));
     assert!(!inspection.contains("PRIVATE"));
 
-    let approved = plugins.add(prepared).unwrap();
+    let approved = plugins
+        .add(prepared, &approval_workspace(device.path()))
+        .unwrap();
     assert_eq!(approved.folder.name, "acme.docs");
 
     let reopened = ExtensionRegistry::new(device.path().join("extensions")).plugins();
@@ -400,7 +407,10 @@ fn folder_edits_pause_everything_until_the_reviewed_copy_is_approved() {
     let storage = tempfile::tempdir().unwrap();
     let plugins = ExtensionRegistry::new(storage.path().join("extensions")).plugins();
     let approved = plugins
-        .add(plugins.prepare(origin.path()).unwrap())
+        .add(
+            plugins.prepare(origin.path()).unwrap(),
+            &approval_workspace(storage.path()),
+        )
         .unwrap();
     fs::create_dir(origin.path().join("__pycache__")).unwrap();
     fs::write(origin.path().join("__pycache__/generated.pyc"), "cache").unwrap();
@@ -434,7 +444,9 @@ fn folder_edits_pause_everything_until_the_reviewed_copy_is_approved() {
     assert!(plugins.look().unwrap()[0].changes_pending);
 
     let (staged, _) = plugins.prepare_update("acme.changes").unwrap();
-    let updated = plugins.add(staged).unwrap();
+    let updated = plugins
+        .add(staged, &approval_workspace(storage.path()))
+        .unwrap();
     assert!(plugins.with_current(&approved, || ()).unwrap().is_none());
     assert!(plugins.with_current(&updated, || ()).unwrap().is_some());
 
@@ -455,7 +467,10 @@ fn development_uses_the_original_folder_and_turning_it_off_requires_changed_file
     let storage = tempfile::tempdir().unwrap();
     let plugins = ExtensionRegistry::new(storage.path().join("extensions")).plugins();
     let approved = plugins
-        .add(plugins.prepare(origin.path()).unwrap())
+        .add(
+            plugins.prepare(origin.path()).unwrap(),
+            &approval_workspace(storage.path()),
+        )
         .unwrap();
     let development = plugins.develop("acme.develop", true).unwrap();
     assert!(development.development);
@@ -477,6 +492,7 @@ fn a_program_preview_shows_the_managed_and_development_working_folders() {
     fs::create_dir(origin.path().join("a")).unwrap();
     fs::create_dir(origin.path().join("b")).unwrap();
     let storage = tempfile::tempdir().unwrap();
+    let workspace = approval_workspace(storage.path());
     let plugins = ExtensionRegistry::new(storage.path().join("extensions")).plugins();
 
     let prepared = plugins.prepare(origin.path()).unwrap();
@@ -484,7 +500,7 @@ fn a_program_preview_shows_the_managed_and_development_working_folders() {
     assert_eq!(preview.command, "./serve");
     assert_eq!(preview.cwd.as_deref(), Some("./a"));
 
-    let installed = plugins.add(prepared).unwrap();
+    let installed = plugins.add(prepared, &workspace).unwrap();
     let listed = plugins.list().unwrap().pop().unwrap();
     for plugin in [&installed, &listed] {
         let preview = plugin.folder.servers[0].program.as_ref().unwrap();
@@ -509,7 +525,7 @@ fn a_program_preview_shows_the_managed_and_development_working_folders() {
     assert_eq!(before.command, after.command);
     assert_eq!(before.cwd.as_deref(), Some("./a"));
     assert_eq!(after.cwd.as_deref(), Some("./b"));
-    let updated = plugins.add(prepared).unwrap();
+    let updated = plugins.add(prepared, &workspace).unwrap();
     assert_eq!(
         updated.folder.servers[0]
             .program
@@ -605,7 +621,10 @@ fi
             let root = tempfile::tempdir().unwrap();
             let registry = ExtensionRegistry::new(root.path().join("extensions")).plugins();
             let approved = registry
-                .add(registry.prepare(origin.path()).unwrap())
+                .add(
+                    registry.prepare(origin.path()).unwrap(),
+                    &approval_workspace(root.path()),
+                )
                 .unwrap();
             let data = approved
                 .installed
@@ -940,6 +959,39 @@ fi
 }
 
 #[test]
+fn folder_check_isolates_damaged_approvals() {
+    let root = tempfile::tempdir().unwrap();
+    let registry = ExtensionRegistry::new(root.path().join("extensions")).plugins();
+    let entry = r#""server":{"type":"stdio","command":"node"}"#;
+    let damaged = folder("local.damaged", entry);
+    let approved = folder("local.approved", entry);
+    let offline = folder("local.offline", entry);
+    for origin in [&damaged, &approved] {
+        registry
+            .add(
+                registry.prepare(origin.path()).unwrap(),
+                &approval_workspace(root.path()),
+            )
+            .unwrap();
+    }
+    registry
+        .approved
+        .stage_record("local-damaged", b"{")
+        .unwrap()
+        .commit()
+        .unwrap();
+
+    assert!(registry.has_approved_folder(approved.path()).unwrap());
+    let target = super::CheckTarget::Folder(approved.path().to_owned());
+    assert_eq!(
+        registry.for_check(&target).unwrap().folder.name,
+        "local.approved"
+    );
+    assert!(!registry.has_approved_folder(offline.path()).unwrap());
+    assert!(registry.has_approved_folder(damaged.path()).is_err());
+}
+
+#[test]
 fn installed_diagnostics_refuse_changed_approved_files() {
     use super::CheckTarget;
 
@@ -950,7 +1002,10 @@ fn installed_diagnostics_refuse_changed_approved_files() {
     let device = tempfile::tempdir().unwrap();
     let registry = ExtensionRegistry::new(device.path().join("extensions")).plugins();
     let plugin = registry
-        .add(registry.prepare(folder.path()).unwrap())
+        .add(
+            registry.prepare(folder.path()).unwrap(),
+            &approval_workspace(device.path()),
+        )
         .unwrap();
     let target = CheckTarget::Folder(folder.path().to_owned());
     assert!(registry.has_approved_folder(folder.path()).unwrap());

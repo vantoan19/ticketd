@@ -22,6 +22,8 @@ pub(super) fn checkpoint(stage: &str) {
     }
 }
 
+const ORBIT_KEY: &str = "planted-orbit-fixture-key";
+
 struct Tracker {
     root: tempfile::TempDir,
     data: PathBuf,
@@ -38,8 +40,17 @@ fn open(root: &Path) -> (Workspace, ExtensionRegistry) {
 
 impl Tracker {
     fn new() -> Self {
+        Self::fixture(None)
+    }
+
+    fn fixture(keys: Option<crate::keys::Keys>) -> Self {
         let root = tempfile::tempdir().unwrap();
         let (mut workspace, registry) = open(root.path());
+        if let Some(keys) = &keys {
+            workspace =
+                Workspace::open_with_keys(&root.path().join("workspace.sqlite3"), keys.clone())
+                    .unwrap();
+        }
         let folder = tempfile::tempdir().unwrap();
         fs::write(
             folder.path().join("plugin.json"),
@@ -50,16 +61,18 @@ impl Tracker {
             .to_string(),
         )
         .unwrap();
-        fs::write(
-            folder.path().join("mcp.json"),
-            json!({
-                "$schema":"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
-                "mcpServers":{"server":{"type":"stdio","command":"node","args":["tracker.cjs"],
-                  "extensions":{"dev.ticketd":{"tickets":{"place":"Project"}}}}}
-            })
-            .to_string(),
-        )
-        .unwrap();
+        let mut manifest = json!({
+            "$schema":"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+            "mcpServers":{"server":{"type":"stdio","command":"node","args":["tracker.cjs"],
+              "extensions":{"dev.ticketd":{"tickets":{"place":"Project"}}}}}
+        });
+        let mut config = json!({"places":["web"]});
+        if keys.is_some() {
+            manifest["mcpServers"]["server"]["extensions"]["dev.ticketd"]["signIn"] =
+                json!({"ORBIT_KEY": {"title": "Fixture credential", "secret": true}});
+            config["ORBIT_KEY"] = json!(ORBIT_KEY);
+        }
+        fs::write(folder.path().join("mcp.json"), manifest.to_string()).unwrap();
         fs::write(
             folder.path().join("tracker.cjs"),
             include_str!("tracker.cjs"),
@@ -67,15 +80,15 @@ impl Tracker {
         .unwrap();
         let plugins = registry.plugins();
         let approved = plugins
-            .add(plugins.prepare(folder.path()).unwrap())
+            .add(plugins.prepare(folder.path()).unwrap(), &workspace)
             .unwrap();
         let provider = &approved.folder.servers[0].tickets.as_ref().unwrap().id;
+        let mut engine = registry.engine().unwrap();
+        if let Some(keys) = keys {
+            engine = engine.using_keys(keys);
+        }
         let connection = workspace
-            .save_source(
-                &registry.engine().unwrap(),
-                provider,
-                &serde_json::from_value(json!({"places":["web"]})).unwrap(),
-            )
+            .save_source(&engine, provider, &serde_json::from_value(config).unwrap())
             .unwrap()
             .source
             .id;
@@ -406,15 +419,7 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
         serde_json::from_str::<Value>(&receipt.approved_input.unwrap().exact).unwrap(),
         sent
     );
-    let place: String = workspace
-        .connection
-        .query_row(
-            "SELECT place FROM connector_calls WHERE id = ?1",
-            [prior.to_string()],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(place, plugin.folder.display_name);
+    assert_eq!(receipt.summary.target, confirm.place);
     assert_eq!(serde_json::from_str::<Value>(&confirm.exact).unwrap(), sent);
     workspace
         .choose_connector_tools(&[key], true, ToolChoice::Block)
@@ -445,6 +450,228 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
     registry.shutdown();
 }
 
+fn chat_caller(workspace: &mut Workspace, tracker: &Tracker) -> super::PublicationCaller {
+    let chat = workspace
+        .create_chat(
+            None,
+            crate::NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: tracker.root.path().display().to_string(),
+                folder_managed: false,
+                links: vec![],
+            },
+        )
+        .unwrap();
+    workspace
+        .record_chat_observations(
+            &chat.id,
+            vec![crate::ChatObservation::TurnStarted {
+                turn_id: uuid::Uuid::new_v4().to_string(),
+                native_turn_id: None,
+                origin: None,
+            }],
+        )
+        .unwrap();
+    super::PublicationCaller {
+        chat_id: chat.id,
+        participant_id: None,
+        advice_lead_chat_id: None,
+        run_id: None,
+        agent_id: None,
+    }
+}
+
+fn approve(
+    workspace: &mut Workspace,
+    chat: &str,
+    approval: &crate::connector_calls::ConnectorApproval,
+) {
+    use crate::{ChatInteractionKind, ChatInteractionState, ChatObservation, ChatOwner};
+
+    let interaction_id = approval.interaction_id();
+    workspace
+        .record_chat_observations(
+            chat,
+            vec![
+                ChatObservation::InteractionRequested {
+                    interaction_id: interaction_id.clone(),
+                    turn_id: None,
+                    owner: ChatOwner::Main,
+                    kind: ChatInteractionKind::ConnectorApproval,
+                    native_request_id: None,
+                    prompt: "Publish this issue".into(),
+                    reason: Some(serde_json::to_string(approval).unwrap()),
+                    tool_id: None,
+                },
+                ChatObservation::InteractionResolved {
+                    interaction_id,
+                    state: ChatInteractionState::Answered,
+                    response: Some("allow".into()),
+                },
+            ],
+        )
+        .unwrap();
+}
+
+fn command(tracker: &Tracker, reference: &str) -> super::PublicationCommand {
+    super::PublicationCommand {
+        reference: reference.into(),
+        connection: tracker.connection.clone(),
+        destination: Some("web".into()),
+        expected_fingerprint: None,
+    }
+}
+
+fn admit_write(write: &mut dyn FnMut()) -> bool {
+    write();
+    true
+}
+
+#[test]
+fn equivalent_publications_waiting_for_approval_share_one_tracker_result() {
+    let tracker = Tracker::new();
+    let (mut workspace, registry) = open(tracker.root.path());
+    let engine = registry.engine().unwrap();
+    connect(&mut workspace, &registry);
+    let chat_id = chat_caller(&mut workspace, &tracker).chat_id;
+    let mut prepare = || {
+        workspace
+            .prepare_command_publication(
+                &engine,
+                &registry,
+                command(&tracker, &tracker.reference),
+                super::PublicationCaller {
+                    chat_id: chat_id.clone(),
+                    participant_id: None,
+                    advice_lead_chat_id: None,
+                    run_id: None,
+                    agent_id: None,
+                },
+            )
+            .unwrap()
+    };
+    let first = prepare();
+    let duplicate = prepare();
+    let approval = first.approval.unwrap();
+    assert!(duplicate.approval.is_none());
+    let store = || Workspace::open(tracker.root.path().join("workspace.sqlite3"));
+    let second = std::thread::scope(|scope| {
+        let (waiting, queried) = std::sync::mpsc::sync_channel(1);
+        let engine = engine.clone();
+        let joined = scope.spawn(move || {
+            let mut first_query = Some(waiting);
+            duplicate.publication.publish(
+                || {
+                    let opened = store()?;
+                    if let Some(waiting) = first_query.take() {
+                        waiting.send(()).unwrap();
+                    }
+                    Ok(opened)
+                },
+                &engine,
+                || false,
+                admit_write,
+            )
+        });
+        queried
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        assert!(tracker.requests().is_empty());
+        approve(&mut workspace, &chat_id, &approval);
+        let first_outcome = first
+            .publication
+            .publish(store, &registry.engine().unwrap(), || false, admit_write)
+            .unwrap();
+        let second_outcome = joined.join().unwrap().unwrap();
+        assert_eq!(first_outcome, second_outcome);
+        second_outcome
+    });
+    assert_eq!(tracker.requests().len(), 1);
+    assert_eq!(second.attempt.state, AttemptState::Succeeded);
+    registry.shutdown();
+}
+
+#[test]
+fn confirmed_plugin_creation_records_a_made_receipt_even_when_attachment_is_pending() {
+    use crate::connector_calls::ConnectorOutcome;
+
+    for mode in ["echo", "conflict"] {
+        let keys = crate::keys::Keys::memory();
+        let tracker = Tracker::fixture(Some(keys.clone()));
+        let path = tracker.root.path().join("workspace.sqlite3");
+        let store = || Workspace::open_with_keys(&path, keys.clone());
+        let mut workspace = store().unwrap();
+        let registry = ExtensionRegistry::new(tracker.root.path().join("extensions"));
+        let engine = registry.engine().unwrap().using_keys(keys.clone());
+        connect(&mut workspace, &registry);
+        let reference = if mode == "conflict" {
+            workspace
+                .publish_ticket(&engine, &tracker.reference, &options(&tracker.connection))
+                .unwrap();
+            workspace
+                .create_ticket("A second ticket")
+                .unwrap()
+                .reference
+        } else {
+            tracker.reference.clone()
+        };
+        let caller = chat_caller(&mut workspace, &tracker);
+        let chat_id = caller.chat_id.clone();
+        let turn = workspace.chat(&chat_id).unwrap().active_turn.unwrap().id;
+        let start = workspace
+            .prepare_command_publication(&engine, &registry, command(&tracker, &reference), caller)
+            .unwrap();
+        let approval = start.approval.unwrap();
+        approve(&mut workspace, &chat_id, &approval);
+        fs::write(tracker.data.join("mode"), mode).unwrap();
+        let error = start
+            .publication
+            .publish(store, &engine, || false, admit_write)
+            .unwrap_err();
+        let expected_link = if mode == "conflict" {
+            Some("https://orbit.invalid/1")
+        } else {
+            None
+        };
+        assert!(matches!(
+            &error,
+            crate::Error::Publication(super::PublicationError::Unresolved {
+                confirmation: Some(_),
+                ..
+            })
+        ));
+        assert!(!error.to_string().contains(ORBIT_KEY));
+        let receipt = store()
+            .unwrap()
+            .connector_change_receipt(&chat_id, &turn, approval.call_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(receipt.summary.outcome, ConnectorOutcome::Made);
+        assert_eq!(receipt.summary.link.as_deref(), expected_link);
+        let why = receipt.summary.why.unwrap();
+        assert!(why.contains("created"), "{why}");
+        assert!(!why.contains(ORBIT_KEY));
+        let attempt = workspace
+            .publication_attempts(&reference)
+            .unwrap()
+            .remove(0);
+        assert_eq!(attempt.state, AttemptState::Unresolved);
+        assert_eq!(
+            attempt.issue.as_ref().map(|issue| issue.url.as_str()),
+            expected_link
+        );
+        assert_eq!(tracker.requests().len(), if mode == "echo" { 1 } else { 2 });
+        assert!(
+            workspace
+                .resolve_publication(&engine, &reference, &repeat_options(&attempt.id),)
+                .is_err()
+        );
+        assert_eq!(tracker.requests().len(), if mode == "echo" { 1 } else { 2 });
+        registry.shutdown();
+    }
+}
+
 fn connect(
     workspace: &mut Workspace,
     registry: &ExtensionRegistry,
@@ -453,8 +680,13 @@ fn connect(
     let plugins = registry.plugins();
     let plugin = plugins.list().unwrap().remove(0);
     let server = &plugin.folder.servers[0];
+    let values = server
+        .sign_in_fields
+        .iter()
+        .map(|field| (field.key.clone(), ORBIT_KEY.into()))
+        .collect();
     let setup = workspace
-        .begin_program_connector_sign_in(plugin.clone(), server, Default::default())
+        .begin_program_connector_sign_in(plugin.clone(), server, values)
         .unwrap();
     let tool = plugins
         .cached_program_tools("orbit", "server", &plugin.revision)
@@ -579,14 +811,19 @@ fn automation_publication_with_a_lost_reply_blocks_the_next_issue_and_appears_in
     // terminal transaction can retry. The tracker must receive exactly one create.
     let start = prepare(&mut workspace, &tracker.reference).unwrap();
     let mut lock = None;
-    let mut opens = 0;
+    let mut saw_contention = false;
     let store = || {
-        opens += 1;
-        if opens == 3 {
-            drop(lock.take());
+        if lock.take().is_some() {
+            saw_contention = true;
         }
         let guard = Workspace::open(tracker.root.path().join("workspace.sqlite3"))?;
-        if opens == 2 {
+        if !saw_contention
+            && tracker.requests().len() == 1
+            && guard
+                .publication_attempts(&tracker.reference)?
+                .iter()
+                .any(|attempt| attempt.state == AttemptState::Succeeded)
+        {
             lock = Some(crate::write_scope::begin_immediate(&workspace.connection).unwrap());
         }
         Ok(guard)
@@ -603,7 +840,7 @@ fn automation_publication_with_a_lost_reply_blocks_the_next_issue_and_appears_in
             },
         )
         .unwrap();
-    assert_eq!(opens, 3);
+    assert!(saw_contention);
     drop(lock);
     assert_eq!(tracker.requests().len(), 1);
     let fresh = workspace.create_ticket("A second issue").unwrap();

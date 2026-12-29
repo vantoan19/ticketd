@@ -110,6 +110,7 @@ impl Workspace {
         }))
     }
 
+    // Keep the approval and sign-in snapshot explicit alongside the option query.
     #[allow(clippy::too_many_arguments)]
     pub fn plugin_source_options_with_sign_in(
         &self,
@@ -167,6 +168,7 @@ impl Workspace {
         Ok(prepared.preview)
     }
 
+    // Saving also checks the reviewed connection ID and accepts a display name.
     #[allow(clippy::too_many_arguments)]
     pub fn add_plugin_source_with_sign_in(
         &mut self,
@@ -334,7 +336,13 @@ impl Workspace {
                 crate::keys::KeychainError::Locked => {
                     ConnectorFailure::KeychainLocked(error.guidance())
                 }
-                _ => ConnectorFailure::KeychainUnavailable(error.guidance()),
+                crate::keys::KeychainError::Missing | crate::keys::KeychainError::Failed => {
+                    ConnectorFailure::KeychainUnavailable(error.guidance())
+                }
+                #[cfg(any(target_os = "linux", test))]
+                crate::keys::KeychainError::Unavailable => {
+                    ConnectorFailure::KeychainUnavailable(error.guidance())
+                }
             })?;
             values.insert(field.clone(), value);
         }

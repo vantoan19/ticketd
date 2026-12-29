@@ -71,7 +71,14 @@ pub(super) fn may_repeat(
     let Some(program) = engine.plugin_source(&source.saved.provider) else {
         return Ok(false);
     };
-    if !same_request(attempt, request) || attempt.provider != source.saved.provider {
+    if attempt.issue.is_some()
+        || attempt
+            .failure
+            .as_ref()
+            .is_some_and(|failure| failure.code == super::CONFIRMED_REPLY_WITHHELD)
+        || !same_request(attempt, request)
+        || attempt.provider != source.saved.provider
+    {
         return Ok(false);
     }
     let Some(tool) = program.creation_tool() else {

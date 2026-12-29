@@ -12,7 +12,7 @@ use serde_json::{Map, json};
 use super::*;
 use crate::{
     connector_setup::ProgramAccount,
-    plugins::{self, ApprovedPlugin, Given, Purpose},
+    plugins::{self, ApprovedPlugin, Fault, Given, Purpose},
 };
 
 const PROVIDER: &str = "fixture-tracker";
@@ -28,6 +28,10 @@ struct Fixture {
 
 impl Fixture {
     fn new(anonymous: bool) -> Self {
+        Self::with_organization(anonymous, false)
+    }
+
+    fn with_organization(anonymous: bool, organization: bool) -> Self {
         let root = tempfile::tempdir().unwrap();
         let registry = ExtensionRegistry::new(root.path().join("extensions"));
         let source =
@@ -37,13 +41,18 @@ impl Fixture {
         for name in ["plugin.json", "mcp.json", "server.mjs"] {
             fs::copy(source.join(name), folder.join(name)).unwrap();
         }
-        if anonymous {
+        if anonymous || organization {
             let mut manifest: serde_json::Value =
                 serde_json::from_slice(&fs::read(folder.join("mcp.json")).unwrap()).unwrap();
-            manifest["mcpServers"]["tracker"]["extensions"]["dev.ticketd"]
+            let extension = manifest["mcpServers"]["tracker"]["extensions"]["dev.ticketd"]
                 .as_object_mut()
-                .unwrap()
-                .remove("signIn");
+                .unwrap();
+            if anonymous {
+                extension.remove("signIn");
+            }
+            if organization {
+                extension["signIn"]["TRACKER_ORG"] = json!({"title": "Organization"});
+            }
             fs::write(
                 folder.join("mcp.json"),
                 serde_json::to_vec(&manifest).unwrap(),
@@ -51,12 +60,17 @@ impl Fixture {
             .unwrap();
         }
         let plugins = registry.plugins();
-        let approved = plugins.add(plugins.prepare(&folder).unwrap()).unwrap();
+        let keys = crate::keys::Keys::memory();
+        let workspace =
+            Workspace::open_with_keys(&root.path().join("test.sqlite3"), keys.clone()).unwrap();
+        let approved = plugins
+            .add(plugins.prepare(&folder).unwrap(), &workspace)
+            .unwrap();
         Self {
             root,
             registry,
             approved,
-            keys: crate::keys::Keys::memory(),
+            keys,
         }
     }
 
@@ -94,19 +108,138 @@ fn config(address: &str, places: &[&str]) -> ConfigValues {
 }
 
 #[test]
-fn refresh_reopens_registry_and_keeps_matching_ids_on_two_installations_separate() {
+fn account_check_does_not_call_a_declared_mutating_tool() {
     let fixture = Fixture::new(false);
+    let mut workspace = fixture.workspace();
+    fs::create_dir_all(fixture.flag("unsafe-me").parent().unwrap()).unwrap();
+    fs::write(fixture.flag("unsafe-me"), "true").unwrap();
+
+    let error = workspace
+        .add_source_connection(
+            &fixture.engine(),
+            PROVIDER,
+            None,
+            None,
+            &config(ADDRESS, &["docs"]),
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("safe read"), "{error}");
+    assert!(fixture.flag("listed-unsafe").is_file());
+    assert!(!fixture.flag("called-me").is_file());
+}
+
+#[test]
+fn refresh_refuses_a_ticket_tool_after_its_live_listing_marks_it_destructive() {
+    let fixture = Fixture::new(true);
+    let engine = fixture.engine();
+    let raw = Map::from_iter([("places".into(), json!(["docs"]))]);
+    let mut workspace = fixture.workspace();
+    let saved = workspace
+        .save_source(&engine, PROVIDER, &raw)
+        .unwrap()
+        .source;
+    let called = fixture.flag("called-list");
+    assert!(called.is_file());
+    fs::remove_file(&called).unwrap();
+
+    let source_program = fixture
+        .registry
+        .plugins()
+        .program_wait(
+            &fixture.approved.folder.name,
+            "tracker",
+            &fixture.approved.revision,
+            Purpose::TicketSource(saved.id.clone()),
+            Given::default(),
+        )
+        .unwrap();
+    fs::write(fixture.flag("unsafe-list"), "true").unwrap();
+    source_program
+        .call_wait("agent_ping", Map::new(), Duration::from_secs(2))
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !source_program.tools().iter().any(|tool| {
+        tool.name == "tickets_list"
+            && tool
+                .annotations
+                .as_ref()
+                .is_some_and(|hints| hints.destructive_hint == Some(true))
+    }) && Instant::now() < deadline
+    {
+        std::thread::park_timeout(Duration::from_millis(10));
+    }
+    assert!(fixture.flag("listed-unsafe").is_file());
+
+    let report = workspace
+        .refresh_connection(&engine, &saved.id, &RefreshOptions::default())
+        .unwrap();
+    assert!(report.imported.is_empty());
+    assert!(!report.failures.is_empty());
+    assert!(!called.is_file());
+}
+
+#[test]
+fn checking_a_saved_plugin_source_retries_once_after_the_saved_key_is_replaced() {
+    let fixture = Fixture::new(false);
+    let mut reader = fixture.workspace();
+    let reader_engine = fixture.engine();
+    let saved = reader
+        .add_source_connection(
+            &reader_engine,
+            PROVIDER,
+            None,
+            None,
+            &config(ADDRESS, &["docs"]),
+        )
+        .unwrap()
+        .source;
+    // The second installation of the fixture stands in for a different process.
+    // Replacing an in-process program binding would end the call we are holding.
+    let writer = Fixture::new(false);
+    let writer_engine = writer.engine().using_keys(fixture.keys.clone());
+    fs::write(fixture.flag("hold-old-key"), "true").unwrap();
+
+    let checked = std::thread::scope(|scope| {
+        let reading = scope.spawn(|| reader.test_source_connection(&reader_engine, &saved.id));
+        let entered = fixture.flag("old-key-entered");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !entered.is_file() && Instant::now() < deadline {
+            std::thread::park_timeout(Duration::from_millis(10));
+        }
+        assert!(entered.is_file());
+        let update = fixture.workspace().update_source_credentials(
+            &writer_engine,
+            &saved.id,
+            &[("TRACKER_KEY".into(), "fixture-replacement".into())]
+                .into_iter()
+                .collect(),
+        );
+        fs::write(fixture.flag("release-old-key"), "true").unwrap();
+        update.unwrap();
+        reading.join().unwrap().unwrap()
+    });
+    assert_eq!(checked.account, "Casey");
+}
+
+#[test]
+fn refresh_reopens_registry_and_keeps_matching_ids_on_two_installations_separate() {
+    let fixture = Fixture::with_organization(false, true);
     let mut workspace = fixture.workspace();
     let engine = fixture.engine();
     assert_eq!(engine.plugin_source_name(PROVIDER), Some("Fixture Tracker"));
-    assert_eq!(engine.descriptor(PROVIDER).unwrap().schema.fields.len(), 3);
+    assert_eq!(engine.descriptor(PROVIDER).unwrap().schema.fields.len(), 4);
+    let configuration = |address, places: &[&str]| {
+        let mut settings = config(address, places);
+        settings.insert("TRACKER_ORG".into(), json!("organization.example"));
+        settings
+    };
     let first = workspace
         .add_source_connection(
             &engine,
             PROVIDER,
             None,
             None,
-            &config(ADDRESS, &["docs", "private"]),
+            &configuration(ADDRESS, &["docs", "private"]),
         )
         .unwrap();
     let second_address = "https://example.invalid/installation-b";
@@ -116,7 +249,7 @@ fn refresh_reopens_registry_and_keeps_matching_ids_on_two_installations_separate
             PROVIDER,
             None,
             None,
-            &config(second_address, &["docs"]),
+            &configuration(second_address, &["docs"]),
         )
         .unwrap();
     assert_eq!(first.preview.issues[0].display, "DOC-42");
@@ -235,12 +368,16 @@ fn agent_tool_failure_and_ticket_cancellation_use_separate_program_sessions() {
             Given::default(),
         )
         .unwrap();
-    assert!(
-        tools
-            .call_wait("agent_hang", Map::new(), Duration::from_millis(200))
-            .is_err()
-    );
-    let _ = tools.call_wait("agent_crash", Map::new(), Duration::from_secs(2));
+    assert!(matches!(
+        tools.call_wait("agent_hang", Map::new(), Duration::from_millis(300)),
+        Err(Fault::NoAnswer)
+    ));
+    assert!(fixture.flag("agent-hung").is_file());
+    assert!(matches!(
+        tools.call_wait("agent_crash", Map::new(), Duration::from_secs(2)),
+        Err(Fault::NoAnswer)
+    ));
+    assert!(fixture.flag("agent-crashed").is_file());
 
     let raw = Map::from_iter([("places".into(), json!(["docs"]))]);
     assert_eq!(
@@ -250,6 +387,17 @@ fn agent_tool_failure_and_ticket_cancellation_use_separate_program_sessions() {
             .seen,
         1
     );
+    let tools = fixture
+        .registry
+        .plugins()
+        .program_wait(
+            &plugin.folder.name,
+            "tracker",
+            &plugin.revision,
+            Purpose::Tools,
+            Given::default(),
+        )
+        .unwrap();
     let control = RefreshControl::default();
     let hanging = engine.clone().with_refresh_control(control.clone());
     fs::write(fixture.flag("hang"), "true").unwrap();
@@ -267,17 +415,6 @@ fn agent_tool_failure_and_ticket_cancellation_use_separate_program_sessions() {
             Err(SourceError::RefreshCanceled)
         ));
     });
-    let tools = fixture
-        .registry
-        .plugins()
-        .program_wait(
-            &plugin.folder.name,
-            "tracker",
-            &plugin.revision,
-            Purpose::Tools,
-            Given::default(),
-        )
-        .unwrap();
     assert!(
         tools
             .call_wait("agent_ping", Map::new(), Duration::from_secs(2))
@@ -354,6 +491,57 @@ fn retry_of_saved_plugin_source_restarts_its_paused_program() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn disconnect_waits_for_only_the_removed_connection_to_exit() {
+    let fixture = Fixture::new(false);
+    let mut workspace = fixture.workspace();
+    let engine = fixture.engine();
+    let add = |workspace: &mut Workspace, address| {
+        workspace
+            .add_source_connection(&engine, PROVIDER, None, None, &config(address, &["docs"]))
+            .unwrap()
+            .source
+    };
+    let first = add(&mut workspace, ADDRESS);
+    let other = add(&mut workspace, "https://example.invalid/installation-b");
+    fs::write(fixture.flag("observe-source-processes"), "true").unwrap();
+    let refresh = |workspace: &mut Workspace, id| {
+        let report = workspace
+            .refresh_connection(&engine, id, &RefreshOptions::default())
+            .unwrap();
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+    };
+    refresh(&mut workspace, &first.id);
+    refresh(&mut workspace, &other.id);
+    let pid = |installation| fs::read_to_string(fixture.flag(installation)).unwrap();
+    let first_pid = pid("installation-a.pid");
+    let other_pid = pid("installation-b.pid");
+    assert_ne!(first_pid, other_pid);
+    let alive = |pid: &str| {
+        std::process::Command::new("/bin/kill")
+            .args(["-0", pid])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    assert!(alive(&first_pid));
+    assert!(alive(&other_pid));
+    let reference = crate::keys::Keys::source_references(&workspace.connection, &first.id).unwrap()
+        ["TRACKER_KEY"];
+
+    workspace
+        .remove_source_connection_with_registry(&fixture.registry, &first.id)
+        .unwrap();
+    assert!(!alive(&first_pid));
+    assert!(fixture.keys.read(reference).is_err());
+    assert_eq!(fixture.registry.plugins().list().unwrap().len(), 1);
+    assert!(alive(&other_pid));
+    refresh(&mut workspace, &other.id);
+    assert_eq!(pid("installation-b.pid"), other_pid);
+}
+
 #[test]
 fn explicit_shared_sign_in_keeps_the_original_key_until_its_last_owner_leaves() {
     let fixture = Fixture::new(false);
@@ -400,7 +588,7 @@ fn explicit_shared_sign_in_keeps_the_original_key_until_its_last_owner_leaves() 
             .await
             .unwrap();
         let account = ProgramAccount::check(trial.program()).await.unwrap();
-        trial.end().await;
+        trial.end().await.unwrap();
         account
     })
     .unwrap();
@@ -412,7 +600,9 @@ fn explicit_shared_sign_in_keeps_the_original_key_until_its_last_owner_leaves() 
             Some(trial),
         )
         .unwrap();
-    workspace.remove_source_connection(&source.id).unwrap();
+    workspace
+        .remove_source_connection_with_registry(&fixture.registry, &source.id)
+        .unwrap();
     assert_eq!(fixture.keys.read(reference).unwrap(), KEY);
     let revision = engine.plugin_source_revision(PROVIDER).unwrap();
     let connector_choice = workspace
@@ -449,7 +639,7 @@ fn explicit_shared_sign_in_keeps_the_original_key_until_its_last_owner_leaves() 
     );
     assert_eq!(fixture.keys.read(reference).unwrap(), KEY);
     workspace
-        .remove_source_connection(&added.source.id)
+        .remove_source_connection_with_registry(&fixture.registry, &added.source.id)
         .unwrap();
     assert!(fixture.keys.read(reference).is_err());
 }
@@ -529,7 +719,10 @@ fn removal_revokes_the_installation_and_keeps_imported_tickets() {
     assert!(!fixture.flag("anything").parent().unwrap().exists());
 
     let fresh = registry
-        .add(registry.prepare(&fixture.approved.origin).unwrap())
+        .add(
+            registry.prepare(&fixture.approved.origin).unwrap(),
+            &workspace,
+        )
         .unwrap();
     let view = workspace
         .folder_connector_view(&fresh, &fresh.folder.servers[0])
@@ -571,12 +764,17 @@ fn public_examples_import_into_workspace() {
         let root = tempfile::tempdir().unwrap();
         let registry = ExtensionRegistry::new(root.path().join("extensions"));
         let plugins = registry.plugins();
-        let approved = plugins.add(plugins.prepare(&folder).unwrap()).unwrap();
-        let provider = &approved.folder.servers[0].tickets.as_ref().unwrap().id;
         let keys = crate::keys::Keys::memory();
-        let engine = registry.engine().unwrap().using_keys(keys.clone());
         let mut workspace =
             Workspace::open_with_keys(&root.path().join("test.sqlite3"), keys).unwrap();
+        let approved = plugins
+            .add(plugins.prepare(&folder).unwrap(), &workspace)
+            .unwrap();
+        let engine = registry
+            .engine()
+            .unwrap()
+            .using_keys(workspace.keys.clone());
+        let provider = &approved.folder.servers[0].tickets.as_ref().unwrap().id;
 
         let added = workspace
             .add_source_connection(

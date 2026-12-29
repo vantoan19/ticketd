@@ -84,8 +84,47 @@ struct Catalogue {
     tools: Option<Vec<Tool>>,
 }
 
+// Keep the lease with the owned child even if startup is cancelled before
+// a Session exists or a bounded shutdown cannot confirm the exit.
+pub(super) struct RunningChild(Option<(OwnedChild, File, Option<File>)>);
+
+impl RunningChild {
+    pub(super) fn new(child: OwnedChild, lease: File, source_lease: Option<File>) -> Self {
+        Self(Some((child, lease, source_lease)))
+    }
+
+    pub(super) fn child(&mut self) -> Option<&mut OwnedChild> {
+        self.0.as_mut().map(|(child, _, _)| child)
+    }
+}
+
+impl Drop for RunningChild {
+    fn drop(&mut self) {
+        if let Some((mut child, lease, source_lease)) = self.0.take() {
+            super::programs::reap_program(async move {
+                let mut failure = None;
+                loop {
+                    match confirm_exit(&mut child, Duration::ZERO, Duration::from_secs(6)).await {
+                        Ok(()) => break,
+                        Err(error) => {
+                            if failure != Some(error.kind()) {
+                                tracing::warn!(error_kind = ?error.kind(), "plugin program exit unconfirmed");
+                                failure = Some(error.kind());
+                            }
+                            tokio::time::sleep(Duration::from_millis(500)).await;
+                        }
+                    }
+                }
+                drop(child);
+                drop(lease);
+                drop(source_lease);
+            });
+        }
+    }
+}
+
 pub(super) struct Wire {
-    child: Mutex<Option<(OwnedChild, File)>>,
+    child: Mutex<RunningChild>,
     approved: Box<dyn Fn() -> Option<File> + Send + Sync>,
     catalogue: RwLock<Catalogue>,
     calls: Mutex<HashMap<String, Admitted>>,
@@ -96,12 +135,11 @@ pub(super) struct Wire {
 
 impl Wire {
     pub(super) fn new(
-        child: OwnedChild,
-        running: File,
+        child: RunningChild,
         approved: Box<dyn Fn() -> Option<File> + Send + Sync>,
     ) -> Self {
         Self {
-            child: Mutex::new(Some((child, running))),
+            child: Mutex::new(child),
             approved,
             catalogue: RwLock::default(),
             calls: Mutex::default(),
@@ -131,15 +169,13 @@ impl Wire {
                 .child
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
-                .as_mut()
-                .is_some_and(|(child, _)| matches!(child.try_wait(), Ok(None)))
+                .child()
+                .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
     }
 
-    fn take_child(&self) -> Option<(OwnedChild, File)> {
-        self.child
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .take()
+    fn take_child(&self) -> RunningChild {
+        let mut child = self.child.lock().unwrap_or_else(|error| error.into_inner());
+        RunningChild(child.0.take())
     }
 
     pub(super) fn tools(&self) -> Vec<Tool> {
@@ -432,31 +468,113 @@ pub(super) async fn list_tools(peer: &Peer<RoleClient>) -> io::Result<Vec<Tool>>
     Err(incomplete())
 }
 
-pub(super) async fn shutdown(line: Option<Line>, wire: &Wire) {
+pub(super) async fn shutdown(line: Option<Line>, wire: &Wire) -> io::Result<()> {
     wire.stopped.store(true, Ordering::Release);
-    let Some((mut child, running)) = wire.take_child() else {
-        return;
-    };
-    let stop = async {
-        if let Some(line) = line {
-            let _ = tokio::time::timeout(Duration::from_millis(250), line.cancel()).await;
+    let mut running = wire.take_child();
+    if let Some(line) = line {
+        let _ = tokio::time::timeout(Duration::from_millis(250), line.cancel()).await;
+    }
+    if let Some(child) = running.child() {
+        let result = confirm_exit(child, Duration::from_millis(300), Duration::from_secs(6)).await;
+        if result.is_ok() {
+            drop(running.0.take());
+        } else {
+            *wire.child.lock().unwrap_or_else(|error| error.into_inner()) = running;
         }
-        if tokio::time::timeout(Duration::from_millis(300), child.wait())
-            .await
-            .is_err()
-        {
-            let _ = child.start_kill();
-            let _ = child.wait().await;
-        }
-    };
-    let _ = tokio::time::timeout(Duration::from_secs(6), stop).await;
-    drop(child);
-    drop(running);
+        result
+    } else {
+        Err(io::Error::other(
+            "The program's exit could not be observed.",
+        ))
+    }
+}
+
+trait ChildExit {
+    fn kill(&mut self) -> io::Result<()>;
+    async fn wait(&mut self) -> io::Result<()>;
+}
+
+impl ChildExit for OwnedChild {
+    fn kill(&mut self) -> io::Result<()> {
+        self.start_kill()
+    }
+
+    async fn wait(&mut self) -> io::Result<()> {
+        OwnedChild::wait(self).await.map(|_| ())
+    }
+}
+
+async fn confirm_exit(
+    child: &mut impl ChildExit,
+    grace: Duration,
+    deadline: Duration,
+) -> io::Result<()> {
+    if matches!(tokio::time::timeout(grace, child.wait()).await, Ok(Ok(()))) {
+        return Ok(());
+    }
+    let kill = child.kill();
+    match tokio::time::timeout(deadline, child.wait()).await {
+        Ok(exit) => exit,
+        Err(_) => kill.and(Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "The program did not exit after termination. Try again.",
+        ))),
+    }
 }
 
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    enum WaitResult {
+        Exited,
+        Failed,
+        Pending,
+    }
+
+    struct ExitObservation {
+        waits: std::collections::VecDeque<WaitResult>,
+        kills: u32,
+    }
+
+    impl ChildExit for ExitObservation {
+        fn kill(&mut self) -> io::Result<()> {
+            self.kills += 1;
+            Ok(())
+        }
+
+        async fn wait(&mut self) -> io::Result<()> {
+            match self.waits.pop_front().unwrap() {
+                WaitResult::Exited => Ok(()),
+                WaitResult::Failed => Err(io::Error::other("could not observe exit")),
+                WaitResult::Pending => std::future::pending().await,
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_wait_error_or_kill_deadline_does_not_confirm_program_exit() {
+        for (failure, kind) in [
+            (WaitResult::Failed, io::ErrorKind::Other),
+            (WaitResult::Pending, io::ErrorKind::TimedOut),
+        ] {
+            let mut child = ExitObservation {
+                waits: [WaitResult::Failed, failure, WaitResult::Exited].into(),
+                kills: 0,
+            };
+            let deadline = Duration::from_millis(1);
+            assert_eq!(
+                confirm_exit(&mut child, deadline, deadline)
+                    .await
+                    .unwrap_err()
+                    .kind(),
+                kind
+            );
+            assert_eq!(child.kills, 1);
+            confirm_exit(&mut child, deadline, deadline).await.unwrap();
+            assert_eq!(child.kills, 1);
+        }
+    }
 
     #[tokio::test]
     async fn approval_returning_after_the_deadline_cannot_write() {
@@ -468,8 +586,7 @@ mod tests {
         let started = Arc::clone(&approval_started);
         let deadline = Instant::now() + Duration::from_millis(250);
         let wire = Arc::new(Wire::new(
-            child,
-            running,
+            RunningChild::new(child, running, None),
             Box::new(move || {
                 started.store(true, Ordering::Release);
                 std::thread::sleep(deadline.saturating_duration_since(Instant::now()));

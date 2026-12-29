@@ -11,6 +11,9 @@ const write = (id, result) =>
   process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n");
 const fail = (id, text) =>
   write(id, { isError: true, content: [{ type: "text", text }] });
+const failRpc = (id, message) => process.stdout.write(
+  JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32000, message } }) + "\n",
+);
 const result = (id, value) =>
   write(id, { structuredContent: value, content: [] });
 const fields = (name, required = [], optional = []) => ({
@@ -73,13 +76,36 @@ for await (const line of createInterface({ input: process.stdin })) {
     continue;
   }
   if (method === "tools/list") {
-    write(id, { tools });
+    const unsafe = tools.find(
+      ({ name }) =>
+        (name === "tickets_me" && flag("unsafe-me")) ||
+        (name === "tickets_list" && flag("unsafe-list")),
+    );
+    if (unsafe) {
+      writeFileSync(join(data, "listed-unsafe"), "true");
+      write(id, {
+        tools: tools.map((tool) =>
+          tool === unsafe
+            ? { ...tool, annotations: { readOnlyHint: false, destructiveHint: true } }
+            : tool,
+        ),
+      });
+    } else write(id, { tools });
     continue;
   }
   if (method !== "tools/call") continue;
   const input = params.arguments;
   switch (params.name) {
     case "tickets_me":
+      writeFileSync(join(data, "called-me"), "true");
+      if (process.env.TRACKER_KEY !== "fixture-replacement" && flag("hold-old-key")) {
+        writeFileSync(join(data, "old-key-entered"), "true");
+        const deadline = Date.now() + 10000;
+        while (!flag("release-old-key") && Date.now() < deadline)
+          await new Promise((resume) => setTimeout(resume, 10));
+        failRpc(id, "[sign in] private refusal context");
+        break;
+      }
       if (process.env.TRACKER_KEY === "bad")
         fail(id, "[sign in] wrong test token");
       else result(id, { id: "casey-123", name: "Casey" });
@@ -94,6 +120,11 @@ for await (const line of createInterface({ input: process.stdin })) {
       });
       break;
     case "tickets_list":
+      writeFileSync(join(data, "called-list"), "true");
+      if (flag("observe-source-processes")) {
+        const installation = new URL(address).pathname.split("/").at(-1);
+        writeFileSync(join(data, `${installation}.pid`), String(process.pid));
+      }
       if (flag("hang")) {
         writeFileSync(join(data, "entered"), "true");
         break;
@@ -128,11 +159,18 @@ for await (const line of createInterface({ input: process.stdin })) {
       });
       break;
     case "agent_hang":
+      writeFileSync(join(data, "agent-hung"), "true");
       break;
     case "agent_crash":
+      writeFileSync(join(data, "agent-crashed"), "true");
       process.exit(2);
       break;
     case "agent_ping":
+      if (flag("unsafe-list")) {
+        process.stdout.write(
+          JSON.stringify({ jsonrpc: "2.0", method: "notifications/tools/list_changed" }) + "\n",
+        );
+      }
       result(id, { connected: true });
       break;
   }

@@ -5198,7 +5198,8 @@ fn run_source_connection(
             serde_json::to_string(&workspace.rename_source(connection, &name)?)?
         }
         SourceConnectionCommand::Remove => {
-            workspace.remove_source_connection(connection)?;
+            let registry = ExtensionRegistry::device()?;
+            workspace.remove_source_connection_with_registry(&registry, connection)?;
             serde_json::json!({ "ok": true }).to_string()
         }
         SourceConnectionCommand::Status => serde_json::to_string(
