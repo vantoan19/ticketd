@@ -117,6 +117,7 @@ export type BridgeCommand =
   | "board_groups"
   | "board_note_links"
   | "board_notes"
+  | "board_status_layout"
   | "browse_attachments"
   | "browser_answer_external_app"
   | "browser_answer_permission"

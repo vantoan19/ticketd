@@ -67,6 +67,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::NoteLink,
         core::NoteLinkKind,
         core::StatusCounts,
+        core::BoardStatusLayout,
         core::Ticket,
         core::TicketRow,
         core::TicketPeekCounts,
