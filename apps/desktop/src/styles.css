@@ -74,6 +74,11 @@
   /* Text people read in a Chat, a report or a comment. */
   --text-body: 14px;
   --text-body-line: 23px;
+  /* The conversation and its entry heading. */
+  --text-conversation: 15px;
+  --text-conversation-line: 22px;
+  --text-entry: 26px;
+  --text-entry-line: 34px;
   /* An Agent's name at the head of its own pages. */
   --text-agent-name: 20px;
   --text-agent-name-line: 28px;
@@ -222,6 +227,7 @@
   --secondary-foreground: var(--foreground);
   --accent: #ebebeb;
   --accent-foreground: var(--foreground);
+  --chat-selection: color-mix(in srgb, black 5%, transparent);
   --muted: var(--recessed);
   --border: #e2e2e2;
   --group-hairline: var(--hairline);
@@ -627,6 +633,7 @@
   --secondary: var(--recessed);
   --secondary-foreground: var(--foreground);
   --accent: #303030;
+  --chat-selection: color-mix(in srgb, white 7.5%, transparent);
   --accent-foreground: var(--foreground);
   --muted: var(--recessed);
   --border: #303030;
@@ -667,6 +674,18 @@
   --syntax-title: #ffa657;
   --syntax-keyword-diff: #d2a8ff;
   --syntax-comment-diff: #9da7b1;
+}
+
+@media (prefers-contrast: more) {
+  :root,
+  [data-theme-preview] {
+    --chat-selection: color-mix(in srgb, black 8%, transparent);
+  }
+  :root[data-theme="dark"],
+  .dark,
+  [data-theme-preview="dark"] {
+    --chat-selection: color-mix(in srgb, white 12%, transparent);
+  }
 }
 
 @theme inline {
@@ -3669,36 +3688,33 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 /* A reply reads at the body size, Markdown root and progress notes included. */
 .chat-ai,
 .chat-ai .markdown-document {
-  font-size: var(--text-body);
-  line-height: var(--text-body-line);
+  font-size: var(--text-conversation);
+  line-height: var(--text-conversation-line);
 }
 .chat-ai .markdown-document code.inline-code {
   line-height: inherit;
 }
 .chat-ai .markdown-document strong {
-  font-weight: 600;
+  font-weight: 500;
 }
 .chat-ai .markdown-document :where(h1, h2, h3, h4, h5, h6, p[data-bold-only]) {
   color: var(--foreground);
-  font-size: var(--text-reading-heading);
+  font-size: var(--text-conversation);
   font-weight: 500;
-  line-height: var(--text-reading-heading-line);
+  line-height: var(--text-conversation-line);
   letter-spacing: 0;
 }
 .chat-ai
   .markdown-document
   > *
   + :is(h1, h2, h3, h4, h5, h6, p[data-bold-only]) {
-  margin-top: 28px;
+  margin-top: 26px;
 }
 .chat-ai
   .markdown-document
   > :is(h1, h2, h3, h4, h5, h6, p[data-bold-only])
   + * {
-  margin-top: 12px;
-}
-.chat-ai .markdown-document > :is(h1, h2, h3) + * {
-  margin-top: 6px;
+  margin-top: 8px;
 }
 .chat-ai .markdown-document li + li {
   margin-top: 4px;

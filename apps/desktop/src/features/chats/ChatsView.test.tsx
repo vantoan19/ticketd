@@ -4256,7 +4256,7 @@ test("a turn whose only work started background tasks keeps its work line, with 
       inTurn(reply("r1", "Started.")),
     ]),
   );
-  const summary = button("Codex · Worked for 2m 13s · 1 step");
+  const summary = button("Ran 1 command");
   expect(summary.getAttribute("aria-expanded")).toBe("false");
   // Finished background tasks fold inside the turn summary line (T-UB956).
   expect(
@@ -4268,7 +4268,7 @@ test("a turn whose only work started background tasks keeps its work line, with 
   expect(screen.queryByRole("button", { name: /^Ran 1 command/ })).toBeNull();
 });
 
-test("a finished turn with only an answer still shows its time, on a quiet line where a work line would be", async () => {
+test("a finished turn with only an answer reads straight through to the reply actions and time", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2026, 10, 20, 12));
   await open(
@@ -4278,15 +4278,13 @@ test("a finished turn with only an answer still shows its time, on a quiet line 
       inTurn(reply("r1", "The limiter is in.")),
     ]),
   );
-  // No work line, so no fold button; the time stands on its own line.
+  // An answer without Steps reads directly after the message.
   noButton(/Worked/);
   const time = document.querySelector<HTMLElement>(".chat-turn-time")!;
   expect(time.textContent).toMatch(/^Nov\s+10$/);
-  expect(time.closest(".chat-foldline")?.querySelector("button")).toBeNull();
-  // The line comes before the answer, as a work line does.
-  const answer = document.querySelector('[data-anchor="r1"]')!;
+  const answer = conversation().getByText("The limiter is in.");
   expect(
-    time.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING,
+    answer.compareDocumentPosition(time) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   fireEvent.pointerMove(time);
   expect((await screen.findByRole("tooltip")).textContent).toMatch(
@@ -4309,9 +4307,7 @@ test("a finished turn shows its start once, on the work line, with the exact tim
   const time = document.querySelector<HTMLElement>(".chat-turn-time")!;
   expect(time.textContent).toMatch(/^Nov\s+10$/);
   // The time is not part of the fold button's name: that stays the work line's words.
-  expect(button("Codex · Worked for 2m 13s · 1 step").textContent).not.toMatch(
-    /Nov/,
-  );
+  expect(button("Read 1 file").textContent).not.toMatch(/Nov/);
   fireEvent.pointerMove(time);
   expect((await screen.findByRole("tooltip")).textContent).toMatch(
     /^Started Nov 10(, 2026)?, .+ · Ended .+$/,
@@ -4340,18 +4336,16 @@ test("Copy and Save as Document belong to a turn's final response, not its progr
   const count = () =>
     names.map((name) => screen.queryAllByRole("button", { name }).length);
   expect(count()).toEqual([1, 1]);
-  // The harness name shows once on the summary line, not duplicated above the answer.
-  expect(
-    conversation().getByText("Codex", { selector: ".chat-turn-author" }),
-  ).toBeTruthy();
+  expect(button("Read 1 file").getAttribute("aria-description")).toContain(
+    "Codex · Worked for 2m 13s · 1 step",
+  );
   expect(document.querySelector(".chat-reply-author")).toBeNull();
   // Opening the work shows the progress note, and it still has no actions.
-  fireEvent.click(button("Codex · Worked for 2m 13s · 1 step"));
+  fireEvent.click(button("Read 1 file"));
   expect(conversation().getByText("Reading the limiter first.")).toBeTruthy();
   expect(count()).toEqual([1, 1]);
   // The actions sit at the end of the turn, below everything it shows.
   const copy = button("Copy response");
-  expect(copy.textContent?.trim()).toBe("Copy");
   const unit = copy.closest(".chat-turn-unit")!;
   expect(unit.lastElementChild?.contains(copy)).toBe(true);
 });
@@ -4466,7 +4460,7 @@ test("a finished turn folds under one row, its final response outside, and opens
       inTurn(reply("r1", "The limiter is in.")),
     ]),
   );
-  const row = button("Codex · Worked for 2m 13s · 2 steps");
+  const row = button("Read 1 file and ran 1 command 1 failed");
   expect(row.getAttribute("aria-expanded")).toBe("false");
   // Result first: the answer is outside the fold, the work inside it.
   expect(conversation().getByText("The limiter is in.")).toBeTruthy();
@@ -4474,7 +4468,7 @@ test("a finished turn folds under one row, its final response outside, and opens
   fireEvent.click(row);
   expect(row.getAttribute("aria-expanded")).toBe("true");
   const body = screen.getByRole("group", {
-    name: "Codex · Worked for 2m 13s · 2 steps",
+    name: "Read 1 file and ran 1 command 1 failed",
   });
   expect(row.getAttribute("aria-controls")).toBe(body.id);
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
@@ -4500,7 +4494,9 @@ test("a finished turn folds under one row, its final response outside, and opens
   ).toBeTruthy();
   // Your toggle wins: closing hides the work again.
   fireEvent.click(row);
-  expect(screen.queryByRole("group", { name: /Worked for/ })).toBeNull();
+  expect(
+    screen.queryByRole("group", { name: /Read 1 file and ran 1 command/ }),
+  ).toBeNull();
 });
 
 test("a stopped turn folds too, with its stop marker below the response", async () => {
@@ -4698,9 +4694,9 @@ test("what the agent changed in ticketd is a step row, verb first", async () => 
       }),
     ]),
   );
-  fireEvent.click(button("Codex · Worked for 30s"));
+  fireEvent.click(button("Changed T-12"));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
-  const body = screen.getByRole("group", { name: "Codex · Worked for 30s" });
+  const body = screen.getByRole("group", { name: "Changed T-12" });
   expect(body.textContent).toContain("Moved T-12 to In review");
   expect(body.textContent).toContain("Posted an update on T-12");
   expect(within(body).getAllByText("T-12")[0]?.dataset.slot).toBe("reference");
@@ -4809,9 +4805,7 @@ test("a finished turn's record changes are one receipt row under it, whose more 
     ]),
   );
   // Outside the folded turn: two sentences whose references open, then 1 more.
-  expect(
-    screen.queryByRole("group", { name: "Codex · Worked for 30s" }),
-  ).toBeNull();
+  expect(screen.queryByRole("group", { name: "Changed 2 records" })).toBeNull();
   expect(screen.getAllByRole("button", { name: "T-12" })).toHaveLength(2);
   expect(document.querySelector(".chat-records-items")?.textContent).toBe(
     "Moved T-12 to In review · Posted an update on T-12",
@@ -4820,7 +4814,7 @@ test("a finished turn's record changes are one receipt row under it, whose more 
   // The turn's fold opens directly at one level: no nested stretch row.
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
   expect(
-    screen.getByRole("group", { name: "Codex · Worked for 30s" }).textContent,
+    screen.getByRole("group", { name: "Changed 2 records" }).textContent,
   ).toContain("Created the Document Reset email copy");
 });
 
@@ -4841,14 +4835,14 @@ test("more keeps the turn's fold open with all record changes revealed when alre
       }),
     ]),
   );
-  fireEvent.click(button("Codex · Worked for 30s"));
+  fireEvent.click(button("Changed 2 records"));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
   expect(
-    screen.getByRole("group", { name: "Codex · Worked for 30s" }).textContent,
+    screen.getByRole("group", { name: "Changed 2 records" }).textContent,
   ).toContain("Created the Document Reset email copy");
   fireEvent.click(button("1 more"));
   expect(
-    screen.getByRole("group", { name: "Codex · Worked for 30s" }).textContent,
+    screen.getByRole("group", { name: "Changed 2 records" }).textContent,
   ).toContain("Created the Document Reset email copy");
 });
 
@@ -4892,9 +4886,9 @@ test("a ticket moved twice in a turn reads as the host's net move in the receipt
   // Two sentences: nothing more to open.
   expect(screen.queryByRole("button", { name: /more/ })).toBeNull();
   // The fold still lists each change as its own step row.
-  fireEvent.click(button(/Worked for 30s/));
+  fireEvent.click(button("Changed T-12"));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
-  const fold = screen.getByRole("group", { name: "Codex · Worked for 30s" });
+  const fold = screen.getByRole("group", { name: "Changed T-12" });
   expect(fold.textContent).toContain("Moved T-12 to In progress");
   expect(fold.textContent).toContain("Moved T-12 to In review");
 });
@@ -4981,7 +4975,7 @@ test("opening a row at the bottom keeps following; only scrolling up stops it", 
     ]),
   );
   const jump = document.querySelector<HTMLElement>(".chat-jump")!;
-  fireEvent.click(button("Codex · Worked for 2m 13s · 1 step"));
+  fireEvent.click(button("Read 1 file"));
   expect(jump.hasAttribute("inert")).toBe(true);
 });
 
@@ -8155,13 +8149,13 @@ test("a finished turn opens directly to its notes and steps at one level", async
     ]),
   );
   expect(screen.queryByText("Reading the limiter first.")).toBeNull();
-  fireEvent.click(button("Codex · Worked for 2m 13s · 3 steps"));
+  fireEvent.click(button("Read 1 file and ran 2 commands 1 failed"));
   expect(conversation().getByText("Reading the limiter first.")).toBeTruthy();
   expect(conversation().getByText("Checking the tests.")).toBeTruthy();
   // Flat 1-level disclosure: no nested stretch rows inside Worked for ...
   expect(stretchRows()).toEqual([]);
   const body = screen.getByRole("group", {
-    name: "Codex · Worked for 2m 13s · 3 steps",
+    name: "Read 1 file and ran 2 commands 1 failed",
   });
   expect(button("Ran npm test")).toBeTruthy();
   expect(button("Run npm run lint, Failed")).toBeTruthy();
@@ -8180,7 +8174,7 @@ test("a finished turn with no progress notes opens directly to its steps on one 
       inTurn(reply("r1", "The limiter is in.")),
     ]),
   );
-  fireEvent.click(button("Codex · Worked for 30s · 2 steps"));
+  fireEvent.click(button("Read 1 file and ran 1 command"));
   expect(stretchRows()).toEqual([]);
   expect(button("Ran npm test")).toBeTruthy();
   expect(
@@ -8211,7 +8205,7 @@ test("a finished turn with an Explored row reveals it on one click and expands i
       inTurn(reply("r1", "The limiter is in.")),
     ]),
   );
-  fireEvent.click(button("Codex · Worked for 30s · 1 step"));
+  fireEvent.click(button("Explored 1 file · 1 search"));
   expect(stretchRows()).toEqual([]);
   fireEvent.click(button("Explored 1 file · 1 search"));
   // The files are right there; the same words are not said a second time.
