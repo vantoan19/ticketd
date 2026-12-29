@@ -12,7 +12,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "The receipt beneath a Chat reply shows the saved outcome of each change. Confirmed changes can link to the service. The original action and its approval remain in the Step.",
+          "The receipt beneath a Chat reply shows the saved outcome of each change. Confirmed changes can link to the service. Known actions use the saved tool identity. The original action and its approval remain in the Step.",
       },
     },
   },
@@ -22,46 +22,39 @@ export default meta;
 
 export const ChangesOutsideTicketd: StoryObj<typeof meta> = {
   args: {
-    id: "story-connector-receipt",
+    id: "receipt",
     rows: [
       {
-        id: "checkout-retry",
+        id: "notion-page",
+        tool: "notion-create-pages",
         change: {
-          connector: "linear",
-          target: "Checkout retry fix",
+          connector: "notion",
+          target: "Checkout: retry fix",
           outcome: "made",
-          link: "https://linear.example.test/workspace/issue/TEST-12",
+          link: "https://www.notion.so/checkout-retry-fix",
           why: null,
         },
       },
       {
-        id: "comment",
+        id: "linear-comment",
+        tool: "create_comment",
         change: {
           connector: "linear",
-          target: "Comment on TEST-7",
+          target: "Comment on MOR-128",
           outcome: "declined",
           link: null,
           why: null,
         },
       },
       {
-        id: "edit",
+        id: "notion-edit",
+        tool: "notion-update-page",
         change: {
-          connector: "linear",
-          target: "Edit TEST-8",
+          connector: "notion",
+          target: "Suggest an edit to “Checkout brief”",
           outcome: "blocked",
           link: null,
-          why: null,
-        },
-      },
-      {
-        id: "refund",
-        change: {
-          connector: "linear",
-          target: "Refund issue",
-          outcome: "not_confirmed",
-          link: null,
-          why: "Linear stopped answering. Check the issue before trying again.",
+          why: "Blocked in Settings",
         },
       },
     ],
@@ -75,7 +68,9 @@ export const ChangesOutsideTicketd: StoryObj<typeof meta> = {
   play: async ({ canvas }) => {
     const receipt = canvas.getByRole("region", { name: "Outside ticketd" });
     await expect(receipt).toBeVisible();
-    await expect(canvas.getByText("Not confirmed")).toBeVisible();
+    await expect(canvas.getByText("New page in Notion")).toBeVisible();
+    await expect(canvas.getByText("Blocked in Settings")).toBeVisible();
+    await expect(canvas.queryByText("Blocked")).not.toBeInTheDocument();
     await expect(canvas.getAllByRole("link")).toHaveLength(1);
   },
 };

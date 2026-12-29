@@ -1,4 +1,3 @@
-import { ExternalLink, Plug } from "lucide-react";
 import { m } from "motion/react";
 import { useContext } from "react";
 import { arrival, rowTokens, type RowTokens } from "@/components/ui/row-motion";
@@ -17,6 +16,7 @@ import {
   type ConnectorCallSummary,
 } from "@/lib/api/connector-call";
 import { formatDateTime, plural } from "@/lib/format";
+import { ArrowUpRight, ExternalLink } from "@/lib/icons";
 import { ConnectorNamesContext } from "./connector-names";
 
 function OpenConnectorItem({
@@ -44,7 +44,7 @@ function OpenConnectorItem({
         }}
       >
         {compact ? "Open" : `Open in ${service}`}
-        <ExternalLink aria-hidden />
+        <ExternalLink data-icon="inline-end" aria-hidden />
       </a>
     </Button>
   );
@@ -53,7 +53,46 @@ function OpenConnectorItem({
 export type ConnectorReceiptEntry = {
   id: string;
   change: ConnectorCallSummary;
+  tool?: string;
 };
+
+function receiptCaption(
+  { change, tool }: ConnectorReceiptEntry,
+  service: string,
+) {
+  if (change.outcome !== "made" || !tool) return service;
+
+  switch (`${change.connector}/${tool}`) {
+    case "notion/notion-create-pages":
+      return "New page in Notion";
+    case "notion/notion-update-page":
+      return "Page changed in Notion";
+    case "notion/notion-create-comment":
+      return "Comment added in Notion";
+    case "linear/create_issue":
+      return "New issue in Linear";
+    case "linear/update_issue":
+      return "Issue changed in Linear";
+    case "linear/create_comment":
+      return "Comment added in Linear";
+    case "atlassian/createJiraIssue":
+      return "New issue in Jira";
+    case "atlassian/editJiraIssue":
+      return "Issue changed in Jira";
+    case "atlassian/transitionJiraIssue":
+      return "Status changed in Jira";
+    case "atlassian/addOrEditJiraIssueComment":
+      return "Comment in Jira";
+    case "atlassian/createConfluenceContent":
+      return "New page in Confluence";
+    case "atlassian/updateConfluenceContent":
+      return "Page changed in Confluence";
+    case "atlassian/createConfluenceComment":
+      return "Comment added in Confluence";
+    default:
+      return service;
+  }
+}
 
 function ConnectorReceiptRow({
   row,
@@ -67,31 +106,31 @@ function ConnectorReceiptRow({
   const isNew = useArrived(row.id);
   const connectorNames = useContext(ConnectorNamesContext);
   const { change } = row;
+  const made = change.outcome === "made";
+  const service = connectorName(change.connector, connectorNames);
   return (
     <m.li
       className="chat-connector-receipt-row"
+      data-not-made={made ? undefined : ""}
       {...(isNew && tokens.enter.duration > 0
         ? arrival(index + 1, { settle: "enter" }, tokens)
         : {})}
     >
       <ConnectorMark id={change.connector} />
       <div className="chat-connector-receipt-target">
-        <div>{change.target}</div>
-        <div className="chat-fine">
-          {connectorName(change.connector, connectorNames)}
-        </div>
+        <span>{change.target}</span>
+        <span className="chat-connector-receipt-caption">
+          {receiptCaption(row, service)}
+        </span>
       </div>
-      {change.outcome === "made" ? (
+      {made ? (
         <OpenConnectorItem change={change} compact />
       ) : (
-        <div className="chat-fine">
+        <span className="chat-connector-receipt-outcome">
           {change.outcome === "declined"
             ? "You declined it"
-            : connectorOutcomeLabel(change.outcome)}
-        </div>
-      )}
-      {change.why && change.outcome !== "declined" && (
-        <p className="chat-connector-receipt-reason chat-fine">{change.why}</p>
+            : change.why || connectorOutcomeLabel(change.outcome)}
+        </span>
       )}
     </m.li>
   );
@@ -128,11 +167,11 @@ export function ConnectorReceipt({
         : {})}
     >
       <div className="rich-card-head">
-        <h3 className="rich-chart-title text-sm font-medium">
-          <Plug size={16} aria-hidden />
+        <h3 className="rich-chart-title font-medium">
+          <ArrowUpRight size={16} aria-hidden />
           Outside ticketd
         </h3>
-        <span className="chat-fine">{caption}</span>
+        <span className="chat-connector-receipt-caption">{caption}</span>
       </div>
       <ul className="chat-connector-receipt-list">
         {rows.map((row, index) => (

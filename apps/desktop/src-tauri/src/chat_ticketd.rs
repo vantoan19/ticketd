@@ -17,6 +17,10 @@ pub struct Call {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connector: Option<String>,
+    /// Tool identity saved by the broker for a connector change.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connector_tool: Option<String>,
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recovery: Option<ConnectorRecovery>,
@@ -107,6 +111,7 @@ fn call(verb: &'static str, words: Vec<Word>) -> Option<Call> {
         verb,
         words,
         connector: None,
+        connector_tool: None,
         recovery: None,
         receipt: None,
     })
@@ -135,6 +140,7 @@ pub fn connector_call(step: ticketd_core::connector_calls::CallStep, change: boo
         },
         words: vec![text(&step.target), text("in"), text(name)],
         connector: Some(step.connector),
+        connector_tool: change.then_some(step.tool),
         receipt: None,
         recovery: step.recovery.map(|recovery| match recovery {
             ticketd_core::connector_calls::ReadRecovery::Connect => ConnectorRecovery::Connect,
@@ -353,6 +359,7 @@ pub fn sentences_with_output(calls: &[Vec<String>], output: Option<&str>) -> Opt
                 .unwrap_or_else(|| Call {
                     verb: "run",
                     connector: None,
+                    connector_tool: None,
                     recovery: None,
                     receipt: None,
                     words: vec![code(&ticketd_chat_host::step_kind::ticketd_command(args))],

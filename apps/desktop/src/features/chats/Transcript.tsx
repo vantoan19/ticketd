@@ -1984,10 +1984,15 @@ function savedToggle(prefix: string, ids: readonly string[]) {
 function connectorReceipt(turn: Turn) {
   if (turn.live) return null;
   const rows = turn.rows.flatMap((row): ConnectorReceiptEntry[] => {
-    const receipt = row.kind === "step" ? row.step.ticketd?.[0]?.receipt : null;
-    return receipt
-      ? [{ id: `connector-receipt-row:${row.key}`, change: receipt.summary }]
-      : [];
+    const call = row.kind === "step" ? row.step.ticketd?.[0] : undefined;
+    if (!call?.receipt) return [];
+    return [
+      {
+        id: `connector-receipt-row:${row.key}`,
+        change: call.receipt.summary,
+        ...(call.connector_tool && { tool: call.connector_tool }),
+      },
+    ];
   });
   return rows.length ? { id: `connector-receipt:${turn.key}`, rows } : null;
 }
