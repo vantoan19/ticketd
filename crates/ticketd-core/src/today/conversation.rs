@@ -3,7 +3,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{PlanningHelper, TodayAction, TodayBucket, TodayChange, invalid, load_tick, load_todo};
+use super::{
+    PlanningHelper, TodayAction, TodayBucket, TodayChange, TodayTodo, invalid, load_tick, load_todo,
+};
 use crate::format::{ChangeToken, Table, named::Migration};
 use crate::{ChatInteractionKind, ChatItem, ChatLinkKind, Error, Ticket, Workspace, WriteRequest};
 
@@ -409,52 +411,57 @@ impl Workspace {
         row: &str,
         text: &str,
     ) -> Result<(), Error> {
-        let resolve = self
-            .planning_questions()?
-            .into_iter()
-            .filter(|question| {
-                question.id == row
-                    || question.chat_id == row
-                    || question
-                        .reference
-                        .as_deref()
-                        .is_some_and(|reference| reference.eq_ignore_ascii_case(row))
-            })
-            .collect::<Vec<_>>();
-        let [question] = resolve.as_slice() else {
-            return Err(invalid(
-                "choose a single pending question by its request ID",
-            ));
-        };
         self.in_immediate_write(|workspace| {
             let message = workspace.direct_planning_request(chat, claim)?;
-            let allowed = directive(&message, &["answer ", "reply to ", "tell "])
+            let Some((target, answer)) = directive(&message, &["answer ", "reply to ", "tell "])
                 .and_then(|tail| tail.split_once(':'))
-                .is_some_and(|(target, answer)| {
-                    let matches = [&question.id, &question.chat_id, &question.chat_title]
-                        .into_iter()
-                        .any(|alias| same_words(target, alias))
-                        || question
-                            .reference
-                            .as_deref()
-                            .is_some_and(|alias| same_words(target, alias));
-                    matches
-                        && !text.trim().is_empty()
-                        && text.len() <= 16_000
-                        && answer.trim() == text.trim()
-                });
-            if !allowed {
+                .filter(|(_, answer)| {
+                    !text.trim().is_empty() && text.len() <= 16_000 && answer.trim() == text.trim()
+                })
+            else {
                 return Err(invalid(
                     "ask the person to name the Chat and supply the answer after a colon",
                 ));
-            }
+            };
+            let questions = workspace.planning_questions()?;
+            let by_request = questions
+                .iter()
+                .find(|question| alias(target) == question.id);
+            let mut by_chat = questions.iter().filter(|question| {
+                same_words(target, &question.chat_id)
+                    || question
+                        .reference
+                        .as_deref()
+                        .is_some_and(|reference| same_words(target, reference))
+            });
+            let question = by_request
+                .or_else(|| match by_chat.next() {
+                    Some(first) => by_chat.next().is_none().then_some(first),
+                    None => unique(
+                        questions
+                            .iter()
+                            .filter(|question| same_words(target, &question.chat_title)),
+                    ),
+                })
+                .filter(|question| {
+                    question.id == row
+                        || question.chat_id == row
+                        || question
+                            .reference
+                            .as_deref()
+                            .is_some_and(|reference| reference.eq_ignore_ascii_case(row))
+                })
+                .ok_or_else(|| {
+                    invalid("ask the person to name a single pending question by its request ID")
+                })?;
+            let text = answer.trim().to_owned();
             workspace.save_planning_action(
                 claim,
                 id,
                 &PlanningAction::Answer {
                     chat: question.chat_id.clone(),
                     question: question.id.clone(),
-                    text: text.trim().into(),
+                    text,
                 },
             )
         })
@@ -468,25 +475,13 @@ impl Workspace {
         row: &str,
         recipient: &str,
     ) -> Result<bool, Error> {
-        let (to, aliases) = if let Some(app) = crate::harnesses::descriptor(recipient) {
-            (
-                PlanningHelper::App {
-                    id: recipient.to_owned(),
-                },
-                vec![recipient.to_owned(), app.name.to_owned()],
-            )
-        } else {
-            let agent = self.find_agent(recipient)?;
-            (
-                PlanningHelper::Agent {
-                    id: agent.id.clone(),
-                },
-                vec![agent.id, agent.name, agent.handle],
-            )
-        };
         self.in_immediate_write(|workspace| {
+            let to = if crate::harnesses::descriptor(recipient).is_some() {
+                PlanningHelper::App { id: recipient.to_owned() }
+            } else {
+                PlanningHelper::Agent { id: workspace.find_agent(recipient)?.id }
+            };
             let todo = workspace.find_todo(row)?;
-            let source = workspace.today_source(&todo.target)?;
             if let Some(claim) = claim {
                 if !workspace.planning_has_claim(chat, claim)? {
                     return Err(invalid("this planning turn is no longer active"));
@@ -496,14 +491,14 @@ impl Workspace {
                     [claim], |row| row.get(0),
                 ).optional()?;
                 if let Some(message) = direct {
-                    let aliases = aliases.iter().map(String::as_str).collect::<Vec<_>>();
-                    let targets = [Some(todo.id.as_str()), Some(source.title.as_str()), source.reference.as_deref()];
-                    let allowed = directive(&message, &["give ", "start ", "assign ", "delegate "])
-                        .and_then(|tail| tail.rsplit_once(" to ").or_else(|| tail.rsplit_once(" with ")))
-                        .is_some_and(|(target, recipient)| {
-                            targets.into_iter().flatten().any(|alias| same_words(target, alias))
-                            && aliases.iter().any(|alias| same_words(recipient, alias))
-                        });
+                    let requested = directive(&message, &["give ", "start ", "assign ", "delegate "])
+                        .and_then(|tail| tail.rsplit_once(" to ").or_else(|| tail.rsplit_once(" with ")));
+                    let allowed = if let Some((target, recipient)) = requested {
+                        workspace.authorizes_todo_target(target, &todo)?
+                            && workspace.authorizes_recipient(recipient, &to)?
+                    } else {
+                        false
+                    };
                     if allowed {
                         workspace.save_planning_action(claim, id, &PlanningAction::Give { row: todo.id, revision: todo.revision, to })?;
                         return Ok(true);
@@ -536,6 +531,78 @@ impl Workspace {
             )?;
             Ok(false)
         })
+    }
+
+    fn authorizes_todo_target(&self, target: &str, todo: &TodayTodo) -> Result<bool, Error> {
+        let explicit = alias(target);
+        let stable = if explicit.to_ascii_uppercase().starts_with("T-") {
+            explicit.to_ascii_uppercase()
+        } else if let Ok(id) = Uuid::parse_str(explicit) {
+            id.to_string()
+        } else {
+            explicit.to_owned()
+        };
+        match self.find_todo(&stable) {
+            Ok(named) => return Ok(named.id == todo.id),
+            Err(Error::NotFound(_)) => {}
+            Err(error) => return Err(error),
+        }
+        let source = self.today_source(&todo.target)?;
+        if source.missing || source.trashed || !same_words(target, &source.title) {
+            return Ok(false);
+        }
+        let mut query = self.connection.prepare_cached(
+            "SELECT payload FROM today_todos
+             WHERE id <> ?1 AND json_extract(payload, '$.deleted_at') IS NULL",
+        )?;
+        let other = query.query_map([&todo.id], |row| row.get::<_, String>(0))?;
+        for payload in other {
+            let other: TodayTodo = serde_json::from_str(&payload?)?;
+            let source = self.today_source(&other.target)?;
+            if !source.missing && !source.trashed && same_words(target, &source.title) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn authorizes_recipient(&self, name: &str, recipient: &PlanningHelper) -> Result<bool, Error> {
+        let name = alias(name);
+        let agents = self.agents()?;
+        if let Some(agent) = agents.iter().find(|agent| agent.id == name) {
+            return Ok(matches!(recipient, PlanningHelper::Agent { id } if id == &agent.id));
+        }
+        if let Some(app) = name
+            .strip_prefix("app:")
+            .and_then(crate::harnesses::descriptor)
+        {
+            return Ok(matches!(recipient, PlanningHelper::App { id } if id == app.key.as_str()));
+        }
+        if let Some(handle) = name.strip_prefix('@') {
+            let agent = unique(
+                agents
+                    .iter()
+                    .filter(|agent| same_words(handle, &agent.handle)),
+            );
+            return Ok(
+                matches!((agent, recipient), (Some(agent), PlanningHelper::Agent { id }) if id == &agent.id),
+            );
+        }
+        let matches = agents
+            .iter()
+            .filter(|agent| same_words(name, &agent.name) || same_words(name, &agent.handle))
+            .map(|agent| PlanningHelper::Agent {
+                id: agent.id.clone(),
+            })
+            .chain(
+                crate::harnesses::HARNESS_DESCRIPTORS
+                    .iter()
+                    .filter(|app| same_words(name, app.name) || same_words(name, app.key.as_str()))
+                    .map(|app| PlanningHelper::App {
+                        id: app.key.as_str().to_owned(),
+                    }),
+            );
+        Ok(unique(matches).as_ref() == Some(recipient))
     }
 
     fn save_planning_action(
@@ -681,29 +748,32 @@ impl Workspace {
     }
 }
 
+fn alias(value: &str) -> &str {
+    value
+        .trim()
+        .trim_end_matches('.')
+        .trim_matches(['"', '\u{201c}', '\u{201d}'])
+}
+
 fn same_words(provided: &str, expected: &str) -> bool {
-    let clean = |value: &str| {
-        value
-            .trim()
-            .trim_end_matches('.')
-            .trim_matches(['"', '\u{201c}', '\u{201d}'])
-            .trim_start_matches('@')
-            .to_lowercase()
-    };
+    let clean = |value: &str| alias(value).trim_start_matches('@').to_lowercase();
     clean(provided) == clean(expected)
+}
+
+fn unique<T>(mut matches: impl Iterator<Item = T>) -> Option<T> {
+    let first = matches.next()?;
+    matches.next().is_none().then_some(first)
 }
 
 fn directive<'a>(message: &'a str, verbs: &[&str]) -> Option<&'a str> {
     let message = message.trim();
     let normalized = message.to_ascii_lowercase();
-    let (message, normalized) = if normalized.starts_with("please ") {
-        (&message[7..], &normalized[7..])
-    } else {
-        (message, normalized.as_str())
-    };
-    verbs
-        .iter()
-        .find_map(|verb| normalized.starts_with(verb).then(|| &message[verb.len()..]))
+    let normalized = normalized.strip_prefix("please ").unwrap_or(&normalized);
+    verbs.iter().find_map(|verb| {
+        normalized
+            .strip_prefix(*verb)
+            .map(|tail| &message[message.len() - tail.len()..])
+    })
 }
 
 fn change_label(change: &TodayChange) -> String {

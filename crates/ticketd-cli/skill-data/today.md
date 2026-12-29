@@ -15,7 +15,7 @@ A turn started by Get suggestions or the weekday schedule can only use `ticketd 
 
 A turn started by the person's message can read and change the list. Report saved edits. If a reversible list edit should be offered as a next step, use `ticketd today next "Describe the list edit"`. The person can click it to request that edit.
 
-Only when the person asks to start an agent for a named to-do, use `ticketd today give ROW --to AGENT`. Only when the person supplies an answer to a named request, send it with `ticketd today answer ROW TEXT`. Use `ticketd today requests` to identify waiting questions. Permissions remain for the person to decide. A start or answer queues work for the desktop. Its receipt does not mean the action succeeded.
+Only when the person asks to start an agent for a named to-do, use `ticketd today give ROW --to AGENT`. Only when the person supplies an answer to a named request, send it with `ticketd today answer ROW TEXT`. Use `ticketd today requests` to identify waiting questions. When a name is shared, ask the person to specify the to-do ID or ticket reference, the requested question ID, and the saved Agent ID or app key (for example, `app:codex` in their message). Permissions remain for the person to decide. A start or answer queues work for the desktop. Its receipt does not mean the action succeeded.
 
 ## In other Chats
 

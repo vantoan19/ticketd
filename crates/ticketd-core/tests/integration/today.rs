@@ -1197,3 +1197,198 @@ fn one_planning_undo_restores_unchanged_rows_and_preserves_later_edits() {
         0
     );
 }
+
+#[test]
+fn planning_authority_requires_unique_names_and_respects_explicit_ids() {
+    use ticketd_core::today::{PlanningAction, PlanningHelper};
+    use ticketd_core::{AgentChanges, ChatInteractionKind, ChatObservation, ChatOwner, NewChat};
+    use uuid::Uuid;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("planning-aliases.sqlite3")).unwrap();
+    let day = workspace.today_planning_day().unwrap();
+    let new_chat = |title: &str| NewChat {
+        title: Some(title.into()),
+        harness: "codex".into(),
+        execution_folder: dir.path().to_string_lossy().into_owned(),
+        folder_managed: false,
+        links: Vec::new(),
+    };
+    let planner = workspace
+        .planning_chat(
+            day,
+            &PlanningHelper::App { id: "codex".into() },
+            new_chat("Today"),
+        )
+        .unwrap();
+    let agent = workspace
+        .create_agent(AgentChanges {
+            name: Some("Codex".into()),
+            handle: Some("cabinet-maker".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent;
+    workspace
+        .create_agent(AgentChanges {
+            name: Some("Codex".into()),
+            handle: Some("front-end".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let mut rows = Vec::new();
+    for request in ["notes-first", "notes-second"] {
+        let row = change(
+            &mut workspace,
+            request,
+            TodayAction::Add {
+                target: TodayTarget::Text {
+                    words: "Read the notes".into(),
+                },
+                note: None,
+                day: Some(TodayBucket::Date(day)),
+                tomorrow: false,
+            },
+        );
+        rows.push(row.todo.id);
+    }
+    assert_ne!(rows[0], rows[1]);
+
+    for message in [
+        format!("Give Read the notes to {}", agent.id),
+        format!("Give {} to Codex", rows[0]),
+    ] {
+        let claim = workspace
+            .begin_planning_message(&planner.id, &message, true)
+            .unwrap();
+        assert!(
+            !workspace
+                .request_planning_give(
+                    &planner.id,
+                    Some(&claim),
+                    Uuid::new_v4(),
+                    &rows[0],
+                    &agent.id
+                )
+                .unwrap()
+        );
+        assert!(
+            workspace
+                .take_planning_action(&planner.id, &claim)
+                .unwrap()
+                .is_none()
+        );
+        workspace.finish_planning_turn(&claim, "finished").unwrap();
+    }
+
+    let message = format!("PLEASE give {} to {}", rows[0], agent.id);
+    let claim = workspace
+        .begin_planning_message(&planner.id, &message, true)
+        .unwrap();
+    assert!(
+        !workspace
+            .request_planning_give(
+                &planner.id,
+                Some(&claim),
+                Uuid::new_v4(),
+                &rows[1],
+                &agent.id
+            )
+            .unwrap()
+    );
+    assert!(
+        workspace
+            .request_planning_give(
+                &planner.id,
+                Some(&claim),
+                Uuid::new_v4(),
+                &rows[0],
+                &agent.id
+            )
+            .unwrap()
+    );
+    let (_, action) = workspace
+        .take_planning_action(&planner.id, &claim)
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(action, PlanningAction::Give { row, to: PlanningHelper::Agent { id }, .. } if row == rows[0] && id == agent.id)
+    );
+    workspace.finish_planning_turn(&claim, "finished").unwrap();
+
+    let message = format!("Give {} to app:codex", rows[0]);
+    let claim = workspace
+        .begin_planning_message(&planner.id, &message, true)
+        .unwrap();
+    assert!(
+        workspace
+            .request_planning_give(&planner.id, Some(&claim), Uuid::new_v4(), &rows[0], "codex")
+            .unwrap()
+    );
+    assert!(matches!(
+        workspace.take_planning_action(&planner.id, &claim).unwrap(),
+        Some((_, PlanningAction::Give { to: PlanningHelper::App { id }, .. })) if id == "codex"
+    ));
+    workspace.finish_planning_turn(&claim, "finished").unwrap();
+
+    for question in ["first-question", "second-question"] {
+        let worker = workspace
+            .create_chat(None, new_chat("Cabinet maker"))
+            .unwrap();
+        workspace
+            .record_chat_observations(
+                &worker.id,
+                vec![ChatObservation::InteractionRequested {
+                    interaction_id: question.into(),
+                    turn_id: None,
+                    owner: ChatOwner::Main,
+                    kind: ChatInteractionKind::Question,
+                    native_request_id: None,
+                    prompt: "Which finish?".into(),
+                    reason: None,
+                    tool_id: None,
+                }],
+            )
+            .unwrap();
+    }
+    let claim = workspace
+        .begin_planning_message(&planner.id, "Answer Cabinet maker: Oak", true)
+        .unwrap();
+    assert!(
+        workspace
+            .request_planning_answer(&planner.id, &claim, Uuid::new_v4(), "first-question", "Oak")
+            .is_err()
+    );
+    assert!(
+        workspace
+            .take_planning_action(&planner.id, &claim)
+            .unwrap()
+            .is_none()
+    );
+    workspace.finish_planning_turn(&claim, "finished").unwrap();
+
+    let claim = workspace
+        .begin_planning_message(&planner.id, "Answer second-question: Oak", true)
+        .unwrap();
+    assert!(
+        workspace
+            .request_planning_answer(&planner.id, &claim, Uuid::new_v4(), "first-question", "Oak")
+            .is_err()
+    );
+    workspace
+        .request_planning_answer(
+            &planner.id,
+            &claim,
+            Uuid::new_v4(),
+            "second-question",
+            "Oak",
+        )
+        .unwrap();
+    let (_, action) = workspace
+        .take_planning_action(&planner.id, &claim)
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(action, PlanningAction::Answer { question, text, .. } if question == "second-question" && text == "Oak")
+    );
+}
