@@ -325,7 +325,7 @@ pub(crate) fn no_arguments(tool: &Tool, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use tokio::{
-        io::{AsyncReadExt, AsyncWriteExt},
+        io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
         net::TcpListener,
     };
 
@@ -343,16 +343,36 @@ mod tests {
             let endpoint = format!("http://{}/mcp", listener.local_addr().unwrap());
             let challenge_line = "Bearer resource_metadata=\"https://synthetic.example/metadata\"";
             let server = tokio::spawn(async move {
-                let (mut stream, _) = listener.accept().await.unwrap();
-                let mut buffer = [0u8; 4096];
-                let _ = stream.read(&mut buffer).await.unwrap();
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut stream = BufReader::new(stream);
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    assert!(stream.read_line(&mut line).await.unwrap() > 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some((name, value)) = line.split_once(':')
+                        && name.eq_ignore_ascii_case("content-length")
+                    {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+                let mut bytes = vec![0; length];
+                stream.read_exact(&mut bytes).await.unwrap();
+                let request: Value = serde_json::from_slice(&bytes).unwrap();
                 let headers = if challenge {
                     format!("WWW-Authenticate: {challenge_line}\r\n")
                 } else {
                     String::new()
                 };
-                let body = r#"{"jsonrpc":"2.0","id":0,"error":{"code":-32000,"message":"HTTP 401 Unauthorized"}}"#;
-                stream.write_all(format!(
+                let body = serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": request["id"],
+                    "error": {"code":-32000,"message":"HTTP 401 Unauthorized"},
+                })
+                .to_string();
+                stream.get_mut().write_all(format!(
                     "HTTP/1.1 {status}\r\n{headers}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 ).as_bytes()).await.unwrap();

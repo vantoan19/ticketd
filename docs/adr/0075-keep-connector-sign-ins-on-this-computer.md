@@ -28,15 +28,6 @@ sign-in lifecycle. A browser grant is verified against the MCP endpoint and
 stored as a single credential. The Linear GraphQL API continues to use a pasted
 key.
 
-A hosted MCP plugin without declared sign-in fields, static headers or a
-URL query starts with anonymous setup when the person selects Connect. An
-HTTP 401 can trigger OAuth discovery. The resource in the browser attempt
-and saved grant must match the approved MCP endpoint. The Workspace keeps
-the approved plugin revision and checked tool inventory alongside a keychain
-reference. Compatible updates recheck the inventory with the existing grant.
-A fresh browser grant proves access to the endpoint. Explicit tool allows and
-device-local Automation approvals require a new decision for each fresh grant.
-
 A browser grant nearing expiry renews under a per-entry lock shared by all
 ticketd processes. ticketd saves the rotated grant before sending it to the
 service. A refused renewal puts the connection in Sign in again. A temporary
