@@ -1,14 +1,28 @@
 import { z } from "zod";
 import type { BrowserConnectorPrompt } from "@/lib/api/bindings/BrowserConnectorPrompt";
-import type { PluginConnector } from "@/lib/api/bindings/PluginConnector";
+import type { PluginConnector as BuiltInPluginConnector } from "@/lib/api/bindings/PluginConnector";
 import { invoke } from "@/lib/api/bridge-failure";
 import { connectorCallSummarySchema } from "@/lib/api/connector-call";
 import { lazySchema } from "@/lib/api/lazy-schema";
+import { signInFieldSchema } from "@/lib/api/plugin-folders";
+
+export type PluginConnector = Omit<BuiltInPluginConnector, "id"> & {
+  id: string;
+  plugin_name?: string | undefined;
+  plugin_display_name?: string | undefined;
+  sign_in_fields?: z.infer<typeof signInFieldSchema>[] | undefined;
+};
 
 const connectorSchema = lazySchema(() =>
   z
     .object({
-      id: z.enum(["github", "linear", "development"]),
+      id: z.union([
+        z.enum(["github", "linear", "development"]),
+        z.string().regex(/^plugin:[^:]+:.+$/),
+      ]),
+      plugin_name: z.string().optional(),
+      plugin_display_name: z.string().optional(),
+      sign_in_fields: z.array(signInFieldSchema).optional(),
       name: z.string(),
       description: z.string(),
       host: z.string().nullable(),
@@ -77,8 +91,6 @@ export type RecentConnectorCall = z.infer<
   typeof recentConnectorCallsSchema
 >[number];
 
-export type { PluginConnector };
-
 export const pluginsClient = {
   async tools(connectorId: PluginConnector["id"]) {
     return toolSettingsSchema.parse(
@@ -124,6 +136,11 @@ export const pluginsClient = {
   ): Promise<PluginConnector> {
     return connectorSchema.parse(
       await invoke("connect_plugin_connector", { connectorId, key }),
+    );
+  },
+  async connectFolder(connectorId: string, values: Record<string, string>) {
+    return connectorSchema.parse(
+      await invoke("connect_folder_connector", { connectorId, values }),
     );
   },
   async prepareBrowser(

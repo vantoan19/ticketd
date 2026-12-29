@@ -1,0 +1,179 @@
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import {
+  SettingsList,
+  SettingsRow,
+} from "@/features/settings/layout/SettingsList";
+import { SettingsSection } from "@/features/settings/layout/SettingsSection";
+import type {
+  PluginFolder,
+  PluginFolderServer,
+} from "@/lib/api/plugin-folders";
+
+export function pluginByline(folder: PluginFolder) {
+  return [
+    folder.publisher ?? "Publisher not listed",
+    folder.version && `Version ${folder.version}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+export function PluginFolderContents({
+  folder,
+  origin,
+  review = false,
+}: {
+  folder: PluginFolder;
+  origin: string;
+  review?: boolean;
+}) {
+  const programs = folder.servers.flatMap(({ program }) => program ?? []);
+  return (
+    <div className="grid min-w-0 gap-4">
+      {review && (
+        <>
+          <p className="text-sm text-muted-foreground">
+            {pluginByline(folder)}
+          </p>
+          <Alert
+            presentation="callout"
+            tone={programs.length ? "attention" : "neutral"}
+            role="note"
+          >
+            <AlertDescription>
+              {programs.length
+                ? "This plugin runs a program on this computer as you, with access to your files and the network. An agent that runs commands could read its key."
+                : "No plugin code runs on this computer. Agents reach the service’s server through ticketd."}
+              {programs.some((program) => program.downloads_code) &&
+                " A command downloads code when it starts, so ticketd can’t show you what will run."}
+            </AlertDescription>
+          </Alert>
+        </>
+      )}
+      <SettingsSection title="What it brings">
+        <SettingsList>
+          {folder.servers.map((server) => (
+            <ServerContents key={server.name} server={server} />
+          ))}
+        </SettingsList>
+      </SettingsSection>
+      {folder.warnings.length > 0 && (
+        <SettingsSection title="Left out">
+          <SettingsList>
+            {folder.warnings.map((warning, index) => (
+              <SettingsRow key={index} title={warning} />
+            ))}
+          </SettingsList>
+        </SettingsSection>
+      )}
+      <SettingsSection title="On this computer">
+        <SettingsList>
+          {folder.servers.map((server) => (
+            <ServerFacts key={server.name} server={server} origin={origin} />
+          ))}
+          <SettingsRow
+            title="Folder"
+            description={<CodeText>{origin}</CodeText>}
+          />
+        </SettingsList>
+      </SettingsSection>
+    </div>
+  );
+}
+
+function ServerContents({ server }: { server: PluginFolderServer }) {
+  const tools = Object.entries(server.tools);
+  return (
+    <>
+      <SettingsRow
+        title={server.name}
+        description={
+          <div className="grid gap-1">
+            <span>Connector</span>
+            {tools.length === 0 ? (
+              <span>Its tools show up when you connect it.</span>
+            ) : (
+              <ul
+                role="list"
+                aria-label={`Declared tools for ${server.name}`}
+                className="m-0 grid list-none gap-1 p-0"
+              >
+                {tools.map(([name, tool]) => (
+                  <li key={name}>
+                    <CodeText>{name}</CodeText>
+                    {tool.kind &&
+                      ` · ${{ read: "Read", send: "Send", change: "Change", delete: "Delete" }[tool.kind]}`}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        }
+      />
+      {server.tickets && (
+        <SettingsRow title={server.tickets.place} description="Ticket source" />
+      )}
+    </>
+  );
+}
+
+function ServerFacts({
+  server,
+  origin,
+}: {
+  server: PluginFolderServer;
+  origin: string;
+}) {
+  const { address, hosts, program } = server;
+  const destinations = [address, ...hosts].filter((host): host is string =>
+    Boolean(host),
+  );
+  return (
+    <>
+      {program && (
+        <>
+          <SettingsRow
+            title={`Runs · ${server.name}`}
+            description={
+              <CodeText>
+                {[program.command, ...program.args]
+                  .map((argument) => JSON.stringify(argument))
+                  .join(" ")}
+              </CodeText>
+            }
+          />
+          <SettingsRow
+            title="Working folder"
+            description={<CodeText>{program.cwd ?? origin}</CodeText>}
+          />
+          {program.downloads_code && (
+            <SettingsRow
+              title="Downloads"
+              description="Downloads code when it starts."
+            />
+          )}
+        </>
+      )}
+      {destinations.length > 0 && (
+        <SettingsRow
+          title={`Connects to · ${server.name}`}
+          description={
+            <ul role="list" className="m-0 grid list-none gap-1 p-0">
+              {destinations.map((host) => (
+                <li key={host}>
+                  <CodeText>{host}</CodeText>
+                </li>
+              ))}
+            </ul>
+          }
+        />
+      )}
+    </>
+  );
+}
+
+function CodeText({ children }: { children: string }) {
+  return (
+    <code className="break-all whitespace-pre-wrap font-mono">{children}</code>
+  );
+}

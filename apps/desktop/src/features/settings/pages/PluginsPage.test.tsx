@@ -13,6 +13,10 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ChatRequestsContext } from "@/features/chats/use-chats";
 import { PluginsPage } from "./PluginsPage";
 
+vi.mock("@/lib/api/plugin-folders", async (load) => ({
+  ...(await load<typeof import("@/lib/api/plugin-folders")>()),
+  pluginFoldersClient: { list: async () => [] },
+}));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock(import("@/lib/api/plugins"), async (load) => {
   const api = await load();

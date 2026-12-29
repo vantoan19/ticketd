@@ -45,6 +45,7 @@ export function ConnectorDetails({
     keychain_locked: "Keychain locked",
     unavailable: "Keychain unavailable",
   }[status];
+  const folderConnector = Boolean(connector.plugin_name);
   const storageNote = {
     disconnected: "",
     connected:
@@ -63,7 +64,9 @@ export function ConnectorDetails({
     try {
       await onRefresh();
     } catch (reason) {
-      setFailure(describeFailure(reason, "check the Linear sign-in"));
+      setFailure(
+        describeFailure(reason, `check the ${connector.name} sign-in`),
+      );
     } finally {
       setRefreshing(false);
     }
@@ -133,18 +136,38 @@ export function ConnectorDetails({
               description={connector.account.details}
             />
           )}
+          {folderConnector && (
+            <SettingsRow
+              title="Comes with"
+              description={
+                connector.plugin_display_name ?? connector.plugin_name
+              }
+            />
+          )}
           {connector.sign_in === "none_required" ? (
-            <SettingsRow title="Available in this development build" />
+            <SettingsRow
+              title={
+                folderConnector
+                  ? "No sign-in required"
+                  : "Available in this development build"
+              }
+            />
           ) : (
             <SettingsRow
               title="Sign-in method"
-              description={connector.uses_browser ? "Browser" : "API key"}
+              description={
+                folderConnector
+                  ? "Plugin sign-in"
+                  : connector.uses_browser
+                    ? "Browser"
+                    : "API key"
+              }
             />
           )}
           {connector.host && (
             <SettingsRow title="Connects to" description={connector.host} />
           )}
-          {connector.sign_in !== "none_required" && (
+          {(folderConnector || connector.sign_in !== "none_required") && (
             <SettingsListFooter
               actions={
                 <Button
@@ -157,7 +180,7 @@ export function ConnectorDetails({
                 </Button>
               }
             >
-              {storageNote}
+              {connector.sign_in !== "none_required" && storageNote}
             </SettingsListFooter>
           )}
         </SettingsList>

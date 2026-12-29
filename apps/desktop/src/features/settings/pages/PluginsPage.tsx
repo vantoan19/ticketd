@@ -1,4 +1,22 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { Button } from "@/components/ui/button";
+import { SearchInput } from "@/components/ui/search-input";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
+import { Plug } from "@/features/settings/icons";
+import {
+  PluginFolderContents,
+  pluginByline,
+} from "@/features/settings/plugins/PluginFolderContents";
+import {
+  PluginFolderDialog,
+  PluginFolderDrop,
+} from "@/features/settings/plugins/PluginFolderDialog";
+import {
+  pluginFoldersClient,
+  type InstalledPlugin,
+} from "@/lib/api/plugin-folders";
+import { workspaceClient } from "@/lib/api/workspace";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -40,6 +58,10 @@ function hasSavedSignIn(connector: PluginConnector) {
 
 type Directory =
   { connectors: PluginConnector[] } | { failure: FailureDescription };
+type FolderDirectory =
+  { folders: InstalledPlugin[] } | { failure: FailureDescription };
+type FolderRequest = React.ComponentProps<typeof PluginFolderDialog>["request"];
+type Filter = "all" | "connectors" | "plugins";
 type RowAction = RefObject<HTMLButtonElement | null>;
 type Dialog = {
   connector: PluginConnector;
@@ -49,11 +71,28 @@ type Dialog = {
 
 export function PluginsPage({
   onOpenSourceControl,
+  folderRevision = 0,
 }: {
+  folderRevision?: number | undefined;
   onOpenSourceControl: () => void;
 }) {
   const [directory, setDirectory] = useState<Directory | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [folderAttempt, setFolderAttempt] = useState(0);
+  const [folderDirectory, setFolderDirectory] =
+    useState<FolderDirectory | null>(null);
+  const [folderDialog, setFolderDialog] = useState<{
+    request: FolderRequest;
+  } | null>(null);
+  const [folderDetail, setFolderDetail] = useState<string | null>(null);
+  const [folderFailure, setFolderFailure] = useState<FailureDescription | null>(
+    null,
+  );
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
+  const addOpener = useRef<HTMLButtonElement>(null);
+  const dropOpener = useRef<HTMLButtonElement>(null);
+  const folderOpener = useRef<HTMLButtonElement | null>(null);
   const [detailId, setDetailId] = useState<PluginConnector["id"] | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const dialogOpener = useRef<HTMLButtonElement>(null);
@@ -73,11 +112,80 @@ export function PluginsPage({
     return () => {
       current = false;
     };
-  }, [attempt]);
+  }, [attempt, folderAttempt, folderRevision]);
+  useEffect(() => {
+    let current = true;
+    void pluginFoldersClient.list().then(
+      (folders) => {
+        if (current) setFolderDirectory({ folders });
+      },
+      (reason: unknown) => {
+        if (current)
+          setFolderDirectory({
+            failure: describeFailure(reason, "load plugins"),
+          });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [folderAttempt, folderRevision]);
 
   const connectors =
     directory && "connectors" in directory ? directory.connectors : null;
   const detail = connectors?.find((connector) => connector.id === detailId);
+  const folders =
+    folderDirectory && "folders" in folderDirectory
+      ? folderDirectory.folders
+      : null;
+  const pluginDetail = folders?.find(
+    ({ folder }) => folder.name === folderDetail,
+  );
+  const showFilters = (connectors?.length ?? 0) + (folders?.length ?? 0) > 8;
+  const needle = showFilters ? query.trim().toLowerCase() : "";
+  const mode = showFilters ? filter : "all";
+  const shownConnectors =
+    mode === "plugins"
+      ? []
+      : connectors?.filter((connector) =>
+          [connector.name, connector.plugin_display_name, connector.host].some(
+            (value) => value?.toLowerCase().includes(needle),
+          ),
+        );
+  const shownFolders =
+    mode === "connectors"
+      ? []
+      : folders?.filter(({ folder }) =>
+          [
+            folder.display_name,
+            folder.publisher,
+            ...folder.servers.map(({ name }) => name),
+          ].some((value) => value?.toLowerCase().includes(needle)),
+        );
+  const noMatches = Boolean(
+    needle &&
+    connectors &&
+    folders &&
+    !shownConnectors?.length &&
+    !shownFolders?.length,
+  );
+
+  function addFolder(button: HTMLButtonElement | null, request: FolderRequest) {
+    folderOpener.current = button;
+    setFolderFailure(null);
+    setFolderDialog({ request });
+  }
+
+  function dropFolders(paths: string[]) {
+    const folder = paths[0];
+    if (paths.length === 1 && folder) addFolder(dropOpener.current, { folder });
+    else
+      setFolderFailure({
+        ...describeFailure(null, "read plugin folders"),
+        title: "Choose one plugin folder at a time.",
+        sentence: "Drop one folder here or choose it from this computer.",
+      });
+  }
 
   function openDialog(
     connector: PluginConnector,
@@ -123,7 +231,31 @@ export function PluginsPage({
 
   return (
     <>
-      <SettingsPage {...sectionMeta("plugins")} hidden={Boolean(detail)}>
+      <SettingsPage
+        {...sectionMeta("plugins")}
+        hidden={Boolean(detail || pluginDetail)}
+      >
+        {showFilters && (
+          <div className="flex flex-wrap items-center gap-2">
+            <SearchInput
+              aria-label="Search connectors and plugins"
+              placeholder="Search connectors and plugins…"
+              value={query}
+              onValueChange={setQuery}
+              fill
+            />
+            <SegmentedControl
+              aria-label="Show"
+              value={filter}
+              onValueChange={setFilter}
+              options={[
+                { value: "all", label: "All" },
+                { value: "connectors", label: "Connectors" },
+                { value: "plugins", label: "Plugins" },
+              ]}
+            />
+          </div>
+        )}
         {connectors
           ?.filter((connector) => connector.status === "sign_in_again")
           .map((connector) => (
@@ -134,51 +266,143 @@ export function PluginsPage({
               onConnect={(button) => openDialog(connector, "connect", button)}
             />
           ))}
-        {connectors && !connectors.some(hasSavedSignIn) && <PluginsPicture />}
-        <SettingsSection
-          title="Connectors"
-          caption="Services your agents can use. One sign-in works for every agent."
-        >
-          {!directory && (
-            <p className="text-sm text-muted-foreground" role="status">
-              Loading connectors…
-            </p>
-          )}
-          {directory && "failure" in directory && (
-            <FailureAlert
-              size="compact"
-              failure={directory.failure}
-              onRetry={() => {
-                setDirectory(null);
-                setAttempt((count) => count + 1);
-              }}
-            />
-          )}
-          {connectors && (
-            <SettingsList aria-label="Connectors" role="list">
-              {connectors.map((connector) => (
-                <ConnectorRow
-                  key={connector.id}
-                  connector={connector}
-                  onOpen={(button) => {
-                    if (connector.sign_in === "github_cli") {
-                      onOpenSourceControl();
-                    } else {
+        {!showFilters && connectors && !connectors.some(hasSavedSignIn) && (
+          <PluginsPicture />
+        )}
+        {noMatches && (
+          <SettingsSection
+            title={`No connectors or plugins match “${query.trim()}”`}
+            caption="A plugin can bring a service that isn’t listed here."
+            actions={
+              <Button
+                type="button"
+                size="sm"
+                onClick={(event) => addFolder(event.currentTarget, undefined)}
+              >
+                Add plugin
+              </Button>
+            }
+          />
+        )}
+        {mode !== "plugins" &&
+        !noMatches &&
+        (!needle || shownConnectors?.length) ? (
+          <SettingsSection
+            title="Connectors"
+            caption="Services your agents can use. One sign-in works for every agent."
+          >
+            {!directory && (
+              <p className="text-sm text-muted-foreground" role="status">
+                Loading connectors…
+              </p>
+            )}
+            {directory && "failure" in directory && (
+              <FailureAlert
+                size="compact"
+                failure={directory.failure}
+                onRetry={() => {
+                  setDirectory(null);
+                  setAttempt((count) => count + 1);
+                }}
+              />
+            )}
+            {shownConnectors && (
+              <SettingsList aria-label="Connectors" role="list">
+                {shownConnectors.map((connector) => (
+                  <ConnectorRow
+                    key={connector.id}
+                    connector={connector}
+                    onOpen={(button) => {
+                      if (connector.sign_in === "github_cli") {
+                        onOpenSourceControl();
+                      } else {
+                        directoryOpener.current = button;
+                        if (hasSavedSignIn(connector))
+                          setDetailId(connector.id);
+                        else openDialog(connector, "connect", button.current);
+                      }
+                    }}
+                    onDisconnect={(button) => {
                       directoryOpener.current = button;
-                      if (hasSavedSignIn(connector)) setDetailId(connector.id);
-                      else openDialog(connector, "connect", button.current);
-                    }
-                  }}
-                  onDisconnect={(button) => {
-                    directoryOpener.current = button;
-                    openDialog(connector, "disconnect", button.current);
-                  }}
-                />
-              ))}
-            </SettingsList>
-          )}
-        </SettingsSection>
+                      openDialog(connector, "disconnect", button.current);
+                    }}
+                  />
+                ))}
+              </SettingsList>
+            )}
+          </SettingsSection>
+        ) : null}
+        {mode !== "connectors" &&
+        !noMatches &&
+        (!needle || shownFolders?.length) ? (
+          <SettingsSection
+            title="Your plugins"
+            caption="Packages that bring connectors and ticket sources."
+            actions={
+              folders &&
+              folders.length > 0 && (
+                <Button
+                  ref={addOpener}
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={(event) => addFolder(event.currentTarget, undefined)}
+                >
+                  <DesktopIcon name="Plus" /> Add plugin
+                </Button>
+              )
+            }
+          >
+            {folderDirectory && "failure" in folderDirectory && (
+              <FailureAlert
+                size="compact"
+                failure={folderDirectory.failure}
+                onRetry={() => setFolderAttempt((count) => count + 1)}
+              />
+            )}
+            {shownFolders && shownFolders.length > 0 && (
+              <SettingsList aria-label="Your plugins" role="list">
+                {shownFolders.map((plugin) => (
+                  <InstalledPluginRow
+                    key={plugin.folder.name}
+                    plugin={plugin}
+                    onOpen={(button) => {
+                      folderOpener.current = button;
+                      setFolderDetail(plugin.folder.name);
+                    }}
+                  />
+                ))}
+              </SettingsList>
+            )}
+            {folderFailure && (
+              <FailureAlert size="compact" failure={folderFailure} />
+            )}
+            <PluginFolderDrop
+              enabled={!detail && !pluginDetail && !folderDialog && !dialog}
+              opener={dropOpener}
+              onChoose={() => addFolder(dropOpener.current, { choice: true })}
+              onDrop={dropFolders}
+            />
+          </SettingsSection>
+        ) : null}
       </SettingsPage>
+      {pluginDetail && (
+        <InstalledPluginDetails
+          plugin={pluginDetail}
+          onBack={() => {
+            setFolderDetail(null);
+            requestAnimationFrame(() => folderOpener.current?.focus());
+          }}
+        />
+      )}
+      {folderDialog && (
+        <PluginFolderDialog
+          request={folderDialog.request}
+          returnFocus={folderOpener}
+          onClose={() => setFolderDialog(null)}
+          onAdded={() => setFolderAttempt((count) => count + 1)}
+        />
+      )}
       {detail && (
         <ConnectorDetails
           key={`${detail.id}-${detail.status}`}
@@ -237,7 +461,8 @@ function ConnectorRow({
       openIcon={canOpen ? "ArrowUpRight" : "Plus"}
       onOpen={open}
       onDisconnect={
-        connected && connector.sign_in !== "none_required"
+        connected &&
+        (connector.plugin_name || connector.sign_in !== "none_required")
           ? () => onDisconnect(button)
           : undefined
       }
@@ -254,7 +479,13 @@ function ConnectorRow({
           </SettingsRowTile>
         }
         title={connector.name}
-        description={connectorCaption(connector)}
+        description={[
+          connectorCaption(connector),
+          connector.plugin_display_name &&
+            `From ${connector.plugin_display_name}`,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
         detail={
           connector.last_used_at && (
             <time dateTime={connector.last_used_at}>
@@ -338,4 +569,81 @@ function connectorCaption(connector: PluginConnector) {
   if (connector.status === "unavailable")
     return "Can’t reach this computer’s keychain";
   return connector.account?.name ?? connector.description;
+}
+
+function InstalledPluginRow({
+  plugin,
+  onOpen,
+}: {
+  plugin: InstalledPlugin;
+  onOpen: (button: HTMLButtonElement | null) => void;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  return (
+    <SettingsRow
+      role="listitem"
+      leading={
+        <SettingsRowTile>
+          <Plug size={18} />
+        </SettingsRowTile>
+      }
+      title={plugin.folder.display_name}
+      description={pluginByline(plugin.folder)}
+      detail={plugin.folder.servers
+        .flatMap(({ name, tickets }) =>
+          tickets ? [name, tickets.place] : [name],
+        )
+        .join(" · ")}
+      onOpen={() => onOpen(button.current)}
+      openControl={
+        <IconButton
+          ref={button}
+          label={`Open ${plugin.folder.display_name}`}
+          onClick={() => onOpen(button.current)}
+        >
+          <DesktopIcon name="ChevronRight" />
+        </IconButton>
+      }
+    />
+  );
+}
+
+function InstalledPluginDetails({
+  plugin,
+  onBack,
+}: {
+  plugin: InstalledPlugin;
+  onBack: () => void;
+}) {
+  const [failure, setFailure] = useState<FailureDescription | null>(null);
+  return (
+    <SettingsDrillIn
+      parent="plugins"
+      label={plugin.folder.display_name}
+      icon={Plug}
+      lede={pluginByline(plugin.folder)}
+      onBack={onBack}
+      scrollTitleIntoView
+      headerAction={
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            setFailure(null);
+            void workspaceClient
+              .reveal(plugin.origin)
+              .catch((reason: unknown) => {
+                setFailure(describeFailure(reason, "open the plugin folder"));
+              });
+          }}
+        >
+          Show folder
+        </Button>
+      }
+    >
+      {failure && <FailureAlert size="compact" failure={failure} />}
+      <PluginFolderContents folder={plugin.folder} origin={plugin.origin} />
+    </SettingsDrillIn>
+  );
 }

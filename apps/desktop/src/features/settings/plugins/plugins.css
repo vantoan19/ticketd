@@ -49,3 +49,21 @@
   padding-inline-start: var(--space-4, 1rem);
   background: var(--muted);
 }
+
+.plugin-folder-drop.attachment-dropzone {
+  flex: none;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 12px;
+  min-height: 72px;
+  text-align: start;
+}
+
+.plugin-folder-drop > div {
+  flex: 1 1 180px;
+}
+
+.plugin-folder-drop.attachment-dropzone > svg {
+  margin: 0;
+}

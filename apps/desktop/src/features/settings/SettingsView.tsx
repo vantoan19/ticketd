@@ -82,6 +82,7 @@ export function SettingsView({
   syncSetupProvider,
   sourceControlTarget,
   instructionProjectId,
+  pluginFolderRevision,
   selected: chosenName = "appearance",
 }: {
   /** The open page, under its current or an old name (`resolveSettingsPage`). */
@@ -90,6 +91,7 @@ export function SettingsView({
   syncSetupProvider?: SyncProvider | undefined;
   sourceControlTarget?: SourceControlTarget | undefined;
   instructionProjectId?: string | undefined;
+  pluginFolderRevision?: number | undefined;
   /** Opens another page, for links between pages and for ⌘F. */
   onSelect?: NavigateSettings;
   /** Leaves Settings for the Automations view. */
@@ -302,7 +304,10 @@ export function SettingsView({
         }}
       />
       {selected === "plugins" && (
-        <PluginsPage onOpenSourceControl={() => onSelect?.("source-control")} />
+        <PluginsPage
+          onOpenSourceControl={() => onSelect?.("source-control")}
+          folderRevision={pluginFolderRevision}
+        />
       )}
       {selected === "ticket-sources" && (
         <SourcesPage
