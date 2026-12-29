@@ -110,6 +110,7 @@ impl Fixture {
         );
         let broker = Arc::new(ReadBroker::new(store, servers));
         let caller = ReadAdmission {
+            change_approval: None,
             caller: ReadCaller {
                 chat_id: chat.id,
                 participant_id: Some("fixture-participant".into()),
