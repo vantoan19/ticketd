@@ -1,5 +1,7 @@
 //! A reviewed provider behind the broker's Streamable HTTP transport.
 
+pub(super) mod transport;
+
 use serde_json::Value;
 use ticketd_core::{
     connector_calls::ConnectorChangePassage,
@@ -19,6 +21,11 @@ pub trait RemoteConnector: Send + Sync {
     fn read_tools(&self) -> Vec<ReadTool>;
     fn change_tools(&self) -> Vec<ReadTool>;
     fn kind(&self, tool: &str) -> ToolKind;
+
+    /// Require provider-specific fields in the reviewed and live wire schema.
+    fn supports(&self, _tool: &str, _input_schema: &Value) -> bool {
+        true
+    }
 
     fn prepare_read(&self, tool: &str, input: Input) -> Result<PreparedRead, ReadError>;
     fn prepare_change(&self, tool: &str, input: Input) -> Result<PreparedChange, ReadError>;

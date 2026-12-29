@@ -1,5 +1,4 @@
 //! Live reads on the address-bound, reviewed Linear connection.
-mod transport;
 
 use std::future::Future;
 use std::pin::Pin;
@@ -31,7 +30,7 @@ use crate::{
     Linear, Server, ToolKind,
     linear::{RESPONSE_LIMIT, TOOL_COUNT_LIMIT, TOOL_PAGE_LIMIT},
 };
-use transport::GuardedClient;
+use super::remote::transport::GuardedClient;
 
 pub const CONNECTOR: &str = "linear";
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -158,6 +157,7 @@ impl LinearRead {
                     permit: permit.clone(),
                     credentials: credentials.clone(),
                     inventory_changed: inventory_changed.clone(),
+                    write: None,
                 },
                 config,
             );
@@ -344,7 +344,7 @@ async fn watch_binding(credentials: &Arc<LinearCredentials>, permit: &ReadPermit
     }
 }
 
-fn connection_changed() -> ReadError {
+pub(super) fn connection_changed() -> ReadError {
     ReadError {
         code: "connection_changed",
         why: "The Linear connection changed during this read.".into(),
@@ -352,7 +352,7 @@ fn connection_changed() -> ReadError {
     }
 }
 
-async fn load_credential(
+pub(super) async fn load_credential(
     credentials: Arc<LinearCredentials>,
     refused: Option<Arc<ConnectorCredential>>,
 ) -> Result<Arc<ConnectorCredential>, ReadError> {
@@ -366,7 +366,7 @@ async fn load_credential(
     .map_err(credential_error)
 }
 
-struct InventoryClient(Arc<AtomicBool>);
+pub(super) struct InventoryClient(pub(super) Arc<AtomicBool>);
 
 impl ClientHandler for InventoryClient {
     fn get_info(&self) -> ClientConfig {
@@ -378,7 +378,7 @@ impl ClientHandler for InventoryClient {
     }
 }
 
-async fn inventory(line: &RunningService<RoleClient, InventoryClient>) -> Result<Vec<Tool>, Fault> {
+pub(super) async fn inventory(line: &RunningService<RoleClient, InventoryClient>) -> Result<Vec<Tool>, Fault> {
     let mut cursor = None;
     let mut tools = Vec::new();
     let mut bytes = 0;
@@ -529,7 +529,7 @@ fn issue_reference(call: &PreparedRead) -> Option<String> {
     })
 }
 
-fn safe_value(
+pub(super) fn safe_value(
     value: &impl serde::Serialize,
     current: &ConnectorCredential,
     previous: Option<&ConnectorCredential>,
@@ -559,7 +559,7 @@ enum Outcome {
     Answer(ReadAnswer),
 }
 
-enum Fault {
+pub(super) enum Fault {
     Unauthorized,
     SessionEnded,
     Read(ReadError),
@@ -572,7 +572,7 @@ impl From<ReadError> for Fault {
 }
 
 impl Fault {
-    fn guidance(self) -> ReadError {
+    pub(super) fn guidance(self) -> ReadError {
         match self {
             Self::Read(error) => error,
             Self::Unauthorized => ReadError {
@@ -589,14 +589,14 @@ impl Fault {
     }
 }
 
-fn initialize_fault(error: ClientInitializeError) -> Fault {
+pub(super) fn initialize_fault(error: ClientInitializeError) -> Fault {
     match error {
         ClientInitializeError::TransportError { error, .. } => transport_fault(&error),
         _ => unexpected().into(),
     }
 }
 
-fn service_fault(error: ServiceError) -> Fault {
+pub(super) fn service_fault(error: ServiceError) -> Fault {
     match error {
         ServiceError::TransportSend(error) => transport_fault(&error),
         _ => unexpected().into(),
@@ -675,7 +675,7 @@ fn limited(retry_after: Option<&str>) -> ReadError {
     }
 }
 
-fn credential_error(error: ConnectorCredentialError) -> ReadError {
+pub(super) fn credential_error(error: ConnectorCredentialError) -> ReadError {
     match error {
         ConnectorCredentialError::Disconnected => ReadError {
             code: "disconnected",
@@ -695,7 +695,7 @@ fn credential_error(error: ConnectorCredentialError) -> ReadError {
     }
 }
 
-fn changed() -> ReadError {
+pub(super) fn changed() -> ReadError {
     ReadError {
         code: "blocked",
         why: "This Linear tool is missing or differs from the reviewed version.".into(),
@@ -703,7 +703,7 @@ fn changed() -> ReadError {
     }
 }
 
-fn withheld() -> ReadError {
+pub(super) fn withheld() -> ReadError {
     ReadError {
         code: "answer_withheld",
         why: "The Linear read was withheld because it contained sign-in information.".into(),
@@ -719,7 +719,7 @@ fn forbidden() -> ReadError {
     }
 }
 
-fn unavailable() -> ReadError {
+pub(super) fn unavailable() -> ReadError {
     ReadError {
         code: "service_unavailable",
         why: "Couldn’t reach Linear for this read.".into(),
@@ -727,7 +727,7 @@ fn unavailable() -> ReadError {
     }
 }
 
-fn unexpected() -> ReadError {
+pub(super) fn unexpected() -> ReadError {
     ReadError {
         code: "unexpected_reply",
         why: "Linear returned a response ticketd couldn’t use.".into(),
@@ -735,7 +735,7 @@ fn unexpected() -> ReadError {
     }
 }
 
-fn discovery_timeout() -> ReadError {
+pub(super) fn discovery_timeout() -> ReadError {
     ReadError {
         code: "timeout",
         why: "Linear did not list its tools within 30 seconds.".into(),
