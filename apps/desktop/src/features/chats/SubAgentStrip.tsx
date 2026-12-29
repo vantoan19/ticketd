@@ -1,10 +1,4 @@
-import {
-  useCallback,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type RefObject,
-} from "react";
+import { useState, type RefObject } from "react";
 import {
   Bot,
   Check,
@@ -16,16 +10,21 @@ import {
   X,
 } from "@/lib/icons";
 import {
+  CompactPopover,
   CompactPopoverContent,
   CompactPopoverGroup,
   CompactPopoverRow,
+  CompactPopoverTrigger,
 } from "@/components/ui/compact-popover";
+import {
+  useCompactPopoverFocus,
+  type CompactPopoverFocus,
+} from "@/components/ui/use-compact-popover-focus";
 import { Count } from "@/components/ui/count";
 import { Disclosure } from "@/components/ui/disclosure";
 import { CrossfadeText } from "@/components/ui/motion";
 import { Spinner } from "@/components/ui/spinner";
 import { IconButton } from "@/components/ui/icon-button";
-import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { StatusDot } from "@/components/ui/status-dot";
 import type { SubAgent } from "@/features/chats/client";
 import {
@@ -61,44 +60,13 @@ function clock(agent: SubAgent, now: number) {
   return elapsed >= 1000 ? duration(elapsed) : "";
 }
 
-/** A departing row's position, or 0 for the pill. The Chat uses this when the entire strip leaves. */
-export type StripFocus = number | null;
-
-const ROW = '[data-slot="compact-popover-primary"]';
-
-function openRows(content: HTMLElement | null | undefined) {
-  return [...(content?.querySelectorAll<HTMLButtonElement>(ROW) ?? [])].filter(
-    (row) => !row.closest("[inert]"),
-  );
-}
-
-function useNoteLeaving(heldRef: RefObject<StripFocus>) {
-  return useCallback(
-    (element: HTMLElement | null) => {
-      if (!element) return;
-      return () => {
-        const active = document.activeElement;
-        if (!element.contains(active)) return;
-        const primary = element.querySelector<HTMLButtonElement>(ROW);
-        heldRef.current = primary
-          ? Math.max(
-              0,
-              openRows(element.closest("[role='dialog']")).indexOf(primary),
-            )
-          : 0;
-      };
-    },
-    [heldRef],
-  );
-}
-
 type StripProps = {
   agents: readonly SubAgent[];
   /** The sub-agents that wait for the person, by id, with what each waits for. */
   waiting: ReadonlyMap<string, string>;
   onOpen: (agent: SubAgent) => void;
   onStop: (agent: SubAgent) => void;
-  heldRef: RefObject<StripFocus>;
+  heldRef: RefObject<CompactPopoverFocus>;
 };
 
 export function SubAgentStrip(props: StripProps) {
@@ -106,32 +74,8 @@ export function SubAgentStrip(props: StripProps) {
   const running = runningTree(agents).map(({ agent }) => agent);
   const [first] = running;
   const now = useNow(!!first);
-  const noteLeaving = useNoteLeaving(heldRef);
-  const pill = useRef<HTMLButtonElement | null>(null);
-  const content = useRef<HTMLDivElement>(null);
-  const attachPill = useCallback(
-    (element: HTMLButtonElement | null) => {
-      pill.current = element;
-      const cleanup = noteLeaving(element);
-      return () => {
-        cleanup?.();
-        pill.current = null;
-      };
-    },
-    [noteLeaving],
-  );
-
-  // Move to the next live row, the remaining pill, or let the Chat focus its composer.
-  useLayoutEffect(() => {
-    const at = heldRef.current;
-    if (at === null || !first) return;
-    heldRef.current = null;
-    if (document.activeElement && document.activeElement !== document.body)
-      return;
-    const rows = openRows(content.current);
-    (rows[Math.min(at, rows.length - 1)] ?? pill.current)?.focus();
-  });
-
+  const { attachTrigger, attachContent, noteLeaving } =
+    useCompactPopoverFocus(heldRef);
   if (!first) return null;
   if (running.length > 1) {
     return (
@@ -139,9 +83,9 @@ export function SubAgentStrip(props: StripProps) {
         {...props}
         running={running}
         now={now}
-        attachPill={attachPill}
+        attachTrigger={attachTrigger}
         noteLeaving={noteLeaving}
-        content={content}
+        attachContent={attachContent}
       />
     );
   }
@@ -149,7 +93,7 @@ export function SubAgentStrip(props: StripProps) {
   const time = needs ? "" : clock(first, now);
   return (
     <button
-      ref={attachPill}
+      ref={attachTrigger}
       type="button"
       className="chat-plan-pill chat-subagent-pill"
       data-sub-agent={STRIP_OPENER}
@@ -183,15 +127,15 @@ function SubAgentList({
   onStop,
   running,
   now,
-  attachPill,
+  attachTrigger,
   noteLeaving,
-  content,
+  attachContent,
 }: Omit<StripProps, "heldRef"> & {
   running: readonly SubAgent[];
   now: number;
-  attachPill: (element: HTMLButtonElement | null) => () => void;
-  noteLeaving: ReturnType<typeof useNoteLeaving>;
-  content: RefObject<HTMLDivElement | null>;
+  attachTrigger: (element: HTMLButtonElement | null) => () => void;
+  noteLeaving: ReturnType<typeof useCompactPopoverFocus>["noteLeaving"];
+  attachContent: ReturnType<typeof useCompactPopoverFocus>["attachContent"];
 }) {
   const [open, setOpen] = useState(false);
   const waits = running.filter((agent) => waiting.has(agent.id));
@@ -261,10 +205,10 @@ function SubAgentList({
     );
   }
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
+    <CompactPopover open={open} onOpenChange={setOpen}>
+      <CompactPopoverTrigger asChild>
         <button
-          ref={attachPill}
+          ref={attachTrigger}
           type="button"
           className="chat-plan-pill chat-subagent-pill"
           data-sub-agent={STRIP_OPENER}
@@ -286,8 +230,12 @@ function SubAgentList({
             </CrossfadeText>
           </span>
         </button>
-      </PopoverTrigger>
-      <CompactPopoverContent ref={content} wide aria-label="Running sub-agents">
+      </CompactPopoverTrigger>
+      <CompactPopoverContent
+        ref={attachContent}
+        wide
+        aria-label="Running sub-agents"
+      >
         {waits.length > 0 && (
           <CompactPopoverGroup label="Needs you">
             {waits.map(row)}
@@ -313,6 +261,6 @@ function SubAgentList({
           </Disclosure>
         )}
       </CompactPopoverContent>
-    </Popover>
+    </CompactPopover>
   );
 }

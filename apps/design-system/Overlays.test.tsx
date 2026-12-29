@@ -7,7 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { userEvent } from "storybook/test";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import * as contextMenus from "@/components/ui/context-menu.stories";
 import * as menus from "@/components/ui/dropdown-menu.stories";
 import * as confirm from "@/components/ui/confirm-popover.stories";
@@ -156,6 +156,44 @@ it("opens the report menu by keyboard and the linked ticket menu by right-click"
   ).toBeDefined();
 });
 
+it.each(["{Enter}", " ", "pointer"])(
+  "reveals the clipped export on initial keyboard focus (%s)",
+  async (activation) => {
+    const user = userEvent.setup();
+    const details =
+      "Combining the public summary, usage reports and notes into a single PDF";
+    render(<ReportExportsList />);
+    const opener = screen.getByRole("button", { name: "Report exports" });
+    // Simulate the label clipping that the browser layout produces.
+    const width = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get");
+    width.mockImplementation(function (this: HTMLElement) {
+      return this.textContent === `Quarterly review${details}` ? 400 : 0;
+    });
+    try {
+      await user.tab();
+      expect(document.activeElement).toBe(opener);
+      if (activation === "pointer") await user.click(opener);
+      else await user.keyboard(activation);
+
+      const list = within(
+        screen.getByRole("dialog", { name: "Report exports" }),
+      );
+      expect(document.activeElement).toBe(
+        list.getByRole("button", { name: /^Quarterly review/ }),
+      );
+      if (activation === "pointer") {
+        expect(screen.queryByRole("tooltip")).toBeNull();
+      } else {
+        expect((await screen.findByRole("tooltip")).textContent).toBe(
+          `Quarterly review · ${details}`,
+        );
+      }
+    } finally {
+      width.mockRestore();
+    }
+  },
+);
+
 it("inspects or stops one report export and folds the finished exports", async () => {
   const user = userEvent.setup();
   render(<ReportExportsList />);
@@ -175,6 +213,7 @@ it("inspects or stops one report export and folds the finished exports", async (
   expect(screen.getByRole("status").textContent).toBe(
     "Stopped Quarterly review",
   );
+  expect(document.activeElement).toBe(finished);
   await user.click(list.getByRole("button", { name: "Report 15" }));
   expect(screen.getByRole("status").textContent).toBe("Opened Report 15");
   await user.keyboard("{Escape}");

@@ -620,7 +620,10 @@ describe("T-UB775: Edit a Document beside the main object", () => {
     fireEvent.click(detailsBtn);
 
     // The Details row displays both the Document title and its source ticket ID ("T-UB412")
-    const docRow = await screen.findByRole("button", {
+    const details = await screen.findByRole("complementary", {
+      name: "Chat details",
+    });
+    const docRow = await within(details).findByRole("button", {
       name: "Open the Document Sign-in checks",
     });
     expect(within(docRow).getByText("T-UB412")).toBeTruthy();
@@ -662,7 +665,7 @@ describe("T-UB775: Edit a Document beside the main object", () => {
     );
 
     // Clicking a file in Details replaces the unedited Document in the SAME shared preview slot
-    const fileRow = screen.getByRole("button", { name: /cache\.ts/i });
+    const fileRow = within(details).getByRole("button", { name: /cache\.ts/i });
     fireEvent.click(fileRow);
     expect(
       within(tabPanel).queryByRole("tab", { name: "Sign-in checks" }),

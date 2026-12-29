@@ -1,7 +1,14 @@
 [data-chat-results].ui-card {
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--group-hairline);
   border-radius: var(--radius-card);
   box-shadow: none;
+}
+
+[data-chat-results] > * + *,
+[data-chat-results] .chat-records-group > * + *,
+[data-chat-results] .chat-result-ticket + .chat-result-ticket,
+[data-chat-results] > .chat-artifact-card + .chat-artifact-card {
+  border-block-start: 1px solid var(--group-hairline);
 }
 
 [data-chat-results] .chat-artifact-cover {
