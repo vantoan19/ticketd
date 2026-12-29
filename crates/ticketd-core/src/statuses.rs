@@ -1466,8 +1466,10 @@ impl Workspace {
         crate::read_scope::run(&self.connection, |connection| {
             if let Some(project_id) = project_id {
                 projects::find(connection, project_id)?;
+                if project_source(connection, project_id)? != ProjectStatusSource::Private {
+                    return source_choice::preview_copy_removal(connection, project_id, status);
+                }
             }
-            require_private_edit(connection, project_id)?;
             let mut all = rows(connection, project_id)?;
             if all.is_empty() {
                 all = first_rows(project_id);

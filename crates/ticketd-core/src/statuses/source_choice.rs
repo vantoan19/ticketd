@@ -585,6 +585,31 @@ fn apply(
     })
 }
 
+/// Preview the same private copy that deleting a shared status will make.
+pub(super) fn preview_copy_removal(
+    connection: &Connection,
+    project: &str,
+    status: &str,
+) -> Result<StatusChangePreview, Error> {
+    let change = transition(connection, project, ProjectStatusSource::Private)?;
+    let rows = change
+        .copy
+        .expect("a switch to private copies the current statuses");
+    let row = required_after_copy(&rows, status, Some(project))?;
+    keep_one(connection, Some(project), &rows, row)?;
+    let affected = change
+        .tickets
+        .iter()
+        .filter(|(_, _, shown)| shown.as_ref() == Some(&row.id));
+    Ok(StatusChangePreview {
+        tickets: affected.clone().count() as u64,
+        trashed_tickets: affected.filter(|(ticket, _, _)| ticket.trashed).count() as u64,
+        automations: automations::enabled_using_status(connection, &row.id)?.len() as u64,
+        target: suggested(&rows, row),
+        projects: Vec::new(),
+    })
+}
+
 pub(super) fn copy_for_edit(connection: &Connection, project: &str) -> Result<(), Error> {
     let transition = transition(connection, project, ProjectStatusSource::Private)?;
     apply(connection, transition, false)?;
