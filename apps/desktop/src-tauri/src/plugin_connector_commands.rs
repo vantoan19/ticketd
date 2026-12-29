@@ -48,9 +48,16 @@ async fn connect_plugin_connector(
 fn disconnect_plugin_connector(
     connector_id: PluginConnectorId,
 ) -> Result<PluginConnector, BridgeFailure> {
-    open_workspace()?
-        .disconnect_plugin_connector(connector_id)
-        .map_err(Into::into)
+    let (connector, revoke) =
+        open_workspace()?.disconnect_plugin_connector_with_grant(connector_id)?;
+    if let Some(revoke) = revoke {
+        // The Workspace guard has been dropped. A slow revocation cannot
+        // hold the Workspace open or change the result of Disconnect.
+        drop(tauri::async_runtime::spawn_blocking(move || {
+            revoke.revoke()
+        }));
+    }
+    Ok(connector)
 }
 
 #[derive(Default)]

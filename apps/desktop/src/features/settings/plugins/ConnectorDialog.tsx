@@ -294,10 +294,10 @@ export function ConnectorDialog({
                     disconnect any time.
                   </>
                 )
-          : connector.status === "unavailable"
-            ? "This disconnects the service now. ticketd removes the saved key when this computer’s keychain is available."
-            : connector.uses_browser
-              ? "This removes the connector’s sign-in from this computer."
+          : connector.uses_browser
+            ? `This disconnects the service on this computer. You can also remove ticketd in your ${connector.name} account’s connected app settings.`
+            : connector.status === "unavailable"
+              ? "This disconnects the service now. ticketd removes the saved key when this computer’s keychain is available."
               : "This removes the connector’s sign-in from this computer. The API key stays active at the service."
       }
       size="sm"

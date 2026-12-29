@@ -1,15 +1,20 @@
 //! Workspace workflows for inspecting, connecting and disconnecting connectors.
 
+mod credentials;
 mod storage;
 
-use std::{collections::BTreeMap, future::Future, path::PathBuf, pin::Pin};
+use credentials::StoredBrowserGrant;
+pub use credentials::oauth::BrowserRevocation;
+pub use credentials::{ConnectorCredential, ConnectorCredentialError, LinearCredentials};
+
+use std::{collections::BTreeMap, future::Future, path::PathBuf, pin::Pin, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
     Error, Workspace,
-    keys::{Key, KeychainError},
+    keys::{self, Key, KeychainError},
     source::{GithubHost, GithubReadiness},
 };
 
@@ -397,13 +402,13 @@ fn contains_key(value: &serde_json::Value, key: &str) -> bool {
 impl Workspace {
     pub fn linear_connector(&self) -> Result<PluginConnector, Error> {
         let mut saved = storage::linear(&self.connection)?;
-        let mut status = self.linear_status(saved.reference);
+        let mut status = self.linear_status(&saved);
         if status == PluginConnectorStatus::SignInAgain {
             // A concurrent sign-in can displace this reference while the
             // keychain is open. Read the new binding once before asking again.
             let current = storage::linear(&self.connection)?;
             if current != saved {
-                status = self.linear_status(current.reference);
+                status = self.linear_status(&current);
                 saved = current;
             }
         }
@@ -417,12 +422,18 @@ impl Workspace {
         ))
     }
 
-    fn linear_status(&self, reference: Option<Uuid>) -> PluginConnectorStatus {
+    fn linear_status(&self, saved: &Snapshot) -> PluginConnectorStatus {
         use PluginConnectorStatus::*;
-        let Some(reference) = reference else {
+        let Some(reference) = saved.reference else {
             return Disconnected;
         };
         match self.keys.read(reference) {
+            Ok(value) if saved.browser => match StoredBrowserGrant::parse(&value) {
+                Ok(grant) if grant.needs_sign_in() => SignInAgain,
+                Ok(_) if reference.get_version() == Some(uuid::Version::Custom) => SessionOnly,
+                Ok(_) => Connected,
+                Err(_) => Unavailable,
+            },
             Ok(_) if reference.get_version() == Some(uuid::Version::Custom) => SessionOnly,
             Ok(_) => Connected,
             Err(KeychainError::Missing) => SignInAgain,
@@ -520,11 +531,37 @@ impl Workspace {
         &self,
         connector: PluginConnectorId,
     ) -> Result<PluginConnector, Error> {
+        self.disconnect_plugin_connector_with_grant(connector)
+            .map(|(connector, _)| connector)
+    }
+
+    pub fn disconnect_plugin_connector_with_grant(
+        &self,
+        connector: PluginConnectorId,
+    ) -> Result<(PluginConnector, Option<BrowserRevocation>), Error> {
         if connector == PluginConnectorId::Github {
             return Err(ConnectorFailure::UseGithubCli.into());
         }
         let before = storage::linear(&self.connection)?;
-        self.keys.forget_with(&self.connection, |tx| {
+        let _writer = keys::lock_writer(&self.connection)?;
+        if storage::linear(&self.connection)? != before {
+            return Err(ConnectorFailure::Changed.into());
+        }
+        let workspace = connector_workspace_path(&self.connection)?;
+        let entry = before
+            .reference
+            .filter(|_| before.browser)
+            .and_then(|reference| {
+                keys::lock_entry(&workspace, reference, Duration::from_secs(2))
+                    .ok()
+                    .map(|guard| (guard, reference))
+            });
+        let revoke = entry.as_ref().and_then(|(_, reference)| {
+            let value = self.keys.read(*reference).ok()?;
+            let grant = StoredBrowserGrant::parse(&value).ok()?.grant;
+            BrowserRevocation::new(before.address.clone()?, grant)
+        });
+        let connector = self.keys.unlink_with(&self.connection, |tx| {
             let current = storage::linear(tx)?;
             if current != before {
                 return Err(ConnectorFailure::Changed.into());
@@ -545,7 +582,10 @@ impl Workspace {
                 PluginConnector::linear(PluginConnectorStatus::Disconnected, None, false),
                 current.reference.into_iter().collect(),
             ))
-        })
+        })?;
+        drop(entry);
+        self.keys.clean_pending(&self.connection);
+        Ok((connector, revoke))
     }
 }
 

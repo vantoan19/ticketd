@@ -238,13 +238,23 @@ impl Keys {
         unlink: impl FnOnce(&Connection) -> Result<(R, Vec<Uuid>), Error>,
     ) -> Result<R, Error> {
         let _writer = lock_writer(db)?;
-        let result = crate::write_scope::run(db, |tx| {
+        let result = self.unlink_with(db, unlink)?;
+        self.clean_pending(db);
+        Ok(result)
+    }
+
+    /// The caller holds the Workspace writer lock. Cleanup must run after
+    /// releasing any entry lock it took to prepare the unlink.
+    pub(crate) fn unlink_with<R>(
+        &self,
+        db: &Connection,
+        unlink: impl FnOnce(&Connection) -> Result<(R, Vec<Uuid>), Error>,
+    ) -> Result<R, Error> {
+        crate::write_scope::run(db, |tx| {
             let (result, references) = unlink(tx)?;
             rows::mark(tx, references)?;
             Ok(result)
-        })?;
-        self.clean_pending(db);
-        Ok(result)
+        })
     }
 
     pub(crate) fn tidy(&self, db: &Connection) -> Result<(), Error> {
@@ -255,7 +265,7 @@ impl Keys {
         Ok(())
     }
 
-    fn clean_pending(&self, db: &Connection) {
+    pub(crate) fn clean_pending(&self, db: &Connection) {
         if self.try_clean_pending(db).is_err() {
             tracing::warn!("could not finish cleaning up pending keychain entries");
         }
@@ -268,16 +278,7 @@ impl Keys {
                 continue;
             };
             if !rows::is_referenced(db, reference)? {
-                let deleted = if reference.get_version() == Some(Version::Custom) {
-                    SESSION
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner())
-                        .remove(&reference);
-                    Ok(())
-                } else {
-                    self.keychain.delete(reference)
-                };
-                if !matches!(deleted, Ok(()) | Err(KeychainError::Missing)) {
+                if !matches!(self.delete(reference), Ok(()) | Err(KeychainError::Missing)) {
                     continue;
                 }
             }
@@ -289,13 +290,42 @@ impl Keys {
     fn lock_entry(&self, db: &Connection, reference: Uuid) -> Result<File, Error> {
         // Source references belong to this Workspace and a restore preserves
         // the destination's references. Keep its entry locks beside the writer lock.
-        let workspace = workspace_path(db)?;
-        let mut name = workspace.as_os_str().to_os_string();
-        name.push(".key-locks");
-        let root = std::path::PathBuf::from(name);
-        std::fs::create_dir_all(&root)?;
-        lock(&root.join(reference.to_string()))
+        lock_entry(&workspace_path(db)?, reference, Duration::from_secs(2))
     }
+
+    pub(crate) fn replace(&self, reference: Uuid, value: String) -> Result<(), KeychainError> {
+        if reference.get_version() == Some(Version::Custom) {
+            let mut values = SESSION.lock().unwrap_or_else(|error| error.into_inner());
+            *values.get_mut(&reference).ok_or(KeychainError::Missing)? = value;
+            Ok(())
+        } else {
+            self.keychain.put(reference, value.as_bytes())
+        }
+    }
+
+    pub(crate) fn delete(&self, reference: Uuid) -> Result<(), KeychainError> {
+        if reference.get_version() == Some(Version::Custom) {
+            SESSION
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .remove(&reference);
+            Ok(())
+        } else {
+            self.keychain.delete(reference)
+        }
+    }
+}
+
+pub(crate) fn lock_entry(
+    workspace: &Path,
+    reference: Uuid,
+    timeout: Duration,
+) -> Result<File, Error> {
+    let mut name = workspace.as_os_str().to_os_string();
+    name.push(".key-locks");
+    let root = std::path::PathBuf::from(name);
+    std::fs::create_dir_all(&root)?;
+    lock(&root.join(reference.to_string()), timeout)
 }
 
 fn workspace_path(db: &Connection) -> Result<std::path::PathBuf, Error> {
@@ -309,10 +339,10 @@ fn workspace_path(db: &Connection) -> Result<std::path::PathBuf, Error> {
 pub(crate) fn lock_writer(db: &Connection) -> Result<File, Error> {
     let mut path = workspace_path(db)?.into_os_string();
     path.push(".key-writer.lock");
-    lock(Path::new(&path))
+    lock(Path::new(&path), Duration::from_secs(2))
 }
 
-fn lock(path: &Path) -> Result<File, Error> {
+fn lock(path: &Path, timeout: Duration) -> Result<File, Error> {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -324,7 +354,7 @@ fn lock(path: &Path) -> Result<File, Error> {
         match fs2::FileExt::try_lock_exclusive(&file) {
             Ok(()) => return Ok(file),
             Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
-                if start.elapsed() >= Duration::from_secs(2) {
+                if start.elapsed() >= timeout {
                     return Err(crate::source::SourceError::Unavailable(
                         "Another ticketd is updating saved keys. Try again".into(),
                     )
