@@ -1192,25 +1192,12 @@ impl Supervisor {
     }
 }
 
-/// Keeps on the person's input what ticketd says to the harness about work lost at a
-/// restart, so the person sees exactly it, and tells it once. A message that has a note
-/// keeps it. Called before the submission is recorded, so that a busy Workspace leaves
-/// nothing behind.
-pub(super) fn note_lost_work(
-    core: &mut Workspace,
+/// What the harness and the person will both see on the next accepted message.
+pub(super) fn lost_work_note(
+    core: &Workspace,
     chat: &str,
-    message_id: &str,
     resume: bool,
-    resend: bool,
-    #[cfg(test)] before_write: Option<Box<dyn FnOnce() + Send + Sync>>,
-) -> Result<(), Error> {
-    let Some(message) = core.chat_input(chat, message_id)? else {
-        return Ok(());
-    };
-    // Input that will not be submitted now must not use up the notice.
-    if message.note.is_some() || message.editing || !(resend || message.queued) {
-        return Ok(());
-    }
+) -> Result<Option<ChatMessageNote>, Error> {
     let lost = core.chat_restart_notice(chat).and_then(|lost| {
         let tasks = core.chat_background_restart_notice(chat)?;
         Ok((lost, tasks))
@@ -1219,10 +1206,10 @@ pub(super) fn note_lost_work(
         Ok(lost) => lost,
         Err(error) if error.kind() == FailureKind::WorkspaceLocked => return Err(error),
         // History cannot say which work was lost: send without a note.
-        Err(_) => return Ok(()),
+        Err(_) => return Ok(None),
     };
     if lost.is_empty() && lost_tasks.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let titles: Vec<String> = lost.iter().map(ChatSubAgent::title).collect();
     let task_labels: Vec<String> = lost_tasks
@@ -1237,7 +1224,7 @@ pub(super) fn note_lost_work(
     if !lost_tasks.is_empty() {
         lines.push(background_tasks::lost_background_tasks_text(&task_labels));
     }
-    let note = ChatMessageNote {
+    Ok(Some(ChatMessageNote {
         kind: if lost.is_empty() {
             ChatMessageNoteKind::LostBackgroundTasks
         } else {
@@ -1246,10 +1233,5 @@ pub(super) fn note_lost_work(
         sub_agents: lost.into_iter().map(|record| record.native_id).collect(),
         background_tasks: lost_tasks.into_iter().map(|task| task.native_id).collect(),
         text: lines.join("\n"),
-    };
-    #[cfg(test)]
-    if let Some(before_write) = before_write {
-        before_write();
-    }
-    core.record_chat_message_note(chat, message_id, &note)
+    }))
 }

@@ -18,7 +18,7 @@ pub(crate) use journal::raise_input_checkout_timeout;
 #[cfg(test)]
 use link_context::MAX_PENDING_CONTEXTS;
 use link_context::{ContextRefreshScope, LinkContext, SessionContext};
-use sub_agents::note_lost_work;
+use sub_agents::lost_work_note;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::{Future, pending};
@@ -29,7 +29,7 @@ use std::time::Duration;
 
 use ticketd_core::{
     AddressedInput, Addressing, Chat, ChatAttachmentContent, ChatBackgroundTaskRuns,
-    ChatContextRecord, ChatInputChange, ChatInputReceipt, ChatInteractionKind,
+    ChatContextRecord, ChatDispatch, ChatInputChange, ChatInputReceipt, ChatInteractionKind,
     ChatInteractionState, ChatItem, ChatMessage, ChatMessageNote, ChatMessageNoteKind,
     ChatObservation, ChatObservationBatch, ChatOwner, ChatSessionOrigin, ChatSubAgent,
     ChatSubAgentInputOutcome, ChatSubAgentState, ChatSubAgentStopper, ChatSubmissionIntent,
@@ -3957,49 +3957,28 @@ impl Supervisor {
                         address,
                     )?;
                 }
-                // A busy Workspace is tried again with nothing recorded. Any other failure
-                // to keep the note records the input and settles it as not sent, below.
-                let noted = if unattended.is_none() {
-                    note_lost_work(
-                        core,
-                        chat,
-                        message_id,
-                        resume,
-                        resend,
-                        #[cfg(test)]
-                        before_note_write,
-                    )
+                let (dispatch, note) = if let Some(agent) = &unattended {
+                    (ChatDispatch::Automation(&agent.settings.run_id), None)
                 } else {
-                    Ok(())
-                };
-                let noted = match noted {
-                    Err(error) if error.kind() == FailureKind::WorkspaceLocked => {
-                        return Err(error);
-                    }
-                    noted => noted,
-                };
-                let message = if let Some(agent) = unattended {
-                    let Some(message) = core.record_automation_chat_submission(
-                        chat,
-                        &agent.settings.run_id,
-                        message_id,
-                        attempt,
-                    )?
-                    else {
-                        return Ok(PreparedDispatch::Skipped);
+                    let dispatch = if resend {
+                        ChatDispatch::Resend
+                    } else if from_queue {
+                        ChatDispatch::Queued(intent)
+                    } else {
+                        ChatDispatch::Direct(intent)
                     };
-                    message
-                } else if resend {
-                    core.record_chat_resubmission(chat, message_id, attempt)?
-                } else if from_queue {
-                    let Some(message) =
-                        core.try_record_chat_queue_submission(chat, message_id, attempt, intent)?
-                    else {
-                        return Ok(PreparedDispatch::Skipped);
-                    };
-                    message
-                } else {
-                    core.record_chat_submission(chat, message_id, attempt, intent)?
+                    (dispatch, lost_work_note(core, chat, resume)?)
+                };
+                #[cfg(test)]
+                if note.is_some()
+                    && let Some(before_write) = before_note_write
+                {
+                    before_write();
+                }
+                let Some(receipt) =
+                    core.record_chat_dispatch(chat, message_id, attempt, dispatch, note.as_ref())?
+                else {
+                    return Ok(PreparedDispatch::Skipped);
                 };
                 let guide = if needs_guide {
                     core.chat_workflow_guide(chat)
@@ -4020,10 +3999,10 @@ impl Supervisor {
                     Ok(None)
                 };
                 Ok(PreparedDispatch::Ready((
-                    message,
+                    receipt.message,
                     attachments,
                     shared,
-                    noted.and(guide),
+                    receipt.note.and(guide),
                     agent,
                     address,
                 )))

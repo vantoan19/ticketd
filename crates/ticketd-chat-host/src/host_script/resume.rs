@@ -355,6 +355,34 @@ async fn restarted_after_losing_a_sub_agent() -> HostScript {
     h
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_refused_resend_leaves_the_restart_notice_for_the_next_message() {
+    let mut h = restarted_after_losing_a_sub_agent().await;
+    let old = h
+        .items()
+        .into_iter()
+        .find_map(|item| match item {
+            ChatItem::Message(message) if !message.attempts.is_empty() => Some(message),
+            _ => None,
+        })
+        .expect("the acknowledged input");
+
+    h.host().resend(h.chat_id(), &old.id).await.unwrap();
+    until(|| {
+        h.notices()
+            .iter()
+            .any(|notice| notice.starts_with("A message was not sent"))
+    })
+    .await;
+
+    assert_eq!(note_of(&h, &old.text), None);
+    assert_eq!(h.core().chat_restart_notice(h.chat_id()).unwrap().len(), 1);
+    h.send("What is left?").await;
+    h.play_all().await;
+    assert!(note_of(&h, "What is left?").is_some());
+    h.finish().await;
+}
+
 /// Another writer takes the Workspace just as the note is about to be written.
 async fn lock_at_the_note(h: &HostScript) -> std::sync::mpsc::Receiver<rusqlite::Connection> {
     let (locked, writer) = std::sync::mpsc::channel();
