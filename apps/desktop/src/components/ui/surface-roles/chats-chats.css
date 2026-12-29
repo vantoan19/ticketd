@@ -324,6 +324,12 @@ button.chat-continued-from:focus-visible {
     opacity: 1;
   }
 }
+@media (pointer: fine) {
+  .turn-actions-bar > .ui-button[data-icon-action] {
+    height: var(--control-height);
+    padding-inline: 0;
+  }
+}
 .turn-actions-bar > .ui-button[data-icon-action] {
   color: var(--muted-foreground);
 }
@@ -431,6 +437,10 @@ button.chat-steps:hover {
   line-height: var(--text-conversation-line);
   text-align: left;
   font-variant-numeric: tabular-nums;
+}
+:is(.chat-you, .chat-ai) .ui-record-link .ui-reference {
+  font-size: inherit;
+  line-height: inherit;
 }
 .chat-ai .markdown-document code.inline-code {
   padding: 2px 5px;

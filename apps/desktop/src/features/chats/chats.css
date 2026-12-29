@@ -1013,12 +1013,12 @@
   }
 }
 @media (pointer: fine) {
-  .turn-actions-bar > [data-slot="button"] {
+  .turn-actions-bar > [data-slot="button"]:not([data-icon-action]) {
     height: 24px;
     gap: 8px;
     padding-inline: 8px;
   }
-  .turn-actions-bar > [data-slot="button"] > svg {
+  .turn-actions-bar > [data-slot="button"]:not([data-icon-action]) > svg {
     width: 12px;
     height: 12px;
   }
@@ -4987,7 +4987,7 @@ button.web-source-pill {
 }
 
 .chat-turn-response + .chat-stretch {
-  margin-top: 8px;
+  margin-top: 16px;
 }
 @media (max-width: 640px) {
   .chat-col {
