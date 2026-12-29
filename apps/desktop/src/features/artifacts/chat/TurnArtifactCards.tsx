@@ -19,7 +19,7 @@ function Cards({ chatId, saves, response }: Props & { saves: TurnSaves }) {
   const saved = useRead(chatArtifactsRead, chatId);
   const linked = loneArtifactVersions(response ?? "");
   const at = (time: string) => new Date(time).getTime();
-  return (saved.value ?? [])
+  const cards = (saved.value ?? [])
     .filter(
       (each) =>
         each.turn_id === saves.turnId &&
@@ -27,9 +27,19 @@ function Cards({ chatId, saves, response }: Props & { saves: TurnSaves }) {
         (!saves.until || at(each.saved_at) <= at(saves.until)) &&
         !linked.has(each.card.version_id),
     )
-    .map((each) => (
-      <ChatArtifactCard key={each.card.version_id} card={each.card} />
-    ));
+    .sort((a, b) => at(b.saved_at) - at(a.saved_at));
+  const shown = new Set<string>();
+  return cards.map(({ card }) => {
+    const showCover = !shown.has(card.artifact_id);
+    shown.add(card.artifact_id);
+    return (
+      <ChatArtifactCard
+        key={card.version_id}
+        card={card}
+        showCover={showCover}
+      />
+    );
+  });
 }
 
 /** The cards of the versions the Agent saved during a turn. */

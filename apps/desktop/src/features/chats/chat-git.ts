@@ -466,28 +466,47 @@ function extractBodyFromCommitArgs(args: string[]): string | null {
   return body || null;
 }
 
-function summarizeCheckCommand(raw: string): string {
-  const firstLine = raw.trim().split(/\r?\n/, 1)[0] ?? "";
-  const tokens = tokenizeShellArgs(firstLine);
-  const first = tokens[0] ?? "";
-  if (first === "./scripts/check" || first.endsWith("/scripts/check")) {
-    const sub = tokens[1];
-    return sub ? `check ${sub}` : "check";
-  }
-  if (
-    tokens.length >= 2 &&
-    (first === "cargo" || first === "npm" || first === "pnpm")
-  ) {
-    return `${first} ${tokens[1]}`;
-  }
-  return tokens.slice(0, 2).join(" ") || "Check";
-}
+const CHECK_NAME = /^(?:test|lint|typecheck|type-check|build)(?:[:-][\w:-]+)?$/;
+const CHECK_TOOLS = new Set([
+  "eslint",
+  "jest",
+  "nextest",
+  "pytest",
+  "tsc",
+  "vitest",
+]);
 
-function isCheckCandidateCommand(command: string): boolean {
-  const trimmed = command.trim();
-  if (!trimmed) return false;
-  if (findGitCommitSegment(trimmed)) return false;
-  return !/^\s*git\s+(?:status|add|diff|log|show|branch)\b/.test(trimmed);
+/** Only attribute a result when the command's exit status describes the check. */
+function checkCommandLabel(command: string): string | null {
+  // A pipeline or fallback can give the check an unrelated exit status.
+  if (/[|;&\r\n`]/.test(command.replaceAll("&&", "")) || /\$\(/.test(command))
+    return null;
+  const segments = splitCommandSegments(command);
+  const last = segments.pop();
+  if (!last || segments.some((part) => !/^\s*(?:cd|export)\s/.test(part)))
+    return null;
+
+  const tokens = tokenizeShellArgs(last);
+  const start = tokens.findIndex(
+    (token) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(token),
+  );
+  if (start < 0) return null;
+  const args = tokens.slice(start);
+  if (args.some((arg) => ["--help", "--version", "--if-present"].includes(arg)))
+    return null;
+  const [program, action, script] = args;
+  const tool = program?.split(/[/\\]/).at(-1);
+  if (!tool) return null;
+  if (program === "./scripts/check" || program?.endsWith("/scripts/check"))
+    return action ? `check ${action}` : "check";
+  if (CHECK_TOOLS.has(tool)) return tool;
+  if (tool === "cargo" && action === "nextest" && script === "run")
+    return "cargo nextest run";
+  if (tool === "cargo" && action === "check") return "cargo check";
+  if (!["cargo", "npm", "pnpm", "yarn", "bun"].includes(tool)) return null;
+  if (action === "run" && script && CHECK_NAME.test(script))
+    return `${tool} run ${script}`;
+  return action && CHECK_NAME.test(action) ? `${tool} ${action}` : null;
 }
 
 function findTurnDiffTarget(turn: Turn) {
@@ -548,27 +567,25 @@ export function extractTurnGitCommits(turn: Turn): TurnGitCommit[] {
     if (headers.length === 0) continue;
 
     let check: TurnGitCommitCheck | null = null;
-    for (let nextIdx = turn.rows.length - 1; nextIdx > rowIndex; nextIdx -= 1) {
-      const later = turn.rows[nextIdx];
-      if (!later || later.kind !== "step" || later.step.kind !== "run")
-        continue;
+    for (const later of turn.rows.slice(rowIndex + 1)) {
+      if (later.kind !== "step" || later.step.kind !== "run") continue;
       const laterCmd = later.step.command ?? later.step.target;
-      if (!isCheckCandidateCommand(laterCmd)) continue;
-      const cmdLabel = summarizeCheckCommand(laterCmd);
-      const laterState = later.step.state ?? "done";
+      if (findGitCommitSegment(laterCmd)) break;
+      const cmdLabel = checkCommandLabel(laterCmd);
+      if (!cmdLabel) continue;
+      const { state: laterState, exit_code: exitCode } = later.step;
       if (laterState === "running") {
         check = { status: "running", label: `${cmdLabel} · running` };
       } else if (
         laterState === "failed" ||
-        (later.step.exit_code != null && later.step.exit_code !== 0)
+        (exitCode != null && exitCode !== 0)
       ) {
         const resultText = later.step.result?.trim() || "failed";
         check = { status: "failed", label: `${cmdLabel} · ${resultText}` };
-      } else if (laterState === "done") {
+      } else if (laterState === "done" || exitCode === 0) {
         const resultText = later.step.result?.trim() || "passed";
         check = { status: "passed", label: `${cmdLabel} · ${resultText}` };
       }
-      break;
     }
 
     const body = extractBodyFromCommitArgs(commitArgs);
@@ -596,17 +613,6 @@ export function extractTurnGitCommits(turn: Turn): TurnGitCommit[] {
         filesChanged = Number(numMatch[1]);
         added = Number(numMatch[2] ?? 0);
         removed = Number(numMatch[3] ?? 0);
-      } else if (turn.files?.files.length) {
-        const confirmed = turn.files.files.filter((file) => file.confirmed);
-        filesChanged = turn.files.files.length;
-        added = confirmed.reduce(
-          (sum, file) => sum + (file.added_lines ?? 0),
-          0,
-        );
-        removed = confirmed.reduce(
-          (sum, file) => sum + (file.removed_lines ?? 0),
-          0,
-        );
       }
 
       commits.push({

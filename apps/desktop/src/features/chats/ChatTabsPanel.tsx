@@ -484,6 +484,7 @@ export function ChatTabsPanel({
   return (
     <TooltipLayer container={expanded ? panelEl : null}>
       <TabsPanel
+        presentation="chat"
         panelRef={setPanelEl}
         onKeyDown={handlePanelKeyDown}
         open={open}
@@ -635,6 +636,15 @@ export function ChatTabsPanel({
                 </div>
               );
             })}
+          {hasReviewBar && (
+            <div className="inspect-footer">
+              <ReviewBatchBar
+                count={reviewComments.length}
+                onClear={() => clearReviewComments(chat.id)}
+                onSend={handleSendReview}
+              />
+            </div>
+          )}
           {showFloatingComposer && composerBridge && (
             <div className="inspect-floating-dock">
               <OverlayBoundary element={panelEl}>
@@ -644,15 +654,6 @@ export function ChatTabsPanel({
                   bridgeStore={composerBridge}
                 />
               </OverlayBoundary>
-            </div>
-          )}
-          {hasReviewBar && (
-            <div className="inspect-footer">
-              <ReviewBatchBar
-                count={reviewComments.length}
-                onClear={() => clearReviewComments(chat.id)}
-                onSend={handleSendReview}
-              />
             </div>
           )}
         </div>

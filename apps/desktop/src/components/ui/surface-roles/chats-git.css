@@ -28,9 +28,9 @@
 }
 
 .git-inspect-branch {
-  font-family: var(--font-mono);
-  font-size: var(--text-diff);
-  line-height: var(--text-diff-line);
+  font-family: inherit;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 400;
   color: var(--foreground);
 }
@@ -45,9 +45,9 @@
 }
 
 .git-inspect-committed {
-  font-family: var(--font-mono);
-  font-size: var(--text-diff);
-  line-height: var(--text-diff-line);
+  font-family: inherit;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 400;
   color: var(--icon-positive);
   white-space: nowrap;
@@ -78,7 +78,7 @@
 }
 
 .git-commit-summary {
-  font-family: var(--font-mono);
+  font-family: inherit;
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
   font-weight: 400;
@@ -86,54 +86,28 @@
   color: var(--muted-foreground);
 }
 
-.git-commit-card {
-  background: var(--surface);
-  border: 1px solid var(--input);
-  border-radius: var(--radius-card);
-}
-
-.git-commit-card-head {
-  border-bottom: 1px solid var(--group-hairline);
-}
-
-.git-commit-card-lead > svg {
-  color: var(--muted-foreground);
-}
-
-.git-sha-pill {
-  font-family: var(--font-mono);
-  font-size: var(--text-diff);
-  line-height: var(--text-diff-line);
-  font-variant-numeric: tabular-nums;
-  color: var(--foreground);
-  background: var(--recessed);
-  border: 1px solid var(--group-hairline);
-  border-radius: calc(var(--radius) - 3px);
-  white-space: nowrap;
-}
-
-.git-commit-branch {
-  font-family: var(--font-mono);
-  font-size: var(--text-diff);
-  line-height: var(--text-diff-line);
+.git-commit-toggle {
+  font-size: var(--text-conversation);
+  line-height: var(--text-conversation-line);
   font-weight: 400;
-  color: var(--muted-foreground);
-}
-
-.git-commit-title {
-  font-size: var(--text-row);
-  line-height: var(--text-row-line);
-  font-weight: 500;
   color: var(--foreground);
 }
 
-.git-commit-body {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  font-weight: 400;
+.git-commit-toggle:hover {
+  background: var(--hover);
+}
+
+.git-commit-toggle > svg {
+  color: var(--icon-foreground);
+}
+
+.git-commit-title > svg {
   color: var(--muted-foreground);
 }
 
+.git-sha-pill,
+.git-commit-meta,
+.git-commit-failed,
 .git-commit-card-meta {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
@@ -142,12 +116,25 @@
   color: var(--muted-foreground);
 }
 
-.git-commit-check {
-  color: var(--foreground);
+.git-sha-pill,
+.git-commit-meta,
+.git-commit-failed {
+  white-space: nowrap;
 }
 
-.git-commit-card-actions > [data-slot="button"] {
-  color: var(--icon-foreground);
+.git-commit-failed {
+  color: var(--error-foreground);
+}
+
+.git-commit-branch {
+  overflow-wrap: anywhere;
+}
+
+.git-commit-body {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 400;
+  color: var(--foreground);
 }
 
 .git-diff-add {
@@ -160,4 +147,9 @@
 
 .git-commit-card .git-diff-del {
   color: var(--error-foreground);
+}
+
+.tabs-panel[data-presentation="chat"]
+  :is(.git-inspect-bar, .git-commit-drawer) {
+  border-bottom-color: transparent;
 }
