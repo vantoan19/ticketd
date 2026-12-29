@@ -199,6 +199,7 @@ pub(crate) const FILE_FORMAT_WITH_TICKET_ENTRIES: i64 = 20;
 pub(crate) const FILE_FORMAT_WITH_WORKSPACE_STATUS: i64 = 21;
 /// The highest format this version reads. A file that says a higher number
 /// is left alone until this desktop runs a ticketd that reads it.
+pub(crate) const PROJECT_STATUS_SOURCE: &str = "status_source";
 const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_WORKSPACE_STATUS;
 
 pub(crate) const PROJECT_STATUS: &str = "project_status";
@@ -996,6 +997,14 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         }
         _ => &[],
     };
+    let status_source: &[Field] = match block {
+        Block::Record(SyncKind::Project) if format >= FILE_FORMAT_WITH_WORKSPACE_STATUS => &[(
+            PROJECT_STATUS_SOURCE,
+            Type::Choice(&["workspace", "private", "built_in"]),
+            false,
+        )],
+        _ => &[],
+    };
     let group_values = if reads_group_values(block, format) {
         GROUP_VALUES
     } else {
@@ -1036,6 +1045,7 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
             .chain(versioned_fields)
             .chain(presentation)
             .chain(project_instructions)
+            .chain(status_source)
             .chain(group_values)
             .chain(plan_records)
             .chain(evidence_versions),
@@ -1510,6 +1520,9 @@ fn write_block(
         Block::Record(SyncKind::TicketField | SyncKind::TicketFieldOption)
             if present(fields, FIELD_PROMOTION_FENCE).is_some() =>
         {
+            FILE_FORMAT_WITH_WORKSPACE_STATUS
+        }
+        Block::Record(SyncKind::Project) if fields.contains_key(PROJECT_STATUS_SOURCE) => {
             FILE_FORMAT_WITH_WORKSPACE_STATUS
         }
         Block::Record(SyncKind::ProjectField)
@@ -3077,9 +3090,9 @@ fn read_record_before_source_presentation(
                     CASE workflow_guide_mode
                          WHEN 'guide' THEN workflow_guide_id
                          WHEN 'none' THEN COALESCE('trashed ' || trashed_workflow_guide_id, 'none')
-                    END
+                    END, status_source
              FROM projects WHERE id = ?1",
-            &["name", "archived", PROJECT_GUIDE_FIELD],
+            &["name", "archived", PROJECT_GUIDE_FIELD, PROJECT_STATUS_SOURCE],
         )],
         SyncKind::RecordOrigin => &[(
             "SELECT kind, record_id, ticket_id, created_at, actor, device_label, checkout_label,
@@ -4058,6 +4071,13 @@ impl Apply<'_> {
             (SyncKind::ProjectStatus, "color") => put(c, table, field, id, &value)?,
             (SyncKind::ProjectStatus, "default") => put(c, table, "is_default", id, &flag)?,
             (_, "name" | "title" | "status" | "created_at") => put(c, table, field, id, &value)?,
+            (SyncKind::Project, PROJECT_STATUS_SOURCE) => {
+                c.execute(
+                    "UPDATE projects SET status_source = ?2, status_source_change = NULL
+                     WHERE id = ?1 AND status_source IS NOT ?2",
+                    params![id, value],
+                )?;
+            }
             (SyncKind::Project, "archived") => {
                 // An incoming transition invalidates a desktop's pending Undo.
                 c.execute(
@@ -4702,6 +4722,20 @@ impl Workspace {
             if let Some((status, _)) = status {
                 labels.insert(id.to_owned(), status.replace(['\n', '\r'], " "));
             }
+        }
+        if linked_ticket
+            && self
+                .connection
+                .query_row(
+                    "SELECT status_source IN ('workspace', 'built_in') FROM projects WHERE id = ?1",
+                    [text(&record.fields, "project")],
+                    |row| row.get::<_, Option<bool>>(0),
+                )
+                .optional()?
+                .flatten()
+                .unwrap_or(false)
+        {
+            ticket_format = Some(FILE_FORMAT_WITH_WORKSPACE_STATUS);
         }
         let mut option = self
             .connection

@@ -156,6 +156,11 @@ shared definitions.
 
 ```sh
 ticketd project statuses PROJECT_ID
+ticketd project status use PROJECT_ID copy
+ticketd project status use PROJECT_ID built-in --preview
+ticketd project status use PROJECT_ID workspace --preview
+ticketd project status use PROJECT_ID workspace > status-source-change.json
+ticketd project status undo-use status-source-change.json
 ticketd project status add PROJECT_ID Drafting --kind "In progress" --color teal
 ticketd project status edit PROJECT_ID Drafting --name Writing --default
 ticketd project status move PROJECT_ID Writing --before "In review"

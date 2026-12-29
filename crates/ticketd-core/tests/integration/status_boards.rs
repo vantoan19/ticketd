@@ -426,18 +426,6 @@ fn sharing_projects_keep_exact_ids_across_moves_and_in_workspace_impact() {
     world.workspace.set_trashed(&archived, true, None).unwrap();
     world.workspace.set_project_archived(&other, true).unwrap();
 
-    let refusal = world
-        .workspace
-        .edit_project_status(
-            &world.project,
-            "Drafting",
-            ProjectStatusEdit {
-                name: Some("Writing".into()),
-                ..Default::default()
-            },
-        )
-        .unwrap_err();
-    assert!(refusal.to_string().contains("uses Workspace statuses"));
     let preview = world
         .workspace
         .preview_workspace_status_delete("Drafting", Some("Editing"))
@@ -746,4 +734,182 @@ fn one_projects_list_pages_its_statuses_in_their_order_inside_each_kind() {
     assert_eq!(titles(one, 2), ["Later", "Waiting"]);
     // Every other list keeps today's order: newest first inside a kind.
     assert_eq!(titles(None, 0), ["Later", "Draft"]);
+}
+
+#[test]
+fn a_private_copy_keeps_explicit_choices_and_workspace_cannot_rename_them() {
+    use ticketd_core::{ProjectStatusSource, ProjectStatusSourceOutcome};
+    let mut world = world();
+    world
+        .workspace
+        .add_workspace_status("Next", Status::Todo, TicketTagColor::Teal, None)
+        .unwrap();
+    let ticket = world.create("Ticket", true);
+    world.set(
+        &ticket,
+        TicketPatch {
+            project_status: Some("Next".into()),
+            ..Default::default()
+        },
+    );
+    let before = world
+        .workspace
+        .show_ticket(&ticket)
+        .unwrap()
+        .project_status
+        .unwrap();
+    let source = ProjectStatusSource::Private;
+    let preview = world
+        .workspace
+        .preview_project_status_source(&world.project, source)
+        .unwrap();
+    assert_eq!((preview.affected_tickets, preview.remapped_tickets), (0, 1));
+    assert!(matches!(
+        world
+            .workspace
+            .change_project_status_source(&world.project, source, &preview)
+            .unwrap(),
+        ProjectStatusSourceOutcome::Applied(_)
+    ));
+    world
+        .workspace
+        .edit_workspace_status(
+            "Next",
+            ProjectStatusEdit {
+                name: Some("Waiting".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let after = world
+        .workspace
+        .show_ticket(&ticket)
+        .unwrap()
+        .project_status
+        .unwrap();
+    assert_eq!(after.name, "Next");
+    assert_ne!(before.id, after.id);
+}
+
+#[test]
+#[allow(clippy::panic)]
+fn returning_to_the_workspace_previews_trash_and_undo_preserves_later_status_edits() {
+    use ticketd_core::{ProjectStatusSource, ProjectStatusSourceOutcome};
+
+    let mut world = world();
+    world
+        .workspace
+        .add_workspace_status("Next", Status::Todo, TicketTagColor::Teal, None)
+        .unwrap();
+    world.add("Waiting", Status::Todo);
+    let untouched = world.create("Wait here", true);
+    let edited = world.create("Keep doing this", true);
+    let trashed = world.create("Discarded", true);
+    for ticket in [&untouched, &edited, &trashed] {
+        world.set(
+            ticket,
+            TicketPatch {
+                project_status: Some("Waiting".into()),
+                ..Default::default()
+            },
+        );
+    }
+    world.workspace.set_trashed(&trashed, true, None).unwrap();
+    let source = ProjectStatusSource::Workspace;
+    let preview = world
+        .workspace
+        .preview_project_status_source(&world.project, source)
+        .unwrap();
+    assert_eq!(
+        (preview.affected_tickets, preview.affected_trashed_tickets),
+        (3, 1)
+    );
+    assert_eq!(
+        (&*preview.samples[0].from, &*preview.samples[0].to),
+        ("Waiting", "Todo")
+    );
+
+    world.set(
+        &edited,
+        TicketPatch {
+            project_status: Some("Next".into()),
+            ..Default::default()
+        },
+    );
+    let outcome = world
+        .workspace
+        .change_project_status_source(&world.project, source, &preview)
+        .unwrap();
+    let ProjectStatusSourceOutcome::Changed(preview) = outcome else {
+        panic!("the preview should be stale");
+    };
+    assert_eq!(preview.affected_tickets, 2);
+    let outcome = world
+        .workspace
+        .change_project_status_source(&world.project, source, &preview)
+        .unwrap();
+    let ProjectStatusSourceOutcome::Applied(change) = outcome else {
+        panic!("the reviewed choice should apply");
+    };
+
+    let mut forged = serde_json::to_value(&change).unwrap();
+    let mut receipt: serde_json::Value =
+        serde_json::from_str(forged["receipt"].as_str().unwrap()).unwrap();
+    receipt["previous_mode"] = serde_json::json!("built_in");
+    forged["receipt"] = serde_json::json!(receipt.to_string());
+    assert!(
+        world
+            .workspace
+            .undo_project_status_source(&serde_json::from_value(forged).unwrap())
+            .is_err()
+    );
+
+    let latest = world
+        .workspace
+        .versions(RecordKind::Ticket, &untouched)
+        .unwrap()[0]
+        .id;
+    assert_eq!(
+        world
+            .workspace
+            .version(latest)
+            .unwrap()
+            .project_status
+            .unwrap()
+            .name,
+        "Waiting"
+    );
+    world.set(&edited, kind(Status::InReview));
+    let cursor = world.workspace.workspace_event_head().unwrap();
+    world.workspace.undo_project_status_source(&change).unwrap();
+    let events = world.workspace.workspace_events_after(cursor, 100).unwrap();
+    assert!(!events.is_empty());
+    assert!(
+        events
+            .iter()
+            .all(|event| event.actor == ticketd_core::WorkspaceActor::StatusSetup)
+    );
+    assert_eq!(
+        world
+            .workspace
+            .show_ticket(&untouched)
+            .unwrap()
+            .project_status
+            .unwrap()
+            .name,
+        "Waiting"
+    );
+    assert_eq!(
+        world.workspace.show_ticket(&edited).unwrap().status,
+        Status::InReview
+    );
+    assert_eq!(
+        world.workspace.list_trash().unwrap()[0]
+            .project_status
+            .as_ref()
+            .unwrap()
+            .name,
+        "Waiting"
+    );
+    assert!(world.workspace.undo_project_status_source(&change).is_err());
 }

@@ -13,6 +13,14 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+mod source_choice;
+
+pub use source_choice::{
+    ProjectStatusSourceChange, ProjectStatusSourceOutcome, ProjectStatusSourcePreview,
+    ProjectStatusSourceSample,
+};
+pub(crate) use source_choice::{project_source, source_mode};
+
 use crate::events::{self, Acting};
 use crate::format::named::Migration;
 use crate::format::{ChangeToken::Moves, Storage, Table};
@@ -20,7 +28,8 @@ use crate::ordered_names::{self, GAP};
 use crate::sync_files::{SyncRecord, SyncValue, WORKSPACE_STATUS_OWNER};
 use crate::write_scope::{self, WriteScope};
 use crate::{
-    Error, Status, TicketTagColor, Workspace, automations, history, inbox, projects, source,
+    Error, ProjectStatusSource, Status, TicketTagColor, Workspace, automations, history, inbox,
+    projects, source,
 };
 
 const TICKETS: Table = Table::exported(
@@ -80,6 +89,7 @@ pub(crate) const STORAGE: Storage = Storage {
             apply: |connection| migrate_ticket_rules(connection, TicketStatusRules::Shared),
             tables: &[],
         },
+        source_choice::MIGRATION,
     ],
 };
 
@@ -123,11 +133,23 @@ fn default_in_scope_sql(project: &str, kind: &str, comparison: &str) -> String {
 }
 
 /// The owner of the ticket's effective status set, as a SQL expression.
-pub(crate) fn owner_sql(project: &str) -> String {
+fn legacy_owner_sql(project: &str) -> String {
     format!(
         "(CASE WHEN EXISTS (SELECT 1 FROM project_statuses ps_owner
             WHERE ps_owner.project_id = {project} AND ps_owner.trashed = 0)
          THEN {project} END)"
+    )
+}
+
+// The built-in set has no definition rows. Empty owner IDs already mark legacy rows.
+pub(crate) fn owner_sql(project: &str) -> String {
+    format!(
+        "(CASE (SELECT status_source FROM projects WHERE id = {project})
+            WHEN 'workspace' THEN NULL
+            WHEN 'private' THEN {project}
+            WHEN 'built_in' THEN char(0)
+            ELSE {} END)",
+        legacy_owner_sql(project)
     )
 }
 
@@ -263,6 +285,7 @@ enum TicketStatusRules {
     ProjectOnly,
     Separate,
     Shared,
+    Chosen,
 }
 
 fn migrate_ticket_rules(
@@ -277,7 +300,8 @@ fn migrate_ticket_rules(
         let default = match rules {
             TicketStatusRules::ProjectOnly => default_in_scope_sql(&owner, &kind, "="),
             TicketStatusRules::Separate => default_sql(&owner, &kind),
-            TicketStatusRules::Shared => default_sql(&owner_sql(&owner), &kind),
+            TicketStatusRules::Shared => default_sql(&legacy_owner_sql(&owner), &kind),
+            TicketStatusRules::Chosen => default_sql(&owner_sql(&owner), &kind),
         };
         format!("COALESCE({row}.project_status_id, {default})")
     };
@@ -293,7 +317,8 @@ fn migrate_ticket_rules(
     let (previous, current) = (values("OLD", &old), values("NEW", &new));
     let new_owner = match rules {
         TicketStatusRules::ProjectOnly | TicketStatusRules::Separate => "NEW.project_id".into(),
-        TicketStatusRules::Shared => owner_sql("NEW.project_id"),
+        TicketStatusRules::Shared => legacy_owner_sql("NEW.project_id"),
+        TicketStatusRules::Chosen => owner_sql("NEW.project_id"),
     };
     let pair = format!(
         "NEW.project_status_id IS NOT NULL AND NOT EXISTS (
@@ -455,7 +480,7 @@ pub struct ProjectStatusEdit {
     pub default: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Row {
     id: String,
     name: String,
@@ -609,16 +634,8 @@ pub(crate) fn carried(
     .unwrap_or_else(|| kind.to_string())
     .to_lowercase();
     let owner = owner_of(connection, project_id)?;
-    let mut own = rows(connection, owner.as_deref())?;
-    own.retain(|row| row.kind == kind);
-    let same = own
-        .iter()
-        .find(|row| Some(row.id.as_str()) == from)
-        .or_else(|| own.iter().find(|row| row.name.to_lowercase() == name));
-    match same {
-        Some(row) => Ok(Some(row.id.clone())),
-        None => default_of(connection, project_id, kind),
-    }
+    let own = rows(connection, owner.as_deref())?;
+    Ok(source_choice::carried_row(&own, from, &name, kind).map(|row| row.id.clone()))
 }
 
 /// Put a ticket in a Project. A status belongs to one Project, so a move takes the
@@ -935,12 +952,14 @@ fn first_rows(project_id: Option<&str>) -> Vec<Row> {
 fn own_rows(connection: &Connection, project_id: Option<&str>) -> Result<Vec<Row>, Error> {
     if let Some(project_id) = project_id {
         projects::ensure_active(connection, project_id)?;
+        if project_source(connection, project_id)? != ProjectStatusSource::Private {
+            source_choice::copy_for_edit(connection, project_id)?;
+        }
     }
     let existing = rows(connection, project_id)?;
     if !existing.is_empty() {
         return Ok(existing);
     }
-    require_private_edit(connection, project_id)?;
     // Their IDs are fixed. Two desktops can between them have deleted all four, so bring
     // the rows back where they are still there.
     for row in first_rows(project_id) {
@@ -956,25 +975,17 @@ fn own_rows(connection: &Connection, project_id: Option<&str>) -> Result<Vec<Row
     rows(connection, project_id)
 }
 
-/// This slice permits Project edits only where they edit a private set or seed one
-/// in a Workspace with no named statuses.
 fn require_private_edit(connection: &Connection, project: Option<&str>) -> Result<(), Error> {
     if let Some(project) = project
-        && owner_of(connection, Some(project))?.is_none()
-        && connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM project_statuses WHERE project_id IS NULL AND trashed = 0)",
-            [],
-            |row| row.get::<_, bool>(0),
-        )?
+        && project_source(connection, project)? != ProjectStatusSource::Private
     {
         return Err(Error::ProjectStatus(
-            "this Project uses Workspace statuses; use Workflow settings for the Workspace or the 'ticketd workspace status' command".into(),
+            "choose this Project's own statuses first".into(),
         ));
     }
     Ok(())
 }
 
-/// The position beside another status.
 fn position_at(
     connection: &Connection,
     project_id: Option<&str>,
@@ -987,7 +998,7 @@ fn position_at(
         StatusPlace::Before(name) => (name, false),
         StatusPlace::After(name) => (name, true),
     };
-    let target = &required(&others, name, project_id)?.id;
+    let target = &source_choice::required_after_copy(&others, name, project_id)?.id;
     let index = others
         .iter()
         .position(|row| &row.id == target)
@@ -1428,7 +1439,7 @@ impl Workspace {
     ) -> Result<ProjectStatuses, Error> {
         write_scope::run(&self.connection, |scope| {
             let existing = own_rows(scope, project_id)?;
-            let row = required(&existing, status, project_id)?;
+            let row = source_choice::required_after_copy(&existing, status, project_id)?;
             let (kind, name) = edit_values(&existing, row, &edit, project_id)?;
             scope.execute(
                 "UPDATE project_statuses SET name = ?1, color = ?2 WHERE id = ?3",
@@ -1587,14 +1598,16 @@ impl Workspace {
     ) -> Result<RemovedProjectStatus, Error> {
         write_scope::run(&self.connection, |scope| {
             let existing = own_rows(scope, project_id)?;
-            let row = required(&existing, status, project_id)?;
+            let row = source_choice::required_after_copy(&existing, status, project_id)?;
             keep_one(scope, project_id, &existing, row)?;
             let others: Vec<_> = existing
                 .iter()
                 .filter(|other| other.id != row.id)
                 .cloned()
                 .collect();
-            let target = to.map(|to| required(&others, to, project_id)).transpose()?;
+            let target = to
+                .map(|to| source_choice::required_after_copy(&others, to, project_id))
+                .transpose()?;
             let references = showing(scope, project_id, row)?;
             keep_default(scope, project_id, row.kind)?;
             let switched_off = automations::enabled_using_status(scope, &row.id)?;
@@ -1810,7 +1823,9 @@ impl Workspace {
     ) -> Result<ProjectStatuses, Error> {
         write_scope::run(&self.connection, |scope| {
             let existing = own_rows(scope, project_id)?;
-            let id = required(&existing, status, project_id)?.id.clone();
+            let id = source_choice::required_after_copy(&existing, status, project_id)?
+                .id
+                .clone();
             let position = position_at(scope, project_id, &id, place)?;
             scope.execute(
                 "UPDATE project_statuses SET position = ?1 WHERE id = ?2",

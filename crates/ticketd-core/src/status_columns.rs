@@ -4,9 +4,9 @@
 use std::collections::BTreeMap;
 
 use rusqlite::{Connection, OptionalExtension, params_from_iter, types::Value};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use crate::statuses::{default_sql, owner_of, owner_sql};
+use crate::statuses::{default_sql, owner_of, owner_sql, project_source, source_mode};
 use crate::{Error, Status, StatusCounts, TicketFilter, TicketTagColor, Workspace};
 
 /// One of a Project's own statuses, as a column shows it.
@@ -23,11 +23,12 @@ pub struct ProjectStatusColumn {
 
 /// Which status set a Project uses.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectStatusSource {
     Workspace,
     Private,
+    BuiltIn,
 }
 
 /// Private Board columns and the status source of every Project.
@@ -70,11 +71,7 @@ pub(crate) fn condition(
             continue;
         };
         // A ticket that names only its kind shows the kind's default.
-        let scope = if project.is_some() {
-            "t.project_id".into()
-        } else {
-            owner_sql("t.project_id")
-        };
+        let scope = owner_sql("t.project_id");
         let stored = if default {
             "(t.project_status_id = ? OR t.project_status_id IS NULL)"
         } else {
@@ -150,16 +147,16 @@ impl Workspace {
             let mut definitions = columns(connection, ColumnScope::Projects)?;
             let mut project_sources = BTreeMap::new();
             let mut project_statuses = BTreeMap::new();
-            let mut statement = connection.prepare("SELECT id FROM projects")?;
-            for id in statement.query_map([], |row| row.get::<_, String>(0))? {
-                let id = id?;
-                let source = match definitions.remove(&Some(id.clone())) {
-                    Some(statuses) => {
-                        project_statuses.insert(id.clone(), statuses);
-                        ProjectStatusSource::Private
-                    }
-                    None => ProjectStatusSource::Workspace,
-                };
+            let mut statement = connection.prepare("SELECT id, status_source FROM projects")?;
+            for project in statement.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+            })? {
+                let (id, mode) = project?;
+                let statuses = definitions.remove(&Some(id.clone())).unwrap_or_default();
+                let source = source_mode(mode.as_deref(), !statuses.is_empty())?;
+                if source == ProjectStatusSource::Private && !statuses.is_empty() {
+                    project_statuses.insert(id.clone(), statuses);
+                }
                 project_sources.insert(id, source);
             }
             Ok(ProjectStatusCatalog {
@@ -172,12 +169,7 @@ impl Workspace {
     /// The status source for a single Project.
     pub fn project_status_source(&self, project: &str) -> Result<ProjectStatusSource, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            crate::projects::find(connection, project)?;
-            Ok(if owner_of(connection, Some(project))?.is_some() {
-                ProjectStatusSource::Private
-            } else {
-                ProjectStatusSource::Workspace
-            })
+            project_source(connection, project)
         })
     }
 
@@ -185,12 +177,7 @@ impl Workspace {
     pub fn project_status_columns(
         &self,
     ) -> Result<BTreeMap<String, Vec<ProjectStatusColumn>>, Error> {
-        crate::read_scope::run(&self.connection, |connection| {
-            Ok(columns(connection, ColumnScope::Projects)?
-                .into_iter()
-                .filter_map(|(owner, rows)| owner.map(|project| (project, rows)))
-                .collect())
-        })
+        Ok(self.project_status_catalog()?.project_statuses)
     }
 
     /// The Workspace's named statuses, in Board column order.

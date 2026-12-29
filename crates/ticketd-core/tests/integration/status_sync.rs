@@ -1304,3 +1304,120 @@ fn a_backup_from_before_a_project_had_statuses_and_fields_takes_the_shared_ones(
     let desk = devices.workspaces[0].show_ticket(&reference).unwrap();
     assert_eq!(desk.fields[0].value, 10);
 }
+
+#[test]
+fn two_offline_copies_keep_one_set_and_late_private_statuses_stay_dormant() {
+    use ticketd_core::{ProjectStatusSource, ProjectStatusSourceOutcome};
+
+    for order in ORDERS {
+        let mut two = two();
+        let ws = &mut two.devices.workspaces[0];
+        ws.add_workspace_status("Next", Status::Todo, TicketTagColor::Teal, None)
+            .unwrap();
+        let ticket = two.ticket(0, "Film the reel");
+        two.change(0, &ticket, named("Next"));
+        two.settle(FIRST);
+
+        let choose = |ws: &mut Workspace, source| {
+            let preview = ws
+                .preview_project_status_source(&two.project, source)
+                .unwrap();
+            assert!(matches!(
+                ws.change_project_status_source(&two.project, source, &preview)
+                    .unwrap(),
+                ProjectStatusSourceOutcome::Applied(_)
+            ));
+        };
+        for ws in &mut two.devices.workspaces {
+            choose(ws, ProjectStatusSource::Private);
+        }
+        two.settle(order);
+        two.assert_same(&[(&ticket, is(Status::Todo, "Next"))]);
+        for ws in &two.devices.workspaces {
+            let statuses = ws.project_statuses(&two.project).unwrap();
+            assert_eq!(
+                statuses
+                    .statuses
+                    .iter()
+                    .filter(|row| row.kind == Status::Todo)
+                    .count(),
+                2
+            );
+            assert!(in_review(ws).is_empty());
+        }
+
+        let ws = &mut two.devices.workspaces[0];
+        let preview = ws
+            .preview_project_status_source(&two.project, ProjectStatusSource::Workspace)
+            .unwrap();
+        assert!(matches!(
+            ws.change_project_status_source(&two.project, ProjectStatusSource::Workspace, &preview)
+                .unwrap(),
+            ProjectStatusSourceOutcome::Applied(_)
+        ));
+        two.add(1, "Waiting", Status::Todo);
+        two.settle(order);
+        two.assert_same(&[(&ticket, is(Status::Todo, "Next"))]);
+        for ws in &two.devices.workspaces {
+            assert_eq!(
+                ws.project_status_source(&two.project).unwrap(),
+                ProjectStatusSource::Workspace
+            );
+            assert!(
+                !ws.project_statuses(&two.project)
+                    .unwrap()
+                    .statuses
+                    .iter()
+                    .any(|row| row.name == "Waiting")
+            );
+            assert!(in_review(ws).is_empty());
+        }
+    }
+}
+
+#[test]
+fn explicit_project_source_waits_for_copied_definitions_without_uploading_a_substitute() {
+    use ticketd_core::{ProjectStatusSource, ProjectStatusSourceOutcome};
+
+    let mut two = two();
+    two.devices.workspaces[0]
+        .add_workspace_status("Next", Status::Todo, TicketTagColor::Teal, None)
+        .unwrap();
+    let ticket = two.ticket(0, "Film the reel");
+    two.change(0, &ticket, named("Next"));
+    two.settle(FIRST);
+
+    let ws = &mut two.devices.workspaces[0];
+    let source = ProjectStatusSource::Private;
+    let preview = ws
+        .preview_project_status_source(&two.project, source)
+        .unwrap();
+    assert!(matches!(
+        ws.change_project_status_source(&two.project, source, &preview)
+            .unwrap(),
+        ProjectStatusSourceOutcome::Applied(_)
+    ));
+    let ticket_id = ws.show_ticket(&ticket).unwrap().id;
+    let copied_keys = status_keys(&two);
+    two.devices.sync(0);
+    let project_key = RemoteKey::new(RemoteKind::Project, &two.project);
+    let (_, choice) = two.devices.desks.file(&project_key);
+    let choice = String::from_utf8(choice).unwrap();
+    assert!(choice.contains("\nformat: 21\n"));
+    assert!(choice.contains("\nstatus_source: \"private\"\n"));
+
+    let ticket_key = RemoteKey::new(RemoteKind::Ticket, ticket_id);
+    let uploaded = two.devices.desks.file(&ticket_key);
+    two.devices.remote.omit_from_next_listing(&copied_keys);
+    assert_eq!(two.devices.sync(1).uploaded, 0);
+    assert_eq!(
+        two.devices.workspaces[1]
+            .project_status_source(&two.project)
+            .unwrap(),
+        source
+    );
+    assert_eq!(two.shown(1, &ticket), (Status::Todo, None));
+    two.settle([1, 0]);
+    two.assert_same(&[(&ticket, is(Status::Todo, "Next"))]);
+    assert_eq!(two.devices.desks.file(&ticket_key), uploaded);
+}

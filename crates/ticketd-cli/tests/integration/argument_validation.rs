@@ -509,7 +509,7 @@ fn project_field_commands_exclude_and_restore_an_inherited_field_without_losing_
 }
 
 #[test]
-fn a_project_shows_workspace_statuses_without_editing_their_definitions() {
+fn a_project_can_copy_shared_statuses_and_undo_choosing_built_in_statuses() {
     let dir = tempfile::tempdir().unwrap();
     let workspace = dir.path().join("w.sqlite3");
     let json = |args: &[&str]| -> serde_json::Value {
@@ -555,18 +555,45 @@ fn a_project_shows_workspace_statuses_without_editing_their_definitions() {
         json(&["list", "--project", project, "--status", "Drafting"])[0]["reference"],
         reference
     );
-    let refused = run(
-        &workspace,
-        &[
-            "project", "status", "edit", project, "Drafting", "--name", "Working",
-        ],
-        "",
+    let edited = json(&[
+        "project",
+        "status",
+        "edit",
+        project,
+        shared["id"].as_str().unwrap(),
+        "--name",
+        "Working",
+    ]);
+    assert_eq!(edited["source"], "private");
+    assert_eq!(
+        json(&["workspace", "statuses"])["statuses"],
+        statuses["statuses"]
     );
-    assert!(!refused.status.success());
-    assert!(stderr(&refused).contains("uses Workspace statuses"));
     assert_eq!(
         json(&["show", reference])["project_status"]["name"],
-        "Drafting"
+        "Working"
+    );
+
+    let preview = json(&["project", "status", "use", project, "built-in", "--preview"]);
+    assert_eq!(preview["to"], "built_in");
+    assert_eq!(preview["affected_tickets"], 1);
+    assert_eq!(json(&["project", "statuses", project])["source"], "private");
+
+    let change = json(&["project", "status", "use", project, "built-in"]);
+    assert_eq!(change["result"], "applied");
+    assert_eq!(
+        json(&["project", "statuses", project])["source"],
+        "built_in"
+    );
+    assert!(json(&["show", reference])["project_status"].is_null());
+
+    let receipt = dir.path().join("receipt.json");
+    std::fs::write(&receipt, change.to_string()).unwrap();
+    let restored = json(&["project", "status", "undo-use", receipt.to_str().unwrap()]);
+    assert_eq!(restored["source"], "private");
+    assert_eq!(
+        json(&["show", reference])["project_status"]["name"],
+        "Working"
     );
 }
 

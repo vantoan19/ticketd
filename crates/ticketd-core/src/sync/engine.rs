@@ -1804,8 +1804,22 @@ fn unapplied_record(
 /// A status that arrived can leave a ticket here naming one it can no longer show. The
 /// ticket takes the one it would take on a move, and the status it named waits, as one
 /// that has not arrived does. Nothing is uploaded: every desktop does the same.
-fn settle_statuses(connection: &Connection, status_id: &str) -> Result<(), Error> {
-    for id in crate::statuses::stranded(connection, status_id)? {
+fn settle_statuses(connection: &Connection, kind: SyncKind, record_id: &str) -> Result<(), Error> {
+    let stranded = match kind {
+        SyncKind::ProjectStatus => crate::statuses::stranded(connection, record_id)?,
+        SyncKind::Project => connection
+            .prepare(&format!(
+            "SELECT t.id FROM tickets t WHERE t.project_id = ?1 AND t.project_status_id IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM project_statuses s
+                  WHERE s.id = t.project_status_id AND s.project_id IS {}
+                    AND s.kind = t.status AND s.trashed = 0)",
+            crate::statuses::owner_sql("t.project_id")
+        ))?
+            .query_map([record_id], |row| row.get(0))?
+            .collect::<Result<_, _>>()?,
+        _ => return Ok(()),
+    };
+    for id in stranded {
         let kind = SyncKind::Ticket;
         let mut stored = stored(connection, kind, &id)?;
         let Some(intended) = local_view(connection, kind, &id, &stored)? else {
@@ -2963,9 +2977,7 @@ impl Workspace {
             });
             let missing =
                 workspace.apply_sync_record_with_status_origin(&merged, accepted_origin)?;
-            if kind == SyncKind::ProjectStatus {
-                settle_statuses(&workspace.connection, id)?;
-            }
+            settle_statuses(&workspace.connection, kind, id)?;
             if let Some(other) = demoted {
                 workspace.apply_sync_record(&other)?;
                 mark_dirty(&workspace.connection, RecordKind::Ticket, &other.id)?;
@@ -3144,6 +3156,7 @@ impl Workspace {
                     mark_dirty(connection, RecordKind::Project, &id)?;
                 }
                 let missing = workspace.apply_sync_record(&wanted)?;
+                settle_statuses(&workspace.connection, kind, &id)?;
                 for target in &missing {
                     if let Some(item) = ticket_tags::waiting_target(&wanted, target) {
                         let candidates = ticket_tags::waiting_candidates(
@@ -4095,9 +4108,7 @@ impl Workspace {
             ));
         }
         let missing = self.apply_sync_record(&record)?;
-        if kind == SyncKind::ProjectStatus {
-            settle_statuses(&self.connection, id)?;
-        }
+        settle_statuses(&self.connection, kind, id)?;
         if !missing.is_empty() || stored.wanted.is_some() {
             // A chosen value that names a record which has not arrived is kept
             // and applied when the record does, and uploads as chosen meanwhile.

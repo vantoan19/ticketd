@@ -2276,10 +2276,22 @@ struct FieldMove {
     after: Option<String>,
 }
 
-/// Each change prints the statuses of the project as they are afterwards. A project's
-/// first change gives it its own Todo, In progress, In review and Done.
+/// Configure the Project's workflow. Its first local edit copies the Workspace statuses.
 #[derive(Subcommand)]
 enum StatusCommand {
+    /// Choose the Workflow used by this Project
+    Use {
+        project: String,
+        source: StatusSource,
+        /// Show which tickets and Automations would be affected
+        #[arg(long)]
+        preview: bool,
+    },
+    /// Undo a status source change using the JSON printed by status use
+    UndoUse {
+        /// File containing the JSON output of the applied choice
+        receipt: PathBuf,
+    },
     /// Add a status, at the end unless placed
     Add {
         project: String,
@@ -2305,6 +2317,23 @@ enum StatusCommand {
         #[command(flatten)]
         args: StatusDelete,
     },
+}
+
+#[derive(Clone, ValueEnum)]
+enum StatusSource {
+    Workspace,
+    Copy,
+    BuiltIn,
+}
+
+impl From<StatusSource> for ticketd_core::ProjectStatusSource {
+    fn from(source: StatusSource) -> Self {
+        match source {
+            StatusSource::Workspace => Self::Workspace,
+            StatusSource::Copy => Self::Private,
+            StatusSource::BuiltIn => Self::BuiltIn,
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -3891,6 +3920,29 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 }
             },
             ProjectCommand::Status { command } => match command {
+                StatusCommand::Use { project, source, preview } => {
+                    let source = source.into();
+                    let reviewed = workspace.preview_project_status_source(&project, source)?;
+                    if preview {
+                        serde_json::to_string(&reviewed)?
+                    } else {
+                        serde_json::to_string(&workspace.change_project_status_source(&project, source, &reviewed)?)?
+                    }
+                }
+                StatusCommand::UndoUse { receipt } => {
+                    match serde_json::from_reader(std::fs::File::open(receipt)?)? {
+                        ticketd_core::ProjectStatusSourceOutcome::Applied(change) => {
+                            workspace.undo_project_status_source(&change)?;
+                            project_status_json(
+                                workspace.project_statuses(&change.preview.project_id)?,
+                                workspace.project_status_source(&change.preview.project_id)?,
+                            )?
+                        }
+                        ticketd_core::ProjectStatusSourceOutcome::Changed(_) => {
+                            return Err("the receipt must be from an applied Project status choice".into());
+                        }
+                    }
+                }
                 StatusCommand::Add {
                     project,
                     args: StatusAdd { name, kind, color, before, after },
