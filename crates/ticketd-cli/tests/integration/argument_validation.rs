@@ -452,6 +452,7 @@ fn project_field_commands_exclude_and_restore_an_inherited_field_without_losing_
         json(&["project", "fields", project, "--excluded"])[0]["name"],
         "Budget"
     );
+    assert_eq!(json(&["show", ticket])["fields"][0]["value"], 200);
     assert_eq!(
         json(&["list", "--field", "Budget=200", "--sort", "Budget"])[0]["reference"],
         ticket

@@ -141,10 +141,10 @@ fn export_header(
         // One name once, as names are read: whatever the capital letters. The fields of
         // the ticket's Project come first.
         let mut written = std::collections::BTreeSet::new();
-        let ambiguous = crate::fields::workspace_name_collisions(connection, ticket)?;
+        let explicit = crate::fields::explicit_export_field_ids(connection, ticket)?;
         for field in &ticket.fields {
             let lower = field.name.to_lowercase();
-            let name = if ambiguous.contains(&lower) {
+            let name = if explicit.contains(&field.id) {
                 &field.id
             } else if written.insert(lower) {
                 &field.name

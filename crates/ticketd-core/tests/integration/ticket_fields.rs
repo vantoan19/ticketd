@@ -138,28 +138,87 @@ fn a_project_can_interleave_workspace_fields_and_keeps_that_placement_through_ex
         names(workspace),
         ["Links", "Area", "Budget", "Brief", "Channel"]
     );
+    let checkout = tempfile::tempdir().unwrap();
+    let other = workspace
+        .create_project("Studio", checkout.path().to_str().unwrap())
+        .unwrap()
+        .id;
+    workspace
+        .edit_project_field(
+            project,
+            "Area",
+            ProjectFieldEdit {
+                on_cards: Some(false),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    workspace
+        .move_workspace_field("Area", StatusPlace::Before("Links"))
+        .unwrap();
+    assert_eq!(
+        names(workspace),
+        ["Area", "Links", "Budget", "Brief", "Channel"]
+    );
+    let area = &workspace.project_fields(project).unwrap()[0];
+    assert!(!area.on_cards && !area.position_overridden);
+    assert!(
+        workspace
+            .project_fields(&other)
+            .unwrap()
+            .into_iter()
+            .find(|field| field.name == "Area")
+            .unwrap()
+            .on_cards
+    );
     let ticket = workspace
         .create_ticket_with_fields(
             "Write the brief",
             Some(project),
             None,
-            values(&[("Brief", json!("Campaign"))]),
+            values(&[
+                ("Brief", json!("Campaign")),
+                ("Budget", json!(200)),
+                ("Area", json!("Shop")),
+            ]),
         )
         .unwrap();
     workspace.delete_project_field(project, "Brief").unwrap();
-    assert_eq!(names(workspace), ["Links", "Area", "Budget", "Channel"]);
-    assert!(
-        workspace
-            .show_ticket(&ticket.reference)
-            .unwrap()
-            .fields
-            .is_empty()
-    );
+    assert_eq!(names(workspace), ["Area", "Links", "Budget", "Channel"]);
+    let retained = workspace.show_ticket(&ticket.reference).unwrap();
     assert_eq!(
-        workspace.excluded_project_fields(project).unwrap()[0].name,
-        "Brief"
+        shown(&retained),
+        is(&[
+            ("Area", json!("Shop")),
+            ("Budget", json!(200)),
+            ("Brief", json!("Campaign"))
+        ])
+    );
+    let excluded = workspace.excluded_project_fields(project).unwrap();
+    let brief = &excluded[0];
+    assert_eq!(brief.name, "Brief");
+    for key in ["Brief", &brief.id] {
+        assert!(
+            workspace
+                .change_ticket(&ticket.reference, set(&[(key, json!("Overwrite"))]))
+                .is_err()
+        );
+    }
+    let markdown = workspace.ticket_export_markdown(&ticket.reference).unwrap();
+    assert!(
+        markdown.contains(&format!("\"{}\": \"Campaign\"", brief.id)),
+        "{markdown}"
     );
     let mut all = TicketFilter::default();
+    let mut scoped = TicketFilter {
+        project: Some(project.clone()),
+        ..Default::default()
+    };
+    assert!(
+        workspace
+            .filter_field(&mut scoped, "Brief", "Campaign")
+            .is_err()
+    );
     workspace
         .filter_field(&mut all, "Brief", "Campaign")
         .unwrap();
@@ -173,13 +232,17 @@ fn a_project_can_interleave_workspace_fields_and_keeps_that_placement_through_ex
     workspace.restore_project_field(project, "Brief").unwrap();
     assert_eq!(
         names(workspace),
-        ["Links", "Area", "Budget", "Brief", "Channel"]
+        ["Area", "Links", "Budget", "Brief", "Channel"]
     );
     assert!(!workspace.project_fields(project).unwrap()[3].on_cards);
     assert!(workspace.workspace_fields().unwrap()[0].on_cards);
     assert_eq!(
         shown(&workspace.show_ticket(&ticket.reference).unwrap()),
-        is(&[("Brief", json!("Campaign"))])
+        is(&[
+            ("Area", json!("Shop")),
+            ("Budget", json!(200)),
+            ("Brief", json!("Campaign"))
+        ])
     );
 }
 
@@ -481,6 +544,17 @@ fn offline_workspace_and_project_field_collisions_keep_both_ids_and_values() {
         markdown.contains(&format!("\"{local}\": \"Shop\"")),
         "{markdown}"
     );
+    desk.delete_project_field(&project, &shared).unwrap();
+    let excluded = desk.ticket_export_markdown(&ticket.reference).unwrap();
+    assert!(
+        excluded.contains(&format!("\"{shared}\": \"Studio\"")),
+        "{excluded}"
+    );
+    assert!(
+        excluded.contains(&format!("\"{local}\": \"Shop\"")),
+        "{excluded}"
+    );
+    desk.restore_project_field(&project, &shared).unwrap();
 
     let other_checkout = tempfile::tempdir().unwrap();
     let other = desk

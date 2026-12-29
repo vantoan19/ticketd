@@ -754,16 +754,16 @@ pub(crate) fn used_sql(field: &str) -> String {
     )
 }
 
-/// Name collisions involving a Workspace field require IDs in portable Markdown, including retained values.
-pub(crate) fn workspace_name_collisions(
+/// Portable Markdown uses IDs for excluded values and Workspace-related name collisions.
+pub(crate) fn explicit_export_field_ids(
     connection: &Connection,
     ticket: &crate::Ticket,
 ) -> Result<BTreeSet<String>, Error> {
     let mut statement = connection.prepare_cached(&format!(
-        "SELECT f.id, f.name, p.workspace FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
-          WHERE (p.workspace = 1 OR p.project_id = ?1) AND p.inherited = 0 AND p.trashed = 0 AND {}
-            AND NOT EXISTS (SELECT 1 FROM project_fields local WHERE local.project_id = ?1
-                AND local.field_id = p.field_id AND local.trashed = 1)",
+        "SELECT f.id, f.name, p.workspace, EXISTS (SELECT 1 FROM project_fields local
+                    WHERE local.project_id = ?1 AND local.field_id = f.id AND local.inherited = 1 AND local.trashed = 1)
+           FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
+          WHERE (p.workspace = 1 OR p.project_id = ?1) AND p.inherited = 0 AND p.trashed = 0 AND {}",
         used_sql("f.id"),
     ))?;
     let names = statement.query_map([ticket.project_id.as_deref()], |row| {
@@ -771,11 +771,19 @@ pub(crate) fn workspace_name_collisions(
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
             row.get::<_, bool>(2)?,
+            row.get::<_, bool>(3)?,
         ))
     })?;
     let mut same_name = BTreeMap::<String, (BTreeSet<String>, bool)>::new();
+    let mut explicit = BTreeSet::new();
     for name in names {
-        let (id, name, workspace) = name?;
+        let (id, name, workspace, excluded) = name?;
+        if excluded {
+            if !ticket.fields.iter().any(|field| field.id == id) {
+                continue;
+            }
+            explicit.insert(id.clone());
+        }
         let (ids, has_workspace) = same_name.entry(name.to_lowercase()).or_default();
         ids.insert(id);
         *has_workspace |= workspace;
@@ -785,11 +793,13 @@ pub(crate) fn workspace_name_collisions(
             ids.insert(field.id.clone());
         }
     }
-    Ok(same_name
-        .into_iter()
-        .filter(|(_, (ids, workspace))| ids.len() > 1 && *workspace)
-        .map(|(name, _)| name)
-        .collect())
+    explicit.extend(
+        same_name
+            .into_iter()
+            .filter(|(_, (ids, workspace))| ids.len() > 1 && *workspace)
+            .flat_map(|(_, (ids, _))| ids),
+    );
+    Ok(explicit)
 }
 
 /// The field with this id, used or not.
@@ -1010,19 +1020,21 @@ pub(crate) fn apply_file_value(
 }
 
 /// The values the ticket row `row` shows, read as [`RowFields`] with the row's own query.
-/// A field removed from the ticket's Project is left out; one the Project never had
-/// still shows.
+/// Excluded Workspace fields and values carried from other Projects are kept without a placement.
+/// A deleted private placement is omitted, as before.
 pub(crate) fn row_sql(row: &str) -> String {
     format!(
         "(SELECT json_group_array(json_object('id', f.id, 'name', f.name, 'type', f.type,
-              'position', CASE WHEN w.id IS NOT NULL THEN COALESCE(p.position_override, {})
+              'position', CASE WHEN p.inherited = 1 AND p.trashed = 1 THEN NULL
+                  WHEN w.id IS NOT NULL THEN COALESCE(p.position_override, {})
                   WHEN p.id IS NOT NULL THEN COALESCE(p.position_override, {}) END,
               'options', json({}), 'value', v.value))
             FROM ticket_field_values v
             JOIN ticket_fields f ON f.id = v.field_id AND {}
             LEFT JOIN project_fields p ON p.project_id = {row}.project_id AND p.field_id = f.id
             LEFT JOIN project_fields w ON w.workspace = 1 AND w.field_id = f.id
-           WHERE v.ticket_id = {row}.id AND COALESCE(p.trashed, 0) = 0)",
+           WHERE v.ticket_id = {row}.id AND (COALESCE(p.trashed, 0) = 0
+              OR (p.inherited = 1 AND w.id IS NOT NULL)))",
         default_rank_sql("w"),
         default_rank_sql("p"),
         options_sql("f.id"),
