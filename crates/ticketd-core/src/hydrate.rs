@@ -163,6 +163,14 @@ pub(crate) fn latest_updates(
     updates(connection, ids, "")
 }
 
+/// The latest progress-eligible Activity of each ticket (matching `activities::latest`).
+pub(crate) fn latest_eligible_updates(
+    connection: &Connection,
+    ids: &Ids,
+) -> Result<HashMap<String, Vec<LatestUpdate>>, Error> {
+    updates(connection, ids, crate::activities::PROGRESS_ELIGIBILITY)
+}
+
 fn updates(
     connection: &Connection,
     ids: &Ids,

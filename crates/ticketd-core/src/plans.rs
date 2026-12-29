@@ -251,10 +251,12 @@ fn member_status_times(
 ) -> Result<BTreeMap<String, String>, Error> {
     // Creation is recorded for recent tickets. For older ones the oldest
     // surviving history gives the earliest time we can associate with them.
-    let mut stmt = connection.prepare(
+    let mut stmt = connection.prepare_cached(
         "WITH creation AS (
             SELECT ticket_id, MIN(at) AS created_at
-            FROM workspace_events WHERE type = 'ticket.created'
+            FROM workspace_events
+            WHERE type = 'ticket.created'
+              AND ticket_id IN (SELECT id FROM tickets WHERE plan_id = ?1 AND trashed = 0)
             GROUP BY ticket_id
         )
         SELECT t.reference, COALESCE(
@@ -590,18 +592,22 @@ impl Workspace {
             let plan = get(tx, id)?;
             let counts = plan_counts(tx, id)?;
             let bound = limit.map(i64::from).unwrap_or(-1);
-            let mut stmt = tx.prepare("SELECT reference FROM tickets WHERE plan_id = ?1 AND trashed = 0 ORDER BY number LIMIT ?2 OFFSET ?3")?;
-            let references = stmt
-                .query_map(
-                    params![id, if include_members { bound } else { 0 }, offset],
-                    |r| r.get::<_, String>(0),
-                )?
-                .collect::<Result<Vec<_>, _>>()?;
-            drop(stmt);
-            let members = references
-                .into_iter()
-                .map(|reference| self.show_ticket(&reference))
-                .collect::<Result<Vec<_>, _>>()?;
+            let members = if include_members {
+                let mut stmt = tx.prepare_cached(&format!(
+                    "SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, {}, t.number AS local_number
+                     FROM tickets t WHERE t.plan_id = ?1 AND t.trashed = 0
+                     ORDER BY t.number LIMIT ?2 OFFSET ?3",
+                    crate::readiness::indicator_sql("t")
+                ))?;
+                let mut rows = stmt
+                    .query_map(params![id, bound, offset], crate::listed_ticket_from_row)?
+                    .collect::<Result<Vec<_>, _>>()?;
+                drop(stmt);
+                crate::hydrate::hydrate(tx, &mut rows)?;
+                rows
+            } else {
+                Vec::new()
+            };
             let latest_updates = if overview {
                 let reporting = members.iter().filter(|ticket| {
                     ticket.latest_update.is_some()

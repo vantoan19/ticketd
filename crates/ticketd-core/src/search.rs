@@ -680,10 +680,61 @@ impl Workspace {
                 .collect::<Result<Vec<_>, _>>()?;
             drop(statement);
             let mut omitted = false;
-            for ticket in &mut items {
-                if prerequisites {
-                    ticket.source = crate::source::availability_projection(tx, &ticket.id)?;
-                    let mut blockers = relationships::prerequisites(tx, &ticket.id, Some(51))?;
+            if prerequisites && !items.is_empty() {
+                let ids_json = serde_json::to_string(
+                    &items.iter().map(|ticket| ticket.id.as_str()).collect::<Vec<_>>(),
+                )?;
+                let mut sourced_stmt = tx.prepare_cached(
+                    "SELECT ticket_id FROM external_identities WHERE ticket_id IN (SELECT value FROM json_each(?1))",
+                )?;
+                let sourced: std::collections::HashSet<String> = sourced_stmt
+                    .query_map([&ids_json], |row| row.get(0))?
+                    .collect::<Result<_, _>>()?;
+                drop(sourced_stmt);
+                let mut prereq_stmt = tx.prepare_cached(
+                    "SELECT dependent_id, reference, title, status, trashed
+                     FROM (
+                         SELECT d.dependent_id, t.reference, t.title, t.status, t.trashed, t.number,
+                                ROW_NUMBER() OVER (PARTITION BY d.dependent_id ORDER BY d.blocker_id) AS rn
+                         FROM dependencies d
+                         JOIN tickets t ON t.id = d.blocker_id
+                         WHERE d.dependent_id IN (SELECT value FROM json_each(?1))
+                     )
+                     WHERE rn <= 51
+                     ORDER BY dependent_id, number",
+                )?;
+                let mut by_ticket: std::collections::HashMap<
+                    String,
+                    Vec<crate::relationships::Prerequisite>,
+                > = std::collections::HashMap::new();
+                for row in prereq_stmt.query_map([&ids_json], |row| {
+                    let status: String = row.get(3)?;
+                    let status: Status = status.parse().map_err(|error| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            3,
+                            rusqlite::types::Type::Text,
+                            Box::new(error),
+                        )
+                    })?;
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        crate::relationships::Prerequisite {
+                            reference: row.get(1)?,
+                            title: row.get(2)?,
+                            trashed: row.get(4)?,
+                            unresolved: crate::readiness::unresolved(status),
+                            status,
+                        },
+                    ))
+                })? {
+                    let (ticket_id, blocker) = row?;
+                    by_ticket.entry(ticket_id).or_default().push(blocker);
+                }
+                for ticket in &mut items {
+                    if sourced.contains(&ticket.id) {
+                        ticket.source = crate::source::availability_projection(tx, &ticket.id)?;
+                    }
+                    let mut blockers = by_ticket.remove(&ticket.id).unwrap_or_default();
                     omitted |= blockers.len() > 50;
                     blockers.truncate(50);
                     ticket.prerequisites = Some(blockers);
@@ -699,16 +750,22 @@ impl Workspace {
         filter: &TicketFilter,
     ) -> Result<Vec<TicketWithUpdate>, Error> {
         read_scope::run(&self.connection, |tx| {
-            self.find_tickets(filter)?
+            let tickets = self.find_tickets(filter)?;
+            if tickets.is_empty() {
+                return Ok(Vec::new());
+            }
+            let ids = crate::hydrate::Ids::of(tickets.iter().map(|ticket| ticket.id.as_str()))?;
+            let mut updates = crate::hydrate::latest_eligible_updates(tx, &ids)?;
+            Ok(tickets
                 .into_iter()
                 .map(|ticket| {
-                    let latest_update = crate::activities::latest(tx, &ticket.id)?;
-                    Ok(TicketWithUpdate {
+                    let latest_update = updates.remove(&ticket.id).and_then(|mut list| list.pop());
+                    TicketWithUpdate {
                         ticket,
                         latest_update,
-                    })
+                    }
                 })
-                .collect()
+                .collect())
         })
     }
 
