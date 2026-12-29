@@ -105,8 +105,13 @@ fn the_workspace_field_migration_keeps_old_placements_and_values_dormant_or_priv
     assert_eq!(
         placements,
         [
-            ("ownerless".into(), None, false, false),
-            ("private".into(), Some("project-a".into()), true, false),
+            ("ownerless".to_owned(), None, false, false),
+            (
+                "private".to_owned(),
+                Some("project-a".to_owned()),
+                true,
+                false
+            ),
         ]
     );
     let value: String = workspace

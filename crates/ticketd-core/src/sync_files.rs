@@ -4223,13 +4223,16 @@ impl Apply<'_> {
                 return Err(bad("a status cannot change its owner"));
             }
         }
-        if record.kind == SyncKind::ProjectField
-            && workspace_field(&current.fields)
-            && !workspace_field(&record.fields)
-        {
-            return Err(bad(
-                "a Workspace field placement must remain in the Workspace",
-            ));
+        if record.kind == SyncKind::ProjectField {
+            let was_workspace = workspace_field(&current.fields);
+            let becomes_workspace = workspace_field(&record.fields);
+            if was_workspace != becomes_workspace
+                && (was_workspace || current.fields.contains_key("project"))
+            {
+                return Err(bad(
+                    "a field placement cannot move between a Project and the Workspace",
+                ));
+            }
         }
         if record.kind == SyncKind::Ticket
             && current.fields.contains_key("source_provider")

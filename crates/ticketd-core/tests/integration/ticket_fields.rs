@@ -170,6 +170,18 @@ fn workspace_fields_sync_with_options_and_handwritten_names_and_survive_restore(
     let placement = String::from_utf8(devices.desks.file(&placement_key).1).unwrap();
     assert!(placement.contains("\nformat: 21\n"), "{placement}");
     assert!(placement.contains("\nworkspace: true\n"), "{placement}");
+    let shared = SyncRecord::parse(&placement).unwrap();
+    let mut private = shared.clone();
+    private.fields.remove("workspace");
+    private.fields.insert(
+        "project".into(),
+        SyncValue::Text("00000000-0000-0000-0000-000000000001".into()),
+    );
+    assert!(devices.workspaces[0].apply_sync_record(&private).is_err());
+    let sandbox = tempfile::tempdir().unwrap();
+    let mut imported = Workspace::open(sandbox.path().join("workspace.sqlite3")).unwrap();
+    imported.apply_sync_record(&private).unwrap();
+    assert!(imported.apply_sync_record(&shared).is_err());
     let key = RemoteKey::new(RemoteKind::Ticket, &ticket.id);
     let file = String::from_utf8(devices.desks.file(&key).1).unwrap();
     assert!(file.contains("\nformat: 20\n"), "{file}");

@@ -1022,16 +1022,20 @@ fn columns(
     connection: &Connection,
     workspace_only: bool,
 ) -> Result<BTreeMap<Option<String>, Vec<ProjectFieldColumn>>, Error> {
+    let owner = if workspace_only {
+        "p.workspace = 1"
+    } else {
+        "p.project_id IS NOT NULL AND p.workspace = 0"
+    };
     let mut statement = connection.prepare_cached(&format!(
         "SELECT p.project_id, f.id, f.name, f.type, {}, p.on_cards, p.types
            FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
-          WHERE p.workspace = ?1 AND (p.workspace = 1 OR p.project_id IS NOT NULL)
-            AND p.trashed = 0 AND {}
+          WHERE {owner} AND p.trashed = 0 AND {}
           ORDER BY p.project_id, p.position, f.id",
         options_sql("f.id"),
         used_sql("f.id"),
     ))?;
-    let mut rows = statement.query([workspace_only])?;
+    let mut rows = statement.query([])?;
     let mut projects: BTreeMap<Option<String>, Vec<_>> = BTreeMap::new();
     while let Some(row) = rows.next()? {
         let Some(def) = def_at(row, 1)? else {
