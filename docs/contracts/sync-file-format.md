@@ -67,7 +67,7 @@ Reproduced with an expired session cookie.
 
 The same record always produces the same bytes, so a file changes only when its record does.
 
-- `kind` comes first, then `format`, then `id`. A ticket with an external source uses format 3. A Project that follows the Workspace default uses format 4. A Document with only a summary uses format 5. A Document with a role and the Workspace Workflow guide choice use format 6. Grouped Ticket selections use format 7. A tag appearance uses format 9 when its icon is a built-in glyph other than `bug`, `pen_tool`, `sparkles`, `flask_conical` and `wrench`, and format 1 for an image, no icon or one of those five. Explicit group scope in the layout, grouped Document selections, and Tickets whose assignments use a change to Tickets scope use format 8. A Plan that has any Plan update, Implementation evidence, event section or file, and a Document whose Details belong to a Plan update, use format 10; a Plan with none of these stays format 1. A Project topic Document uses format 11 whenever it carries `project`, and a Project uses format 11 whenever it carries `workflow_guide`. A ticketd that does not know the format leaves the file alone. A Document with the `whiteboards` instructions role uses format 19, so an earlier ticketd leaves it alone instead of replacing it for a role it does not know. An Agent memory file uses format 14. A Discussion file uses format 16, or 18 when it is on an Artifact or has an Artifact as an outcome. An Artifact file uses format 17. A Ticket with `project_status`, `duplicate_restore_project_status`, `assigned_agent` or `fields` uses format 20, except that a Ticket without a Project that names either status ID uses format 21. A Workspace status definition also uses format 21. A Ticket returns to its earlier format once it has none of these fields. An Automation that names a Project status or reacts to an assigned Agent uses format 20. Other records use their earlier encoding or format 1.
+- `kind` comes first, then `format`, then `id`. A ticket with an external source uses format 3. A Project that follows the Workspace default uses format 4. A Document with only a summary uses format 5. A Document with a role and the Workspace Workflow guide choice use format 6. Grouped Ticket selections use format 7. A tag appearance uses format 9 when its icon is a built-in glyph other than `bug`, `pen_tool`, `sparkles`, `flask_conical` and `wrench`, and format 1 for an image, no icon or one of those five. Explicit group scope in the layout, grouped Document selections, and Tickets whose assignments use a change to Tickets scope use format 8. A Plan that has any Plan update, Implementation evidence, event section or file, and a Document whose Details belong to a Plan update, use format 10; a Plan with none of these stays format 1. A Project topic Document uses format 11 whenever it carries `project`, and a Project uses format 11 whenever it carries `workflow_guide`. A ticketd that does not know the format leaves the file alone. A Document with the `whiteboards` instructions role uses format 19, so an earlier ticketd leaves it alone instead of replacing it for a role it does not know. An Agent memory file uses format 14. A Discussion file uses format 16, or 18 when it is on an Artifact or has an Artifact as an outcome. An Artifact file uses format 17. A Ticket with `project_status`, `duplicate_restore_project_status`, `assigned_agent` or `fields` uses format 20, except that a Ticket without a Project that names either status ID uses format 21. Workspace status definitions and Workspace field placements also use format 21. A Ticket returns to its earlier format once it has none of these fields. An Automation that names a Project status or reacts to an assigned Agent uses format 20. Other records use their earlier encoding or format 1.
 - Fields appear in the order of the tables below. A field with no value is left out, except that a true-or-false field is always written and a file that carries grouped tags writes `group_values: []` when none are assigned.
 - Every text value is a double-quoted YAML string on one line. A whole number is written bare. Lists are written one item per line, sorted.
 - Times are RFC 3339 instants.
@@ -523,7 +523,7 @@ Every payload a version names is stored in `attachments/` under its payload ID b
 | `name` | Required, not blank.                                                                                       |
 | `type` | Required: `text`, `number`, `date`, `link`, `checkbox`, `single`, `multiple` or `agent`; it never changes. |
 
-A new record kind has its own folder, so these files and Project field files say format 1. There is no text after the header.
+Field definitions use format 1. Placement files carry ownership separately. There is no text after the header.
 
 ### Field option
 
@@ -541,16 +541,17 @@ An option may arrive after a ticket that uses it; the value waits. There is no t
 
 ### Project field
 
-One Project's use of a field. Its ID is a version 5 UUID of the Project ID and the field ID, so two desktops make the same file.
+One placement per owner and field. A Project placement uses format 1 and a version 5 UUID derived from the Project and field IDs. A Workspace placement uses format 21 and a stable ID derived from the Workspace scope and field ID. A legacy placement with neither owner stays dormant. A placement cannot switch between the Workspace and a Project.
 
-| Field      | Value                                                                       |
-| ---------- | --------------------------------------------------------------------------- |
-| `project`  | GUID of the Project. A file without it is kept and shown nowhere.           |
-| `field`    | Required. GUID of the ticket field.                                         |
-| `position` | A whole number in quotes; lower comes first.                                |
-| `on_cards` | Whether the Project's cards show the field.                                 |
-| `types`    | Names of the tags of the Type group it is limited to; empty means all.      |
-| `trashed`  | Whether the Project has removed the field. Values on tickets are unchanged. |
+| Field       | Value                                                                  |
+| ----------- | ---------------------------------------------------------------------- |
+| `project`   | GUID of the owning Project.                                            |
+| `workspace` | `true` for Workspace fields. Mutually exclusive with `project`.        |
+| `field`     | Required. GUID of the ticket field.                                    |
+| `position`  | A whole number in quotes; lower comes first.                           |
+| `on_cards`  | Whether cards show the field.                                          |
+| `types`     | Names of the tags of the Type group it is limited to; empty means all. |
+| `trashed`   | Whether the owner removed the field. Ticket values are unchanged.      |
 
 A field removed from a Project is never deleted: sync does not remove files.
 

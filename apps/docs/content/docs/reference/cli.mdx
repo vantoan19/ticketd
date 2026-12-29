@@ -29,11 +29,14 @@ Check the exit status before parsing output: **`0`** succeeds, **`1`** is a runt
 | `workspace status add\|edit\|move\|delete NAME`                  | Change Workspace statuses. Preview a deletion before choosing a replacement.             |
 | `project statuses PROJECT_ID`                                    | List a Project's statuses.                                                               |
 | `project status add\|edit\|move\|delete PROJECT_ID NAME`         | Change them (`delete` needs `--to` when tickets use it, except for the last Canceled).   |
+| `workspace fields`                                               | List fields available across the Workspace.                                              |
+| `workspace field add\|edit\|move\|delete\|restore NAME`          | Change a Workspace field. Use `delete NAME --preview` to count tickets with values.      |
+| `workspace field option add\|edit\|move\|delete\|restore`        | Change the options of a Workspace choice field.                                          |
 | `project fields PROJECT_ID`                                      | List a Project's fields.                                                                 |
 | `project field add\|edit\|move\|delete\|restore PROJECT_ID NAME` | Change them. `add --type` makes a field; without it, a field another Project uses joins. |
 | `project field option add\|edit\|move\|delete\|restore`          | Change the options of a choice field.                                                    |
 
-`change --status` takes a name of the ticket's Project or a kind.
+`change --status` takes a status name or a kind. Tickets without a Project use the Workspace's statuses.
 `create` and `change` take `--field NAME=VALUE` (repeat it for a multiple
 choice); `change` also takes `--clear-field NAME`, `--assigned-agent AGENT` and
 `--clear-assigned-agent`. Assigning starts no work by itself.
