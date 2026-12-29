@@ -385,14 +385,14 @@ impl Chats {
                     ticket_id: ticket.id.clone(),
                     agent_id: agent_id.to_owned(),
                 })
-            } else if let Some(chat_id) = &launch.request.earlier_chat {
-                Some(super::participation::Follows::Chat {
-                    chat_id: chat_id.clone(),
-                    agent_id: agent_id.to_owned(),
-                    excluded: Vec::new(),
-                })
             } else {
-                None
+                launch.request.earlier_chat.clone().map(|chat_id| {
+                    super::participation::Follows::Chat {
+                        chat_id,
+                        agent_id: agent_id.to_owned(),
+                        excluded: Vec::new(),
+                    }
+                })
             }
         });
         let created = self
