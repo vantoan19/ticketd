@@ -69,7 +69,7 @@ import { BoardQuickLook } from "./BoardQuickLook";
 import { coverAttachment, type CoverImage } from "./board-cover";
 import { useWaitingDelay } from "@/lib/waiting";
 import { emptyCopy } from "@/lib/empty-copy";
-import type { BrowseTicket, Project } from "@/lib/api/client";
+import type { BrowseTicket, Project, ProjectField } from "@/lib/api/client";
 import { FailureState } from "@/components/ui/failure-alert";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
@@ -148,6 +148,7 @@ type BoardHighlight =
   | { kind: "prerequisite"; reference: string; dependent: string }
   | { kind: "plan"; id: string; name: string };
 type HighlightInput = "pointer" | "focus";
+type CardFieldDisplay = { fields: ProjectField[]; agentOnCards: boolean };
 const noHighlight = {
   pointer: null,
   focus: null,
@@ -189,6 +190,35 @@ export function TicketBoard({
 }) {
   const { statusAction } = workspace;
   const workspaceStatuses = useWorkspaceStatusColumns();
+  const workspaceFields = useWorkspaceFieldColumns();
+  const cardFieldsFor = useMemo(() => {
+    const ofProject = (project?: Project): CardFieldDisplay => {
+      const overrides = project?.field_overrides;
+      const fields = withWorkspaceFields(
+        workspaceFields,
+        project?.fields,
+        project?.name,
+        overrides,
+      );
+      // An excluded placement is absent from the effective fields.
+      const agentOnCards =
+        fields.find(({ type }) => type === "agent")?.on_cards ??
+        !workspaceFields.some(
+          (field) =>
+            field.type === "agent" &&
+            overrides?.some(({ id, excluded }) => id === field.id && excluded),
+        );
+      return { fields, agentOnCards };
+    };
+    const unlinked = ofProject();
+    const byProject = new Map(
+      workspace.projects.map((project) => [project.id, ofProject(project)]),
+    );
+    return (ticket: BrowseTicket) =>
+      (ticket.project_id === null
+        ? undefined
+        : byProject.get(ticket.project_id)) ?? unlinked;
+  }, [workspaceFields, workspace.projects]);
   const digest = useTicketAgentDigest();
   const agentsFor = (ticket: BrowseTicket) =>
     digest ? (digest.get(ticket.id) ?? NO_AGENTS) : undefined;
@@ -844,6 +874,7 @@ export function TicketBoard({
                 <BoardCard
                   key={`${ticket.id}:${entering.serials.get(ticket.reference) ?? 0}`}
                   ticket={ticket}
+                  fieldDisplay={cardFieldsFor(ticket)}
                   agents={agentsFor(ticket)}
                   place={`${status}:${index}`}
                   fresh={
@@ -1151,6 +1182,7 @@ export function TicketBoard({
             <BoardCard
               copy
               ticket={drag.ticket}
+              fieldDisplay={cardFieldsFor(drag.ticket)}
               agents={agentsFor(drag.ticket)}
               {...scope}
               smooth={smooth}
@@ -1193,6 +1225,7 @@ export function TicketBoard({
                 <BoardCard
                   copy
                   ticket={ticket}
+                  fieldDisplay={cardFieldsFor(ticket)}
                   agents={agentsFor(ticket)}
                   {...scope}
                   smooth={smooth}
@@ -1369,6 +1402,7 @@ function CardButton({
 
 const BoardCard = memo(function BoardCard({
   ticket,
+  fieldDisplay: { fields, agentOnCards },
   agents,
   showPlan,
   showProject,
@@ -1400,6 +1434,7 @@ const BoardCard = memo(function BoardCard({
   /** Held over another column: the status a drop sets in its Project. */
   becomes?: string | undefined;
   ticket: BrowseTicket;
+  fieldDisplay: CardFieldDisplay;
   agents: readonly TicketAgent[] | undefined;
   /** The smooth spring the board read for this render. */
   smooth: ReturnType<typeof spring>;
@@ -1472,23 +1507,6 @@ const BoardCard = memo(function BoardCard({
           : "";
   const state = readiness(ticket);
   const workspaceStatuses = useWorkspaceStatusColumns();
-  const projectForFields = projects.find(({ id }) => id === ticket.project_id);
-  const workspaceFields = useWorkspaceFieldColumns();
-  const fieldOverrides = projectForFields?.field_overrides;
-  const fields = withWorkspaceFields(
-    workspaceFields,
-    projectForFields?.fields,
-    projectForFields?.name,
-    fieldOverrides,
-  );
-  // An excluded placement is absent from the effective fields.
-  const agentOnCards =
-    fields.find(({ type }) => type === "agent")?.on_cards ??
-    !workspaceFields.some(
-      (field) =>
-        field.type === "agent" &&
-        fieldOverrides?.some(({ id, excluded }) => id === field.id && excluded),
-    );
   const cardChoices = () =>
     statusChoices(
       statusColumnsFor(ticket.project_id, projects, workspaceStatuses),

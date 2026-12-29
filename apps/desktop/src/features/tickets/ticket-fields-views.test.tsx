@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { weekStart } from "./fields";
+import * as fields from "./fields";
 import {
   act,
   cleanup,
@@ -153,7 +153,7 @@ test("a Project's list filters by its fields and shows the filter as a chip", as
   expect(lastFilter().fields).toEqual([
     {
       field: "publish",
-      conditions: [{ is: "this_week", value: String(weekStart()) }],
+      conditions: [{ is: "this_week", value: String(fields.weekStart()) }],
     },
   ]);
   expect(
@@ -408,6 +408,30 @@ test("cards use Workspace fields and Workspace Agent visibility when the Project
   await board();
   expect(screen.getAllByText("Print studio")).toHaveLength(2);
   expect(document.querySelectorAll(".board-card-agent")).toHaveLength(0);
+});
+
+test("opening the Board resolves Workspace field placements once for a Project's cards", async () => {
+  workspaceColumns = [{ ...field("area", "Area", "text"), on_cards: true }];
+  assigned([], { available: true }, [
+    { id: "area", name: "Area", type: "text", value: "Print studio" },
+  ]);
+  listed = listed.map((item) => ({
+    ...item,
+    field_overrides: [{ id: "area", excluded: false, position: 20 }],
+  }));
+  render(<App />);
+  await settle();
+  const resolve = vi.spyOn(fields, "withWorkspaceFields");
+  try {
+    await board();
+    expect(screen.getAllByText("Print studio")).toHaveLength(2);
+    expect(
+      resolve.mock.calls.filter(([, , project]) => project === "Press kit")
+        .length,
+    ).toBeLessThanOrEqual(1);
+  } finally {
+    resolve.mockRestore();
+  }
 });
 
 test.each([
