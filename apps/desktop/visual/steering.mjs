@@ -332,7 +332,67 @@ async function queueOnly(page, capture) {
   await capture("S7-queue-only-image");
 }
 
+// The resting ink and the strongest point of the soft band bound the sweep.
+async function workingLabelStaysReadable(page) {
+  await openChat(page, "Steer Codex");
+  const words = text(page, /^Running npm test for /);
+  await words.waitFor();
+  for (const contrast of ["no-preference", "more"]) {
+    await page.emulateMedia({ contrast, reducedMotion: "no-preference" });
+    const ratios = await words.evaluate((label) => {
+      const band = label.querySelector("[aria-hidden][data-words]");
+      if (!band) throw new Error("Missing working shimmer");
+
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d");
+      const channels = (color) => {
+        context.clearRect(0, 0, 1, 1);
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        return [...context.getImageData(0, 0, 1, 1).data];
+      };
+      const luminance = (color) =>
+        color.slice(0, 3).reduce((value, channel, index) => {
+          const srgb = channel / 255;
+          const linear =
+            srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+          return value + linear * [0.2126, 0.7152, 0.0722][index];
+        }, 0);
+
+      for (let surface = label; surface; surface = surface.parentElement) {
+        const background = channels(getComputedStyle(surface).backgroundColor);
+        if (background[3] === 0) continue;
+        if (background[3] !== 255)
+          throw new Error("Expected an opaque surface");
+        const ground = luminance(background);
+        return {
+          text: luminance(channels(getComputedStyle(label).color)),
+          highlight: luminance(
+            channels(getComputedStyle(band, "::before").color),
+          ),
+          ground,
+        };
+      }
+      throw new Error("Missing working label surface");
+    });
+    assert(ratios.highlight > ratios.text, "The band lightens the words");
+    for (const [ink, value] of [
+      ["text", ratios.text],
+      ["highlight", ratios.highlight],
+    ]) {
+      const ratio =
+        (Math.max(value, ratios.ground) + 0.05) /
+        (Math.min(value, ratios.ground) + 0.05);
+      assert(
+        ratio >= 4.5,
+        `${contrast} working ${ink} contrast: ${ratio.toFixed(2)}:1`,
+      );
+    }
+  }
+}
+
 const scenarios = [
+  workingLabelStaysReadable,
   answerSendsAtOnce,
   ...["claude", "codex", "antigravity"].flatMap((key) => [
     enterQueues(key),
