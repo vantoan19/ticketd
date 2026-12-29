@@ -102,13 +102,12 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
   Secret Service. For a pasted Linear key, the connector shows the verified
   account and workspace. Disconnect removes the local sign-in. A locked
   keychain can delay deletion of the unlinked key until startup.
-- **Reads in a Chat:** Agents can find and call reviewed Linear tools for
-  issues, comments, projects and teams without an approval. ticketd checks
-  the saved connection and live tool before each read. A missing or ended
-  sign-in offers a recovery action in the Chat. An ended sign-in also appears
-  at the top of Settings › Plugins. Chat Steps show the service and read
-  outcome. Service replies are data and cannot authorize a call or change a
-  choice.
+- **Change outcomes:** The desktop owns a change after the command exits.
+  An equivalent call in the same turn can pick up the first outcome. A
+  missing or ambiguous service reply leaves a change **not confirmed**.
+  Check the item in the service before proposing a further change there.
+  Stop prevents new sends, and an already sent change retains its outcome.
+  Development builds include a synthetic change for testing.
 - **Portability:** Connector credentials and sign-in details stay out of sync,
   exports and portable backups. Local safety snapshots may retain references
   and sign-in details. The key stays in the credential store. Restoring a
@@ -117,7 +116,11 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
   `ticketd connector tools` and call them through the running desktop. The
   command follows the Harness's existing permission rules and a read needs
   no approval in ticketd. Development builds include a synthetic connector
-  for testing this path.
+  for testing this path. The Linear connector offers reviewed tools for
+  issues, comments, projects and teams. ticketd checks the saved connection
+  and live tool before each read. A missing or ended sign-in offers recovery
+  in the Chat, and an ended sign-in also appears at the top of Settings › Plugins.
+  Service replies are data and cannot authorize a call or change a choice.
 - **Result pickup:** If a command ends before its read does, an Agent in the
   same Chat can retrieve the result by ID and page through long answers. The
   desktop records what was read in the Chat. Its result cache lives in memory

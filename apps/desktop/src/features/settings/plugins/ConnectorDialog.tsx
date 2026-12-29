@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { IconTile } from "@/components/ui/icon-tile";
 import { Input } from "@/components/ui/input";
 import { MapLink } from "@/features/settings/pictures";
 import { Step, Steps } from "@/components/ui/steps";
@@ -115,6 +116,10 @@ export function ConnectorDialog({
           described.code === "sign_in_refused"
             ? `${connector.name} refused this key`
             : described.title,
+        sentence:
+          described.code === "sign_in_refused"
+            ? "Check that it has Read and Write, or create a new one. Nothing was saved."
+            : described.sentence,
         details: key
           ? described.details.replaceAll(key, "[redacted]")
           : described.details,
@@ -296,21 +301,14 @@ export function ConnectorDialog({
                 )
           : connector.uses_browser
             ? `This disconnects the service on this computer. You can also remove ticketd in your ${connector.name} account’s connected app settings.`
-            : connector.status === "unavailable"
+            : connector.status === "unavailable" ||
+                connector.status === "keychain_locked"
               ? "This disconnects the service now. ticketd removes the saved key when this computer’s keychain is available."
               : "This removes the connector’s sign-in from this computer. The API key stays active at the service."
       }
-      size="sm"
+      size={connecting ? "md" : "sm"}
       primaryLabel={
-        browserStep
-          ? browserPrimary
-          : busy
-            ? connecting
-              ? "Checking key…"
-              : "Disconnecting…"
-            : connecting
-              ? connectLabel
-              : "Disconnect"
+        browserStep ? browserPrimary : connecting ? connectLabel : "Disconnect"
       }
       primaryVariant={connecting ? "default" : "destructive"}
       blockedReason={
@@ -341,7 +339,7 @@ export function ConnectorDialog({
               </Button>
             )
       }
-      initialFocus={connecting ? consent : "cancel"}
+      initialFocus={connecting ? keyInput : "cancel"}
       error={
         failure && (
           <div id={failureId}>
@@ -354,9 +352,9 @@ export function ConnectorDialog({
         <>
           {browserStep ? (
             <div className="plugins-browser-marks" aria-hidden="true">
-              <div className="plugins-consent-mark">
+              <IconTile>
                 <span className="plugins-picture-mark" />
-              </div>
+              </IconTile>
               <MapLink
                 state={
                   browserConnected
@@ -373,14 +371,14 @@ export function ConnectorDialog({
                   ) : undefined
                 }
               />
-              <div className="plugins-consent-mark">
+              <IconTile>
                 <ConnectorMark id={connector.id} />
-              </div>
+              </IconTile>
             </div>
           ) : (
-            <div className="plugins-consent-mark">
+            <IconTile>
               <ConnectorMark id={connector.id} />
-            </div>
+            </IconTile>
           )}
           {(browserStage === "preparing" || browserStage === "opening") && (
             <p className="text-sm text-muted-foreground" role="status">

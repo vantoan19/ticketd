@@ -54,9 +54,7 @@ test("a first visit shows how connectors work and uses the existing GitHub CLI l
   expect(await screen.findByText("sample-user · Your gh login")).toBeTruthy();
   expect(screen.getByTestId("plugins-picture")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Connect GitHub" })).toBeNull();
-  fireEvent.click(
-    screen.getByRole("button", { name: "Open GitHub in Source Control" }),
-  );
+  fireEvent.click(screen.getByText("sample-user · Your gh login"));
   expect(openSourceControl).toHaveBeenCalledOnce();
 });
 
@@ -112,16 +110,16 @@ test("a refused key leaves Linear disconnected without exposing the key, and a v
 
   fireEvent.change(keyField, { target: { value: "second-fake-key" } });
   fireEvent.click(dialog.getByRole("button", { name: "Connect" }));
-  await waitFor(() =>
-    expect(document.body.style.pointerEvents).not.toBe("none"),
-  );
-  fireEvent.click(await screen.findByRole("button", { name: "Open Linear" }));
-  expect(screen.getByText("Sample Viewer")).toBeTruthy();
+  expect(await screen.findByText("Sample Viewer")).toBeTruthy();
   expect(screen.getByText("Sample Studio")).toBeTruthy();
   expect(screen.getByText("mcp.example.test")).toBeTruthy();
   expect(screen.getByText(/until ticketd closes/)).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("button", { name: "Disconnect…" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to Plugins" }));
+  const more = await screen.findByRole("button", { name: "More for Linear" });
+  await waitFor(() => expect(document.activeElement).toBe(more));
+  fireEvent.keyDown(more, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Disconnect…" }));
   const confirm = within(
     screen.getByRole("dialog", { name: "Disconnect Linear?" }),
   );
@@ -141,6 +139,7 @@ test("a refused key leaves Linear disconnected without exposing the key, and a v
 test.each([
   ["sign_in_again", "Sign-in ended"],
   ["unavailable", "Keychain unavailable"],
+  ["keychain_locked", "Keychain locked"],
 ])("a saved %s sign-in can still be disconnected", async (status, label) => {
   vi.mocked(invoke)
     .mockResolvedValueOnce([
@@ -153,7 +152,8 @@ test.each([
     .mockResolvedValueOnce(linear);
   render(<PluginsPage onOpenSourceControl={vi.fn()} />);
 
-  fireEvent.click(await screen.findByRole("button", { name: "Open Linear" }));
+  await screen.findByRole("button", { name: "More for Linear" });
+  fireEvent.click(screen.getByText("Linear", { exact: true }));
   expect(
     screen.getByText(label, { selector: '[data-slot="status-label"]' }),
   ).toBeTruthy();
@@ -187,6 +187,56 @@ test("an ended Linear sign-in can be renewed from the top of Plugins", async () 
   expect(
     screen.getByRole("dialog", { name: "Sign in again to Linear" }),
   ).toBeTruthy();
+});
+
+test("a saved keychain lock can be refreshed from Linear’s detail without disconnecting", async () => {
+  const account = { name: "Sample Viewer", details: "Sample Studio" };
+  vi.mocked(invoke)
+    .mockResolvedValueOnce([{ ...linear, status: "keychain_locked", account }])
+    .mockResolvedValueOnce([{ ...linear, status: "connected", account }]);
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+  const more = await screen.findByRole("button", { name: "More for Linear" });
+  const row = more.closest('[role="listitem"]');
+  if (!row) throw new Error("Linear must be a directory row");
+  fireEvent.contextMenu(row);
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Open" }));
+
+  expect(screen.getByText(/unlock this computer’s keychain/i)).toBeTruthy();
+  expect(screen.getByText("Sample Studio")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+  expect(await screen.findByText("Connected", { exact: true })).toBeTruthy();
+  expect(screen.getByText("Sample Studio")).toBeTruthy();
+  expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toEqual([
+    "list_plugin_connectors",
+    "list_plugin_connectors",
+  ]);
+});
+
+test("successfully signing in again focuses the updated Linear details", async () => {
+  const account = { name: "Sample Viewer", details: "Sample Studio" };
+  vi.mocked(invoke)
+    .mockResolvedValueOnce([{ ...linear, status: "sign_in_again", account }])
+    .mockResolvedValueOnce({ ...linear, status: "connected", account });
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+  await screen.findByRole("button", { name: "More for Linear" });
+  fireEvent.click(screen.getByText("Linear", { exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
+  const dialog = within(
+    screen.getByRole("dialog", { name: "Sign in again to Linear" }),
+  );
+  const key = dialog.getByLabelText("Paste the key here");
+  await waitFor(() => expect(document.activeElement).toBe(key));
+  fireEvent.change(key, { target: { value: "replacement-key" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Sign in again" }));
+
+  expect(await screen.findByText("Connected", { exact: true })).toBeTruthy();
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { name: "Linear" }),
+    ),
+  );
 });
 
 function deferred<T>() {

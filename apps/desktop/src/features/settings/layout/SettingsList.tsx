@@ -1,4 +1,10 @@
-import { useImperativeHandle, useRef, type ReactNode, type Ref } from "react";
+import {
+  useImperativeHandle,
+  useRef,
+  type ComponentProps,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { ChevronRight } from "@/features/settings/icons";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
@@ -30,7 +36,7 @@ export function SettingsList({
  * - `stacked` puts `children`, a full-width control, under the text.
  *
  * `onOpen` makes the row clickable outside its controls. A separate button
- * (a chevron by default, or a label with `openText`) is the keyboard stop
+ * (a chevron by default, or an `openText` or `openControl` action) is the keyboard stop
  * and the focus target when returning to the row.
  */
 export function SettingsRow({
@@ -47,14 +53,15 @@ export function SettingsRow({
   role,
   tight = false,
   onOpen,
+  onClick,
   openDisabled = false,
   openLabel,
   openText,
   openButtonRef,
+  openControl,
   children,
-}: {
-  ref?: Ref<HTMLDivElement>;
-  className?: string;
+  ...props
+}: Omit<ComponentProps<"div">, "title" | "role"> & {
   leading?: ReactNode;
   title?: ReactNode;
   description?: ReactNode;
@@ -69,7 +76,7 @@ export function SettingsRow({
   role?: "listitem";
   /** A 48px row for short one-line items such as a shortcut. */
   tight?: boolean;
-  /** Opens what the row stands for, in place. Needs `openLabel`. */
+  /** Opens what the row stands for, in place. The built-in button needs `openLabel`. */
   onOpen?: (button: HTMLButtonElement | null) => void;
   /** Keeps the opener visible while blocking interaction with the row. */
   openDisabled?: boolean;
@@ -79,8 +86,8 @@ export function SettingsRow({
   openText?: string;
   /** Lets an opened dialog return focus to its row's opener. */
   openButtonRef?: Ref<HTMLButtonElement>;
-  /** Content under the text; with `stacked` it spans the row. */
-  children?: ReactNode;
+  /** An alternate keyboard control for a row that opens when clicked. */
+  openControl?: ReactNode;
 }) {
   const openButton = useRef<HTMLButtonElement>(null);
   useImperativeHandle<HTMLButtonElement | null, HTMLButtonElement | null>(
@@ -98,24 +105,29 @@ export function SettingsRow({
   const openRow = openDisabled ? undefined : onOpen;
   return (
     <div
+      {...props}
       ref={ref}
       className={cn("settings-list-row", className)}
       data-variant={variant}
       data-tight={tight || undefined}
       data-openable={openRow ? "" : undefined}
       role={role}
-      {...(openRow && {
-        onClick: (event: React.MouseEvent<HTMLElement>) => {
-          const target = event.target as Element;
-          if (
-            event.currentTarget.contains(target) &&
-            !target.closest(
-              "button, a, input, select, textarea, label, summary, [role='switch'], [contenteditable]",
-            )
-          )
-            openRow(openButton.current);
-        },
-      })}
+      onClick={
+        openRow
+          ? (event) => {
+              onClick?.(event);
+              const target = event.target as Element;
+              if (
+                !event.defaultPrevented &&
+                event.currentTarget.contains(target) &&
+                !target.closest(
+                  "button, a, input, select, textarea, label, summary, [role='switch'], [contenteditable]",
+                )
+              )
+                openRow(openButton.current);
+            }
+          : onClick
+      }
     >
       {leading}
       <div className="settings-list-row-main">
@@ -134,19 +146,20 @@ export function SettingsRow({
         {children}
       </div>
       {detail && <div className="settings-list-row-detail">{detail}</div>}
-      {(trailing || onOpen) && (
+      {(trailing || onOpen || openControl) && (
         <div className="settings-list-row-trailing">
           {trailing}
-          {onOpen &&
-            (openText ? (
-              <Button variant="outline" size="sm" {...openerProps}>
-                {openText}
-              </Button>
-            ) : (
-              <button className="settings-row-open" {...openerProps}>
-                <ChevronRight size={16} aria-hidden="true" />
-              </button>
-            ))}
+          {openControl ??
+            (onOpen &&
+              (openText ? (
+                <Button variant="outline" size="sm" {...openerProps}>
+                  {openText}
+                </Button>
+              ) : (
+                <button className="settings-row-open" {...openerProps}>
+                  <ChevronRight size={16} aria-hidden="true" />
+                </button>
+              )))}
         </div>
       )}
     </div>

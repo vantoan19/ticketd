@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { FailureAlert } from "@/components/ui/failure-alert";
 import { Button } from "@/components/ui/button";
 import { StatusLabel } from "@/components/ui/status-label";
 import { Plug } from "@/features/settings/icons";
@@ -8,27 +10,37 @@ import {
   SettingsRow,
 } from "@/features/settings/layout/SettingsList";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
 import type { PluginConnector } from "@/lib/api/plugins";
 import { ConnectorMark } from "./PluginsPicture";
 
 export function ConnectorDetails({
   connector,
   onBack,
+  onRefresh,
   onReconnect,
   onDisconnect,
 }: {
   connector: PluginConnector;
   onBack: () => void;
+  onRefresh: () => Promise<void>;
   onReconnect: (button: HTMLButtonElement) => void;
   onDisconnect: (button: HTMLButtonElement) => void;
 }) {
   const { status } = connector;
+  const [refreshing, setRefreshing] = useState(false);
+  const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const canRefresh = status === "keychain_locked" || status === "unavailable";
   const reconnect = status === "sign_in_again";
   const statusLabel = {
     disconnected: "Disconnected",
     connected: "Connected",
     session_only: "Connected for this session",
     sign_in_again: "Sign-in ended",
+    keychain_locked: "Keychain locked",
     unavailable: "Keychain unavailable",
   }[status];
   const storageNote = {
@@ -38,9 +50,23 @@ export function ConnectorDetails({
     session_only:
       "This computer’s keychain is unavailable. The sign-in lasts until ticketd closes.",
     sign_in_again: "Sign in again to use this connector.",
+    keychain_locked:
+      "Unlock this computer’s keychain or allow ticketd to access it, then check again.",
     unavailable:
-      "ticketd can’t reach this computer’s keychain. You can still disconnect.",
+      "Check that this computer’s keychain is running, then check again.",
   }[status];
+  async function refresh() {
+    setRefreshing(true);
+    setFailure(null);
+    try {
+      await onRefresh();
+    } catch (reason) {
+      setFailure(describeFailure(reason, "check the Linear sign-in"));
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
   return (
     <SettingsDrillIn
       parent="plugins"
@@ -57,19 +83,31 @@ export function ConnectorDetails({
         </StatusLabel>
       }
       headerAction={
-        reconnect && (
+        canRefresh ? (
           <Button
             type="button"
             size="sm"
-            onClick={(event) => onReconnect(event.currentTarget)}
+            disabled={refreshing}
+            onClick={() => void refresh()}
           >
-            Sign in again
+            Check again
           </Button>
+        ) : (
+          reconnect && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={(event) => onReconnect(event.currentTarget)}
+            >
+              Sign in again
+            </Button>
+          )
         )
       }
       onBack={onBack}
       scrollTitleIntoView
     >
+      {failure && <FailureAlert size="compact" failure={failure} />}
       <SettingsSection title="What agents can do">
         <SettingsList>
           <SettingsRow title="Read" description={connector.reads} />

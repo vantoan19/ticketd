@@ -1,4 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { IconButton } from "@/components/ui/icon-button";
+import { useMenuParts } from "@/components/ui/menu-parts";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import {
   SettingsList,
@@ -30,6 +39,7 @@ function hasSavedSignIn(connector: PluginConnector) {
 
 type Directory =
   { connectors: PluginConnector[] } | { failure: FailureDescription };
+type RowAction = RefObject<HTMLButtonElement | null>;
 type Dialog = {
   connector: PluginConnector;
   action: "connect" | "disconnect";
@@ -46,8 +56,8 @@ export function PluginsPage({
   const [detailId, setDetailId] = useState<PluginConnector["id"] | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const dialogOpener = useRef<HTMLButtonElement>(null);
-  const directoryOpener = useRef<HTMLButtonElement>(null);
-  const detailAfterDialog = useRef<PluginConnector["id"] | null>(null);
+  const directoryOpener = useRef<RowAction | null>(null);
+  const savedAfterDialog = useRef<PluginConnector | null>(null);
   useEffect(() => {
     let current = true;
     void pluginsClient.list().then(
@@ -82,6 +92,15 @@ export function PluginsPage({
   }
 
   function saveConnector(updated: PluginConnector) {
+    savedAfterDialog.current = updated;
+    closeDialog();
+  }
+
+  function finishDialog() {
+    setDialog(null);
+    const updated = savedAfterDialog.current;
+    savedAfterDialog.current = null;
+    if (!updated) return;
     setDirectory((current) =>
       current && "connectors" in current
         ? {
@@ -92,13 +111,11 @@ export function PluginsPage({
         : current,
     );
     if (updated.status === "disconnected") {
-      dialogOpener.current = directoryOpener.current;
       setDetailId(null);
-    } else if (updated.uses_browser) {
-      directoryOpener.current ??= dialogOpener.current;
-      detailAfterDialog.current = updated.id;
+      requestAnimationFrame(() => directoryOpener.current?.current?.focus());
+    } else {
+      setDetailId(updated.id);
     }
-    closeDialog();
   }
 
   return (
@@ -136,54 +153,44 @@ export function PluginsPage({
           )}
           {connectors && (
             <SettingsList aria-label="Connectors" role="list">
-              {connectors.map((connector) => {
-                const github = connector.sign_in === "github_cli";
-                const saved = hasSavedSignIn(connector);
-                const action = github
-                  ? "Source Control"
-                  : saved
-                    ? "Open"
-                    : "Connect";
-                return (
-                  <SettingsRow
-                    key={connector.id}
-                    role="listitem"
-                    leading={
-                      <SettingsRowTile>
-                        <ConnectorMark id={connector.id} />
-                      </SettingsRowTile>
+              {connectors.map((connector) => (
+                <ConnectorRow
+                  key={connector.id}
+                  connector={connector}
+                  onOpen={(button) => {
+                    if (connector.sign_in === "github_cli") {
+                      onOpenSourceControl();
+                    } else {
+                      directoryOpener.current = button;
+                      if (hasSavedSignIn(connector)) setDetailId(connector.id);
+                      else openDialog(connector, "connect", button.current);
                     }
-                    title={connector.name}
-                    description={connectorCaption(connector)}
-                    openLabel={
-                      github
-                        ? "Open GitHub in Source Control"
-                        : `${action} ${connector.name}`
-                    }
-                    openText={action}
-                    onOpen={(button) => {
-                      if (github) {
-                        onOpenSourceControl();
-                      } else if (saved) {
-                        directoryOpener.current = button;
-                        setDetailId(connector.id);
-                      } else {
-                        openDialog(connector, "connect", button);
-                      }
-                    }}
-                  />
-                );
-              })}
+                  }}
+                  onDisconnect={(button) => {
+                    directoryOpener.current = button;
+                    openDialog(connector, "disconnect", button.current);
+                  }}
+                />
+              ))}
             </SettingsList>
           )}
         </SettingsSection>
       </SettingsPage>
       {detail && (
         <ConnectorDetails
+          key={`${detail.id}-${detail.status}`}
           connector={detail}
+          onRefresh={async () => {
+            const refreshed = await pluginsClient.list();
+            setDirectory((current) =>
+              current === directory ? { connectors: refreshed } : current,
+            );
+          }}
           onBack={() => {
             setDetailId(null);
-            requestAnimationFrame(() => directoryOpener.current?.focus());
+            requestAnimationFrame(() =>
+              directoryOpener.current?.current?.focus(),
+            );
           }}
           onReconnect={(button) => openDialog(detail, "connect", button)}
           onDisconnect={(button) => openDialog(detail, "disconnect", button)}
@@ -196,16 +203,105 @@ export function PluginsPage({
           open={dialog.open}
           returnFocus={dialogOpener}
           onClose={closeDialog}
-          onExitComplete={() => {
-            setDialog(null);
-            const next = detailAfterDialog.current;
-            if (next) {
-              detailAfterDialog.current = null;
-              setDetailId(next);
-            }
-          }}
+          onExitComplete={finishDialog}
           onSaved={saveConnector}
         />
+      )}
+    </>
+  );
+}
+
+function ConnectorRow({
+  connector,
+  onOpen,
+  onDisconnect,
+}: {
+  connector: PluginConnector;
+  onOpen: (button: RowAction) => void;
+  onDisconnect: (button: RowAction) => void;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  const github = connector.sign_in === "github_cli";
+  const connected = hasSavedSignIn(connector);
+  const canOpen = github || connected;
+  const menuLabel = `More for ${connector.name}`;
+  const open = () => onOpen(button);
+  const menu = () => (
+    <ConnectorActions
+      openLabel={
+        github ? "Open in Source Control" : connected ? "Open" : "Connect…"
+      }
+      openIcon={canOpen ? "ArrowUpRight" : "Plus"}
+      onOpen={open}
+      onDisconnect={connected ? () => onDisconnect(button) : undefined}
+    />
+  );
+
+  return (
+    <ContextMenuTarget label={menuLabel} menu={menu}>
+      <SettingsRow
+        role="listitem"
+        leading={
+          <SettingsRowTile>
+            <ConnectorMark id={connector.id} />
+          </SettingsRowTile>
+        }
+        title={connector.name}
+        description={connectorCaption(connector)}
+        onOpen={open}
+        openControl={
+          canOpen ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <IconButton ref={button} label={menuLabel}>
+                  <DesktopIcon name="Ellipsis" />
+                </IconButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" aria-label={menuLabel}>
+                {menu()}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
+            <IconButton
+              ref={button}
+              label={`Connect ${connector.name}`}
+              onClick={open}
+            >
+              <DesktopIcon name="Plus" />
+            </IconButton>
+          )
+        }
+      />
+    </ContextMenuTarget>
+  );
+}
+
+function ConnectorActions({
+  openLabel,
+  openIcon,
+  onOpen,
+  onDisconnect,
+}: {
+  openLabel: string;
+  openIcon: "ArrowUpRight" | "Plus";
+  onOpen: () => void;
+  onDisconnect?: () => void;
+}) {
+  const { Item, Separator } = useMenuParts();
+  return (
+    <>
+      <Item onSelect={onOpen}>
+        <DesktopIcon name={openIcon} />
+        {openLabel}
+      </Item>
+      {onDisconnect && (
+        <>
+          <Separator />
+          <Item onSelect={onDisconnect} variant="destructive">
+            <DesktopIcon name="Unplug" />
+            Disconnect…
+          </Item>
+        </>
       )}
     </>
   );
@@ -224,6 +320,7 @@ function connectorCaption(connector: PluginConnector) {
       : "Connected for this session";
   }
   if (connector.status === "sign_in_again") return "Sign-in ended";
+  if (connector.status === "keychain_locked") return "Keychain locked";
   if (connector.status === "unavailable")
     return "Can’t reach this computer’s keychain";
   return connector.account?.name ?? connector.description;

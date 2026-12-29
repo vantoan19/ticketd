@@ -35,6 +35,7 @@ pub(super) const MIGRATION: Migration = Migration {
                  answer TEXT, truncated INTEGER, next TEXT,
                  CHECK (state NOT IN ('waiting','sending') OR
                      (generation IS NOT NULL AND fingerprint IS NOT NULL AND place IS NOT NULL)),
+                 CHECK (kind <> 'read' OR state IN ('made','not_made','blocked')),
                  CHECK (state <> 'sending' OR sent_at IS NOT NULL),
                  CHECK ((ended_at IS NULL) = (state IN ('waiting','sending')))
              );
@@ -170,6 +171,16 @@ impl Workspace {
                 return Ok(if matches { ChangeStart::Reused } else { ChangeStart::Unavailable });
             }
 
+            let active_turn: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM chat_turns AS turn JOIN chats AS chat ON chat.id = turn.chat_id
+                    WHERE turn.id = ?1 AND turn.chat_id = ?2 AND turn.state = 'active' AND NOT chat.trashed)",
+                params![call.turn_id, call.owner.chat_id],
+                |row| row.get(0),
+            )?;
+            if !active_turn {
+                return Ok(ChangeStart::Unavailable);
+            }
+
             let previous: Option<(String, String)> = db.query_row(
                 "SELECT id, state FROM connector_calls
                  WHERE kind <> 'read' AND chat_id = ?1 AND run_id IS ?2
@@ -223,7 +234,8 @@ impl Workspace {
             Ok(db.execute(
                 &format!("UPDATE connector_calls SET state = 'sending', sent_at = {NOW}
                           WHERE id = ?1 AND generation = ?2 AND fingerprint = ?3 AND state = 'waiting'
-                            AND chat_id = ?4 AND run_id IS ?5 AND connector = ?6 AND place = ?7"),
+                            AND chat_id = ?4 AND run_id IS ?5 AND connector = ?6 AND place = ?7
+                            AND EXISTS(SELECT 1 FROM chats WHERE id = ?4 AND NOT trashed)"),
                 params![id, call.owner.generation, call.fingerprint, call.owner.chat_id,
                     call.owner.run_id, call.connector, call.place],
             )? == 1)
