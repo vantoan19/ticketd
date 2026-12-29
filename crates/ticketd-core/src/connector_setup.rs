@@ -1,6 +1,10 @@
 //! Workspace workflows for inspecting, connecting and disconnecting connectors.
 
 mod credentials;
+mod linear_tools;
+pub use linear_tools::{
+    LINEAR_CHANGES, LINEAR_CREATE_ISSUE, LINEAR_MCP_ADDRESS, LinearChangeTool, linear_change_tool,
+};
 mod notion;
 pub use notion::{NotionTool, notion_tool};
 mod shared_linear;
@@ -11,7 +15,9 @@ pub use credentials::oauth::{BrowserRevocation, secure_browser_endpoint};
 pub use credentials::{
     ConnectorCredential, ConnectorCredentialError, ConnectorCredentials, LinearCredentials,
 };
-pub use shared_linear::{CheckedLinearSourceSignIn, LinearSourceChoice, PendingLinearSourceSignIn};
+pub use shared_linear::{
+    CheckedLinearSourceSignIn, LinearPublicationTool, LinearSourceChoice, PendingLinearSourceSignIn,
+};
 
 use std::{
     borrow::Cow, collections::BTreeMap, future::Future, path::PathBuf, pin::Pin, time::Duration,
@@ -181,7 +187,7 @@ impl PluginConnector {
             host: Some("mcp.linear.app".into()),
             opens: "One Linear workspace, limited to the data and teams your sign-in can access.",
             reads: "When Linear tools are available in a Chat, agents can search Linear and read issues, comments, projects, and teams.",
-            asks: "Agents ask before creating or changing issues or posting comments.",
+            asks: "Agents ask before creating or changing issues or posting comments. Publishing a ticket from a command counts as creating an issue.",
             sign_in: PluginConnectorSignIn::BrowserOrApiKey,
             uses_browser,
             status,
@@ -404,6 +410,8 @@ pub enum ConnectorFailure {
     LinearSourceChanged,
     #[error("This key signs in to a different Linear account or workspace. Reconnect the ticket source before sharing it")]
     LinearSourceAccount,
+    #[error("The Linear connection cannot create issues. Review the sign-in in Settings → Plugins")]
+    LinearPublicationUnavailable,
     #[error("Could not read the saved connection. Try again")]
     Damaged,
     #[error("{0}")]
@@ -421,6 +429,7 @@ impl ConnectorFailure {
             Self::Changed => "connector_changed",
             Self::LinearSourceChanged => "linear_source_changed",
             Self::LinearSourceAccount => "linear_source_account_changed",
+            Self::LinearPublicationUnavailable => "linear_publication_unavailable",
             Self::Damaged => "connector_damaged",
             Self::KeychainLocked(_) => "keychain_locked",
             Self::KeychainUnavailable(_) => "keychain_unavailable",
@@ -853,7 +862,7 @@ fn seed_connector_tools(
                 .map(|sign_in| sign_in.tools.as_slice())
         })
         .unwrap_or_default();
-    let inventory: Vec<_> = tools
+    let mut inventory: Vec<_> = tools
         .iter()
         .filter_map(|tool| match connector {
             PluginConnectorId::Linear if tool.kind == ToolKind::Read => {
@@ -871,6 +880,18 @@ fn seed_connector_tools(
             _ => None,
         })
         .collect();
+    if connector == PluginConnectorId::Linear {
+        inventory.extend(LINEAR_CHANGES.iter().filter_map(|tool| {
+            tools
+                .iter()
+                .find(|shape| {
+                    shape.name == tool.wire
+                        && shape.kind == tool.kind
+                        && tool.supports(&shape.input)
+                })
+                .map(|shape| tool.reviewed(shape))
+        }));
+    }
     crate::connector_calls::policy::review(db, connector.as_str(), &inventory, rotate_revision)?;
     Ok(())
 }

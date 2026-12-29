@@ -3,14 +3,14 @@ use serde::Deserialize;
 use serde_json::json;
 use ticketd_core::connector_setup::{
     BrowserGrant, BrowserSignInError, CheckedConnectorSignIn, CheckedLinearSourceSignIn,
-    PendingBrowserSignIn, PendingLinearSourceSignIn, PluginConnectorId, validate_pasted_api_key,
+    LINEAR_CHANGES, LINEAR_MCP_ADDRESS as MCP, PendingBrowserSignIn, PendingLinearSourceSignIn,
+    PluginConnectorId, validate_pasted_api_key,
 };
 
 use crate::{Account, BrowserSignIn, Server, SignIn, SignInError, ToolKind, ToolShape, setup_mcp};
 use setup_mcp::{DEADLINE, http_error, http_request_error, setup_client};
 pub(crate) use setup_mcp::{RESPONSE_LIMIT, TOOL_COUNT_LIMIT, TOOL_PAGE_LIMIT};
 
-const MCP: &str = "https://mcp.linear.app/mcp";
 const GRAPHQL: &str = "https://api.linear.app/graphql";
 /// Linear's connector uses the services' published endpoints. Alternate
 /// addresses are available only to the loopback protocol tests.
@@ -82,7 +82,10 @@ async fn discover(
             Some(if crate::reads::linear::is_reviewed_tool(name) {
                 ToolKind::Read
             } else {
-                ToolKind::Change
+                LINEAR_CHANGES
+                    .iter()
+                    .find(|tool| tool.wire == name)
+                    .map_or(ToolKind::Change, |tool| tool.kind)
             })
         })
     })

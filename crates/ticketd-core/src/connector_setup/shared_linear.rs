@@ -5,8 +5,6 @@ use crate::source::{ExtensionRegistry, LinearSourceSignIn, linear_source_sign_in
 use super::*;
 
 const PROVIDER: &str = "linear";
-const ADDRESS: &str = "https://mcp.linear.app/mcp";
-
 #[derive(Serialize)]
 pub struct LinearSourceChoice {
     pub id: String,
@@ -30,6 +28,13 @@ pub struct CheckedLinearSourceSignIn {
     checked: CheckedConnectorSignIn,
 }
 
+/// The create-issue choice and exact bindings to recheck before publication.
+pub struct LinearPublicationTool {
+    pub setting: crate::connector_calls::ConnectorToolSetting,
+    pub connector_revision: Uuid,
+    pub source_revision: String,
+}
+
 impl PendingLinearSourceSignIn {
     pub async fn check<S: Sync>(
         self,
@@ -41,7 +46,7 @@ impl PendingLinearSourceSignIn {
             Box<dyn Future<Output = Result<SignIn, SignInError>> + Send + 'key>,
         >,
     ) -> Result<CheckedLinearSourceSignIn, Error> {
-        let checked = self.pending.check(ADDRESS, server, verify).await?;
+        let checked = self.pending.check(LINEAR_MCP_ADDRESS, server, verify).await?;
         let account = &checked
             .binding
             .sign_in
@@ -61,6 +66,52 @@ impl PendingLinearSourceSignIn {
 }
 
 impl Workspace {
+    pub fn linear_publication_tool(
+        &self,
+        registry: &ExtensionRegistry,
+        source_id: &str,
+    ) -> Result<LinearPublicationTool, Error> {
+        let (_approval, _) = registry
+            .lock_bundled_source(PROVIDER)?
+            .ok_or(ConnectorFailure::LinearSourceChanged)?;
+        let source = linear_source_sign_ins(&self.connection, Some(source_id))?
+            .pop()
+            .ok_or(ConnectorFailure::LinearSourceChanged)?;
+        let saved = storage::read(&self.connection, &PluginConnectorId::Linear.into())?;
+        let binding = saved
+            .binding
+            .filter(|binding| {
+                !binding.key_refused
+                    && saved.address.as_deref() == Some(LINEAR_MCP_ADDRESS)
+                    && !saved.browser
+                    && saved.reference == Some(source.reference)
+            })
+            .ok_or(ConnectorFailure::LinearSourceAccount)?;
+        let sign_in = binding
+            .sign_in
+            .filter(|signed| {
+                signed.account.id == source.account_id
+                    && signed.account.workspace_id == source.site
+            })
+            .ok_or(ConnectorFailure::LinearSourceAccount)?;
+        let tool = linear_change_tool(LINEAR_CREATE_ISSUE).ok_or(ConnectorFailure::Damaged)?;
+        let shape = sign_in
+            .tools
+            .iter()
+            .find(|shape| shape.name == tool.wire && shape.kind == tool.kind && tool.supports(&shape.input))
+            .ok_or(ConnectorFailure::LinearPublicationUnavailable)?;
+        let setting = crate::connector_calls::policy::setting_for_review(
+            &self.connection,
+            &tool.reviewed(shape),
+        )?
+        .ok_or(ConnectorFailure::LinearPublicationUnavailable)?;
+        Ok(LinearPublicationTool {
+            setting,
+            connector_revision: binding.revision,
+            source_revision: source.revision,
+        })
+    }
+
     pub fn linear_source_sign_in_choices(
         &self,
         registry: &ExtensionRegistry,
