@@ -716,7 +716,6 @@ export function FieldsStudio({
                             {item.name}
                             {project && (
                               <small className="wf-muted">
-                                {" · "}
                                 {inherited(item) ? "Workspace" : project.name}
                               </small>
                             )}
@@ -778,7 +777,7 @@ export function FieldsStudio({
                         </span>
                         <span className="wf-row-name">
                           {item.name}
-                          <small className="wf-muted"> · Workspace</small>
+                          <small className="wf-muted">Workspace</small>
                         </span>
                         <span className="wf-row-value wf-muted">Left out</span>
                       </button>

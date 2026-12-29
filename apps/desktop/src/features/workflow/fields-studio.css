@@ -169,6 +169,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.wf-row-name:has(> small) {
+  line-height: 16px;
+}
+.wf-row-name > small {
+  display: block;
+  overflow: hidden;
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
+}
 .wf-row[data-selected] .wf-row-name {
   color: var(--foreground);
 }
