@@ -84,16 +84,12 @@ fn read_input(path: PathBuf) -> Result<serde_json::Map<String, serde_json::Value
         } else {
             u16::from_be_bytes
         };
-        let chunks = bytes[2..].chunks_exact(2);
-        if !chunks.remainder().is_empty() {
+        let (chunks, remainder) = bytes[2..].as_chunks::<2>();
+        if !remainder.is_empty() {
             return Err("Connector input contains an incomplete UTF-16 character.".into());
         }
-        String::from_utf16(
-            &chunks
-                .map(|pair| word([pair[0], pair[1]]))
-                .collect::<Vec<_>>(),
-        )
-        .map_err(|_| "Connector input is invalid UTF-16.")?
+        String::from_utf16(&chunks.iter().copied().map(word).collect::<Vec<_>>())
+            .map_err(|_| "Connector input is invalid UTF-16.")?
     } else {
         String::from_utf8(bytes)
             .map_err(|_| "Connector input must be UTF-8 or UTF-16 with a byte-order mark.")?

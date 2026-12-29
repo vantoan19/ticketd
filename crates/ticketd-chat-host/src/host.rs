@@ -1461,7 +1461,7 @@ impl ChatHost {
         let chat_id = admission.identity().chat_id.clone();
         self.ask(&chat_id, |reply| Command::AskConnectorApproval {
             admission,
-            approval,
+            approval: Box::new(approval),
             reply,
         })
         .await

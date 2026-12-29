@@ -307,9 +307,11 @@ fn result(id: Uuid) -> AppCommand {
 }
 
 fn page(reply: AppReply) -> CallPage {
-    let AppReply::Success { output } = reply else {
-        panic!("expected a connector result, got {reply:?}");
-    };
+    let output = match reply {
+        AppReply::Success { output } => Ok(output),
+        other => Err(other),
+    }
+    .unwrap();
     serde_json::from_value(output).unwrap()
 }
 

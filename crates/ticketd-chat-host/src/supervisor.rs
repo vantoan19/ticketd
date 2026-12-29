@@ -173,7 +173,7 @@ pub(crate) enum Command {
     },
     AskConnectorApproval {
         admission: crate::CallerAdmission,
-        approval: ticketd_core::connector_calls::ConnectorApproval,
+        approval: Box<ticketd_core::connector_calls::ConnectorApproval>,
         reply: Reply<ApprovalDecision>,
     },
     Respond {
@@ -1466,7 +1466,7 @@ impl Supervisor {
                 approval,
                 reply,
             } => {
-                self.ask_connector_approval(admission, approval, reply)
+                self.ask_connector_approval(admission, *approval, reply)
                     .await;
             }
             Command::Respond {
