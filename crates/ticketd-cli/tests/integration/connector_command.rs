@@ -91,7 +91,7 @@ fn connector_waiting_prints_the_original_id_and_result_flushes_before_acknowledg
                     ConnectorAction::Call {
                         connector: "fixture".into(),
                         tool: "read_note".into(),
-                        input: [("query".into(), json!("café"))].into(),
+                        input: [("query".into(), json!("café"))].into_iter().collect(),
                         set: vec!["id=/notes/42".into()],
                         again: false,
                     },
