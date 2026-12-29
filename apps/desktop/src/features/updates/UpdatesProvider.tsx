@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { lazyView } from "@/app/lazy-view";
 import { updateClient, type UpdateInfo, type UpdateSnapshot } from "./client";
-import { RestartUpdateDialog } from "./RestartUpdateDialog";
 import { initialUpdateState, UpdatesContext } from "./update-state";
+
+const LazyRestartUpdateDialog = lazyView(() =>
+  import("./RestartUpdateDialog").then((module) => module.RestartUpdateDialog),
+);
 
 export function UpdatesProvider({
   children,
@@ -52,7 +56,7 @@ export function UpdatesProvider({
     >
       {children}
       {prompt && (
-        <RestartUpdateDialog
+        <LazyRestartUpdateDialog
           key={prompt.version}
           update={prompt}
           beforeInstall={beforeInstall}

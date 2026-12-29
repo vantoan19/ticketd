@@ -59,8 +59,15 @@ export const ticketAgentsSchema = z.array(ticketAgentSchema);
 export const agentName = (agent: Pick<TicketAgent, "model" | "harness_name">) =>
   agent.model?.trim() || agent.harness_name;
 
-export function liveTicketAgents(agents: readonly TicketAgent[] = []) {
-  return agents.filter((agent) => agent.work?.state !== "interrupted");
+const EMPTY_LIVE_AGENTS: TicketAgent[] = [];
+export const EMPTY_AGENTS: readonly TicketAgent[] = EMPTY_LIVE_AGENTS;
+
+export function liveTicketAgents(
+  agents: readonly TicketAgent[] = EMPTY_AGENTS,
+): TicketAgent[] {
+  if (agents.length === 0) return EMPTY_LIVE_AGENTS;
+  const live = agents.filter((agent) => agent.work?.state !== "interrupted");
+  return live.length === 0 ? EMPTY_LIVE_AGENTS : live;
 }
 
 export type TicketAgentRequest = {

@@ -9,7 +9,8 @@ import {
 } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { ChatClientContext } from "@/features/chats/client";
 import { ChatProvider } from "@/features/chats/ChatProvider";
@@ -18,6 +19,10 @@ import { NEW_CHAT, clearQuotes, useQuotes } from "@/features/chats/quotes";
 import { chatSource } from "@/features/chats/quotes";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+
+beforeAll(async () => {
+  await preloadAllLazyViews();
+});
 
 afterEach(() => {
   cleanup();

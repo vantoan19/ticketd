@@ -1,4 +1,5 @@
 import type { PageZoom, PageZoomAction } from "./use-page-zoom";
+import "./CommandPalette.css";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { FailureDetails } from "@/components/ui/failure-alert";
 import {

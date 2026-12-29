@@ -12,7 +12,6 @@ import { requestInboxAction } from "@/features/tickets/inbox-commands";
 import type { TriageSelection } from "@/features/tickets/inbox-triage-context";
 import { InboxTriageProvider } from "@/features/tickets/InboxTriageProvider";
 import { requestTicketUpdate } from "@/features/tickets/activity-composer-request";
-import { FirstRunGuide } from "@/features/tickets/FirstRunGuide";
 import { workspaceClient, type WorkspaceInfo } from "@/lib/api/workspace";
 import {
   TicketCommandContext,
@@ -55,7 +54,7 @@ import {
   type LegacySettingsPageId,
   type SettingsPageId,
   type SettingsSectionId,
-} from "@/features/settings/settings-sections";
+} from "@/features/settings/settings-routes";
 import { SettingsStateProvider } from "@/features/settings/settings-state";
 import { client, type ContextGraph as GraphData } from "@/lib/api/client";
 import { countsClient, type SidebarCounts } from "@/lib/api/counts";
@@ -299,6 +298,11 @@ const NewPlanDialog = lazyView(() =>
 );
 const ChatsView = lazyView(() =>
   import("@/features/chats/ChatsView").then((module) => module.ChatsView),
+);
+const FirstRunGuide = lazyView(() =>
+  import("@/features/tickets/FirstRunGuide").then(
+    (module) => module.FirstRunGuide,
+  ),
 );
 const TIER1_PREFETCH: readonly PreloadableView[] = [
   LazyTicketDetails,

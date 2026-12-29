@@ -27,6 +27,8 @@ import type { OwnerTab, OwnerTabs } from "@/features/tabs/owner-tabs";
 import { BesideTicket, TicketNavigation } from "@/features/tickets/navigation";
 import { writeClipboard } from "@/lib/clipboard";
 import { shortcutLabel } from "@/lib/shortcuts";
+import "@/features/chats/chat-shell.css";
+import "@/features/chats/ticket-chats.css";
 import "@/features/chats/chats.css";
 import "@/features/tabs/record-tab.css";
 import "./chat-tab.css";

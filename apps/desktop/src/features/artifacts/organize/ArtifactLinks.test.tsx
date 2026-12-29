@@ -3,9 +3,14 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useContext } from "react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import { ArtifactNavigation } from "@/features/documents/navigation";
 import { ArtifactLinks, type ArtifactDestination } from "./ArtifactLinks";
+
+beforeAll(async () => {
+  await preloadAllLazyViews();
+});
 
 afterEach(() => {
   cleanup();

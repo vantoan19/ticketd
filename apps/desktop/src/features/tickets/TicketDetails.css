@@ -1,0 +1,107 @@
+/* The ticket detail reading column, title editor, and trashed property rail. */
+.detail-content {
+  min-height: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+}
+.detail-content[hidden] {
+  display: none;
+}
+.detail-document {
+  min-width: 0;
+  padding: 26px 32px 84px;
+  width: 100%;
+  max-width: calc(var(--ticket-prose-measure) + 64px);
+  margin-inline: auto;
+}
+.ticket-personal-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.editor-title {
+  display: block;
+  margin: 0;
+}
+.editor-title textarea {
+  display: block;
+  width: 100%;
+  min-height: var(--text-ticket-title-line);
+  resize: none;
+  overflow: hidden;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  color: var(--foreground);
+  font-size: var(--text-ticket-title);
+  font-weight: 500;
+  line-height: var(--text-ticket-title-line);
+  letter-spacing: var(--text-ticket-title-tracking);
+  text-wrap: pretty;
+}
+.editor-title textarea:focus-visible {
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: 4px;
+  border-radius: calc(var(--radius-segment) - 1px);
+}
+.editor-save-state {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+/* Empty announcements collapse; visual loading placeholders retain their geometry. */
+.detail-content [role="status"]:empty:not([data-slot="skeleton"]) {
+  display: none;
+}
+.detail-document > .detail-title {
+  margin: 0;
+  font-size: var(--text-ticket-title);
+  font-weight: 500;
+  line-height: var(--text-ticket-title-line);
+  letter-spacing: var(--text-ticket-title-tracking);
+  text-wrap: pretty;
+}
+@media (max-width: 767px) {
+  .ticket-personal-actions {
+    margin-left: auto;
+  }
+}
+:where(.ticket-detail[data-width~="max-480"]) .detail-document {
+  --text-ticket-title: var(--text-ticket-title-compact);
+  --text-ticket-title-line: var(--text-ticket-title-compact-line);
+  padding-block: 18px 76px;
+  padding-inline: 16px;
+}
+.rail-trash-note {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: var(--shadow-border-base);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.rail-trash-note svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+}
+.rail-trash-note span {
+  flex: 1;
+}
+.ticket-properties[data-trashed] :is(button, [role="combobox"]):disabled,
+.ticket-properties[data-trashed] :is(input, textarea)[readonly] {
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted-foreground);
+  opacity: 1;
+  cursor: default;
+}

@@ -8,7 +8,7 @@ import {
   type RefObject,
 } from "react";
 import { agentSkillsClient, type AgentSkill } from "@/lib/api/agent-skills";
-import { useBrowserSupported } from "@/lib/api/browser";
+import { useBrowserSupported } from "@/lib/api/browser-support";
 import { client, type AgentUpdate } from "@/lib/api/client";
 import { cliClient, type CliStatus } from "@/lib/api/cli";
 import { useNotificationPermission } from "@/lib/notification-permission";

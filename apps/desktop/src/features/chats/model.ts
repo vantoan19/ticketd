@@ -2184,7 +2184,7 @@ export const firstLinks = (links: LinkedRecord[], all: boolean) =>
   all || links.length <= 7 ? links : links.slice(0, 6);
 
 /** The word naming a Chat's rank, for one-line summaries such as a ticket's Chats line. */
-export const statusLabel = (status: ChatStatus) => status.label ?? status.word;
+export { statusLabel } from "@/features/chats/status-label";
 
 /** The main agent's own items: everything no sub-agent owns. */
 export const mainItems = (items: TranscriptItem[]) =>

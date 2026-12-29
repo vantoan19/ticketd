@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
 import { FailureState } from "@/components/ui/failure-alert";
 import "./notices.css";
+import "./TicketDetails.css";
 import {
   Fragment,
   useContext,

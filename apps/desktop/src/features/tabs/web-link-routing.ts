@@ -9,17 +9,21 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
+import { lazyView } from "@/app/lazy-view";
 import {
-  browserClient,
-  useBrowserClient,
+  browserSupportClient,
+  useBrowserSupportClient,
   useBrowserSupported,
-} from "@/lib/api/browser";
+} from "@/lib/api/browser-support";
 import {
   loadPreferences,
   setPreference,
   type BrowserOpenLinksPreference,
 } from "@/lib/preferences";
-import { WebLinkChoiceMenu } from "./WebLinkChoiceMenu";
+
+const LazyWebLinkChoiceMenu = lazyView(() =>
+  import("./WebLinkChoiceMenu").then((module) => module.WebLinkChoiceMenu),
+);
 
 export type WebLinkAction = "ignore" | "open-in-app" | "open-external" | "ask";
 
@@ -148,7 +152,7 @@ function openExternalByDefault(
   url: string,
   onError?: (reason: unknown) => void,
 ) {
-  runSafely(() => browserClient.openExternalUrl(url), onError);
+  runSafely(() => browserSupportClient.openExternalUrl(url), onError);
 }
 
 /**
@@ -217,7 +221,7 @@ export function WebLinkNavigationProvider({
   children,
 }: WebLinkNavigationProviderProps) {
   const canOpenInApp = Boolean(onOpenInApp);
-  const client = useBrowserClient();
+  const client = useBrowserSupportClient();
   const detectedSupported = useBrowserSupported(
     client,
     canOpenInApp && browserSupportedOverride === undefined,
@@ -327,7 +331,7 @@ export function WebLinkNavigationProvider({
 
   const menu =
     canOpenInApp && pending
-      ? createElement(WebLinkChoiceMenu, {
+      ? createElement(LazyWebLinkChoiceMenu, {
           open: true,
           url: pending.url,
           host: formatWebLinkHost(pending.url),

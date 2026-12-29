@@ -1,4 +1,5 @@
 import { useRef, useState, type ReactElement } from "react";
+import { lazyView } from "@/app/lazy-view";
 import {
   ContextMenuTarget,
   type ContextRing,
@@ -8,15 +9,19 @@ import {
   openRecordTarget,
 } from "@/lib/context-menu-policy";
 import type { BrowseTicket, Project } from "@/lib/api/client";
-import { BulkActions } from "./bulk-ticket-actions";
 import { LazyBulkTagDialog, LazyDuplicates } from "./LazyPickers";
 import { useTicketChanged } from "./open-ticket";
 import { LazyPublishDialog as PublishDialog } from "./LazyPublishDialog";
-import { TicketActions } from "./ticket-actions";
 import type { BoardColumnSpec } from "./board-columns";
 import { ticketsLabel, type PlanChoice } from "./ticket-actions-support";
 import { useTicketTrash } from "./use-ticket-trash";
 import type { BulkEdit } from "./useBulkEdit";
+
+export const LazyTicketContextMenuBody = lazyView(() =>
+  import("./TicketContextMenuBody").then(
+    (module) => module.TicketContextMenuBody,
+  ),
+);
 
 type Dialog =
   | { kind: "publish"; provider: string }
@@ -77,12 +82,12 @@ export function TicketContextTarget({
   // Decided when the menu opens: a bulk change clears the selection, and the
   // menu must not turn into a single-ticket menu while it closes.
   const [bulkMenu, setBulkMenu] = useState(false);
-  const showBulk = bulk && bulkMenu;
+  const showBulk = Boolean(bulk && bulkMenu);
   return (
     <>
       <ContextMenuTarget
         label={
-          showBulk
+          showBulk && bulk
             ? `${ticketsLabel(bulk.selection.length)} selected actions`
             : `${ticket.reference} actions`
         }
@@ -90,39 +95,34 @@ export function TicketContextTarget({
         selected={open || checked}
         indicators={Boolean(showBulk || smartBulk) || !ticket.trashed}
         onOpenChange={(next) => {
-          if (next) setBulkMenu(smartBulk);
+          if (next) {
+            void LazyTicketContextMenuBody.preload().catch(() => {});
+            setBulkMenu(smartBulk);
+          }
           onOpenChange?.(next);
         }}
-        menu={() =>
-          showBulk ? (
-            <BulkActions
-              bulk={bulk}
-              listed={listed}
-              projects={projects}
-              plans={plans}
-              onAllTags={() => openDialog({ kind: "tags" })}
-            />
-          ) : (
-            <TicketActions
-              ticket={ticket}
-              projects={projects}
-              plans={plans}
-              onOpen={onOpen}
-              {...(onChooseStatus && { onChooseStatus })}
-              onDuplicate={() => openDialog({ kind: "duplicate" })}
-              onPublish={(provider) =>
-                openDialog({ kind: "publish", provider })
-              }
-              onTrash={() => {
-                opener.current = focusableRecordTarget(openRecordTarget());
-                void trash.setTrashed(ticket.reference, !ticket.trashed, {
-                  title: ticket.title,
-                  returnFocus: opener,
-                });
-              }}
-            />
-          )
-        }
+        menu={() => (
+          <LazyTicketContextMenuBody
+            showBulk={showBulk}
+            bulk={bulk}
+            listed={listed}
+            ticket={ticket}
+            projects={projects}
+            plans={plans}
+            onOpen={onOpen}
+            onChooseStatus={onChooseStatus}
+            onAllTags={() => openDialog({ kind: "tags" })}
+            onDuplicate={() => openDialog({ kind: "duplicate" })}
+            onPublish={(provider) => openDialog({ kind: "publish", provider })}
+            onTrash={() => {
+              opener.current = focusableRecordTarget(openRecordTarget());
+              void trash.setTrashed(ticket.reference, !ticket.trashed, {
+                title: ticket.title,
+                returnFocus: opener,
+              });
+            }}
+          />
+        )}
       >
         {children}
       </ContextMenuTarget>

@@ -1,12 +1,6 @@
-import names from "@/assets/icons/icons.json";
+import { desktopIconSvg, type DesktopIconName } from "@/lib/desktop-glyph";
 
-const drawings = import.meta.glob<string>("../../assets/icons/svg/*.svg", {
-  eager: true,
-  query: "?raw",
-  import: "default",
-});
-
-export type DesktopIconName = keyof typeof names;
+export type { DesktopIconName };
 
 export function DesktopIcon({
   name,
@@ -22,7 +16,7 @@ export function DesktopIcon({
   className?: string;
   "data-icon"?: "inline-start" | "inline-end";
 }) {
-  const svg = drawings[`../../assets/icons/${names[name]}`];
+  const svg = desktopIconSvg(name);
   if (!svg) return null;
 
   // Inline the checked-in artwork so currentColor and the optical strokes stay intact.

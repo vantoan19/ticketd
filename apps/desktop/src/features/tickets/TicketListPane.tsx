@@ -42,7 +42,9 @@ import {
 import { PlanEmptyState } from "@/features/plans/PlanEmptyState";
 import { plansClient } from "@/lib/api/plans";
 import { allowRemoval } from "@/lib/removal-guard";
-import { BulkControls } from "@/features/tickets/BulkControls";
+import { lazyView } from "@/app/lazy-view";
+import { useVisited } from "@/hooks/use-visited";
+import { LazyTicketContextMenuBody } from "@/features/tickets/TicketContextTarget";
 import { LazyMarkDuplicateDialog } from "@/features/tickets/LazyPickers";
 import { TicketFilters } from "@/features/tickets/TicketFilters";
 import { useListCascade } from "@/features/tickets/use-list-cascade";
@@ -71,6 +73,12 @@ import {
 } from "@/features/tickets/useTicketWorkspace";
 
 const EMPTY_SELECTION: string[] = [];
+
+const LazyBulkControls = lazyView(() =>
+  import("@/features/tickets/BulkControls").then(
+    (module) => module.BulkControls,
+  ),
+);
 
 type Props = Parameters<typeof TicketListBody>[0];
 
@@ -452,6 +460,13 @@ function TicketListBody({
     !trash &&
     viewMatches &&
     (bulk.selection.length > 0 || bulk.failure || bulk.notice || bulk.pending);
+  const bulkVisited = useVisited(
+    !trash &&
+      workspace.layout === "list" &&
+      viewMatches &&
+      (bulk.selection.length > 0 ||
+        Boolean(bulk.failure || bulk.notice || bulk.pending)),
+  );
   const filterProps = {
     ...filterPropsOf(workspace),
     menu: filtersMenu,
@@ -648,6 +663,21 @@ function TicketListBody({
       ref={listRef}
       tabIndex={-1}
       aria-labelledby="tickets-heading"
+      onContextMenuCapture={() => {
+        void LazyTicketContextMenuBody.preload({ speculative: true }).catch(
+          () => {},
+        );
+      }}
+      onKeyDownCapture={(event) => {
+        if (
+          event.key === "ContextMenu" ||
+          (event.shiftKey && event.key === "F10")
+        ) {
+          void LazyTicketContextMenuBody.preload({ speculative: true }).catch(
+            () => {},
+          );
+        }
+      }}
       onFocusCapture={(event) => {
         lastFocused.current = event.target;
       }}
@@ -1005,9 +1035,9 @@ function TicketListBody({
         />
       )}
       <ListOverlays>
-        {/* Mounted while the list owns or has no active bulk state so exit animation stays smooth. */}
-        {!trash && workspace.layout === "list" && viewMatches && (
-          <BulkControls
+        {/* Mounted from first bulk activity onward so exit animation and completion notices stay smooth. */}
+        {!trash && workspace.layout === "list" && viewMatches && bulkVisited && (
+          <LazyBulkControls
             bulk={bulk}
             visible={visibleTickets}
             total={total}

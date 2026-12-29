@@ -46,7 +46,10 @@ import { WebLinkNavigationProvider } from "@/features/tabs/web-link-routing";
 import { RECORD_INSPECTOR_MIN_WIDTH } from "@/features/tabs/tabs-storage";
 import { useRecordTabsLayout } from "@/features/tabs/use-record-tabs-layout";
 import { TicketHeader } from "@/features/tickets/TicketHeader";
+import "@/features/chats/chat-shell.css";
+import "@/features/chats/ticket-chats.css";
 import "@/features/tabs/record-tab.css";
+import "./TicketDetails.css";
 import { useBackLayer } from "@/lib/back-layers";
 import { attachQuietScroll } from "./detail-scroll";
 import {

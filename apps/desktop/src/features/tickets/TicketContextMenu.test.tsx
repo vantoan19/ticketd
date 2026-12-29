@@ -7,7 +7,8 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import {
   StatusLineContext,
   type StatusLineMessage,
@@ -54,6 +55,10 @@ const region: StatusLineRegionValue = {
   setAbove: () => undefined,
 };
 let saved: Record<string, Ticket>;
+beforeAll(async () => {
+  await preloadAllLazyViews();
+});
+
 beforeEach(() => {
   shown = [];
   saved = {
