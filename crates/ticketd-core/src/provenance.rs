@@ -311,6 +311,13 @@ pub(crate) fn validate_sync_record(record: &SyncRecord) -> Result<(), Error> {
             "a Today transition order needs its effective day".into(),
         ));
     }
+    if let Some(previous) = field("today_predecessor")
+        && (field("today_day").is_none() || previous == record.id)
+    {
+        return Err(Error::SyncFile(
+            "a Today transition predecessor needs an effective day and a different origin".into(),
+        ));
+    }
     if let Some(wall_day) = field("today_wall_day")
         && !wall_day.parse::<chrono::NaiveDate>().is_ok_and(|date| {
             date.to_string() == wall_day
@@ -382,14 +389,15 @@ pub(crate) fn apply_sync_record(connection: &Connection, record: &SyncRecord) ->
     )?;
     connection.execute(
         "UPDATE record_origins SET from_status_id = ?2, to_status_id = ?3, today_day = ?4,
-            today_order = ?5, today_wall_day = ?6 WHERE id = ?1",
+            today_order = ?5, today_wall_day = ?6, today_predecessor = ?7 WHERE id = ?1",
         params![
             record.id,
             field("from_status_id"),
             field("to_status_id"),
             field("today_day"),
             field("today_order"),
-            field("today_wall_day")
+            field("today_wall_day"),
+            field("today_predecessor")
         ],
     )?;
     if matches!(kind, Kind::Status)

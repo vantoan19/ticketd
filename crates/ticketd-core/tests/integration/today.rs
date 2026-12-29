@@ -1256,7 +1256,8 @@ fn past_uses_the_reopening_after_a_same_day_clock_rollback() {
         if legacy_reopen {
             fixture
                 .execute(
-                    "UPDATE record_origins SET today_order = NULL, today_day = NULL, today_wall_day = NULL
+                    "UPDATE record_origins SET today_order = NULL, today_day = NULL, today_wall_day = NULL,
+                        today_predecessor = NULL
                      WHERE ticket_id = ?1 AND kind = 'status' AND to_status = 'Todo'",
                     [&ticket.id],
                 )
@@ -1303,6 +1304,140 @@ fn past_uses_the_reopening_after_a_same_day_clock_rollback() {
             "Completed tickets on {name}: {completed:?}"
         );
         assert_eq!(completed[0].title, "Ticket completed after rollback");
+    }
+}
+
+#[test]
+fn past_keeps_the_reopening_of_a_legacy_completion() {
+    assert_past_keeps_the_reopening(true);
+}
+
+#[test]
+fn past_keeps_the_reopening_when_a_completion_origin_arrives_late() {
+    assert_past_keeps_the_reopening(false);
+}
+
+fn assert_past_keeps_the_reopening(legacy: bool) {
+    use super::support::sync_desks::{Devices, intercepted};
+    use ticketd_core::{
+        Status, TicketPatch,
+        sync::remote::{RemoteError, RemoteKey, RemoteKind, RemoteOp},
+    };
+
+    let clock = chrono::Local.with_ymd_and_hms(2100, 1, 2, 6, 0, 0).unwrap();
+    let complete = "ffffffff-ffff-4fff-bfff-ffffffffffff";
+    for finisher in [0, 1] {
+        let mut devices = Devices::new(&["Studio", "Laptop"]);
+        let reopener = 1 - finisher;
+        let ticket = devices.workspaces[finisher]
+            .create_ticket("Check print quality")
+            .unwrap();
+        devices.sync(finisher);
+        devices.sync(reopener);
+        let day = devices.workspaces[finisher].today_day(clock).unwrap();
+        devices.workspaces[reopener].today_day(clock).unwrap();
+        let change_status = |workspace: &mut Workspace, status| {
+            workspace
+                .change_ticket(
+                    &ticket.reference,
+                    TicketPatch {
+                        status: Some(status),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        };
+        change_status(&mut devices.workspaces[finisher], Status::Done);
+        let desks = devices.desks.directory.path().to_owned();
+        let names = devices.names.clone();
+        let fixture = |side: usize| rusqlite::Connection::open(desks.join(&names[side])).unwrap();
+        // This completion's GUID wins any tie. A legacy writer sends no Today fields.
+        let db = fixture(finisher);
+        db.execute(
+            "UPDATE record_origins SET id = ?1, record_id = ?1, created_at = ?2,
+                 today_day = CASE WHEN ?3 THEN NULL ELSE today_day END,
+                 today_order = CASE WHEN ?3 THEN NULL ELSE today_order END,
+                 today_wall_day = CASE WHEN ?3 THEN NULL ELSE today_wall_day END,
+                 today_predecessor = CASE WHEN ?3 THEN NULL ELSE today_predecessor END
+             WHERE ticket_id = ?4 AND kind = 'status'",
+            (complete, clock.to_rfc3339(), legacy, &ticket.id),
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE ticket_history SET origin_id = ?1, timestamp = ?2
+             WHERE ticket_id = ?3 AND kind = 'status'",
+            (complete, clock.to_rfc3339(), &ticket.id),
+        )
+        .unwrap();
+        drop(db);
+        devices.sync(finisher);
+        if legacy {
+            devices.sync(reopener);
+        } else {
+            let missing = RemoteKey::new(RemoteKind::RecordOrigin, complete);
+            let remote = intercepted(&devices.remote, |op, key| {
+                if op == RemoteOp::Download && *key == missing {
+                    Err(RemoteError::NotFound)
+                } else {
+                    Ok(())
+                }
+            });
+            assert_eq!(
+                devices.workspaces[reopener]
+                    .sync_now(&remote)
+                    .unwrap()
+                    .recovery,
+                None
+            );
+        }
+        assert_eq!(
+            devices.workspaces[reopener]
+                .show_ticket(&ticket.reference)
+                .unwrap()
+                .status,
+            Status::Done,
+        );
+        assert_eq!(
+            devices.workspaces[reopener]
+                .ticket_history(&ticket.reference)
+                .unwrap()[0]
+                .origin
+                .is_some(),
+            legacy,
+        );
+        change_status(&mut devices.workspaces[reopener], Status::Todo);
+        let rollback_time = (clock - chrono::TimeDelta::hours(1)).to_rfc3339();
+        let db = fixture(reopener);
+        db.execute(
+            "UPDATE record_origins SET created_at = ?1 WHERE ticket_id = ?2 AND to_status = 'Todo'",
+            (&rollback_time, &ticket.id),
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE ticket_history SET timestamp = ?1 WHERE ticket_id = ?2 AND to_value = 'Todo'",
+            (&rollback_time, &ticket.id),
+        )
+        .unwrap();
+        drop(db);
+        let before = day.succ_opt().unwrap();
+        devices.sync(reopener);
+        devices.sync(finisher);
+        for (name, desk) in devices.names.iter().zip(&devices.workspaces) {
+            assert!(
+                desk.ticket_history(&ticket.reference)
+                    .unwrap()
+                    .iter()
+                    .any(|event| {
+                        event
+                            .origin
+                            .as_ref()
+                            .is_some_and(|origin| origin.id == complete)
+                    }),
+                "{name} did not receive the completion origin"
+            );
+            let past = desk.today_past(before, 0, 10).unwrap();
+            assert!(past.is_empty(), "{name}, {finisher}, {legacy}: {past:?}");
+        }
     }
 }
 

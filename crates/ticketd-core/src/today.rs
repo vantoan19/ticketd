@@ -91,6 +91,19 @@ pub(crate) const STORAGE: Storage = Storage {
                 ChangeToken::Moves,
             ).legacy_export_order(33)],
         },
+        Migration {
+            id: "today.status_predecessors",
+            requires: &["today.status_reconciliation"],
+            apply: |tx| {
+                tx.execute("ALTER TABLE record_origins ADD COLUMN today_predecessor TEXT", [])?;
+                Ok(())
+            },
+            tables: &[Table::exported(
+                "record_origins",
+                "id, kind, record_id, ticket_id, created_at, actor, device_label, checkout_label, channel, source_label, from_status, to_status, work_action, from_status_id, to_status_id, today_day, today_order, today_wall_day, today_predecessor",
+                ChangeToken::Moves,
+            ).legacy_export_order(33)],
+        },
         chat_starts::PENDING_MOVES,
         chat_starts::RETRY_REQUESTS,
         planning::MIGRATION,
@@ -1070,14 +1083,20 @@ pub(crate) fn record_ticket_status(
         let rollback = (wall_day < day).then(|| wall_day.to_string());
         // A peer may receive all of a day's origins without seeing each ticket snapshot.
         connection.execute(
-            "UPDATE record_origins SET today_day = ?2, today_wall_day = ?4, today_order = (
+            "WITH latest AS (
+                 SELECT number, origin_id FROM ticket_history WHERE ticket_id = ?1 AND kind = 'status'
+                 ORDER BY number DESC LIMIT 1
+             )
+             UPDATE record_origins SET today_day = ?2, today_wall_day = ?4, today_order = (
                  SELECT MIN(COALESCE(MAX(o.today_order), 0) + 1, ?3)
                  FROM record_origins o
                  WHERE o.kind = 'status' AND o.ticket_id = ?1 AND o.today_day = ?2
-             ) WHERE id = (
-                 SELECT origin_id FROM ticket_history WHERE ticket_id = ?1 AND kind = 'status'
-                 ORDER BY number DESC LIMIT 1
-             )",
+             ), today_predecessor = (
+                 SELECT h.origin_id FROM ticket_history h
+                 WHERE h.ticket_id = ?1 AND h.kind = 'status' AND h.number < (SELECT number FROM latest)
+                   AND h.from_value <> h.to_value AND (h.from_value = 'Done' OR h.to_value = 'Done')
+                 ORDER BY h.number DESC LIMIT 1
+             ) WHERE id = (SELECT origin_id FROM latest)",
             params![id, day.to_string(), u32::MAX, rollback],
         )?;
     }
@@ -1648,7 +1667,7 @@ impl Workspace {
             let transitions = "SELECT t.id, t.reference, t.title,
                      COALESCE(o.today_day, date(h.timestamp, 'localtime', '-4 hours')) AS day,
                      COALESCE(h.editing_agent, o.actor) AS agent, h.to_value AS status,
-                     julianday(h.timestamp) AS instant, h.origin_id, h.number, o.today_order
+                     julianday(h.timestamp) AS instant, h.origin_id, h.number, o.today_order, o.today_predecessor
                  FROM visible_ticket_history h JOIN tickets t ON t.id = h.ticket_id
                  LEFT JOIN record_origins o ON o.id = h.origin_id AND o.ticket_id = t.id
                  WHERE h.kind = 'status' AND h.from_value <> h.to_value AND t.trashed = 0
@@ -1663,11 +1682,16 @@ impl Workspace {
                              OVER (PARTITION BY id, day)
                      END AS order_instant
                      FROM transitions WHERE day < ?1
+                 ), superseded AS (
+                     SELECT DISTINCT id, day, today_predecessor
+                     FROM ordered WHERE today_predecessor IS NOT NULL
                  ), latest AS (
-                     SELECT *, row_number() OVER (
-                         PARTITION BY id, day ORDER BY order_instant DESC, today_order DESC, origin_id DESC, number DESC
+                     SELECT o.*, row_number() OVER (
+                         PARTITION BY o.id, o.day ORDER BY s.today_predecessor IS NOT NULL,
+                             o.order_instant DESC, o.today_order DESC, o.origin_id DESC, o.number DESC
                      ) AS position
-                     FROM ordered
+                     FROM ordered o LEFT JOIN superseded s ON s.id = o.id AND s.day = o.day
+                         AND s.today_predecessor = o.origin_id
                  ), completions AS (
                      SELECT * FROM latest WHERE position = 1 AND status = 'Done'
                  ), page AS (

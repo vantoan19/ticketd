@@ -989,6 +989,7 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
             ("today_day", Type::Text, false),
             ("today_order", Type::Count, false),
             ("today_wall_day", Type::Text, false),
+            ("today_predecessor", Type::Id, false),
         ],
         _ => &[],
     };
@@ -2979,11 +2980,11 @@ fn read_record_before_source_presentation(
         SyncKind::RecordOrigin => &[(
             "SELECT kind, record_id, ticket_id, created_at, actor, device_label, checkout_label,
                     channel, source_label, from_status, to_status, work_action, from_status_id, to_status_id,
-                    today_day, CAST(today_order AS TEXT), today_wall_day FROM record_origins WHERE id = ?1",
+                    today_day, CAST(today_order AS TEXT), today_wall_day, today_predecessor FROM record_origins WHERE id = ?1",
             &[
                 "record_kind", "record_id", "ticket_id", "created_at", "actor", "device_label",
                 "checkout_label", "channel", "source_label", "from_status", "to_status", "work_action",
-                "from_status_id", "to_status_id", "today_day", "today_order", "today_wall_day",
+                "from_status_id", "to_status_id", "today_day", "today_order", "today_wall_day", "today_predecessor",
             ],
         )],
         SyncKind::Document => &[(
@@ -4893,7 +4894,7 @@ review_decision: dismissed changed_at deferred_until
         assert_ne!(format_20, format_19);
         let format_22 = format_20.replace(
             "to_status_id\n",
-            "to_status_id today_day today_order today_wall_day\n",
+            "to_status_id today_day today_order today_wall_day today_predecessor\n",
         );
         assert_eq!(LATEST_FILE_FORMAT, 22);
         for (format, expected) in [
