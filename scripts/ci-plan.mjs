@@ -59,6 +59,11 @@ const rules = [
   { match: startsWith("apps/desktop/"), ...DESKTOP },
   // The design system builds on the frontend lane, without the desktop shell.
   { match: startsWith("apps/design-system/"), ...FRONTEND },
+  // The core importer runs the downloadable Sample Board MCP program.
+  {
+    match: startsWith("apps/docs/public/examples/plugins/sample-board/"),
+    ...ALL,
+  },
   // The website is an npm workspace; its tests and Pages check run in the frontend shards.
   { match: startsWith("apps/docs/"), ...FRONTEND },
   // The desktop opener permission test reads the bundled Linear shortcut URL.

@@ -383,3 +383,64 @@ fn explicit_shared_sign_in_keeps_the_original_key_until_its_last_owner_leaves() 
         .unwrap();
     assert!(fixture.keys.read(reference).is_err());
 }
+
+#[test]
+fn public_examples_import_into_workspace() {
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut examples = vec![(
+        repo.join("apps/docs/public/examples/plugins/sample-board"),
+        "docs".to_owned(),
+        "issue-73".to_owned(),
+        "Write the release notes".to_owned(),
+    )];
+    // An independently authored, offline folder can exercise the same import path.
+    if let Some(folder) = std::env::var_os("TICKETD_PLUGIN_IMPORT_FIXTURE") {
+        examples.push((
+            folder.into(),
+            std::env::var("TICKETD_PLUGIN_IMPORT_PLACE").unwrap(),
+            std::env::var("TICKETD_PLUGIN_IMPORT_ISSUE").unwrap(),
+            std::env::var("TICKETD_PLUGIN_IMPORT_TITLE").unwrap(),
+        ));
+    }
+
+    for (folder, place, locator, title) in examples {
+        let root = tempfile::tempdir().unwrap();
+        let registry = ExtensionRegistry::new(root.path().join("extensions"));
+        let plugins = registry.plugins();
+        let approved = plugins.add(plugins.prepare(&folder).unwrap()).unwrap();
+        let provider = &approved.folder.servers[0].tickets.as_ref().unwrap().id;
+        let keys = crate::keys::Keys::memory();
+        let engine = registry.engine().unwrap().using_keys(keys.clone());
+        let mut workspace =
+            Workspace::open_with_keys(&root.path().join("test.sqlite3"), keys).unwrap();
+
+        let added = workspace
+            .add_source_connection(
+                &engine,
+                provider,
+                None,
+                None,
+                &Map::from_iter([("places".into(), json!([place]))]),
+            )
+            .unwrap();
+        assert_eq!(added.preview.issues.len(), 1, "{provider}");
+        let first_refresh = workspace
+            .refresh_connection(&engine, &added.source.id, &RefreshOptions::default())
+            .unwrap();
+        assert_eq!(first_refresh.imported.len(), 1, "{provider}");
+        let second_refresh = workspace
+            .refresh_connection(&engine, &added.source.id, &RefreshOptions::default())
+            .unwrap();
+        assert!(second_refresh.imported.is_empty(), "{provider}");
+
+        let tickets = workspace.list_tickets().unwrap();
+        assert_eq!(tickets.len(), 1, "{provider}");
+        assert_eq!(tickets[0].title, title, "{provider}");
+        assert_eq!(
+            tickets[0].source.as_ref().unwrap().locator,
+            locator,
+            "{provider}"
+        );
+        registry.shutdown();
+    }
+}
