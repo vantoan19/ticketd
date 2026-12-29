@@ -44,9 +44,7 @@ test("a remembered choice is dated and can be taken back for one tool", async ()
       added,
     ]);
   render(<ConnectorPermissions connectorId="linear" />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Read", exact: true }),
-  );
+  fireEvent.click(await screen.findByRole("button", { name: "Read" }));
   expect(screen.getByText(/You chose Always allow in a Chat/)).toBeTruthy();
   expect(screen.getByText("New tool. Blocked until you choose.")).toBeTruthy();
 
