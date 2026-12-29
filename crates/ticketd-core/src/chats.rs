@@ -6077,6 +6077,10 @@ impl Workspace {
         message_id: &str,
     ) -> Result<(), Error> {
         self.chat_write(|connection| {
+            let chat = read_chat(connection, chat_id)?;
+            if chat.archived || chat.trashed {
+                return Err(invalid("the Chat no longer needs an answer"));
+            }
             let message = require_input(connection, chat_id, message_id)?;
             let attempt = message
                 .open_question()

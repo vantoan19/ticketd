@@ -4066,7 +4066,19 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
             status.word = "Usage limit reached".to_owned();
             status.label = status.word.clone();
             status.detail = None;
-            status.attention_turn = tracker.last_turn.as_ref().map(|turn| turn.id.clone());
+            status.attention_turn = tracker
+                .last_turn
+                .as_ref()
+                .filter(|turn| {
+                    matches!(
+                        TurnEnding::of(turn),
+                        Some(TurnEnding::Failed {
+                            kind: ProblemKind::QuotaExhausted,
+                            ..
+                        })
+                    )
+                })
+                .map(|turn| turn.id.clone());
         }
     }
     let interruption = match tracker.last_turn.as_ref().and_then(TurnEnding::of) {
