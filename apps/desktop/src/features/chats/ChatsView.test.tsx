@@ -4728,7 +4728,7 @@ test("while a turn runs its steps show as they start, and the working line only 
   ).toMatch(/^Working for \d/);
 });
 
-test("keeps interim commits and the current Step visible below a folded stretch", async () => {
+test("shows interim commits and a folded stretch before the current Step", async () => {
   await open(
     one({ id: "live-commit", title: "Limiter", activity: "working" }, [
       youSaid,
@@ -4773,10 +4773,10 @@ test("keeps interim commits and the current Step visible below a folded stretch"
   const current = log.getByRole("button", { name: "Running npm test" });
   expect(folded.getAttribute("aria-expanded")).toBe("false");
   expect(
-    folded.compareDocumentPosition(commit) & Node.DOCUMENT_POSITION_FOLLOWING,
+    commit.compareDocumentPosition(folded) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   expect(
-    commit.compareDocumentPosition(current) & Node.DOCUMENT_POSITION_FOLLOWING,
+    folded.compareDocumentPosition(current) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   expect(
     log.getByText("The limiter is in. Checking the boundary."),
