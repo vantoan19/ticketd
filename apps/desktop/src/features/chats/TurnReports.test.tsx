@@ -338,7 +338,7 @@ test("during a live turn, the changed files row waits until the turn ends", asyn
   expect(screen.queryByRole("button", { name: /1 file changed/ })).toBeNull();
 });
 
-test("the context count stays hidden in the composer below 80%, stays visible in Details, and shows from 80% with an amber dot", async () => {
+test("context stays visible in Details and gains a composer ring at 80%", async () => {
   const context = (used: number) => ({
     used,
     window: 200_000,
@@ -351,7 +351,7 @@ test("the context count stays hidden in the composer below 80%, stays visible in
       id: "c1",
       title: "Limiter",
       activity: "working",
-      context: context(124_000),
+      context: context(158_000),
     }),
     items: [you],
   });
@@ -367,17 +367,14 @@ test("the context count stays hidden in the composer below 80%, stays visible in
   const rail = await screen.findByRole("complementary", {
     name: "Chat details",
   });
-  expect(within(rail).getByText("124k / 200k")).toBeTruthy();
+  expect(within(rail).getByText("158k / 200k")).toBeTruthy();
 
-  // At 80%, appears before Stop with the amber/orange attention StatusDot.
+  // The ring first appears at 80%, before Stop.
   act(() => client.patch("c1", { context: context(160_000) }));
   const atEighty = await screen.findByRole("button", {
     name: "Context window: 80% used, 160k of 200k tokens",
   });
-  expect(atEighty.textContent).toBe("80% context");
-  expect(
-    atEighty.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
-  ).not.toBeNull();
+  expect(atEighty.textContent).toBe("");
   const stop = screen.getByRole("button", { name: "Stop" });
   expect(
     atEighty.compareDocumentPosition(stop) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -388,10 +385,6 @@ test("the context count stays hidden in the composer below 80%, stays visible in
   const count = await screen.findByRole("button", {
     name: "Context window: 82% used, 164k of 200k tokens",
   });
-  expect(count.textContent).toBe("82% context");
-  expect(
-    count.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
-  ).not.toBeNull();
   fireEvent.click(count);
   const popover = await screen.findByRole("dialog", { name: "Chat context" });
   const group = within(popover).getByRole("group", { name: "Context" });

@@ -683,10 +683,6 @@
   .chat-dock .chat-approval-content {
     max-height: 30vh;
   }
-
-  .chat-dock .chat-tray .chat-composer textarea {
-    min-height: 44px;
-  }
 }
 @media (max-width: 280px) and (max-height: 400px) and (pointer: coarse) {
   .chat-reading {
@@ -1471,9 +1467,23 @@ button.web-source-pill {
   gap: 0;
   padding: 0;
 }
+.chat-composer:has(> .chat-composer-row) {
+  container: message-composer / inline-size;
+}
 /* The mirror places record link underlines at the textarea's text positions. */
 .chat-composer :is(textarea, .chat-composer-mirror) {
   padding: 12px 16px 4px;
+}
+.chat-composer > .chat-composer-field :is(textarea, .chat-composer-mirror) {
+  min-height: 40px;
+  padding-block-end: 6px;
+}
+.floating-composer-pill
+  .chat-composer
+  > .chat-composer-field
+  :is(textarea, .chat-composer-mirror) {
+  min-height: 38px;
+  padding-block-end: 4px;
 }
 /* The mirror never stands taller than the box it mirrors. */
 .chat-composer .chat-composer-mirror {
@@ -1498,7 +1508,7 @@ button.web-source-pill {
   gap: 8px;
   max-height: 128px;
   margin: 0;
-  padding: 12px 12px 4px;
+  padding: 12px 16px 0;
   overflow-y: auto;
   scrollbar-width: thin;
 }
@@ -1571,8 +1581,7 @@ button.web-source-pill {
   white-space: nowrap;
 }
 .chat-composer-row {
-  min-height: 44px;
-  padding: 8px;
+  padding: 4px 8px 10px;
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
@@ -1583,8 +1592,8 @@ button.web-source-pill {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 4px;
-  margin-left: auto;
+  gap: 2px;
+  margin-inline-start: auto;
 }
 /* The model and permission triggers (#368): "✳ Medium ⌄" and "⊘ Full access ⌄",
    the model named only when the harness reports which one runs. */
@@ -1594,6 +1603,28 @@ button.web-source-pill {
   align-items: center;
   gap: 4px;
   min-width: 0;
+}
+.chat-composer-row > .chat-controls {
+  gap: 0;
+}
+.chat-composer-row > [data-recipient] {
+  min-width: 0;
+  flex-shrink: 1;
+}
+.chat-composer-row > [data-recipient] > svg:last-child,
+.chat-composer-row .chat-controls > [data-control] > .lucide-chevron-down {
+  display: none;
+}
+.chat-composer-row .chat-controls > [data-control] {
+  height: 28px;
+}
+.chat-composer-row .chat-controls .harness-mark {
+  width: 16px;
+  height: 16px;
+}
+.chat-composer-row .chat-controls [data-permission-mark] {
+  width: 16px;
+  height: 16px;
 }
 .chat-controls > [data-control="model"] {
   flex: 0 1 auto;
@@ -1621,20 +1652,19 @@ button.web-source-pill {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-@container (max-width: 280px) {
-  .chat-tray .chat-composer-row {
+@container message-composer (max-width: 320px) {
+  .chat-composer-row {
     flex-wrap: wrap;
-    padding: 8px 4px;
   }
 
-  .chat-tray .chat-composer-end {
+  .chat-composer-end {
     flex: 0 1 auto;
     flex-wrap: wrap;
     min-width: 0;
     justify-content: flex-end;
   }
 
-  .chat-tray .chat-controls > [data-control="model"] {
+  .chat-composer-row .chat-controls > [data-control="model"] {
     min-width: 28px;
   }
 }
@@ -1665,15 +1695,11 @@ button.web-source-pill {
   fill-opacity: 1;
 }
 .chat-composer-end .chat-stop-mark.chat-stop-mark {
-  width: 10px;
-  height: 10px;
+  width: 11px;
+  height: 11px;
 }
-/* As the composer narrows the controls give way in order: first, at 719px
-   (1280px laptop width with the sidebar and Chat list open), the effort's word
-   gives way to its bars ("✳ ▂▄▆ ⌄") so the model name stays readable; then,
-   at 510px, Permissions drops its label and keeps its shield, so one row holds
-   picker, Permissions, Stop and Queue/Send. The composer is measured by the
-   Chat tray (a query container) or, outside one, by its pane (data-width). */
+/* The effort's word yields first. Permissions and the recipient have their
+   own composer-width rules, since the other actions determine what fits. */
 [data-control] .effort-glyph {
   display: block;
   flex: none;
@@ -2127,51 +2153,59 @@ button.web-source-pill {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 2px;
 }
-.chat-send-tip {
-  display: inline-flex;
+/* The pointer path to alternate sending stays beside Queue. */
+.chat-send:has(> [aria-haspopup="menu"]) [data-send-mode] {
+  width: 25px;
+  padding-inline-start: 6px;
+  justify-content: flex-start;
 }
-.chat-send-tip [data-send-mode] {
-  gap: 8px;
-  padding-inline: 12px;
+.chat-send > [aria-haspopup="menu"] {
+  width: 22px;
 }
-.chat-send-tip [data-send-mode] > svg {
-  order: 1;
+.chat-send > [aria-haspopup="menu"] > svg {
+  width: 12px;
+  height: 12px;
 }
-/* Send and its caret are one split control. */
-.chat-send:has([aria-label="More ways to send"]) [type="submit"] {
-  border-start-end-radius: 0;
-  border-end-end-radius: 0;
+.chat-composer-row {
+  --permission-label-display: block;
+  --permission-mark-display: none;
 }
-.chat-send > [aria-label="More ways to send"] {
-  width: 28px;
-  margin-inline-start: -1px;
-  border-start-start-radius: 0;
-  border-end-start-radius: 0;
+.chat-composer-row .chat-permission-label {
+  display: var(--permission-label-display);
 }
-/* A narrowing composer folds its words before its controls. */
-@container (max-width: 510px) {
-  .chat-composer .chat-permission-label {
+.chat-composer-row .chat-controls [data-permission-mark] {
+  display: var(--permission-mark-display);
+}
+@container message-composer (max-width: 510px) {
+  .chat-composer-row:has(> [data-recipient]) {
+    --permission-label-display: none;
+    --permission-mark-display: block;
+  }
+}
+@container message-composer (max-width: 450px) {
+  .chat-composer-row:has(.chat-send) > [data-recipient] > .truncate {
     display: none;
   }
 }
-@container (max-width: 380px) {
-  .chat-composer .chat-composer-row,
-  .chat-composer :is(.chat-controls, .chat-composer-end) {
-    gap: 2px;
-  }
-  .chat-composer .chat-composer-row {
-    padding-inline: 6px;
-  }
-  .chat-composer .chat-controls > [data-control] {
-    gap: 4px;
-    padding-inline: 5px;
+@container message-composer (max-width: 420px) {
+  .chat-composer-row[data-queue] {
+    --permission-label-display: none;
+    --permission-mark-display: block;
   }
 }
-@container (max-width: 328px) {
-  .chat-composer .chat-controls > [data-control="model"] .chat-control-label {
+@container message-composer (max-width: 400px) {
+  .chat-composer-row:has(> [data-recipient]):has(.chat-send)
+    .chat-controls
+    > [data-control="model"]
+    > .effort-glyph {
     display: none;
+  }
+}
+@container message-composer (max-width: 370px) {
+  .chat-composer-row {
+    --permission-label-display: none;
+    --permission-mark-display: block;
   }
 }
 .chat-send-item {
@@ -2664,9 +2698,9 @@ button.web-source-pill {
 .chat-queue[data-single] {
   flex-direction: row;
   align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 4px 12px 4px 16px;
+  gap: 10px;
+  min-height: 40px;
+  padding: 5px 8px 5px 16px;
 }
 .chat-queue[data-single] .chat-queue-head {
   flex: none;
@@ -2810,8 +2844,8 @@ button.web-source-pill {
     flex-basis: 100%;
   }
 }
-.chat-new .chat-composer textarea {
-  min-height: 76px;
+.chat-new .chat-composer-field :is(textarea, .chat-composer-mirror) {
+  min-height: 74px;
 }
 .chat-new-usage-row
   > [data-slot="button"][data-size="icon-compact"]:first-child {
@@ -2825,20 +2859,6 @@ button.web-source-pill {
 @media (max-height: 620px) {
   .chat-new {
     padding-top: 36px;
-  }
-}
-@media (max-width: 400px) {
-  .chat-new .chat-composer-row,
-  .chat-new .chat-composer-end {
-    flex-wrap: wrap;
-  }
-  .chat-new .chat-composer-row {
-    padding-block: 8px;
-  }
-  .chat-new .chat-composer-end {
-    flex: 0 1 auto;
-    min-width: 0;
-    justify-content: flex-end;
   }
 }
 /* Folder choices show the name, its path and a check on the current choice. */
@@ -4227,14 +4247,12 @@ button.web-source-pill {
 .floating-composer-pill {
   display: flex;
   flex-direction: column;
-  gap: 6px;
   width: 100%;
   max-width: 520px;
 }
 
 /* Floating, the pill carries the one edge and shadow; the composer inside is bare. */
 .inspect-floating-dock .floating-composer-pill {
-  padding-bottom: 8px;
   box-shadow: var(--shadow-menu);
 }
 .inspect-floating-dock .floating-composer-pill .chat-composer {
