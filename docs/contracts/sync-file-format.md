@@ -529,7 +529,12 @@ Every payload a version names is stored in `attachments/` under its payload ID b
 | `name` | Required, not blank.                                                                                       |
 | `type` | Required: `text`, `number`, `date`, `link`, `checkbox`, `single`, `multiple` or `agent`; it never changes. |
 
-Field definitions use format 1. Placement files carry ownership separately. There is no text after the header.
+Field definitions use format 1 until promotion from a Project to the Workspace.
+After promotion, the definition and its options use format 21 with
+`workspace_protected: true`. This prevents an older Project editor from
+overwriting a shared definition. If a legacy edit arrives while promotion is
+being published, keep the protected definition and send the edit to review.
+Placement files carry ownership separately. There is no text after the header.
 
 ### Field option
 
@@ -543,7 +548,9 @@ One option of a choice field. Every Project that uses the field shares it.
 | `position` | A whole number in quotes; lower comes first.                                          |
 | `trashed`  | Whether it was deleted. Tickets keep its GUID, so restoring it brings the value back. |
 
-An option may arrive after a ticket that uses it; the value waits. There is no text after the header, and these files say format 1.
+An option can arrive after a ticket that uses it. The value waits. Options use
+format 1 unless protected by promotion as described above. There is no text
+after the header.
 
 ### Project field
 
