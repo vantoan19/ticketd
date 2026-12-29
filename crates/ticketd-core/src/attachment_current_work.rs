@@ -178,16 +178,15 @@ impl Workspace {
     /// Stills and reads ahead use the preview reads without calling this method.
     pub fn record_attachment_open(&mut self, workspace: &str, id: &str) -> Result<String, Error> {
         self.connection
-            .query_row(
+            .prepare_cached(
                 "INSERT INTO attachment_opens (attachment_id, last_opened_at)
                  SELECT a.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                  FROM attachments a JOIN attachment_workspace w ON w.singleton = 1
                  WHERE a.id = ?1 AND w.id = ?2 AND a.purge_state = 'retained'
                  ON CONFLICT(attachment_id) DO UPDATE SET last_opened_at = excluded.last_opened_at
                  RETURNING last_opened_at",
-                params![id, workspace],
-                |row| row.get(0),
-            )
+            )?
+            .query_row(params![id, workspace], |row| row.get(0))
             .optional()?
             .ok_or_else(|| {
                 Error::Attachment("this file is no longer available in this workspace".into())
@@ -207,14 +206,15 @@ impl Workspace {
                 "a PDF must have at least one page".into(),
             ));
         }
-        self.connection.execute(
-            "INSERT INTO attachment_pdf_pages (attachment_id, pages)
-             SELECT a.id, ?3 FROM attachments a JOIN attachment_workspace w ON w.singleton = 1
-             WHERE a.id = ?1 AND w.id = ?2 AND a.purge_state = 'retained'
-               AND a.kind = 'local_snapshot' AND attachment_browse_type(a.original_filename) = 'pdfs'
-             ON CONFLICT(attachment_id) DO NOTHING",
-            params![id, workspace, pages],
-        )?;
+        self.connection
+            .prepare_cached(
+                "INSERT INTO attachment_pdf_pages (attachment_id, pages)
+                 SELECT a.id, ?3 FROM attachments a JOIN attachment_workspace w ON w.singleton = 1
+                 WHERE a.id = ?1 AND w.id = ?2 AND a.purge_state = 'retained'
+                   AND a.kind = 'local_snapshot' AND attachment_browse_type(a.original_filename) = 'pdfs'
+                 ON CONFLICT(attachment_id) DO NOTHING",
+            )?
+            .execute(params![id, workspace, pages])?;
         Ok(())
     }
 
@@ -353,14 +353,14 @@ impl Workspace {
         let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
         let classified = classified(&tags);
         let usage = usage();
-        let mut statement = self.connection.prepare(&format!(
+        let mut statement = self.connection.prepare_cached(&format!(
             "WITH {classified}, totals AS (
                 SELECT count(*) FILTER (WHERE bucket = 'current') AS current_count,
                        count(*) FILTER (WHERE bucket = 'finished') AS finished_count,
                        count(*) FILTER (WHERE bucket = 'unused') AS unused_count,
                        coalesce(sum(a.size_bytes) FILTER (WHERE bucket = 'unused'), 0) AS unused_size
                 FROM classified_work w JOIN attachments a ON a.id = w.attachment_id
-             ), shown AS (
+             ), shown AS MATERIALIZED (
                 SELECT w.*,
                        row_number() OVER (PARTITION BY w.priority, w.source_id ORDER BY w.attachment_id) AS source_row,
                        count(*) OVER (PARTITION BY w.priority, w.source_id) AS source_count
@@ -460,7 +460,7 @@ impl Workspace {
         let usage = usage();
         // A file appears at most once: its name takes precedence over its ticket,
         // and its ticket takes precedence over its Plan. Rank a whole stack by its newest file.
-        let mut statement = self.connection.prepare(&format!(
+        let mut statement = self.connection.prepare_cached(&format!(
             "WITH {USED_ATTACHMENTS}, matching_tickets(id) AS (
                 SELECT id FROM tickets
                 WHERE trashed = 0
@@ -496,7 +496,7 @@ impl Workspace {
                 JOIN documents d ON d.id = pd.document_id AND d.trashed = 0
                 JOIN embedded_attachments e ON e.source_id = d.id
                 WHERE e.attachment_id IS NOT NULL
-             ), attachment_ids AS (
+             ), attachment_ids AS MATERIALIZED (
                 SELECT a.id FROM attachments a
                 WHERE a.id IN (SELECT id FROM candidate_ids)
                   AND ((?2 = 'quarantined' AND quarantined = 1 AND purge_state <> 'purged')
@@ -535,7 +535,7 @@ impl Workspace {
                 SELECT count(*) FILTER (WHERE name_match) AS names_count,
                        count(*) FILTER (WHERE NOT name_match) AS work_count
                 FROM ranked_entries
-             ), shown AS (
+             ), shown AS MATERIALIZED (
                 SELECT m.*, h.ticket_id, h.document_id, h.reference, h.title, h.status, h.project_status,
                        h.plan_id, h.plan_name, h.plan_archived, h.spec,
                        h.priority, h.source_order, h.reference_order, h.source_id, h.source_uri,
@@ -701,11 +701,11 @@ impl Workspace {
         };
         let homes = home_ctes();
         let usage = usage();
-        let mut statement = self.connection.prepare(&format!(
-            "WITH attachment_ids AS (
+        let mut statement = self.connection.prepare_cached(&format!(
+            "WITH attachment_ids AS MATERIALIZED (
                 SELECT a.id FROM ({candidates}) c CROSS JOIN attachments a ON a.id = c.id
                 WHERE a.quarantined = 0 AND a.purge_state = 'retained'
-             ), {homes}, shown AS (
+             ), {homes}, shown AS MATERIALIZED (
                 SELECT w.*,
                        row_number() OVER (PARTITION BY w.priority, w.source_id ORDER BY w.attachment_id) AS source_row,
                        count(*) OVER (PARTITION BY w.priority, w.source_id) AS source_count
@@ -816,7 +816,7 @@ impl Workspace {
             ];
             let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
             let mut statement = self.connection.prepare_cached(&format!(
-                "WITH shown AS (
+                "WITH shown AS MATERIALIZED (
                     SELECT a.id AS attachment_id
                     FROM attachments a
                     WHERE a.quarantined = 0 AND a.purge_state = 'retained'
@@ -870,7 +870,7 @@ impl Workspace {
             let heading = crate::documents::HEADING;
             let shown = crate::statuses::ref_sql("t");
             let mut statement = self.connection.prepare_cached(&format!(
-                "WITH attachment_ids AS (
+                "WITH attachment_ids AS MATERIALIZED (
                      SELECT id FROM attachments a WHERE quarantined = 0 AND purge_state = 'retained'
                        AND NOT EXISTS (SELECT 1 FROM active_attachment_merges m WHERE m.source_id = a.id)
                        AND (?1 = 'all' OR attachment_browse_type(original_filename) = ?1){tags}
@@ -895,7 +895,7 @@ impl Workspace {
                          SELECT 1 {linked_tickets}
                          WHERE t.trashed = 0 AND t.status IN ({OPEN_TICKET_STATUSES})
                      )
-                 ), shown AS (
+                 ), shown AS MATERIALIZED (
                      SELECT h.attachment_id, h.ticket_id, h.document_id
                      FROM keyed_homes h
                      JOIN attachments a ON a.id = h.attachment_id
@@ -942,7 +942,7 @@ impl Workspace {
         let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
         let classified = classified(&tags);
         let mut statement = self.connection.prepare_cached(&format!(
-            "WITH {classified}, shown AS (
+            "WITH {classified}, shown AS MATERIALIZED (
                 SELECT w.*
                 FROM classified_work w JOIN attachments a ON a.id = w.attachment_id
                 WHERE bucket = ?2 ORDER BY a.added_at DESC, a.rowid DESC LIMIT ?3 OFFSET ?4
@@ -975,7 +975,7 @@ pub(crate) fn classified(tags: &str) -> String {
     let homes = home_ctes();
     let linked_tickets = document_linked_tickets_from("hd.document_id", "t");
     format!(
-        "attachment_ids AS (
+        "attachment_ids AS MATERIALIZED (
              SELECT id FROM attachments a WHERE quarantined = 0 AND purge_state = 'retained'
               AND NOT EXISTS (SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id)
                AND (?1 = 'all' OR attachment_browse_type(original_filename) = ?1){tags}

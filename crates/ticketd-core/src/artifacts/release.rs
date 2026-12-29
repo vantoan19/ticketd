@@ -10,16 +10,20 @@
 //! Releasing deletes no bytes here or in sync storage. It ends the version's hold, and
 //! ordinary File expiry, quarantine and purge treat the contents as they treat any other.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{ArtifactMember, invalid, json_column, read_artifact, read_version};
+use super::{
+    ArtifactMember, invalid, json_column, read_all_versions, read_artifact, read_attachments_by_id,
+    read_version,
+};
 use crate::{
-    AttachmentPurgeState, Error, RecordOrigin, Workspace, artifact_heads, artifact_links,
-    attachment_retention, attachment_revisions, attachments, backup,
+    Attachment, AttachmentKind, AttachmentProtectionSummary, AttachmentPurgeState, Error,
+    RecordOrigin, Workspace, artifact_heads, artifact_links, attachment_retention,
+    attachment_revisions, attachments, backup,
     format::{ChangeToken::Moves, Table, named::Migration},
     provenance,
     sync::{RecordKind, capture},
@@ -208,15 +212,59 @@ pub struct ArtifactReleaseOutcome {
     pub refused: Vec<ArtifactVersionCleanup>,
 }
 
+const IS_RELEASED_SQL: &str = "SELECT EXISTS(
+    SELECT 1 FROM artifact_releases r
+    WHERE r.version_id = ?1
+      AND NOT EXISTS(SELECT 1 FROM artifacts a
+          WHERE a.id = r.artifact_id AND a.current_version_id = r.version_id)
+      AND NOT EXISTS(SELECT 1 FROM artifact_contenders c
+          WHERE c.artifact_id = r.artifact_id AND c.version_id = r.version_id)
+      AND NOT EXISTS(SELECT 1 FROM artifact_acceptances x
+          WHERE x.version_id = r.version_id)
+      AND NOT EXISTS(SELECT 1 FROM artifact_references p
+          WHERE p.artifact_id = r.artifact_id AND p.version_id = r.version_id)
+      AND NOT EXISTS(SELECT 1 FROM discussions d
+          JOIN discussion_file_anchors f ON f.discussion_id = d.id
+          WHERE d.source_kind = 'artifact' AND d.source_id = r.artifact_id
+              AND r.version_id IN (json_extract(f.pinned, '$.artifact.version_id'),
+                  json_extract(f.original, '$.artifact.version_id')))
+)";
+
+const IS_RELEASED_BEFORE_DISCUSSIONS_SQL: &str = "SELECT EXISTS(
+    SELECT 1 FROM artifact_releases r
+    WHERE r.version_id = ?1
+      AND NOT EXISTS(SELECT 1 FROM artifacts a
+          WHERE a.id = r.artifact_id AND a.current_version_id = r.version_id)
+      AND NOT EXISTS(SELECT 1 FROM artifact_contenders c
+          WHERE c.artifact_id = r.artifact_id AND c.version_id = r.version_id)
+      AND NOT EXISTS(SELECT 1 FROM artifact_acceptances x
+          WHERE x.version_id = r.version_id)
+      AND NOT EXISTS(SELECT 1 FROM artifact_references p
+          WHERE p.artifact_id = r.artifact_id AND p.version_id = r.version_id)
+)";
+
 pub(super) fn is_released(connection: &Connection, version_id: &str) -> Result<bool, Error> {
-    let Some(released) = released_versions_in(connection)? else {
-        return Ok(false);
-    };
-    Ok(
-        connection.query_row(&format!("SELECT ?1 IN ({released})"), [version_id], |row| {
-            row.get(0)
-        })?,
-    )
+    match connection.prepare_cached(IS_RELEASED_SQL) {
+        Ok(mut stmt) => Ok(stmt.query_row([version_id], |row| row.get(0))?),
+        Err(
+            rusqlite::Error::SqlInputError {
+                msg: ref message, ..
+            }
+            | rusqlite::Error::SqliteFailure(_, Some(ref message)),
+        ) if message.contains("no such table") => {
+            match connection.prepare_cached(IS_RELEASED_BEFORE_DISCUSSIONS_SQL) {
+                Ok(mut stmt) => Ok(stmt.query_row([version_id], |row| row.get(0))?),
+                Err(
+                    rusqlite::Error::SqlInputError {
+                        msg: ref message, ..
+                    }
+                    | rusqlite::Error::SqliteFailure(_, Some(ref message)),
+                ) if message.contains("no such table") => Ok(false),
+                Err(error) => Err(error.into()),
+            }
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// Refuse to take up a released version, inside or outside a write.
@@ -258,131 +306,200 @@ pub(super) fn releases(
     Ok(found)
 }
 
-/// The protections a version has in its own right, whatever it shares with others.
-fn held_by(
-    connection: &Connection,
-    artifact_id: &str,
-    version_id: &str,
-    drafts: &BTreeSet<(String, String)>,
-) -> Result<Vec<ArtifactProtection>, Error> {
-    use ArtifactProtectionCode as Code;
-    let mut reasons = Vec::new();
-    let heads = artifact_heads::heads(connection, artifact_id)?;
-    if heads.contenders.iter().any(|id| id == version_id) {
-        reasons.push(reason(
-            Code::Contender,
-            "competes to be current; choose a version first",
-        ));
-    } else if heads.resting == version_id {
-        reasons.push(if heads.contenders.is_empty() {
-            reason(Code::Current, "is the current version")
-        } else {
-            reason(
-                Code::SharedBase,
-                "is what the competing versions share; choose a version first",
-            )
-        });
-    }
-    let accepted: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM artifact_acceptances WHERE version_id = ?1)",
-        [version_id],
-        |row| row.get(0),
-    )?;
-    if accepted {
-        reasons.push(reason(Code::Accepted, "was accepted"));
-    }
-    let owners = artifact_links::pinned_by(connection, artifact_id, version_id)?;
-    if !owners.is_empty() {
-        reasons.push(reason(
-            Code::Pinned,
-            format!("is pinned by {}", owners.join(", ")),
-        ));
-    }
-    let discussed: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM discussions d
-             JOIN discussion_file_anchors f ON f.discussion_id = d.id
-             WHERE d.source_kind = 'artifact' AND d.source_id = ?1
-                 AND ?2 IN (json_extract(f.pinned, '$.artifact.version_id'),
-                     json_extract(f.original, '$.artifact.version_id')))",
-        [artifact_id, version_id],
-        |row| row.get(0),
-    )?;
-    if discussed {
-        reasons.push(reason(Code::Discussed, "has a discussion"));
-    }
-    if drafts.contains(&(artifact_id.to_owned(), version_id.to_owned())) {
-        reasons.push(reason(
-            Code::Draft,
-            "is linked from a recoverable draft on this computer",
-        ));
-    }
-    Ok(reasons)
+struct HoldersContext {
+    attachments: HashMap<String, Attachment>,
+    /// Per `file_id`: `(payload_id, filename, label)` rows from `attachment_revisions`.
+    revisions: HashMap<String, Vec<(String, String, Option<String>)>>,
+    /// Per `file_id`: `(payload_id, version_id, label)` for retained artifact versions, ordered by `(v.number, v.id)`.
+    artifact_holders: HashMap<String, Vec<(String, String, String)>>,
+    protections: HashMap<String, AttachmentProtectionSummary>,
 }
 
-/// What besides these versions holds a member's contents: other retained versions of any
-/// Artifact, and what protects the File or keeps that revision of it. `None` once the
-/// File's bytes are purged.
-fn holders(
-    connection: &Connection,
-    released: &BTreeSet<&str>,
-    member: &ArtifactMember,
-) -> Result<Option<Vec<String>>, Error> {
-    let file = attachments::read_attachment(connection, &member.file_id)?;
-    if file.purge_state != AttachmentPurgeState::Retained {
-        return Ok(None);
-    }
-    let revisions: Vec<_> = attachment_revisions::history(connection, &file)?
-        .into_iter()
-        .filter(|revision| revision.payload_id == member.payload_id)
-        .collect();
-    let current = revisions.iter().any(|revision| revision.entry.current);
-    let mut held_by = Vec::new();
-    // Any hold on a File keeps its current contents; an older revision needs its own.
-    let others = connection
-        .prepare_cached(concat!(
-            "SELECT DISTINCT v.number, v.id, a.title FROM artifact_members m
-             JOIN artifact_versions v ON v.id = m.version_id
-             JOIN artifacts a ON a.id = v.artifact_id
-             WHERE m.attachment_id = ?1 AND (?2 OR m.payload_id = ?3)
-                 AND v.id NOT IN (",
-            released_versions!(),
-            ") ORDER BY v.number, v.id"
-        ))?
-        .query_map(params![member.file_id, current, member.payload_id], |row| {
-            let version: String = row.get(1)?;
-            let text = format!(
-                "version {} of '{}' ({version})",
-                row.get::<_, u32>(0)?,
-                row.get::<_, String>(2)?,
-            );
-            Ok((version, text))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    held_by.extend(
-        others
+impl HoldersContext {
+    fn load(connection: &Connection, members: &[&ArtifactMember]) -> Result<Self, Error> {
+        let file_ids: Vec<&str> = members
+            .iter()
+            .map(|member| member.file_id.as_str())
+            .collect::<BTreeSet<_>>()
             .into_iter()
-            .filter(|(version, _)| !released.contains(version.as_str()))
-            .map(|(_, text)| text),
-    );
-    if current {
-        held_by.extend(
-            attachment_retention::read_protection_summary(connection, &file)?
-                .protections
-                .into_iter()
-                // Versions are listed above, and this one's own hold is what ends.
-                .filter(|protection| protection.kind != "artifact_member")
-                .map(|protection| {
-                    format!("{} {}", protection.kind.replace('_', " "), protection.owner)
-                }),
-        );
+            .collect();
+        if file_ids.is_empty() {
+            return Ok(Self {
+                attachments: HashMap::new(),
+                revisions: HashMap::new(),
+                artifact_holders: HashMap::new(),
+                protections: HashMap::new(),
+            });
+        }
+        let mut attachments = read_attachments_by_id(connection, &file_ids)?;
+        // Preserve exact `read_attachment` errors for any missing file ID.
+        for id in &file_ids {
+            if !attachments.contains_key(*id) {
+                let file = attachments::read_attachment(connection, id)?;
+                attachments.insert(file.id.clone(), file);
+            }
+        }
+        let retained_ids: Vec<&str> = attachments
+            .values()
+            .filter(|file| file.purge_state == AttachmentPurgeState::Retained)
+            .map(|file| file.id.as_str())
+            .collect();
+        if retained_ids.is_empty() {
+            return Ok(Self {
+                attachments,
+                revisions: HashMap::new(),
+                artifact_holders: HashMap::new(),
+                protections: HashMap::new(),
+            });
+        }
+        let ids_json = serde_json::to_string(&retained_ids)?;
+        let mut revisions = HashMap::<String, Vec<(String, String, Option<String>)>>::new();
+        {
+            let mut stmt = connection.prepare_cached(
+                "SELECT attachment_id, payload_id, filename, label
+                 FROM attachment_revisions
+                 WHERE attachment_id IN (SELECT DISTINCT value FROM json_each(?1))",
+            )?;
+            let mut rows = stmt.query([&ids_json])?;
+            while let Some(row) = rows.next()? {
+                revisions.entry(row.get(0)?).or_default().push((
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                ));
+            }
+        }
+        let mut artifact_holders = HashMap::<String, Vec<(String, String, String)>>::new();
+        {
+            let mut stmt = connection.prepare_cached(concat!(
+                "SELECT DISTINCT m.attachment_id, m.payload_id, v.number, v.id, a.title
+                 FROM artifact_members m
+                 JOIN artifact_versions v ON v.id = m.version_id
+                 JOIN artifacts a ON a.id = v.artifact_id
+                 WHERE m.attachment_id IN (SELECT DISTINCT value FROM json_each(?1))
+                   AND v.id NOT IN (",
+                released_versions!(),
+                ") ORDER BY v.number, v.id"
+            ))?;
+            let mut rows = stmt.query([&ids_json])?;
+            while let Some(row) = rows.next()? {
+                let file_id: String = row.get(0)?;
+                let payload_id: String = row.get(1)?;
+                let number: u32 = row.get(2)?;
+                let version_id: String = row.get(3)?;
+                let title: String = row.get(4)?;
+                let text = format!("version {number} of '{title}' ({version_id})");
+                artifact_holders
+                    .entry(file_id)
+                    .or_default()
+                    .push((payload_id, version_id, text));
+            }
+        }
+        let mut current_files = Vec::new();
+        let mut seen_current = HashSet::<&str>::new();
+        for member in members {
+            let Some(file) = attachments.get(&member.file_id) else {
+                continue;
+            };
+            if file.purge_state != AttachmentPurgeState::Retained {
+                continue;
+            }
+            if Self::is_current_payload(file, revisions.get(&file.id), &member.payload_id)
+                && seen_current.insert(file.id.as_str())
+            {
+                current_files.push(file.clone());
+            }
+        }
+        let protections =
+            attachment_retention::read_protection_summaries(connection, &current_files)?;
+        Ok(Self {
+            attachments,
+            revisions,
+            artifact_holders,
+            protections,
+        })
     }
-    if revisions
-        .iter()
-        .any(|revision| revision.entry.label.is_some())
-    {
-        held_by.push("a kept revision of the File".into());
+
+    fn is_current_payload(
+        file: &Attachment,
+        revs: Option<&Vec<(String, String, Option<String>)>>,
+        payload_id: &str,
+    ) -> bool {
+        if file.kind != AttachmentKind::LocalSnapshot {
+            return false;
+        }
+        match revs {
+            Some(rows) if !rows.is_empty() => rows.iter().any(|(rev_payload, filename, _)| {
+                rev_payload == payload_id
+                    && format!(
+                        "{}/bytes/{filename}",
+                        attachment_revisions::payload_directory(&file.id, rev_payload)
+                    ) == file.locator
+            }),
+            _ => {
+                payload_id == file.id
+                    && format!(
+                        "{}/bytes/{}",
+                        attachment_revisions::payload_directory(&file.id, &file.id),
+                        file.original_filename
+                    ) == file.locator
+            }
+        }
     }
-    Ok(Some(held_by))
+
+    fn has_kept_label(
+        file: &Attachment,
+        revs: Option<&Vec<(String, String, Option<String>)>>,
+        payload_id: &str,
+    ) -> bool {
+        if file.kind != AttachmentKind::LocalSnapshot {
+            return false;
+        }
+        revs.is_some_and(|rows| {
+            rows.iter()
+                .any(|(rev_payload, _, label)| rev_payload == payload_id && label.is_some())
+        })
+    }
+
+    /// What besides these versions holds a member's contents: other retained versions of any
+    /// Artifact, and what protects the File or keeps that revision of it. `None` once the
+    /// File's bytes are purged.
+    fn holders(&self, released: &BTreeSet<&str>, member: &ArtifactMember) -> Option<Vec<String>> {
+        let file = self.attachments.get(&member.file_id)?;
+        if file.purge_state != AttachmentPurgeState::Retained {
+            return None;
+        }
+        let revs = self.revisions.get(&file.id);
+        let current = Self::is_current_payload(file, revs, &member.payload_id);
+        let mut held_by = Vec::new();
+        if let Some(others) = self.artifact_holders.get(&file.id) {
+            let mut seen_versions = HashSet::<&str>::new();
+            for (payload_id, version_id, text) in others {
+                if (current || payload_id == &member.payload_id)
+                    && !released.contains(version_id.as_str())
+                    && seen_versions.insert(version_id.as_str())
+                {
+                    held_by.push(text.clone());
+                }
+            }
+        }
+        if current && let Some(summary) = self.protections.get(&file.id) {
+            held_by.extend(
+                summary
+                    .protections
+                    .iter()
+                    // Versions are listed above, and this one's own hold is what ends.
+                    .filter(|protection| protection.kind != "artifact_member")
+                    .map(|protection| {
+                        format!("{} {}", protection.kind.replace('_', " "), protection.owner)
+                    }),
+            );
+        }
+        if Self::has_kept_label(file, revs, &member.payload_id) {
+            held_by.push("a kept revision of the File".into());
+        }
+        Some(held_by)
+    }
 }
 
 /// The cleanup view of an Artifact.
@@ -391,43 +508,123 @@ fn survey(connection: &Connection, artifact_id: &str) -> Result<ArtifactCleanup,
     read_artifact(connection, artifact_id, None)?;
     let drafts = artifact_links::draft_pins(connection)?;
     let released = releases(connection, artifact_id)?;
-    let ids: Vec<String> = connection
-        .prepare_cached("SELECT id FROM artifact_versions WHERE artifact_id = ?1 ORDER BY rowid")?
+    let all_versions = read_all_versions(connection, artifact_id)?;
+    let heads = artifact_heads::heads(connection, artifact_id)?;
+    let accepted_versions: HashSet<String> = connection
+        .prepare_cached(
+            "SELECT DISTINCT a.version_id FROM artifact_acceptances a
+             JOIN artifact_versions v ON v.id = a.version_id
+             WHERE v.artifact_id = ?1",
+        )?
         .query_map([artifact_id], |row| row.get(0))?
         .collect::<Result<_, _>>()?;
-    let mut versions = Vec::with_capacity(ids.len());
-    for id in ids {
-        let version = read_version(connection, artifact_id, &id)?;
-        let mut kept = Vec::new();
-        let mut reclaimable = Vec::new();
-        let (status, reasons) = if let Some(release) = released.get(&id) {
+    let pinned_versions: HashSet<String> = connection
+        .prepare_cached(
+            "SELECT DISTINCT version_id FROM artifact_references
+             WHERE artifact_id = ?1 AND version_id <> ''",
+        )?
+        .query_map([artifact_id], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut discussed_versions = HashSet::<String>::new();
+    {
+        let mut stmt = connection.prepare_cached(
+            "SELECT json_extract(f.pinned, '$.artifact.version_id'),
+                    json_extract(f.original, '$.artifact.version_id')
+             FROM discussions d
+             JOIN discussion_file_anchors f ON f.discussion_id = d.id
+             WHERE d.source_kind = 'artifact' AND d.source_id = ?1",
+        )?;
+        let mut rows = stmt.query([artifact_id])?;
+        while let Some(row) = rows.next()? {
+            if let Some(pinned) = row.get::<_, Option<String>>(0)? {
+                discussed_versions.insert(pinned);
+            }
+            if let Some(original) = row.get::<_, Option<String>>(1)? {
+                discussed_versions.insert(original);
+            }
+        }
+    }
+
+    let mut classified = Vec::with_capacity(all_versions.len());
+    let mut eligible_members = Vec::<&ArtifactMember>::new();
+    for version in &all_versions {
+        let id = &version.id;
+        let (status, reasons) = if let Some(release) = released.get(id) {
             let message = format!("was released by {} at {}", release.by, release.at);
             (
                 ArtifactCleanupStatus::Released,
                 vec![reason(Code::Released, message)],
             )
         } else {
-            let reasons = held_by(connection, artifact_id, &id, &drafts)?;
-            if reasons.is_empty() {
-                for member in &version.members {
-                    match holders(connection, &BTreeSet::from([id.as_str()]), member)? {
-                        Some(held_by) if held_by.is_empty() => {
-                            reclaimable.push(member.name.clone());
-                        }
-                        Some(held_by) => kept.push(ArtifactKeptMember {
-                            member: member.name.clone(),
-                            held_by,
-                        }),
-                        None => {}
-                    }
+            let mut reasons = Vec::new();
+            if heads.contenders.iter().any(|contender| contender == id) {
+                reasons.push(reason(
+                    Code::Contender,
+                    "competes to be current; choose a version first",
+                ));
+            } else if heads.resting == *id {
+                reasons.push(if heads.contenders.is_empty() {
+                    reason(Code::Current, "is the current version")
+                } else {
+                    reason(
+                        Code::SharedBase,
+                        "is what the competing versions share; choose a version first",
+                    )
+                });
+            }
+            if accepted_versions.contains(id) {
+                reasons.push(reason(Code::Accepted, "was accepted"));
+            }
+            if pinned_versions.contains(id) {
+                let owners = artifact_links::pinned_by(connection, artifact_id, id)?;
+                if !owners.is_empty() {
+                    reasons.push(reason(
+                        Code::Pinned,
+                        format!("is pinned by {}", owners.join(", ")),
+                    ));
                 }
+            }
+            if discussed_versions.contains(id) {
+                reasons.push(reason(Code::Discussed, "has a discussion"));
+            }
+            if drafts.contains(&(artifact_id.to_owned(), id.clone())) {
+                reasons.push(reason(
+                    Code::Draft,
+                    "is linked from a recoverable draft on this computer",
+                ));
+            }
+            if reasons.is_empty() {
+                eligible_members.extend(version.members.iter());
                 (ArtifactCleanupStatus::Eligible, reasons)
             } else {
                 (ArtifactCleanupStatus::Protected, reasons)
             }
         };
+        classified.push((status, reasons));
+    }
+
+    let holders_ctx = HoldersContext::load(connection, &eligible_members)?;
+    let mut versions = Vec::with_capacity(all_versions.len());
+    for (version, (status, reasons)) in all_versions.into_iter().zip(classified) {
+        let mut kept = Vec::new();
+        let mut reclaimable = Vec::new();
+        if status == ArtifactCleanupStatus::Eligible {
+            let single = BTreeSet::from([version.id.as_str()]);
+            for member in &version.members {
+                match holders_ctx.holders(&single, member) {
+                    Some(held_by) if held_by.is_empty() => {
+                        reclaimable.push(member.name.clone());
+                    }
+                    Some(held_by) => kept.push(ArtifactKeptMember {
+                        member: member.name.clone(),
+                        held_by,
+                    }),
+                    None => {}
+                }
+            }
+        }
         versions.push(ArtifactVersionCleanup {
-            version_id: id,
+            version_id: version.id,
             number: version.number,
             status,
             reasons,
@@ -456,16 +653,41 @@ impl Workspace {
         version_ids: &[String],
     ) -> Result<u64, Error> {
         let selected: BTreeSet<&str> = version_ids.iter().map(String::as_str).collect();
+        if selected.is_empty() {
+            return Ok(0);
+        }
         crate::read_scope::run(&self.connection, |tx| {
+            let all_versions = read_all_versions(tx, artifact_id)?;
+            let by_id: HashMap<&str, &super::ArtifactVersion> = all_versions
+                .iter()
+                .map(|version| (version.id.as_str(), version))
+                .collect();
+            let mut chosen = Vec::with_capacity(selected.len());
+            for id in &selected {
+                match by_id.get(id) {
+                    Some(version) => chosen.push(*version),
+                    None => {
+                        read_version(tx, artifact_id, id)?;
+                    }
+                }
+            }
+            let members: Vec<&ArtifactMember> = chosen
+                .iter()
+                .flat_map(|version| version.members.iter())
+                .collect();
+            let holders_ctx = HoldersContext::load(tx, &members)?;
             let mut counted = BTreeSet::new();
             let mut bytes = 0;
-            for id in &selected {
-                for member in read_version(tx, artifact_id, id)?.members {
-                    let key = (member.file_id.clone(), member.payload_id.clone());
+            for version in chosen {
+                for member in &version.members {
+                    let key = (member.file_id.as_str(), member.payload_id.as_str());
                     if counted.contains(&key) {
                         continue;
                     }
-                    if holders(tx, &selected, &member)?.is_some_and(|held_by| held_by.is_empty()) {
+                    if holders_ctx
+                        .holders(&selected, member)
+                        .is_some_and(|held_by| held_by.is_empty())
+                    {
                         counted.insert(key);
                         bytes += member.size_bytes;
                     }

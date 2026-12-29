@@ -13,7 +13,7 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[
     ),
 ]);
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pulldown_cmark::{Event, Options, Parser, Tag};
 use rusqlite::{Connection, params};
@@ -50,11 +50,9 @@ pub(crate) fn migrate(tx: &Connection) -> Result<(), Error> {
 }
 
 pub(crate) fn workspace_id(tx: &Connection) -> Result<String, Error> {
-    Ok(tx.query_row(
-        "SELECT id FROM attachment_workspace WHERE singleton=1",
-        [],
-        |r| r.get(0),
-    )?)
+    Ok(tx
+        .prepare_cached("SELECT id FROM attachment_workspace WHERE singleton=1")?
+        .query_row([], |r| r.get(0))?)
 }
 
 fn uri_prefix(tx: &Connection) -> Result<String, Error> {
@@ -111,19 +109,40 @@ fn index_content(
     validate_new: bool,
 ) -> Result<(), Error> {
     // Earlier migrations rebuild mention indexes before attachment tables exist.
-    if !crate::backup::table_exists(tx, "embedded_attachments")? {
+    let previous = match tx
+        .prepare_cached("SELECT uri, attachment_id FROM embedded_attachments WHERE source_id=?1")
+    {
+        Ok(mut stmt) => stmt
+            .query_map([source_id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+            })?
+            .collect::<Result<BTreeMap<_, _>, _>>()?,
+        Err(
+            rusqlite::Error::SqlInputError {
+                msg: ref message, ..
+            }
+            | rusqlite::Error::SqliteFailure(_, Some(ref message)),
+        ) if message.contains("no such table") => {
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    crate::artifact_links::index(tx, source_id, markdown, validate_new)?;
+    let next = if markdown.contains("ticketd://attachment/")
+        || markdown.contains('&')
+        || markdown.contains('\\')
+    {
+        destinations(markdown)
+    } else {
+        BTreeSet::new()
+    };
+    if previous.is_empty() && next.is_empty() {
         return Ok(());
     }
-    crate::artifact_links::index(tx, source_id, markdown, validate_new)?;
     let prefix = uri_prefix(tx)?;
-    let mut previous = tx.prepare("SELECT uri FROM embedded_attachments WHERE source_id=?1")?;
-    let previous = previous
-        .query_map([source_id], |r| r.get::<_, String>(0))?
-        .collect::<Result<BTreeSet<_>, _>>()?;
-    let next = destinations(markdown);
     for uri in &next {
         let id = uri.strip_prefix(&prefix);
-        if let Some(target) = id.filter(|_| validate_new && !previous.contains(uri)) {
+        if let Some(target) = id.filter(|_| validate_new && !previous.contains_key(uri)) {
             let (id, version) = attachment_reference(target);
             let file = crate::attachments::read_attachment(tx, id)?;
             let file = match version {
@@ -138,23 +157,39 @@ fn index_content(
     }
     // Retain the order in which unchanged links were added. A removed link gets a
     // new row when it is added again.
-    for uri in previous.difference(&next) {
-        tx.execute(
-            "DELETE FROM embedded_attachments WHERE source_id=?1 AND uri=?2",
-            params![source_id, uri],
-        )?;
+    let mut delete = None;
+    for uri in previous.keys() {
+        if !next.contains(uri) {
+            let stmt = match delete.as_mut() {
+                Some(stmt) => stmt,
+                None => delete.insert(tx.prepare_cached(
+                    "DELETE FROM embedded_attachments WHERE source_id=?1 AND uri=?2",
+                )?),
+            };
+            stmt.execute(params![source_id, uri])?;
+        }
     }
+    let mut upsert = None;
     for uri in next {
         let id = uri
             .strip_prefix(&prefix)
             .map(|target| attachment_reference(target).0);
-        tx.execute(
-            "INSERT INTO embedded_attachments(source_id, uri, attachment_id)
-             VALUES (?1, ?2, (SELECT id FROM attachments WHERE id=?3))
-             ON CONFLICT(source_id, uri) DO UPDATE SET attachment_id=excluded.attachment_id
-             WHERE embedded_attachments.attachment_id IS NOT excluded.attachment_id",
-            params![source_id, uri, id],
-        )?;
+        if previous
+            .get(&uri)
+            .is_some_and(|existing| existing.as_deref() == id)
+        {
+            continue;
+        }
+        let stmt = match upsert.as_mut() {
+            Some(stmt) => stmt,
+            None => upsert.insert(tx.prepare_cached(
+                "INSERT INTO embedded_attachments(source_id, uri, attachment_id)
+                 VALUES (?1, ?2, (SELECT id FROM attachments WHERE id=?3))
+                 ON CONFLICT(source_id, uri) DO UPDATE SET attachment_id=excluded.attachment_id
+                 WHERE embedded_attachments.attachment_id IS NOT excluded.attachment_id",
+            )?),
+        };
+        stmt.execute(params![source_id, uri, id])?;
     }
     Ok(())
 }
@@ -207,21 +242,25 @@ impl Workspace {
     /// Derived inline uses only; excludes direct associations and linked Documents.
     pub fn embedded_attachments(&self, source_id: &str) -> Result<Vec<Attachment>, Error> {
         self.read(|_| {
-            let mut statement = self.connection.prepare("SELECT DISTINCT attachment_id FROM embedded_attachments WHERE source_id=?1 AND attachment_id IS NOT NULL ORDER BY attachment_id")?;
-        let ids = statement
-            .query_map([source_id], |r| r.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        ids.iter()
-            .map(|id| crate::attachments::read_attachment(&self.connection, id))
-            .collect()
+            let mut statement = self.connection.prepare_cached(&format!(
+                "SELECT {}
+                 FROM (SELECT DISTINCT attachment_id FROM embedded_attachments
+                       WHERE source_id = ?1 AND attachment_id IS NOT NULL) e
+                 JOIN attachments a ON a.id = e.attachment_id
+                 ORDER BY a.id",
+                crate::attachments::ATTACHMENT_COLUMNS
+            ))?;
+            Ok(statement
+                .query_map([source_id], crate::attachments::attachment_row)?
+                .collect::<Result<Vec<_>, _>>()?)
         })
     }
 
     /// Preserve unresolved foreign links for inspection without pretending they resolve.
     pub fn embedded_attachment_uris(&self, source_id: &str) -> Result<Vec<String>, Error> {
-        let mut statement = self
-            .connection
-            .prepare("SELECT uri FROM embedded_attachments WHERE source_id=?1 ORDER BY uri")?;
+        let mut statement = self.connection.prepare_cached(
+            "SELECT uri FROM embedded_attachments WHERE source_id=?1 ORDER BY uri",
+        )?;
         Ok(statement
             .query_map([source_id], |r| r.get(0))?
             .collect::<Result<Vec<_>, _>>()?)

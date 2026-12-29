@@ -24,6 +24,8 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[
     Table::exported("entities", "id, kind", Moves).legacy_export_order(10),
 ]);
 
+use std::sync::OnceLock;
+
 use crate::{DocumentRole, Error, InstructionMode, LibraryTagFilter, TagCollection, Workspace};
 use rusqlite::{OptionalExtension, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
@@ -278,11 +280,14 @@ pub(crate) fn migrate_search(tx: &rusqlite::Transaction<'_>) -> Result<(), Error
 // else the first plain-text line of its body. `ticketd_heading` is registered on every workspace connection.
 pub(crate) const HEADING: &str = "coalesce(nullif(substr(trim(d.title), 1, 200), ''), ticketd_brief_heading((SELECT brief FROM activities WHERE id = d.originating_activity_id)), ticketd_brief_heading((SELECT brief FROM plan_updates WHERE id = d.originating_plan_update_id)), ticketd_heading(substr(d.body, 1, 4096)), 'Untitled')";
 /// Columns read by every Document list query; see `summary_from_row`.
-pub(crate) fn summary_columns() -> String {
-    format!(
-        "d.id, {HEADING}, (SELECT t.reference FROM activities a JOIN tickets t ON t.id=a.ticket_id WHERE a.id=d.originating_activity_id), d.body, d.updated_at, (SELECT group_concat(tag_name, char(31)) FROM (SELECT tag_name FROM document_tags WHERE document_id = d.id ORDER BY tag_name)), d.summary, {PLANS_JSON}, {tickets}, EXISTS (SELECT 1 FROM document_opens WHERE document_id = d.id), d.role, EXISTS (SELECT 1 FROM workspace_instructions WHERE active_guide_id = d.id), EXISTS (SELECT 1 FROM document_pins WHERE document_id = d.id), d.project_id, (SELECT p.name FROM projects p WHERE p.id = d.project_id), (SELECT p.archived FROM projects p WHERE p.id = d.project_id), d.instruction_mode",
-        tickets = tickets_json()
-    )
+pub(crate) fn summary_columns() -> &'static str {
+    static SQL: OnceLock<String> = OnceLock::new();
+    SQL.get_or_init(|| {
+        format!(
+            "d.id, {HEADING}, (SELECT t.reference FROM activities a JOIN tickets t ON t.id=a.ticket_id WHERE a.id=d.originating_activity_id), d.body, d.updated_at, (SELECT group_concat(tag_name, char(31)) FROM (SELECT tag_name FROM document_tags WHERE document_id = d.id ORDER BY tag_name)), d.summary, {PLANS_JSON}, {tickets}, EXISTS (SELECT 1 FROM document_opens WHERE document_id = d.id), d.role, EXISTS (SELECT 1 FROM workspace_instructions WHERE active_guide_id = d.id), EXISTS (SELECT 1 FROM document_pins WHERE document_id = d.id), d.project_id, (SELECT p.name FROM projects p WHERE p.id = d.project_id), (SELECT p.archived FROM projects p WHERE p.id = d.project_id), d.instruction_mode",
+            tickets = tickets_json()
+        )
+    })
 }
 
 /// A row's Plans (Archived included) as a JSON array, the one it is the spec of first.
@@ -351,6 +356,7 @@ fn json_column<T: serde::de::DeserializeOwned>(
 /// The capture editor's empty-state hint. It is never meant to be saved, but a Document that
 /// already holds it as a trailing block must not show it as its excerpt.
 const CAPTURE_PLACEHOLDER: &str = "Write a thought…";
+const CAPTURE_PLACEHOLDER_CHARS: usize = 16;
 
 /// Plain text of the Markdown `body`, collapsed to one line, without the Document's own
 /// `heading` (the row already shows it) or the capture placeholder. With a `query`, the
@@ -359,7 +365,12 @@ fn plain_snippet(body: &str, heading: &str, query: Option<&str>) -> String {
     const LIMIT: usize = 160;
     use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
     let body = body.strip_prefix('\u{feff}').unwrap_or(body);
-    let mut text = String::new();
+    let prefix_bound = query
+        .is_none()
+        .then(|| heading.trim().chars().count() + LIMIT + CAPTURE_PLACEHOLDER_CHARS + 3);
+    let mut collapsed = String::new();
+    let mut collapsed_chars = 0usize;
+    let mut pending_space = false;
     let mut in_code_block = false;
     let mut in_metadata = false;
     // A leading heading is the Document's own heading, which the list already shows.
@@ -393,29 +404,53 @@ fn plain_snippet(body: &str, heading: &str, query: Option<&str>) -> String {
             Event::Start(Tag::CodeBlock(_)) => in_code_block = true,
             Event::End(TagEnd::CodeBlock) => in_code_block = false,
             Event::Text(part) | Event::Code(part) | Event::InlineMath(part) if !in_code_block => {
-                text.push_str(&part);
+                for c in part.chars() {
+                    if c.is_whitespace() {
+                        if !collapsed.is_empty() {
+                            pending_space = true;
+                        }
+                    } else {
+                        if pending_space {
+                            collapsed.push(' ');
+                            collapsed_chars += 1;
+                            pending_space = false;
+                            if prefix_bound.is_some_and(|bound| collapsed_chars >= bound) {
+                                break;
+                            }
+                        }
+                        collapsed.push(c);
+                        collapsed_chars += 1;
+                        if prefix_bound.is_some_and(|bound| collapsed_chars >= bound) {
+                            break;
+                        }
+                    }
+                }
+                if prefix_bound.is_some_and(|bound| collapsed_chars >= bound) {
+                    break;
+                }
             }
             // Inline markup ends no word; every other boundary (block, table cell, break) separates words.
             Event::End(
                 TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough | TagEnd::Link,
             ) => {}
-            Event::SoftBreak | Event::HardBreak | Event::End(_) | Event::Rule => text.push(' '),
+            Event::SoftBreak | Event::HardBreak | Event::End(_) | Event::Rule
+                if !collapsed.is_empty() =>
+            {
+                pending_space = true;
+            }
             _ => {}
         }
     }
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     // A search excerpt shows why the Document matched, even when that is the heading.
     let text = if query.is_some() {
-        text.as_str()
+        collapsed.as_str()
     } else {
-        without_repeated_heading(&text, heading)
+        without_repeated_heading(&collapsed, heading)
     };
     let text = text
         .strip_suffix(CAPTURE_PLACEHOLDER)
         .filter(|rest| rest.is_empty() || rest.ends_with(' '))
-        .map_or(text, str::trim_end)
-        .to_owned();
-    let chars: Vec<char> = text.chars().collect();
+        .map_or(text, str::trim_end);
     let start = query
         .and_then(|needle| {
             let lower: String = text.to_lowercase();
@@ -424,12 +459,24 @@ fn plain_snippet(body: &str, heading: &str, query: Option<&str>) -> String {
             (lower.len() == text.len()).then(|| text[..byte].chars().count())
         })
         .map_or(0, |at| at.saturating_sub(40));
-    let end = (start + LIMIT).min(chars.len());
-    let mut snippet: String = chars[start..end].iter().collect();
+    let start_byte = if start == 0 {
+        0
+    } else {
+        text.char_indices()
+            .nth(start)
+            .map_or(text.len(), |(i, _)| i)
+    };
+    let rest = &text[start_byte..];
+    let (end_offset, truncated) = match rest.char_indices().nth(LIMIT) {
+        Some((i, _)) => (i, true),
+        None => (rest.len(), false),
+    };
+    let mut snippet = String::with_capacity(end_offset + 6);
     if start > 0 {
-        snippet.insert(0, '…');
+        snippet.push('…');
     }
-    if end < chars.len() {
+    snippet.push_str(&rest[..end_offset]);
+    if truncated {
         snippet.push('…');
     }
     snippet
@@ -517,29 +564,30 @@ impl Workspace {
     }
 
     pub fn show_document(&self, id: &str) -> Result<Document, Error> {
+        static SQL: OnceLock<String> = OnceLock::new();
+        let sql = SQL.get_or_init(|| {
+            format!("SELECT d.id, d.title, d.body, d.created_at, d.updated_at, d.trashed, COALESCE((SELECT brief FROM activities WHERE id = d.originating_activity_id), (SELECT brief FROM plan_updates WHERE id = d.originating_plan_update_id)), d.kept, (SELECT t.reference FROM activities a JOIN tickets t ON t.id = a.ticket_id WHERE a.id = d.originating_activity_id), {HEADING}, d.summary, d.role, d.project_id, d.instruction_mode FROM documents d WHERE d.id = ?1")
+        });
         self.connection
-            .query_row(
-                &format!("SELECT d.id, d.title, d.body, d.created_at, d.updated_at, d.trashed, COALESCE((SELECT brief FROM activities WHERE id = d.originating_activity_id), (SELECT brief FROM plan_updates WHERE id = d.originating_plan_update_id)), d.kept, (SELECT t.reference FROM activities a JOIN tickets t ON t.id = a.ticket_id WHERE a.id = d.originating_activity_id), {HEADING}, d.summary, d.role, d.project_id, d.instruction_mode FROM documents d WHERE d.id = ?1"),
-                [id],
-                |row| {
-                    Ok(Document {
-                        id: row.get(0)?,
-                        title: row.get(1)?,
-                        body: row.get(2)?,
-                        created_at: row.get(3)?,
-                        updated_at: row.get(4)?,
-                        trashed: row.get(5)?,
-                        origin_brief: row.get(6)?,
-                        kept: row.get(7)?,
-                        origin_ticket: row.get(8)?,
-                        heading: row.get(9)?,
-                        summary: row.get(10)?,
-                        role: row.get(11)?,
-                        project_id: row.get(12)?,
-                        instruction_mode: row.get(13)?,
-                    })
-                },
-            )
+            .prepare_cached(sql)?
+            .query_row([id], |row| {
+                Ok(Document {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    body: row.get(2)?,
+                    created_at: row.get(3)?,
+                    updated_at: row.get(4)?,
+                    trashed: row.get(5)?,
+                    origin_brief: row.get(6)?,
+                    kept: row.get(7)?,
+                    origin_ticket: row.get(8)?,
+                    heading: row.get(9)?,
+                    summary: row.get(10)?,
+                    role: row.get(11)?,
+                    project_id: row.get(12)?,
+                    instruction_mode: row.get(13)?,
+                })
+            })
             .optional()?
             .ok_or_else(|| Error::DocumentNotFound(id.to_owned()))
     }
@@ -547,11 +595,8 @@ impl Workspace {
     /// Cheap change check for an open editor: `(updated_at, trashed)` without reading the body.
     pub fn document_version(&self, id: &str) -> Result<(String, bool), Error> {
         self.connection
-            .query_row(
-                "SELECT updated_at, trashed FROM documents WHERE id = ?1",
-                [id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
+            .prepare_cached("SELECT updated_at, trashed FROM documents WHERE id = ?1")?
+            .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
             .optional()?
             .ok_or_else(|| Error::DocumentNotFound(id.to_owned()))
     }
@@ -559,20 +604,23 @@ impl Workspace {
     /// One Document's list row (Plans, tickets, tags, opened, pinned), for a reader that needs the
     /// same context a list row carries. A Document in Trash has a row too.
     pub fn document_row(&self, id: &str) -> Result<DocumentSummary, Error> {
-        let columns = summary_columns();
+        static SQL: OnceLock<String> = OnceLock::new();
+        let sql = SQL.get_or_init(|| {
+            let columns = summary_columns();
+            format!("SELECT {columns} FROM documents d WHERE d.id = ?1")
+        });
         self.connection
-            .query_row(
-                &format!("SELECT {columns} FROM documents d WHERE d.id = ?1"),
-                [id],
-                |row| summary_from_row(row, None),
-            )
+            .prepare_cached(sql)?
+            .query_row([id], |row| summary_from_row(row, None))
             .optional()?
             .ok_or_else(|| Error::DocumentNotFound(id.to_owned()))
     }
 
     pub fn open_document(&mut self, id: &str) -> Result<Document, Error> {
         let document = self.show_document(id)?;
-        self.connection.execute("INSERT INTO document_opens (document_id) VALUES (?1) ON CONFLICT(document_id) DO UPDATE SET sequence = (SELECT coalesce(max(sequence), 0) + 1 FROM document_opens)", [id])?;
+        self.connection
+            .prepare_cached("INSERT INTO document_opens (document_id) VALUES (?1) ON CONFLICT(document_id) DO UPDATE SET sequence = (SELECT coalesce(max(sequence), 0) + 1 FROM document_opens)")?
+            .execute([id])?;
         Ok(document)
     }
 
@@ -623,7 +671,7 @@ impl Workspace {
              SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
              ORDER BY {order}"
         );
-        let mut statement = self.connection.prepare(&sql)?;
+        let mut statement = self.connection.prepare_cached(&sql)?;
         Ok(statement
             .query_map(params_from_iter(values), |row| summary_from_row(row, None))?
             .collect::<Result<_, _>>()?)
@@ -660,7 +708,7 @@ impl Workspace {
              SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
              ORDER BY page.doc_updated_at DESC, page.doc_id"
         );
-        let mut statement = self.connection.prepare(&sql)?;
+        let mut statement = self.connection.prepare_cached(&sql)?;
         Ok(statement
             .query_map(params_from_iter(values), |row| summary_from_row(row, None))?
             .collect::<Result<_, _>>()?)
@@ -682,7 +730,7 @@ impl Workspace {
         let sql = format!(
             "SELECT {columns} FROM document_pins p JOIN documents d ON d.id = p.document_id WHERE d.trashed = 0{tags} ORDER BY d.id LIMIT ?1 OFFSET ?2"
         );
-        let mut statement = self.connection.prepare(&sql)?;
+        let mut statement = self.connection.prepare_cached(&sql)?;
         Ok(statement
             .query_map(params_from_iter(values), |row| summary_from_row(row, None))?
             .collect::<Result<_, _>>()?)
@@ -738,7 +786,7 @@ impl Workspace {
             let sql = format!(
                 "SELECT {columns} FROM documents d WHERE d.trashed = 0 AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1){tags} ORDER BY d.id LIMIT ?1 OFFSET ?2"
             );
-            let mut statement = self.connection.prepare(&sql)?;
+            let mut statement = self.connection.prepare_cached(&sql)?;
             return Ok(statement
                 .query_map(params_from_iter(values), |row| {
                     summary_from_row(row, None).map(Into::into)
@@ -776,7 +824,7 @@ impl Workspace {
              SELECT {columns}, page.source, page.score FROM page JOIN documents d ON d.id = page.doc_id
              ORDER BY page.source, page.score, page.doc_id"
         );
-        let mut statement = self.connection.prepare(&sql)?;
+        let mut statement = self.connection.prepare_cached(&sql)?;
         Ok(statement
             .query_map(params_from_iter(values), |row| {
                 summary_from_row(row, Some(query)).map(Into::into)
@@ -927,7 +975,7 @@ impl Workspace {
              SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
              ORDER BY page.doc_updated_at DESC, page.doc_id"
         );
-        let mut statement = self.connection.prepare(&sql)?;
+        let mut statement = self.connection.prepare_cached(&sql)?;
         Ok(statement
             .query_map(params_from_iter(values), |row| summary_from_row(row, None))?
             .collect::<Result<_, _>>()?)

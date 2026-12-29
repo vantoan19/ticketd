@@ -8,7 +8,8 @@
 //! **A later slice that lets something else change or point at an Artifact must add it
 //! to [`State`]**, or undo would remove it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::OnceLock;
 
 pub(crate) mod sync;
 
@@ -23,7 +24,7 @@ use super::{
     read_artifact, version_key,
 };
 use crate::{
-    Error, RecordOrigin, Workspace, artifact_links, attachment_revisions, attachments,
+    Error, RecordOrigin, Workspace, artifact_links, attachment_revisions,
     format::{ChangeToken::Moves, Storage, Table, named::Migration},
     provenance, write_scope,
 };
@@ -346,68 +347,181 @@ fn changes(created: &State, now: &State) -> Option<String> {
     (!found.is_empty()).then(|| found.join("; "))
 }
 
-/// The fingerprint of one File: its revisions and everything that links to it.
-pub(super) fn file_snapshot(tx: &Connection, file_id: &str) -> Result<String, Error> {
-    let file = attachments::read_attachment(tx, file_id)?;
-    let mut revisions: Vec<_> = attachment_revisions::history(tx, &file)?
-        .into_iter()
-        .map(|revision| {
-            (
-                revision.entry.id,
-                revision.payload_id,
-                revision.entry.filename,
-                revision.entry.size_bytes,
-                revision.entry.current,
-            )
-        })
-        .collect();
-    revisions.sort();
-    let homes = crate::attachment_home::home_ctes();
-    let strings = |sql: &str| -> Result<Vec<String>, Error> {
-        Ok(tx
-            .prepare(sql)?
-            .query_map([file_id], |row| row.get(0))?
-            .collect::<Result<_, _>>()?)
-    };
-    let links = (
-        strings(
-            "SELECT t.id FROM ticket_attachments a JOIN tickets t ON t.id=a.ticket_id
-             WHERE a.attachment_id=?1 AND t.trashed=0 ORDER BY t.id",
-        )?,
-        strings("SELECT plan_id FROM plan_attachments WHERE attachment_id=?1 ORDER BY plan_id")?,
-        strings(&format!(
-            "WITH attachment_ids(id) AS (SELECT ?1), {homes}
-             SELECT coalesce(ticket_id, document_id) FROM attachment_homes"
-        ))?,
-    );
-    let bytes = serde_json::to_vec(&(
-        &file.id,
-        &file.locator,
-        file.quarantined,
-        file.purge_state == crate::AttachmentPurgeState::Retained,
-        revisions,
-        links,
-    ))?;
-    Ok(format!("{:x}", Sha256::digest(bytes)))
+fn snapshot_homes_sql() -> &'static str {
+    static SQL: OnceLock<String> = OnceLock::new();
+    SQL.get_or_init(|| {
+        let home_keys = crate::attachment_home::home_key_ctes();
+        format!(
+            "WITH attachment_ids(id) AS MATERIALIZED (SELECT DISTINCT value FROM json_each(?1)),
+             {home_keys}
+             SELECT attachment_id, coalesce(ticket_id, document_id) FROM attachment_home_keys"
+        )
+    })
+}
+
+/// The fingerprints of a batch of Files: their revisions and everything that links to them.
+/// Missing attachments are omitted from the returned map.
+pub(super) fn file_snapshots(
+    tx: &Connection,
+    file_ids: &[&str],
+) -> Result<HashMap<String, String>, Error> {
+    if file_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    type FileSnapshotRow = (String, String, Option<u64>, String, String, bool, String);
+    let ids_json = serde_json::to_string(file_ids)?;
+    let files: Vec<FileSnapshotRow> = tx
+        .prepare_cached(
+            "SELECT id, original_filename, size_bytes, locator, kind, quarantined, purge_state
+             FROM attachments
+             WHERE id IN (SELECT DISTINCT value FROM json_each(?1))",
+        )?
+        .query_map([&ids_json], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+                row.get(6)?,
+            ))
+        })?
+        .collect::<Result<_, _>>()?;
+    if files.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut revisions_by_file = HashMap::<String, Vec<(String, String, String, u64)>>::new();
+    {
+        let mut stmt = tx.prepare_cached(
+            "SELECT attachment_id, id, payload_id, filename, size_bytes
+             FROM attachment_revisions
+             WHERE attachment_id IN (SELECT DISTINCT value FROM json_each(?1))",
+        )?;
+        let mut rows = stmt.query([&ids_json])?;
+        while let Some(row) = rows.next()? {
+            revisions_by_file.entry(row.get(0)?).or_default().push((
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ));
+        }
+    }
+    let mut ticket_links = HashMap::<String, Vec<String>>::new();
+    {
+        let mut stmt = tx.prepare_cached(
+            "SELECT a.attachment_id, t.id
+             FROM ticket_attachments a
+             JOIN tickets t ON t.id = a.ticket_id
+             WHERE a.attachment_id IN (SELECT DISTINCT value FROM json_each(?1))
+               AND t.trashed = 0
+             ORDER BY a.attachment_id, t.id",
+        )?;
+        let mut rows = stmt.query([&ids_json])?;
+        while let Some(row) = rows.next()? {
+            ticket_links
+                .entry(row.get(0)?)
+                .or_default()
+                .push(row.get(1)?);
+        }
+    }
+    let mut plan_links = HashMap::<String, Vec<String>>::new();
+    {
+        let mut stmt = tx.prepare_cached(
+            "SELECT attachment_id, plan_id
+             FROM plan_attachments
+             WHERE attachment_id IN (SELECT DISTINCT value FROM json_each(?1))
+             ORDER BY attachment_id, plan_id",
+        )?;
+        let mut rows = stmt.query([&ids_json])?;
+        while let Some(row) = rows.next()? {
+            plan_links.entry(row.get(0)?).or_default().push(row.get(1)?);
+        }
+    }
+    let mut home_links = HashMap::<String, Vec<String>>::new();
+    {
+        let mut stmt = tx.prepare_cached(snapshot_homes_sql())?;
+        let mut rows = stmt.query([&ids_json])?;
+        while let Some(row) = rows.next()? {
+            home_links.entry(row.get(0)?).or_default().push(row.get(1)?);
+        }
+    }
+    let mut snapshots = HashMap::with_capacity(files.len());
+    for (id, original_filename, size_bytes, locator, kind, quarantined, purge_state) in files {
+        let mut revisions: Vec<(String, String, String, u64, bool)> = if kind == "local_snapshot" {
+            match revisions_by_file.remove(&id) {
+                Some(rows) if !rows.is_empty() => rows
+                    .into_iter()
+                    .map(|(rev_id, payload_id, filename, rev_size)| {
+                        let current = format!(
+                            "{}/bytes/{}",
+                            attachment_revisions::payload_directory(&id, &payload_id),
+                            filename
+                        ) == locator;
+                        (rev_id, payload_id, filename, rev_size, current)
+                    })
+                    .collect(),
+                _ => {
+                    let current = format!(
+                        "{}/bytes/{}",
+                        attachment_revisions::payload_directory(&id, &id),
+                        original_filename
+                    ) == locator;
+                    vec![(
+                        id.clone(),
+                        id.clone(),
+                        original_filename,
+                        size_bytes.unwrap_or_default(),
+                        current,
+                    )]
+                }
+            }
+        } else {
+            Vec::new()
+        };
+        revisions.sort();
+        let links = (
+            ticket_links.remove(&id).unwrap_or_default(),
+            plan_links.remove(&id).unwrap_or_default(),
+            home_links.remove(&id).unwrap_or_default(),
+        );
+        let bytes = serde_json::to_vec(&(
+            &id,
+            &locator,
+            quarantined,
+            purge_state == "retained",
+            revisions,
+            links,
+        ))?;
+        snapshots.insert(id, format!("{:x}", Sha256::digest(bytes)));
+    }
+    Ok(snapshots)
 }
 
 fn already_grouped(tx: &Connection, file_id: &str) -> Result<bool, Error> {
-    Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM artifact_members WHERE attachment_id=?1)",
-        [file_id],
-        |row| row.get(0),
-    )?)
+    Ok(tx
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM artifact_members WHERE attachment_id=?1)")?
+        .query_row([file_id], |row| row.get(0))?)
 }
 
 /// Why the reviewed input no longer holds, if it does not.
 fn stale(tx: &Connection, proposal: &ArtifactProposal) -> Result<Option<String>, Error> {
+    let file_ids: Vec<&str> = proposal
+        .inputs
+        .iter()
+        .map(|input| input.file_id.as_str())
+        .collect();
+    let snapshots = file_snapshots(tx, &file_ids)?;
     for input in &proposal.inputs {
         let id = &input.file_id;
         if already_grouped(tx, id)? {
             return Ok(Some(format!("File {id} is already in an Artifact")));
         }
         let unchanged = attachment_revisions::merge::ensure_unmerged(tx, id).is_ok()
-            && file_snapshot(tx, id).is_ok_and(|snapshot| snapshot == input.snapshot);
+            && snapshots
+                .get(id)
+                .is_some_and(|snapshot| snapshot == &input.snapshot);
         if !unchanged {
             return Ok(Some(format!(
                 "File {id}, its revisions or its links changed since the preview; suggest again"
@@ -572,7 +686,7 @@ impl Workspace {
     pub fn artifact_groupings(&self) -> Result<Vec<ArtifactGrouping>, Error> {
         crate::read_scope::run(&self.connection, |tx| {
             let mut groupings = tx
-                .prepare(
+                .prepare_cached(
                     "SELECT id, origin FROM artifact_groupings
                      ORDER BY json_extract(origin, '$.created_at') DESC, rowid DESC",
                 )?
@@ -584,23 +698,32 @@ impl Workspace {
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
-            let mut items = tx.prepare(
-                "SELECT artifact_id, title, undone_at,
-                        undone_at IS NULL AND EXISTS(SELECT 1 FROM artifact_grouping_undos u
-                            WHERE u.grouping_id = i.grouping_id AND u.artifact_id = i.artifact_id)
-                 FROM artifact_grouping_items i WHERE grouping_id=?1 ORDER BY rowid",
-            )?;
-            for grouping in &mut groupings {
-                grouping.artifacts = items
-                    .query_map([&grouping.id], |row| {
-                        Ok(GroupedArtifact {
-                            artifact_id: row.get(0)?,
-                            title: row.get(1)?,
-                            undone_at: row.get(2)?,
-                            kept: row.get(3)?,
-                        })
-                    })?
-                    .collect::<Result<_, _>>()?;
+            if !groupings.is_empty() {
+                let mut by_grouping = HashMap::<String, Vec<GroupedArtifact>>::new();
+                let mut items = tx.prepare_cached(
+                    "SELECT i.grouping_id, i.artifact_id, i.title, i.undone_at,
+                            i.undone_at IS NULL AND EXISTS(SELECT 1 FROM artifact_grouping_undos u
+                                WHERE u.grouping_id = i.grouping_id AND u.artifact_id = i.artifact_id)
+                     FROM artifact_grouping_items i
+                     ORDER BY i.grouping_id, i.rowid",
+                )?;
+                let mut rows = items.query([])?;
+                while let Some(row) = rows.next()? {
+                    by_grouping
+                        .entry(row.get(0)?)
+                        .or_default()
+                        .push(GroupedArtifact {
+                            artifact_id: row.get(1)?,
+                            title: row.get(2)?,
+                            undone_at: row.get(3)?,
+                            kept: row.get(4)?,
+                        });
+                }
+                for grouping in &mut groupings {
+                    if let Some(artifacts) = by_grouping.remove(&grouping.id) {
+                        grouping.artifacts = artifacts;
+                    }
+                }
             }
             Ok(groupings)
         })

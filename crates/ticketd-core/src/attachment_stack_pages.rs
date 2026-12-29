@@ -86,7 +86,7 @@ impl Workspace {
                  ), stack_keys AS (
                     SELECT DISTINCT ticket_id, document_id, stack_day
                     FROM page WHERE stack_size >= 4 AND (ticket_id IS NOT NULL OR document_id IS NOT NULL)
-                 ), shown AS (
+                 ), shown AS MATERIALIZED (
                     SELECT e.* FROM eligible e
                     WHERE e.attachment_id IN (SELECT attachment_id FROM page)
                        OR EXISTS (
@@ -141,7 +141,7 @@ impl Workspace {
                  ), stack_keys AS (
                     SELECT DISTINCT ticket_id, document_id, stack_day
                     FROM page WHERE stack_size >= 4 AND (ticket_id IS NOT NULL OR document_id IS NOT NULL)
-                 ), shown AS (
+                 ), shown AS MATERIALIZED (
                     SELECT e.* FROM eligible e
                     WHERE e.attachment_id IN (SELECT attachment_id FROM page)
                        OR EXISTS (

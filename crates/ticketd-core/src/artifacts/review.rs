@@ -208,18 +208,20 @@ impl Workspace {
     }
 
     /// Every member of a released version counts as missing: it is no longer kept.
-    fn missing_members(&self, version: &ArtifactVersion) -> Vec<MissingArtifactMember> {
-        let released = release::ensure_retained(&self.connection, &version.id).err();
+    pub(super) fn missing_members(&self, version: &ArtifactVersion) -> Vec<MissingArtifactMember> {
+        if let Err(released) = release::ensure_retained(&self.connection, &version.id) {
+            let message = released.to_string();
+            return version
+                .members
+                .iter()
+                .map(|member| missing_member(member, invalid(message.clone())))
+                .collect();
+        }
         version
             .members
             .iter()
-            .filter_map(|member| {
-                let error = match &released {
-                    Some(released) => invalid(released.to_string()),
-                    None => self.open_member(member).err()?,
-                };
-                Some(missing(member, error))
-            })
+            .zip(self.verify_members(&version.members))
+            .filter_map(|(member, result)| result.err().map(|error| missing_member(member, error)))
             .collect()
     }
 
@@ -242,7 +244,7 @@ impl Workspace {
     }
 }
 
-fn missing(member: &ArtifactMember, error: Error) -> MissingArtifactMember {
+pub(super) fn missing_member(member: &ArtifactMember, error: Error) -> MissingArtifactMember {
     let reason = match error {
         Error::Artifact(message) => message,
         other => other.to_string(),

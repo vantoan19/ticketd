@@ -8,13 +8,14 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
 
 use std::{
     fs::{self, File},
-    io::{Seek, SeekFrom},
+    io::{Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
 
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
@@ -82,6 +83,38 @@ pub(crate) struct Revision {
     pub(crate) payload_id: String,
     #[serde(flatten)]
     pub(crate) entry: AttachmentRevision,
+}
+
+/// Writes bytes to a file while computing their SHA-256 digest in one pass.
+pub(crate) struct HashingWriter {
+    file: File,
+    hash: Sha256,
+}
+
+impl HashingWriter {
+    pub(crate) fn new(file: File) -> Self {
+        Self {
+            file,
+            hash: Sha256::new(),
+        }
+    }
+
+    pub(crate) fn finish(self) -> std::io::Result<String> {
+        backup_archive::sync_file(&self.file)?;
+        Ok(format!("{:x}", self.hash.finalize()))
+    }
+}
+
+impl Write for HashingWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let written = self.file.write(bytes)?;
+        self.hash.update(&bytes[..written]);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
 }
 
 pub(crate) fn migrate(tx: &Connection) -> Result<(), Error> {
@@ -674,7 +707,7 @@ impl Workspace {
         let bytes = stage.path().join("bytes");
         fs::create_dir(&bytes)?;
         let staged_file = bytes.join(filename);
-        let mut output = File::create(&staged_file)?;
+        let mut output = HashingWriter::new(File::create(&staged_file)?);
         let size = attachments::copy_upload(
             &mut input,
             &mut output,
@@ -682,9 +715,7 @@ impl Workspace {
             metadata.len(),
             &mut |_, _| true,
         )?;
-        output.sync_all()?;
-        drop(output);
-        let hash = backup_archive::digest(&mut File::open(staged_file)?)?;
+        let hash = output.finish()?;
         let _lock = attachments::lock_uploads(&root)?;
 
         let (updated, superseded, undo) = write_scope::run(&self.connection, |tx| {

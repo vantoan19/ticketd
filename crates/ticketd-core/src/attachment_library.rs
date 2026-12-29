@@ -178,7 +178,7 @@ impl Workspace {
                 file_type.key().to_owned().into(),
             ];
             let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
-            let mut statement = tx.prepare(
+            let mut statement = tx.prepare_cached(
             &format!("WITH {USED_ATTACHMENTS}, related_sources AS (
                 SELECT ?1 AS id WHERE ?1 IS NOT NULL
                 UNION SELECT id FROM activities WHERE ticket_id=?1
@@ -217,24 +217,28 @@ impl Workspace {
             drop(statement);
             let files: Vec<Attachment> = rows.iter().map(|(file, _, _, _)| file.clone()).collect();
             let mut usages = read_usages(tx, &files)?;
+            let missing = crate::attachment_previews::snapshots_missing(tx, &files);
             let results = rows
                 .into_iter()
-                .map(|(attachment, related, last_opened_at, tags)| {
-                    let usage = usages.remove(&attachment.id).ok_or_else(|| {
-                        Error::Attachment(format!(
-                            "missing usage summary for attachment '{}'",
-                            attachment.id
-                        ))
-                    })?;
-                    Ok(AttachmentSearchResult {
-                        missing: self.snapshot_missing(&attachment),
-                        usage,
-                        attachment,
-                        tags,
-                        related,
-                        last_opened_at,
-                    })
-                })
+                .zip(missing)
+                .map(
+                    |((attachment, related, last_opened_at, tags), is_missing)| {
+                        let usage = usages.remove(&attachment.id).ok_or_else(|| {
+                            Error::Attachment(format!(
+                                "missing usage summary for attachment '{}'",
+                                attachment.id
+                            ))
+                        })?;
+                        Ok(AttachmentSearchResult {
+                            missing: is_missing,
+                            usage,
+                            attachment,
+                            tags,
+                            related,
+                            last_opened_at,
+                        })
+                    },
+                )
                 .collect::<Result<Vec<_>, Error>>()?;
             Ok(results)
         })

@@ -895,29 +895,12 @@ impl Workspace {
             ))?
             .query_map([serde_json::to_string(ids)?], attachment_row)?
             .collect::<Result<Vec<_>, _>>()?;
+        let missing = snapshots_missing(&self.connection, &files);
         Ok(files
             .into_iter()
-            .filter(|file| self.snapshot_missing(file))
-            .map(|file| file.id)
+            .zip(missing)
+            .filter_map(|(file, is_missing)| is_missing.then_some(file.id))
             .collect())
-    }
-
-    /// Whether a kept local file's stored copy is gone or cut short on this
-    /// computer. Quarantined and deleted files, and Drive references, never are.
-    pub(crate) fn snapshot_missing(&self, attachment: &Attachment) -> bool {
-        if attachment.kind != AttachmentKind::LocalSnapshot
-            || attachment.quarantined
-            || attachment.purge_state != crate::AttachmentPurgeState::Retained
-        {
-            return false;
-        }
-        matches!(
-            retained_snapshot(&self.connection, attachment, |_| Ok(())),
-            Err(SnapshotFailure {
-                status: PreviewStatus::Missing | PreviewStatus::Incomplete,
-                ..
-            })
-        )
     }
 
     fn preview_usage(&self, id: &str) -> Result<PreviewUsage, Error> {
@@ -1538,10 +1521,17 @@ fn exif_orientation(segment: &[u8]) -> Option<usize> {
     number(orientation + 8, 2)
 }
 
+#[derive(Clone)]
 pub(crate) struct SnapshotFailure {
     pub status: PreviewStatus,
     pub message: String,
     windows_access_denied: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RetainedLocation {
+    Bytes,
+    Quarantine,
 }
 
 impl SnapshotFailure {
@@ -1637,6 +1627,174 @@ pub(crate) fn open_retained_snapshot_in(
     })
 }
 
+pub(crate) fn io_worker_count(items: usize) -> usize {
+    std::thread::available_parallelism()
+        .map(std::num::NonZeroUsize::get)
+        .unwrap_or(2)
+        .clamp(2, 8)
+        .min(items.max(1))
+}
+
+pub(crate) fn canonical_attachment_root(
+    connection: &rusqlite::Connection,
+) -> Result<PathBuf, SnapshotFailure> {
+    let root = crate::attachments::attachment_directory(connection)
+        .map_err(|error| SnapshotFailure::new(PreviewStatus::Unavailable, error.to_string()))?;
+    reject_link(&root)?;
+    fs::canonicalize(&root).map_err(snapshot_io)
+}
+
+pub(crate) fn open_retained_snapshot_under(
+    canonical_root: &Path,
+    attachment: &Attachment,
+) -> Result<(PathBuf, File), SnapshotFailure> {
+    let invalid = || {
+        SnapshotFailure::new(
+            PreviewStatus::Unavailable,
+            "Invalid managed snapshot locator or filesystem link; preserve the file and repair its metadata.",
+        )
+    };
+    let directory =
+        crate::attachment_revisions::managed_directory(attachment).ok_or_else(invalid)?;
+    let mut path = canonical_root.to_path_buf();
+    path.push(directory);
+    reject_link(&path)?;
+    open_retained_location(|location| {
+        let mut candidate = path.clone();
+        candidate.push(location);
+        reject_link(&candidate)?;
+        candidate.push(&attachment.original_filename);
+        let metadata = reject_link(&candidate)?;
+        // Reject special files before open (a pipe can block).
+        verify_snapshot_size(&metadata, attachment)?;
+        let file = File::open(&candidate).map_err(snapshot_io)?;
+        verify_snapshot_size(&file.metadata().map_err(snapshot_io)?, attachment)?;
+        Ok((candidate, file))
+    })
+}
+
+pub(crate) fn inspect_retained_snapshot_under(
+    canonical_root: &Path,
+    attachment: &Attachment,
+    open: bool,
+) -> Result<RetainedLocation, SnapshotFailure> {
+    let invalid = || {
+        SnapshotFailure::new(
+            PreviewStatus::Unavailable,
+            "Invalid managed snapshot locator or filesystem link; preserve the file and repair its metadata.",
+        )
+    };
+    let directory =
+        crate::attachment_revisions::managed_directory(attachment).ok_or_else(invalid)?;
+    let mut path = canonical_root.to_path_buf();
+    path.push(directory);
+    reject_link(&path)?;
+    open_retained_location(|location| {
+        let mut candidate = path.clone();
+        candidate.push(location);
+        reject_link(&candidate)?;
+        candidate.push(&attachment.original_filename);
+        let metadata = reject_link(&candidate)?;
+        // Reject special files before open (a pipe can block).
+        verify_snapshot_size(&metadata, attachment)?;
+        if open {
+            let file = File::open(&candidate).map_err(snapshot_io)?;
+            verify_snapshot_size(&file.metadata().map_err(snapshot_io)?, attachment)?;
+        }
+        Ok(if location == "quarantine" {
+            RetainedLocation::Quarantine
+        } else {
+            RetainedLocation::Bytes
+        })
+    })
+}
+
+pub(crate) fn inspect_retained_snapshots(
+    connection: &rusqlite::Connection,
+    attachments: &[&Attachment],
+    open: bool,
+) -> Vec<Result<RetainedLocation, SnapshotFailure>> {
+    if attachments.is_empty() {
+        return Vec::new();
+    }
+    let canonical_root = match canonical_attachment_root(connection) {
+        Ok(root) => root,
+        Err(failure) => {
+            return attachments
+                .iter()
+                .map(|attachment| {
+                    if crate::attachment_revisions::managed_directory(attachment).is_none() {
+                        Err(SnapshotFailure::new(
+                            PreviewStatus::Unavailable,
+                            "Invalid managed snapshot locator or filesystem link; preserve the file and repair its metadata.",
+                        ))
+                    } else {
+                        Err(failure.clone())
+                    }
+                })
+                .collect();
+        }
+    };
+    if attachments.len() < 16 {
+        return attachments
+            .iter()
+            .map(|attachment| inspect_retained_snapshot_under(&canonical_root, attachment, open))
+            .collect();
+    }
+    let workers = io_worker_count(attachments.len());
+    let chunk_size = attachments.len().div_ceil(workers);
+    let mut results: Vec<Option<Result<RetainedLocation, SnapshotFailure>>> =
+        (0..attachments.len()).map(|_| None).collect();
+    std::thread::scope(|scope| {
+        for (chunk, out) in attachments
+            .chunks(chunk_size)
+            .zip(results.chunks_mut(chunk_size))
+        {
+            let root = canonical_root.as_path();
+            scope.spawn(move || {
+                for (attachment, slot) in chunk.iter().zip(out.iter_mut()) {
+                    *slot = Some(inspect_retained_snapshot_under(root, attachment, open));
+                }
+            });
+        }
+    });
+    results.into_iter().flatten().collect()
+}
+
+pub(crate) fn snapshots_missing(
+    connection: &rusqlite::Connection,
+    attachments: &[Attachment],
+) -> Vec<bool> {
+    let mut missing = vec![false; attachments.len()];
+    let mut to_check = Vec::new();
+    let mut indices = Vec::new();
+    for (index, attachment) in attachments.iter().enumerate() {
+        if attachment.kind == AttachmentKind::LocalSnapshot
+            && !attachment.quarantined
+            && attachment.purge_state == crate::AttachmentPurgeState::Retained
+        {
+            to_check.push(attachment);
+            indices.push(index);
+        }
+    }
+    if to_check.is_empty() {
+        return missing;
+    }
+    for (index, result) in indices
+        .into_iter()
+        .zip(inspect_retained_snapshots(connection, &to_check, false))
+    {
+        missing[index] = matches!(
+            result,
+            Err(SnapshotFailure {
+                status: PreviewStatus::Missing | PreviewStatus::Incomplete,
+                ..
+            })
+        );
+    }
+    missing
+}
+
 fn retained_snapshot_in<T>(
     root: &Path,
     attachment: &Attachment,
@@ -1658,19 +1816,16 @@ fn retained_snapshot_in<T>(
     let canonical_root = fs::canonicalize(root).map_err(snapshot_io)?;
     let open_at = |directory: &str| {
         let mut candidate = path.clone();
-        for component in [directory, &attachment.original_filename] {
-            candidate.push(component);
-            reject_link(&candidate)?;
-        }
+        candidate.push(directory);
+        reject_link(&candidate)?;
+        candidate.push(&attachment.original_filename);
+        let metadata = reject_link(&candidate)?;
         let canonical_path = fs::canonicalize(&candidate).map_err(snapshot_io)?;
         if !canonical_path.starts_with(&canonical_root) {
             return Err(invalid());
         }
         // Reject special files before open (a pipe can block).
-        verify_snapshot_size(
-            &fs::metadata(&canonical_path).map_err(snapshot_io)?,
-            attachment,
-        )?;
+        verify_snapshot_size(&metadata, attachment)?;
         inspect(&canonical_path)
     };
     open_retained_location(open_at)
@@ -1714,7 +1869,7 @@ fn open_retained_location<T>(
     }
 }
 
-pub(crate) fn reject_link(path: &Path) -> Result<(), SnapshotFailure> {
+pub(crate) fn reject_link(path: &Path) -> Result<fs::Metadata, SnapshotFailure> {
     let metadata = fs::symlink_metadata(path).map_err(snapshot_io)?;
     #[cfg(windows)]
     let reparse = {
@@ -1729,7 +1884,7 @@ pub(crate) fn reject_link(path: &Path) -> Result<(), SnapshotFailure> {
             "Managed snapshot uses a filesystem link; restore it inside this workspace before retrying.",
         ));
     }
-    Ok(())
+    Ok(metadata)
 }
 
 #[cfg(test)]

@@ -42,8 +42,8 @@ impl Workspace {
     pub fn attachment_owner_labels(&self, ids: &[&str]) -> Result<BTreeMap<String, String>, Error> {
         let ids = serde_json::to_string(ids)?;
         let homes = home_ctes();
-        let mut statement = self.connection.prepare(&format!(
-            "WITH attachment_ids(id) AS (SELECT DISTINCT value FROM json_each(?1)), {homes}
+        let mut statement = self.connection.prepare_cached(&format!(
+            "WITH attachment_ids(id) AS MATERIALIZED (SELECT DISTINCT value FROM json_each(?1)), {homes}
              SELECT f.id, COALESCE(h.reference,
                  (SELECT p.name FROM plan_attachments pa JOIN plans p ON p.id = pa.plan_id
                   WHERE pa.attachment_id = f.id AND p.archived = 0

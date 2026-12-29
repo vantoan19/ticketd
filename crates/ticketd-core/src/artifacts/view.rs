@@ -7,9 +7,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use crate::{
-    Artifact, ArtifactLookup, ArtifactMatchKind, ArtifactRevision, ArtifactSave, ArtifactSource,
-    ArtifactType, ArtifactVersion, AttachmentHome, ChatArtifactFile, ChatLinkKind, Error,
-    NewArtifactMember, Workspace,
+    Artifact, ArtifactLookup, ArtifactRevision, ArtifactSave, ArtifactSource, ArtifactType,
+    ArtifactVersion, AttachmentHome, ChatArtifactFile, ChatLinkKind, Error, NewArtifactMember,
+    Workspace,
     artifact_links::{ArtifactReference, ArtifactTarget},
 };
 
@@ -227,12 +227,82 @@ impl Workspace {
     /// Open the current version, or exactly the one asked for. While offline saves
     /// compete there is no current version, so the newest of them opens.
     pub fn artifact_view(&self, id: &str, version: Option<&str>) -> Result<ArtifactView, Error> {
-        let waiting = match version {
-            None => self.newest_contender(id)?,
-            Some(_) => None,
-        };
-        let version = version.or(waiting.as_deref());
-        let review = self.artifact_review(id, version)?;
+        let (artifact, latest_accepted, current, targets, links, chat, next_number) =
+            crate::read_scope::run(&self.connection, |tx| {
+                let waiting = match version {
+                    None => self.newest_contender(id)?,
+                    Some(_) => None,
+                };
+                let version = version.or(waiting.as_deref());
+                let artifact = super::read_artifact(tx, id, version)?;
+                let latest_accepted = super::review::acceptances(tx, id)?.pop();
+                let current = if artifact.version.id == artifact.current_version_id {
+                    artifact.version.clone()
+                } else {
+                    super::read_version(tx, &artifact.id, &artifact.current_version_id)?
+                };
+                let target_requests: Vec<(&str, &str, &str)> = artifact
+                    .version
+                    .members
+                    .iter()
+                    .map(|member| {
+                        (
+                            member.file_id.as_str(),
+                            member.payload_id.as_str(),
+                            member.revision_id.as_str(),
+                        )
+                    })
+                    .collect();
+                let targets = member_targets(tx, &target_requests)?;
+                let mut links: Vec<ArtifactViewLink> = Vec::new();
+                for ArtifactReference {
+                    owner,
+                    via,
+                    pinned_version_id,
+                    target,
+                    ..
+                } in self.artifact_references(&artifact.id)?
+                {
+                    let kind = match owner.kind.as_str() {
+                        "ticket" | "plan" | "document" => owner.kind.as_str(),
+                        _ => continue,
+                    };
+                    let pinned = pinned_version_id.and_then(|version_id| match target {
+                        ArtifactTarget::Version { number, .. }
+                        | ArtifactTarget::Released { number, .. } => {
+                            Some(ArtifactViewPin { version_id, number })
+                        }
+                        ArtifactTarget::Unresolved { .. } | ArtifactTarget::Missing => None,
+                    });
+                    let removable = via == "link";
+                    if let Some(link) = links.iter_mut().find(|link| {
+                        link.kind == kind && link.record == owner.record && link.pinned == pinned
+                    }) {
+                        link.removable |= removable;
+                        continue;
+                    }
+                    if let Some(label) = link_label(tx, kind, &owner.record)? {
+                        links.push(ArtifactViewLink {
+                            kind: kind.to_owned(),
+                            record: owner.record,
+                            label,
+                            pinned,
+                            removable,
+                        });
+                    }
+                }
+                let chat = self.artifact_origin_chat(&artifact.version.id)?;
+                let next_number = super::next_number(tx, &artifact.id, current.number)?;
+                Ok((
+                    artifact,
+                    latest_accepted,
+                    current,
+                    targets,
+                    links,
+                    chat,
+                    next_number,
+                ))
+            })?;
         let Artifact {
             id,
             title,
@@ -246,24 +316,8 @@ impl Workspace {
             archived,
             version,
             ..
-        } = review.artifact;
-        let current = if version.id == current_version_id {
-            version.clone()
-        } else {
-            self.artifact(&id, Some(&current_version_id))?.version
-        };
-        let target_requests: Vec<(&str, &str, &str)> = version
-            .members
-            .iter()
-            .map(|member| {
-                (
-                    member.file_id.as_str(),
-                    member.payload_id.as_str(),
-                    member.revision_id.as_str(),
-                )
-            })
-            .collect();
-        let targets = member_targets(&self.connection, &target_requests)?;
+        } = artifact;
+        let missing = self.missing_members(&version);
         let files = version
             .members
             .iter()
@@ -277,54 +331,15 @@ impl Workspace {
                 size_bytes: member.size_bytes,
                 locator: super::locator(&member.file_id, &member.payload_id, &member.filename),
                 target,
-                missing: review
-                    .missing
+                missing: missing
                     .iter()
                     .find(|missing| missing.name == member.name)
                     .map(|missing| missing.reason.clone()),
             })
             .collect::<Vec<_>>();
-        let mut links: Vec<ArtifactViewLink> = Vec::new();
-        for ArtifactReference {
-            owner,
-            via,
-            pinned_version_id,
-            target,
-            ..
-        } in self.artifact_references(&id)?
-        {
-            let kind = match owner.kind.as_str() {
-                "ticket" | "plan" | "document" => owner.kind.as_str(),
-                _ => continue,
-            };
-            let pinned = pinned_version_id.and_then(|version_id| match target {
-                ArtifactTarget::Version { number, .. }
-                | ArtifactTarget::Released { number, .. } => {
-                    Some(ArtifactViewPin { version_id, number })
-                }
-                ArtifactTarget::Unresolved { .. } | ArtifactTarget::Missing => None,
-            });
-            let removable = via == "link";
-            if let Some(link) = links.iter_mut().find(|link| {
-                link.kind == kind && link.record == owner.record && link.pinned == pinned
-            }) {
-                link.removable |= removable;
-                continue;
-            }
-            if let Some(label) = link_label(&self.connection, kind, &owner.record)? {
-                links.push(ArtifactViewLink {
-                    kind: kind.to_owned(),
-                    record: owner.record,
-                    label,
-                    pinned,
-                    removable,
-                });
-            }
-        }
-        let chat = self.artifact_origin_chat(&version.id)?;
         Ok(ArtifactView {
             chat,
-            next_number: super::next_number(&self.connection, &id, current.number)?,
+            next_number,
             id,
             title,
             summary,
@@ -336,7 +351,7 @@ impl Workspace {
             current_version_id,
             version_id: version.id,
             number: version.number,
-            approved: review.latest_accepted.map(|accepted| ArtifactViewApproval {
+            approved: latest_accepted.map(|accepted| ArtifactViewApproval {
                 version_id: accepted.version_id,
                 number: accepted.version_number,
             }),
@@ -455,31 +470,27 @@ impl Workspace {
 
     /// The Artifacts this Chat saved a version of, its latest save first.
     fn saved_from_chat(&self, chat_id: &str) -> Result<Vec<ArtifactContinuation>, Error> {
-        let ids = self
-            .connection
-            .prepare(
-                "SELECT v.artifact_id FROM chat_artifact_versions c
-                 JOIN artifact_versions v ON v.id = c.version_id
-                 JOIN artifacts a ON a.id = v.artifact_id
-                 WHERE c.chat_id = ?1 AND NOT a.archived
-                 GROUP BY v.artifact_id ORDER BY MAX(c.rowid) DESC",
-            )?
-            .query_map([chat_id], |row| row.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut found = Vec::new();
-        for id in ids {
-            let artifact = self.artifact(&id, None)?;
-            // Competing saves leave nothing to continue until the person chooses.
-            if artifact.unresolved.is_none() {
-                found.push(ArtifactContinuation {
-                    artifact_id: artifact.id,
-                    title: artifact.title,
-                    artifact_type: artifact.artifact_type,
-                    current_version_id: artifact.current_version_id,
-                });
-            }
-        }
-        Ok(found)
+        let mut stmt = self.connection.prepare_cached(
+            "SELECT a.id, a.title, a.type, a.current_version_id
+             FROM chat_artifact_versions c
+             JOIN artifact_versions v ON v.id = c.version_id
+             JOIN artifacts a ON a.id = v.artifact_id
+             WHERE c.chat_id = ?1
+               AND NOT a.archived
+               AND NOT EXISTS(SELECT 1 FROM artifact_contenders k WHERE k.artifact_id = a.id)
+             GROUP BY a.id
+             ORDER BY MAX(c.rowid) DESC",
+        )?;
+        Ok(stmt
+            .query_map([chat_id], |row| {
+                Ok(ArtifactContinuation {
+                    artifact_id: row.get(0)?,
+                    title: row.get(1)?,
+                    artifact_type: super::artifact_type(row, 2)?,
+                    current_version_id: row.get(3)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?)
     }
 
     fn direct_continuations(
@@ -487,10 +498,8 @@ impl Workspace {
         lookup: &ArtifactLookup,
     ) -> Result<Vec<ArtifactContinuation>, Error> {
         Ok(self
-            .find_artifact(lookup)?
-            .candidates
+            .find_direct_artifacts(lookup)?
             .into_iter()
-            .filter(|candidate| candidate.kind == ArtifactMatchKind::Direct)
             .filter_map(|candidate| {
                 Some(ArtifactContinuation {
                     artifact_id: candidate.artifact_id,

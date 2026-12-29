@@ -1,16 +1,18 @@
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     io::Write,
     path::{Path, PathBuf},
 };
 
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Attachment, AttachmentKind, DocumentRole, Error, InstructionMode, InstructionTopic,
-    TagCollection, Workspace, attachments, instruction_export::InstructionExport, scoped_tags,
+    Attachment, AttachmentKind, AttachmentPurgeState, DocumentRole, Error, InstructionMode,
+    InstructionTopic, TagCollection, Workspace, attachments, instruction_export::InstructionExport,
+    scoped_tags,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -250,26 +252,57 @@ impl Workspace {
         fs::create_dir(stage.path().join("files"))?;
         let workspace_id = crate::embedded_attachments::workspace_id(&tx)?;
         let mut uris = BTreeSet::new();
-        for event in parse(&body) {
-            if let Event::Html(ref html) | Event::InlineHtml(ref html) = event {
-                uris.extend(html_uris(html).into_iter().map(|(_, uri)| uri.to_owned()));
-            } else if let Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) =
-                event
-                && dest_url
-                    .to_ascii_lowercase()
-                    .starts_with("ticketd://attachment/")
-            {
-                uris.insert(dest_url.into_string());
+        let body_may_have_uris = may_contain_attachment_uri(&body);
+        if body_may_have_uris {
+            for event in parse(&body) {
+                if let Event::Html(ref html) | Event::InlineHtml(ref html) = event {
+                    uris.extend(html_uris(html).into_iter().map(|(_, uri)| uri.to_owned()));
+                } else if let Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) =
+                    event
+                    && dest_url
+                        .to_ascii_lowercase()
+                        .starts_with("ticketd://attachment/")
+                {
+                    uris.insert(dest_url.into_string());
+                }
             }
         }
         for id in &direct {
             uris.insert(format!("ticketd://attachment/{workspace_id}/{id}"));
         }
-        let mut entries = Vec::new();
+        let prefix = format!("ticketd://attachment/{workspace_id}/");
+        let parsed_uris: Vec<(String, Option<String>)> = uris
+            .into_iter()
+            .map(|uri| {
+                let normalized = if uri
+                    .get(..21)
+                    .is_some_and(|s| s.eq_ignore_ascii_case("ticketd://attachment/"))
+                {
+                    format!("ticketd://attachment/{}", &uri[21..])
+                } else {
+                    uri.clone()
+                };
+                let target = normalized.strip_prefix(&prefix).map(str::to_owned);
+                (uri, target)
+            })
+            .collect();
+        let referenced_ids: Vec<&str> = parsed_uris
+            .iter()
+            .filter_map(|(_, target)| {
+                target
+                    .as_deref()
+                    .map(|target| crate::embedded_attachments::attachment_reference(target).0)
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let metadata = load_export_metadata(&tx, &referenced_ids)?;
+        let mut entries = Vec::with_capacity(parsed_uris.len());
         let mut replacements = BTreeMap::new();
         let mut copied = BTreeMap::<String, ExportAttachment>::new();
         let mut remote = BTreeMap::new();
-        for uri in uris {
+        let mut local_jobs = Vec::<LocalCopyJob>::new();
+        for (uri, target) in parsed_uris {
             let mut entry = ExportAttachment {
                 uri: uri.clone(),
                 attachment_id: None,
@@ -282,19 +315,14 @@ impl Workspace {
                 omission: None,
                 copy_status: None,
             };
-            let prefix = format!("ticketd://attachment/{workspace_id}/");
-            let normalized = if uri
-                .get(..21)
-                .is_some_and(|s| s.eq_ignore_ascii_case("ticketd://attachment/"))
-            {
-                format!("ticketd://attachment/{}", &uri[21..])
-            } else {
-                uri.clone()
-            };
-            if let Some(target) = normalized.strip_prefix(&prefix) {
-                let (id, version) = crate::embedded_attachments::attachment_reference(target);
+            if let Some(target) = target {
+                let (id, version) = crate::embedded_attachments::attachment_reference(&target);
                 entry.attachment_id = Some(id.into());
-                let file = attachments::read_attachment(&tx, id).and_then(|file| match version {
+                let file = match metadata.attachments.get(id) {
+                    Some(attachment) => Ok(attachment.clone()),
+                    None => attachments::read_attachment(&tx, id),
+                }
+                .and_then(|file| match version {
                     Some(version) => {
                         crate::attachment_revisions::kept_revision(&tx, &file, version)
                             .map(|kept| kept.snapshot(file))
@@ -311,28 +339,63 @@ impl Workspace {
                         });
                         entry.display_name = file.display_name.clone();
                         entry.original_filename = Some(file.original_filename.clone());
-                        if let Some(previous) = copied.get(target) {
+                        if let Some(previous) = copied.get(&target) {
                             entry.kind.clone_from(&previous.kind);
                             entry.tags.clone_from(&previous.tags);
                             entry.path.clone_from(&previous.path);
                             entry.external_url.clone_from(&previous.external_url);
                             entry.omission.clone_from(&previous.omission);
                         } else {
-                            entry.tags = scoped_tags::assigned_tags(&tx, TagCollection::Files, id)?;
-                            let export_id = version.map(|revision| format!("kept-{id}-{revision}"));
-                            self.copy_export_attachment(
-                                &file,
-                                export_id.as_deref().unwrap_or(id),
-                                stage.path(),
-                                &mut entry,
-                            )?;
-                            if entry.kind == Some(ExportAttachmentKind::UploadedCopy)
-                                && let Some(operation) = self.drive_uploaded_copy(id)?
-                            {
-                                remote
-                                    .insert(id.to_owned(), (operation, self.drive_reference(id)?));
+                            entry.tags = metadata.tags.get(id).cloned().unwrap_or_default();
+                            match file.kind {
+                                AttachmentKind::ExternalReference => {
+                                    if let Some(operation) = metadata.drive_uploads.get(&file.id) {
+                                        entry.kind = Some(ExportAttachmentKind::UploadedCopy);
+                                        entry.omission = Some("Drive uploaded-copy bytes have not been downloaded and verified against the recorded upload. Open in Drive to inspect current content; verified byte export is unavailable.".into());
+                                        let reference = match metadata.drive_references.get(id) {
+                                            Some(reference) => reference.clone(),
+                                            None => self.drive_reference(id)?,
+                                        };
+                                        remote
+                                            .insert(id.to_owned(), (operation.clone(), reference));
+                                    } else {
+                                        let reference =
+                                            match metadata.drive_references.get(&file.id) {
+                                                Some(reference) => reference.clone(),
+                                                None => self.drive_reference(&file.id)?,
+                                            };
+                                        if crate::drive::safe_web_url(&reference.metadata.web_url)
+                                            && let Ok(url) =
+                                                url::Url::parse(&reference.metadata.web_url)
+                                        {
+                                            entry.external_url = Some(
+                                                url.to_string()
+                                                    .replace('(', "%28")
+                                                    .replace(')', "%29"),
+                                            );
+                                        } else {
+                                            entry.omission = Some("Invalid provider link; select the file in Drive again.".into());
+                                        }
+                                    }
+                                }
+                                AttachmentKind::LocalSnapshot => {
+                                    if file.purge_state != AttachmentPurgeState::Retained {
+                                        entry.omission = Some(
+                                            crate::attachment_cleanup::purge_unavailable(&file),
+                                        );
+                                    } else {
+                                        let export_id = version
+                                            .map(|revision| format!("kept-{id}-{revision}"))
+                                            .unwrap_or_else(|| id.to_owned());
+                                        local_jobs.push(LocalCopyJob {
+                                            target: target.clone(),
+                                            file,
+                                            export_id,
+                                        });
+                                    }
+                                }
                             }
-                            copied.insert(target.into(), entry.clone());
+                            copied.insert(target, entry.clone());
                         }
                     }
                     Err(Error::Attachment(message)) => entry.omission = Some(message),
@@ -342,6 +405,49 @@ impl Workspace {
                 entry.omission = Some("This reference belongs to another workspace; export it from its owning workspace.".into());
             }
             entries.push(entry);
+        }
+        if !local_jobs.is_empty() {
+            let canonical_root = crate::attachment_previews::canonical_attachment_root(&tx);
+            let root_ref = canonical_root.as_deref();
+            let folder = stage.path();
+            let copy_results: Vec<CopyOutcome> = if local_jobs.len() < 4 {
+                local_jobs
+                    .iter()
+                    .map(|job| {
+                        copy_local_snapshot_under(root_ref, &job.file, &job.export_id, folder)
+                    })
+                    .collect()
+            } else {
+                let workers = crate::attachment_previews::io_worker_count(local_jobs.len());
+                let chunk_size = local_jobs.len().div_ceil(workers);
+                let mut results: Vec<Option<CopyOutcome>> =
+                    (0..local_jobs.len()).map(|_| None).collect();
+                std::thread::scope(|scope| {
+                    for (job_chunk, out_chunk) in local_jobs
+                        .chunks(chunk_size)
+                        .zip(results.chunks_mut(chunk_size))
+                    {
+                        scope.spawn(move || {
+                            for (job, slot) in job_chunk.iter().zip(out_chunk.iter_mut()) {
+                                *slot = Some(copy_local_snapshot_under(
+                                    root_ref,
+                                    &job.file,
+                                    &job.export_id,
+                                    folder,
+                                ));
+                            }
+                        });
+                    }
+                });
+                results.into_iter().flatten().collect()
+            };
+            for (job, outcome) in local_jobs.into_iter().zip(copy_results) {
+                let (path, omission) = outcome?;
+                if let Some(entry) = copied.get_mut(&job.target) {
+                    entry.path = path;
+                    entry.omission = omission;
+                }
+            }
         }
         tx.commit()?;
         drop(_files);
@@ -384,11 +490,13 @@ impl Workspace {
                 replacements.insert(entry.uri.clone(), target.clone());
             }
         }
-        let labels = entries
-            .iter()
-            .map(|entry| (entry.uri.clone(), entry.display_name.clone()))
-            .collect();
-        body = rewrite(&body, &replacements, &labels);
+        if !replacements.is_empty() && body_may_have_uris {
+            let labels = entries
+                .iter()
+                .map(|entry| (entry.uri.clone(), entry.display_name.clone()))
+                .collect();
+            body = rewrite(&body, &replacements, &labels);
+        }
         if !direct.is_empty() {
             body.push_str("\n\n## Direct attachments\n\n");
             for id in direct {
@@ -442,61 +550,145 @@ impl Workspace {
         let _ = stage.keep();
         Ok(result)
     }
+}
 
-    fn copy_export_attachment(
-        &self,
-        file: &Attachment,
-        export_id: &str,
-        folder: &Path,
-        entry: &mut ExportAttachment,
-    ) -> Result<(), Error> {
-        match file.kind {
-            AttachmentKind::ExternalReference => {
-                if self.drive_uploaded_copy(&file.id)?.is_some() {
-                    entry.kind = Some(ExportAttachmentKind::UploadedCopy);
-                    entry.omission = Some("Drive uploaded-copy bytes have not been downloaded and verified against the recorded upload. Open in Drive to inspect current content; verified byte export is unavailable.".into());
-                    return Ok(());
-                }
-                let reference = self.drive_reference(&file.id)?;
-                if crate::drive::safe_web_url(&reference.metadata.web_url)
-                    && let Ok(url) = url::Url::parse(&reference.metadata.web_url)
-                {
-                    entry.external_url =
-                        Some(url.to_string().replace('(', "%28").replace(')', "%29"));
-                } else {
-                    entry.omission =
-                        Some("Invalid provider link; select the file in Drive again.".into());
-                }
-            }
-            AttachmentKind::LocalSnapshot => {
-                let (_, mut input) =
-                    match crate::attachment_previews::open_snapshot(&self.connection, file) {
-                        Ok(snapshot) => snapshot,
-                        Err(error) => {
-                            entry.omission = Some(error.message);
-                            return Ok(());
-                        }
-                    };
-                // Identity-prefixed ASCII names are collision safe on case-insensitive
-                // filesystems, and cannot introduce paths, reserved names or Markdown syntax.
-                let relative = export_filename(export_id, &file.original_filename);
-                let output = folder.join(&relative);
-                let mut destination = fs::File::create_new(&output)?;
-                let count = std::io::copy(&mut input, &mut destination)?;
-                if Some(count) != file.size_bytes {
-                    drop(destination);
-                    fs::remove_file(output)?;
-                    entry.omission = Some(
-                        "Stored bytes changed during export; restore the snapshot and retry."
-                            .into(),
-                    );
-                } else {
-                    destination.sync_all()?;
-                    entry.path = Some(relative);
-                }
-            }
+struct ExportMetadata {
+    attachments: HashMap<String, Attachment>,
+    tags: HashMap<String, Vec<String>>,
+    drive_uploads: HashMap<String, crate::drive::DriveUploadOperation>,
+    drive_references: HashMap<String, crate::drive::DriveReference>,
+}
+
+struct LocalCopyJob {
+    target: String,
+    file: Attachment,
+    export_id: String,
+}
+
+fn may_contain_attachment_uri(text: &str) -> bool {
+    const NEEDLE: &[u8] = b"ticketd://attachment/";
+    text.as_bytes()
+        .windows(NEEDLE.len())
+        .any(|window| window.eq_ignore_ascii_case(NEEDLE))
+        || text.contains('&')
+        || text.contains('\\')
+}
+
+fn load_export_metadata(tx: &Connection, ids: &[&str]) -> Result<ExportMetadata, Error> {
+    let mut metadata = ExportMetadata {
+        attachments: HashMap::new(),
+        tags: HashMap::new(),
+        drive_uploads: HashMap::new(),
+        drive_references: HashMap::new(),
+    };
+    if ids.is_empty() {
+        return Ok(metadata);
+    }
+    let ids_json = serde_json::to_string(ids)?;
+    {
+        let mut stmt = tx.prepare_cached(&format!(
+            "SELECT {} FROM attachments a WHERE a.id IN (SELECT DISTINCT value FROM json_each(?1))",
+            attachments::ATTACHMENT_COLUMNS
+        ))?;
+        let mut rows = stmt.query([&ids_json])?;
+        while let Some(row) = rows.next()? {
+            let attachment = attachments::attachment_row(row)?;
+            metadata
+                .attachments
+                .insert(attachment.id.clone(), attachment);
         }
-        Ok(())
+    }
+    {
+        let mut stmt = tx.prepare_cached(
+            "SELECT attachment_id, tag_name FROM attachment_tags
+             WHERE attachment_id IN (SELECT DISTINCT value FROM json_each(?1))
+             ORDER BY attachment_id, tag_name",
+        )?;
+        let mut rows = stmt.query([&ids_json])?;
+        while let Some(row) = rows.next()? {
+            metadata
+                .tags
+                .entry(row.get(0)?)
+                .or_default()
+                .push(row.get(1)?);
+        }
+    }
+    {
+        let mut stmt = tx.prepare_cached(
+            "SELECT attachment_id, operation FROM drive_upload_operations
+             WHERE attachment_id IN (SELECT DISTINCT value FROM json_each(?1))",
+        )?;
+        let mut rows = stmt.query([&ids_json])?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let operation_json: String = row.get(1)?;
+            metadata
+                .drive_uploads
+                .insert(id, serde_json::from_str(&operation_json)?);
+        }
+    }
+    {
+        let mut stmt = tx.prepare_cached(
+            "SELECT attachment_id, connection_id, metadata FROM drive_references
+             WHERE attachment_id IN (SELECT DISTINCT value FROM json_each(?1))",
+        )?;
+        let mut rows = stmt.query([&ids_json])?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let connection_id: String = row.get(1)?;
+            let meta_json: String = row.get(2)?;
+            metadata.drive_references.insert(
+                id,
+                crate::drive::DriveReference {
+                    connection_id,
+                    metadata: serde_json::from_str(&meta_json)?,
+                },
+            );
+        }
+    }
+    Ok(metadata)
+}
+
+type CopyOutcome = Result<(Option<String>, Option<String>), Error>;
+
+fn copy_local_snapshot_under(
+    canonical_root: Result<&Path, &crate::attachment_previews::SnapshotFailure>,
+    file: &Attachment,
+    export_id: &str,
+    folder: &Path,
+) -> CopyOutcome {
+    let root = match canonical_root {
+        Ok(root) => root,
+        Err(failure) => {
+            let message = if crate::attachment_revisions::managed_directory(file).is_none() {
+                "Invalid managed snapshot locator or filesystem link; preserve the file and repair its metadata.".to_owned()
+            } else {
+                failure.message.clone()
+            };
+            return Ok((None, Some(message)));
+        }
+    };
+    let (_, mut input) = match crate::attachment_previews::open_retained_snapshot_under(root, file)
+    {
+        Ok(snapshot) => snapshot,
+        Err(error) => return Ok((None, Some(error.message))),
+    };
+    // Identity-prefixed ASCII names are collision safe on case-insensitive
+    // filesystems, and cannot introduce paths, reserved names or Markdown syntax.
+    let relative = export_filename(export_id, &file.original_filename);
+    let output = folder.join(&relative);
+    let mut destination = fs::File::create_new(&output)?;
+    let count = std::io::copy(&mut input, &mut destination)?;
+    if Some(count) != file.size_bytes {
+        drop(destination);
+        fs::remove_file(output)?;
+        Ok((
+            None,
+            Some("Stored bytes changed during export; restore the snapshot and retry.".into()),
+        ))
+    } else {
+        crate::backup_archive::sync_file(&destination)?;
+        Ok((Some(relative), None))
     }
 }
 
@@ -567,7 +759,7 @@ fn export_filename(id: &str, filename: &str) -> String {
 fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     let mut file = fs::File::create(path)?;
     file.write_all(bytes)?;
-    file.sync_all()?;
+    crate::backup_archive::sync_file(&file)?;
     Ok(())
 }
 

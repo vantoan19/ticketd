@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -85,7 +85,7 @@ impl Workspace {
         matched.sort_by(|a, b| b.1.ids.len().cmp(&a.1.ids.len()).then(a.0.cmp(&b.0)));
         let mut reviewed_sets = Vec::<BTreeSet<String>>::new();
         let mut groups = Vec::new();
-        for ((scope, scope_id, normalized), mut candidates) in matched {
+        for ((scope, scope_id, normalized), candidates) in matched {
             if reviewed_sets
                 .iter()
                 .any(|shown| candidates.ids.is_subset(shown))
@@ -106,11 +106,6 @@ impl Workspace {
             // as the bytes so moving to a different owner in the same Plan needs review.
             let snapshot =
                 fingerprint(&(&key, scope, scope_id, locators, &candidates.owner_links))?;
-            for file in &mut candidates.files {
-                file.available =
-                    attachments::validate_attachment_bytes(&self.connection, &file.attachment)
-                        .is_ok();
-            }
             groups.push(DuplicateAttachmentGroup {
                 key,
                 snapshot,
@@ -125,6 +120,38 @@ impl Workspace {
                 plan_count: usize::from(scope == 1),
             });
             reviewed_sets.push(candidates.ids);
+        }
+        drop(rows);
+        drop(statement);
+        let mut unique_files = Vec::<&Attachment>::new();
+        let mut seen_ids = HashSet::<&str>::new();
+        for group in &groups {
+            for candidate in &group.files {
+                if seen_ids.insert(candidate.attachment.id.as_str()) {
+                    unique_files.push(&candidate.attachment);
+                }
+            }
+        }
+        let availability: Vec<bool> = crate::attachment_previews::inspect_retained_snapshots(
+            &self.connection,
+            &unique_files,
+            true,
+        )
+        .into_iter()
+        .map(|result| result.is_ok())
+        .collect();
+        let available_by_id: HashMap<String, bool> = unique_files
+            .into_iter()
+            .zip(availability)
+            .map(|(attachment, ok)| (attachment.id.clone(), ok))
+            .collect();
+        for group in &mut groups {
+            for candidate in &mut group.files {
+                candidate.available = available_by_id
+                    .get(&candidate.attachment.id)
+                    .copied()
+                    .unwrap_or(false);
+            }
         }
         groups.sort_by(|a, b| {
             b.files[0]

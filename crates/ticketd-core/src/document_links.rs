@@ -304,23 +304,32 @@ fn index_activity_text(
 fn index_numbers(tx: &Connection, id: &str, body: &str, activity: bool) -> Result<(), Error> {
     tx.prepare_cached("DELETE FROM numeric_mentions WHERE source_id = ?1 AND activity = ?2")?
         .execute(params![id, activity])?;
-    let runs = crate::backlinks::text_runs(body);
+    let runs = if body.contains("T-") || body.contains('&') || body.contains('\\') {
+        crate::backlinks::text_runs(body)
+    } else {
+        Vec::new()
+    };
     crate::backlinks::index(tx, id, body, activity, &runs)?;
+    if !runs.is_empty() {
+        let mut insert = tx.prepare_cached(
+            "INSERT OR IGNORE INTO numeric_mentions(source_id, activity, reference, passage) VALUES (?1, ?2, ?3, ?4)",
+        )?;
+        for (text, range) in runs {
+            for (at, len) in ticket_references(&text) {
+                let reference = &text[at..at + len];
+                let offset = body[range.clone()]
+                    .find(reference)
+                    .map_or(range.start, |n| range.start + n);
+                insert.execute(params![id, activity, reference, passage(body, offset)])?;
+            }
+        }
+    }
+    if !body.contains("ticketd://ticket/") && !body.contains('&') && !body.contains('\\') {
+        return Ok(());
+    }
     let mut insert = tx.prepare_cached(
         "INSERT OR IGNORE INTO numeric_mentions(source_id, activity, reference, passage) VALUES (?1, ?2, ?3, ?4)",
     )?;
-    for (text, range) in runs {
-        for (at, len) in ticket_references(&text) {
-            let reference = &text[at..at + len];
-            let offset = body[range.clone()]
-                .find(reference)
-                .map_or(range.start, |n| range.start + n);
-            insert.execute(params![id, activity, reference, passage(body, offset)])?;
-        }
-    }
-    if !body.contains("ticketd://ticket/") && !body.contains('&') {
-        return Ok(());
-    }
     for (event, range) in Parser::new(body).into_offset_iter() {
         if let Event::Start(Tag::Link { dest_url, .. }) = event
             && let Some(reference) = dest_url
@@ -733,7 +742,7 @@ impl Workspace {
     ) -> Result<Vec<DocumentBacklink>, Error> {
         self.read(|_| {
             self.show_document(id)?;
-            let mut statement = self.connection.prepare(
+            let mut statement = self.connection.prepare_cached(
                 "SELECT t.reference, t.title, m.passage, t.trashed \
              FROM context_mentions m \
              CROSS JOIN tickets t ON t.id = m.source_id \

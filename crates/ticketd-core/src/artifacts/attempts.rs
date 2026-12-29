@@ -1212,6 +1212,97 @@ impl Workspace {
             .ok_or_else(|| invalid("several Files were handed over; finish with --primary NAME"))
     }
 
+    /// Check every attempt member's stored bytes against its digest, preserving member order.
+    fn verify_attempt_members(
+        &self,
+        held: &[ArtifactMember],
+    ) -> Result<Vec<Result<(), Error>>, Error> {
+        if held.is_empty() {
+            return Ok(Vec::new());
+        }
+        let file_ids: Vec<&str> = held
+            .iter()
+            .map(|member| member.file_id.as_str())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let by_id = super::read_attachments_by_id(&self.connection, &file_ids)?;
+        let root = self.attachment_directory()?;
+        let canonical_root =
+            crate::attachment_previews::canonical_attachment_root(&self.connection);
+        let root_ref = canonical_root.as_deref();
+        enum AttemptCheck {
+            Registered(Result<Attachment, Error>),
+            Unregistered,
+        }
+        let mut checks: Vec<Option<AttemptCheck>> = held
+            .iter()
+            .map(|member| {
+                Some(match by_id.get(&member.file_id) {
+                    Some(_) => AttemptCheck::Registered(super::member_snapshot_file(
+                        &self.connection,
+                        &by_id,
+                        member,
+                    )),
+                    None => AttemptCheck::Unregistered,
+                })
+            })
+            .collect();
+        let check_one = |member: &ArtifactMember, check: AttemptCheck| -> Result<(), Error> {
+            match check {
+                AttemptCheck::Registered(snapshot) => {
+                    super::verify_member_under(root_ref, snapshot, member)
+                }
+                AttemptCheck::Unregistered => {
+                    let missing = |reason: String| {
+                        invalid(format!("member '{}' is unavailable: {reason}", member.name))
+                    };
+                    let path = root.join(locator(
+                        &member.file_id,
+                        &member.payload_id,
+                        &member.filename,
+                    ));
+                    let mut file = File::open(path).map_err(|error| missing(error.to_string()))?;
+                    if backup_archive::digest(&mut file)? != member.sha256 {
+                        return Err(missing("its stored bytes changed".into()));
+                    }
+                    Ok(())
+                }
+            }
+        };
+        if held.len() < 2 {
+            return Ok(held
+                .iter()
+                .zip(checks)
+                .filter_map(|(member, reg)| reg.map(|reg| check_one(member, reg)))
+                .collect());
+        }
+        let workers = crate::attachment_previews::io_worker_count(held.len());
+        let chunk_size = held.len().div_ceil(workers);
+        let mut results: Vec<Option<Result<(), Error>>> = (0..held.len()).map(|_| None).collect();
+        std::thread::scope(|scope| {
+            for ((member_chunk, check_chunk), out_chunk) in held
+                .chunks(chunk_size)
+                .zip(checks.chunks_mut(chunk_size))
+                .zip(results.chunks_mut(chunk_size))
+            {
+                let check_one = &check_one;
+                scope.spawn(move || {
+                    for ((member, check_slot), out_slot) in member_chunk
+                        .iter()
+                        .zip(check_chunk.iter_mut())
+                        .zip(out_chunk.iter_mut())
+                    {
+                        if let Some(reg) = check_slot.take() {
+                            *out_slot = Some(check_one(member, reg));
+                        }
+                    }
+                });
+            }
+        });
+        Ok(results.into_iter().flatten().collect())
+    }
+
     fn save_finished(
         &mut self,
         request_id: &str,
@@ -1221,8 +1312,8 @@ impl Workspace {
         primary: &str,
         finish: &ArtifactAttemptFinish,
     ) -> Result<ArtifactSave, Error> {
-        for member in held {
-            self.open_attempt_member(member)?;
+        for outcome in self.verify_attempt_members(held)? {
+            outcome?;
         }
         let attempt = &record.attempt;
         let root = self.attachment_directory()?;
@@ -1593,8 +1684,8 @@ impl Workspace {
             .collect();
         let missing: BTreeSet<&str> = held
             .iter()
-            .filter(|member| self.open_attempt_member(member).is_err())
-            .map(|member| member.name.as_str())
+            .zip(self.verify_attempt_members(&held)?)
+            .filter_map(|(member, outcome)| outcome.is_err().then_some(member.name.as_str()))
             .collect();
         let files = held
             .iter()

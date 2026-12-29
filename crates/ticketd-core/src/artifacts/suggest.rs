@@ -16,7 +16,7 @@ use super::{
     ArtifactType,
     grouping::{
         ArtifactGroupingMember, ArtifactProposal, ArtifactProposalInput, ArtifactProposalOwner,
-        ArtifactProposalVersion, ArtifactSuggestionScope, ArtifactSuggestions, file_snapshot,
+        ArtifactProposalVersion, ArtifactSuggestionScope, ArtifactSuggestions, file_snapshots,
     },
     invalid,
 };
@@ -173,7 +173,6 @@ struct Entry<'a> {
 }
 
 fn proposal(
-    tx: &Connection,
     owner: Option<(&OwnerKey, &Owner)>,
     slots: &[Slot<'_>],
     name: Option<String>,
@@ -240,13 +239,11 @@ fn proposal(
     let files: BTreeSet<&str> = entries.iter().map(|entry| entry.file.id.as_str()).collect();
     let inputs = files
         .iter()
-        .map(|id| {
-            Ok(ArtifactProposalInput {
-                file_id: (*id).to_owned(),
-                snapshot: file_snapshot(tx, id)?,
-            })
+        .map(|id| ArtifactProposalInput {
+            file_id: (*id).to_owned(),
+            snapshot: String::new(),
         })
-        .collect::<Result<_, Error>>()?;
+        .collect();
     let key = serde_json::to_vec(&(owner.map(|(key, _)| (key.kind, &key.id)), &files))?;
     let mut id = format!("{:x}", Sha256::digest(key));
     id.truncate(16);
@@ -596,13 +593,7 @@ impl Workspace {
                 uncertain: Vec::new(),
             };
             walk(tx, filter.as_deref(), true, true, &mut |group| {
-                let found = proposal(
-                    tx,
-                    group.owner,
-                    group.slots,
-                    group.name,
-                    group.reason.into(),
-                )?;
+                let found = proposal(group.owner, group.slots, group.name, group.reason.into())?;
                 if group.certain {
                     suggestions.proposals.push(found);
                 } else {
@@ -610,6 +601,27 @@ impl Workspace {
                 }
                 Ok(())
             })?;
+            let file_ids: Vec<&str> = suggestions
+                .proposals
+                .iter()
+                .chain(&suggestions.uncertain)
+                .flat_map(|proposal| proposal.inputs.iter().map(|input| input.file_id.as_str()))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let snapshots = file_snapshots(tx, &file_ids)?;
+            for proposal in suggestions
+                .proposals
+                .iter_mut()
+                .chain(&mut suggestions.uncertain)
+            {
+                for input in &mut proposal.inputs {
+                    input.snapshot = snapshots
+                        .get(&input.file_id)
+                        .cloned()
+                        .ok_or_else(|| Error::NotFound(input.file_id.clone()))?;
+                }
+            }
             Ok(suggestions)
         })
     }

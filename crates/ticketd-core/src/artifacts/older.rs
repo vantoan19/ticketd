@@ -1,7 +1,7 @@
 //! "Review older files": the grouping preview as a person reviews it. Each proposal is
 //! laid out as the Files it adds, oldest first, which the person may drop, reorder or add to.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -80,54 +80,58 @@ fn extension(name: &str) -> String {
         .unwrap_or_default()
 }
 
-fn steps(tx: &Connection, proposal: &ArtifactProposal) -> Result<Vec<ArtifactOlderStep>, Error> {
-    let mut names = BTreeMap::<(String, String), String>::new();
-    if !proposal.inputs.is_empty() {
-        let ids_json = serde_json::to_string(
-            &proposal
-                .inputs
-                .iter()
-                .map(|input| input.file_id.as_str())
-                .collect::<Vec<_>>(),
-        )?;
+fn revision_filenames(
+    tx: &Connection,
+    file_ids: &[&str],
+) -> Result<HashMap<(String, String), String>, Error> {
+    let mut names = HashMap::new();
+    if file_ids.is_empty() {
+        return Ok(names);
+    }
+    let ids_json = serde_json::to_string(file_ids)?;
+    let mut stmt = tx.prepare_cached(
+        "SELECT attachment_id, id, filename FROM attachment_revisions
+         WHERE attachment_id IN (SELECT DISTINCT value FROM json_each(?1))",
+    )?;
+    let mut has_revisions = HashSet::new();
+    for row in stmt.query_map([&ids_json], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })? {
+        let (attachment_id, revision_id, filename) = row?;
+        has_revisions.insert(attachment_id.clone());
+        names.insert((attachment_id, revision_id), filename);
+    }
+    drop(stmt);
+    // Legacy local files without revision rows use their own original_filename.
+    let legacy_ids: Vec<&str> = file_ids
+        .iter()
+        .copied()
+        .filter(|id| !has_revisions.contains(*id))
+        .collect();
+    if !legacy_ids.is_empty() {
+        let legacy_json = serde_json::to_string(&legacy_ids)?;
         let mut stmt = tx.prepare_cached(
-            "SELECT attachment_id, id, filename FROM attachment_revisions
-             WHERE attachment_id IN (SELECT value FROM json_each(?1))",
+            "SELECT id, original_filename FROM attachments
+             WHERE kind = 'local_snapshot' AND id IN (SELECT DISTINCT value FROM json_each(?1))",
         )?;
-        let mut has_revisions = std::collections::HashSet::new();
-        for row in stmt.query_map([&ids_json], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
+        for row in stmt.query_map([&legacy_json], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })? {
-            let (attachment_id, revision_id, filename) = row?;
-            has_revisions.insert(attachment_id.clone());
-            names.insert((attachment_id, revision_id), filename);
-        }
-        drop(stmt);
-        // Legacy local files without revision rows use their own original_filename.
-        let legacy_ids: Vec<&str> = proposal
-            .inputs
-            .iter()
-            .map(|input| input.file_id.as_str())
-            .filter(|id| !has_revisions.contains(*id))
-            .collect();
-        if !legacy_ids.is_empty() {
-            let legacy_json = serde_json::to_string(&legacy_ids)?;
-            let mut stmt = tx.prepare_cached(
-                "SELECT id, original_filename FROM attachments
-                 WHERE kind = 'local_snapshot' AND id IN (SELECT value FROM json_each(?1))",
-            )?;
-            for row in stmt.query_map([&legacy_json], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })? {
-                let (id, filename) = row?;
-                names.insert((id.clone(), id), filename);
-            }
+            let (id, filename) = row?;
+            names.insert((id.clone(), id), filename);
         }
     }
+    Ok(names)
+}
+
+fn steps(
+    names: &HashMap<(String, String), String>,
+    proposal: &ArtifactProposal,
+) -> Vec<ArtifactOlderStep> {
     let mut before: &[ArtifactGroupingMember] = &[];
     let mut steps = Vec::with_capacity(proposal.versions.len());
     for version in &proposal.versions {
@@ -147,7 +151,7 @@ fn steps(tx: &Connection, proposal: &ArtifactProposal) -> Result<Vec<ArtifactOld
         }
         before = &version.members;
     }
-    Ok(steps)
+    steps
 }
 
 impl ArtifactOlderChoice {
@@ -248,26 +252,31 @@ impl Workspace {
         let suggestions = self.suggest_artifact_groups(&ArtifactSuggestionScope::Workspace)?;
         let groups = crate::read_scope::run(&self.connection, |tx| {
             let uncertain = suggestions.uncertain;
-            suggestions
+            let file_ids: Vec<&str> = suggestions
+                .proposals
+                .iter()
+                .chain(&uncertain)
+                .flat_map(|proposal| proposal.inputs.iter().map(|input| input.file_id.as_str()))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let names = revision_filenames(tx, &file_ids)?;
+            Ok(suggestions
                 .proposals
                 .into_iter()
-                .map(|proposal| {
-                    Ok(ArtifactOlderGroup {
-                        steps: steps(tx, &proposal)?,
-                        uncertain: uncertain
-                            .iter()
-                            .filter(|extra| extra.owner.is_some() && extra.owner == proposal.owner)
-                            .map(|extra| {
-                                Ok(ArtifactOlderExtra {
-                                    steps: steps(tx, extra)?,
-                                    proposal: extra.clone(),
-                                })
-                            })
-                            .collect::<Result<_, Error>>()?,
-                        proposal,
-                    })
+                .map(|proposal| ArtifactOlderGroup {
+                    steps: steps(&names, &proposal),
+                    uncertain: uncertain
+                        .iter()
+                        .filter(|extra| extra.owner.is_some() && extra.owner == proposal.owner)
+                        .map(|extra| ArtifactOlderExtra {
+                            steps: steps(&names, extra),
+                            proposal: extra.clone(),
+                        })
+                        .collect(),
+                    proposal,
                 })
-                .collect::<Result<Vec<_>, Error>>()
+                .collect())
         })?;
         Ok(ArtifactOlderFiles {
             groups,

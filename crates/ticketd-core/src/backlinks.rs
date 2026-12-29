@@ -158,11 +158,11 @@ pub(crate) fn index(
         .query_row([source], |row| row.get(0))
         .optional()?;
     if let Some(ticket) = ticket {
-        tx.execute(
-            "DELETE FROM backlink_passages WHERE source_id = ?1 AND activity = ?2",
-            params![source, activity],
-        )?;
-        store_passages(tx, source, &ticket, body, activity, runs)?;
+        tx.prepare_cached("DELETE FROM backlink_passages WHERE source_id = ?1 AND activity = ?2")?
+            .execute(params![source, activity])?;
+        if !runs.is_empty() {
+            store_passages(tx, source, &ticket, body, activity, runs)?;
+        }
     }
     Ok(())
 }

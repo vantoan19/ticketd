@@ -10,7 +10,7 @@
 //! Every list here is read whole. A lookup that could not cover its scope never reports
 //! a unique match or an empty one.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -184,11 +184,8 @@ impl Saved {
 
 fn saved(tx: &Connection, id: &str) -> Result<Option<Saved>, Error> {
     Ok(tx
-        .query_row(
-            "SELECT id, title, summary, type, archived FROM artifacts WHERE id=?1",
-            [id],
-            saved_row,
-        )
+        .prepare_cached("SELECT id, title, summary, type, archived FROM artifacts WHERE id=?1")?
+        .query_row([id], saved_row)
         .optional()?)
 }
 
@@ -218,11 +215,8 @@ fn follow(tx: &Connection, target: &str) -> Result<Option<(Saved, Option<String>
         // Not an Artifact ID: perhaps a version ID.
         None => {
             let owner: Option<String> = tx
-                .query_row(
-                    "SELECT artifact_id FROM artifact_versions WHERE id=?1",
-                    [name],
-                    |row| row.get(0),
-                )
+                .prepare_cached("SELECT artifact_id FROM artifact_versions WHERE id=?1")?
+                .query_row([name], |row| row.get(0))
                 .optional()?;
             let Some(artifact) = owner.map(|owner| saved(tx, &owner)).transpose()?.flatten() else {
                 return Ok(None);
@@ -289,7 +283,7 @@ fn chosen(tx: &Connection, targets: &[String]) -> Result<ArtifactDiscovery, Erro
 }
 
 /// A ticket, Plan or Document.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct Record {
     kind: &'static str,
     id: String,
@@ -302,12 +296,26 @@ fn label(tx: &Connection, record: &Record) -> Result<String, Error> {
         _ => ("SELECT title FROM documents WHERE id=?1", "Document"),
     };
     let name: Option<String> = tx
-        .query_row(sql, [&record.id], |row| row.get(0))
+        .prepare_cached(sql)?
+        .query_row([&record.id], |row| row.get(0))
         .optional()?;
     Ok(format!(
         "{prefix} {}",
         name.as_deref().unwrap_or(&record.id)
     ))
+}
+
+fn label_cached(
+    tx: &Connection,
+    cache: &mut HashMap<Record, String>,
+    record: &Record,
+) -> Result<String, Error> {
+    if let Some(existing) = cache.get(record) {
+        return Ok(existing.clone());
+    }
+    let resolved = label(tx, record)?;
+    cache.insert(record.clone(), resolved.clone());
+    Ok(resolved)
 }
 
 fn texts(tx: &Connection, sql: &str, id: &str) -> Result<Vec<String>, Error> {
@@ -420,29 +428,121 @@ fn neighbors(tx: &Connection, record: &Record) -> Result<Vec<Record>, Error> {
 /// Artifact IDs reached through work around the named records, with why.
 fn related(tx: &Connection, named: &[Record]) -> Result<BTreeMap<String, String>, Error> {
     let mut found = BTreeMap::new();
+    let mut labels = HashMap::new();
     for record in named {
         for id in cited(tx, record)? {
-            let reason = format!(
-                "cited by an Activity or evidence of {}, not linked to it",
-                label(tx, record)?
-            );
-            found.entry(id).or_insert(reason);
+            if let std::collections::btree_map::Entry::Vacant(entry) = found.entry(id) {
+                let record_label = label_cached(tx, &mut labels, record)?;
+                entry.insert(format!(
+                    "cited by an Activity or evidence of {record_label}, not linked to it"
+                ));
+            }
         }
     }
-    for record in named {
+    let mut neighbor_pairs = Vec::<(usize, Record)>::new();
+    let mut tickets = BTreeSet::<String>::new();
+    let mut plans = BTreeSet::<String>::new();
+    let mut documents = BTreeSet::<String>::new();
+    for (record_index, record) in named.iter().enumerate() {
         for neighbor in neighbors(tx, record)? {
             if named.contains(&neighbor) {
                 continue;
             }
-            let mut ids = direct(tx, &neighbor)?;
-            ids.extend(cited(tx, &neighbor)?);
-            for id in ids {
-                let reason = format!(
-                    "linked from {}, which is related to {}",
-                    label(tx, &neighbor)?,
-                    label(tx, record)?
+            match neighbor.kind {
+                "ticket" => {
+                    tickets.insert(neighbor.id.clone());
+                }
+                "plan" => {
+                    plans.insert(neighbor.id.clone());
+                }
+                _ => {
+                    documents.insert(neighbor.id.clone());
+                }
+            }
+            neighbor_pairs.push((record_index, neighbor));
+        }
+    }
+    if neighbor_pairs.is_empty() {
+        return Ok(found);
+    }
+    let mut direct_by_owner = HashMap::<(&'static str, String), Vec<String>>::new();
+    for (kind, ids) in [
+        ("ticket", &tickets),
+        ("plan", &plans),
+        ("document", &documents),
+    ] {
+        if ids.is_empty() {
+            continue;
+        }
+        let ids_json = serde_json::to_string(ids)?;
+        let mut stmt = tx.prepare_cached(
+            "SELECT DISTINCT owner_id, artifact_id FROM artifact_references
+             WHERE owner_kind = ?1 AND owner_id IN (SELECT DISTINCT value FROM json_each(?2))
+             ORDER BY owner_id, artifact_id",
+        )?;
+        let mut rows = stmt.query(params![kind, ids_json])?;
+        while let Some(row) = rows.next()? {
+            direct_by_owner
+                .entry((kind, row.get(0)?))
+                .or_default()
+                .push(row.get(1)?);
+        }
+    }
+    let mut cited_by_owner = HashMap::<(&'static str, String), Vec<String>>::new();
+    if !tickets.is_empty() {
+        let ids_json = serde_json::to_string(&tickets)?;
+        let mut stmt = tx.prepare_cached(
+            "SELECT a.ticket_id, r.artifact_id
+             FROM activities a
+             JOIN artifact_references r ON r.owner_kind = 'activity' AND r.owner_id = a.id
+             WHERE a.ticket_id IN (SELECT DISTINCT value FROM json_each(?1))
+             UNION
+             SELECT e.ticket_id, r.artifact_id
+             FROM evidence e
+             JOIN artifact_references r ON r.owner_kind = 'evidence' AND r.owner_id = e.id
+             WHERE e.ticket_id IN (SELECT DISTINCT value FROM json_each(?1))",
+        )?;
+        let mut rows = stmt.query([&ids_json])?;
+        while let Some(row) = rows.next()? {
+            cited_by_owner
+                .entry(("ticket", row.get(0)?))
+                .or_default()
+                .push(row.get(1)?);
+        }
+    }
+    if !plans.is_empty() {
+        let ids_json = serde_json::to_string(&plans)?;
+        let mut stmt = tx.prepare_cached(
+            "SELECT u.plan_id, r.artifact_id
+             FROM plan_updates u
+             JOIN artifact_references r ON r.owner_kind = 'plan_update' AND r.owner_id = u.id
+             WHERE u.plan_id IN (SELECT DISTINCT value FROM json_each(?1))
+             UNION
+             SELECT e.plan_id, r.artifact_id
+             FROM plan_evidence e
+             JOIN artifact_references r ON r.owner_kind = 'plan_evidence' AND r.owner_id = e.id
+             WHERE e.plan_id IN (SELECT DISTINCT value FROM json_each(?1))",
+        )?;
+        let mut rows = stmt.query([&ids_json])?;
+        while let Some(row) = rows.next()? {
+            cited_by_owner
+                .entry(("plan", row.get(0)?))
+                .or_default()
+                .push(row.get(1)?);
+        }
+    }
+    for (record_index, neighbor) in neighbor_pairs {
+        let key = (neighbor.kind, neighbor.id.clone());
+        let direct_ids = direct_by_owner.get(&key).map_or(&[][..], Vec::as_slice);
+        let cited_ids = cited_by_owner.get(&key).map_or(&[][..], Vec::as_slice);
+        for id in direct_ids.iter().chain(cited_ids) {
+            if !found.contains_key(id) {
+                let neighbor_label = label_cached(tx, &mut labels, &neighbor)?;
+                let record_label = label_cached(tx, &mut labels, &named[record_index])?;
+                found.insert(
+                    id.clone(),
+                    format!("linked from {neighbor_label}, which is related to {record_label}"),
                 );
-                found.entry(id).or_insert(reason);
             }
         }
     }
@@ -469,8 +569,11 @@ fn alike(a: &str, b: &str) -> bool {
 /// Every Artifact whose title, summary or tags share a word with the query. Member
 /// filenames are not looked at: a shared filename joins nothing.
 fn matching_words(tx: &Connection, query: &[String]) -> Result<Vec<(Saved, String)>, Error> {
+    if query.is_empty() {
+        return Ok(Vec::new());
+    }
     let all = tx
-        .prepare(
+        .prepare_cached(
             "SELECT id, title, summary, type, archived,
                     (SELECT group_concat(tag_name, ' ') FROM artifact_tags WHERE artifact_id=artifacts.id)
              FROM artifacts WHERE NOT archived",
@@ -598,11 +701,9 @@ fn searched(
             "related work links an Artifact that is not in this Workspace yet",
         )
     } else if query.is_empty()
-        && tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM artifacts WHERE NOT archived)",
-            [],
-            |row| row.get(0),
-        )?
+        && tx
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM artifacts WHERE NOT archived)")?
+            .query_row([], |row| row.get(0))?
     {
         (
             ArtifactLookupOutcome::Incomplete,
@@ -628,17 +729,72 @@ impl Workspace {
             if !lookup.targets.is_empty() {
                 return chosen(tx, &lookup.targets);
             }
-            let owners = [
-                lookup.ticket.clone().map(ArtifactOwner::Ticket),
-                lookup.plan.clone().map(ArtifactOwner::Plan),
-                lookup.document.clone().map(ArtifactOwner::Document),
-            ];
-            let mut named = Vec::new();
-            for owner in owners.into_iter().flatten() {
-                let (kind, id) = artifact_links::owner_key(tx, &owner, false)?;
-                named.push(Record { kind, id });
-            }
+            let named = named_records(tx, lookup)?;
             searched(tx, &named, lookup)
         })
     }
+
+    /// Direct-only Artifact matches for `lookup` without searching related records or words.
+    pub(crate) fn find_direct_artifacts(
+        &self,
+        lookup: &ArtifactLookup,
+    ) -> Result<Vec<ArtifactMatch>, Error> {
+        read_scope::run(&self.connection, |tx| {
+            let named = named_records(tx, lookup)?;
+            let wanted = lookup.artifact_type;
+            let compatible =
+                |artifact: &Saved| wanted.is_none_or(|kind| kind == artifact.artifact_type);
+            let mut linked: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            for record in &named {
+                for id in direct(tx, record)? {
+                    linked.entry(id).or_default().push(label(tx, record)?);
+                }
+            }
+            let mut matches = Vec::new();
+            let mut other_type = Vec::new();
+            let mut has_missing = false;
+            for (id, records) in &linked {
+                let Some(artifact) = saved(tx, id)? else {
+                    has_missing = true;
+                    continue;
+                };
+                if artifact.archived {
+                    continue;
+                }
+                let records = records.join(" and ");
+                if compatible(&artifact) {
+                    let reason = format!("linked directly to {records}");
+                    matches.push(artifact.matched(tx, ArtifactMatchKind::Direct, reason)?);
+                } else {
+                    let reason = format!("linked directly to {records}, with another type");
+                    other_type.push(artifact.matched(tx, ArtifactMatchKind::Direct, reason)?);
+                }
+            }
+            if matches.len() > 1 {
+                return Ok(matches);
+            }
+            if has_missing {
+                matches.extend(other_type);
+                return Ok(matches);
+            }
+            if !matches.is_empty() {
+                return Ok(matches);
+            }
+            Ok(other_type)
+        })
+    }
+}
+
+fn named_records(tx: &Connection, lookup: &ArtifactLookup) -> Result<Vec<Record>, Error> {
+    let owners = [
+        lookup.ticket.clone().map(ArtifactOwner::Ticket),
+        lookup.plan.clone().map(ArtifactOwner::Plan),
+        lookup.document.clone().map(ArtifactOwner::Document),
+    ];
+    let mut named = Vec::new();
+    for owner in owners.into_iter().flatten() {
+        let (kind, id) = artifact_links::owner_key(tx, &owner, false)?;
+        named.push(Record { kind, id });
+    }
+    Ok(named)
 }
