@@ -297,6 +297,8 @@ test("a larger directory can filter packages and search for a connector before e
   fireEvent.change(search, { target: { value: "Harbor" } });
   fireEvent.click(screen.getByRole("radio", { name: "Plugins" }));
   expect(screen.getByRole("button", { name: "Open Harbor" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Add plugin" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Choose folder…" })).toBeNull();
   expect(
     screen.queryByRole("button", { name: "Connect Harbor CRM" }),
   ).toBeNull();

@@ -234,7 +234,7 @@ test.each([
     .mockResolvedValueOnce(linear);
   render(<PluginsPage onOpenSourceControl={vi.fn()} />);
 
-  await screen.findByRole("button", { name: "More for Linear" });
+  await screen.findByRole("button", { name: "Linear" });
   fireEvent.click(screen.getByText("Linear", { exact: true }));
   expect(
     screen.getByText(label, { selector: '[data-slot="status-label"]' }),
@@ -253,7 +253,7 @@ test.each([
   ).toBeTruthy();
 });
 
-test("an ended Linear sign-in can be renewed from the top of Plugins", async () => {
+test("an ended sign-in appears once at the top of the connector directory", async () => {
   vi.mocked(invoke).mockResolvedValueOnce([
     github,
     { ...linear, status: "sign_in_again" },
@@ -261,10 +261,15 @@ test("an ended Linear sign-in can be renewed from the top of Plugins", async () 
   render(<PluginsPage onOpenSourceControl={vi.fn()} />);
   const action = await screen.findByRole("button", { name: "Sign in again" });
   const directory = screen.getByRole("list", { name: "Connectors" });
+  const [expired, ordinary] = within(directory).getAllByRole("listitem");
+  expect(expired?.contains(action)).toBe(true);
+  expect(expired?.textContent).toContain("Linear");
+  expect(expired?.textContent).toContain("Sign-in ended");
+  expect(ordinary?.textContent).toContain("GitHub");
   expect(
-    action.compareDocumentPosition(directory) &
-      Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
+    within(directory).getAllByText("Linear", { exact: true }),
+  ).toHaveLength(1);
+  expect(screen.queryByTestId("plugins-picture")).toBeNull();
   fireEvent.click(action);
   expect(
     screen.getByRole("dialog", { name: "Sign in again to Linear" }),
@@ -302,7 +307,7 @@ test("successfully signing in again focuses the updated Linear details", async (
     .mockResolvedValueOnce({ ...linear, status: "connected", account });
   render(<PluginsPage onOpenSourceControl={vi.fn()} />);
 
-  await screen.findByRole("button", { name: "More for Linear" });
+  await screen.findByRole("button", { name: "Linear" });
   fireEvent.click(screen.getByText("Linear", { exact: true }));
   fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
   const dialog = within(
@@ -644,7 +649,7 @@ test("recent connector activity shows the last use and opens the recorded Chat",
       <PluginsPage onOpenSourceControl={vi.fn()} />
     </ChatRequestsContext.Provider>,
   );
-  expect(await screen.findByText("Last used just now")).toBeTruthy();
+  expect(await screen.findByText("Used just now")).toBeTruthy();
   fireEvent.click(screen.getByText("Synthetic account"));
   fireEvent.click(
     await screen.findByRole("button", {
