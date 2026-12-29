@@ -56,12 +56,12 @@ enum Read {
 }
 
 const TICKET_TOOLS: [(&str, &[&str], &[&str]); 6] = [
-    (ME, &[][..], &[][..]),
-    (LIST_PLACES, &[][..], &[][..]),
-    (LIST, &["place"][..], &["page"][..]),
-    (GET, &["id"][..], &[][..]),
-    (COMMENTS, &["id"][..], &[][..]),
-    (CREATE, &["place", "title", "body", "once"][..], &[][..]),
+    (ME, &[], &[]),
+    (LIST_PLACES, &[], &[]),
+    (LIST, &["place"], &["page"]),
+    (GET, &["id"], &[]),
+    (COMMENTS, &["id"], &[]),
+    (CREATE, &["place", "title", "body", "once"], &[]),
 ];
 
 pub(crate) fn check_tools(tools: &[Tool]) -> Result<(), SourceError> {
