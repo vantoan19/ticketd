@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 mod first_save;
+mod saved_keys;
 
 use std::{
     io::Read,

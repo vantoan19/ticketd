@@ -121,7 +121,10 @@ for host-specific environment-variable precedence.
 
 Google authorization and secret fields configured for ticket source extensions
 (such as Linear API tokens) use the OS secure store: Windows Credential Manager,
-macOS Keychain, or Linux Secret Service. There is no file-based credential fallback.
+macOS Keychain, or Linux Secret Service. When Secret Service is unavailable,
+a ticket source key can be kept in memory until the process exits. On Windows
+and Linux other programs running as you can access entries in your credential
+store. Source keys stay out of logs, sync, exports and portable backups.
 The Google desktop app registration bundled by a publisher is separate from a user's
 access and refresh tokens. See [Google Drive and S3 setup](https://ticketd.dev/docs/install#google-drive-and-s3-setup).
 

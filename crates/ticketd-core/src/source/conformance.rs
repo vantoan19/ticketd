@@ -180,6 +180,7 @@ pub(super) fn run(
             raw,
             &Default::default(),
             Some(&permitted_env),
+            None,
         )
         .with_workflow_credentials(provider, raw)
     {

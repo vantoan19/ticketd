@@ -1307,7 +1307,8 @@ pub(super) fn refresh_jobs(connection: &Connection) -> Result<Vec<ConfiguredSour
             } else {
                 host.into()
             },
-            credentials: super::credentials::References::new(),
+            credentials: crate::keys::References::new(),
+            credential_binding: None,
             permitted_env: Default::default(),
             account_key: String::new(),
             github_integration: true,
@@ -1457,7 +1458,8 @@ fn workflow_source(
         } else {
             host.into()
         },
-        credentials: super::credentials::References::new(),
+        credentials: crate::keys::References::new(),
+        credential_binding: None,
         permitted_env: Default::default(),
         account_key,
         github_integration: true,

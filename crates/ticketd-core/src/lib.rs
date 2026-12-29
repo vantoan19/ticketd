@@ -200,6 +200,7 @@ pub use plan_work::{
     PlanFlow, PlanFlowEdge, PlanFlowMember, PlanFlowTicket, PlanFlowWork, PlanWork,
     PlanWorkBlocker, PlanWorkGroup, PlanWorkMember, PlanWorkSummary,
 };
+pub mod keys;
 mod retry;
 pub mod source;
 pub mod sync;
@@ -1372,6 +1373,7 @@ struct OpenOptions<'a> {
     create: bool,
     observer: Option<&'a dyn Fn(UpgradeState)>,
     migration_guard: &'a MigrationGuard,
+    keys: keys::Keys,
 }
 
 impl<'a> OpenOptions<'a> {
@@ -1383,6 +1385,7 @@ impl<'a> OpenOptions<'a> {
             create: true,
             observer: None,
             migration_guard,
+            keys: keys::Keys::default(),
         }
     }
 }
@@ -1390,6 +1393,7 @@ impl<'a> OpenOptions<'a> {
 pub struct Workspace {
     connection: Connection,
     chat_write_budget: Option<write_scope::ChatWriteBudget>,
+    keys: keys::Keys,
     _lock: std::fs::File,
 }
 
@@ -1485,6 +1489,18 @@ impl Workspace {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
         let guard = MigrationGuard::from_environment();
         Self::open_within(path.as_ref(), OpenOptions::new(&guard))
+    }
+
+    #[cfg(test)]
+    fn open_with_keys(path: &Path, keys: keys::Keys) -> Result<Self, Error> {
+        let guard = MigrationGuard::from_environment();
+        Self::open_within(
+            path,
+            OpenOptions {
+                keys,
+                ..OpenOptions::new(&guard)
+            },
+        )
     }
 
     /// [`Workspace::open`] telling `observer` how an upgrade goes, before it returns.
@@ -1635,6 +1651,7 @@ impl Workspace {
             create,
             observer,
             migration_guard,
+            keys,
         } = options;
         // The observer hears each change once, and is told when the open is done if it heard anything.
         let last = std::cell::Cell::new(None);
@@ -1735,8 +1752,12 @@ impl Workspace {
                 if last.get().is_some() {
                     tell(UpgradeState::Done);
                 }
+                if keys.tidy(&connection).is_err() {
+                    tracing::warn!("could not retry pending keychain cleanup");
+                }
                 return Ok(Self {
                     connection,
+                    keys,
                     chat_write_budget: None,
                     _lock: lock,
                 });

@@ -1,6 +1,8 @@
 //! Synchronous adapter calls backed by asynchronous, connection-scoped pipes.
 //! A single runtime thread serves the whole registry and owns no Workspace.
 
+use crate::keys::Redactions;
+
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     fs::File,
@@ -31,7 +33,6 @@ use super::{
     process::{
         CallBudget, CallControl, EXIT_POLL, Exchange, Fault, LINE_LIMIT, Process, ShutdownError,
     },
-    redaction::Redactions,
     registry::{Approval, ApprovalStatus},
     wire::{Call, Description, JsonRpc, Request},
 };

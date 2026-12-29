@@ -4,12 +4,13 @@ mod add;
 mod host;
 mod logs;
 mod process;
-mod redaction;
 mod registry;
 mod wire;
 
 #[cfg(test)]
 mod tests;
+
+use crate::keys::Redactions;
 
 use std::{borrow::Cow, sync::Arc};
 
@@ -46,7 +47,7 @@ pub(super) fn reject_copied_credentials(
     schema: &super::ConfigSchema,
     resolved: &ConfigValues,
 ) -> Result<(), SourceError> {
-    let redactions = redaction::Redactions::default();
+    let redactions = Redactions::default();
     redactions.register(schema.fields.iter().filter_map(|field| {
         if matches!(field.kind, FieldKind::Secret) {
             resolved.get(&field.key).and_then(serde_json::Value::as_str)
@@ -235,5 +236,14 @@ impl TicketSource for ExtensionSource {
             verify_issue_timestamps(issue, true)?;
         }
         Ok(candidates)
+    }
+}
+
+fn redact_fields(redactions: &Redactions, fields: &mut [FieldIssue]) {
+    for field in fields {
+        field.message = redactions.text(&field.message);
+        if let Some(key) = &mut field.field {
+            *key = redactions.text(key);
+        }
     }
 }

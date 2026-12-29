@@ -9,22 +9,18 @@ use super::{
     ConfigSchema, ConfigValues, CredentialEnvironment, FieldKind, SourceError, credentials,
 };
 
-/// Kept out of ordinary settings and diagnostic output.
-pub struct SourceKey(String);
-
-impl SourceKey {
-    pub fn expose(&self) -> &str {
-        &self.0
-    }
-}
+pub use crate::keys::Key as SourceKey;
+use crate::keys::{Keys, References};
 
 pub struct SourceConnection {
     pub id: Option<String>,
     pub settings: ConfigValues,
     schema: ConfigSchema,
     typed: ConfigValues,
-    references: credentials::References,
+    references: References,
     permitted_env: Option<CredentialEnvironment>,
+    keeper: Keys,
+    binding: Option<credentials::CredentialBinding>,
     keys: OnceLock<BTreeMap<String, SourceKey>>,
 }
 
@@ -33,8 +29,10 @@ impl SourceConnection {
         schema: ConfigSchema,
         id: Option<&str>,
         raw: &ConfigValues,
-        references: credentials::References,
+        references: References,
         permitted_env: Option<CredentialEnvironment>,
+        keeper: Keys,
+        binding: Option<credentials::CredentialBinding>,
     ) -> Self {
         let mut connection = Self {
             id: id.map(str::to_owned),
@@ -43,6 +41,8 @@ impl SourceConnection {
             schema,
             references,
             permitted_env,
+            keeper,
+            binding,
             keys: OnceLock::new(),
         };
         connection.settings = connection.draft_settings(raw);
@@ -61,6 +61,8 @@ impl SourceConnection {
             raw,
             self.references.clone(),
             self.permitted_env.clone(),
+            self.keeper.clone(),
+            self.binding.clone(),
         ))
     }
 
@@ -100,13 +102,34 @@ impl SourceConnection {
             .id
             .as_deref()
             .map_or(("", Some(&none)), |id| (id, self.permitted_env.as_ref()));
-        let resolved = credentials::resolve(&self.schema, id, &self.references, permitted, &raw)?;
+        let resolve = |references| {
+            credentials::resolve(&self.keeper, &self.schema, id, references, permitted, &raw)
+        };
+        let resolved = match resolve(&self.references) {
+            Err(error @ SourceError::Unauthenticated(_)) if !self.references.is_empty() => {
+                let Some(binding) = &self.binding else {
+                    return Err(error);
+                };
+                let references = binding.replacement(id).map_err(|_| {
+                    SourceError::Unavailable(
+                        "Could not check whether the saved key has changed. Try again".into(),
+                    )
+                })?;
+                match references {
+                    Some(references) if references != self.references => resolve(&references)?,
+                    _ => return Err(error),
+                }
+            }
+            other => other?,
+        };
         let (_, secrets) = split(&self.schema, &resolved);
         Ok(self.keys.get_or_init(|| {
             secrets
                 .into_iter()
                 .filter_map(|(name, value)| {
-                    value.as_str().map(|key| (name, SourceKey(key.to_owned())))
+                    value
+                        .as_str()
+                        .map(|key| (name, SourceKey::new(key.to_owned())))
                 })
                 .collect()
         }))

@@ -1339,6 +1339,40 @@ fn restoring_a_legacy_backup_preserves_the_devices_own_settings() {
 }
 
 #[test]
+fn restoring_a_safety_copy_does_not_reconnect_a_removed_ticket_source() {
+    let folder = tempfile::tempdir().unwrap();
+    let current = folder.path().join("workspace.sqlite3");
+    let portable = folder.path().join("portable.sqlite3");
+    let mut workspace = Workspace::open(&current).unwrap();
+    let mut engine = Engine::new();
+    engine
+        .register_source(Box::new(fake_source::FakeSource::default()))
+        .unwrap();
+    let settings = serde_json::json!({"repositories": ["work/fixture"]});
+    let source = workspace
+        .add_source_connection(
+            &engine,
+            "fake",
+            None,
+            None,
+            &serde_json::from_value(settings).unwrap(),
+        )
+        .unwrap()
+        .source;
+    workspace.backup(&portable).unwrap();
+    drop(workspace);
+
+    let safety = Workspace::restore(&current, &portable).unwrap().unwrap();
+    let mut workspace = Workspace::open(&current).unwrap();
+    workspace.remove_source_connection(&source.id).unwrap();
+    drop(workspace);
+
+    Workspace::restore(&current, &safety).unwrap();
+    let workspace = Workspace::open(&current).unwrap();
+    assert!(workspace.saved_sources().unwrap().is_empty());
+}
+
+#[test]
 fn save_source_refuses_to_overwrite_a_different_providers_connection_and_add_creates_its_own() {
     use ticketd_core::source::SourceError;
 

@@ -1,5 +1,7 @@
 //! Owns the process tree, and all three pipes, on the host runtime.
 
+use crate::keys::Redactions;
+
 use std::{
     io,
     pin::Pin,
@@ -25,7 +27,6 @@ use tokio::{
 use super::super::{RefreshControl, RefreshProgress, SourceError};
 use super::{
     logs::ExtensionLog,
-    redaction::Redactions,
     wire::{
         CancelMethod, CancelNotification, CancelParams, JsonRpc, ProgressNotification,
         REQUEST_CANCELED, Response, RpcErrorExt,

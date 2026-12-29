@@ -1,3 +1,5 @@
+use crate::keys::Redactions;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
@@ -16,7 +18,7 @@ use tokio::process::Command;
 
 use super::{
     Capability, Definition, ExtensionSource, Host, SourceError, host::validate_handshake,
-    process::ShutdownError, redaction::Redactions, wire::Description,
+    process::ShutdownError, wire::Description,
 };
 use crate::source::{
     CONTRACT_VERSION, ConfigValues, ConformanceOptions, ConformanceReport, Engine,

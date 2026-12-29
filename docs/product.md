@@ -8,7 +8,7 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
 
 ## Non-goals
 
-- **Not an IDE, coding harness, or hosted SaaS:** ticketd does not replace coding harnesses, proxy LLM API calls, or store provider OAuth/API credentials.
+- **Not an IDE, coding harness, or hosted SaaS:** ticketd does not replace coding harnesses, proxy LLM API calls, or store AI provider OAuth/API credentials.
 - **No autonomous workflow takeover:** ticketd does not automatically prioritize, summarize, decompose, or close tickets, and never forces a mandatory issue-type or review workflow.
 - **No background daemon or multi-user server:** Desktop and CLI share one local file directly with no always-on server process; multi-user hosting is out of scope.
 
@@ -85,7 +85,7 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
 - **Active-Project routing:** External tickets route to an active Project matching their Project remote; archived Projects never auto-receive new tickets.
 - **Built-in GitHub + out-of-process extensions:** Built-in GitHub integration authenticates via the user's `gh` CLI (with per-Project host login overrides and scoped rate-limit pauses). Linear and third-party sources run as out-of-process Contract 2 stdio extensions ([ADR 0024](adr/0024-ticket-source-extensions-run-out-of-process.md)).
 - **Extension approval** belongs to the person in the desktop window. Commands to add or link a folder can only request that approval. The dialog identifies the program and any saved keys it can use. A development link runs subsequent edits without another approval.
-- **Source credentials** stay bound to the connection's address. An address change requires fresh credentials before the extension receives even an unsaved account check, preview or request for choices. Saving the new address gives the connection fresh environment and password-command override names, even when returning to a previous address. Other edits keep the saved credentials and override names. `ticketd source CONNECTION show` lists the current names without their values.
+- **Source credentials** live in the device's system keychain, with a session-only fallback on Linux when Secret Service is unavailable. They stay bound to the connection's address. An address change requires fresh credentials before the extension receives even an unsaved account check, preview or request for choices. Saving the new address gives the connection fresh environment and password-command override names, even when returning to a previous address. Other edits keep the saved credentials and override names. `ticketd source CONNECTION show` lists the current names without their values.
 
 ### Plugin folders
 

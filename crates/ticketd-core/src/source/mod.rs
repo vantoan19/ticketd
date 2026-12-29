@@ -88,11 +88,14 @@ fn builtin_sources() -> Vec<std::sync::Arc<dyn TicketSource>> {
     vec![std::sync::Arc::new(github::GithubSource::ambient())]
 }
 
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::BTreeMap};
+
+use crate::keys::{Key, References};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
+pub(crate) use crate::keys::migrate_source_references as migrate_source_secret_references;
 pub use conformance::{
     ClosureProbes, ConformanceCheck, ConformanceOptions, ConformanceOutcome, ConformanceReport,
 };
@@ -112,7 +115,6 @@ pub use contract::{
 #[doc(hidden)]
 pub use contract::{ExtensionLifecycleFailure, FetchedIssue};
 pub use conversation::ConversationEntry;
-pub(crate) use credentials::migrate as migrate_source_secret_references;
 pub use credentials::{CredentialEnvironment, CredentialOverrideNames};
 pub use engine::{DiscoveryPreview, DiscoverySummary, Engine, PreviewIssue};
 pub use extension::{
@@ -955,7 +957,7 @@ impl Workspace {
         id: Option<&str>,
         raw: &ConfigValues,
     ) -> Result<(Engine, Option<String>), Error> {
-        let (id, references, environment) =
+        let (id, references, environment, binding) =
             crate::read_scope::run(&self.connection, |connection| {
                 let id = match id {
                     Some(id) => Cow::Borrowed(id),
@@ -972,7 +974,10 @@ impl Workspace {
                     &id,
                     namespace.as_deref(),
                 )?;
-                let references = if let Some(saved) = saved {
+                let (references, binding) = if let Some(saved) = saved {
+                    if saved.saved.provider != provider {
+                        return Err(wrong_source_provider(&id, &saved.saved.provider));
+                    }
                     if credentials::check_draft_address(
                         &engine.descriptor(provider)?.schema,
                         &saved,
@@ -983,13 +988,18 @@ impl Workspace {
                             namespace: Some(uuid::Uuid::new_v4().simple().to_string()),
                             names: Default::default(),
                         };
-                        return Ok((id, Default::default(), environment));
+                        return Ok((id, Default::default(), environment, None));
                     }
-                    saved.credentials
+                    (saved.credentials, saved.credential_binding)
                 } else {
-                    credentials::References::new()
+                    (References::new(), None)
                 };
-                Ok((id, references, CredentialEnvironment { namespace, names }))
+                Ok((
+                    id,
+                    references,
+                    CredentialEnvironment { namespace, names },
+                    binding,
+                ))
             })?;
         let scoped = engine.for_connection_with_secret_refs(
             provider,
@@ -997,6 +1007,7 @@ impl Workspace {
             raw,
             &references,
             Some(&environment),
+            binding.as_ref(),
         );
         Ok((scoped, environment.namespace))
     }
@@ -1044,8 +1055,7 @@ impl Workspace {
 
     /// Removes one device-local connection and pauses its tickets until rediscovery.
     pub fn remove_source_connection(&mut self, id: &str) -> Result<(), Error> {
-        let mut credential_references = credentials::References::new();
-        crate::write_scope::run(&self.connection, |transaction| {
+        self.keys.forget(&self.connection, id, |transaction| {
             if configured_source(transaction, id)?.is_none() {
                 return Err(unknown_connection(id));
             }
@@ -1069,14 +1079,9 @@ impl Workspace {
             }
             // Foreign keys discard only device-local bindings and run state.
             // Publication attempts themselves remain intact and keep blocking a second create.
-            credential_references = credentials::references(transaction, id)?;
             transaction.execute("DELETE FROM source_connections WHERE id = ?1", [id])?;
             Ok(())
-        })?;
-        for reference in credential_references.into_values() {
-            credentials::discard(reference);
-        }
-        Ok(())
+        })
     }
 
     /// Previews discovery against the workspace's stable external identities.
@@ -1259,36 +1264,40 @@ impl Workspace {
             .connection;
         previous.verify_account(&verified)?;
         let env_id = credentials::env_id(id, previous.permitted_env.namespace.as_deref());
-        let (_, staged) = stage_credentials(schema, &env_id, normalized)?;
+        let (_, keys) = split_saved_keys(schema, normalized);
         let description = serde_json::to_string(&description)?;
         let approval = engine.lock_extension_approval(provider, Some(id))?;
-        let outcome = crate::write_scope::run(&self.connection, |transaction| {
-            let current =
-                configured_source(transaction, id)?.ok_or_else(|| unknown_connection(id))?;
-            if previous.revision != current.revision {
-                return Err(stale_source());
-            }
-            let names = check_credential_environment(
-                transaction,
-                engine,
-                provider,
-                id,
-                current.permitted_env.namespace.as_deref(),
-            )?;
-            reserve_credential_environment(transaction, id, &names)?;
-            cache_description(transaction, provider, &description)?;
-            credentials::store_references(transaction, id, &staged.references)?;
-            record_verified_account(transaction, &current, &verified)?;
-            transaction.execute(
-                "UPDATE source_connections SET revision = ?2 WHERE id = ?1",
-                params![id, uuid::Uuid::new_v4().to_string()],
-            )?;
-            clear_source_auth_error(transaction, id)?;
-            Ok(())
-        });
+        let outcome = self.keys.save(
+            &self.connection,
+            id,
+            keys,
+            |field, error| credentials::keychain_error(error, &env_id, field).into(),
+            |transaction| {
+                let current =
+                    configured_source(transaction, id)?.ok_or_else(|| unknown_connection(id))?;
+                if previous.revision != current.revision {
+                    return Err(stale_source());
+                }
+                let names = check_credential_environment(
+                    transaction,
+                    engine,
+                    provider,
+                    id,
+                    current.permitted_env.namespace.as_deref(),
+                )?;
+                reserve_credential_environment(transaction, id, &names)?;
+                cache_description(transaction, provider, &description)?;
+                record_verified_account(transaction, &current, &verified)?;
+                transaction.execute(
+                    "UPDATE source_connections SET revision = ?2 WHERE id = ?1",
+                    params![id, uuid::Uuid::new_v4().to_string()],
+                )?;
+                clear_source_auth_error(transaction, id)?;
+                Ok(())
+            },
+        );
         drop(approval);
         outcome?;
-        staged.committed(&previous.credentials);
         self.source_connection(id)
     }
 
@@ -1348,9 +1357,7 @@ impl Workspace {
         });
         let (preview, derived, verified) =
             self.preview_source_with_config(&scoped, provider, &check_config)?;
-        let env_id = credentials::env_id(id, namespace.as_deref());
-        let (config, staged) =
-            stage_credentials(&scoped.descriptor(provider)?.schema, &env_id, config)?;
+        let (config, keys) = split_saved_keys(&scoped.descriptor(provider)?.schema, config);
         let description = serde_json::to_string(&engine.description(provider)?)?;
         Ok(PreparedSource {
             engine,
@@ -1359,7 +1366,7 @@ impl Workspace {
             previous,
             config,
             namespace,
-            staged,
+            keys,
             description,
             preview,
             derived,
@@ -1380,7 +1387,7 @@ impl Workspace {
             previous,
             config,
             namespace,
-            staged,
+            keys,
             description,
             preview,
             derived,
@@ -1389,7 +1396,13 @@ impl Workspace {
         let account_key = verified.account_key();
         // A completed discovery still needs approval at the Workspace commit.
         let approval = engine.lock_extension_approval(provider, Some(id))?;
-        let outcome = crate::write_scope::run(&self.connection, |transaction| {
+        let env_id = credentials::env_id(id, namespace.as_deref());
+        let outcome = self.keys.save(
+            &self.connection,
+            id,
+            keys,
+            |field, error| credentials::keychain_error(error, &env_id, field).into(),
+            |transaction| {
             let names = check_credential_environment(
                 transaction,
                 engine,
@@ -1443,18 +1456,13 @@ impl Workspace {
             }
             reserve_credential_environment(transaction, id, &names)?;
             cache_description(transaction, provider, &description)?;
-            credentials::store_references(transaction, id, &staged.references)?;
             clear_source_auth_error(transaction, id)?;
-            let source = configured_source(transaction, id)?
-                .ok_or_else(|| unknown_connection(id))?
-                .saved;
-            Ok(SaveOutcome { source, preview })
+            Ok(())
         });
         drop(approval);
-        let outcome = outcome?;
-        let empty = credentials::References::new();
-        staged.committed(previous.map_or(&empty, |old| &old.credentials));
-        Ok(outcome)
+        outcome?;
+        let source = self.source_connection(id)?;
+        Ok(SaveOutcome { source, preview })
     }
 }
 
@@ -1465,7 +1473,7 @@ struct PreparedSource<'a> {
     previous: Option<&'a ConfiguredSource>,
     config: ConfigValues,
     namespace: Option<String>,
-    staged: credentials::Staged,
+    keys: BTreeMap<String, Key>,
     description: String,
     preview: DiscoveryPreview,
     derived: DerivedConfiguration,
@@ -1576,21 +1584,19 @@ fn reserve_credential_environment(
     Ok(())
 }
 
-fn stage_credentials(
+fn split_saved_keys(
     schema: &ConfigSchema,
-    id: &str,
     mut config: ConfigValues,
-) -> Result<(ConfigValues, credentials::Staged), Error> {
-    let mut staged = credentials::Staged::default();
+) -> (ConfigValues, BTreeMap<String, Key>) {
+    let mut keys = BTreeMap::new();
     for field in &schema.fields {
         if matches!(field.kind, FieldKind::Secret)
-            && let Some(value) = config.remove(&field.key)
-            && let Some(secret) = value.as_str()
+            && let Some(serde_json::Value::String(secret)) = config.remove(&field.key)
         {
-            staged.save(id, &field.key, secret)?;
+            keys.insert(field.key.clone(), Key::new(secret));
         }
     }
-    Ok((config, staged))
+    (config, keys)
 }
 
 fn clear_source_auth_error(connection: &Connection, id: &str) -> Result<(), Error> {
@@ -1720,7 +1726,8 @@ struct ConfiguredSource {
     derived: DerivedConfiguration,
     revision: String,
     site: String,
-    credentials: credentials::References,
+    credentials: References,
+    credential_binding: Option<credentials::CredentialBinding>,
     permitted_env: CredentialEnvironment,
     account_key: String,
     github_integration: bool,
@@ -1744,6 +1751,7 @@ impl ConfiguredSource {
             &config,
             &self.credentials,
             Some(&self.permitted_env),
+            self.credential_binding.as_ref(),
         )
     }
     fn github_site(&self) -> &str {
@@ -1891,9 +1899,7 @@ fn same_discovery(previous: &DerivedConfiguration, current: &DerivedConfiguratio
 pub(crate) fn forget_connections(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch("PRAGMA secure_delete = ON")?;
     github_integration::forget_device_settings(connection)?;
-    if crate::backup::table_exists(connection, "source_secret_references")? {
-        connection.execute_batch("DELETE FROM source_secret_references")?;
-    }
+    crate::keys::forget_backup_rows(connection)?;
     if crate::backup::table_exists(connection, "source_connection_removals")? {
         connection.execute_batch(
             "DELETE FROM source_connection_removals;

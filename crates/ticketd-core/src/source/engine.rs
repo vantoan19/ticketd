@@ -124,6 +124,8 @@ impl Registered {
                     raw,
                     Default::default(),
                     None,
+                    crate::keys::Keys::default(),
+                    None,
                 ))
             })
     }
@@ -134,16 +136,24 @@ pub struct Engine {
     sources: Vec<Registered>,
     refresh: Option<super::RefreshControl>,
     extension_approvals: Option<std::sync::Arc<RegistryApprovals>>,
+    keys: crate::keys::Keys,
 }
 
 impl Engine {
+    #[cfg(test)]
+    pub(crate) fn using_keys(mut self, keys: crate::keys::Keys) -> Self {
+        self.keys = keys;
+        self
+    }
+
     /// An engine using the credential associated with one local connection.
     pub fn for_connection(&self, provider: &str, id: &str, config: &ConfigValues) -> Self {
         self.for_connection_with_secret_refs(
             provider,
             id,
             config,
-            &super::credentials::References::new(),
+            &crate::keys::References::new(),
+            None,
             None,
         )
     }
@@ -153,8 +163,9 @@ impl Engine {
         provider: &str,
         id: &str,
         config: &ConfigValues,
-        references: &super::credentials::References,
+        references: &crate::keys::References,
         permitted_env: Option<&super::CredentialEnvironment>,
+        binding: Option<&super::credentials::CredentialBinding>,
     ) -> Self {
         let mut scoped = self.clone();
         if let Some(entry) = scoped
@@ -169,6 +180,8 @@ impl Engine {
                 config,
                 references.clone(),
                 permitted_env.cloned(),
+                self.keys.clone(),
+                binding.cloned(),
             );
             // The integration selects a host outside the editable settings schema.
             if provider == super::github::PROVIDER
@@ -221,6 +234,7 @@ impl Engine {
         Self {
             sources: self.sources.clone(),
             extension_approvals: self.extension_approvals.clone(),
+            keys: self.keys.clone(),
             refresh: Some(
                 self.refresh
                     .clone()
@@ -263,6 +277,7 @@ impl Engine {
                 .collect(),
             refresh: None,
             extension_approvals: None,
+            keys: crate::keys::Keys::default(),
         }
     }
 

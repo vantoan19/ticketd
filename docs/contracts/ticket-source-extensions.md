@@ -418,12 +418,16 @@ A removed connection’s ID and environment override names stay reserved on this
 device. A replacement connection receives a new ID.
 
 On Linux, without an available Secret Service, entered credentials last until
-the ticketd process exits. Startup and refresh avoid unlock prompts.
-On macOS, a rebuilt or ad hoc binary may need
-credentials re-entered when it cannot access a keychain item saved by a
-different executable. On Windows, Credential Manager accepts up to 2,560
-UTF-8 bytes per credential. Windows enterprise policy can roam keychain
-entries, while the references stay on the device.
+the ticketd process exits. If the keychain is locked or denies ticketd access,
+unlock it or allow access and retry. A rebuilt or ad hoc macOS binary may need
+permission to read an entry saved by a different executable. Windows credentials
+can use several Credential Manager entries. Windows enterprise policy can roam
+those entries while their references stay on the device.
+
+Removing a connection takes effect even while its keychain entry is inaccessible.
+ticketd retries the deletion the next time the Workspace opens. Portable backups,
+exports and sync omit credentials and their references. Restoring a backup or
+local safety copy keeps the destination device's current connections and their keys.
 
 ## Run conformance
 

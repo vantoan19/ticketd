@@ -7,7 +7,7 @@ use crate::{Error, Workspace};
 
 use super::{
     ConfigValues, ConfiguredSource, DerivedConfiguration, Engine, GITHUB_INTEGRATION, SavedSource,
-    connection_removed_at, credentials, github,
+    connection_removed_at, github,
     github_integration::{self, repository_for_partition, resolve_assignee, tracked_job},
 };
 
@@ -469,7 +469,7 @@ fn configured_row(
 ) -> Result<ConfiguredSource, Error> {
     let config: String = row.get(3)?;
     let id: String = row.get(0)?;
-    let credentials = credentials::references(connection, &id)?;
+    let credentials = crate::keys::Keys::source_references(connection, &id)?;
     let mut names = connection.prepare_cached(
         "SELECT name FROM source_credential_env_reservations WHERE connection_id = ?1",
     )?;
@@ -484,7 +484,7 @@ fn configured_row(
         account: row.get(4)?,
         saved_at: row.get(5)?,
         secret_fields: credentials.keys().cloned().collect(),
-        session_secret_fields: credentials::session_fields(&credentials),
+        session_secret_fields: crate::keys::Keys::session_fields(&credentials),
     };
     let raw: Option<String> = row.get(6)?;
     let site: String = row.get(8)?;
@@ -493,14 +493,26 @@ fn configured_row(
         None => github::legacy_derived_configuration(&saved.provider, &site, &saved.config)
             .unwrap_or_default(),
     };
+    let namespace: Option<String> = row.get(10)?;
+    let credential_binding = connection
+        .path()
+        .filter(|path| !path.is_empty())
+        .map(|path| super::credentials::CredentialBinding {
+            path: path.into(),
+            provider: saved.provider.clone(),
+            site: site.clone(),
+            configuration: config,
+            namespace: namespace.clone(),
+        });
     Ok(ConfiguredSource {
         saved,
         derived,
         revision: row.get(7)?,
         site,
         credentials,
+        credential_binding,
         permitted_env: super::CredentialEnvironment {
-            namespace: row.get(10)?,
+            namespace,
             names: permitted_env,
         },
         account_key: row.get(9)?,

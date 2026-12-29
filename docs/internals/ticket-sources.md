@@ -30,6 +30,16 @@ diagnostics. Local result acceptance uses the same approval under a shared
 registry lock acquired before the Workspace write lock. Installation probes
 and shutdown waits use neither lock.
 
+## Saving credentials
+
+Core Keys keeps the original source references and OS keychain entry names.
+The desktop and CLI use the same Workspace writer lock. An entry's identifier
+is committed before ticketd writes to the keychain, and the connection revision
+and its references change together. Keychain operations run outside SQLite
+transactions. The next open retries removal of unreferenced staged or displaced
+entries. Restore keeps the current device's settings and references together,
+including after the person has removed every connection.
+
 ## Credential overrides
 
 The connection's device-local `credential_namespace` starts empty so existing

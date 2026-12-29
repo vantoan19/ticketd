@@ -1,13 +1,9 @@
 //! Device-local credential references and per-request resolution.
 
-use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
+use crate::format::{Storage, named::Migration};
 
 pub(crate) const STORAGE: Storage = Storage {
-    baseline: &[Table::omitted(
-        "source_secret_references",
-        "device-local references to source credentials in the operating system keychain",
-        Unchanged,
-    )],
+    baseline: &[],
     migrations: &[Migration {
         id: "source.bind-overrides-to-address",
         requires: &[],
@@ -23,140 +19,54 @@ pub(crate) const STORAGE: Storage = Storage {
     }],
 };
 
-use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    env,
-    sync::{LazyLock, Mutex},
-};
+use std::{collections::HashSet, env, path::PathBuf};
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
+
 use serde_json::Value;
 use uuid::Uuid;
 
 use super::{ConfigSchema, ConfigValues, FieldIssue, FieldKind, SchemaField, SourceError};
-use crate::Error;
+use crate::keys::{KeychainError, Keys, References};
 
 pub(super) use ticketd_source_sdk::{VALUE_LIMIT, env_part};
-const SERVICE: &str = "ticketd.source-secrets.v1";
-static SESSION: LazyLock<Mutex<HashMap<Uuid, String>>> = LazyLock::new(Mutex::default);
 
-/// Values are immutable once staged. A successful SQLite commit switches the
-/// pointers as a group, so a failed or concurrent edit never replaces a value
-/// the saved connection still references.
-pub(super) type References = BTreeMap<String, Uuid>;
-
-pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
-    connection.execute_batch(
-        "CREATE TABLE source_secret_references (
-             connection_id TEXT NOT NULL REFERENCES source_connections(id) ON DELETE CASCADE,
-             field TEXT NOT NULL,
-             reference TEXT NOT NULL UNIQUE,
-             PRIMARY KEY(connection_id, field)
-         )",
-    )?;
-    Ok(())
+/// The destination seen alongside the original reference snapshot.
+#[derive(Clone)]
+pub(super) struct CredentialBinding {
+    pub(super) path: PathBuf,
+    pub(super) provider: String,
+    pub(super) site: String,
+    pub(super) configuration: String,
+    pub(super) namespace: Option<String>,
 }
 
-pub(super) fn references(connection: &Connection, id: &str) -> Result<References, Error> {
-    let mut fields = connection.prepare_cached(
-        "SELECT field, reference FROM source_secret_references WHERE connection_id = ?1",
-    )?;
-    let rows = fields.query_map([id], |row| {
-        let field: String = row.get(0)?;
-        let reference: String = row.get(1)?;
-        let reference = Uuid::parse_str(&reference).map_err(|error| {
-            rusqlite::Error::FromSqlConversionFailure(
-                1,
-                rusqlite::types::Type::Text,
-                Box::new(error),
-            )
-        })?;
-        Ok((field, reference))
-    })?;
-    Ok(rows.collect::<Result<_, _>>()?)
-}
-
-pub(super) fn store_references(
-    connection: &Connection,
-    id: &str,
-    references: &References,
-) -> Result<(), Error> {
-    for (field, reference) in references {
-        connection.execute(
-            "INSERT INTO source_secret_references (connection_id, field, reference)
-             VALUES (?1, ?2, ?3) ON CONFLICT(connection_id, field)
-             DO UPDATE SET reference = excluded.reference",
-            params![id, field, reference.to_string()],
+impl CredentialBinding {
+    pub(super) fn replacement(&self, id: &str) -> Result<Option<References>, crate::Error> {
+        let db = Connection::open_with_flags(
+            &self.path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
-    }
-    Ok(())
-}
-
-pub(super) fn session_fields(references: &References) -> Vec<String> {
-    let values = SESSION.lock().unwrap_or_else(|error| error.into_inner());
-    references
-        .iter()
-        .filter(|(_, reference)| values.contains_key(reference))
-        .map(|(field, _)| field.clone())
-        .collect()
-}
-
-/// Deletes staged credentials on rollback, or the previous credentials on
-/// commit. Vault cleanup is best effort and cannot invalidate the SQLite write.
-#[derive(Default)]
-pub(super) struct Staged {
-    pub references: References,
-}
-
-impl Staged {
-    pub(super) fn save(&mut self, id: &str, field: &str, value: &str) -> Result<(), SourceError> {
-        let reference = Uuid::new_v4();
-        // Unit tests exercise the in-memory session path without touching a real keychain.
-        let result = if cfg!(test) {
-            Err(VaultError::Unavailable)
-        } else {
-            vault::set(reference, value)
-        };
-        match result {
-            Ok(()) => (),
-            #[cfg(any(target_os = "linux", test))]
-            Err(VaultError::Unavailable) => {
-                SESSION
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .insert(reference, value.to_owned());
-            }
-            Err(error) => return Err(vault_error(error, id, field)),
-        }
-        self.references.insert(field.to_owned(), reference);
-        Ok(())
-    }
-
-    pub(super) fn committed(mut self, previous: &References) {
-        for field in self.references.keys() {
-            if let Some(reference) = previous.get(field) {
-                discard(*reference);
-            }
-        }
-        self.references.clear();
-    }
-}
-
-impl Drop for Staged {
-    fn drop(&mut self) {
-        for reference in self.references.values() {
-            discard(*reference);
-        }
-    }
-}
-
-pub(super) fn discard(reference: Uuid) {
-    let session = SESSION
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .remove(&reference);
-    if session.is_none() && vault::delete(reference).is_err() {
-        tracing::warn!("could not remove a source credential from secure storage");
+        crate::read_scope::run(&db, |db| {
+            let unchanged = db
+                .query_row(
+                    "SELECT provider = ?2 AND site = ?3 AND configuration = ?4
+                         AND credential_namespace IS ?5 FROM source_connections WHERE id = ?1",
+                    rusqlite::params![
+                        id,
+                        self.provider,
+                        self.site,
+                        self.configuration,
+                        self.namespace
+                    ],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .unwrap_or(false);
+            unchanged
+                .then(|| Keys::source_references(db, id))
+                .transpose()
+        })
     }
 }
 
@@ -360,6 +270,7 @@ fn is_address(text: &str) -> bool {
 }
 
 pub(super) fn resolve(
+    keys: &Keys,
     schema: &ConfigSchema,
     id: &str,
     references: &References,
@@ -367,86 +278,94 @@ pub(super) fn resolve(
     raw: &ConfigValues,
 ) -> Result<ConfigValues, SourceError> {
     let id = env_id(id, permitted_env.and_then(|env| env.namespace.as_deref()));
+    let resolver = Resolver {
+        keys,
+        schema,
+        id: &id,
+        references,
+        permitted_env: permitted_env.map(|env| &env.names),
+    };
     let mut result = raw.clone();
     let mut checked = HashSet::new();
     for field in &schema.fields {
-        resolve_field(
-            schema,
-            &id,
-            references,
-            permitted_env.map(|env| &env.names),
-            field,
-            &mut result,
-            &mut checked,
-        )?;
+        resolver.resolve_field(field, &mut result, &mut checked)?;
     }
     Ok(result)
 }
 
-fn resolve_field(
-    schema: &ConfigSchema,
-    id: &str,
-    references: &References,
-    permitted_env: Option<&HashSet<String>>,
-    field: &SchemaField,
-    values: &mut ConfigValues,
-    checked: &mut HashSet<String>,
-) -> Result<(), SourceError> {
-    if !checked.insert(field.key.clone()) {
-        return Ok(());
-    }
-    if let Some(parent) = field.show_if.as_deref().and_then(|key| schema.field(key)) {
-        resolve_field(
-            schema,
-            id,
-            references,
-            permitted_env,
-            parent,
-            values,
-            checked,
-        )?;
-    }
-    if !schema.is_active(field, values) {
-        values.remove(&field.key);
-        return Ok(());
-    }
-    if !matches!(field.kind, FieldKind::Secret) {
-        return Ok(());
-    }
-    let supplied = values.remove(&field.key).filter(|value| !value.is_null());
-    let candidate = match supplied {
-        Some(Value::String(value)) if !value.trim().is_empty() => Some(value),
-        Some(other) if !other.is_string() => {
-            return Err(invalid(&field.key, "must be a credential string"));
+struct Resolver<'a> {
+    keys: &'a Keys,
+    schema: &'a ConfigSchema,
+    id: &'a str,
+    references: &'a References,
+    permitted_env: Option<&'a HashSet<String>>,
+}
+
+impl Resolver<'_> {
+    fn resolve_field(
+        &self,
+        field: &SchemaField,
+        values: &mut ConfigValues,
+        checked: &mut HashSet<String>,
+    ) -> Result<(), SourceError> {
+        if !checked.insert(field.key.clone()) {
+            return Ok(());
         }
-        _ => load(
-            id,
-            &field.key,
-            references.get(&field.key).copied(),
-            permitted_env,
-        )?,
-    };
-    let Some(candidate) = candidate else {
-        return if field.required {
-            Err(needs_sign_in(id, &field.key, "needs a credential"))
-        } else {
-            Ok(())
+        if let Some(parent) = field
+            .show_if
+            .as_deref()
+            .and_then(|key| self.schema.field(key))
+        {
+            self.resolve_field(parent, values, checked)?;
+        }
+        if !self.schema.is_active(field, values) {
+            values.remove(&field.key);
+            return Ok(());
+        }
+        if !matches!(field.kind, FieldKind::Secret) {
+            return Ok(());
+        }
+        let supplied = values.remove(&field.key).filter(|value| !value.is_null());
+        let candidate = match supplied {
+            Some(Value::String(value)) if !value.trim().is_empty() => Some(value),
+            Some(other) if !other.is_string() => {
+                return Err(invalid(&field.key, "must be a credential string"));
+            }
+            _ => load(
+                self.keys,
+                self.id,
+                &field.key,
+                self.references.get(&field.key).copied(),
+                self.permitted_env,
+            )?,
         };
-    };
-    if candidate.trim().is_empty() {
-        return Err(needs_sign_in(id, &field.key, "has an empty credential"));
+        let Some(candidate) = candidate else {
+            return if field.required {
+                Err(needs_sign_in(self.id, &field.key, "needs a credential"))
+            } else {
+                Ok(())
+            };
+        };
+        if candidate.trim().is_empty() {
+            return Err(needs_sign_in(
+                self.id,
+                &field.key,
+                "has an empty credential",
+            ));
+        }
+        if candidate.len() > VALUE_LIMIT {
+            return Err(invalid(&field.key, "must be at most 64 KiB"));
+        }
+        field
+            .check_secret_pattern(&candidate)
+            .map_err(|issue| SourceError::InvalidConfiguration(vec![issue]))?;
+        values.insert(field.key.clone(), Value::String(candidate));
+        Ok(())
     }
-    if candidate.len() > VALUE_LIMIT {
-        return Err(invalid(&field.key, "must be at most 64 KiB"));
-    }
-    field
-        .check_secret_pattern(&candidate)
-        .map_err(|issue| SourceError::InvalidConfiguration(vec![issue]))?;
-    values.insert(field.key.clone(), Value::String(candidate));
-    Ok(())
 }
 
 fn load(
+    keys: &Keys,
     id: &str,
     field: &str,
     reference: Option<Uuid>,
@@ -483,17 +402,9 @@ fn load(
     let Some(reference) = reference else {
         return Ok(None);
     };
-    if let Some(value) = SESSION
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .get(&reference)
-    {
-        return Ok(Some(value.clone()));
-    }
-    vault::get(reference)
-        .and_then(|bytes| String::from_utf8(bytes).map_err(|_| VaultError::Failed))
+    keys.read(reference)
         .map(Some)
-        .map_err(|error| vault_error(error, id, field))
+        .map_err(|error| keychain_error(error, id, field))
 }
 
 fn invalid(field: &str, message: &str) -> SourceError {
@@ -507,183 +418,9 @@ fn needs_sign_in(id: &str, field: &str, message: &str) -> SourceError {
     ))
 }
 
-#[derive(Debug)]
-enum VaultError {
-    Missing,
-    Unavailable,
-    Failed,
-    #[cfg(target_os = "windows")]
-    TooLong,
-}
-
-fn vault_error(error: VaultError, id: &str, field: &str) -> SourceError {
+pub(super) fn keychain_error(error: KeychainError, id: &str, field: &str) -> SourceError {
     match error {
-        VaultError::Missing => needs_sign_in(id, field, "needs a credential"),
-        VaultError::Unavailable => needs_sign_in(
-            id,
-            field,
-            "cannot access its entry in the operating system keychain",
-        ),
-        VaultError::Failed => {
-            SourceError::Unavailable("could not use the source credential store".into())
-        }
-        #[cfg(target_os = "windows")]
-        VaultError::TooLong => invalid(
-            field,
-            "Windows Credential Manager supports at most 2,560 bytes; use an environment override or password command",
-        ),
-    }
-}
-
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-mod vault {
-    use super::*;
-
-    fn use_entry<T>(
-        reference: Uuid,
-        operation: impl FnOnce(&keyring::Entry) -> Result<T, keyring::Error>,
-    ) -> Result<T, VaultError> {
-        // The legacy macOS Keychain interaction setting is process-wide.
-        #[cfg(target_os = "macos")]
-        static NONINTERACTIVE: Mutex<()> = Mutex::new(());
-        #[cfg(target_os = "macos")]
-        let _serial = NONINTERACTIVE
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        #[cfg(target_os = "macos")]
-        let _no_prompt = {
-            use security_framework::os::macos::keychain::SecKeychain;
-            SecKeychain::user_interaction_allowed()
-                .map_err(|_| VaultError::Unavailable)?
-                .then(SecKeychain::disable_user_interaction)
-                .transpose()
-                .map_err(|_| VaultError::Unavailable)?
-        };
-        let entry = keyring::Entry::new(SERVICE, &reference.to_string()).map_err(map_error)?;
-        operation(&entry).map_err(map_error)
-    }
-
-    fn map_error(error: keyring::Error) -> VaultError {
-        match error {
-            keyring::Error::NoEntry => VaultError::Missing,
-            keyring::Error::NoStorageAccess(_) => VaultError::Unavailable,
-            #[cfg(target_os = "windows")]
-            keyring::Error::TooLong(..) => VaultError::TooLong,
-            #[cfg(target_os = "macos")]
-            keyring::Error::PlatformFailure(error)
-                if error
-                    .downcast_ref::<security_framework::base::Error>()
-                    .is_some_and(|error| matches!(error.code(), -25293 | -25308)) =>
-            {
-                VaultError::Unavailable
-            }
-            _ => VaultError::Failed,
-        }
-    }
-
-    pub(super) fn set(reference: Uuid, value: &str) -> Result<(), VaultError> {
-        use_entry(reference, |entry| entry.set_secret(value.as_bytes()))
-    }
-
-    pub(super) fn get(reference: Uuid) -> Result<Vec<u8>, VaultError> {
-        use_entry(reference, keyring::Entry::get_secret)
-    }
-
-    pub(super) fn delete(reference: Uuid) -> Result<(), VaultError> {
-        match use_entry(reference, keyring::Entry::delete_credential) {
-            Err(VaultError::Missing) => Ok(()),
-            result => result,
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-mod vault {
-    use dbus_secret_service::{EncryptionType, Error, Item, SecretService};
-
-    use super::*;
-
-    fn connect() -> Result<SecretService, VaultError> {
-        // The keyring backend's default prompt wait is unbounded. Use its pinned
-        // underlying Secret Service driver directly to prohibit unlock prompts.
-        SecretService::connect_with_max_prompt_timeout(EncryptionType::Dh, 0).map_err(map_error)
-    }
-
-    fn map_error(error: Error) -> VaultError {
-        match error {
-            Error::Locked | Error::Prompt | Error::Unavailable => VaultError::Unavailable,
-            Error::Dbus(error)
-                if matches!(
-                    error.name(),
-                    Some(
-                        "org.freedesktop.DBus.Error.ServiceUnknown"
-                            | "org.freedesktop.DBus.Error.NameHasNoOwner"
-                            | "org.freedesktop.DBus.Error.NoServer"
-                            | "org.freedesktop.DBus.Error.AccessDenied"
-                            | "org.freedesktop.DBus.Error.Disconnected"
-                            | "org.freedesktop.DBus.Error.Spawn.ExecFailed"
-                            | "org.freedesktop.DBus.Error.FileNotFound"
-                            | "org.freedesktop.DBus.Error.NotSupported"
-                            | "org.freedesktop.Secret.Error.IsLocked"
-                    )
-                ) =>
-            {
-                VaultError::Unavailable
-            }
-            _ => VaultError::Failed,
-        }
-    }
-
-    fn attributes(reference: &str) -> HashMap<&str, &str> {
-        HashMap::from([("service", SERVICE), ("username", reference)])
-    }
-
-    fn find<'a>(service: &'a SecretService, reference: &str) -> Result<Item<'a>, VaultError> {
-        let mut items = service
-            .search_items(attributes(reference))
-            .map_err(map_error)?;
-        match (items.unlocked.len(), items.locked.len()) {
-            (1, 0) => items.unlocked.pop().ok_or(VaultError::Missing),
-            (0, 0) => Err(VaultError::Missing),
-            (0, 1) => Err(VaultError::Unavailable),
-            _ => Err(VaultError::Failed),
-        }
-    }
-
-    pub(super) fn set(reference: Uuid, value: &str) -> Result<(), VaultError> {
-        let service = connect()?;
-        let collection = service
-            .get_default_collection()
-            .map_err(|error| match error {
-                Error::NoResult => VaultError::Unavailable,
-                error => map_error(error),
-            })?;
-        if collection.is_locked().map_err(map_error)? {
-            return Err(VaultError::Unavailable);
-        }
-        collection
-            .create_item(
-                "ticketd source credential",
-                attributes(&reference.to_string()),
-                value.as_bytes(),
-                false,
-                "text/plain",
-            )
-            .map_err(map_error)?;
-        Ok(())
-    }
-
-    pub(super) fn get(reference: Uuid) -> Result<Vec<u8>, VaultError> {
-        find(&connect()?, &reference.to_string())?
-            .get_secret()
-            .map_err(map_error)
-    }
-
-    pub(super) fn delete(reference: Uuid) -> Result<(), VaultError> {
-        match find(&connect()?, &reference.to_string()) {
-            Ok(item) => item.delete().map_err(map_error),
-            Err(VaultError::Missing) => Ok(()),
-            Err(error) => Err(error),
-        }
+        KeychainError::Missing => needs_sign_in(id, field, "needs a credential"),
+        other => SourceError::Unavailable(other.guidance().into()),
     }
 }
