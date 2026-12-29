@@ -134,9 +134,15 @@ test.each([60, 270])(
     const readingOffset = room === 60 ? 780 : 600;
     expect(box.scrollTop).toBe(readingOffset);
 
+    // Jump to latest can reduce the viewport in a separate browser layout.
+    size(box, 360, 1500);
+    resized(box);
+    const afterJumpStrip = readingOffset + (room === 60 ? 40 : 10);
+    expect(box.scrollTop).toBe(afterJumpStrip);
+
     size(box, 460, 1750);
     resized(box);
-    expect(box.scrollTop).toBe(readingOffset);
+    expect(box.scrollTop).toBe(afterJumpStrip);
     expect(state()).toBe("stopped");
     fireEvent.click(view.getByRole("button", { name: "Jump to latest" }));
     expect(box.scrollTop).toBe(1290);

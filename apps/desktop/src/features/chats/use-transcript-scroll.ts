@@ -145,7 +145,12 @@ export function useTranscriptScroll(
   const [following, setFollowing] = useState(true);
   const follows = useRef(true);
   const anchor = useRef<Anchor>(null);
-  const disclosure = useRef<{ id: string; height: number } | null>(null);
+  const disclosure = useRef<{
+    id: string;
+    trigger: Element;
+    height: number;
+    heightBeforeJumpStrip: number | undefined;
+  } | null>(null);
   const awaitingHistoryLayout = useRef(false);
   // The offset after the last scroll, ours or the reader's.
   const lastTop = useRef(0);
@@ -282,13 +287,29 @@ export function useTranscriptScroll(
         if (opened && detail && box.contains(detail)) {
           const rect = detail.getBoundingClientRect();
           // Loading a diff can append content after the first disclosure resize.
-          // A viewport resize alone should never ask to reveal it again.
-          if (rect.height > opened.height) {
+          // Jump to latest can also take space in a second layout. Later dock
+          // changes should preserve the reader's offset without revealing again.
+          const jumpStripAppeared =
+            opened.heightBeforeJumpStrip !== undefined &&
+            box.clientHeight < opened.heightBeforeJumpStrip;
+          if (rect.height > opened.height || jumpStripAppeared) {
             const bottom = box.getBoundingClientRect().top + box.clientHeight;
-            const reveal = Math.min(rect.height, DISCLOSURE_PREVIEW);
+            const triggerTop = opened.trigger.getBoundingClientRect().top;
+            const room = box.clientHeight - Math.max(0, rect.top - triggerTop);
+            const reveal = Math.min(
+              rect.height,
+              DISCLOSURE_PREVIEW,
+              Math.max(0, room),
+            );
             box.scrollTop += Math.max(0, rect.top + reveal - bottom);
             opened.height = rect.height;
-            if (rect.height >= DISCLOSURE_PREVIEW) disclosure.current = null;
+            if (jumpStripAppeared) opened.heightBeforeJumpStrip = undefined;
+            if (
+              rect.height >= DISCLOSURE_PREVIEW &&
+              opened.heightBeforeJumpStrip === undefined
+            ) {
+              disclosure.current = null;
+            }
           }
         }
         lastTop.current = box.scrollTop;
@@ -366,7 +387,14 @@ export function useTranscriptScroll(
   const keep = useSteady((element: Element, openedId?: string) => {
     const box = root.current;
     if (!box?.contains(element)) return;
-    disclosure.current = openedId ? { id: openedId, height: 0 } : null;
+    disclosure.current = openedId
+      ? {
+          id: openedId,
+          trigger: element,
+          height: 0,
+          heightBeforeJumpStrip: follows.current ? box.clientHeight : undefined,
+        }
+      : null;
     if (openedId) setFollows(false);
     if (follows.current) return;
     const offset =
