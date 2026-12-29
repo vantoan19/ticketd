@@ -356,6 +356,7 @@ impl Workspace {
                     &update.config,
                     &update.derived,
                     &update.verified,
+                    saved.permitted_env.namespace.as_deref(),
                 )?;
                 clear_source_auth_error(transaction, &saved.saved.id)?;
             }

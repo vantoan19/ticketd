@@ -48,7 +48,7 @@ struct ExtensionSource {
     description: SourceDescription,
     connection_id: Option<String>,
     credentials: credentials::References,
-    permitted_env: Option<std::collections::HashSet<String>>,
+    permitted_env: Option<super::CredentialEnvironment>,
     workflow_credentials: Option<Arc<ConfigValues>>,
     host: Arc<Host>,
     refresh: Option<RefreshControl>,
@@ -183,7 +183,7 @@ impl SourceAdapter for ExtensionSource {
         id: &str,
         _config: &ConfigValues,
         credentials: credentials::References,
-        permitted_env: Option<std::collections::HashSet<String>>,
+        permitted_env: Option<super::CredentialEnvironment>,
     ) -> Option<Box<dyn SourceAdapter>> {
         Some(Box::new(Self {
             connection_id: Some(id.to_owned()),

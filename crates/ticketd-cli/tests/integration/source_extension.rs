@@ -579,6 +579,120 @@ fn an_extension_credential_is_resolved_for_each_cli_invocation() {
 }
 
 #[test]
+fn an_old_shell_cannot_supply_credentials_after_an_address_change() {
+    let directory = tempfile::tempdir().unwrap();
+    let registry = directory.path().join("extensions");
+    let workspace = directory.path().join("workspace.sqlite3");
+    ExtensionRegistry::new(registry.clone())
+        .link(
+            &Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../ticketd-core/tests/fixtures/source-extension"),
+        )
+        .unwrap();
+    let name = "TICKETD_SOURCE_SCRIPTED_FIXTURE_KEY";
+    let command = "TICKETD_SOURCE_SCRIPTED_FIXTURE_KEY_COMMAND";
+    let run = |args: &[&str], overrides: &[(&str, &str)]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_ticketd"))
+            .env("TICKETD_TEST_WORKSPACE", &workspace)
+            .env("TICKETD_SOURCE_EXTENSIONS_DIR", &registry)
+            .env_remove(name)
+            .env_remove(command)
+            .envs(overrides.iter().copied())
+            .arg("source")
+            .args(args)
+            .output()
+            .unwrap();
+        for bytes in [&output.stdout, &output.stderr] {
+            assert!(!String::from_utf8_lossy(bytes).contains("private-"));
+        }
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let direct = [(name, "private-old")];
+    run(
+        &[
+            "add",
+            "scripted",
+            "--set",
+            "mode=ok",
+            "--set",
+            "address=a.example",
+        ],
+        &direct,
+    );
+    let show = || run(&["scripted", "show"], &direct)["credential_overrides"].clone();
+    assert_eq!(
+        show()["fixture_key"],
+        serde_json::json!({"variable": name, "command": command})
+    );
+    // The editing process has no overrides. This mode rejects any key it receives.
+    run(
+        &[
+            "scripted",
+            "edit",
+            "--set",
+            "address=b.example",
+            "--set",
+            "mode=secret_error",
+        ],
+        &[],
+    );
+    let stale_command = [(command, "must never be parsed")];
+    for overrides in [&direct, &stale_command] {
+        run(&["scripted", "refresh"], overrides);
+        run(&["scripted", "preview"], overrides);
+    }
+
+    let current = show();
+    // An empty optional address is omitted from the saved settings.
+    run(&["scripted", "edit", "--set", "baseUrl= "], &[]);
+    assert_eq!(show(), current);
+    let variable = current["fixture_key"]["variable"].as_str().unwrap();
+    let password = current["fixture_key"]["command"].as_str().unwrap();
+    assert_ne!(variable, name);
+    assert_eq!(password, format!("{variable}_COMMAND"));
+    // Only private-first authenticates as the saved account in this mode.
+    run(
+        &["scripted", "edit", "--set", "mode=credential_account"],
+        &[(variable, "private-first")],
+    );
+    assert_eq!(show(), current);
+    let backup = directory.path().join("portable.sqlite3");
+    ticketd_core::Workspace::open(&workspace)
+        .unwrap()
+        .backup(&backup)
+        .unwrap();
+    ticketd_core::Workspace::restore(&workspace, &backup).unwrap();
+    assert_eq!(show(), current);
+    let provider = r#"["node","-e","console.log('private-first')"]"#;
+    run(
+        &["scripted", "test"],
+        &[(password, provider), (name, "private-old")],
+    );
+
+    run(
+        &[
+            "scripted",
+            "edit",
+            "--set",
+            "address=a.example",
+            "--set",
+            "mode=secret_error",
+        ],
+        &[],
+    );
+    assert_ne!(show(), current);
+    run(
+        &["scripted", "refresh"],
+        &[(name, "private-old"), (password, provider)],
+    );
+}
+
+#[test]
 fn a_hidden_environment_override_blocks_an_address_change() {
     let directory = tempfile::tempdir().unwrap();
     let extension = Path::new(env!("CARGO_MANIFEST_DIR"))

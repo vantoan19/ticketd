@@ -104,7 +104,7 @@ impl Engine {
         id: &str,
         config: &ConfigValues,
         references: &super::credentials::References,
-        permitted_env: Option<&HashSet<String>>,
+        permitted_env: Option<&super::CredentialEnvironment>,
     ) -> Self {
         Self {
             refresh: self.refresh.clone(),

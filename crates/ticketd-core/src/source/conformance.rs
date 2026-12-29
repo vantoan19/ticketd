@@ -173,7 +173,7 @@ pub(super) fn run(
     report.result("version_refusal", refusal);
     // A test for one provider must not receive a credential intended for
     // another provider or a saved connection.
-    let permitted_env = HashSet::new();
+    let permitted_env = super::CredentialEnvironment::default();
     let engine = match engine
         .for_connection_with_secret_refs(
             provider,

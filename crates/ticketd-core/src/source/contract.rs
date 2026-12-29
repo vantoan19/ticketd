@@ -458,7 +458,7 @@ pub trait SourceAdapter: Send + Sync {
         id: &str,
         config: &ConfigValues,
         _references: std::collections::BTreeMap<String, uuid::Uuid>,
-        _permitted_env: Option<std::collections::HashSet<String>>,
+        _permitted_env: Option<super::CredentialEnvironment>,
     ) -> Option<Box<dyn SourceAdapter>> {
         self.for_connection(id, config)
     }

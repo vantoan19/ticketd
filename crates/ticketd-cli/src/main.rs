@@ -1477,7 +1477,7 @@ struct SourceConnectionArgs {
 
 #[derive(Subcommand)]
 enum SourceConnectionCommand {
-    /// Show the connection's saved settings
+    /// Show saved settings and current environment and password-command override names
     Show,
     /// Verify the account used for this connection
     Test,
@@ -4244,7 +4244,9 @@ fn run_source_connection(
         Ok((registry, engine))
     };
     let text = match operation {
-        SourceConnectionCommand::Show => serde_json::to_string(&saved)?,
+        SourceConnectionCommand::Show => {
+            serde_json::to_string(&workspace.source_connection_details(connection)?)?
+        }
         SourceConnectionCommand::Test => {
             let (_registry, engine) = open_engine()?;
             match workspace.test_source_connection(&engine, connection) {
