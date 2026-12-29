@@ -1815,6 +1815,7 @@ function StretchView({
           {...anchorGroup("stretch", members)}
           aria-expanded={open}
           aria-controls={open ? bodyId : undefined}
+          aria-label={label}
           onClick={toggle}
         >
           <span>{summary}</span>
@@ -2275,6 +2276,7 @@ const TurnView = memo(function TurnView({
   const showsDescription = Boolean(
     summaryDescription && summaryDescription !== "Worked",
   );
+  const failedLabel = failedCount > 0 ? ` · ${failedCount} failed` : "";
   const workDetails = [
     harness,
     mainSummaryBase,
@@ -2324,17 +2326,21 @@ const TurnView = memo(function TurnView({
                   aria-describedby={
                     !useMainSummary && stepCount > 0 ? stepCountId : undefined
                   }
-                  aria-description={showsDescription ? workDetails : undefined}
+                  aria-label={
+                    showsDescription
+                      ? `${summaryDescription}${failedLabel}`
+                      : undefined
+                  }
+                  aria-description={
+                    showsDescription && !open ? workDetails : undefined
+                  }
                   onClick={toggle}
                 >
-                  {showsDescription ? (
+                  {showsDescription && !open ? (
                     <>
                       <span>{summaryDescription}</span>
-                      {failedCount > 0 && (
-                        <span className="chat-turn-failed">
-                          {" · "}
-                          {failedCount} failed
-                        </span>
+                      {failedLabel && (
+                        <span className="chat-turn-failed">{failedLabel}</span>
                       )}
                     </>
                   ) : (

@@ -127,8 +127,8 @@ test("reasoning reads how long it took and opens its text; one without text leav
       reply,
     ],
   });
-  // Reasoning folds with the turn's steps at one level under Worked.
-  fireEvent.click(screen.getByRole("button", { name: "Planned" }));
+  // Reasoning folds with the turn's steps at one level.
+  fireEvent.click(screen.getByRole("button", { name: "Thought" }));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
   const row = screen.getByRole("button", {
     name: "Show reasoning, thought for 12 seconds",
@@ -206,7 +206,7 @@ test("a finished plan is one row in its turn", async () => {
       reply,
     ],
   });
-  fireEvent.click(screen.getByRole("button", { name: /Worked/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Planned" }));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
   expect(screen.getByText("Plan · 2 of 2 done")).toBeTruthy();
   expect(screen.queryByRole("region", { name: /^Plan/ })).toBeNull();
@@ -747,7 +747,7 @@ test("expands edit inline diff sub-cards with typographic minus and single-row w
   fireEvent.click(await screen.findByRole("button", { name: /^SubCards/ }));
   await screen.findByRole("heading", { name: "SubCards" });
 
-  fireEvent.click(screen.getByRole("button", { name: /Worked/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Edited/ }));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
 
   const previewEditStep = screen.getByRole("button", {

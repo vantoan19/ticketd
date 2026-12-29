@@ -324,6 +324,16 @@ button.chat-continued-from:focus-visible {
     opacity: 1;
   }
 }
+.turn-actions-bar > .ui-button[data-icon-action] {
+  color: var(--muted-foreground);
+}
+.turn-actions-bar > .ui-button[data-icon-action]:hover {
+  color: var(--foreground);
+}
+.turn-actions-bar > .ui-button[data-icon-action] svg {
+  width: 16px;
+  height: 16px;
+}
 .turn-actions-bar > .ui-button.ui-button-compact-caption {
   color: var(--muted-foreground);
   font-size: var(--text-ui);
