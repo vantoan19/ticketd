@@ -8,6 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChatRequestsContext } from "@/features/chats/use-chats";
@@ -87,6 +88,56 @@ test("a first visit shows how connectors work and uses the existing GitHub CLI l
   expect(screen.queryByRole("button", { name: "Connect GitHub" })).toBeNull();
   fireEvent.click(screen.getByText("sample-user · Your gh login"));
   expect(openSourceControl).toHaveBeenCalledOnce();
+});
+
+test("the keyboard opens a connector before reaching its separate menu", async () => {
+  vi.mocked(invoke).mockResolvedValue([
+    {
+      ...notion,
+      status: "connected",
+      account: { name: "Sample workspace", details: null },
+    },
+    linear,
+  ]);
+  const user = userEvent.setup();
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+  const openNotion = await screen.findByRole("button", { name: "Notion" });
+  const more = screen.getByRole("button", { name: "More for Notion" });
+
+  more.focus();
+  await user.tab({ shift: true });
+  expect(document.activeElement).toBe(openNotion);
+  await user.keyboard("{Enter}");
+  await screen.findByRole("heading", { name: "Notion" });
+  await user.click(screen.getByRole("button", { name: "Back to Plugins" }));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Notion" }),
+    ),
+  );
+
+  await user.tab();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "More for Notion" }),
+  );
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("menuitem", { name: "Open" })).toBeTruthy();
+  await user.keyboard("{Escape}");
+
+  await user.tab();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Linear" }),
+  );
+  await user.tab();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Connect Linear" }),
+  );
+  await user.tab({ shift: true });
+  await user.keyboard("{Enter}");
+  expect(
+    await screen.findByRole("dialog", { name: "Connect Linear" }),
+  ).toBeTruthy();
 });
 
 test("a refused key leaves Linear disconnected without exposing the key, and a valid key can be disconnected", async () => {

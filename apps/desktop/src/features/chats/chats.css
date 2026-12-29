@@ -2573,6 +2573,40 @@ button.web-source-pill {
 .chat-request-footer .ui-footer-trailing > [data-approval-primary] {
   order: 1;
 }
+@media (max-width: 560px) {
+  .chat-request-footer[data-connector-choices] {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 12px 16px;
+  }
+
+  .chat-request-footer[data-connector-choices] > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    order: 0;
+    gap: 8px;
+    margin: 0;
+  }
+
+  .chat-request-footer[data-connector-choices] [data-choice] {
+    height: auto;
+    min-height: 28px;
+    padding-block: 4px;
+    white-space: normal;
+  }
+
+  .chat-request-footer[data-connector-choices]
+    .ui-footer-trailing
+    > [data-approval-primary] {
+    order: 0;
+  }
+
+  .chat-request-footer[data-connector-choices]
+    > .ui-footer-leading
+    > [data-choice]:first-child:not([data-approval-primary]) {
+    margin-inline-start: 0;
+  }
+}
 .chat-option-deny {
   flex: none;
   width: 14px;

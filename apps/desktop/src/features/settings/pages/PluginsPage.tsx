@@ -533,24 +533,26 @@ function ConnectorRow({
   onOpen: (button: RowAction) => void;
   onDisconnect: (button: RowAction) => void;
 }) {
-  const button = useRef<HTMLButtonElement>(null);
+  const serviceButton = useRef<HTMLButtonElement>(null);
+  const actionButton = useRef<HTMLButtonElement>(null);
   const github = connector.sign_in === "github_cli";
   const connected = hasSavedSignIn(connector);
   const canOpen = github || connected || connector.plugin_changes_pending;
   const menuLabel = `More for ${connector.name}`;
-  const open = () => onOpen(button);
+  const openService = () => onOpen(serviceButton);
+  const openFromAction = () => onOpen(actionButton);
   const menu = () => (
     <ConnectorActions
       openLabel={
         github ? "Open in Source Control" : canOpen ? "Open" : "Connect…"
       }
       openIcon={canOpen ? "ArrowUpRight" : "Plus"}
-      onOpen={open}
+      onOpen={openFromAction}
       onDisconnect={
         connected &&
         !connector.plugin_changes_pending &&
         (connector.plugin_name || connector.sign_in !== "none_required")
-          ? () => onDisconnect(button)
+          ? () => onDisconnect(actionButton)
           : undefined
       }
     />
@@ -565,7 +567,16 @@ function ConnectorRow({
             <ConnectorMark id={connector.id} />
           </SettingsRowTile>
         }
-        title={connector.name}
+        title={
+          <button
+            className="connector-row-open"
+            ref={serviceButton}
+            type="button"
+            onClick={openService}
+          >
+            {connector.name}
+          </button>
+        }
         description={connectorCaptionWithPlugin(connector)}
         detail={
           connector.last_used_at && (
@@ -574,12 +585,12 @@ function ConnectorRow({
             </time>
           )
         }
-        onOpen={open}
+        onOpen={openService}
         openControl={
           canOpen ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <IconButton ref={button} label={menuLabel}>
+                <IconButton ref={actionButton} label={menuLabel}>
                   <DesktopIcon name="Ellipsis" />
                 </IconButton>
               </DropdownMenuTrigger>
@@ -589,9 +600,9 @@ function ConnectorRow({
             </DropdownMenu>
           ) : (
             <IconButton
-              ref={button}
+              ref={actionButton}
               label={`Connect ${connector.name}`}
-              onClick={open}
+              onClick={openFromAction}
             >
               <DesktopIcon name="Plus" />
             </IconButton>
