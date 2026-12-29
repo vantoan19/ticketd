@@ -81,7 +81,7 @@ impl ConnectorId {
         ))))
     }
 
-    pub(crate) fn plugin_prefix(name: &str) -> String {
+    pub fn plugin_prefix(name: &str) -> String {
         format!("plugin:{}:", name.replace('.', "-"))
     }
 
@@ -879,7 +879,6 @@ impl Workspace {
                 },
                 None,
             )?;
-            crate::connector_calls::policy::forget(tx, "linear")?;
             crate::connector_calls::policy::forget(tx, id.as_str())?;
             Ok((
                 PluginConnector::saved(

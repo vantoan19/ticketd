@@ -43,57 +43,60 @@ impl ReadBroker {
             .map(String::as_str)
             .chain(requests.iter().map(|request| request.connector.as_str()))
             .collect();
-        ids.into_iter()
-            .map(|id| {
-                let allowed_here = choices
-                    .iter()
-                    .any(|choice| choice.connector == id && choice.tool.is_empty());
-                let selected = requests
-                    .iter()
-                    .any(|request| request.connector == id && request.tool.is_empty());
-                let (name, status) = self.automation_connector_status(&workspace, id)?;
-                let inventory = self.reviewed_inventory(&workspace, id);
-                let tools: Vec<_> = workspace
-                    .review_connector_tools(id, &inventory)?
-                    .into_iter()
-                    .map(|tool| {
-                        let enabled = choices.iter().any(|choice| {
-                            choice.connector == id
-                                && choice.tool == tool.key.tool
-                                && choice.revision == tool.key.revision
-                        });
-                        AutomationConnectorTool {
-                            can_read_back: self.changes.can_read_back(id, &tool.key.tool),
-                            description: tool.description,
-                            enabled,
-                            requested: requests.iter().any(|request| {
-                                request.connector == id && request.tool == tool.key.tool
-                            }),
-                            blocked: tool.choice == ToolChoice::Block,
-                            key: tool.key,
-                        }
-                    })
-                    .collect();
-                let unavailable_tools = requests
-                    .iter()
-                    .filter(|request| {
-                        request.connector == id
-                            && !request.tool.is_empty()
-                            && !tools.iter().any(|tool| tool.key.tool == request.tool)
-                    })
-                    .map(|request| request.tool.clone())
-                    .collect();
-                Ok(AutomationConnector {
-                    id: id.to_owned(),
-                    name,
-                    status,
-                    selected,
-                    allowed_here,
-                    unavailable_tools,
-                    tools,
+        let mut connectors = Vec::with_capacity(ids.len());
+        for id in ids {
+            let allowed_here = choices
+                .iter()
+                .any(|choice| choice.connector == id && choice.tool.is_empty());
+            let selected = requests
+                .iter()
+                .any(|request| request.connector == id && request.tool.is_empty());
+            let (name, status) = self.automation_connector_status(&workspace, id)?;
+            if !selected && status == PluginConnectorStatus::Unavailable {
+                continue;
+            }
+            let inventory = self.reviewed_inventory(&workspace, id);
+            let tools: Vec<_> = workspace
+                .review_connector_tools(id, &inventory)?
+                .into_iter()
+                .map(|tool| {
+                    let enabled = choices.iter().any(|choice| {
+                        choice.connector == id
+                            && choice.tool == tool.key.tool
+                            && choice.revision == tool.key.revision
+                    });
+                    AutomationConnectorTool {
+                        can_read_back: self.changes.can_read_back(id, &tool.key.tool),
+                        description: tool.description,
+                        enabled,
+                        requested: requests.iter().any(|request| {
+                            request.connector == id && request.tool == tool.key.tool
+                        }),
+                        blocked: tool.choice == ToolChoice::Block,
+                        key: tool.key,
+                    }
                 })
-            })
-            .collect()
+                .collect();
+            let unavailable_tools = requests
+                .iter()
+                .filter(|request| {
+                    request.connector == id
+                        && !request.tool.is_empty()
+                        && !tools.iter().any(|tool| tool.key.tool == request.tool)
+                })
+                .map(|request| request.tool.clone())
+                .collect();
+            connectors.push(AutomationConnector {
+                id: id.to_owned(),
+                name,
+                status,
+                selected,
+                allowed_here,
+                unavailable_tools,
+                tools,
+            });
+        }
+        Ok(connectors)
     }
 
     pub fn choose_automation_connector(
