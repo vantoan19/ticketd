@@ -926,7 +926,7 @@ impl ReadBroker {
             started_at,
             step: CallStep {
                 blocked: outcome.state == CallState::Blocked,
-                connector: shape.connector.into_owned(),
+                connector: shape.connector.to_string(),
                 tool: prepared.tool.into(),
                 target,
                 why: outcome.error.as_ref().map(|error| error.why.to_string()),
