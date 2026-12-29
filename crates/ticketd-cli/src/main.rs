@@ -1569,7 +1569,7 @@ impl TagFilterArgs {
         if self.tag_group.is_empty() && self.no_tag_in_group.is_empty() {
             return Ok(Vec::new());
         }
-        let vocabulary = workspace.ticket_tag_vocabulary()?;
+        let lookup = workspace.ticket_tag_group_lookup()?;
         let choices = self
             .tag_group
             .as_chunks::<2>()
@@ -1584,7 +1584,7 @@ impl TagFilterArgs {
         let mut filters = BTreeMap::new();
         for (group_name, tag_name) in choices {
             let key = group_name.trim().to_lowercase();
-            let group = vocabulary
+            let group = lookup
                 .groups
                 .iter()
                 .find(|group| group.name.to_lowercase() == key)
@@ -1612,10 +1612,10 @@ impl TagFilterArgs {
                 });
             if let Some(name) = tag_name {
                 let key = name.trim().to_lowercase();
-                let tag = vocabulary
+                let tag = lookup
                     .tags
                     .iter()
-                    .find(|tag| tag.name == key && tag.group_id.as_ref() == Some(&group.id))
+                    .find(|tag| tag.name == key && tag.group_id == group.id)
                     .ok_or_else(|| {
                         format!(
                             "'{name}' is not a tag in '{}'; see ticketd tag-groups",
@@ -3377,6 +3377,210 @@ fn parse_hot_graph(rest: &[&str]) -> Option<Command> {
     })
 }
 
+fn parse_hot_change(rest: &[&str]) -> Option<Command> {
+    let mut reference = None;
+    let mut title = None;
+    let mut body = None;
+    let mut body_file = None;
+    let mut status = None;
+    let mut agent = None;
+    let mut project = None;
+    let mut clear_project = false;
+    let mut assigned_agent = None;
+    let mut clear_assigned_agent = false;
+    let mut fields = Vec::new();
+    let mut clear_fields = Vec::new();
+    let mut i = 0;
+    while i < rest.len() {
+        let token = rest[i];
+        i += 1;
+        if token.starts_with('-') {
+            let (flag, inline) = token
+                .split_once('=')
+                .map_or((token, None), |(f, v)| (f, Some(v)));
+            match flag {
+                "--title" => {
+                    let val = take_opt_value(inline, rest, &mut i, true)?;
+                    set_once(&mut title, val.to_owned())?;
+                }
+                "--body" => {
+                    let val = take_opt_value(inline, rest, &mut i, true)?;
+                    set_once(&mut body, val.to_owned())?;
+                }
+                "--body-file" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut body_file, val.to_owned())?;
+                }
+                "--status" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut status, val.to_owned())?;
+                }
+                "--agent" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut agent, val.to_owned())?;
+                }
+                "--project" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut project, val.to_owned())?;
+                }
+                "--clear-project" => set_flag_once(&mut clear_project, inline)?,
+                "--assigned-agent" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut assigned_agent, val.to_owned())?;
+                }
+                "--clear-assigned-agent" => set_flag_once(&mut clear_assigned_agent, inline)?,
+                "--field" => {
+                    let val = take_opt_value(inline, rest, &mut i, true)?;
+                    fields.push(val.to_owned());
+                }
+                "--clear-field" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    clear_fields.push(val.to_owned());
+                }
+                _ => return None,
+            }
+        } else {
+            set_once(&mut reference, token.to_owned())?;
+        }
+    }
+    if (body.is_some() && body_file.is_some())
+        || (project.is_some() && clear_project)
+        || (assigned_agent.is_some() && clear_assigned_agent)
+    {
+        return None;
+    }
+    Some(Command::Change {
+        reference: reference?,
+        title,
+        body,
+        body_file,
+        status,
+        agent,
+        project,
+        clear_project,
+        assigned_agent,
+        clear_assigned_agent,
+        fields,
+        clear_fields,
+    })
+}
+
+fn parse_hot_activity_add(rest: &[&str]) -> Option<Command> {
+    let mut reference = None;
+    let mut plan = None;
+    let mut brief = None;
+    let mut file = None;
+    let mut agent = None;
+    let mut details_file = None;
+    let mut document = None;
+    let mut request_id = None;
+    let mut i = 0;
+    while i < rest.len() {
+        let token = rest[i];
+        i += 1;
+        if token.starts_with('-') {
+            let (flag, inline) = token
+                .split_once('=')
+                .map_or((token, None), |(f, v)| (f, Some(v)));
+            match flag {
+                "--plan" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut plan, val.to_owned())?;
+                }
+                "--brief" => {
+                    let val = take_opt_value(inline, rest, &mut i, true)?;
+                    set_once(&mut brief, val.to_owned())?;
+                }
+                "--file" | "--brief-file" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut file, val.to_owned())?;
+                }
+                "--agent" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut agent, val.to_owned())?;
+                }
+                "--details-file" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut details_file, val.to_owned())?;
+                }
+                "--document" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut document, val.to_owned())?;
+                }
+                "--request-id" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut request_id, val.to_owned())?;
+                }
+                _ => return None,
+            }
+        } else {
+            set_once(&mut reference, token.to_owned())?;
+        }
+    }
+    if (reference.is_none() && plan.is_none())
+        || (reference.is_some() && plan.is_some())
+        || (brief.is_some() && file.is_some())
+        || (details_file.is_some() && document.is_some())
+    {
+        return None;
+    }
+    Some(Command::Activity {
+        command: ActivityCommand::Add {
+            reference,
+            plan,
+            brief,
+            file,
+            agent,
+            details_file,
+            document,
+            request_id,
+        },
+    })
+}
+
+fn parse_hot_tag(rest: &[&str], remove: bool) -> Option<Command> {
+    let mut reference = None;
+    let mut tag = None;
+    let mut agent = None;
+    let mut i = 0;
+    while i < rest.len() {
+        let token = rest[i];
+        i += 1;
+        if token.starts_with('-') {
+            let (flag, inline) = token
+                .split_once('=')
+                .map_or((token, None), |(f, v)| (f, Some(v)));
+            match flag {
+                "--agent" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut agent, val.to_owned())?;
+                }
+                _ => return None,
+            }
+        } else if reference.is_none() {
+            reference = Some(token.to_owned());
+        } else if tag.is_none() {
+            tag = Some(token.to_owned());
+        } else {
+            return None;
+        }
+    }
+    let (reference, tag) = (reference?, tag?);
+    Some(if remove {
+        Command::RemoveTag {
+            reference,
+            tag,
+            agent,
+        }
+    } else {
+        Command::AddTag {
+            reference,
+            tag,
+            agent,
+        }
+    })
+}
+
 /// Fast argv parser for unambiguous hot commands, bypassing full clap command-tree
 /// construction on the common path. Falls back to full clap on help/version, unknown
 /// or complex flags, duplicates, conflicts, or parse errors.
@@ -3414,6 +3618,18 @@ fn try_parse_hot_command(raw_args: &[OsString]) -> Option<CliCommand> {
         }
         "write" => parse_hot_write(rest)?,
         "create" => parse_hot_create(rest)?,
+        "change" => parse_hot_change(rest)?,
+        "activity" => {
+            let [sub, sub_rest @ ..] = rest else {
+                return None;
+            };
+            match *sub {
+                "add" => parse_hot_activity_add(sub_rest)?,
+                _ => return None,
+            }
+        }
+        "add-tag" => parse_hot_tag(rest, false)?,
+        "remove-tag" => parse_hot_tag(rest, true)?,
         "context" => parse_hot_context(rest)?,
         "list" => parse_hot_find(rest, false)?,
         "search" => parse_hot_find(rest, true)?,

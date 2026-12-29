@@ -224,7 +224,56 @@ impl References {
     }
 }
 
+/// Whether `body` can possibly produce any ticket reference (`T-XX1`), `ticketd://` link,
+/// embedded attachment, or text artifact link after CommonMark decoding.
+/// Per CommonMark §2.4, only ASCII punctuation can be backslash-escaped, so `T-` can only
+/// appear via escaping as `T\-` and a `ticketd://` destination must still contain literal
+/// `ticketd` unless decoded from an HTML entity (`&`).
+fn may_contain_links_or_refs(body: &str) -> bool {
+    let has_entity = body.contains('&');
+    let has_escaped_link = body.contains('\\') && body.contains("ticketd");
+    let has_uri = body.contains("ticketd://") || has_escaped_link;
+    let has_ref = body.contains("T-") || body.contains("T\\-");
+    has_ref || has_uri || has_entity
+}
+
+/// Single-statement probe checking whether `id` currently has any indexed link, mention,
+/// attachment, or text artifact rows that need cleanup when saving plain text.
+/// Falls back to `true` if an early migration runs before all derived tables exist.
+fn has_any_indexed_links(tx: &Connection, id: &str, activity: bool) -> Result<bool, Error> {
+    let sql = if activity {
+        "SELECT EXISTS (SELECT 1 FROM embedded_attachments WHERE source_id = ?1)
+             OR EXISTS (SELECT 1 FROM artifact_references
+                         WHERE owner_kind IN ('ticket','plan','document','activity','plan_update','evidence','plan_evidence')
+                           AND owner_id = ?1 AND via = 'text')
+             OR EXISTS (SELECT 1 FROM numeric_mentions WHERE source_id = ?1 AND activity = 1)
+             OR EXISTS (SELECT 1 FROM backlink_passages WHERE source_id = ?1 AND activity = 1)
+             OR EXISTS (SELECT 1 FROM activity_mentions WHERE activity_id = ?1)"
+    } else {
+        "SELECT EXISTS (SELECT 1 FROM embedded_attachments WHERE source_id = ?1)
+             OR EXISTS (SELECT 1 FROM artifact_references
+                         WHERE owner_kind IN ('ticket','plan','document','activity','plan_update','evidence','plan_evidence')
+                           AND owner_id = ?1 AND via = 'text')
+             OR EXISTS (SELECT 1 FROM numeric_mentions WHERE source_id = ?1 AND activity = 0)
+             OR EXISTS (SELECT 1 FROM backlink_passages WHERE source_id = ?1 AND activity = 0)
+             OR EXISTS (SELECT 1 FROM context_mentions WHERE source_id = ?1)"
+    };
+    match tx.prepare_cached(sql) {
+        Ok(mut stmt) => Ok(stmt.query_row([id], |row| row.get(0))?),
+        Err(
+            rusqlite::Error::SqlInputError {
+                msg: ref message, ..
+            }
+            | rusqlite::Error::SqliteFailure(_, Some(ref message)),
+        ) if message.contains("no such table") => Ok(true),
+        Err(error) => Err(error.into()),
+    }
+}
+
 pub(crate) fn index_body(tx: &Connection, id: &str, body: &str) -> Result<(), Error> {
+    if !may_contain_links_or_refs(body) && !has_any_indexed_links(tx, id, false)? {
+        return Ok(());
+    }
     crate::embedded_attachments::index(tx, id, body)?;
     index_mentions(tx, id, body, false, true, References::Stored, false)
 }
@@ -251,11 +300,17 @@ pub(crate) fn index_activity_before_references(
 }
 
 pub(crate) fn index_external_body(tx: &Connection, id: &str, body: &str) -> Result<(), Error> {
+    if !may_contain_links_or_refs(body) && !has_any_indexed_links(tx, id, false)? {
+        return Ok(());
+    }
     crate::embedded_attachments::index_external(tx, id, body)?;
     index_mentions(tx, id, body, false, true, References::Stored, false)
 }
 
 pub(crate) fn index_activity(tx: &Connection, id: &str, body: &str) -> Result<(), Error> {
+    if !may_contain_links_or_refs(body) && !has_any_indexed_links(tx, id, true)? {
+        return Ok(());
+    }
     crate::embedded_attachments::index(tx, id, body)?;
     index_mentions(tx, id, body, true, true, References::Stored, false)
 }
@@ -268,16 +323,11 @@ pub(crate) fn index_new_activity(
     _ticket_id: &str,
     brief: &str,
 ) -> Result<(), Error> {
-    // Per CommonMark §2.4, only ASCII punctuation can be backslash-escaped, so `T-` can only
-    // appear via escaping as `T\-` and a `ticketd://` link must still contain literal `ticketd`.
-    let has_entity = brief.contains('&');
-    let has_escape = brief.contains('\\');
-    let has_escaped_link = has_escape && brief.contains("ticketd");
-    let has_uri = brief.contains("ticketd://") || has_escaped_link;
-    let has_ref = brief.contains("T-") || brief.contains("T\\-");
-    if !has_ref && !has_uri && !has_entity {
+    if !may_contain_links_or_refs(brief) {
         return Ok(());
     }
+    let has_entity = brief.contains('&');
+    let has_escaped_link = brief.contains('\\') && brief.contains("ticketd");
     if has_entity
         || has_escaped_link
         || brief.contains("ticketd://attachment/")
@@ -290,6 +340,9 @@ pub(crate) fn index_new_activity(
 
 /// A brief received from another device stays readable when its file links cannot resolve here.
 pub(crate) fn index_external_activity(tx: &Connection, id: &str, body: &str) -> Result<(), Error> {
+    if !may_contain_links_or_refs(body) && !has_any_indexed_links(tx, id, true)? {
+        return Ok(());
+    }
     crate::embedded_attachments::index_external(tx, id, body)?;
     index_mentions(tx, id, body, true, true, References::Stored, false)
 }
@@ -1021,5 +1074,74 @@ mod heading_fast_path_tests {
                 "mismatch for input {input:?}"
             );
         }
+    }
+
+    #[test]
+    fn plain_body_fast_path_preserves_escapes_entities_reference_links_and_cleanup() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = crate::Workspace::open(dir.path().join("links.sqlite3")).unwrap();
+        let target = workspace.create_ticket("Target").unwrap();
+        let doc = workspace
+            .create_document(Some("Spec"), "Document body")
+            .unwrap();
+        let source = workspace.create_ticket("Source").unwrap();
+
+        // Plain prose (including literal "ticketd" and Markdown brackets) stays clean.
+        workspace
+            .change_ticket(
+                &source.reference,
+                crate::TicketPatch {
+                    body: Some("Optimize ticketd [plain] retry loop".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(
+            workspace
+                .context_links(&source.id, 10, 0)
+                .unwrap()
+                .is_empty()
+        );
+
+        // CommonMark backslash-escaped ticket reference and reference-style link still index.
+        let escaped_ref = target.reference.replace("T-", "T\\-");
+        let body_with_links = format!(
+            "Follow {escaped_ref} and [the spec][s].\n\n[s]: ticketd\\://document/{}",
+            doc.id
+        );
+        workspace
+            .change_ticket(
+                &source.reference,
+                crate::TicketPatch {
+                    body: Some(body_with_links),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let links = workspace.context_links(&source.id, 10, 0).unwrap();
+        assert_eq!(links.len(), 2);
+
+        // Editing back to plain text must still clean up all previously indexed links.
+        workspace
+            .change_ticket(
+                &source.reference,
+                crate::TicketPatch {
+                    body: Some("Plain replacement text".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(
+            workspace
+                .context_links(&source.id, 10, 0)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            workspace
+                .backlinks(&target.reference, 10, 0)
+                .unwrap()
+                .is_empty()
+        );
     }
 }

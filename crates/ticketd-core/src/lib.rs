@@ -241,6 +241,7 @@ pub use session::{WorkspaceGuard, WorkspaceSession};
 mod tag_filters;
 pub use tag_filters::LibraryTagFilter;
 mod tags;
+pub use tags::{TicketTagGroupLookup, TicketTagGroupMember};
 mod ticket_documents;
 mod ticket_tag_group_organizing;
 pub use ticket_tag_group_organizing::RemovedTicketTagGroup;

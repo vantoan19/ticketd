@@ -519,11 +519,9 @@ pub(crate) fn write_kind(
     ticket_id: &str,
     kind: Status,
 ) -> Result<(), Error> {
-    let project: Option<String> = connection.query_row(
-        "SELECT project_id FROM tickets WHERE id = ?1",
-        [ticket_id],
-        |row| row.get(0),
-    )?;
+    let project: Option<String> = connection
+        .prepare_cached("SELECT project_id FROM tickets WHERE id = ?1")?
+        .query_row([ticket_id], |row| row.get(0))?;
     let status = default_of(connection, project.as_deref(), kind)?;
     write(connection, ticket_id, kind, status.as_deref(), None, None)
 }
@@ -557,7 +555,10 @@ pub(crate) fn carried(
         .or_else(|| own.iter().find(|row| row.name.to_lowercase() == name));
     match same {
         Some(row) => Ok(Some(row.id.clone())),
-        None => default_of(connection, Some(project_id), kind),
+        None => Ok(own
+            .iter()
+            .min_by_key(|row| (!row.default, row.position, row.id.as_str()))
+            .map(|row| row.id.clone())),
     }
 }
 
@@ -568,16 +569,20 @@ pub(crate) fn set_project(
     ticket_id: &str,
     project_id: Option<&str>,
 ) -> Result<(), Error> {
-    let (current, kind): (Option<String>, String) = connection.query_row(
-        "SELECT project_id, status FROM tickets WHERE id = ?1",
-        [ticket_id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
+    let (current, kind, stored): (Option<String>, String, Option<String>) = connection
+        .prepare_cached("SELECT project_id, status, project_status_id FROM tickets WHERE id = ?1")?
+        .query_row([ticket_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
     if current.as_deref() == project_id {
         return Ok(());
     }
-    let (_, shown) = of_ticket(connection, ticket_id)?;
-    let status = carried(connection, shown.as_deref(), project_id, kind.parse()?)?;
+    let kind: Status = kind.parse()?;
+    let shown = match stored {
+        Some(id) => Some(id),
+        None => default_of(connection, current.as_deref(), kind)?,
+    };
+    let status = carried(connection, shown.as_deref(), project_id, kind)?;
     connection
         .prepare_cached("UPDATE tickets SET project_id = ?1, project_status_id = ?2 WHERE id = ?3")?
         .execute(params![project_id, status, ticket_id])?;
@@ -600,11 +605,11 @@ pub(crate) fn stranded(connection: &Connection, status_id: &str) -> Result<Vec<S
 /// Give a stranded ticket the status it would take on a move to its own Project. Its
 /// kind stays.
 pub(crate) fn reshow(connection: &Connection, ticket_id: &str) -> Result<(), Error> {
-    let (project, kind, stored): (Option<String>, String, Option<String>) = connection.query_row(
-        "SELECT project_id, status, project_status_id FROM tickets WHERE id = ?1",
-        [ticket_id],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    )?;
+    let (project, kind, stored): (Option<String>, String, Option<String>) = connection
+        .prepare_cached("SELECT project_id, status, project_status_id FROM tickets WHERE id = ?1")?
+        .query_row([ticket_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
     let kind: Status = kind.parse()?;
     let status = carried(connection, stored.as_deref(), project.as_deref(), kind)?;
     write(connection, ticket_id, kind, status.as_deref(), None, None)
@@ -744,13 +749,13 @@ fn insert(
     row: &Row,
     on_conflict: &str,
 ) -> Result<(), Error> {
-    connection.execute(
-        &format!(
+    connection
+        .prepare_cached(&format!(
             "INSERT INTO project_statuses
                  (id, project_id, name, kind, color, position, is_default)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) {on_conflict}"
-        ),
-        params![
+        ))?
+        .execute(params![
             row.id,
             project_id,
             row.name,
@@ -758,8 +763,7 @@ fn insert(
             row.color.as_str(),
             row.position,
             row.default
-        ],
-    )?;
+        ])?;
     Ok(())
 }
 
@@ -834,17 +838,18 @@ fn own_rows(connection: &Connection, project_id: &str) -> Result<Vec<Row>, Error
     }
     // Their IDs are fixed. Two desktops can between them have deleted all four, so bring
     // the rows back where they are still there.
-    for row in first_rows(project_id) {
+    let first = first_rows(project_id);
+    for row in &first {
         insert(
             connection,
             project_id,
-            &row,
+            row,
             "ON CONFLICT(id) DO UPDATE SET name = excluded.name, kind = excluded.kind,
                  color = excluded.color, position = excluded.position,
                  is_default = excluded.is_default, trashed = 0",
         )?;
     }
-    rows(connection, project_id)
+    Ok(first)
 }
 
 /// The position beside another status.
@@ -871,10 +876,9 @@ fn position_at(
         .map(|row| (row.id.as_str(), row.position))
         .collect();
     ordered_names::position_at(&order, index, |id, position| {
-        connection.execute(
-            "UPDATE project_statuses SET position = ?1 WHERE id = ?2",
-            params![position, id],
-        )?;
+        connection
+            .prepare_cached("UPDATE project_statuses SET position = ?1 WHERE id = ?2")?
+            .execute(params![position, id])?;
         Ok(())
     })
 }
@@ -903,36 +907,54 @@ fn keep_default(connection: &Connection, project_id: &str, kind: Status) -> Resu
     Ok(())
 }
 
-/// Move one ticket between two statuses of its Project, with all that a status change
-/// brings. A ticket in Trash moves too. Returns the number of its history row.
-fn move_ticket(
+fn has_external_tickets(connection: &Connection) -> Result<bool, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM external_ownership WHERE authority = 'external')",
+        )?
+        .query_row([], |row| row.get(0))?)
+}
+
+/// Move one pre-loaded ticket between two statuses of its Project, with all that a status
+/// change brings. A ticket in Trash moves too. Avoids re-reading the ticket row (and body)
+/// unless external status guarding applies, and skips the trailing history-number read when
+/// the caller does not need it.
+fn move_loaded_ticket(
     scope: &WriteScope<'_>,
-    reference: &str,
+    (ticket_id, reference, current_kind): (&str, &str, Status),
     (from, from_kind): (Option<&str>, Status),
     (to, to_kind): (Option<&str>, Status),
     agent: Option<&str>,
+    has_external: bool,
+    need_history_number: bool,
 ) -> Result<i64, Error> {
-    let ticket = scope.ticket_even_if_trashed(reference)?;
-    source::guard_change(scope, &ticket, None, None, to_kind)?;
+    if has_external && to_kind != current_kind {
+        let ticket = scope.ticket_even_if_trashed(reference)?;
+        source::guard_change(scope, &ticket, None, None, to_kind)?;
+    }
     let review = (to_kind == Status::InReview && from_kind != to_kind)
         .then(|| inbox::ReviewNotificationBoundary::capture(scope))
         .transpose()?;
-    write(scope, &ticket.id, to_kind, to, None, None)?;
+    write(scope, ticket_id, to_kind, to, None, None)?;
     let (from_value, to_value) = (from_kind.to_string(), to_kind.to_string());
     match review {
-        Some(review) => review.record(scope, &ticket.id, &from_value, agent)?,
-        None => history::record(scope, &ticket.id, "status", &from_value, &to_value, agent)?,
+        Some(review) => review.record(scope, ticket_id, &from_value, agent)?,
+        None => history::record(scope, ticket_id, "status", &from_value, &to_value, agent)?,
     }
-    history::set_status_ids(scope, &ticket.id, from, to)?;
-    last_status_change(scope, &ticket.id)
+    history::set_status_ids(scope, ticket_id, from, to)?;
+    if need_history_number {
+        last_status_change(scope, ticket_id)
+    } else {
+        Ok(0)
+    }
 }
 
 fn last_status_change(connection: &Connection, ticket_id: &str) -> Result<i64, Error> {
-    Ok(connection.query_row(
-        "SELECT COALESCE(MAX(number), 0) FROM ticket_history WHERE ticket_id = ?1 AND kind = 'status'",
-        [ticket_id],
-        |row| row.get(0),
-    )?)
+    Ok(connection
+        .prepare_cached(
+            "SELECT COALESCE(MAX(number), 0) FROM ticket_history WHERE ticket_id = ?1 AND kind = 'status'",
+        )?
+        .query_row([ticket_id], |row| row.get(0))?)
 }
 
 /// A Project keeps a status of the kinds Todo and Done.
@@ -981,19 +1003,45 @@ fn suggested(all: &[Row], row: &Row) -> Option<ProjectStatusRef> {
         .map(Row::reference)
 }
 
-/// The tickets showing a status, those in Trash included.
-fn showing(connection: &Connection, project_id: &str, row: &Row) -> Result<Vec<String>, Error> {
+fn showing_filter(row: &Row, has_own: bool) -> (String, String) {
     // Until a Project has statuses of its own, every ticket of a kind shows the built-in one.
-    let (filter, value) = if rows(connection, project_id)?.is_empty() {
+    if !has_own {
         ("t.status = ?2".into(), row.kind.to_string())
     } else {
         (format!("{} = ?2", shown_sql("t")), row.id.clone())
-    };
+    }
+}
+
+/// Count of tickets showing a status, those in Trash included.
+fn showing_count(
+    connection: &Connection,
+    project_id: &str,
+    row: &Row,
+    has_own: bool,
+) -> Result<u64, Error> {
+    let (filter, value) = showing_filter(row, has_own);
     Ok(connection
-        .prepare(&format!(
-            "SELECT t.reference FROM tickets t WHERE t.project_id = ?1 AND {filter} ORDER BY t.number"
+        .prepare_cached(&format!(
+            "SELECT COUNT(*) FROM tickets t WHERE t.project_id = ?1 AND {filter}"
         ))?
-        .query_map(params![project_id, value], |ticket| ticket.get(0))?
+        .query_row(params![project_id, value], |row| row.get(0))?)
+}
+
+/// The `(id, reference, status)` of tickets showing a status, those in Trash included.
+fn showing_tickets(
+    connection: &Connection,
+    project_id: &str,
+    row: &Row,
+    has_own: bool,
+) -> Result<Vec<(String, String, String)>, Error> {
+    let (filter, value) = showing_filter(row, has_own);
+    Ok(connection
+        .prepare_cached(&format!(
+            "SELECT t.id, t.reference, t.status FROM tickets t WHERE t.project_id = ?1 AND {filter} ORDER BY t.number"
+        ))?
+        .query_map(params![project_id, value], |ticket| {
+            Ok((ticket.get(0)?, ticket.get(1)?, ticket.get(2)?))
+        })?
         .collect::<Result<_, _>>()?)
 }
 
@@ -1019,21 +1067,35 @@ fn change_kind(
         params![kind.to_string(), !another(kind), row.id],
     )?;
     let tickets = scope
-        .prepare("SELECT reference FROM tickets WHERE project_status_id = ?1 ORDER BY number")?
-        .query_map([&row.id], |ticket| ticket.get::<_, String>(0))?
+        .prepare_cached(
+            "SELECT id, reference, status FROM tickets WHERE project_status_id = ?1 ORDER BY number",
+        )?
+        .query_map([&row.id], |ticket| {
+            Ok((
+                ticket.get::<_, String>(0)?,
+                ticket.get::<_, String>(1)?,
+                ticket.get::<_, String>(2)?,
+            ))
+        })?
         .collect::<Result<Vec<_>, _>>()?;
-    let own_actor = events::actor(scope)?;
-    events::set_actor(scope, Some(Acting::StatusSetup))?;
-    for reference in tickets {
-        move_ticket(
-            scope,
-            &reference,
-            (Some(&row.id), row.kind),
-            (Some(&row.id), kind),
-            None,
-        )?;
+    if !tickets.is_empty() {
+        let has_external = has_external_tickets(scope)?;
+        let _origin_cache = crate::provenance::OriginContextGuard::enter(scope);
+        let own_actor = events::actor(scope)?;
+        events::set_actor(scope, Some(Acting::StatusSetup))?;
+        for (ticket_id, reference, current_status) in tickets {
+            move_loaded_ticket(
+                scope,
+                (&ticket_id, &reference, current_status.parse()?),
+                (Some(&row.id), row.kind),
+                (Some(&row.id), kind),
+                None,
+                has_external,
+                false,
+            )?;
+        }
+        events::set_actor(scope, own_actor)?;
     }
-    events::set_actor(scope, own_actor)?;
     keep_default(scope, project_id, row.kind)?;
     keep_default(scope, project_id, kind)
 }
@@ -1216,13 +1278,14 @@ impl Workspace {
         crate::read_scope::run(&self.connection, |connection| {
             projects::find(connection, project_id)?;
             let mut all = rows(connection, project_id)?;
-            if all.is_empty() {
+            let has_own = !all.is_empty();
+            if !has_own {
                 all = first_rows(project_id);
             }
             let row = required(&all, status)?;
             keep_one(connection, project_id, &all, row)?;
             Ok(ProjectStatusRemovalPreview {
-                tickets: showing(connection, project_id, row)?.len() as u64,
+                tickets: showing_count(connection, project_id, row, has_own)?,
                 automations: automations::enabled_using_status(connection, &row.id)?.len() as u64,
                 suggested: suggested(&all, row),
             })
@@ -1248,16 +1311,16 @@ impl Workspace {
                 .cloned()
                 .collect();
             let target = to.map(|to| required(&others, to)).transpose()?;
-            let references = showing(scope, project_id, row)?;
+            let moving = showing_tickets(scope, project_id, row, true)?;
             keep_default(scope, project_id, row.kind)?;
             let switched_off = automations::enabled_using_status(scope, &row.id)?;
             // Only the last Canceled status may go without a target.
-            if target.is_none() && !references.is_empty() && !falls_back(&existing, row) {
+            if target.is_none() && !moving.is_empty() && !falls_back(&existing, row) {
                 return Err(Error::ProjectStatus(format!(
                     "{} has {} ticket{}; name the status they move to, for example '{}'",
                     row.name,
-                    references.len(),
-                    if references.len() == 1 { "" } else { "s" },
+                    moving.len(),
+                    if moving.len() == 1 { "" } else { "s" },
                     suggested(&existing, row).map_or_else(String::new, |status| status.name)
                 )));
             }
@@ -1277,18 +1340,30 @@ impl Workspace {
                 Some(target) => (Some(target.id.as_str()), target.kind),
                 None => (None, row.kind),
             };
-            let own_actor = events::actor(scope)?;
-            events::set_actor(scope, Some(Acting::StatusSetup))?;
-            let mut tickets = Vec::new();
-            for reference in references {
+            let mut tickets = Vec::with_capacity(moving.len());
+            if !moving.is_empty() {
+                let has_external = has_external_tickets(scope)?;
+                let _origin_cache = crate::provenance::OriginContextGuard::enter(scope);
+                let own_actor = events::actor(scope)?;
+                events::set_actor(scope, Some(Acting::StatusSetup))?;
                 let from = (Some(row.id.as_str()), row.kind);
-                let history_number = move_ticket(scope, &reference, from, to, agent)?;
-                tickets.push(RemovedStatusTicket {
-                    reference,
-                    history_number,
-                });
+                for (ticket_id, reference, current_status) in moving {
+                    let history_number = move_loaded_ticket(
+                        scope,
+                        (&ticket_id, &reference, current_status.parse()?),
+                        from,
+                        to,
+                        agent,
+                        has_external,
+                        true,
+                    )?;
+                    tickets.push(RemovedStatusTicket {
+                        reference,
+                        history_number,
+                    });
+                }
+                events::set_actor(scope, own_actor)?;
             }
-            events::set_actor(scope, own_actor)?;
             keep_default(scope, project_id, row.kind)?;
             Ok(RemovedProjectStatus {
                 project_id: project_id.to_owned(),
@@ -1307,6 +1382,13 @@ impl Workspace {
         &mut self,
         removal: &RemovedProjectStatus,
     ) -> Result<Vec<String>, Error> {
+        struct UndoCandidate {
+            ticket_id: String,
+            reference: String,
+            status: String,
+            project_status_id: Option<String>,
+            latest_history_number: i64,
+        }
         let project_id = removal.project_id.as_str();
         let id = removal.status.id.as_str();
         write_scope::run(&self.connection, |scope| {
@@ -1359,44 +1441,77 @@ impl Workspace {
                 "UPDATE project_statuses SET trashed = 0, is_default = 0 WHERE id = ?1",
                 [id],
             )?;
-            let own_actor = events::actor(scope)?;
-            events::set_actor(scope, Some(Acting::StatusSetup))?;
             let mut skipped = Vec::new();
-            for ticket in &removal.tickets {
-                // The history row is the receipt: it must be this removal's move, and
-                // still the ticket's last status change.
-                let moved: Option<(String, String, String, Option<String>)> = scope
-                    .query_row(
-                        "SELECT t.id, t.reference, t.status, t.project_status_id FROM ticket_history h
+            if !removal.tickets.is_empty() {
+                // Batch-read all candidate receipts and their latest status-change numbers.
+                let numbers: Vec<i64> = removal
+                    .tickets
+                    .iter()
+                    .map(|ticket| ticket.history_number)
+                    .collect();
+                let numbers_json = serde_json::to_string(&numbers)?;
+                let mut candidates: std::collections::HashMap<i64, UndoCandidate> = scope
+                    .prepare_cached(
+                        "SELECT h.number, t.id, t.reference, t.status, t.project_status_id,
+                                (SELECT COALESCE(MAX(h2.number), 0) FROM ticket_history h2
+                                  WHERE h2.ticket_id = t.id AND h2.kind = 'status')
+                           FROM json_each(?1) j
+                           JOIN ticket_history h ON h.number = j.value
                            JOIN tickets t ON t.id = h.ticket_id
-                          WHERE h.number = ?1 AND h.from_status_id = ?2
-                            AND t.project_id = ?3 AND t.project_status_id IS h.to_status_id",
-                        params![ticket.history_number, id, project_id],
-                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                    )
-                    .optional()?;
-                let Some((ticket_id, reference, current, shown)) = moved else {
-                    skipped.push(ticket.reference.clone());
-                    continue;
-                };
-                if last_status_change(scope, &ticket_id)? != ticket.history_number {
-                    skipped.push(reference);
-                    continue;
+                          WHERE h.from_status_id = ?2
+                            AND t.project_id = ?3
+                            AND t.project_status_id IS h.to_status_id",
+                    )?
+                    .query_map(params![numbers_json, id, project_id], |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            UndoCandidate {
+                                ticket_id: row.get(1)?,
+                                reference: row.get(2)?,
+                                status: row.get(3)?,
+                                project_status_id: row.get(4)?,
+                                latest_history_number: row.get(5)?,
+                            },
+                        ))
+                    })?
+                    .collect::<Result<_, _>>()?;
+                let has_external = has_external_tickets(scope)?;
+                let _origin_cache = crate::provenance::OriginContextGuard::enter(scope);
+                let own_actor = events::actor(scope)?;
+                events::set_actor(scope, Some(Acting::StatusSetup))?;
+                for ticket in &removal.tickets {
+                    let Some(candidate) = candidates.remove(&ticket.history_number) else {
+                        skipped.push(ticket.reference.clone());
+                        continue;
+                    };
+                    if candidate.latest_history_number != ticket.history_number {
+                        skipped.push(candidate.reference);
+                        continue;
+                    }
+                    let current_kind: Status = candidate.status.parse()?;
+                    match move_loaded_ticket(
+                        scope,
+                        (&candidate.ticket_id, &candidate.reference, current_kind),
+                        (
+                            candidate
+                                .project_status_id
+                                .as_deref()
+                                .or(unnamed.as_deref()),
+                            current_kind,
+                        ),
+                        (Some(id), kind),
+                        None,
+                        has_external,
+                        false,
+                    ) {
+                        Ok(_) => {}
+                        // Its source decides the status now.
+                        Err(Error::ExternalStatus { .. }) => skipped.push(candidate.reference),
+                        Err(error) => return Err(error),
+                    }
                 }
-                match move_ticket(
-                    scope,
-                    &reference,
-                    (shown.as_deref().or(unnamed.as_deref()), current.parse()?),
-                    (Some(id), kind),
-                    None,
-                ) {
-                    Ok(_) => {}
-                    // Its source decides the status now.
-                    Err(Error::ExternalStatus { .. }) => skipped.push(reference),
-                    Err(error) => return Err(error),
-                }
+                events::set_actor(scope, own_actor)?;
             }
-            events::set_actor(scope, own_actor)?;
             if default {
                 // Tickets naming only the kind stay where they are.
                 pin(scope, project_id, kind)?;

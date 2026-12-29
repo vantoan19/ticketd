@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -274,7 +274,7 @@ pub struct ProjectFieldEdit {
 }
 
 /// An option as stored, deleted ones included.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct Choice {
     id: String,
     name: String,
@@ -303,6 +303,7 @@ pub(crate) fn options_sql(field: &str) -> String {
 }
 
 /// A field as a value is checked against it.
+#[derive(Clone)]
 pub(crate) struct Def {
     pub id: String,
     pub name: String,
@@ -667,6 +668,57 @@ pub(crate) fn by_id(connection: &Connection, field_id: &str) -> Result<Option<De
     .pop())
 }
 
+fn pick_by_name<'a>(
+    candidates: &'a [Def],
+    key: &str,
+    lower: &str,
+) -> Result<Option<&'a Def>, Error> {
+    let mut named = candidates
+        .iter()
+        .filter(|def| def.name.to_lowercase() == lower);
+    let Some(first) = named.next() else {
+        return Ok(None);
+    };
+    if let Some(second) = named.next() {
+        let mut ids = vec![first.id.as_str(), second.id.as_str()];
+        ids.extend(named.map(|def| def.id.as_str()));
+        return Err(Error::TicketField(format!(
+            "two fields are named '{key}'; use an ID: {}",
+            ids.join(", ")
+        )));
+    }
+    Ok(Some(first))
+}
+
+fn not_a_field(of_project: &[Def], key: &str) -> Error {
+    Error::TicketField(if of_project.is_empty() {
+        format!("'{key}' is not a field; the ticket's Project has none")
+    } else {
+        let choices: Vec<&str> = of_project.iter().map(|def| def.name.as_str()).collect();
+        format!(
+            "'{key}' is not a field of the ticket's Project; choose one of: {}",
+            choices.join(", ")
+        )
+    })
+}
+
+fn project_defs(connection: &Connection, project_id: Option<&str>) -> Result<Vec<Def>, Error> {
+    let Some(project_id) = project_id else {
+        return Ok(Vec::new());
+    };
+    defs(
+        connection,
+        &format!(
+            "SELECT f.id, f.name, f.type, {} FROM project_fields p
+               JOIN ticket_fields f ON f.id = p.field_id
+              WHERE p.project_id = ?1 AND p.trashed = 0
+              ORDER BY p.position, f.id",
+            options_sql("f.id")
+        ),
+        [project_id],
+    )
+}
+
 /// The field a caller names on a ticket: by id, then by name among the fields of the
 /// ticket's Project, then among those the ticket holds a value for.
 pub(crate) fn find(
@@ -691,17 +743,11 @@ pub(crate) fn find(
     {
         return Ok(def);
     }
-    let of_project = defs(
-        connection,
-        &format!(
-            "SELECT f.id, f.name, f.type, {} FROM project_fields p
-               JOIN ticket_fields f ON f.id = p.field_id
-              WHERE p.project_id = ?1 AND p.trashed = 0
-              ORDER BY p.position, f.id",
-            options_sql("f.id")
-        ),
-        [project_id],
-    )?;
+    let of_project = project_defs(connection, project_id)?;
+    let lower = key.trim().to_lowercase();
+    if let Some(def) = pick_by_name(&of_project, key, &lower)? {
+        return Ok(def.clone());
+    }
     let held = defs(
         connection,
         &format!(
@@ -713,46 +759,10 @@ pub(crate) fn find(
         ),
         params![ticket_id, project_id],
     )?;
-    let lower = key.trim().to_lowercase();
-    let choices: Vec<String> = of_project.iter().map(|def| def.name.clone()).collect();
-    for candidates in [of_project, held] {
-        let mut named: Vec<Def> = candidates
-            .into_iter()
-            .filter(|def| def.name.to_lowercase() == lower)
-            .collect();
-        if named.len() > 1 {
-            let ids: Vec<&str> = named.iter().map(|def| def.id.as_str()).collect();
-            return Err(Error::TicketField(format!(
-                "two fields are named '{key}'; use an ID: {}",
-                ids.join(", ")
-            )));
-        }
-        if let Some(def) = named.pop() {
-            return Ok(def);
-        }
+    if let Some(def) = pick_by_name(&held, key, &lower)? {
+        return Ok(def.clone());
     }
-    Err(Error::TicketField(if choices.is_empty() {
-        format!("'{key}' is not a field; the ticket's Project has none")
-    } else {
-        format!(
-            "'{key}' is not a field of the ticket's Project; choose one of: {}",
-            choices.join(", ")
-        )
-    }))
-}
-
-fn stored(
-    connection: &Connection,
-    ticket_id: &str,
-    field_id: &str,
-) -> Result<Option<SyncValue>, Error> {
-    let value: Option<String> = connection
-        .prepare_cached(
-            "SELECT value FROM ticket_field_values WHERE ticket_id = ?1 AND field_id = ?2",
-        )?
-        .query_row([ticket_id, field_id], |row| row.get(0))
-        .optional()?;
-    Ok(value.map(|text| serde_json::from_str(&text)).transpose()?)
+    Err(not_a_field(&of_project, key))
 }
 
 fn store(
@@ -762,15 +772,17 @@ fn store(
     value: Option<&SyncValue>,
 ) -> Result<(), Error> {
     match value {
-        Some(value) => connection.execute(
-            "INSERT INTO ticket_field_values (ticket_id, field_id, value) VALUES (?1, ?2, ?3)
-             ON CONFLICT(ticket_id, field_id) DO UPDATE SET value = excluded.value",
-            params![ticket_id, field_id, serde_json::to_string(value)?],
-        )?,
-        None => connection.execute(
-            "DELETE FROM ticket_field_values WHERE ticket_id = ?1 AND field_id = ?2",
-            [ticket_id, field_id],
-        )?,
+        Some(value) => connection
+            .prepare_cached(
+                "INSERT INTO ticket_field_values (ticket_id, field_id, value) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(ticket_id, field_id) DO UPDATE SET value = excluded.value",
+            )?
+            .execute(params![ticket_id, field_id, serde_json::to_string(value)?])?,
+        None => connection
+            .prepare_cached(
+                "DELETE FROM ticket_field_values WHERE ticket_id = ?1 AND field_id = ?2",
+            )?
+            .execute([ticket_id, field_id])?,
     };
     Ok(())
 }
@@ -787,16 +799,115 @@ pub(crate) fn change(
     expected: &BTreeMap<String, Value>,
     agent: Option<&str>,
 ) -> Result<bool, Error> {
+    if fields.is_empty() && expected.is_empty() {
+        return Ok(false);
+    }
+    let of_project = project_defs(scope, project_id)?;
+    let removed_here = "EXISTS (SELECT 1 FROM project_fields r
+        WHERE r.project_id = ?2 AND r.field_id = f.id AND r.trashed = 1)";
+    let used = used_sql("f.id");
+    let options = options_sql("f.id");
+    let mut stored_raw: HashMap<String, String> = HashMap::new();
+    let mut held: Vec<Def> = Vec::new();
+    {
+        let mut stmt = scope.prepare_cached(&format!(
+            "SELECT v.field_id, v.value,
+                    CASE WHEN f.id IS NOT NULL AND {used} AND NOT {removed_here} THEN 1 ELSE 0 END,
+                    f.name, f.type,
+                    CASE WHEN f.id IS NOT NULL AND {used} AND NOT {removed_here} THEN {options} ELSE '[]' END
+               FROM ticket_field_values v
+               LEFT JOIN ticket_fields f ON f.id = v.field_id
+              WHERE v.ticket_id = ?1"
+        ))?;
+        let mut rows = stmt.query(params![ticket_id, project_id])?;
+        while let Some(row) = rows.next()? {
+            let field_id: String = row.get(0)?;
+            let raw_value: String = row.get(1)?;
+            stored_raw.insert(field_id.clone(), raw_value);
+            let usable: bool = row.get(2)?;
+            if usable
+                && let Some(kind_text) = row.get::<_, Option<String>>(4)?
+                && let Some(kind) = FieldType::parse(&kind_text)
+            {
+                held.push(Def {
+                    id: field_id,
+                    name: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    kind,
+                    options: options_at(row, 5)?,
+                });
+            }
+        }
+    }
+    let mut extra_keys: Vec<&str> = Vec::new();
+    for key in expected.keys().chain(fields.keys()) {
+        let key = key.as_str();
+        if !of_project.iter().any(|def| def.id == key)
+            && !held.iter().any(|def| def.id == key)
+            && !extra_keys.contains(&key)
+        {
+            extra_keys.push(key);
+        }
+    }
+    let extra_by_id: HashMap<String, Def> = match extra_keys.as_slice() {
+        [] => HashMap::new(),
+        [only] => defs(
+            scope,
+            &format!(
+                "SELECT f.id, f.name, f.type, {options} FROM ticket_fields f
+                  WHERE f.id = ?1 AND {used} AND NOT {removed_here}"
+            ),
+            params![only, project_id],
+        )?
+        .into_iter()
+        .map(|def| (def.id.clone(), def))
+        .collect(),
+        keys => {
+            let keys_json = serde_json::to_string(keys)?;
+            defs(
+                scope,
+                &format!(
+                    "SELECT f.id, f.name, f.type, {options} FROM ticket_fields f
+                      WHERE f.id IN (SELECT value FROM json_each(?1)) AND {used} AND NOT {removed_here}"
+                ),
+                params![keys_json, project_id],
+            )?
+            .into_iter()
+            .map(|def| (def.id.clone(), def))
+            .collect()
+        }
+    };
+    let resolve = |key: &str| -> Result<&Def, Error> {
+        if let Some(def) = of_project.iter().find(|def| def.id == key) {
+            return Ok(def);
+        }
+        if let Some(def) = held.iter().find(|def| def.id == key) {
+            return Ok(def);
+        }
+        if let Some(def) = extra_by_id.get(key) {
+            return Ok(def);
+        }
+        let lower = key.trim().to_lowercase();
+        if let Some(def) = pick_by_name(&of_project, key, &lower)? {
+            return Ok(def);
+        }
+        if let Some(def) = pick_by_name(&held, key, &lower)? {
+            return Ok(def);
+        }
+        Err(not_a_field(&of_project, key))
+    };
     let mut expectations = HashMap::new();
     for (key, value) in expected {
-        let def = find(scope, ticket_id, project_id, key)?;
+        let def = resolve(key)?;
         expectations.insert(def.id.clone(), def.normalize(value).ok());
     }
     let mut writes = BTreeMap::new();
     for (key, input) in fields {
-        let def = find(scope, ticket_id, project_id, key)?;
+        let def = resolve(key)?;
         let new = def.normalize(input)?;
-        let old = stored(scope, ticket_id, &def.id)?;
+        let old = stored_raw
+            .get(&def.id)
+            .map(|text| serde_json::from_str::<SyncValue>(text))
+            .transpose()?;
         let seen = old.as_ref().and_then(|old| def.visible(old));
         if expectations
             .get(&def.id)

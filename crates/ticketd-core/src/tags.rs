@@ -69,7 +69,58 @@ pub(crate) fn ensure_name(connection: &Connection, name: &str) -> Result<bool, E
     Ok(inserted != 0)
 }
 
+/// One grouped workspace tag's identity and group membership, without usage counts or appearance data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TicketTagGroupMember {
+    pub id: String,
+    pub name: String,
+    pub group_id: String,
+}
+
+/// Lightweight snapshot of workspace tag groups and their member tags for filter resolution
+/// without scanning cross-collection usage counts or appearance metadata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TicketTagGroupLookup {
+    pub groups: Vec<crate::TicketTagGroup>,
+    pub tags: Vec<TicketTagGroupMember>,
+}
+
 impl Workspace {
+    /// Read workspace tag groups and their member tag identities without computing
+    /// cross-collection usage counts or appearance metadata.
+    pub fn ticket_tag_group_lookup(&self) -> Result<TicketTagGroupLookup, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            let groups = connection
+                .prepare_cached(
+                    "SELECT id, name, look, scope FROM ticket_tag_groups ORDER BY position",
+                )?
+                .query_map([], |row| {
+                    Ok(crate::TicketTagGroup {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        look: row.get(2)?,
+                        scope: crate::scoped_tags::collections(row.get(3)?),
+                    })
+                })?
+                .collect::<Result<_, _>>()?;
+            let tags = connection
+                .prepare_cached(
+                    "SELECT id, tag_name, group_id FROM ticket_tag_definitions
+                      WHERE group_id IS NOT NULL
+                      ORDER BY tag_name",
+                )?
+                .query_map([], |row| {
+                    Ok(TicketTagGroupMember {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        group_id: row.get(2)?,
+                    })
+                })?
+                .collect::<Result<_, _>>()?;
+            Ok(TicketTagGroupLookup { groups, tags })
+        })
+    }
+
     /// Search the workspace tag vocabulary, including tags without current members.
     pub fn search_tags(&self, query: &str, limit: u32) -> Result<Vec<String>, Error> {
         let mut statement = self.connection.prepare_cached(

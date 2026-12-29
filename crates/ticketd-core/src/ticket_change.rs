@@ -52,7 +52,9 @@ impl WriteScope<'_> {
     /// The ticket to change, without its relationships. It must exist and not be in Trash.
     pub(crate) fn editable_ticket(&self, reference: &str) -> Result<Ticket, Error> {
         let ticket = self.ticket_even_if_trashed(reference)?;
-        ensure_editable(self, &ticket.id)?;
+        if ticket.trashed {
+            return Err(Error::Trashed(ticket.reference));
+        }
         Ok(ticket)
     }
 
@@ -820,21 +822,71 @@ pub(crate) fn move_plan_tickets(
     }
     write_scope::run(connection, |scope| {
         let deadline = Deadline::from_now();
-        let mut moved_refs = Vec::new();
+        let refs_json = serde_json::to_string(&references)?;
+        let mut loaded: HashMap<String, (String, bool, Option<String>)> =
+            HashMap::with_capacity(references.len());
+        {
+            let mut stmt = scope.prepare_cached(
+                "SELECT reference, id, trashed, plan_id FROM tickets
+                 WHERE reference IN (SELECT DISTINCT value FROM json_each(?1))",
+            )?;
+            let mut rows = stmt.query([&refs_json])?;
+            while let Some(row) = rows.next()? {
+                loaded.insert(row.get(0)?, (row.get(1)?, row.get(2)?, row.get(3)?));
+            }
+        }
+        let mut plan_validated = false;
+        let mut updated_ids = Vec::with_capacity(references.len());
+        let mut moved_refs = Vec::with_capacity(references.len());
         let mut skipped = Vec::new();
         for reference in references {
             deadline.check()?;
-            let ticket = match scope.editable_ticket(&reference) {
-                Ok(ticket) if ticket.plan_id.as_deref() == from_plan_id => ticket,
-                Ok(_) | Err(Error::Trashed(_) | Error::NotFound(_)) if skip_conflicts => {
-                    skipped.push(reference);
-                    continue;
+            match loaded.get_mut(&reference) {
+                Some((id, false, plan_id)) if plan_id.as_deref() == from_plan_id => {
+                    if !plan_validated {
+                        if let Some(target_id) = to_plan_id {
+                            if to_plan_id == from_plan_id {
+                                plans::get(scope, target_id)?;
+                            } else {
+                                plans::ensure_active(scope, target_id)?;
+                            }
+                        }
+                        plan_validated = true;
+                    }
+                    if to_plan_id != plan_id.as_deref() {
+                        *plan_id = to_plan_id.map(str::to_owned);
+                        updated_ids.push(id.clone());
+                    }
+                    moved_refs.push(reference);
                 }
-                Ok(_) => return Err(Error::TicketChanged(reference)),
-                Err(error) => return Err(error),
-            };
-            set_plan(scope, &ticket, to_plan_id, None)?;
-            moved_refs.push(reference);
+                Some(_) | None if skip_conflicts => {
+                    skipped.push(reference);
+                }
+                Some((_, true, _)) => return Err(Error::Trashed(reference)),
+                Some(_) => return Err(Error::TicketChanged(reference)),
+                None => return Err(Error::NotFound(reference)),
+            }
+        }
+        if !updated_ids.is_empty() {
+            let ids_json = serde_json::to_string(&updated_ids)?;
+            scope
+                .prepare_cached(
+                    "UPDATE tickets SET plan_id = ?1
+                     WHERE id IN (SELECT value FROM json_each(?2))",
+                )?
+                .execute(params![to_plan_id, ids_json])?;
+            scope
+                .prepare_cached(
+                    "INSERT INTO ticket_history (ticket_id, kind, from_value, to_value, editing_agent)
+                     SELECT value, 'plan', ?1, ?2, NULL
+                     FROM json_each(?3)
+                     ORDER BY key",
+                )?
+                .execute(params![
+                    from_plan_id.unwrap_or(""),
+                    to_plan_id.unwrap_or(""),
+                    ids_json,
+                ])?;
         }
         let tickets = if moved_refs.is_empty() {
             Vec::new()

@@ -136,28 +136,129 @@ impl Workspace {
                 }
             }
             // Pre-compute per-index safety for deferring per-op `read_ticket` hydration.
+            // A Change at `i` on `T_i` can be hydrated at batch end iff no later op `j > i`:
+            // 1. mutates `T_i` directly (as target, new/old parent, or added/removed blocker), or
+            // 2. mutates projected metadata (`title`, `status`, `project_status`, `project_id`) of
+            //    any neighbor of `T_i` (parent, child, blocker, or duplicate canonical).
             let mut defer_safe = vec![false; operations.len()];
             if change_count >= 2 {
-                let mut later_has_rel = false;
-                let mut later_changes_meta = false;
-                let mut later_targets: HashSet<&str> = HashSet::new();
-                for (index, op) in operations.iter().enumerate().rev() {
+                fn bump<'a>(map: &mut HashMap<&'a str, usize>, key: &'a str, value: usize) {
+                    map.entry(key)
+                        .and_modify(|current| *current = (*current).max(value))
+                        .or_insert(value);
+                }
+                let mut last_meta_change: HashMap<&str, usize> = HashMap::new();
+                let mut existing_status_changed = false;
+                let mut existing_parent_ops: Vec<&str> = Vec::new();
+                for (index, op) in operations.iter().enumerate() {
                     if let BatchOperation::Change { ticket, change } = op {
-                        let own_has_rel = change.parent.is_some()
-                            || !change.add_blockers.is_empty()
-                            || !change.remove_blockers.is_empty();
-                        defer_safe[index] = !later_has_rel
-                            && !own_has_rel
-                            && !later_targets.contains(ticket.as_str());
-                        later_has_rel |= own_has_rel;
-                        later_changes_meta |= change.patch.title.is_some()
+                        if change.patch.title.is_some()
                             || change.patch.status.is_some()
-                            || change.patch.project_status.is_some();
-                        later_targets.insert(ticket.as_str());
+                            || change.patch.project_status.is_some()
+                            || change.patch.project_id.is_some()
+                        {
+                            last_meta_change.insert(ticket.as_str(), index);
+                        }
+                        if !ticket.starts_with('$') {
+                            if change.patch.status.is_some()
+                                || change.patch.project_status.is_some()
+                            {
+                                existing_status_changed = true;
+                            }
+                            if change.parent.is_some() {
+                                existing_parent_ops.push(ticket.as_str());
+                            }
+                        }
                     }
                 }
-                if later_changes_meta {
-                    let raw_refs: Vec<&str> = operations
+                let preexisting_parent: HashMap<String, String> = if existing_parent_ops.is_empty()
+                {
+                    HashMap::new()
+                } else {
+                    let p = match presence {
+                        Some(p) => p,
+                        None => {
+                            let probed = crate::hydrate::TablePresence::probe(scope)?;
+                            presence = Some(probed);
+                            probed
+                        }
+                    };
+                    if p.ticket_parents {
+                        let refs_json = serde_json::to_string(&existing_parent_ops)?;
+                        scope
+                            .prepare_cached(
+                                "SELECT child.reference, parent.reference
+                                   FROM json_each(?1) j
+                                   JOIN tickets child ON child.reference = j.value
+                                   JOIN ticket_parents tp ON tp.child_id = child.id
+                                   JOIN tickets parent ON parent.id = tp.parent_id",
+                            )?
+                            .query_map([refs_json], |row| Ok((row.get(0)?, row.get(1)?)))?
+                            .collect::<Result<_, _>>()?
+                    } else {
+                        HashMap::new()
+                    }
+                };
+                let mut current_parent: HashMap<&str, &str> = preexisting_parent
+                    .iter()
+                    .map(|(child, parent)| (child.as_str(), parent.as_str()))
+                    .collect();
+                let mut last_touched: HashMap<&str, usize> = HashMap::new();
+                let mut max_neighbor_meta: HashMap<&str, usize> = HashMap::new();
+                let mut in_batch_neighbor_changes_later = vec![false; operations.len()];
+                for (index, op) in operations.iter().enumerate() {
+                    if let BatchOperation::Change { ticket, change } = op {
+                        let target = ticket.as_str();
+                        last_touched.insert(target, index);
+                        if let Some(next_parent) = &change.parent {
+                            if let Some(old_parent) = current_parent.get(target).copied() {
+                                last_touched.insert(old_parent, index);
+                            }
+                            if let Some(parent) = next_parent.as_deref() {
+                                current_parent.insert(target, parent);
+                                last_touched.insert(parent, index);
+                                if let Some(&meta_idx) = last_meta_change.get(parent) {
+                                    bump(&mut max_neighbor_meta, target, meta_idx);
+                                }
+                                if let Some(&meta_idx) = last_meta_change.get(target) {
+                                    bump(&mut max_neighbor_meta, parent, meta_idx);
+                                }
+                            } else {
+                                current_parent.remove(target);
+                            }
+                        }
+                        for blocker in &change.remove_blockers {
+                            last_touched.insert(blocker.as_str(), index);
+                        }
+                        for blocker in &change.add_blockers {
+                            let blocker = blocker.as_str();
+                            last_touched.insert(blocker, index);
+                            if let Some(&meta_idx) = last_meta_change.get(blocker) {
+                                bump(&mut max_neighbor_meta, target, meta_idx);
+                            }
+                        }
+                        in_batch_neighbor_changes_later[index] = max_neighbor_meta
+                            .get(target)
+                            .is_some_and(|&meta_idx| meta_idx > index);
+                    }
+                }
+                for (index, op) in operations.iter().enumerate() {
+                    if let BatchOperation::Change { ticket, .. } = op {
+                        let target = ticket.as_str();
+                        let touched_later = last_touched
+                            .get(target)
+                            .is_some_and(|&last_idx| last_idx > index);
+                        defer_safe[index] =
+                            !touched_later && !in_batch_neighbor_changes_later[index];
+                    }
+                }
+                let meta_changed_existing: Vec<&str> = last_meta_change
+                    .keys()
+                    .copied()
+                    .filter(|key| !key.starts_with('$'))
+                    .collect();
+                if !meta_changed_existing.is_empty() {
+                    let deferred_existing: Vec<&str> = operations
                         .iter()
                         .enumerate()
                         .filter_map(|(i, op)| match op {
@@ -169,35 +270,90 @@ impl Workspace {
                             _ => None,
                         })
                         .collect();
-                    let linked: HashSet<String> = if raw_refs.is_empty() {
-                        HashSet::new()
-                    } else {
-                        let p = crate::hydrate::TablePresence::probe(scope)?;
-                        presence = Some(p);
-                        if p.dependencies || p.ticket_parents || p.duplicate_tickets {
-                            let refs_json = serde_json::to_string(&raw_refs)?;
-                            scope
+                    if !deferred_existing.is_empty() {
+                        let p = match presence {
+                            Some(p) => p,
+                            None => {
+                                let probed = crate::hydrate::TablePresence::probe(scope)?;
+                                presence = Some(probed);
+                                probed
+                            }
+                        };
+                        if p.dependencies || p.ticket_parents {
+                            let deferred_json = serde_json::to_string(&deferred_existing)?;
+                            let changed_json = serde_json::to_string(&meta_changed_existing)?;
+                            let mut max_db_neighbor: HashMap<String, usize> = HashMap::new();
+                            let mut stmt = scope.prepare_cached(
+                                "WITH targets(id, reference) AS MATERIALIZED (
+                                     SELECT t.id, t.reference FROM json_each(?1) j
+                                       JOIN tickets t ON t.reference = j.value
+                                 ), changed(id, reference) AS MATERIALIZED (
+                                     SELECT t.id, t.reference FROM json_each(?2) j
+                                       JOIN tickets t ON t.reference = j.value
+                                 )
+                                 SELECT t.reference, c.reference
+                                   FROM targets t
+                                   JOIN dependencies d ON d.dependent_id = t.id
+                                   JOIN changed c ON c.id = d.blocker_id
+                                 UNION ALL
+                                 SELECT t.reference, c.reference
+                                   FROM targets t
+                                   JOIN ticket_parents tp ON tp.child_id = t.id
+                                   JOIN changed c ON c.id = tp.parent_id
+                                 UNION ALL
+                                 SELECT t.reference, c.reference
+                                   FROM targets t
+                                   JOIN ticket_parents tp ON tp.parent_id = t.id
+                                   JOIN changed c ON c.id = tp.child_id",
+                            )?;
+                            let mut rows = stmt.query([deferred_json, changed_json])?;
+                            while let Some(row) = rows.next()? {
+                                let target_ref: String = row.get(0)?;
+                                let neighbor_ref: String = row.get(1)?;
+                                if let Some(&meta_idx) = last_meta_change.get(neighbor_ref.as_str())
+                                {
+                                    max_db_neighbor
+                                        .entry(target_ref)
+                                        .and_modify(|cur| *cur = (*cur).max(meta_idx))
+                                        .or_insert(meta_idx);
+                                }
+                            }
+                            drop(rows);
+                            drop(stmt);
+                            for (i, op) in operations.iter().enumerate() {
+                                if let BatchOperation::Change { ticket, .. } = op
+                                    && defer_safe[i]
+                                    && max_db_neighbor
+                                        .get(ticket.as_str())
+                                        .is_some_and(|&meta_idx| meta_idx > i)
+                                {
+                                    defer_safe[i] = false;
+                                }
+                            }
+                        }
+                        if p.duplicate_tickets && existing_status_changed {
+                            let deferred_json = serde_json::to_string(&deferred_existing)?;
+                            let duplicated: HashSet<String> = scope
                                 .prepare_cached(
                                     "SELECT t.reference FROM json_each(?1) j
                                        JOIN tickets t ON t.reference = j.value
-                                      WHERE EXISTS (SELECT 1 FROM dependencies d WHERE d.dependent_id = t.id)
-                                         OR EXISTS (SELECT 1 FROM ticket_parents p WHERE p.parent_id = t.id OR p.child_id = t.id)
-                                         OR EXISTS (SELECT 1 FROM duplicate_tickets q WHERE q.source_id = t.id OR q.canonical_id = t.id)",
+                                      WHERE EXISTS (SELECT 1 FROM duplicate_tickets d WHERE d.source_id = t.id)",
                                 )?
-                                .query_map([refs_json], |row| row.get(0))?
-                                .collect::<Result<_, _>>()?
-                        } else {
-                            HashSet::new()
-                        }
-                    };
-                    for (i, op) in operations.iter().enumerate() {
-                        if let BatchOperation::Change { ticket, .. } = op
-                            && defer_safe[i]
-                            && (ticket.starts_with('$') || linked.contains(ticket.as_str()))
-                        {
-                            defer_safe[i] = false;
+                                .query_map([deferred_json], |row| row.get(0))?
+                                .collect::<Result<_, _>>()?;
+                            for (i, op) in operations.iter().enumerate() {
+                                if let BatchOperation::Change { ticket, .. } = op
+                                    && defer_safe[i]
+                                    && duplicated.contains(ticket.as_str())
+                                {
+                                    defer_safe[i] = false;
+                                }
+                            }
                         }
                     }
+                }
+                if defer_safe.iter().filter(|&&safe| safe).count() < 2 {
+                    defer_safe.fill(false);
                 }
             }
             let mut results: Vec<Option<Ticket>> = Vec::with_capacity(operations.len());
