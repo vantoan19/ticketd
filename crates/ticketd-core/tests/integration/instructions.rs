@@ -545,7 +545,7 @@ fn project_workflow_guide_choices_inherit_override_clear_and_replay() {
         initial.effective_guide.as_ref().map(|g| g.id.as_str()),
         Some(first.id.as_str())
     );
-    assert_eq!(initial.topics.len(), 7);
+    assert_eq!(initial.topics.len(), 8);
 
     // Choosing a specific live guide overrides Workspace default, with request-id replay.
     let choose_second = || WriteRequest::ChooseProjectWorkflowGuide {
