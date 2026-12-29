@@ -761,7 +761,7 @@ test("a stale next review refreshes the board queue and offers a newly eligible 
   ).toBeTruthy();
 });
 
-test("Send back from the board peek posts the reason and keeps the decision in view", async () => {
+test("Ask for a change from the board peek posts the reason and keeps the decision in view", async () => {
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1000);
   const review = ticket(2, "In review");
   saved = [review];
@@ -783,7 +783,7 @@ test("Send back from the board peek posts the reason and keeps the decision in v
   await settle();
 
   const card = within(screen.getByRole("region", { name: "Ready for review" }));
-  fireEvent.click(card.getByRole("button", { name: "Send back" }));
+  fireEvent.click(card.getByRole("button", { name: "Ask for a change" }));
   const reason = "Please verify the shared shortcut.";
   fireEvent.change(
     card.getByRole("textbox", { name: "What needs to change?" }),
@@ -791,7 +791,7 @@ test("Send back from the board peek posts the reason and keeps the decision in v
       target: { value: reason },
     },
   );
-  fireEvent.click(card.getByRole("button", { name: "Send back" }));
+  fireEvent.click(card.getByRole("button", { name: "Ask for a change" }));
   await settle();
 
   expect(bridge.invoke).toHaveBeenCalledWith("send_back", {

@@ -151,6 +151,8 @@ vi.mock("@tauri-apps/api/core", () => ({
           (e) => e.reference === args.reference && e.kind === "reminder",
         )?.to_value ?? null
       );
+    if (command === "latest_review_report") return null;
+    if (command === "ticket_attachments") return [];
     if (command === "inbox_attention") {
       return {
         entries: store,
@@ -1810,4 +1812,72 @@ test("a page is fifty rows, however many updates each row holds", async () => {
     screen.getByRole("button", { name: "Show 10 more Inbox entries" }),
   );
   await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(60));
+});
+
+test("Plan reviews share one attention row and older reviews stay closed until opened", async () => {
+  const user = userEvent.setup();
+  const select = vi.fn();
+  store = [
+    entry({
+      id: -1,
+      title: "Choose the cover",
+      to_value: "In review",
+      review_cycle: {
+        id: "one",
+        plan_id: "prints",
+        plan_name: "Print collection",
+        started_at: null,
+      },
+    }),
+    entry({
+      id: -2,
+      title: "Describe the lettering",
+      to_value: "In review",
+      review_cycle: {
+        id: "two",
+        plan_id: "prints",
+        plan_name: "Print collection",
+        started_at: null,
+      },
+    }),
+    entry({
+      id: -3,
+      title: "Compare the paper",
+      to_value: "In review",
+      timestamp: hours(169),
+      review_cycle: {
+        id: "three",
+        plan_id: null,
+        plan_name: null,
+        started_at: null,
+      },
+    }),
+  ];
+  render(<Inbox revision={0} select={select} onBrowse={vi.fn()} />, {
+    wrapper: TestReads,
+  });
+  const needs = within(
+    await screen.findByRole("region", { name: /^Needs you\s*1$/ }),
+  );
+  expect(needs.getByText("Print collection")).toBeTruthy();
+  expect(screen.queryByText("Choose the cover")).toBeNull();
+  const review = needs.getByRole("button", { name: "Review" });
+  review.focus();
+  await user.keyboard("{Enter}");
+  expect(review.getAttribute("aria-expanded")).toBe("true");
+  const members = within(
+    screen.getByRole("list", { name: "Print collection" }),
+  );
+  expect(members.getByText("Choose the cover", { exact: false })).toBeTruthy();
+  expect(members.getAllByRole("button", { name: "Open ticket" })).toHaveLength(
+    2,
+  );
+  const older = screen.getByRole("button", {
+    name: "Reviews older than seven days",
+  });
+  expect(older.getAttribute("aria-expanded")).toBe("false");
+  older.focus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByText("Compare the paper")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Dismiss all" })).toBeTruthy();
 });

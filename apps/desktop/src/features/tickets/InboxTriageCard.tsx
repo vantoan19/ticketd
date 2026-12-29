@@ -385,6 +385,16 @@ function InboxTriage({
           );
           completionNumber = updated.status_history_number ?? 0;
           setCompleted(completionNumber);
+          const plan = entry.review_cycle?.plan_id;
+          if (
+            plan &&
+            attention?.entries.some(
+              (candidate) =>
+                candidate.id !== entry.id &&
+                candidate.review_cycle?.plan_id === plan,
+            )
+          )
+            triage?.nextPlanReview?.(entry);
           return updated;
         },
         // The Ticket the Undo wrote is reported at once; the Inbox's own record
@@ -816,7 +826,7 @@ function InboxTriage({
                       )}
                       onClick={reviewDecision.openSendBack}
                     >
-                      Send back
+                      Ask for a change
                     </Button>
                   )}
                   {!showResult && (isReview || isReminder || !read) && (

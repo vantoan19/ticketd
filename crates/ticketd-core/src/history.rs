@@ -336,10 +336,11 @@ pub(crate) fn current_status_origin(
 ) -> Result<Option<String>, Error> {
     Ok(connection.query_row(
         "SELECT CASE WHEN h.to_value = ?2 AND NOT EXISTS (
-             SELECT 1 FROM record_origins o WHERE o.id = h.origin_id
+             SELECT 1 FROM record_origins o WHERE o.id = COALESCE(r.origin_id, h.origin_id)
               AND (o.kind != 'status' OR o.ticket_id IS NOT h.ticket_id OR o.to_status IS NOT h.to_value)
-         ) THEN h.origin_id END
-         FROM ticket_history h WHERE h.ticket_id = ?1 AND h.kind = 'status'
+         ) THEN COALESCE(r.origin_id, h.origin_id) END
+         FROM ticket_history h LEFT JOIN inbox_review_resumptions r ON r.number = h.number
+         WHERE h.ticket_id = ?1 AND h.kind = 'status'
            AND h.from_value <> h.to_value
          ORDER BY h.number DESC LIMIT 1",
         params![ticket_id, status],

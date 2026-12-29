@@ -423,6 +423,13 @@ pub(crate) fn edit(
             &ticket.status.to_string(),
             patch.editing_agent.as_deref(),
         )?;
+        if patch.editing_agent.is_none()
+            && let Some(number) = patch.expected_status_history_number
+            && patch.expected_status == Some(ticket.status)
+            && inbox::is_acting_local_person(scope)?
+        {
+            inbox::resume_review(scope, &ticket.id, number)?;
+        }
     } else if moved {
         history::record(
             scope,

@@ -518,6 +518,7 @@ export type BridgeCommand =
   | "set_foreground_pull_request_ticket"
   | "set_github_project_login"
   | "set_inbox_read"
+  | "set_reviews_dismissed"
   | "set_note_link"
   | "set_note_withdrawn"
   | "set_notes_trashed"
