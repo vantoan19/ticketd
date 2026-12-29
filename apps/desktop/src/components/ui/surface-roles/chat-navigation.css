@@ -1,0 +1,66 @@
+.chat-list-pane.chat-pane [data-chat-list-scope],
+.chat-pane [data-chat-header] h2.chat-head-title {
+  font-weight: 400;
+}
+
+.chat-list-pane
+  [data-chat-list-filter]:is([aria-expanded="true"], [data-filtered]) {
+  background: var(--chat-selection, var(--accent));
+}
+
+.chat-list-pane .chat-list-group,
+.chat-list-pane .chat-row-title {
+  font-size: var(--text-row);
+  font-weight: 400;
+  line-height: var(--text-row-line);
+}
+
+.chat-list-pane .chat-row-time {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  white-space: nowrap;
+}
+
+.chat-list-pane .chat-row[aria-current="true"] {
+  background: var(--chat-selection, var(--accent));
+}
+
+.chat-list-pane .chat-row[aria-current="true"]:hover {
+  background: color-mix(
+    in srgb,
+    var(--chat-selection, var(--accent)),
+    var(--foreground) 5%
+  );
+}
+
+.chat-list-pane .chat-row:not([data-attention]) .chat-status .chat-status-word {
+  color: var(--muted-foreground);
+}
+
+.chat-pane [data-header-ticket].chat-chip {
+  background: transparent;
+  box-shadow: none;
+}
+
+.chat-pane [data-header-ticket].chat-chip > button:first-child {
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+
+.chat-pane
+  [data-header-ticket].chat-chip
+  > button:is(:hover, [aria-pressed="true"]) {
+  background: var(--chat-selection, var(--accent));
+  color: var(--foreground);
+}
+
+@media (forced-colors: active) {
+  .chat-list-pane .chat-row[aria-current="true"]:not(:focus-visible),
+  .chat-list-pane
+    [data-chat-list-filter][aria-expanded="true"]:not(:focus-visible) {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+}
