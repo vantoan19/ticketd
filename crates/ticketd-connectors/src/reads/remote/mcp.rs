@@ -225,7 +225,7 @@ pub(in crate::reads) fn safe_value(
     )
 }
 
-pub(super) fn safe_value_with_secrets<'a>(
+pub(crate) fn safe_value_with_secrets<'a>(
     value: &impl serde::Serialize,
     secrets: impl Iterator<Item = &'a str>,
 ) -> bool {

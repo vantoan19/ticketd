@@ -7,19 +7,29 @@ use ticketd_core::{
     Error,
     connector_calls::{ConnectorApprovalPreview, ConnectorChangePassage},
     connector_setup::{
-        CheckedFolderSignIn, ConnectorCredential, ConnectorFailure, ConnectorId, FolderTool,
-        PendingFolderSignIn, ToolKind, ToolShape,
+        BrowserGrant, BrowserSignInError, CheckedFolderSignIn, ConnectorCredential,
+        ConnectorCredentialError, ConnectorFailure, ConnectorId, FolderTool, PendingFolderSignIn,
+        ToolKind, ToolShape,
     },
     plugins::{ApprovedPlugin, Given, PluginRegistry, Program, Purpose, ServerEntry, StartError},
 };
 
 use crate::{
-    SignInError,
+    BrowserSignIn, SignInError,
     reads::{
         ComparisonSource, Input, PreparedChange, PreparedRead, ReadAnswer, ReadError, ReadTool,
-        remote::{RemoteConnector, mcp::contradictory_change},
+        remote::{
+            RemoteConnector,
+            mcp::{contradictory_change, safe_value_with_secrets},
+        },
     },
+    setup_mcp::InspectError,
 };
+
+pub enum FolderConnect {
+    Checked(Box<CheckedFolderSignIn>),
+    Browser(Box<(BrowserSignIn, PendingFolderSignIn)>),
+}
 
 pub struct FolderRemote {
     registry: PluginRegistry,
@@ -60,18 +70,126 @@ impl FolderRemote {
         })
     }
 
-    /// Open only a metadata session. No tool is run when connecting.
+    /// Explicit Connect tries anonymous MCP before starting reactive OAuth.
+    pub async fn connect(&self, pending: PendingFolderSignIn) -> Result<FolderConnect, Error> {
+        self.require_current(&pending)?;
+        if pending.resumed_browser().is_some() {
+            return Err(ConnectorFailure::Changed.into());
+        }
+        if pending.uses_browser() {
+            return self.prepare_browser(pending, None).await;
+        }
+        match self.inspect_pasted_or_anonymous(&pending).await {
+            Ok(inventory) => {
+                let checked = pending.check(self.review_inventory(&inventory)?)?;
+                Ok(FolderConnect::Checked(Box::new(checked)))
+            }
+            Err(InspectError::Unauthorized(challenge)) if self.browser_resource().is_some() => {
+                self.prepare_browser(pending, challenge.as_deref()).await
+            }
+            Err(error) => Err(ConnectorFailure::Service(error.guidance()).into()),
+        }
+    }
+
+    /// Open only a metadata session using the saved sign-in. Never discover OAuth here.
     pub async fn check_sign_in(
         &self,
         pending: PendingFolderSignIn,
     ) -> Result<CheckedFolderSignIn, Error> {
-        match self.registry.with_current(&self.plugin, || ()) {
-            Ok(Some(())) => {}
-            _ => return Err(ConnectorFailure::Changed.into()),
+        self.require_current(&pending)?;
+        if pending.resumed_browser().is_some() {
+            let (pending, credential) = tokio::task::spawn_blocking(move || {
+                let credential = pending
+                    .resumed_browser()
+                    .ok_or(ConnectorFailure::Changed)?
+                    .read()
+                    .map_err(|error| match error {
+                        ConnectorCredentialError::Disconnected => ConnectorFailure::Changed,
+                        ConnectorCredentialError::SignInAgain => {
+                            ConnectorFailure::ProgramKeyMissing
+                        }
+                        ConnectorCredentialError::NotNow(guidance) => {
+                            ConnectorFailure::KeychainUnavailable(guidance)
+                        }
+                    })?;
+                Ok::<_, ConnectorFailure>((pending, credential))
+            })
+            .await
+            .map_err(|_| ConnectorFailure::Service(SignInError::Unavailable))??;
+            let resource = self.browser_resource().ok_or(ConnectorFailure::Changed)?;
+            let token = credential
+                .folder_browser_token(resource)
+                .ok_or(ConnectorFailure::Changed)?;
+            let tools = self.inspect_browser_inventory(&pending, token).await?;
+            if !safe_value_with_secrets(&tools, credential.secrets()) {
+                return Err(BrowserSignInError::UnexpectedReply.into());
+            }
+            pending.check(tools)
+        } else {
+            if pending.uses_browser() {
+                return Err(ConnectorFailure::UseBrowser.into());
+            }
+            let inventory = self
+                .inspect_pasted_or_anonymous(&pending)
+                .await
+                .map_err(|error| ConnectorFailure::Service(error.guidance()))?;
+            pending.check(self.review_inventory(&inventory)?)
         }
+    }
+
+    pub async fn check_browser(
+        &self,
+        pending: PendingFolderSignIn,
+        grant: BrowserGrant,
+    ) -> Result<CheckedFolderSignIn, Error> {
+        let resource = self.browser_resource().ok_or(ConnectorFailure::Changed)?;
+        if pending.resumed_browser().is_some() || !grant.valid_for_folder(resource) {
+            return Err(BrowserSignInError::UnexpectedReply.into());
+        }
+        let tools = self
+            .inspect_browser_inventory(&pending, &grant.access_token)
+            .await?;
+        pending.check_browser(grant, tools)
+    }
+
+    fn require_current(&self, pending: &PendingFolderSignIn) -> Result<(), ConnectorFailure> {
+        if !pending.matches(&self.plugin, &self.entry) || self.approval_lease().is_none() {
+            return Err(ConnectorFailure::Changed);
+        }
+        Ok(())
+    }
+
+    fn browser_resource(&self) -> Option<&str> {
+        let resource = self
+            .plugin
+            .folder
+            .servers
+            .iter()
+            .find(|approved| approved.name == self.entry.name)?
+            .browser_resource()?;
+        (self.entry.browser_resource() == Some(resource) && self.address() == resource)
+            .then_some(resource)
+    }
+
+    async fn prepare_browser(
+        &self,
+        pending: PendingFolderSignIn,
+        challenge: Option<&str>,
+    ) -> Result<FolderConnect, Error> {
+        self.require_current(&pending)?;
+        let resource = self.browser_resource().ok_or(ConnectorFailure::Changed)?;
+        let browser = BrowserSignIn::prepare_folder(resource, challenge).await?;
+        self.require_current(&pending)?;
+        Ok(FolderConnect::Browser(Box::new((browser, pending))))
+    }
+
+    async fn inspect_pasted_or_anonymous(
+        &self,
+        pending: &PendingFolderSignIn,
+    ) -> Result<Vec<Tool>, InspectError> {
         let headers = self
             .request_headers(|key| pending.values().get(key).map(String::as_str))
-            .map_err(|_| ConnectorFailure::Service(SignInError::InvalidKey))?;
+            .map_err(|_| SignInError::InvalidKey)?;
         let client = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -79,12 +197,25 @@ impl FolderRemote {
             .connect_timeout(Duration::from_secs(5))
             .default_headers(headers)
             .build()
-            .map_err(|_| ConnectorFailure::Service(SignInError::Unavailable))?;
-        let inventory = crate::setup_mcp::inspect_folder(&client, self.address())
-            .await
-            .map_err(ConnectorFailure::Service)?;
+            .map_err(|_| SignInError::Unavailable)?;
+        crate::setup_mcp::inspect_folder(&client, self.address(), None).await
+    }
+
+    async fn inspect_browser_inventory(
+        &self,
+        pending: &PendingFolderSignIn,
+        token: &str,
+    ) -> Result<Vec<FolderTool>, Error> {
+        self.require_current(pending)?;
+        let inventory = crate::setup_mcp::check_browser(async {
+            let client = crate::setup_mcp::setup_client()?;
+            crate::setup_mcp::inspect_folder(&client, self.address(), Some(token))
+                .await
+                .map_err(InspectError::guidance)
+        })
+        .await?;
+        self.require_current(pending)?;
         self.review_inventory(&inventory)
-            .and_then(|tools| pending.check(tools))
     }
 
     pub fn review_inventory(&self, inventory: &[Tool]) -> Result<Vec<FolderTool>, Error> {
@@ -288,6 +419,18 @@ impl RemoteConnector for FolderRemote {
     }
 
     fn headers(&self, secret: &ConnectorCredential) -> Result<HeaderMap, ReadError> {
+        if secret.browser() {
+            let resource = self.browser_resource().ok_or_else(invalid_header)?;
+            let token = secret
+                .folder_browser_token(resource)
+                .ok_or_else(invalid_header)?;
+            let mut value =
+                HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| invalid_header())?;
+            value.set_sensitive(true);
+            let mut headers = HeaderMap::new();
+            headers.insert(AUTHORIZATION, value);
+            return Ok(headers);
+        }
         self.request_headers(|key| secret.folder_value(key))
     }
 
@@ -894,9 +1037,11 @@ mod tests {
                 )
             })
             .unwrap();
-        let checked = adapter.check_sign_in(pending).await.unwrap();
+        let FolderConnect::Checked(checked) = adapter.connect(pending).await.unwrap() else {
+            panic!("a declared key should connect directly");
+        };
         session
-            .write(|workspace| workspace.complete_folder_connector_sign_in(checked, &registry))
+            .write(|workspace| workspace.complete_folder_connector_sign_in(*checked, &registry))
             .unwrap();
         discovery.await.unwrap();
         adapter.tools = session

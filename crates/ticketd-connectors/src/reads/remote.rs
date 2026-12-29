@@ -214,6 +214,18 @@ pub(super) enum Delivery {
     Withheld(Cow<'static, str>),
 }
 
+fn credentials_for(
+    workspace: &Workspace,
+    adapter: &dyn RemoteConnector,
+) -> Result<ConnectorCredentials, ticketd_core::connector_setup::ConnectorCredentialError> {
+    if let Some(folder) = adapter.folder() {
+        let (plugin, entry) = folder.approved_program();
+        workspace.folder_connector_credentials(plugin, entry)
+    } else {
+        workspace.connector_credentials(adapter.id(), adapter.binding_address())
+    }
+}
+
 async fn open_hosted(
     adapter: Arc<dyn RemoteConnector>,
     credentials: Arc<ConnectorCredentials>,
@@ -388,12 +400,11 @@ impl RemoteRead {
 
     async fn credentials(&self) -> Result<Arc<ConnectorCredentials>, ReadError> {
         let workspace = self.workspace.clone();
-        let id = self.adapter.id();
-        let address = self.adapter.binding_address().to_owned();
+        let adapter = self.adapter.clone();
         tokio::task::spawn_blocking(move || {
             let workspace = workspace().map_err(|_| unavailable())?;
             workspace
-                .read(|current| Ok(current.connector_credentials(id, &address)))
+                .read(|current| Ok(credentials_for(current, adapter.as_ref())))
                 .map_err(|_| unavailable())?
                 .map(Arc::new)
                 .map_err(credential_error)
@@ -1066,7 +1077,7 @@ impl ReadServer for RemoteRead {
     }
 
     fn unavailable_policy(&self, workspace: &Workspace) -> ReadError {
-        match workspace.connector_credentials(self.adapter.id(), self.adapter.binding_address()) {
+        match credentials_for(workspace, self.adapter.as_ref()) {
             Ok(_) => changed_tool(),
             Err(error) => credential_error(error),
         }

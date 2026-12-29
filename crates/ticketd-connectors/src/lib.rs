@@ -5,7 +5,7 @@ pub use atlassian::Atlassian;
 mod browser;
 mod folder;
 pub use browser::{BrowserConnector, BrowserSignIn};
-pub use folder::FolderRemote;
+pub use folder::{FolderConnect, FolderRemote};
 mod linear;
 mod notion;
 pub mod reads;

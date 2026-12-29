@@ -212,7 +212,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Plugin**: An Agent Plugins folder a person can add that declares Connectors, a Ticket source, or both.
 
-**Connector sign-in**: One verified service account per Connector on this computer. Its saved key lives in the operating system keychain, or in memory for the current session on Linux without Secret Service.
+**Connector sign-in**: One checked connection per Connector on this computer. It can identify a service account or verify access to a hosted server. Its saved key or browser grant lives in the operating system keychain, or in memory for the current session on Linux without Secret Service.
 
 ### Native Chats, Automations, and navigation
 

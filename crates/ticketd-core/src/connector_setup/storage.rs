@@ -78,7 +78,7 @@ fn read_saved(db: &Connection, connector: &str) -> Result<Snapshot, Error> {
                 && binding.sign_in.is_none()
                 && binding.browser_tools.is_none()
                 && binding.browser_account.is_none()
-                && !snapshot.browser
+                && (!snapshot.browser || snapshot.reference.is_some())
         });
         if !(folder_consistent && (consistent || binding.folder.is_some()))
             || binding.browser_account.is_some() && !snapshot.browser
@@ -158,6 +158,11 @@ pub(super) fn replace_program(
 }
 
 impl Snapshot {
+    pub(super) fn credential_reference(&self) -> Option<(&'static str, Uuid)> {
+        let field = if self.browser { BROWSER_GRANT } else { API_KEY };
+        self.reference.map(|reference| (field, reference))
+    }
+
     pub(super) fn into_references(self) -> Vec<Uuid> {
         self.reference
             .into_iter()

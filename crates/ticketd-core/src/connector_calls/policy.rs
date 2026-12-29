@@ -213,6 +213,22 @@ pub(crate) fn forget(db: &Connection, connector: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// A fresh hosted browser grant proves access to the server, but provides no
+/// account identity that can carry explicit allows or device-local Automation approvals.
+pub(crate) fn forget_account_grants(db: &Connection, connector: &str) -> Result<(), Error> {
+    crate::dispatch::before_authority_change(db)?;
+    db.execute(
+        "UPDATE connector_tool_settings SET choice = NULL, always_at = NULL
+         WHERE connector = ?1 AND choice = 'allow'",
+        [connector],
+    )?;
+    db.execute(
+        "DELETE FROM automation_connector_choices WHERE connector = ?1",
+        [connector],
+    )?;
+    Ok(())
+}
+
 pub(crate) fn forget_backup(db: &Connection) -> Result<(), Error> {
     if crate::backup::table_exists(db, "connector_tool_settings")? {
         db.execute("DELETE FROM connector_tool_settings", [])?;
