@@ -164,6 +164,7 @@ async fn exercise_tls_stop(stop_before_tls: bool) {
             inventory_changed: Arc::new(AtomicBool::new(false)),
             adapter: Arc::new(LinearTools::default()),
         };
+        let request_write = Arc::clone(&write);
         let call = tokio::spawn(async move {
             let mut message: ClientJsonRpcMessage = serde_json::from_value(json!({
                 "jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -177,7 +178,7 @@ async fn exercise_tls_stop(stop_before_tls: bool) {
             };
             call.extensions.insert(RequestPermit {
                 read: permit,
-                write: Some(write),
+                write: Some(request_write),
                 active: Arc::new(AtomicBool::new(true)),
             });
             client.post_message(
