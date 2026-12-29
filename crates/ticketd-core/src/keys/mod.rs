@@ -313,16 +313,25 @@ impl Keys {
     }
 
     pub(crate) fn clean_pending(&self, db: &Connection) {
-        if self.try_clean_pending(db).is_err() {
-            tracing::warn!("could not finish cleaning up pending keychain entries");
+        if let Err(error) = self.try_clean_pending(db) {
+            tracing::warn!(
+                error_kind = error.kind().code(),
+                "could not finish cleaning up pending keychain entries"
+            );
         }
     }
 
     fn try_clean_pending(&self, db: &Connection) -> Result<(), Error> {
         for reference in rows::pending(db)? {
-            let Ok(_entry) = self.lock_entry(db, reference) else {
-                tracing::warn!("could not lock a pending keychain entry");
-                continue;
+            let _entry = match self.lock_entry(db, reference) {
+                Ok(entry) => entry,
+                Err(error) => {
+                    tracing::warn!(
+                        error_kind = error.kind().code(),
+                        "could not lock a pending keychain entry"
+                    );
+                    continue;
+                }
             };
             if !rows::is_referenced(db, reference)?
                 && !matches!(self.delete(reference), Ok(()) | Err(KeychainError::Missing))

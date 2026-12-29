@@ -91,6 +91,58 @@ async fn checked(pending: PendingConnectorSignIn, name: &str) -> CheckedConnecto
 }
 
 #[tokio::test]
+async fn binding_checks_yield_to_a_workspace_release_request() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("workspace.sqlite3");
+    let keychain = Arc::new(MemoryKeychain::default());
+    let mut workspace = open(&path, &keychain);
+    workspace
+        .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Synthetic").await)
+        .unwrap();
+    let binding = workspace.linear_credentials(ADDRESS).unwrap();
+    assert_eq!(binding.check_current(), Ok(()));
+
+    let request = crate::session::ReleaseRequest::new(&path).unwrap();
+    assert_eq!(
+        binding.check_current(),
+        Err(credentials::BINDING_UNAVAILABLE)
+    );
+    assert_eq!(
+        binding.dispatch_current(|| panic!("request left while the Workspace was releasing")),
+        Err::<(), _>(credentials::BINDING_UNAVAILABLE)
+    );
+    drop(request);
+    assert_eq!(binding.dispatch_current(|| "sent"), Ok("sent"));
+}
+
+#[tokio::test]
+async fn binding_checks_refuse_a_newer_workspace() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("workspace.sqlite3");
+    let keychain = Arc::new(MemoryKeychain::default());
+    let mut workspace = open(&path, &keychain);
+    workspace
+        .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Synthetic").await)
+        .unwrap();
+    let binding = workspace.linear_credentials(ADDRESS).unwrap();
+    assert_eq!(binding.check_current(), Ok(()));
+
+    workspace
+        .connection
+        .pragma_update(None, "user_version", crate::FORMAT_VERSION + 1)
+        .unwrap();
+    drop(workspace);
+    assert_eq!(
+        binding.check_current(),
+        Err(credentials::BINDING_UNAVAILABLE)
+    );
+    assert_eq!(
+        binding.dispatch_current(|| panic!("request left against a newer Workspace")),
+        Err::<(), _>(credentials::BINDING_UNAVAILABLE)
+    );
+}
+
+#[tokio::test]
 async fn refused_replacement_leaves_the_current_sign_in_and_key_intact() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("workspace.sqlite3");

@@ -1739,23 +1739,8 @@ impl Workspace {
                 continue;
             }
             let connection = Connection::open_with_flags(path, flags)?;
-            if backup::table_exists(&connection, "ticketd_backup_container")?
-                || backup::table_exists(&connection, "ticketd_backup_files")?
-            {
-                return Err(Error::Backup("this is an attachment backup container; restore it with `ticketd restore-workspace <backup>` or Settings › Backups & export".into()));
-            }
             crate::workspace_storage::configure(&connection)?;
-            let version: i64 =
-                connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-            let legacy: bool = connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'efforts')",
-                [], |row| row.get(0),
-            )?;
-            if legacy {
-                return Err(Error::LegacyEffortWorkspace);
-            }
-            let needs_upgrade =
-                crate::workspace_storage::SCHEMA.needs_upgrade(&connection, version)?;
+            let (version, needs_upgrade) = crate::workspace_storage::format_state(&connection)?;
             if version > 0 && needs_upgrade {
                 migration_guard.check(path, version)?;
                 trace.note_upgrade_needed(version);
@@ -1766,8 +1751,11 @@ impl Workspace {
                 if last.get().is_some() {
                     tell(UpgradeState::Done);
                 }
-                if keys.tidy(&connection).is_err() {
-                    tracing::warn!("could not retry pending keychain cleanup");
+                if let Err(error) = keys.tidy(&connection) {
+                    tracing::warn!(
+                        error_kind = error.kind().code(),
+                        "could not retry pending keychain cleanup"
+                    );
                 }
                 return Ok(Self {
                     connection,

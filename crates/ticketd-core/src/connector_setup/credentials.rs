@@ -11,6 +11,7 @@ use uuid::Uuid;
 use crate::{
     Error, Workspace,
     keys::{self, KeychainError, Keys},
+    workspace_storage,
 };
 
 use super::{
@@ -21,6 +22,9 @@ pub(super) mod oauth;
 
 const RETRY_LATER: ConnectorCredentialError =
     ConnectorCredentialError::NotNow("Could not renew the browser sign-in. Try again shortly.");
+const SIGN_IN_BUSY: ConnectorCredentialError = ConnectorCredentialError::NotNow(
+    "Another ticketd may be updating the browser sign-in. Try again.",
+);
 pub(crate) const BINDING_UNAVAILABLE: ConnectorCredentialError =
     ConnectorCredentialError::NotNow("Could not read the saved connection. Try again.");
 
@@ -250,14 +254,13 @@ impl ConnectorCredentials {
 
     /// Recheck the revision and destination before dispatch or retry.
     pub fn check_current(&self) -> Result<(), ConnectorCredentialError> {
-        let lock =
-            crate::workspace_lock::lock_file(&self.workspace).map_err(|_| BINDING_UNAVAILABLE)?;
-        fs2::FileExt::try_lock_shared(&lock).map_err(|_| BINDING_UNAVAILABLE)?;
-        let db = Connection::open_with_flags(&self.workspace, OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(|_| BINDING_UNAVAILABLE)?;
-        db.busy_timeout(Duration::ZERO)
-            .map_err(|_| BINDING_UNAVAILABLE)?;
-        self.check_on(&db)
+        let current = workspace_storage::try_open_current(
+            &self.workspace,
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
+            Duration::ZERO,
+        )
+        .map_err(|_| BINDING_UNAVAILABLE)?;
+        self.check_on(current.connection())
     }
 
     /// Guard setup and diagnostic requests which do not have tool policy.
@@ -265,16 +268,15 @@ impl ConnectorCredentials {
         &self,
         effect: impl FnOnce() -> T,
     ) -> Result<T, ConnectorCredentialError> {
-        let lock =
-            crate::workspace_lock::lock_file(&self.workspace).map_err(|_| BINDING_UNAVAILABLE)?;
-        fs2::FileExt::try_lock_shared(&lock).map_err(|_| BINDING_UNAVAILABLE)?;
-        let db = Connection::open_with_flags(&self.workspace, OpenFlags::SQLITE_OPEN_READ_WRITE)
-            .map_err(|_| BINDING_UNAVAILABLE)?;
-        db.busy_timeout(Duration::from_millis(100))
-            .map_err(|_| BINDING_UNAVAILABLE)?;
+        let current = workspace_storage::try_open_current(
+            &self.workspace,
+            OpenFlags::SQLITE_OPEN_READ_WRITE,
+            Duration::from_millis(100),
+        )
+        .map_err(|_| BINDING_UNAVAILABLE)?;
         let mut binding = Ok(());
         let dispatched = crate::dispatch::with_current(
-            &db,
+            current.connection(),
             |db| {
                 binding = self.check_on(db);
                 Ok(binding.is_ok())
@@ -309,15 +311,22 @@ impl ConnectorCredentials {
         }
         self.check_current()?;
         let reference = self.reference.ok_or(BINDING_UNAVAILABLE)?;
-        let _entry = keys::lock_entry(&self.workspace, reference, Duration::from_secs(20))
-            .map_err(|_| RETRY_LATER)?;
+        // A check cannot diagnose an older grant while another caller is
+        // rotating it. Return a retryable result without waiting on the service.
+        let _entry = keys::lock_entry(&self.workspace, reference, Duration::ZERO)
+            .map_err(|_| SIGN_IN_BUSY)?;
         self.check_current()?;
-        let stored = StoredBrowserGrant::parse(&self.keys.read(reference)?)?;
+        let stored = self
+            .keys
+            .read(reference)
+            .map_err(ConnectorCredentialError::from)
+            .and_then(|value| StoredBrowserGrant::parse(&value));
+        self.check_current()?;
+        let stored = stored?;
         if stored.ended || stored.access_refused || !access_valid_for(&stored.grant, unix_now(), 0)
         {
             return Err(ConnectorCredentialError::SignInAgain);
         }
-        self.check_current()?;
         Ok(ConnectorCredential {
             reference: Some(reference),
             value: CredentialValue::Browser(stored.grant),
@@ -426,11 +435,7 @@ impl ConnectorCredentials {
         // Until keychain replacement has been verified on each platform,
         // serialize reads with in-place replacement as well as renewal.
         let _entry = keys::lock_entry(&self.workspace, reference, Duration::from_secs(20))
-            .map_err(|_| {
-                ConnectorCredentialError::NotNow(
-                    "Another ticketd may be updating the browser sign-in. Try again.",
-                )
-            })?;
+            .map_err(|_| SIGN_IN_BUSY)?;
         self.check_current()?;
         let mut stored = StoredBrowserGrant::parse(&self.keys.read(reference)?)?;
         if stored.ended {

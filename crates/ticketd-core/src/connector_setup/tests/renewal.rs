@@ -26,6 +26,15 @@ impl OAuthServer {
     }
 
     fn reply(&self, status: u16, body: &str) -> (String, HashMap<String, String>) {
+        self.reply_after(status, body, || {})
+    }
+
+    fn reply_after(
+        &self,
+        status: u16,
+        body: &str,
+        before_response: impl FnOnce(),
+    ) -> (String, HashMap<String, String>) {
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         let accepted = loop {
             match self.listener.accept() {
@@ -59,6 +68,7 @@ impl OAuthServer {
         }
         let mut form = vec![0; size];
         reader.read_exact(&mut form).unwrap();
+        before_response();
         write!(
             stream,
             "HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -166,6 +176,45 @@ fn simultaneous_callers_use_the_same_saved_rotation() {
         .unwrap();
     assert_eq!(saved.access_token(), NEW_ACCESS);
     assert!(saved.secrets().any(|value| value == NEW_REFRESH));
+}
+
+#[test]
+fn diagnostic_read_reports_busy_during_rotation_then_reads_the_saved_grant() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.ticketd");
+    let mut workspace = open(&path, &Arc::new(MemoryKeychain::default()));
+    let server = OAuthServer::new();
+    install(&mut workspace, &server, Some(1));
+    let renewal = workspace.linear_credentials(server.address).unwrap();
+    let diagnostic = workspace.linear_credentials(server.address).unwrap();
+    drop(workspace);
+
+    std::thread::scope(|scope| {
+        let provider = scope.spawn(|| {
+            server.reply_after(
+                200,
+                &format!(r#"{{"access_token":"{NEW_ACCESS}","token_type":"Bearer"}}"#),
+                || {
+                    assert!(matches!(
+                        diagnostic.read_for_check(),
+                        Err(ConnectorCredentialError::NotNow(
+                            "Another ticketd may be updating the browser sign-in. Try again."
+                        ))
+                    ));
+                },
+            )
+        });
+        assert_eq!(renewal.read().unwrap().access_token(), NEW_ACCESS);
+        assert_eq!(provider.join().unwrap().1["refresh_token"], OLD_REFRESH);
+    });
+    assert_eq!(
+        diagnostic.read_for_check().unwrap().access_token(),
+        NEW_ACCESS
+    );
+    assert!(matches!(
+        server.listener.accept(),
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+    ));
 }
 
 #[test]

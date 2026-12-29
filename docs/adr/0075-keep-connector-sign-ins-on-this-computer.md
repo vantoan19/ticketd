@@ -61,8 +61,13 @@ sources.
   and sign-in metadata. The key stays in the credential store. Restoring a
   portable or safety backup preserves the destination computer's sign-ins,
   including the absence of a disconnected account.
-- Connector transport sits above core. Core owns key access and persistence.
-  Ticket sources retain their existing Contract 2 process interface.
+- Connector setup and tool transport sit above core, including OAuth discovery,
+  client registration and the initial authorization exchange. Core owns key
+  access, persistence and the saved grant lifecycle. The credential keeper
+  contacts the saved token endpoint during renewal under the entry lock, and
+  performs best-effort revocation after unlink. These bounded OAuth exchanges
+  are part of maintaining the saved grant. Ticket sources retain their
+  Contract 2 process interface.
 - Each service can limit what a key opens. The Plugins page explains the scope
   and shows which account and workspace were verified.
 - Loopback fixtures check request counts and failure responses. Live account

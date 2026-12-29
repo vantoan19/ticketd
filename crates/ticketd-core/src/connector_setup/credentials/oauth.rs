@@ -77,8 +77,8 @@ pub(super) fn refresh(address: &str, grant: &BrowserGrant) -> Result<Rotation, R
     Ok(rotation)
 }
 
-/// Captured under the entry lock during local disconnect. P6 sets the
-/// endpoint only for a client dynamically registered for this sign-in.
+/// Captured under the entry lock during local disconnect. Browser sign-in
+/// saves a revocation endpoint only for a client it dynamically registered.
 pub struct BrowserRevocation {
     address: String,
     grant: BrowserGrant,

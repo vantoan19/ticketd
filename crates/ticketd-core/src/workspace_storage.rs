@@ -1,6 +1,8 @@
 //! Composition of record storage with the Workspace persistence kernel.
 
-use rusqlite::Connection;
+use std::{fs::File, io, path::Path, time::Duration};
+
+use rusqlite::{Connection, OpenFlags};
 
 use crate::{
     Error, chats, device, embedded_attachments,
@@ -17,6 +19,71 @@ pub(crate) fn configure(connection: &Connection) -> Result<(), Error> {
     crate::chats::register_receipt_timestamp(connection)?;
     crate::field_views::register_fold(connection)?;
     session::configure(connection)
+}
+
+/// Check the file before trusting any application rows, using the same format
+/// checks for ordinary opens and short-lived connector authorization checks.
+pub(crate) fn format_state(connection: &Connection) -> Result<(i64, bool), Error> {
+    if crate::backup::table_exists(connection, "ticketd_backup_container")?
+        || crate::backup::table_exists(connection, "ticketd_backup_files")?
+    {
+        return Err(Error::Backup("this is an attachment backup container; restore it with `ticketd restore-workspace <backup>` or Settings › Backups & export".into()));
+    }
+    let version = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    let legacy = crate::backup::table_exists(connection, "efforts")?;
+    if legacy {
+        return Err(Error::LegacyEffortWorkspace);
+    }
+    Ok((version, SCHEMA.needs_upgrade(connection, version)?))
+}
+
+/// A short-lived connection for checking saved authority. Keeps the Workspace
+/// lock until SQLite closes and leaves maintenance to the ordinary open path.
+pub(crate) struct CurrentConnection {
+    db: Connection,
+    _lock: File,
+}
+
+impl CurrentConnection {
+    pub(crate) fn connection(&self) -> &Connection {
+        &self.db
+    }
+}
+
+pub(crate) fn try_open_current(
+    path: &Path,
+    flags: OpenFlags,
+    busy_timeout: Duration,
+) -> Result<CurrentConnection, Error> {
+    let path = crate::workspace_lock::resolve(path)?;
+    let maintenance_pending = || {
+        io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "Workspace maintenance is pending",
+        )
+    };
+    if session::release_requested(&path) {
+        return Err(maintenance_pending().into());
+    }
+    let lock = crate::workspace_lock::lock_file(&path)?;
+    fs2::FileExt::try_lock_shared(&lock)?;
+    if session::release_requested(&path) || crate::restore::pending(&path) {
+        return Err(maintenance_pending().into());
+    }
+
+    let db = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    configure(&db)?;
+    db.busy_timeout(busy_timeout)?;
+    let (_, needs_upgrade) = format_state(&db)?;
+    if needs_upgrade {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Workspace format needs upgrading",
+        )
+        .into());
+    }
+    db.pragma_update(None, "foreign_keys", "ON")?;
+    Ok(CurrentConnection { db, _lock: lock })
 }
 
 // Register each storage owner once. Later changes to a registered record stay with it.
