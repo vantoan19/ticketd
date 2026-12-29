@@ -580,10 +580,12 @@ export function TicketContextLine({
     !!picking &&
     picking.reference === ticket.reference &&
     picking.anchor.dataset.agentRoot === propertiesId;
+  const workspaceFields = useWorkspaceFieldColumns();
   const fields = withWorkspaceFields(
-    useWorkspaceFieldColumns(),
+    workspaceFields,
     project?.fields,
     project?.name,
+    project?.field_overrides,
   );
   const rows = fieldRows(fields, ticket, {
     rail,
@@ -704,7 +706,7 @@ export function TicketContextLine({
           : `+${rows.hidden} ${rows.hidden === 1 ? "field" : "fields"}`}
       </RailRow>,
     );
-  const kept = keptFields(projects, ticket, fields);
+  const kept = keptFields(projects, ticket, fields, workspaceFields);
   if (rail && kept.values.length > 0)
     chips.push(
       foldRow("kept", keptOpen, () => setKeptOpen(!keptOpen))(

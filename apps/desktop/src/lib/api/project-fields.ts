@@ -23,6 +23,10 @@ const fieldsSchema = lazySchema(() =>
       ]),
       on_cards: z.boolean(),
       workspace: z.boolean().optional(),
+      position: z.number().int().optional(),
+      position_overridden: z.boolean().optional(),
+      cards_overridden: z.boolean().optional(),
+      types_overridden: z.boolean().optional(),
       /** The ticket types it shows on; empty means all. */
       types: z.array(z.string()),
       /** Tickets of the Project holding a value. */
@@ -84,6 +88,8 @@ export const projectFieldsClient = {
     columnsSchema.parse(await invoke("workspace_field_columns", {})),
   list: (projectId: string | null) =>
     scopedList(projectId, "project_fields", "workspace_fields"),
+  excluded: (projectId: string) =>
+    list("excluded_project_fields", { projectId }),
   add: (
     projectId: string | null,
     field: { name: string; kind: FieldType; onCards: boolean },

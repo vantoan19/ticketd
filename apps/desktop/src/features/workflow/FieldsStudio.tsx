@@ -1,6 +1,7 @@
 /** Workflow fields, arranged on a sample ticket and on that ticket's card. */
 import { m } from "motion/react";
 import {
+  Fragment,
   useContext,
   useLayoutEffect,
   useRef,
@@ -40,13 +41,18 @@ import {
 } from "@/lib/api/project-fields";
 import { enterTransition, spring } from "@/lib/motion-tokens";
 import type { TicketStatus } from "@/lib/statuses";
-import { fillRead, read, ticketTagVocabularyRead } from "@/lib/workspace-reads";
+import {
+  fillRead,
+  read,
+  skip,
+  ticketTagVocabularyRead,
+} from "@/lib/workspace-reads";
 import { useRead } from "@/lib/workspace-reads/use-read";
 import { useWrote } from "@/lib/workspace-reads/use-wrote";
 import { aside, dragFrom, landing, moved, zoomOf } from "./drag";
 import "./workflow.css";
 import "./fields-studio.css";
-import { FieldSettings, type Saved } from "./FieldSettings";
+import { FieldPlacement, FieldSettings, type Saved } from "./FieldSettings";
 import { ShownValue, TypeNames, type Shown } from "./FieldLooks";
 import {
   EXAMPLES,
@@ -62,6 +68,11 @@ const fieldsRead = read({
   key: "project-fields",
   call: client.list,
   failure: "load the fields",
+});
+const excludedFieldsRead = read({
+  key: "excluded-project-fields",
+  call: client.excluded,
+  failure: "load fields left out of the Project",
 });
 /** The ticket everything is shown on: the one the Project's list starts with. */
 const sampleRead = read({
@@ -110,27 +121,32 @@ export function FieldsStudio({
   project,
   projects,
   onWorkspaceFields,
+  initialField,
 }: {
   project?: Project | undefined;
   projects: readonly Project[];
-  onWorkspaceFields?: () => void;
+  onWorkspaceFields?: (field: string) => void;
+  initialField?: string | undefined;
 }) {
   const line = useStatusLine();
   const wrote = useWrote();
   const navigate = useContext(WorkflowNavigation);
   const openWorkspace =
     onWorkspaceFields ??
-    (navigate ? () => navigate({ tab: "fields" }) : undefined);
+    (navigate
+      ? (field: string) => navigate({ tab: "fields", field })
+      : undefined);
   const projectId = project?.id ?? null;
   const owner = project?.name ?? "Workspace";
   const listed = useRead(fieldsRead, projectId);
+  const leftOut = useRead(excludedFieldsRead, projectId ?? skip);
   const sample = useRead(sampleRead, projectId).value;
   const agents = useRead(agentsRead, null).value;
   const plans = useRead(plansRead, null).value;
   const vocabulary = useRead(ticketTagVocabularyRead, null).value;
   /** A move on show before the core has answered. */
   const [override, setOverride] = useState<ProjectFieldDetail[] | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(initialField ?? null);
   const [fresh, setFresh] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<FieldRemoval>();
   const [deleting, setDeleting] = useState(false);
@@ -156,10 +172,15 @@ export function FieldsStudio({
 
   const readOnly = project?.archived === true;
   const fields = override ?? listed.value ?? [];
-  const field = fields.find(({ id }) => id === selected);
+  const excluded = (leftOut.value ?? []).filter(
+    ({ id }) => !fields.some((item) => item.id === id),
+  );
+  const field =
+    fields.find(({ id }) => id === selected) ??
+    excluded.find(({ id }) => id === selected);
+  const isExcluded = excluded.some(({ id }) => id === selected);
   const inherited = (item: ProjectFieldDetail) =>
     project !== undefined && item.workspace === true;
-  const firstEditable = fields.filter(inherited).length;
   const typeGroup = vocabulary?.groups.find(
     ({ name }) => name.toLowerCase() === "type",
   );
@@ -178,11 +199,19 @@ export function FieldsStudio({
     item.type === "agent"
       ? !!sample?.assigned_agent
       : !!sample?.fields?.some(({ id }) => id === item.id);
+  const keptExcluded = excluded.filter(held);
   // As on the ticket itself: fields for its type, and any field it has a value for.
   const here = (item: ProjectFieldDetail) =>
     !item.types.length ||
     item.types.some((type) => sample?.tags.includes(type)) ||
     held(item);
+  const keptSample = (item: ProjectFieldDetail) =>
+    sample &&
+    held(item) &&
+    item.types.length > 0 &&
+    !item.types.some((type) => sample.tags.includes(type))
+      ? sample.reference
+      : null;
 
   /** The ticket's own value, or an example where it has none. It is never written. */
   function valueOf(item: ProjectFieldDetail): Shown {
@@ -283,7 +312,10 @@ export function FieldsStudio({
   }
 
   /** Take a field away from a Project, this one or another, with Undo. */
-  function remove(item: { id: string; name: string }, from = project) {
+  function remove(
+    item: { id: string; name: string; workspace?: boolean | undefined },
+    from = project,
+  ) {
     const fromId = from?.id ?? null;
     if (fromId === null) {
       if (confirmation?.id !== item.id || deleting) return;
@@ -312,9 +344,12 @@ export function FieldsStudio({
         open(null);
       }
       line.show({
-        message: own
-          ? `Deleted ${item.name}`
-          : `Removed ${item.name} from ${from?.name}`,
+        message:
+          from && item.workspace
+            ? `Left ${item.name} out of ${from.name}`
+            : own
+              ? `Deleted ${item.name}`
+              : `Removed ${item.name} from ${from?.name}`,
         undo: async () => {
           await client.restore(fromId, item.id);
           setGlide((n) => n + 1);
@@ -323,6 +358,15 @@ export function FieldsStudio({
       });
     }).finally(() => {
       if (fromId === null) setDeleting(false);
+    });
+  }
+
+  function bringBack(item: ProjectFieldDetail) {
+    if (!project) return;
+    void change(async () => {
+      const result = await client.restore(project.id, item.id);
+      focusAfter.current = `[data-field-place] [data-field-row="${item.id}"]`;
+      return result;
     });
   }
 
@@ -384,7 +428,7 @@ export function FieldsStudio({
     what: { id: string } | { type: FieldType },
     from: number,
   ) {
-    if (readOnly || ("id" in what && from < firstEditable)) return;
+    if (readOnly) return;
     const zoom = zoomOf(body.current!);
     const origin = body.current!.getBoundingClientRect();
     const sheet = paper.current!.getBoundingClientRect();
@@ -401,14 +445,13 @@ export function FieldsStudio({
       move: ({ x, y, dy }) => {
         const over = inside(target, x, y, 16);
         const out = !own || !inside(sheet, x, y, 24);
-        const landed = own
+        const to = own
           ? out
             ? null
             : landing(rows, from, rows[from]!.start + rows[from]!.size / 2 + dy)
           : !over && inside(sheet, x, y, 24)
             ? landing(rows, -1, y)
             : null;
-        const to = landed === null ? null : Math.max(firstEditable, landed);
         last = {
           ...what,
           from,
@@ -638,8 +681,12 @@ export function FieldsStudio({
                             open(selected === item.id ? null : item.id)
                           }
                           onKeyDown={(event) => {
-                            if (readOnly || inherited(item)) return;
+                            if (readOnly) return;
                             if (event.key === "Delete") {
+                              if (inherited(item)) {
+                                remove(item);
+                                return;
+                              }
                               open(item.id);
                               requestDelete(item);
                             }
@@ -653,8 +700,7 @@ export function FieldsStudio({
                             if (!by) return;
                             event.preventDefault();
                             const to = index + by;
-                            if (to < firstEditable || to >= fields.length)
-                              return;
+                            if (to < 0 || to >= fields.length) return;
                             setGlide((n) => n + 1);
                             focusAfter.current = `[data-field-row="${item.id}"]`;
                             place(index, to);
@@ -666,7 +712,15 @@ export function FieldsStudio({
                               size={12}
                             />
                           </span>
-                          <span className="wf-row-name">{item.name}</span>
+                          <span className="wf-row-name">
+                            {item.name}
+                            {project && (
+                              <small className="wf-muted">
+                                {" · "}
+                                {inherited(item) ? "Workspace" : project.name}
+                              </small>
+                            )}
+                          </span>
                           <span className="wf-row-value">
                             {here(item) ? (
                               <ShownValue shown={valueOf(item)} />
@@ -682,7 +736,7 @@ export function FieldsStudio({
                             </span>
                           )}
                         </button>
-                        {!readOnly && !inherited(item) && (
+                        {!readOnly && (
                           <IconButton
                             size="icon-compact"
                             data-wf-on-card=""
@@ -701,6 +755,46 @@ export function FieldsStudio({
                     </m.li>
                   ))}
                 </Presence>
+                {excluded.map((item) => (
+                  <li
+                    key={item.id}
+                    className="wf-row"
+                    data-inherited=""
+                    data-left-out=""
+                    data-selected={selected === item.id || undefined}
+                  >
+                    <div className="wf-shift">
+                      <button
+                        type="button"
+                        className="wf-row-main"
+                        data-field-row={item.id}
+                        aria-label={`${item.name}, ${TYPE_LABELS[item.type]}, Workspace, left out`}
+                        aria-pressed={selected === item.id}
+                        aria-disabled={readOnly || undefined}
+                        onClick={() => !readOnly && open(item.id)}
+                      >
+                        <span className="wf-grip">
+                          <DesktopIcon name="Globe" size={12} />
+                        </span>
+                        <span className="wf-row-name">
+                          {item.name}
+                          <small className="wf-muted"> · Workspace</small>
+                        </span>
+                        <span className="wf-row-value wf-muted">Left out</span>
+                      </button>
+                      {!readOnly && (
+                        <Button
+                          variant="ghost"
+                          size="compact"
+                          aria-label={`Bring back ${item.name}`}
+                          onClick={() => bringBack(item)}
+                        >
+                          Bring back
+                        </Button>
+                      )}
+                    </div>
+                  </li>
+                ))}
                 {drag?.type && drag.to !== null && (
                   <li
                     className="wf-slot"
@@ -708,13 +802,42 @@ export function FieldsStudio({
                     style={{ top: drag.to * ROW }}
                   />
                 )}
-                {fields.length === 0 && drag?.to == null && (
-                  <li className="wf-none">
-                    {!project && <span>No Workspace fields are set up.</span>}{" "}
-                    Drag a field here, or click one.
-                  </li>
-                )}
+                {fields.length === 0 &&
+                  excluded.length === 0 &&
+                  drag?.to == null && (
+                    <li className="wf-none">
+                      {!project && <span>No Workspace fields are set up.</span>}{" "}
+                      Drag a field here, or click one.
+                    </li>
+                  )}
               </ol>
+              {keptExcluded.length > 0 && (
+                <details className="wf-kept">
+                  <summary>Kept values · {keptExcluded.length}</summary>
+                  <dl className="wf-fixed">
+                    {keptExcluded.map((item) => (
+                      <Fragment key={item.id}>
+                        <dt>{item.name}</dt>
+                        <dd>
+                          <ShownValue shown={valueOf(item)} />
+                        </dd>
+                      </Fragment>
+                    ))}
+                  </dl>
+                </details>
+              )}
+              {leftOut.failure && (
+                <p className="wf-none" role="alert">
+                  {leftOut.failure.title}.{" "}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void leftOut.retry()}
+                  >
+                    Retry
+                  </Button>
+                </p>
+              )}
             </div>
           </section>
           <section
@@ -816,28 +939,79 @@ export function FieldsStudio({
           {...(!inherited(field) && { onDelete: () => requestDelete(field) })}
         >
           {inherited(field) ? (
-            <div className="flow-panel-section">
-              <p>Workspace owns this field.</p>
-              {openWorkspace && (
-                <Button variant="ghost" size="sm" onClick={openWorkspace}>
-                  Open Workspace Fields
-                </Button>
+            <>
+              <div className="flow-panel-section">
+                <span>{TYPE_LABELS[field.type]} · Workspace</span>
+                <small>Name, type and options belong to the Workspace.</small>
+                {openWorkspace && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => openWorkspace(field.id)}
+                  >
+                    Edit Workspace field
+                    <DesktopIcon name="ChevronRight" data-icon="inline-end" />
+                  </Button>
+                )}
+              </div>
+              {field.options.length > 0 && (
+                <div className="flow-panel-section">
+                  <span>Options</span>
+                  {field.options.map((option) => (
+                    <span
+                      key={option.id}
+                      className="flex min-w-0 items-center gap-2"
+                    >
+                      <ShownValue
+                        shown={{
+                          id: field.id,
+                          name: field.name,
+                          type: "single",
+                          value: option,
+                        }}
+                      />
+                    </span>
+                  ))}
+                </div>
               )}
-            </div>
+              {!isExcluded && (
+                <>
+                  <p className="flow-panel-note">Placement in {owner}</p>
+                  <FieldPlacement
+                    field={field}
+                    types={typeGroupTags}
+                    keptSample={keptSample(field)}
+                    onEdit={(edit) =>
+                      void change(() => client.edit(projectId, field.id, edit))
+                    }
+                  />
+                </>
+              )}
+              <div className="flow-panel-section">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    isExcluded ? bringBack(field) : remove(field)
+                  }
+                >
+                  {isExcluded
+                    ? `Bring back in ${owner}`
+                    : `Leave out of ${owner}`}
+                </Button>
+                <small>
+                  Tickets keep their values. You can still filter and sort by
+                  this field in All tickets.
+                </small>
+              </div>
+            </>
           ) : (
             <FieldSettings
               field={field}
               project={project}
               projects={projects}
               types={typeGroupTags}
-              keptSample={
-                sample &&
-                field.types.length > 0 &&
-                held(field) &&
-                !field.types.some((type) => sample.tags.includes(type))
-                  ? sample.reference
-                  : null
-              }
+              keptSample={keptSample(field)}
               isNew={fresh === field.id}
               confirmation={
                 confirmation?.id === field.id ? confirmation : undefined

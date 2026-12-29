@@ -38,7 +38,12 @@ export function listFields(
   if (project !== "all") {
     const local = inView[0];
     return normalize(
-      withWorkspaceFields(workspace, local?.fields, local?.name),
+      withWorkspaceFields(
+        workspace,
+        local?.fields,
+        local?.name,
+        local?.field_overrides,
+      ),
     );
   }
   const [first, ...rest] = inView.map((item) => normalize(item.fields ?? []));
@@ -67,6 +72,8 @@ export function fieldMissing(
     listFields(projects, project, workspace).some((field) => field.id === id)
   )
     return null;
+  if (workspace.some((field) => field.id === id))
+    return "left out of this Project";
   if (!projects.some((item) => item.fields?.some((field) => field.id === id)))
     return "deleted";
   return project === "all" ? "not in every Project" : "not in this Project";

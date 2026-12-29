@@ -59,6 +59,8 @@ import {
   watchManualScroll,
 } from "./reveal-after-layout";
 import { DisplayMenu } from "@/features/tickets/DisplayMenu";
+import { withWorkspaceFields } from "./fields";
+import { useWorkspaceFieldColumns } from "./workspace-fields";
 import { setPlanListDone, usePreferences } from "@/lib/preferences";
 import { TicketRowsSkeleton } from "@/features/tickets/TicketRowsSkeleton";
 import type { RecordClickOptions } from "@/features/tabs/record-tab-navigation";
@@ -330,6 +332,16 @@ function TicketListBody({
       ? projects.find((project) => project.id === navigation.project)
       : undefined;
   const archivedProject = scopedProject?.archived ? scopedProject : undefined;
+  const workspaceFields = useWorkspaceFieldColumns();
+  const cardFields =
+    scopedProject && !archivedProject
+      ? withWorkspaceFields(
+          workspaceFields,
+          scopedProject.fields,
+          scopedProject.name,
+          scopedProject.field_overrides,
+        )
+      : undefined;
   const addDisabled = scopedPlan?.archived === true || Boolean(archivedProject);
   const projectLifecycle = useProjectLifecycle(
     workspace.refreshCurrentScope,
@@ -721,9 +733,7 @@ function TicketListBody({
                 <DisplayMenu
                   onError={workspace.setError}
                   project={scopedProject?.id}
-                  fields={
-                    scopedProject?.archived ? undefined : scopedProject?.fields
-                  }
+                  fields={cardFields}
                   rowsOnly={trash || Boolean(navigation.plan)}
                   sorting={{
                     sort: workspace.sort,

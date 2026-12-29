@@ -38,7 +38,12 @@ const bridge = vi.hoisted(() => ({
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: async (command: string, args: Record<string, unknown>) => {
     if (command === "workspace_change_token") return 1;
-    if (command === "workspace_fields" || command === "list_plans") return [];
+    if (command === "workspace_fields") {
+      const fields = bridge.answer(command, args);
+      return Array.isArray(fields) ? fields : [];
+    }
+    if (command === "excluded_project_fields" || command === "list_plans")
+      return [];
     if (command === "find_ticket_rows") return { rows: [], next_offset: null };
     // Read for what starts at a status; starts.test.tsx is about them.
     if (command === "automation_list" || command === "agent_list") return [];
@@ -96,6 +101,52 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const project: Project = { id: "p1", name: "Marketing", path: "", paths: [] };
+
+test("Edit Workspace field opens the same definition in Workspace Fields", async () => {
+  const user = userEvent.setup();
+  const area = {
+    id: "area",
+    name: "Area",
+    type: "text",
+    workspace: true,
+    on_cards: true,
+    tickets: 0,
+    kept: 0,
+    types: [],
+    options: [],
+  };
+  bridge.answer = (command) =>
+    command === "workspace_fields" || command === "project_fields"
+      ? [area]
+      : undefined;
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <SettingsWorkflow projects={[project]} initialTab="fields" />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  await user.click(
+    screen.getByRole("combobox", { name: "Workflow settings for Workspace" }),
+  );
+  await user.click(await screen.findByRole("option", { name: "Marketing" }));
+  await user.click(
+    await screen.findByRole("button", { name: /^Area, Text, Workspace/ }),
+  );
+  await user.click(
+    screen.getByRole("button", { name: "Edit Workspace field" }),
+  );
+  expect(
+    ((await screen.findByRole("textbox", { name: "Name" })) as HTMLInputElement)
+      .value,
+  ).toBe("Area");
+  expect(
+    screen.getByRole("radio", { name: "Fields" }).getAttribute("aria-checked"),
+  ).toBe("true");
+  expect(
+    screen.getByRole("combobox", { name: "Workflow settings for Workspace" }),
+  ).toBeTruthy();
+});
 
 test("Settings opens Workflow on Workspace and selecting a Project reads its own statuses", async () => {
   const user = userEvent.setup();

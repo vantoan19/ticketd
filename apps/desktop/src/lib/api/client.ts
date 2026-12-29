@@ -449,12 +449,23 @@ export const projectFieldSchema = lazySchema(() =>
     type: fieldTypeSchema,
     on_cards: z.boolean(),
     workspace: z.boolean().optional(),
+    position: z.number().int().optional(),
     /** The ticket types it shows on; empty means all. */
     types: z.array(z.string()),
     options: z.array(fieldOptionSchema),
   }),
 );
 export type ProjectField = z.infer<typeof projectFieldSchema>;
+const projectFieldOverrideSchema = lazySchema(() =>
+  z.object({
+    id: z.string(),
+    position: z.number().int().nullish(),
+    on_cards: z.boolean().nullish(),
+    types: z.array(z.string()).nullish(),
+    excluded: z.boolean(),
+  }),
+);
+export type ProjectFieldOverride = z.infer<typeof projectFieldOverrideSchema>;
 export const projectSchema = lazySchema(() =>
   z.object({
     id: z.string(),
@@ -468,6 +479,7 @@ export const projectSchema = lazySchema(() =>
     statuses: z.array(projectStatusSchema).optional(),
     /** Its fields in order; absent while it has none. */
     fields: z.array(projectFieldSchema).optional(),
+    field_overrides: z.array(projectFieldOverrideSchema).optional(),
   }),
 );
 export type Project = z.infer<typeof projectSchema>;

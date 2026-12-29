@@ -9,7 +9,11 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "@/app/App";
-import type { FindFilter, Ticket } from "@/lib/api/client";
+import type {
+  FindFilter,
+  ProjectFieldOverride,
+  Ticket,
+} from "@/lib/api/client";
 import { chooseFilter } from "@/test/filters";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
 import { compactFixture } from "@/test/ticket-row-fixtures";
@@ -67,7 +71,7 @@ const ticket = (n: number): Ticket => ({
   prerequisites: [],
 });
 
-let listed: (typeof project)[];
+let listed: (typeof project & { field_overrides?: ProjectFieldOverride[] })[];
 let workspaceColumns: ReturnType<typeof field>[];
 beforeEach(() => {
   vi.useFakeTimers();
@@ -161,6 +165,12 @@ test.each(["All tickets", "No project"])(
   "Workspace fields filter and sort %s",
   async (scope) => {
     workspaceColumns = [field("workspace-date", "Shared due date", "date")];
+    listed = [
+      {
+        ...project,
+        field_overrides: [{ id: "workspace-date", excluded: true }],
+      },
+    ];
     render(<App />);
     await settle(0);
     if (scope === "No project") {

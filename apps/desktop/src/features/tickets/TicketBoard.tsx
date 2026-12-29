@@ -1457,6 +1457,7 @@ const BoardCard = memo(function BoardCard({
     useWorkspaceFieldColumns(),
     projectForFields?.fields,
     projectForFields?.name,
+    projectForFields?.field_overrides,
   );
   const cardChoices = () =>
     statusChoices(

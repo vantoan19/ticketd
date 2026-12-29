@@ -547,12 +547,14 @@ function AppContent() {
     useState<SourceControlTarget>();
   const [instructionProjectId, setInstructionProjectId] = useState<string>();
   const [workflowTab, setWorkflowTab] = useState<WorkflowTab>();
+  const [workflowField, setWorkflowField] = useState<string>();
   // A page asked for by an old name opens the page that replaced it.
   const setSettingsSection = useCallback(
     (page: SettingsPageId | LegacySettingsPageId, target?: SettingsTarget) => {
       const nextPage = resolveSettingsPage(page);
       setSettingsPage(nextPage);
       setWorkflowTab(undefined);
+      setWorkflowField(undefined);
       setSyncSetupProvider(undefined);
       setSourceControlTarget(
         nextPage === "source-control" && target && "githubHost" in target
@@ -690,6 +692,7 @@ function AppContent() {
       openView("settings");
       setSettingsSection("workflow");
       setWorkflowTab(target.tab);
+      setWorkflowField(target.field);
       return;
     }
     const projectId = target;
@@ -2303,6 +2306,7 @@ function AppContent() {
                                                   }
                                                   workflowProjects={projects}
                                                   workflowTab={workflowTab}
+                                                  workflowField={workflowField}
                                                   syncSetupProvider={
                                                     syncSetupProvider
                                                   }

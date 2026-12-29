@@ -2,7 +2,7 @@ import { createContext } from "react";
 
 export type WorkflowTab = "statuses" | "fields";
 export type NavigateWorkflow = (
-  scope: string | { tab?: WorkflowTab },
+  scope: string | { tab?: WorkflowTab; field?: string },
   step?: string,
 ) => void;
 

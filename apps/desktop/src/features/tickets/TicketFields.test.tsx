@@ -185,6 +185,45 @@ test("a Project keeps Workspace fields and shows one Agent using its local prese
   ).toBeTruthy();
 });
 
+test("Properties follow the Project's order and type limits and show values kept from an excluded Workspace field", () => {
+  const workspace: ProjectField[] = [
+    { ...def("area", "Area"), position: 10, on_cards: true },
+    { ...def("deadline", "Deadline"), position: 20, on_cards: true },
+  ];
+  const local: Project = {
+    ...projects[0]!,
+    fields: [{ ...def("note", "Project note"), position: 40, on_cards: true }],
+    field_overrides: [
+      { id: "area", excluded: true },
+      { id: "deadline", excluded: false, on_cards: false, types: ["bug"] },
+      { id: "note", excluded: false, position: 15 },
+    ],
+  };
+  render(
+    <WorkspaceFieldColumns value={workspace}>
+      {line(
+        ticketWith({
+          tags: ["bug"],
+          fields: [
+            { id: "area", name: "Area", type: "text", value: "Print studio" },
+          ],
+        }),
+        [local],
+      )}
+    </WorkspaceFieldColumns>,
+  );
+  expect(
+    screen.queryByRole("button", { name: "Area: Print studio" }),
+  ).toBeNull();
+  fireEvent.click(row("Kept from Workspace · 1"));
+  expect(screen.getByText("Print studio")).toBeTruthy();
+  const note = row("Project note: Empty");
+  const deadline = row("Deadline: Empty");
+  expect(
+    note.compareDocumentPosition(deadline) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+
 test("Enter saves against the value edited, and a failed save keeps the text", async () => {
   const change = saves().mockRejectedValueOnce({
     code: "disk_full",

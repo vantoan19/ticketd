@@ -1,6 +1,10 @@
 // What the app shows of a Project's fields: which rows and card values, and how a value
 // reads and is typed. The core checks and stores every value.
-import type { FieldValue, ProjectField } from "@/lib/api/client";
+import type {
+  FieldValue,
+  ProjectField,
+  ProjectFieldOverride,
+} from "@/lib/api/client";
 
 /** A calendar day is read and written at UTC midnight, so no time zone moves it. */
 const atUtc = (day: string) => new Date(`${day}T00:00:00Z`);
@@ -314,6 +318,7 @@ export function keptFields(
     fields?: readonly FieldValue[] | undefined;
   },
   active = projects.find(({ id }) => id === ticket.project_id)?.fields,
+  workspace: readonly ProjectField[] = [],
 ) {
   const values = (ticket.fields ?? []).filter(
     ({ id }) => !active?.some((field) => field.id === id),
@@ -324,8 +329,17 @@ export function keptFields(
     values.filter(({ id }) => project.fields?.some((field) => field.id === id))
       .length;
   const source = [...projects].sort((a, b) => count(b) - count(a))[0];
+  const fromWorkspace = values.filter(({ id }) =>
+    workspace.some((item) => item.id === id),
+  ).length;
   return {
-    from: source && count(source) > 0 ? source.name : null,
+    from: fromWorkspace
+      ? fromWorkspace === values.length
+        ? "Workspace"
+        : "Workspace and other Projects"
+      : source && count(source) > 0
+        ? source.name
+        : null,
     values,
   };
 }
@@ -335,12 +349,35 @@ export function withWorkspaceFields(
   workspace: ProjectField[],
   local: ProjectField[] = [],
   project = "Project",
+  overrides: ProjectFieldOverride[] = [],
 ): ProjectField[] {
-  if (workspace.length === 0) return local;
-  if (local.length === 0) return workspace;
-  const localIDs = new Set(local.map(({ id }) => id));
-  const localAgent = local.some(({ type }) => type === "agent");
-  const shared = workspace.filter(
+  if (!overrides.length) {
+    if (workspace.length === 0) return local;
+    if (local.length === 0) return workspace;
+  }
+  const placements = new Map(
+    overrides.map((placement) => [placement.id, placement]),
+  );
+  const placed = (fields: ProjectField[]) =>
+    placements.size === 0
+      ? fields
+      : fields.flatMap((field) => {
+          const location = placements.get(field.id);
+          if (!location) return [field];
+          if (location.excluded) return [];
+          return [
+            {
+              ...field,
+              position: location.position ?? field.position,
+              on_cards: location.on_cards ?? field.on_cards,
+              types: location.types ?? field.types,
+            },
+          ];
+        });
+  const own = placed(local);
+  const localIDs = new Set(own.map(({ id }) => id));
+  const localAgent = own.some(({ type }) => type === "agent");
+  const shared = placed(workspace).filter(
     ({ id, type }) => !localIDs.has(id) && !(localAgent && type === "agent"),
   );
   const names = (fields: ProjectField[]) =>
@@ -351,10 +388,18 @@ export function withWorkspaceFields(
         ? { ...field, name: `${field.name} · ${owner}` }
         : field,
     );
-  return [
-    ...labeled(shared, names(local), "Workspace"),
-    ...labeled(local, names(shared), project),
+  const effective = [
+    ...labeled(shared, names(own), "Workspace"),
+    ...labeled(own, names(shared), project),
   ];
+  return overrides.some(({ position }) => position != null)
+    ? effective.sort(
+        (a, b) =>
+          (a.position ?? Number.MAX_SAFE_INTEGER) -
+            (b.position ?? Number.MAX_SAFE_INTEGER) ||
+          (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+      )
+    : effective;
 }
 
 /** The values a card shows, in the Project's order. The Agent has its face. */

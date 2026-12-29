@@ -333,6 +333,7 @@ export type BridgeCommand =
   | "edit_workspace_field"
   | "edit_workspace_field_option"
   | "evaluate_dependency_review"
+  | "excluded_project_fields"
   | "export_attachment"
   | "export_markdown_with_files"
   | "export_workspace"

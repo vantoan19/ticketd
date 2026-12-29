@@ -151,13 +151,16 @@
 .wf-row:is(:hover, :focus-within) .wf-grip {
   opacity: 1;
 }
-.wf-row[data-inherited] .wf-row-main {
-  cursor: pointer;
-  touch-action: pan-y;
-}
 .wf-row[data-inherited] .wf-grip {
   inset-inline-start: -3px;
   color: var(--muted-foreground);
+}
+.wf-row[data-left-out] .wf-row-main:not([aria-disabled="true"]) {
+  cursor: pointer;
+  touch-action: pan-y;
+}
+.wf-kept {
+  padding: 8px 16px;
 }
 .wf-row-name {
   overflow: hidden;

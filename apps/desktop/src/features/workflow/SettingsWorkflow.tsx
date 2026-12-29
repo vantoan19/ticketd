@@ -64,12 +64,15 @@ function WorkspaceStatuses() {
 export function SettingsWorkflow({
   projects,
   initialTab = "statuses",
+  initialField,
 }: {
   projects: Project[];
   initialTab?: WorkflowTab | undefined;
+  initialField?: string | undefined;
 }) {
   const [tab, setTab] = useState<WorkflowTab>(initialTab);
   const [projectId, setProjectId] = useState<string>();
+  const [workspaceField, setWorkspaceField] = useState(initialField);
   const active = projects.filter(({ archived }) => !archived);
   const project = active.find(({ id }) => id === projectId);
   return (
@@ -82,7 +85,10 @@ export function SettingsWorkflow({
           <WorkflowScopePicker
             projects={active}
             project={project}
-            onSelect={setProjectId}
+            onSelect={(id) => {
+              setWorkspaceField(undefined);
+              setProjectId(id);
+            }}
           />
         }
         headerAction={
@@ -112,14 +118,18 @@ export function SettingsWorkflow({
           <>
             <p className="wf-scope-note">
               {project
-                ? `Workspace fields come first. Fields added here belong to ${project.name}.`
+                ? `Placement changes apply only to ${project.name}. Workspace field definitions are shared.`
                 : "Workspace fields are available to tickets with or without a Project."}
             </p>
             <FieldsStudio
               key={project?.id ?? "workspace"}
               project={project}
               projects={projects}
-              onWorkspaceFields={() => setProjectId(undefined)}
+              initialField={project ? undefined : workspaceField}
+              onWorkspaceFields={(field) => {
+                setWorkspaceField(field);
+                setProjectId(undefined);
+              }}
             />
           </>
         )}

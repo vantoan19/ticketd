@@ -77,7 +77,7 @@ const sample = compactFixture({
 const writes = () =>
   bridge.calls.filter(
     ([command]) =>
-      !/^(project_fields|find_ticket_rows|agent_list|ticket_tag_vocabulary|list_plans|project_icon)$/.test(
+      !/^(project_fields|excluded_project_fields|find_ticket_rows|agent_list|ticket_tag_vocabulary|list_plans|project_icon)$/.test(
         command,
       ),
   );
@@ -91,6 +91,7 @@ beforeEach(() => {
   groups = [{ id: "g", name: "Type" }];
   bridge.calls = [];
   bridge.answer = (command) => {
+    if (command === "excluded_project_fields") return [];
     if (command === "find_ticket_rows")
       return { rows: [sample], next_offset: null };
     if (command === "agent_list" || command === "list_plans") return [];
@@ -272,14 +273,25 @@ test("a Project shows the Agent only once", async () => {
   );
 });
 
-test("an inherited field in a Project opens its Workspace owner and provides no local writes", async () => {
+test("a Project can change an inherited field’s card visibility and open its Workspace definition", async () => {
   fields = [
-    def("h", "Headline", { workspace: true }),
+    def("h", "Headline", { workspace: true, on_cards: true }),
     def("local", "Local detail"),
   ];
+  const signal = fakeChangeSignal();
+  const answer = bridge.answer;
+  bridge.answer = (command, args) => {
+    if (command === "edit_project_field")
+      fields = fields.map((field) =>
+        field.id === args.field
+          ? { ...field, on_cards: false, cards_overridden: true }
+          : field,
+      );
+    return answer(command, args);
+  };
   const openWorkspace = vi.fn();
   render(
-    <TestReads>
+    <TestReads signal={signal}>
       <StatusLineRegion>
         <FieldsStudio
           project={project}
@@ -292,14 +304,24 @@ test("an inherited field in a Project opens its Workspace owner and provides no 
   const shared = await screen.findByRole("button", {
     name: /^Headline, Text, Workspace/,
   });
-  fireEvent.keyDown(shared, { key: "Delete" });
-  fireEvent.keyDown(shared, { key: "ArrowDown", altKey: true });
   await userEvent.click(shared);
   expect(screen.queryByRole("button", { name: /^Delete field/ })).toBeNull();
-  expect(screen.getByText("Workspace owns this field.")).toBeTruthy();
-  await press("Open Workspace Fields");
-  expect(openWorkspace).toHaveBeenCalledOnce();
-  expect(writes()).toEqual([]);
+  expect(screen.queryByRole("textbox", { name: "Name" })).toBeNull();
+  const show = screen.getByRole("switch", { name: "Show on cards" });
+  expect(show.getAttribute("aria-checked")).toBe("true");
+  await userEvent.click(show);
+  await waitFor(() => expect(show.getAttribute("aria-checked")).toBe("false"));
+  fields = fields.map((field) =>
+    field.id === "h" ? { ...field, types: ["task"] } : field,
+  );
+  await act(async () => signal.change());
+  await screen.findByRole("button", { name: "Shows on: task" });
+  expect(show.getAttribute("aria-checked")).toBe("false");
+  await press("Edit Workspace field");
+  expect(openWorkspace).toHaveBeenCalledWith("h");
+  expect(writes()).toEqual([
+    ["edit_project_field", { projectId: "p1", field: "h", onCards: false }],
+  ]);
 });
 
 test("Workspace option ordering uses the selected field and option IDs", async () => {
@@ -333,6 +355,71 @@ test("Workspace option ordering uses the selected field and option IDs", async (
       { field: "area", option: "b", before: "a" },
     ]),
   );
+});
+
+test("a Project reorders and limits a shared field and can bring its earlier placement back", async () => {
+  const local = def("local", "Local detail");
+  let area = def("area", "Area", { workspace: true, on_cards: false });
+  fields = [area, local];
+  let excluded = false;
+  const answer = bridge.answer;
+  bridge.answer = (command, args) => {
+    if (command === "excluded_project_fields") return excluded ? [area] : [];
+    if (command === "move_project_field") fields = [local, area];
+    if (command === "edit_project_field" && args.types) {
+      area = { ...area, types: ["task"] };
+      fields = [local, area];
+    }
+    if (command === "delete_project_field") {
+      excluded = true;
+      fields = [local];
+      return { id: "area", name: "Area", tickets: 2 };
+    }
+    if (command === "restore_project_field") {
+      excluded = false;
+      fields = [local, area];
+    }
+    return answer(command, args);
+  };
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <FieldsStudio project={project} projects={[project]} />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  const first = await screen.findByRole("button", {
+    name: /^Area, Text, Workspace, 1 of/,
+  });
+  await act(async () =>
+    fireEvent.keyDown(first, { key: "ArrowDown", altKey: true }),
+  );
+  await userEvent.click(
+    await screen.findByRole("button", { name: /^Area, Text, Workspace, 2 of/ }),
+  );
+  await userEvent.click(
+    screen.getByRole("button", { name: "Shows on: All tickets" }),
+  );
+  await userEvent.click(
+    await screen.findByRole("menuitemcheckbox", { name: "task" }),
+  );
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Leave out of Marketing" }),
+  );
+  expect(await screen.findByText("Left out")).toBeTruthy();
+  await userEvent.click(
+    screen.getByRole("button", { name: "Bring back Area" }),
+  );
+  await screen.findByRole("button", {
+    name: /^Area, Text, Workspace, only on task, 2 of/,
+  });
+  expect(writes()).toEqual([
+    ["move_project_field", { projectId: "p1", field: "area", after: "local" }],
+    ["edit_project_field", { projectId: "p1", field: "area", types: ["task"] }],
+    ["delete_project_field", { projectId: "p1", field: "area" }],
+    ["restore_project_field", { projectId: "p1", field: "area" }],
+  ]);
 });
 
 test("Alt and an arrow move a row and the Board button shows it on cards", async () => {

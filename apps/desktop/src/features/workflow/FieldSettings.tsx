@@ -100,11 +100,6 @@ export function FieldSettings({
     });
     return () => clearTimeout(id);
   }, [isNew]);
-  const rest = field.kept - (keptSample ? 1 : 0);
-  const who = [keptSample, rest > 0 && plural(rest, "other ticket")]
-    .filter(Boolean)
-    .join(" and ");
-  const only = field.types;
   const tickets = confirmation?.tickets ?? field.tickets;
   const usage = `${plural(tickets, "ticket")} ${tickets === 1 ? "has" : "have"}`;
 
@@ -128,71 +123,12 @@ export function FieldSettings({
           onMove={onMoveOption}
         />
       )}
-      <label className="flow-panel-section wf-switch">
-        <span>Show on cards</span>
-        <Switch
-          size="compact"
-          checked={field.on_cards}
-          aria-label="Show on cards"
-          onCheckedChange={(onCards) => void onEdit({ onCards })}
-        />
-      </label>
-      {types.length > 0 && (
-        <div className="flow-panel-section wf-switch">
-          <span>Shows on</span>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="sm"
-                data-wf-used=""
-                aria-label={`Shows on: ${only.join(", ") || "All tickets"}`}
-              >
-                {only.length ? (
-                  <TypeNames names={only} types={types} />
-                ) : (
-                  "All tickets"
-                )}
-                <DesktopIcon name="ChevronDown" size={12} />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" aria-label="Shows on">
-              <DropdownMenuCheckboxItem
-                checked={!only.length}
-                onCheckedChange={() => void onEdit({ types: [] })}
-              >
-                <DesktopIcon name="ListTodo" size={14} />
-                All tickets
-              </DropdownMenuCheckboxItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuLabel>Only on</DropdownMenuLabel>
-              {types.map((type) => (
-                <DropdownMenuCheckboxItem
-                  key={type.name}
-                  checked={only.includes(type.name)}
-                  onCheckedChange={(checked) =>
-                    void onEdit({
-                      types: checked
-                        ? [...only, type.name]
-                        : only.filter((other) => other !== type.name),
-                    })
-                  }
-                >
-                  <TagChoiceIcon
-                    color={type.color}
-                    icon={type.icon}
-                    size="small"
-                  />
-                  <span className="truncate">{type.name}</span>
-                </DropdownMenuCheckboxItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-          {who && (
-            <small>{`${who} ${field.kept === 1 ? "has a value and keeps it." : "have a value and keep it."}`}</small>
-          )}
-        </div>
-      )}
+      <FieldPlacement
+        field={field}
+        types={types}
+        keptSample={keptSample}
+        onEdit={onEdit}
+      />
       {project && isChoice(field.type) && (
         <div className="flow-panel-section wf-switch">
           <span>Used in</span>
@@ -263,6 +199,93 @@ export function FieldSettings({
           }
         />
       </div>
+    </>
+  );
+}
+
+export function FieldPlacement({
+  field,
+  types,
+  keptSample,
+  onEdit,
+}: {
+  field: ProjectFieldDetail;
+  types: readonly TicketTag[];
+  keptSample: string | null;
+  onEdit: (edit: Pick<FieldEdit, "onCards" | "types">) => void;
+}) {
+  const rest = field.kept - (keptSample ? 1 : 0);
+  const who = [keptSample, rest > 0 && plural(rest, "other ticket")]
+    .filter(Boolean)
+    .join(" and ");
+  const only = field.types;
+  return (
+    <>
+      <label className="flow-panel-section wf-switch">
+        <span>Show on cards</span>
+        <Switch
+          size="compact"
+          checked={field.on_cards}
+          aria-label="Show on cards"
+          onCheckedChange={(onCards) => void onEdit({ onCards })}
+        />
+      </label>
+      {types.length > 0 && (
+        <div className="flow-panel-section wf-switch">
+          <span>Shows on</span>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                data-wf-used=""
+                aria-label={`Shows on: ${only.join(", ") || "All tickets"}`}
+              >
+                {only.length ? (
+                  <TypeNames names={only} types={types} />
+                ) : (
+                  "All tickets"
+                )}
+                <DesktopIcon name="ChevronDown" size={12} />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" aria-label="Shows on">
+              <DropdownMenuCheckboxItem
+                checked={!only.length}
+                onCheckedChange={() => void onEdit({ types: [] })}
+              >
+                <DesktopIcon name="ListTodo" size={14} />
+                All tickets
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>Only on</DropdownMenuLabel>
+              {types.map((type) => (
+                <DropdownMenuCheckboxItem
+                  key={type.name}
+                  checked={only.includes(type.name)}
+                  onCheckedChange={(checked) =>
+                    void onEdit({
+                      types: checked
+                        ? [...only, type.name]
+                        : only.filter((other) => other !== type.name),
+                    })
+                  }
+                >
+                  <TagChoiceIcon
+                    color={type.color}
+                    icon={type.icon}
+                    size="small"
+                  />
+                  <span className="truncate">{type.name}</span>
+                </DropdownMenuCheckboxItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {who && (
+            <small>{`${who} ${field.kept === 1 ? "has a value and keeps it." : "have a value and keep it."}`}</small>
+          )}
+        </div>
+      )}
     </>
   );
 }

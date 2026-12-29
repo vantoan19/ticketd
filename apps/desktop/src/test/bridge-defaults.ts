@@ -197,6 +197,7 @@ export function bridgeDefault(
     case "automation_run_list_for_ticket":
     case "workspace_status_columns":
     case "workspace_field_columns":
+    case "excluded_project_fields":
     case "workspace_fields":
     case "list_projects":
     case "project_instructions_summaries":

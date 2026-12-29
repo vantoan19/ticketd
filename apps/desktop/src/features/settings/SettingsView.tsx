@@ -83,6 +83,7 @@ export function SettingsView({
   instructionProjectId,
   workflowProjects = [],
   workflowTab,
+  workflowField,
   selected: chosenName = "appearance",
 }: {
   /** The open page, under its current or an old name (`resolveSettingsPage`). */
@@ -93,6 +94,7 @@ export function SettingsView({
   instructionProjectId?: string | undefined;
   workflowProjects?: Project[];
   workflowTab?: WorkflowTab | undefined;
+  workflowField?: string | undefined;
   /** Opens another page, for links between pages and for ⌘F. */
   onSelect?: NavigateSettings;
   /** Leaves Settings for the Automations view. */
@@ -219,9 +221,10 @@ export function SettingsView({
       {selected === "tags" && <TagsPage key={restores} />}
       {selected === "workflow" && (
         <SettingsWorkflow
-          key={`${recoveryGeneration}:${workflowTab ?? ""}`}
+          key={`${recoveryGeneration}:${workflowTab ?? ""}:${workflowField ?? ""}`}
           projects={workflowProjects}
           initialTab={workflowTab}
+          initialField={workflowField}
         />
       )}
       {selected === "backups-export" && (
