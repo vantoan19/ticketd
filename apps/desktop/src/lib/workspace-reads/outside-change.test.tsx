@@ -228,6 +228,8 @@ test("an outside update stays well below 10,000 component draws with Files, Tick
         reviews: [],
         busy_tickets: ["T-KQ3"],
         closed_chat_tickets: ["T-KQ4"],
+        closed_today_todos: ["closed-delegation"],
+        open_today_ticket_todos: ["open-delegation"],
         reminders: [{ reference: "T-KQ1", due_at: "2020-01-01T00:00:00Z" }],
       };
     if (command === "sync_conflicts")
@@ -296,6 +298,10 @@ test("an outside update stays well below 10,000 component draws with Files, Tick
     return (
       <section aria-label="Inbox pane">
         <span>Needs: {attention?.needsCount ?? 0}</span>
+        {attention?.closedTodayTodos?.has("closed-delegation") &&
+          attention.openTodayTicketTodos?.has("open-delegation") && (
+            <span>Today targets loaded</span>
+          )}
       </section>
     );
   });
@@ -486,6 +492,12 @@ test("an outside update stays well below 10,000 component draws with Files, Tick
     screen.getByRole("navigation", { name: "Plan scopes" }),
   );
   expect(await planScopes.findByText("3/5")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "open-inbox" }));
+  expect(
+    await within(screen.getByRole("region", { name: "Inbox pane" })).findByText(
+      "Today targets loaded",
+    ),
+  ).toBeTruthy();
 
   // For each open page, an unchanged outside update draws 0 unchanged regions (<< 10,000).
   for (const page of pages) {

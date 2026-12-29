@@ -44,6 +44,8 @@ type TicketRead = {
   entries: Entry[];
   busyTickets?: ReadonlySet<string>;
   closedChatTickets?: ReadonlySet<string>;
+  closedTodayTodos?: ReadonlySet<string>;
+  openTodayTicketTodos?: ReadonlySet<string>;
   restoredReviews?: ReadonlyMap<number, HistoryEntry>;
   statuses: ReadonlyMap<string, string>;
   /** The Project status each reviewed ticket shows now. */
@@ -105,6 +107,12 @@ function combineInboxRead(ticket: TicketRead, chat: ChatRead): InboxRead {
     ...(ticket.busyTickets && { busyTickets: ticket.busyTickets }),
     ...(ticket.closedChatTickets && {
       closedChatTickets: ticket.closedChatTickets,
+    }),
+    ...(ticket.closedTodayTodos && {
+      closedTodayTodos: ticket.closedTodayTodos,
+    }),
+    ...(ticket.openTodayTicketTodos && {
+      openTodayTicketTodos: ticket.openTodayTicketTodos,
     }),
     ...(ticket.restoredReviews && { restoredReviews: ticket.restoredReviews }),
     statuses: ticket.statuses,
@@ -175,6 +183,12 @@ async function readTicket(
     entries: attention.entries,
     busyTickets: new Set(attention.busy_tickets),
     closedChatTickets: new Set(attention.closed_chat_tickets),
+    ...(attention.closed_today_todos && {
+      closedTodayTodos: new Set(attention.closed_today_todos),
+    }),
+    ...(attention.open_today_ticket_todos && {
+      openTodayTicketTodos: new Set(attention.open_today_ticket_todos),
+    }),
     restoredReviews: new Map(
       current.map((restored) => [restored.id, restored.transition]),
     ),

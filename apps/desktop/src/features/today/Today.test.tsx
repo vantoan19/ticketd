@@ -756,6 +756,82 @@ test("keeps focus on a working Chat when another Chat is added ahead of it", asy
   expect(working.getAllByRole("listitem")[0]?.contains(selected)).toBe(true);
 });
 
+test("shows the answer after live reopening even while Today still has the automatic tick", async () => {
+  const day = "2026-12-29";
+  const recent = new Date().toISOString();
+  bridge.list.mockResolvedValue({
+    day,
+    rows: [
+      {
+        todo: {
+          id: "todo",
+          target: { type: "record", kind: "ticket", id: "ticket" },
+          bucket: { date: day },
+          origin: { actor: null },
+          note: null,
+        },
+        source: { title: "Print labels", reference: "T-AB42", status: "Done" },
+        tick: { day, done: true, automatic: true },
+      },
+    ],
+  });
+  const model: Attention = {
+    chats: [
+      {
+        id: "answer",
+        title: "Print labels",
+        harness_name: "Codex",
+        retention: "active",
+        activity: "waiting",
+        needs_you: false,
+        muted: false,
+        created_at: recent,
+        updated_at: recent,
+        tickets: [{ reference: "T-AB42", status: "Done" }],
+        status: { rank: "idle", unseen: false, word: "Idle" },
+        today_todo_id: "todo",
+        today_answer: {
+          turn: "turn",
+          ended_at: recent,
+          background_failed: false,
+        },
+      },
+    ],
+    closedChatTickets: new Set(["T-AB42"]),
+    closedTodayTodos: new Set(["todo"]),
+    waitingChats: [],
+    entries: [],
+    loading: false,
+    error: null,
+    needsCount: 0,
+    statuses: new Map(),
+    reminders: new Map(),
+    latestStatusChanges: new Map(),
+    reload() {},
+  };
+  const widget = (value: Attention) => (
+    <InboxAttentionContext value={value}>
+      <Today />
+    </InboxAttentionContext>
+  );
+  const view = render(widget(model), { wrapper: TestReads });
+  await screen.findByRole("button", { name: "Done 1" });
+  expect(screen.queryByRole("list", { name: "What needs you" })).toBeNull();
+  view.rerender(
+    widget({
+      ...model,
+      closedChatTickets: new Set(),
+      closedTodayTodos: new Set(),
+      openTodayTicketTodos: new Set(["todo"]),
+    }),
+  );
+  const needsYou = await screen.findByRole("list", { name: "What needs you" });
+  expect(
+    within(needsYou).getByRole("button", { name: "Read Print labels" }),
+  ).toBeTruthy();
+  expect(bridge.list).toHaveBeenCalledTimes(1);
+});
+
 test("offers the chooser beside quick add and moves a collapsed to-do directly to tomorrow", async () => {
   const day = "2026-12-29";
   const words = "Call the framer";

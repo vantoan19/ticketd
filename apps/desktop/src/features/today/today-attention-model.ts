@@ -9,6 +9,7 @@ import {
 export { asking, chatTickets };
 import type { Attention } from "@/features/tickets/use-inbox-attention";
 import type { Entry } from "@/lib/api/inbox";
+import type { TodayList } from "@/lib/api/today";
 
 export type TodayAttentionRow =
   | { key: string; kind: "chat"; chat: ChatSummary; waitingSince: string }
@@ -63,6 +64,7 @@ export function attentionRows(
   now: number,
   deferred: (row: TodayAttentionRow) => boolean,
   workingTickets?: ReadonlySet<string>,
+  todos: TodayList["rows"] = [],
 ) {
   if (!attention) return [];
   const working = attention.chats.filter((chat) => activeWork(chat, now));
@@ -144,7 +146,7 @@ export function attentionRows(
   }
   const completed: TodayAttentionRow[] = [];
   for (const chat of attention.chats) {
-    const answer = delegatedAnswer(chat, now, attention.closedChatTickets);
+    const answer = delegatedAnswer(chat, now, attention);
     if (
       !answer ||
       waiting.some((row) => row.key === `chat:${chat.id}`) ||
@@ -153,6 +155,24 @@ export function attentionRows(
       )
     )
       continue;
+    const item = todos.find(({ todo }) => todo.id === chat.today_todo_id);
+    if (item) {
+      const { todo, source, tick } = item;
+      const reversible =
+        tick?.automatic &&
+        tick.day === day &&
+        todo.target.type === "record" &&
+        todo.target.kind === "ticket" &&
+        attention.openTodayTicketTodos?.has(todo.id);
+      if (
+        todo.deleted_at ||
+        source.missing ||
+        source.trashed ||
+        source.archived ||
+        (tick?.done && !reversible)
+      )
+        continue;
+    }
     const row = {
       key: "chat:" + chat.id,
       kind: "chat",

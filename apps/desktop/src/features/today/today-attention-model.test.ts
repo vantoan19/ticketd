@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { ChatSummary, Rank } from "@/features/chats/client";
 import type { Attention } from "@/features/tickets/use-inbox-attention";
 import type { Entry } from "@/lib/api/inbox";
+import type { TodayList } from "@/lib/api/today";
 import { attentionRows, attentionTickets } from "./today-attention-model";
 import { projectInboxAttention } from "@/features/tickets/inboxModel";
 
@@ -257,4 +258,107 @@ test("a review counts only after the Automation releases the ticket", () => {
   model.busyTickets.clear();
   expect(projectInboxAttention(model, now).needsCount).toBe(1);
   expect(attentionRows(model, day, now, () => false)).toHaveLength(1);
+});
+
+test("a detached Chat follows its to-do ticket's live status in Today and Inbox", () => {
+  const answered = {
+    ...chat("detached", "idle", "T-AB1"),
+    tickets: [],
+    today_todo_id: "delegated",
+    today_answer: {
+      turn: "answer-turn",
+      ended_at: earlier,
+      background_failed: false,
+    },
+  };
+  const model = {
+    ...attention([], [], [answered]),
+    closedChatTickets: new Set<string>(),
+    closedTodayTodos: new Set(["delegated"]),
+  };
+  expect(projectInboxAttention(model, now).needsCount).toBe(0);
+  expect(attentionRows(model, day, now, () => false)).toEqual([]);
+  model.closedTodayTodos.clear();
+  expect(projectInboxAttention(model, now).needsCount).toBe(1);
+  expect(
+    attentionRows(model, day, now, () => false).map(({ key }) => key),
+  ).toEqual(["chat:detached"]);
+});
+
+test("a reopened answer survives a stale same-day automatic tick in either refresh order", () => {
+  const answered = {
+    ...chat("answer", "idle", "T-AB1"),
+    today_todo_id: "delegated",
+    today_answer: {
+      turn: "answer-turn",
+      ended_at: earlier,
+      background_failed: false,
+    },
+  };
+  const todo: TodayList["rows"][number]["todo"] = {
+    id: "delegated",
+    target: { type: "record", kind: "ticket", id: "ticket-id" },
+    note: null,
+    bucket: { date: day },
+    rank: 0,
+    origin: {
+      id: "origin",
+      created_at: earlier,
+      actor: null,
+      device_label: null,
+      checkout_label: null,
+      channel: null,
+      source_label: null,
+    },
+    delegation: null,
+    updated_at: earlier,
+    revision: "revision",
+    deleted_at: null,
+  };
+  const automatic = {
+    todo_id: todo.id,
+    day,
+    done: true,
+    automatic: true,
+    updated_at: earlier,
+    revision: "tick",
+    snapshot: todo,
+  };
+  const source = {
+    title: "Ticket",
+    reference: "T-AB1",
+    trashed: false,
+    missing: false,
+    status: "Done" as const,
+  };
+  const model = {
+    ...attention([], [], [answered]),
+    closedChatTickets: new Set<string>(),
+    closedTodayTodos: new Set([todo.id]),
+    openTodayTicketTodos: new Set<string>(),
+  };
+  const visible = (
+    tick: TodayList["rows"][number]["tick"],
+    row = { todo, source },
+  ) =>
+    attentionRows(model, day, now, () => false, undefined, [
+      { ...row, tick },
+    ]).map(({ key }) => key);
+
+  expect(visible(automatic)).toEqual([]);
+  expect(visible(null)).toEqual([]);
+  model.closedTodayTodos.clear();
+  model.openTodayTicketTodos.add(todo.id);
+  expect(visible(automatic)).toEqual(["chat:answer"]);
+  expect(visible(null)).toEqual(["chat:answer"]);
+  expect(visible({ ...automatic, automatic: false })).toEqual([]);
+  expect(visible({ ...automatic, day: "2026-12-28" })).toEqual([]);
+  expect(
+    visible(automatic, { todo, source: { ...source, missing: true } }),
+  ).toEqual([]);
+  expect(
+    visible(automatic, { todo: { ...todo, deleted_at: earlier }, source }),
+  ).toEqual([]);
+  model.openTodayTicketTodos.clear();
+  expect(visible(automatic)).toEqual([]);
 });

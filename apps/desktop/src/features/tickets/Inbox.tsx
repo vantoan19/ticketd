@@ -128,7 +128,7 @@ function mergeWaitingChats(
   entries: (Entry | SyncEntry)[],
   chats: ChatSummary[],
   now: number,
-  closedChatTickets: ReadonlySet<string> | undefined,
+  targets: Parameters<typeof delegatedAnswer>[2],
 ): (Entry | SyncEntry | { chat: ChatSummary })[] {
   const ordered = [
     ...entries.map((entry) => ({
@@ -144,7 +144,7 @@ function mergeWaitingChats(
       time: Date.parse(entry.timestamp),
     })),
     ...chats.map((chat) => {
-      const answer = delegatedAnswer(chat, now, closedChatTickets);
+      const answer = delegatedAnswer(chat, now, targets);
       return {
         entry: { chat },
         priority: answer ? 1 : 0,
@@ -1127,12 +1127,7 @@ function InboxContent({
       [
         group,
         group === "Needs you"
-          ? mergeWaitingChats(
-              items,
-              projection.waitingChats,
-              now,
-              attention.closedChatTickets,
-            )
+          ? mergeWaitingChats(items, projection.waitingChats, now, attention)
           : group === CONFLICT_GROUP && !allConflicts
             ? items.slice(0, GROUPED_CONFLICTS)
             : items,
@@ -1464,7 +1459,7 @@ function InboxContent({
   }, [shownRows.length]);
   function renderWaitingChat(heldChat: ChatSummary) {
     const chat = currentChat(heldChat);
-    const answer = delegatedAnswer(chat, now, attention.closedChatTickets);
+    const answer = delegatedAnswer(chat, now, attention);
     const turn = chat.status.attention_turn ?? answer?.turn;
     const open = () =>
       triage
