@@ -267,7 +267,8 @@ export function SourceCard({
   const { source } = entry;
   const { presentation, provider } = source;
   const programMissing = missingProgramRecovery !== undefined;
-  const approvalRevision = entry.plugin_approval_revision ?? entry.extension?.approval_revision;
+  const approvalRevision =
+    entry.plugin_approval_revision ?? entry.extension?.approval_revision;
   // The card retains its saved configuration across catalog refreshes. Keep
   // the corresponding approval and connection revisions with that snapshot.
   const [savedEntry, setSavedEntry] = useState(entry);
@@ -357,20 +358,31 @@ export function SourceCard({
     [],
   );
 
-  const [pluginChoice, setPluginChoice] = useState<PluginSignInChoice | null>(null);
-  const [sharedSignIn, setSharedSignIn] = useState<PluginSignInChoice | null>(null);
+  const [pluginChoice, setPluginChoice] = useState<PluginSignInChoice | null>(
+    null,
+  );
+  const [sharedSignIn, setSharedSignIn] = useState<PluginSignInChoice | null>(
+    null,
+  );
   const pluginApproval = entry.plugin_approval_revision;
   useEffect(() => {
     if (hidden || programMissing || saved || !pluginApproval) return;
     let current = true;
     void sourcesClient.pluginSignIn(provider, pluginApproval).then(
-      (choice) => { if (current) setPluginChoice(choice); },
-      () => { if (current) setPluginChoice(null); },
+      (choice) => {
+        if (current) setPluginChoice(choice);
+      },
+      () => {
+        if (current) setPluginChoice(null);
+      },
     );
-    return () => { current = false; };
+    return () => {
+      current = false;
+    };
   }, [hidden, pluginApproval, programMissing, provider, saved]);
 
-  const storedSecrets = sharedSignIn?.secret_fields ?? saved?.secret_fields ?? NO_SECRETS;
+  const storedSecrets =
+    sharedSignIn?.secret_fields ?? saved?.secret_fields ?? NO_SECRETS;
   const config = useMemo(
     () => configFromDraft(fields, draft, storedSecrets),
     [fields, draft, storedSecrets],
@@ -434,9 +446,10 @@ export function SourceCard({
   const targetField = presentation?.target;
   const target = targetField ? config[targetField.field] : undefined;
   const formFields = sharedSignIn
-    ? fields.filter((field) =>
-        !Object.hasOwn(sharedSignIn.settings, field.key) &&
-        !sharedSignIn.secret_fields.includes(field.key),
+    ? fields.filter(
+        (field) =>
+          !Object.hasOwn(sharedSignIn.settings, field.key) &&
+          !sharedSignIn.secret_fields.includes(field.key),
       )
     : fields;
   const visible = activeFields(formFields, draft, storedSecrets);
@@ -554,8 +567,10 @@ export function SourceCard({
           matches.length !== 1 ||
           !current?.connection_revision ||
           current.unavailable ||
-          (current.plugin_approval_revision ?? current.extension?.approval_revision) !==
-            (displayed.plugin_approval_revision ?? displayed.extension?.approval_revision) ||
+          (current.plugin_approval_revision ??
+            current.extension?.approval_revision) !==
+            (displayed.plugin_approval_revision ??
+              displayed.extension?.approval_revision) ||
           !matchesSaved(current)
         ) {
           throw new SourceFailure(
@@ -929,9 +944,11 @@ export function SourceCard({
           tag
         )
       }
-      lede={entry.plugin_name
-        ? `From ${entry.plugin_name}. Bring matching issues into this workspace as tickets.`
-        : `Bring matching ${source.name} issues into this workspace. Their ${syncedFields} sync inward; ${source.name} stays the place to edit them.`}
+      lede={
+        entry.plugin_name
+          ? `From ${entry.plugin_name}. Bring matching issues into this workspace as tickets.`
+          : `Bring matching ${source.name} issues into this workspace. Their ${syncedFields} sync inward; ${source.name} stays the place to edit them.`
+      }
       endSlot={
         <StatusLabel tone={short.tone} size="caption">
           {short.text}
@@ -1094,7 +1111,9 @@ export function SourceCard({
                   variant="outline"
                   size="sm"
                   disabled={working}
-                  onClick={() => choosePluginSignIn(sharedSignIn ? null : pluginChoice)}
+                  onClick={() =>
+                    choosePluginSignIn(sharedSignIn ? null : pluginChoice)
+                  }
                 >
                   {sharedSignIn ? "Enter a new sign-in" : "Use this sign-in"}
                 </Button>

@@ -395,10 +395,17 @@ async fn source_check_connection(
     source_task(sources, move |registry| {
         if let Some(revision) = shared_sign_in {
             if connection.is_some() {
-                return Err(SourceError::Rejected("Choose a new ticket source connection to share a sign-in.".into()).into());
+                return Err(SourceError::Rejected(
+                    "Choose a new ticket source connection to share a sign-in.".into(),
+                )
+                .into());
             }
-            let approval = approval_revision.as_deref().ok_or_else(|| SourceError::Rejected("Choose the plugin sign-in again.".into()))?;
-            return Ok(open_workspace()?.check_plugin_source_with_sign_in(registry, &provider, approval, revision, &config)?);
+            let approval = approval_revision
+                .as_deref()
+                .ok_or_else(|| SourceError::Rejected("Choose the plugin sign-in again.".into()))?;
+            return Ok(open_workspace()?.check_plugin_source_with_sign_in(
+                registry, &provider, approval, revision, &config,
+            )?);
         }
         let engine = registry.engine_for_approval(&provider, approval_revision.as_deref())?;
         let mut workspace = open_workspace()?;
@@ -420,7 +427,13 @@ fn plugin_source_connector_sign_in(
     approval_revision: String,
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<Option<ticketd_core::source::PluginSignInChoice>, SourceFailure> {
-    Ok(open_workspace()?.plugin_source_connector_choice(&sources, &provider, &approval_revision)?)
+    Ok(
+        open_workspace()?.plugin_source_connector_choice(
+            &sources,
+            &provider,
+            &approval_revision,
+        )?,
+    )
 }
 
 #[tauri::command]
@@ -437,10 +450,17 @@ async fn source_options(
     source_task(sources, move |registry| {
         if let Some(revision) = shared_sign_in {
             if connection.is_some() {
-                return Err(SourceError::Rejected("Choose a new ticket source connection to share a sign-in.".into()).into());
+                return Err(SourceError::Rejected(
+                    "Choose a new ticket source connection to share a sign-in.".into(),
+                )
+                .into());
             }
-            let approval = approval_revision.as_deref().ok_or_else(|| SourceError::Rejected("Choose the plugin sign-in again.".into()))?;
-            return Ok(open_workspace()?.plugin_source_options_with_sign_in(registry, &provider, approval, revision, &field, &query, &config)?);
+            let approval = approval_revision
+                .as_deref()
+                .ok_or_else(|| SourceError::Rejected("Choose the plugin sign-in again.".into()))?;
+            return Ok(open_workspace()?.plugin_source_options_with_sign_in(
+                registry, &provider, approval, revision, &field, &query, &config,
+            )?);
         }
         let engine = registry.engine_for_approval(&provider, approval_revision.as_deref())?;
         let workspace = open_workspace()?;
@@ -480,10 +500,17 @@ async fn source_preview(
     source_task(sources, move |registry| {
         if let Some(revision) = shared_sign_in {
             if connection.is_some() {
-                return Err(SourceError::Rejected("Choose a new ticket source connection to share a sign-in.".into()).into());
+                return Err(SourceError::Rejected(
+                    "Choose a new ticket source connection to share a sign-in.".into(),
+                )
+                .into());
             }
-            let approval = approval_revision.as_deref().ok_or_else(|| SourceError::Rejected("Choose the plugin sign-in again.".into()))?;
-            return Ok(open_workspace()?.preview_plugin_source_with_sign_in(registry, &provider, approval, revision, &config)?);
+            let approval = approval_revision
+                .as_deref()
+                .ok_or_else(|| SourceError::Rejected("Choose the plugin sign-in again.".into()))?;
+            return Ok(open_workspace()?.preview_plugin_source_with_sign_in(
+                registry, &provider, approval, revision, &config,
+            )?);
         }
         let engine = registry.engine_for_approval(&provider, approval_revision.as_deref())?;
         let workspace = open_workspace()?;
@@ -544,8 +571,18 @@ async fn add_source_connection(
     }
     source_task(sources, move |registry| {
         if let Some(revision) = shared_sign_in {
-            let approval = approval_revision.as_deref().ok_or_else(|| SourceError::Rejected("Choose the plugin sign-in again.".into()))?;
-            return Ok(open_workspace()?.add_plugin_source_with_sign_in(registry, &provider, approval, revision, Some(&connection), Some(&name), &config)?);
+            let approval = approval_revision
+                .as_deref()
+                .ok_or_else(|| SourceError::Rejected("Choose the plugin sign-in again.".into()))?;
+            return Ok(open_workspace()?.add_plugin_source_with_sign_in(
+                registry,
+                &provider,
+                approval,
+                revision,
+                Some(&connection),
+                Some(&name),
+                &config,
+            )?);
         }
         Ok(open_workspace()?.add_source_connection(
             &registry.engine_for_approval(&provider, approval_revision.as_deref())?,

@@ -209,6 +209,7 @@ export const pluginSignInChoiceSchema = lazySchema(() =>
     name: z.string(),
     account: z.string(),
     revision: z.uuid(),
+    approval: z.string(),
     settings: configSchema,
     secret_fields: z.array(z.string()),
   }),
@@ -683,9 +684,16 @@ export const sourcesClient = {
     );
   },
   async pluginSignIn(provider: string, approvalRevision: string) {
-    return pluginSignInChoiceSchema.nullable().parse(
-      await structured(invoke("plugin_source_connector_sign_in", { provider, approvalRevision })),
-    );
+    return pluginSignInChoiceSchema
+      .nullable()
+      .parse(
+        await structured(
+          invoke("plugin_source_connector_sign_in", {
+            provider,
+            approvalRevision,
+          }),
+        ),
+      );
   },
   async options(
     provider: string,

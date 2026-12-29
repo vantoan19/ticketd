@@ -237,7 +237,9 @@ export function sourceRows(
         name: saved?.name ?? source.name,
         origin: entry.plugin_name
           ? `From ${entry.plugin_name}`
-          : BUILT_IN.has(source.provider) ? "Built in" : "Custom",
+          : BUILT_IN.has(source.provider)
+            ? "Built in"
+            : "Custom",
         development: entry.development === true,
         status: statusOf(entry, status),
         signsInWith: signsInWith(entry),

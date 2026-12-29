@@ -23,6 +23,7 @@ pub struct PluginSignInChoice {
     pub name: String,
     pub account: String,
     pub revision: String,
+    pub approval: String,
     pub settings: ConfigValues,
     pub secret_fields: Vec<String>,
 }
@@ -98,6 +99,7 @@ impl Workspace {
             name: source.name.clone(),
             account: account.name.clone(),
             revision: origin.revision().to_string(),
+            approval: plugin.approval_id(),
             settings: origin
                 .settings()
                 .ok_or_else(changed)?
@@ -287,6 +289,7 @@ impl Workspace {
                 name: source.saved.name,
                 account: source.saved.account,
                 revision: source.revision,
+                approval: plugin.approval_id(),
                 settings: source
                     .saved
                     .config

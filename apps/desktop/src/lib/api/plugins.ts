@@ -4,6 +4,7 @@ import type { PluginConnector as ConnectorBinding } from "@/lib/api/bindings/Plu
 import { invoke } from "@/lib/api/bridge-failure";
 import { connectorCallSummarySchema } from "@/lib/api/connector-call";
 import { lazySchema } from "@/lib/api/lazy-schema";
+import { pluginSignInChoiceSchema, type PluginSignInChoice } from "./sources";
 import {
   pluginProgramSchema,
   signInFieldSchema,
@@ -154,6 +155,26 @@ export const pluginsClient = {
       await invoke("share_linear_source_sign_in", {
         sourceId: source.id,
         revision: source.revision,
+      }),
+    );
+  },
+  async programSourceSignIns(
+    connectorId: string,
+  ): Promise<PluginSignInChoice[]> {
+    return z
+      .array(pluginSignInChoiceSchema)
+      .parse(await invoke("list_program_source_sign_ins", { connectorId }));
+  },
+  async shareProgramSourceSignIn(
+    connectorId: string,
+    source: PluginSignInChoice,
+  ) {
+    return connectorSchema.parse(
+      await invoke("share_program_source_sign_in", {
+        connectorId,
+        sourceId: source.id,
+        revision: source.revision,
+        approval: source.approval,
       }),
     );
   },
