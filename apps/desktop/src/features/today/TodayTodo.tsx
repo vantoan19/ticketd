@@ -319,7 +319,7 @@ export function TodayTodo({
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="hidden shrink-0 text-muted-foreground lg:inline-flex"
+                className="hidden shrink-0 lg:inline-flex"
                 disabled={disabled || busy}
                 onClick={() => onSchedule({ date: primaryDay })}
                 aria-label={`Do ${title} tomorrow`}
