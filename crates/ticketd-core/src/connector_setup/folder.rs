@@ -284,7 +284,7 @@ impl Workspace {
                         Ok(current.into_references())
                     })
                     .map_err(|_| ConnectorFailure::Damaged)?
-                    .ok_or_else(|| ConnectorFailure::Changed.into())?
+                    .ok_or(ConnectorFailure::Changed)?
             },
         )?;
         let server = pending

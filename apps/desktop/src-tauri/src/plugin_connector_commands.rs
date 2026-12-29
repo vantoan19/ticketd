@@ -163,7 +163,7 @@ async fn connect_folder_connector(
     let checked = adapter.check_sign_in(pending).await.map_err(|error| {
         let message =
             "Could not connect to the plugin’s server. Check the address and sign-in values.";
-        BridgeFailure::coded(error.bridge_code(), message)
+        BridgeFailure::coded(error.bridge_code(), message.into())
     })?;
     let broker = broker.inner().clone();
     let changes_recovered = changes.0;
