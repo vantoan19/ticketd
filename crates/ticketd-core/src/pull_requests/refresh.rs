@@ -43,7 +43,7 @@ struct ScheduledPresentation {
 }
 
 struct Scope<'a> {
-    cache: cache::Account,
+    cache: cache::AccountRef<'a>,
     github: &'a GithubConnector,
     fingerprint: Fingerprint,
     pin: Option<&'a str>,
@@ -136,30 +136,89 @@ impl GithubPullRequestRefresher {
         let now = self.now();
         let mut changed = false;
         let mut selected = SelectedCredentials::new();
-        for (login, candidates) in groups {
-            let pin = login.as_deref();
-            let Ok((scoped, fingerprint)) = github.pull_request_credential(pin) else {
+        struct ResolvedGroup {
+            login: Option<String>,
+            candidates: BTreeMap<GithubPullRequest, bool>,
+            credential: Option<(GithubConnector, Fingerprint)>,
+        }
+        let resolved: Vec<ResolvedGroup> = if groups.len() <= 1 {
+            groups
+                .into_iter()
+                .map(|(login, candidates)| {
+                    let credential = github.pull_request_credential(login.as_deref()).ok();
+                    ResolvedGroup {
+                        login,
+                        candidates,
+                        credential,
+                    }
+                })
+                .collect()
+        } else {
+            const MAX_WORKERS: usize = 4;
+            let entries: Vec<(Option<String>, BTreeMap<GithubPullRequest, bool>)> =
+                groups.into_iter().collect();
+            let total = entries.len();
+            let workers = total.min(MAX_WORKERS);
+            let queue = Mutex::new(entries.into_iter().enumerate());
+            let slots: Vec<Mutex<Option<ResolvedGroup>>> =
+                (0..total).map(|_| Mutex::new(None)).collect();
+            let run_worker = || {
+                loop {
+                    let next = queue.lock().unwrap_or_else(PoisonError::into_inner).next();
+                    let Some((index, (login, candidates))) = next else {
+                        break;
+                    };
+                    let credential = github.pull_request_credential(login.as_deref()).ok();
+                    *slots[index].lock().unwrap_or_else(PoisonError::into_inner) =
+                        Some(ResolvedGroup {
+                            login,
+                            candidates,
+                            credential,
+                        });
+                }
+            };
+            std::thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(workers.saturating_sub(1));
+                for _ in 1..workers {
+                    handles.push(scope.spawn(run_worker));
+                }
+                run_worker();
+                for handle in handles {
+                    let _ = handle.join();
+                }
+            });
+            slots
+                .into_iter()
+                .filter_map(|slot| slot.into_inner().unwrap_or_else(PoisonError::into_inner))
+                .collect()
+        };
+
+        struct PinRefreshJob {
+            login: Option<String>,
+            scoped: GithubConnector,
+            watches: Vec<(GithubPullRequest, CachedWatch)>,
+        }
+        let mut main_cache: Option<rusqlite::Connection> = None;
+        let mut fingerprint_groups: Vec<(Fingerprint, Vec<PinRefreshJob>)> = Vec::new();
+        let mut fingerprint_index: HashMap<Fingerprint, usize> = HashMap::new();
+        for group in resolved {
+            let Some((scoped, fingerprint)) = group.credential else {
                 continue;
             };
-            selected.insert(login.clone(), fingerprint);
-            if candidates.is_empty() {
+            selected.insert(group.login.clone(), fingerprint);
+            if group.candidates.is_empty() {
                 continue;
             }
-            let scoped = self.with_budget(scoped, fingerprint);
-            let scope = Scope {
-                cache: cache::Account::new(
-                    cache::open(&workspace.connection)?,
-                    workspace_id.clone(),
-                    fingerprint,
-                ),
-                github: &scoped,
-                fingerprint,
-                pin,
-                on_progress,
+            let cache_conn = match &main_cache {
+                Some(conn) => conn,
+                None => main_cache.insert(cache::open(&workspace.connection)?),
             };
+            let pin = group.login.as_deref();
+            let account = cache::AccountRef::new(cache_conn, &workspace_id, fingerprint);
+            let mut cached_by_key = account.get_many(group.candidates.keys(), pin)?;
             let mut due = Vec::new();
-            for (key, foreground) in candidates {
-                let cached = scope.cache.get(&key, pin)?;
+            for (key, foreground) in group.candidates {
+                let cached = cached_by_key.remove(&key).unwrap_or_default();
                 if self.is_due(&cached, foreground, now) {
                     due.push((!foreground, key, cached));
                 }
@@ -167,18 +226,135 @@ impl GithubPullRequestRefresher {
             if due.is_empty() {
                 continue;
             }
-            let gate = self.credential_gate(fingerprint);
-            let _guard = match gate.try_lock() {
-                Ok(guard) => guard,
-                Err(TryLockError::Poisoned(error)) => error.into_inner(),
-                Err(TryLockError::WouldBlock) => continue,
-            };
             due.sort_by_key(|(ordinary, _, cached)| (*ordinary, cached.attempted_at));
-            let mut watches = due
+            let watches = due
                 .into_iter()
                 .map(|(_, key, cached)| (key, cached))
                 .collect::<Vec<_>>();
-            changed |= self.refresh_watches(&scope, &mut watches, Trigger::Scheduled, |_| true)?;
+            let job = PinRefreshJob {
+                login: group.login,
+                scoped: self.with_budget(scoped, fingerprint),
+                watches,
+            };
+            if let Some(&slot) = fingerprint_index.get(&fingerprint) {
+                fingerprint_groups[slot].1.push(job);
+            } else {
+                let slot = fingerprint_groups.len();
+                fingerprint_index.insert(fingerprint, slot);
+                fingerprint_groups.push((fingerprint, vec![job]));
+            }
+        }
+
+        if fingerprint_groups.len() == 1 {
+            if let (Some(cache_conn), Some((fingerprint, jobs))) =
+                (&main_cache, fingerprint_groups.into_iter().next())
+            {
+                for mut job in jobs {
+                    let gate = self.credential_gate(fingerprint);
+                    let _guard = match gate.try_lock() {
+                        Ok(guard) => guard,
+                        Err(TryLockError::Poisoned(error)) => error.into_inner(),
+                        Err(TryLockError::WouldBlock) => continue,
+                    };
+                    let scope = Scope {
+                        cache: cache::AccountRef::new(cache_conn, &workspace_id, fingerprint),
+                        github: &job.scoped,
+                        fingerprint,
+                        pin: job.login.as_deref(),
+                        on_progress,
+                    };
+                    changed |=
+                        self.refresh_watches(&scope, &mut job.watches, Trigger::Scheduled, |_| {
+                            true
+                        })?;
+                }
+            }
+        } else if fingerprint_groups.len() > 1 {
+            const MAX_WORKERS: usize = 4;
+            type GroupResultSlot = Mutex<Option<Result<bool, Error>>>;
+            let cache_path = cache::path(&workspace.connection)?;
+            drop(main_cache);
+            let total = fingerprint_groups.len();
+            let workers = total.min(MAX_WORKERS);
+            let queue = Mutex::new(fingerprint_groups.into_iter().enumerate());
+            let results: Vec<GroupResultSlot> = (0..total).map(|_| Mutex::new(None)).collect();
+            let (progress_tx, progress_rx) = std::sync::mpsc::channel::<()>();
+            std::thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(workers);
+                for _ in 0..workers {
+                    let progress_tx = progress_tx.clone();
+                    let queue = &queue;
+                    let results = &results;
+                    let cache_path = &cache_path;
+                    let workspace_id = &workspace_id;
+                    handles.push(scope.spawn(move || {
+                        let mut worker_cache: Option<rusqlite::Connection> = None;
+                        let notify_progress = || {
+                            let _ = progress_tx.send(());
+                        };
+                        loop {
+                            let next = queue.lock().unwrap_or_else(PoisonError::into_inner).next();
+                            let Some((index, (fingerprint, jobs))) = next else {
+                                break;
+                            };
+                            let outcome = (|| -> Result<bool, Error> {
+                                let cache_conn = match &worker_cache {
+                                    Some(conn) => conn,
+                                    None => worker_cache
+                                        .insert(cache::open_initialized_path(cache_path)?),
+                                };
+                                let mut group_changed = false;
+                                for mut job in jobs {
+                                    let gate = self.credential_gate(fingerprint);
+                                    let _guard = match gate.try_lock() {
+                                        Ok(guard) => guard,
+                                        Err(TryLockError::Poisoned(error)) => error.into_inner(),
+                                        Err(TryLockError::WouldBlock) => continue,
+                                    };
+                                    let pin_scope = Scope {
+                                        cache: cache::AccountRef::new(
+                                            cache_conn,
+                                            workspace_id,
+                                            fingerprint,
+                                        ),
+                                        github: &job.scoped,
+                                        fingerprint,
+                                        pin: job.login.as_deref(),
+                                        on_progress: &notify_progress,
+                                    };
+                                    group_changed |= self.refresh_watches(
+                                        &pin_scope,
+                                        &mut job.watches,
+                                        Trigger::Scheduled,
+                                        |_| true,
+                                    )?;
+                                }
+                                Ok(group_changed)
+                            })();
+                            *results[index]
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner) = Some(outcome);
+                        }
+                    }));
+                }
+                drop(progress_tx);
+                while progress_rx.recv().is_ok() {
+                    on_progress();
+                }
+                for handle in handles {
+                    if handle.join().is_err() {
+                        return Err(Error::Source(SourceError::Protocol(
+                            "A pull request refresh worker stopped unexpectedly.".into(),
+                        )));
+                    }
+                }
+                Ok::<_, Error>(())
+            })?;
+            for slot in results {
+                if let Some(outcome) = slot.into_inner().unwrap_or_else(PoisonError::into_inner) {
+                    changed |= outcome?;
+                }
+            }
         }
         // Compare the deadlines themselves so the same pause only wakes Evidence once.
         let mut controls = self.controls.lock().unwrap_or_else(PoisonError::into_inner);
@@ -307,7 +483,7 @@ type Candidates = BTreeMap<Option<String>, BTreeMap<GithubPullRequest, bool>>;
 
 fn scheduled_links(workspace: &Workspace, foreground: Option<&str>) -> Result<Candidates, Error> {
     workspace.read(|_| {
-        let mut statement = workspace.connection.prepare(
+        let mut statement = workspace.connection.prepare_cached(
             "SELECT e.value, login.login, t.reference, t.status IN (?2, ?3, ?4)
                FROM evidence e JOIN tickets t ON t.id = e.ticket_id
                LEFT JOIN github_project_logins login ON login.project_id = t.project_id AND login.host = ?1
@@ -406,19 +582,20 @@ impl GithubPullRequestRefresher {
         let cache = cache::open(&workspace.connection)?;
         let workspace_id = embedded_attachments::workspace_id(&workspace.connection)?;
         let scope = Scope {
-            cache: cache::Account::new(cache, workspace_id, fingerprint),
+            cache: cache::AccountRef::new(&cache, &workspace_id, fingerprint),
             github: &scoped,
             fingerprint,
             pin,
             on_progress,
         };
+        let mut cached_by_key = scope.cache.get_many(&keys, pin)?;
         let mut watches = keys
             .into_iter()
             .map(|key| {
-                let cached = scope.cache.get(&key, pin)?;
-                Ok((key, cached))
+                let cached = cached_by_key.remove(&key).unwrap_or_default();
+                (key, cached)
             })
-            .collect::<Result<Vec<_>, Error>>()?;
+            .collect::<Vec<_>>();
 
         let needs_check = |cached: &CachedWatch| match read {
             GithubPullRequestRead::Cached => false,
@@ -460,9 +637,12 @@ impl GithubPullRequestRefresher {
         let plan = scope.cache.plan_attempt()?;
         let state = scope.cache.credential_state()?;
         let mut hold = state.retry_at.filter(|retry| *retry > started);
+        let mut latest_by_key = scope
+            .cache
+            .get_many(watches.iter().map(|(key, _)| key), scope.pin)?;
         let mut needed = Vec::new();
         for (index, (key, cached)) in watches.iter_mut().enumerate() {
-            let latest = scope.cache.get(key, scope.pin)?;
+            let latest = latest_by_key.remove(key).unwrap_or_default();
             // A request queued while this PR was being read shares the completed
             // attempt, even when it asked for a manual refresh.
             if cached.attempt_order == latest.attempt_order

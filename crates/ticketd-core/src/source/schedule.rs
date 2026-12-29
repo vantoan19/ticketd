@@ -18,7 +18,7 @@
 
 use std::{
     borrow::BorrowMut,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Condvar, Mutex, MutexGuard},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -481,6 +481,14 @@ impl RefreshCoordinator {
         let due = result
             .as_ref()
             .map_or(fallback, |run| run.connections.as_slice());
+        let interrupted: Option<HashSet<&str>> = result.as_ref().ok().map(|run| {
+            run.report
+                .failures
+                .iter()
+                .filter(|failure| failure.interrupts())
+                .filter_map(|failure| failure.connection_id.as_deref())
+                .collect()
+        });
         let now = self.clock.now_secs();
         let mut state = self.lock();
         for id in due {
@@ -496,11 +504,9 @@ impl RefreshCoordinator {
             schedule.seen_through_millis = schedule
                 .seen_through_millis
                 .max(Some(started_at.saturating_mul(1000)));
-            let failed = result.as_ref().map_or(true, |run| {
-                run.report.failures.iter().any(|failure| {
-                    failure.connection_id.as_deref() == Some(id) && failure.interrupts()
-                })
-            });
+            let failed = interrupted
+                .as_ref()
+                .is_none_or(|set| set.contains(id.as_str()));
             // The next tick reads the authoritative tracker hold from SQLite.
             let wait = self
                 .policy

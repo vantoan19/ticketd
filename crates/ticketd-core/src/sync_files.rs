@@ -556,20 +556,18 @@ impl<'a> GuideSelection<'a> {
 
 /// An absent or ordinary Document cannot currently satisfy a guide choice.
 pub(crate) fn workflow_guide_trashed(c: &Connection, id: &str) -> Result<Option<bool>, Error> {
-    Ok(c.query_row(
-        "SELECT trashed FROM documents WHERE id = ?1 AND role = 'workflow_guide'",
-        [id],
-        |row| row.get(0),
+    Ok(
+        c.prepare_cached(
+            "SELECT trashed FROM documents WHERE id = ?1 AND role = 'workflow_guide'",
+        )?
+        .query_row([id], |row| row.get(0))
+        .optional()?,
     )
-    .optional()?)
 }
 
 fn read_guide_selection(c: &Connection) -> Result<Option<String>, Error> {
-    Ok(
-        c.query_row(READ_GUIDE_SELECTION, [instructions::SETTINGS_ID], |row| {
-            row.get(0)
-        })?,
-    )
+    Ok(c.prepare_cached(READ_GUIDE_SELECTION)?
+        .query_row([instructions::SETTINGS_ID], |row| row.get(0))?)
 }
 const ARTIFACT: &[Field] = &[
     ("title", Type::Name, true),
@@ -1152,23 +1150,28 @@ impl Relation {
             ),
             None => Default::default(),
         };
+        let mut delete_stmt = None;
         for gone in current.difference(wanted) {
-            c.execute(
-                &format!(
+            let statement = match &mut delete_stmt {
+                Some(statement) => statement,
+                None => delete_stmt.insert(c.prepare_cached(&format!(
                     "DELETE FROM {} WHERE {}=?1 AND {}=?2{and_fixed}",
                     self.table, self.owner, self.member
-                ),
-                params![id, gone],
-            )?;
+                ))?),
+            };
+            statement.execute(params![id, gone])?;
         }
+        drop(delete_stmt);
+        let mut insert_stmt = None;
         for new in wanted.difference(&current) {
-            c.execute(
-                &format!(
+            let statement = match &mut insert_stmt {
+                Some(statement) => statement,
+                None => insert_stmt.insert(c.prepare_cached(&format!(
                     "INSERT INTO {} ({}, {}{column}) VALUES (?1, ?2{value})",
                     self.table, self.owner, self.member
-                ),
-                params![id, new],
-            )?;
+                ))?),
+            };
+            statement.execute(params![id, new])?;
         }
         Ok(())
     }
@@ -2637,16 +2640,19 @@ pub(crate) fn write_source(c: &Connection, record: &SyncRecord) -> Result<(), Er
     let id = &record.id;
     let field = |name| text(&record.fields, name);
     let Some(provider) = field("source_provider") else {
-        c.execute("DELETE FROM source_sync WHERE ticket_id = ?1", [id])?;
-        c.execute("DELETE FROM external_ownership WHERE ticket_id = ?1", [id])?;
-        c.execute("DELETE FROM external_identities WHERE ticket_id = ?1", [id])?;
+        c.prepare_cached("DELETE FROM source_sync WHERE ticket_id = ?1")?
+            .execute([id])?;
+        c.prepare_cached("DELETE FROM external_ownership WHERE ticket_id = ?1")?
+            .execute([id])?;
+        c.prepare_cached("DELETE FROM external_identities WHERE ticket_id = ?1")?
+            .execute([id])?;
         return Ok(());
     };
     let repository = field("source_locator")
         .zip(field("source_url"))
         .and_then(|(locator, url)| source::repository_from_saved_issue(provider, locator, url));
     // A changed location invalidates the connector's last repository observation.
-    c.execute(
+    c.prepare_cached(
         "INSERT INTO external_identities (ticket_id, provider, external_id, locator, display, url, origin, linked_at, partition, repository)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT(ticket_id) DO UPDATE SET provider = excluded.provider, external_id = excluded.external_id,
@@ -2655,29 +2661,54 @@ pub(crate) fn write_source(c: &Connection, record: &SyncRecord) -> Result<(), Er
              WHEN external_identities.provider = excluded.provider AND external_identities.external_id = excluded.external_id
                   AND external_identities.locator = excluded.locator AND external_identities.url = excluded.url
              THEN COALESCE(external_identities.repository, excluded.repository) ELSE excluded.repository END",
-        params![id, provider, field("source_external_id"), field("source_locator"), field("source_display"),
-            field("source_url"), field("source_origin"), field("source_linked_at"), field("source_partition"), repository],
-    )?;
-    c.execute(
+    )?.execute(params![
+        id,
+        provider,
+        field("source_external_id"),
+        field("source_locator"),
+        field("source_display"),
+        field("source_url"),
+        field("source_origin"),
+        field("source_linked_at"),
+        field("source_partition"),
+        repository
+    ])?;
+    c.prepare_cached(
         "INSERT INTO external_ownership (ticket_id, authority, changed_at) VALUES (?1, ?2, ?3)
          ON CONFLICT(ticket_id) DO UPDATE SET authority = excluded.authority, changed_at = excluded.changed_at",
-        params![id, field("source_authority"), field("source_authority_changed_at")],
-    )?;
-    c.execute(
+    )?.execute(params![
+        id,
+        field("source_authority"),
+        field("source_authority_changed_at")
+    ])?;
+    c.prepare_cached(
         "INSERT INTO source_sync (ticket_id, state_category, state_name, external_updated_at) VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT(ticket_id) DO UPDATE SET state_category = excluded.state_category,
          state_name = excluded.state_name, external_updated_at = excluded.external_updated_at",
-        params![id, field("source_state_category"), field("source_state_name"), field("source_updated_at").unwrap_or("")],
-    )?;
+    )?.execute(params![
+        id,
+        field("source_state_category"),
+        field("source_state_name"),
+        field("source_updated_at").unwrap_or("")
+    ])?;
     Ok(())
 }
 
 fn read_record(c: &Connection, kind: SyncKind, id: &str) -> Result<Option<SyncRecord>, Error> {
+    read_record_with_vocab(c, kind, id, None)
+}
+
+fn read_record_with_vocab(
+    c: &Connection,
+    kind: SyncKind,
+    id: &str,
+    vocab: Option<&ticket_tags::TagVocabulary>,
+) -> Result<Option<SyncRecord>, Error> {
     if ticket_tags::is_vocabulary(kind) {
         return ticket_tags::read(c, kind, id);
     }
     if kind == SyncKind::AttachmentTags {
-        return ticket_tags::read_attachment(c, id);
+        return ticket_tags::read_attachment_with_vocab(c, id, vocab);
     }
     if kind == SyncKind::Artifact {
         return crate::sync::artifacts::read(c, id);
@@ -2693,7 +2724,7 @@ fn read_record(c: &Connection, kind: SyncKind, id: &str) -> Result<Option<SyncRe
         }
         redact_worktree_paths(&mut record.parts)?;
         if ticket_tags::collection(record.kind).is_some() {
-            ticket_tags::read_assignments(c, record)?;
+            ticket_tags::read_assignments_with_vocab(c, record, vocab)?;
         }
     }
     Ok(record)
@@ -3192,22 +3223,18 @@ fn read_record_inner(
     // The columns stored as JSON are written for a reader.
     match kind {
         SyncKind::ProjectField => {
-            let stored: String = c.query_row(
-                "SELECT types FROM project_fields WHERE id = ?1",
-                [id],
-                |row| row.get(0),
-            )?;
+            let stored: String = c
+                .prepare_cached("SELECT types FROM project_fields WHERE id = ?1")?
+                .query_row([id], |row| row.get(0))?;
             let types: BTreeSet<String> = serde_json::from_str(&stored)?;
             if !types.is_empty() {
                 fields.insert("types".into(), SyncValue::Set(types));
             }
         }
         SyncKind::AgentMemory => {
-            let stored: String = c.query_row(
-                "SELECT alternatives FROM agent_memories WHERE id = ?1",
-                [id],
-                |row| row.get(0),
-            )?;
+            let stored: String = c
+                .prepare_cached("SELECT alternatives FROM agent_memories WHERE id = ?1")?
+                .query_row([id], |row| row.get(0))?;
             let alternatives: BTreeSet<String> = serde_json::from_str(&stored)
                 .map_err(|error| Error::SyncFile(error.to_string()))?;
             if !alternatives.is_empty() {
@@ -3526,6 +3553,8 @@ struct Apply<'a> {
     status_origin: Option<&'a str>,
     missing: Vec<MissingTarget>,
     deferred_link_targets: Option<&'a mut HashSet<String>>,
+    vocab: Option<&'a ticket_tags::TagVocabulary>,
+    known_new: bool,
 }
 
 impl Apply<'_> {
@@ -3627,19 +3656,21 @@ impl Apply<'_> {
                 (None, _) => "inherit",
                 _ => "none",
             };
-            self.c.execute(
-                "UPDATE projects SET workflow_guide_mode = ?2, workflow_guide_id = ?3,
-                                     trashed_workflow_guide_id = ?4 WHERE id = ?1
-                 AND (workflow_guide_mode IS NOT ?2 OR workflow_guide_id IS NOT ?3
-                      OR trashed_workflow_guide_id IS NOT ?4)",
-                params![self.record.id, mode, active_id, trashed_id],
-            )?;
+            self.c
+                .prepare_cached(
+                    "UPDATE projects SET workflow_guide_mode = ?2, workflow_guide_id = ?3,
+                                         trashed_workflow_guide_id = ?4 WHERE id = ?1
+                     AND (workflow_guide_mode IS NOT ?2 OR workflow_guide_id IS NOT ?3
+                          OR trashed_workflow_guide_id IS NOT ?4)",
+                )?
+                .execute(params![self.record.id, mode, active_id, trashed_id])?;
         } else {
-            self.c.execute(
-                "UPDATE workspace_instructions SET active_guide_id = ?2, trashed_guide_id = ?3
-                 WHERE id = ?1 AND (active_guide_id IS NOT ?2 OR trashed_guide_id IS NOT ?3)",
-                params![self.record.id, active_id, trashed_id],
-            )?;
+            self.c
+                .prepare_cached(
+                    "UPDATE workspace_instructions SET active_guide_id = ?2, trashed_guide_id = ?3
+                     WHERE id = ?1 AND (active_guide_id IS NOT ?2 OR trashed_guide_id IS NOT ?3)",
+                )?
+                .execute(params![self.record.id, active_id, trashed_id])?;
         }
         Ok(())
     }
@@ -3650,52 +3681,51 @@ impl Apply<'_> {
             SyncKind::Artifact => {}
             SyncKind::Project => {
                 // The checkout folder is device-local and is chosen on each device.
-                c.execute(
-                    "INSERT INTO projects (id, name, path) VALUES (?1, ?2, '')",
-                    params![id, text(fields, "name")],
-                )?;
+                c.prepare_cached("INSERT INTO projects (id, name, path) VALUES (?1, ?2, '')")?
+                    .execute(params![id, text(fields, "name")])?;
             }
             SyncKind::Document => {
-                c.execute(
-                    "INSERT INTO entities (id, kind) VALUES (?1, 'document')",
-                    [id],
-                )?;
-                c.execute(
+                c.prepare_cached("INSERT INTO entities (id, kind) VALUES (?1, 'document')")?
+                    .execute([id])?;
+                c.prepare_cached(
                     "INSERT INTO documents (id, body, created_at) VALUES (?1, '', ?2)",
-                    params![id, text(fields, "created_at")],
-                )?;
+                )?
+                .execute(params![id, text(fields, "created_at")])?;
             }
             SyncKind::WorkspaceInstructions => {
                 // The singleton is installed by the Workspace migration.
                 return Err(rusqlite::Error::QueryReturnedNoRows.into());
             }
             SyncKind::Board => {
-                c.execute(
-                    "INSERT INTO boards (id, name, created_at) VALUES (?1, ?2, ?3)",
-                    params![id, text(fields, "name"), text(fields, "created_at")],
-                )?;
+                c.prepare_cached("INSERT INTO boards (id, name, created_at) VALUES (?1, ?2, ?3)")?
+                    .execute(params![
+                        id,
+                        text(fields, "name"),
+                        text(fields, "created_at")
+                    ])?;
             }
             // Every other field is written next. A board that has not arrived yet is
             // only named here, so the note waits for it and is not lost.
             SyncKind::Note => {
-                c.execute(
+                c.prepare_cached(
                     "INSERT INTO notes (id, board_id, body, x, y, width, created_at) VALUES (?1, ?2, '', 0, 0, ?3, ?4)",
-                    params![id, text(fields, "board"), crate::NOTE_WIDTH, text(fields, "created_at")],
-                )?;
+                )?
+                .execute(params![
+                    id,
+                    text(fields, "board"),
+                    crate::NOTE_WIDTH,
+                    text(fields, "created_at")
+                ])?;
             }
             SyncKind::Plan => {
-                c.execute(
-                    "INSERT INTO plans (id, name) VALUES (?1, ?2)",
-                    params![id, text(fields, "name")],
-                )?;
+                c.prepare_cached("INSERT INTO plans (id, name) VALUES (?1, ?2)")?
+                    .execute(params![id, text(fields, "name")])?;
             }
             SyncKind::Ticket => {
                 let reference = text(fields, "ref");
-                if c.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM tickets WHERE reference = ?1)",
-                    [reference],
-                    |row| row.get(0),
-                )? {
+                if c.prepare_cached("SELECT EXISTS(SELECT 1 FROM tickets WHERE reference = ?1)")?
+                    .query_row([reference], |row| row.get(0))?
+                {
                     return Err(bad(format!(
                         "reference {} already belongs to another ticket in this Workspace",
                         reference.unwrap_or_default()
@@ -3703,53 +3733,53 @@ impl Apply<'_> {
                 }
                 // The file carries the reference its own device issued; this device's
                 // counter is not used.
-                c.execute(
+                c.prepare_cached(
                     "INSERT INTO tickets (id, reference, title, status) VALUES (?1, ?2, ?3, 'Todo')",
-                    params![id, reference, text(fields, "title")],
-                )?;
+                )?
+                .execute(params![id, reference, text(fields, "title")])?;
             }
             SyncKind::AutomationAgent => {
                 // Every field differs from these or is written next.
-                c.execute(
+                c.prepare_cached(
                     "INSERT INTO automation_agents (id, name, harness, instructions, read_files, edit_files, run_commands, allowed_commands, use_web, turn_limit, time_limit_minutes) VALUES (?1, '', ?2, '', 0, 0, 0, '[]', 0, ?3, ?4)",
-                    params![
-                        id,
-                        text(fields, "harness"),
-                        count(fields, "turn_limit"),
-                        count(fields, "time_limit_minutes")
-                    ],
-                )?;
+                )?
+                .execute(params![
+                    id,
+                    text(fields, "harness"),
+                    count(fields, "turn_limit"),
+                    count(fields, "time_limit_minutes")
+                ])?;
             }
             SyncKind::Automation => crate::automations::create_arrived(c, id)?,
             SyncKind::ProjectStatus => {
-                c.execute(
+                c.prepare_cached(
                     "INSERT INTO project_statuses (id, project_id, name, kind, color, position)
                      VALUES (?1, '', ?2, ?3, ?4, 0)",
-                    params![
-                        id,
-                        text(fields, "name"),
-                        text(fields, "status_kind"),
-                        text(fields, "color")
-                    ],
-                )?;
+                )?
+                .execute(params![
+                    id,
+                    text(fields, "name"),
+                    text(fields, "status_kind"),
+                    text(fields, "color")
+                ])?;
             }
             SyncKind::TicketField => {
-                c.execute(
-                    "INSERT INTO ticket_fields (id, name, type) VALUES (?1, ?2, ?3)",
-                    params![id, text(fields, "name"), text(fields, "type")],
-                )?;
+                c.prepare_cached("INSERT INTO ticket_fields (id, name, type) VALUES (?1, ?2, ?3)")?
+                    .execute(params![id, text(fields, "name"), text(fields, "type")])?;
             }
             SyncKind::TicketFieldOption => {
-                c.execute(
+                c.prepare_cached(
                     "INSERT INTO ticket_field_options (id, field_id, name) VALUES (?1, ?2, ?3)",
-                    params![id, text(fields, "field"), text(fields, "name")],
-                )?;
+                )?
+                .execute(params![
+                    id,
+                    text(fields, "field"),
+                    text(fields, "name")
+                ])?;
             }
             SyncKind::ProjectField => {
-                c.execute(
-                    "INSERT INTO project_fields (id, field_id) VALUES (?1, ?2)",
-                    params![id, text(fields, "field")],
-                )?;
+                c.prepare_cached("INSERT INTO project_fields (id, field_id) VALUES (?1, ?2)")?
+                    .execute(params![id, text(fields, "field")])?;
             }
             SyncKind::AgentMemory => {
                 return Err(bad("this record kind must be applied as a whole"));
@@ -3757,10 +3787,14 @@ impl Apply<'_> {
             // No foreign key names the source: a discussion that arrives first is
             // held, unlisted, until its own record does.
             SyncKind::Discussion => {
-                c.execute(
+                c.prepare_cached(
                     "INSERT INTO discussions (id, source_kind, source_id) VALUES (?1, ?2, ?3)",
-                    params![id, text(fields, "source_kind"), text(fields, "source")],
-                )?;
+                )?
+                .execute(params![
+                    id,
+                    text(fields, "source_kind"),
+                    text(fields, "source")
+                ])?;
             }
             SyncKind::TicketTagLayout
             | SyncKind::TicketTagAppearance
@@ -3790,11 +3824,10 @@ impl Apply<'_> {
         let (c, record) = (self.c, self.record);
         let (id, fields) = (record.id.as_str(), &record.fields);
         let (old_project, old_kind, old_status): (Option<String>, String, Option<String>) = c
-            .query_row(
+            .prepare_cached(
                 "SELECT project_id, status, project_status_id FROM tickets WHERE id = ?1",
-                [id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )?;
+            )?
+            .query_row([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
         let project = self
             .target("project", "projects")?
             .unwrap_or_else(|| old_project.clone());
@@ -3814,10 +3847,10 @@ impl Apply<'_> {
             return Ok(());
         }
         let shown = statuses::of_ticket(c, id)?.1;
-        c.execute(
+        c.prepare_cached(
             "UPDATE tickets SET project_id = ?2, status = ?3, project_status_id = ?4 WHERE id = ?1",
-            params![id, project, new_kind, status],
-        )?;
+        )?
+        .execute(params![id, project, new_kind, status])?;
         if old_kind != new_kind && (!created || self.status_origin.is_some()) {
             // A review decision on this device is tied to one status history row.
             history::insert_sync_snapshot(c, id, &old_kind, new_kind, self.status_origin)?;
@@ -3945,27 +3978,27 @@ impl Apply<'_> {
             | (SyncKind::Project, PROJECT_GUIDE_FIELD) => self.write_guide(field, value)?,
             (SyncKind::Document, "summary") => {
                 let summary = value.and_then(crate::documents::one_line_summary);
-                c.execute(
-                    &format!("UPDATE documents SET summary = ?2, updated_at = {NOW} WHERE id = ?1"),
-                    params![id, summary],
-                )?;
+                c.prepare_cached(&format!(
+                    "UPDATE documents SET summary = ?2, updated_at = {NOW} WHERE id = ?1"
+                ))?
+                .execute(params![id, summary])?;
             }
             (SyncKind::Document, "title" | "body") => {
                 // The time of the last content change is this device's own, and it
                 // tells an open editor that the Document moved under it.
-                c.execute(
-                    &format!("UPDATE documents SET {field} = ?2, updated_at = {NOW} WHERE id = ?1"),
-                    params![id, value],
-                )?;
+                c.prepare_cached(&format!(
+                    "UPDATE documents SET {field} = ?2, updated_at = {NOW} WHERE id = ?1"
+                ))?
+                .execute(params![id, value])?;
             }
             (SyncKind::Note, "body") => {
                 let body = value.unwrap_or("");
                 // Words from another desktop are no Chat's of this one.
-                c.execute(
+                c.prepare_cached(
                     "UPDATE note_chat_origins SET current = 0
                      WHERE note_id = ?1 AND (SELECT body FROM notes WHERE id = ?1) IS NOT ?2",
-                    params![id, body],
-                )?;
+                )?
+                .execute(params![id, body])?;
                 put(c, table, field, id, &body)?;
                 // A picture that has not arrived must not make the note unreadable.
                 crate::embedded_attachments::index_external(c, id, body)?;
@@ -4089,10 +4122,11 @@ impl Apply<'_> {
             }
             (SyncKind::Ticket, "parent") => match self.target(field, "tickets")? {
                 Some(Some(parent)) => {
-                    c.execute("INSERT INTO ticket_parents (child_id, parent_id) VALUES (?1, ?2) ON CONFLICT(child_id) DO UPDATE SET parent_id = excluded.parent_id", params![id, parent])?;
+                    c.prepare_cached("INSERT INTO ticket_parents (child_id, parent_id) VALUES (?1, ?2) ON CONFLICT(child_id) DO UPDATE SET parent_id = excluded.parent_id")?.execute(params![id, parent])?;
                 }
                 Some(None) => {
-                    c.execute("DELETE FROM ticket_parents WHERE child_id = ?1", [id])?;
+                    c.prepare_cached("DELETE FROM ticket_parents WHERE child_id = ?1")?
+                        .execute([id])?;
                 }
                 None => {}
             },
@@ -4101,33 +4135,32 @@ impl Apply<'_> {
                 "duplicate_of" | "duplicate_restore" | DUPLICATE_RESTORE_PROJECT_STATUS,
             ) => match self.target("duplicate_of", "tickets")? {
                 Some(Some(canonical)) => {
-                    c.execute("INSERT INTO duplicate_tickets (source_id, canonical_id, restore_status, restore_project_status_id) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(source_id) DO UPDATE SET canonical_id = excluded.canonical_id, restore_status = excluded.restore_status, restore_project_status_id = excluded.restore_project_status_id", params![id, canonical, text(fields, "duplicate_restore"), text(fields, DUPLICATE_RESTORE_PROJECT_STATUS)])?;
+                    c.prepare_cached("INSERT INTO duplicate_tickets (source_id, canonical_id, restore_status, restore_project_status_id) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(source_id) DO UPDATE SET canonical_id = excluded.canonical_id, restore_status = excluded.restore_status, restore_project_status_id = excluded.restore_project_status_id")?.execute(params![id, canonical, text(fields, "duplicate_restore"), text(fields, DUPLICATE_RESTORE_PROJECT_STATUS)])?;
                 }
                 Some(None) => {
-                    c.execute("DELETE FROM duplicate_tickets WHERE source_id = ?1", [id])?;
+                    c.prepare_cached("DELETE FROM duplicate_tickets WHERE source_id = ?1")?
+                        .execute([id])?;
                 }
                 None => {}
             },
             (SyncKind::Ticket, "following") => {
-                c.execute(
-                    if flag {
-                        "INSERT OR IGNORE INTO ticket_follows (ticket_id, person) VALUES (?1, ?2)"
-                    } else {
-                        "DELETE FROM ticket_follows WHERE ticket_id = ?1 AND person = ?2"
-                    },
-                    params![id, LOCAL_PERSON],
-                )?;
+                c.prepare_cached(if flag {
+                    "INSERT OR IGNORE INTO ticket_follows (ticket_id, person) VALUES (?1, ?2)"
+                } else {
+                    "DELETE FROM ticket_follows WHERE ticket_id = ?1 AND person = ?2"
+                })?
+                .execute(params![id, LOCAL_PERSON])?;
             }
             (SyncKind::Ticket, "reminder") => match value {
                 // A changed time is a new occurrence, as when it is set on this device.
                 Some(due) => {
-                    c.execute("INSERT INTO ticket_reminders (person, ticket_id, due_at, delivered) VALUES (?2, ?1, ?3, 0) ON CONFLICT(person, ticket_id) DO UPDATE SET due_at = excluded.due_at, delivered = 0", params![id, LOCAL_PERSON, due])?;
+                    c.prepare_cached("INSERT INTO ticket_reminders (person, ticket_id, due_at, delivered) VALUES (?2, ?1, ?3, 0) ON CONFLICT(person, ticket_id) DO UPDATE SET due_at = excluded.due_at, delivered = 0")?.execute(params![id, LOCAL_PERSON, due])?;
                 }
                 None => {
-                    c.execute(
+                    c.prepare_cached(
                         "DELETE FROM ticket_reminders WHERE ticket_id = ?1 AND person = ?2",
-                        params![id, LOCAL_PERSON],
-                    )?;
+                    )?
+                    .execute(params![id, LOCAL_PERSON])?;
                 }
             },
             (SyncKind::Ticket, "source_provider_name" | "source_provider_icon_svg") => {}
@@ -4152,16 +4185,19 @@ impl Apply<'_> {
         }
         let mut statement = self
             .c
-            .prepare("SELECT blocker_id FROM dependencies WHERE dependent_id = ?1")?;
+            .prepare_cached("SELECT blocker_id FROM dependencies WHERE dependent_id = ?1")?;
         let blockers = statement
             .query_map([&self.record.id], |row| row.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?;
-        for blocker in blockers {
-            let time = times.get(blocker.as_str()).copied().unwrap_or("");
-            self.c.execute(
+        drop(statement);
+        if !blockers.is_empty() {
+            let mut update = self.c.prepare_cached(
                 "UPDATE dependencies SET created_at = ?3 WHERE dependent_id = ?1 AND blocker_id = ?2 AND created_at IS NOT ?3",
-                params![self.record.id, blocker, time],
             )?;
+            for blocker in blockers {
+                let time = times.get(blocker.as_str()).copied().unwrap_or("");
+                update.execute(params![self.record.id, blocker, time])?;
+            }
         }
         Ok(())
     }
@@ -4171,11 +4207,8 @@ impl Apply<'_> {
         let of_plan = self.record.kind == SyncKind::Plan;
         let (table, column) = part_table(self.record.kind, part.kind);
         let owner: Option<String> = c
-            .query_row(
-                &format!("SELECT {column} FROM {table} WHERE id = ?1"),
-                [&part.id],
-                |row| row.get(0),
-            )
+            .prepare_cached(&format!("SELECT {column} FROM {table} WHERE id = ?1"))?
+            .query_row([&part.id], |row| row.get(0))
             .optional()?;
         if owner.is_some_and(|owner| owner != *owner_id) {
             return Err(bad(format!(
@@ -4205,8 +4238,8 @@ impl Apply<'_> {
                     document => document,
                 };
                 let brief = field("body").unwrap_or("");
-                c.execute(&format!("INSERT INTO {table} (id, {column}, brief, reported_at, updated_at, editing_agent, supporting_document_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(id) DO UPDATE SET brief = excluded.brief, reported_at = excluded.reported_at, updated_at = excluded.updated_at, editing_agent = excluded.editing_agent, supporting_document_id = excluded.supporting_document_id"),
-                    params![part.id, owner_id, brief, field("reported_at"), field("updated_at"), field("agent"), document])?;
+                c.prepare_cached(&format!("INSERT INTO {table} (id, {column}, brief, reported_at, updated_at, editing_agent, supporting_document_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(id) DO UPDATE SET brief = excluded.brief, reported_at = excluded.reported_at, updated_at = excluded.updated_at, editing_agent = excluded.editing_agent, supporting_document_id = excluded.supporting_document_id"))?
+                    .execute(params![part.id, owner_id, brief, field("reported_at"), field("updated_at"), field("agent"), document])?;
                 if of_plan {
                     // Plan updates mention no tickets; only the files they embed are indexed.
                     crate::embedded_attachments::index_external(c, &part.id, brief)?;
@@ -4221,11 +4254,9 @@ impl Apply<'_> {
                     .filter(|part| text(&part.fields, "kind") == Some("worktree"))
                     .map(|part| -> Result<_, Error> {
                         let mut snapshot = evidence_snapshot(part)?;
-                        snapshot.value = c.query_row(
-                            &format!("SELECT value FROM {table} WHERE id = ?1"),
-                            [&part.id],
-                            |row| row.get(0),
-                        )?;
+                        snapshot.value = c
+                            .prepare_cached(&format!("SELECT value FROM {table} WHERE id = ?1"))?
+                            .query_row([&part.id], |row| row.get(0))?;
                         Ok(snapshot)
                     })
                     .transpose()?;
@@ -4260,34 +4291,33 @@ impl Apply<'_> {
                         version.value.clone_from(&local.value);
                     }
                 }
-                c.execute(&format!("INSERT INTO {table} (id, {column}, kind, name, value, created_at, updated_at, editing_agent, versions) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, name = excluded.name, value = excluded.value, created_at = excluded.created_at, updated_at = excluded.updated_at, editing_agent = excluded.editing_agent, versions = excluded.versions"),
-                    params![part.id, owner_id, field("kind"), field("name"), local_value.or(value), field("created_at"), field("updated_at"), field("agent"), serde_json::to_string(&versions)?])?;
+                c.prepare_cached(&format!("INSERT INTO {table} (id, {column}, kind, name, value, created_at, updated_at, editing_agent, versions) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, name = excluded.name, value = excluded.value, created_at = excluded.created_at, updated_at = excluded.updated_at, editing_agent = excluded.editing_agent, versions = excluded.versions"))?
+                    .execute(params![part.id, owner_id, field("kind"), field("name"), local_value.or(value), field("created_at"), field("updated_at"), field("agent"), serde_json::to_string(&versions)?])?;
             }
             SyncPartKind::Comment => {
                 // Parents are linked once every comment of the file is in.
-                c.execute("INSERT INTO discussion_entries (id, discussion_id, kind, body, editing_agent, created_at, updated_at) VALUES (?1, ?2, COALESCE(?3, 'comment'), ?4, ?5, ?6, ?7) ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, body = excluded.body, editing_agent = excluded.editing_agent, created_at = excluded.created_at, updated_at = excluded.updated_at",
-                    params![part.id, owner_id, field("kind"), field("body"), field("agent"), field("created_at"), field("updated_at")])?;
+                c.prepare_cached("INSERT INTO discussion_entries (id, discussion_id, kind, body, editing_agent, created_at, updated_at) VALUES (?1, ?2, COALESCE(?3, 'comment'), ?4, ?5, ?6, ?7) ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, body = excluded.body, editing_agent = excluded.editing_agent, created_at = excluded.created_at, updated_at = excluded.updated_at")?
+                    .execute(params![part.id, owner_id, field("kind"), field("body"), field("agent"), field("created_at"), field("updated_at")])?;
             }
             SyncPartKind::Outcome => {
                 // Neither the target nor the source need be here yet. The desktop that
                 // confirmed an implementation keeps the path behind the folder's name.
                 let folder: Option<String> = c
-                    .query_row(
+                    .prepare_cached(
                         "SELECT target_id FROM discussion_outcomes WHERE id = ?1 AND kind = 'implementation'",
-                        [field("action")],
-                        |row| row.get(0),
-                    )
+                    )?
+                    .query_row([field("action")], |row| row.get(0))
                     .optional()?;
                 let target = field("target");
                 let folder = folder.filter(|folder| Some(folder_name(folder).as_str()) == target);
                 let target = folder.as_deref().or(target);
-                c.execute("INSERT INTO discussion_outcomes (id, discussion_id, kind, target_id, quote, editing_agent, created_at, revision, partial) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, target_id = excluded.target_id, quote = excluded.quote, editing_agent = excluded.editing_agent, created_at = excluded.created_at, revision = excluded.revision, partial = excluded.partial WHERE discussion_id = excluded.discussion_id",
-                    params![field("action"), owner_id, field("kind"), target, field("body").filter(|quote| !quote.is_empty()), field("agent"), field("created_at"), field("revision"), matches!(part.fields.get("partial"), Some(SyncValue::Flag(true)))])?;
+                c.prepare_cached("INSERT INTO discussion_outcomes (id, discussion_id, kind, target_id, quote, editing_agent, created_at, revision, partial) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, target_id = excluded.target_id, quote = excluded.quote, editing_agent = excluded.editing_agent, created_at = excluded.created_at, revision = excluded.revision, partial = excluded.partial WHERE discussion_id = excluded.discussion_id")?
+                    .execute(params![field("action"), owner_id, field("kind"), target, field("body").filter(|quote| !quote.is_empty()), field("agent"), field("created_at"), field("revision"), matches!(part.fields.get("partial"), Some(SyncValue::Flag(true)))])?;
             }
             SyncPartKind::PlanEvent => {
                 // Applying sync records no event of its own; this is another desktop's.
-                c.execute("INSERT INTO plan_events (id, plan_id, kind, from_value, to_value, evidence_kind, occurred_at, editing_agent) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, from_value = excluded.from_value, to_value = excluded.to_value, evidence_kind = excluded.evidence_kind, occurred_at = excluded.occurred_at, editing_agent = excluded.editing_agent",
-                    params![part.id, owner_id, field("kind"), field("from"), field("to"), field("evidence_kind"), field("occurred_at"), field("agent")])?;
+                c.prepare_cached("INSERT INTO plan_events (id, plan_id, kind, from_value, to_value, evidence_kind, occurred_at, editing_agent) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, from_value = excluded.from_value, to_value = excluded.to_value, evidence_kind = excluded.evidence_kind, occurred_at = excluded.occurred_at, editing_agent = excluded.editing_agent")?
+                    .execute(params![part.id, owner_id, field("kind"), field("from"), field("to"), field("evidence_kind"), field("occurred_at"), field("agent")])?;
             }
         }
         Ok(())
@@ -4360,13 +4390,18 @@ impl Apply<'_> {
 
     fn run(&mut self) -> Result<(), Error> {
         let (c, record) = (self.c, self.record);
-        let (current, created) = match read_record(c, record.kind, &record.id)? {
+        let existing = if self.known_new {
+            None
+        } else {
+            read_record_with_vocab(c, record.kind, &record.id, self.vocab)?
+        };
+        let (current, created) = match existing {
             Some(current) => (current, false),
             None => {
                 self.create()?;
                 let created = match self.stub_record() {
                     Some(stub) => stub,
-                    None => read_record(c, record.kind, &record.id)?
+                    None => read_record_with_vocab(c, record.kind, &record.id, self.vocab)?
                         .ok_or(rusqlite::Error::QueryReturnedNoRows)?,
                 };
                 (created, true)
@@ -4483,8 +4518,16 @@ impl Apply<'_> {
             }
         }
         if let Some(collection) = ticket_tags::collection(record.kind) {
-            let assignments = ticket_tags::assignments(c, record, collection, &mut self.missing)?;
-            if let Some(tags) = relation(record.kind, "tags") {
+            let assignments = ticket_tags::assignments_with_vocab(
+                c,
+                record,
+                collection,
+                &mut self.missing,
+                self.vocab,
+            )?;
+            if !(created && assignments.is_empty())
+                && let Some(tags) = relation(record.kind, "tags")
+            {
                 tags.replace(c, &record.id, &assignments)?;
             }
         }
@@ -4496,11 +4539,10 @@ impl Apply<'_> {
             // Check the final owner, after resolving any concurrent role claim.
             // The demoted Document keeps its text and ordinary title.
             let title = c
-                .query_row(
-                    "SELECT title FROM documents WHERE id = ?1 AND role = ?2",
-                    params![record.id, role.as_str()],
-                    |row| row.get::<_, Option<String>>(0),
-                )
+                .prepare_cached("SELECT title FROM documents WHERE id = ?1 AND role = ?2")?
+                .query_row(params![record.id, role.as_str()], |row| {
+                    row.get::<_, Option<String>>(0)
+                })
                 .optional()?;
             if let Some(title) = title {
                 role.validate_title(title.as_deref())?;
@@ -4541,7 +4583,8 @@ impl Apply<'_> {
                 && !record.parts.iter().any(|part| part.id == gone.id)
             {
                 let (table, _) = part_table(record.kind, gone.kind);
-                c.execute(&format!("DELETE FROM {table} WHERE id = ?1"), [&gone.id])?;
+                c.prepare_cached(&format!("DELETE FROM {table} WHERE id = ?1"))?
+                    .execute([&gone.id])?;
             }
         }
         for part in &record.parts {
@@ -4552,10 +4595,10 @@ impl Apply<'_> {
         }
         for part in &record.parts {
             if part.kind == SyncPartKind::Comment {
-                c.execute(
+                c.prepare_cached(
                     "UPDATE discussion_entries SET parent_id = ?2 WHERE id = ?1 AND parent_id IS NOT ?2",
-                    params![part.id, text(&part.fields, "parent")],
-                )?;
+                )?
+                .execute(params![part.id, text(&part.fields, "parent")])?;
             }
         }
         if created {
@@ -4742,7 +4785,9 @@ impl Workspace {
             // A removed Artifact's record still travels.
             query.push_str(" UNION SELECT artifact_id FROM artifact_retired");
         }
-        let mut statement = self.connection.prepare(&format!("{query} ORDER BY id"))?;
+        let mut statement = self
+            .connection
+            .prepare_cached(&format!("{query} ORDER BY id"))?;
         Ok(statement
             .query_map([], |row| row.get(0))?
             .collect::<Result<_, _>>()?)
@@ -4881,22 +4926,13 @@ impl Workspace {
     /// the record as it is, bypassing Inbox delivery and the rules for edits made on this
     /// device (Trash, archived Plans and Projects, external ownership, dependency loops).
     pub fn apply_sync_record(&mut self, record: &SyncRecord) -> Result<Vec<MissingTarget>, Error> {
-        self.apply_sync_record_with_status_origin(record, None)
+        self.apply_sync_record_with_context(record, ApplyContext::default())
     }
 
-    pub(crate) fn apply_sync_record_with_status_origin(
+    pub(crate) fn apply_sync_record_with_context(
         &mut self,
         record: &SyncRecord,
-        status_origin: Option<&str>,
-    ) -> Result<Vec<MissingTarget>, Error> {
-        self.apply_sync_record_with_status_origin_and_defer(record, status_origin, None)
-    }
-
-    pub(crate) fn apply_sync_record_with_status_origin_and_defer(
-        &mut self,
-        record: &SyncRecord,
-        status_origin: Option<&str>,
-        deferred_link_targets: Option<&mut HashSet<String>>,
+        ctx: ApplyContext<'_>,
     ) -> Result<Vec<MissingTarget>, Error> {
         record.validate()?;
         record.validate_agent_command_policy()?;
@@ -4936,11 +4972,12 @@ impl Workspace {
                     }]);
                 }
                 let mut missing = Vec::new();
-                let assignments = ticket_tags::assignments(
+                let assignments = ticket_tags::assignments_with_vocab(
                     transaction,
                     record,
                     crate::TagCollection::Files,
                     &mut missing,
+                    ctx.vocab,
                 )?;
                 if let Some(tags) = relation(record.kind, "tags") {
                     tags.replace(transaction, &record.id, &assignments)?;
@@ -4950,15 +4987,26 @@ impl Workspace {
             let mut apply = Apply {
                 c: transaction,
                 record,
-                status_origin,
+                status_origin: ctx.status_origin,
                 missing: Vec::new(),
-                deferred_link_targets,
+                deferred_link_targets: ctx.deferred_link_targets,
+                vocab: ctx.vocab,
+                known_new: ctx.known_new,
             };
             apply.run()?;
             let missing = apply.missing;
             Ok(missing)
         })
     }
+}
+
+/// Optional per-batch context for [`Workspace::apply_sync_record_with_context`].
+#[derive(Default)]
+pub(crate) struct ApplyContext<'a> {
+    pub(crate) status_origin: Option<&'a str>,
+    pub(crate) deferred_link_targets: Option<&'a mut HashSet<String>>,
+    pub(crate) vocab: Option<&'a ticket_tags::TagVocabulary>,
+    pub(crate) known_new: bool,
 }
 
 /// One record as its sync file's fields, or `None` when the Workspace does not hold it.
@@ -4969,6 +5017,15 @@ pub(crate) fn find_record(
     id: &str,
 ) -> Result<Option<SyncRecord>, Error> {
     read_record(connection, kind, id)
+}
+
+pub(crate) fn find_record_with_vocab(
+    connection: &Connection,
+    kind: SyncKind,
+    id: &str,
+    vocab: Option<&ticket_tags::TagVocabulary>,
+) -> Result<Option<SyncRecord>, Error> {
+    read_record_with_vocab(connection, kind, id, vocab)
 }
 
 #[cfg(test)]

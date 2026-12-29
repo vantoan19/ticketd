@@ -1635,35 +1635,66 @@ impl Workspace {
             gathered_slots.into_iter().flatten().collect();
         engine.check_refresh_canceled()?;
         let report = self.in_write_scope(|workspace| {
-            let mut report = RefreshReport {
-                imported: Vec::new(),
-                updated: Vec::new(),
-                unchanged: 0,
+            let connection = &workspace.connection;
+            let descriptions = super::cached_descriptions(
+                connection,
+                gathered.iter().flat_map(|(_, batch)| {
+                    batch
+                        .issues
+                        .iter()
+                        .map(|issue| issue.reference.identity.provider.as_str())
+                }),
+            )?;
+            let mut ctx = RefreshApplyContext {
+                connection,
+                routes: RefreshRoutes::new(connection),
+                tracked_identities: tracked
+                    .iter()
+                    .map(|ticket| (ticket.provider.as_str(), ticket.external_id.as_str()))
+                    .collect(),
+                by_reference: tracked
+                    .iter()
+                    .map(|ticket| (ticket.reference.as_str(), ticket))
+                    .collect(),
+                unverified_github: preload_unverified_github_identities(connection)?,
+                descriptions,
+                own_actor: crate::events::actor(connection)?,
+                applied: Applied {
+                    cache: RefreshWriteCache::load(connection)?,
+                    ..Applied::default()
+                },
+                pending_discovery: HashMap::new(),
                 failures: Vec::new(),
-                refreshed_at: started.clone(),
             };
-            let mut recorded = HashSet::new();
             for (source, batch) in gathered {
                 engine.check_refresh_canceled()?;
-                let (batch, batch_recorded) = workspace.apply_refresh(
+                apply_refresh_batch(
+                    &mut ctx,
                     engine,
                     batch,
                     attempt,
-                    &tracked,
                     source.map(|source| source.saved.id.as_str()),
                     &transfers,
                 )?;
-                report.imported.extend(batch.imported);
-                report.updated.extend(batch.updated);
-                report.unchanged = report.unchanged.saturating_add(batch.unchanged);
-                report.failures.extend(batch.failures);
-                recorded.extend(batch_recorded);
             }
-            for ticket_id in recorded {
-                record_attempt_seq(&workspace.connection, &ticket_id, attempt.seq)?;
+            apply_discovery_membership(&mut ctx, attempt)?;
+            let RefreshApplyContext {
+                connection,
+                applied,
+                failures,
+                ..
+            } = ctx;
+            for ticket_id in applied.recorded {
+                record_attempt_seq(connection, &ticket_id, attempt.seq)?;
             }
             engine.check_refresh_canceled()?;
-            Ok(report)
+            Ok(RefreshReport {
+                imported: applied.imported,
+                updated: applied.updated,
+                unchanged: applied.unchanged,
+                failures,
+                refreshed_at: started.clone(),
+            })
         })?;
         Ok(RefreshRun {
             report,
@@ -2968,499 +2999,562 @@ fn issue_can_refresh_preloaded(
         == source_id)
 }
 
-impl Workspace {
-    fn apply_refresh(
-        &mut self,
-        engine: &Engine,
-        mut gathered: Gathered,
-        attempt: RefreshAttempt<'_>,
-        tracked: &[Tracked],
-        source_id: Option<&str>,
-        transfers: &RefreshTransfers,
-    ) -> Result<(RefreshReport, HashSet<String>), Error> {
-        let now = attempt.started_at;
-        let tracked_identities: HashSet<_> = tracked
-            .iter()
-            .map(|ticket| (ticket.provider.as_str(), ticket.external_id.as_str()))
-            .collect();
-        crate::write_scope::run(&self.connection, |transaction| {
-            // Configuration can change while the connector is on the network.
-            // Re-read it under the same write lock as the results: old discovery
-            // cannot import new tickets or describe the rules saved afterwards.
-            let mut replaced = HashSet::new();
-            for (provider, checked) in &gathered.configurations {
-                let current = source_id
-                    .map(|id| super::configured_source(transaction, id))
-                    .transpose()?
-                    .flatten();
-                if current.as_ref().map(|source| &source.revision)
-                    != checked.as_ref().map(|check| &check.revision)
-                {
-                    replaced.insert(provider.clone());
-                    continue;
-                }
-                if let (Some(current), Some(verified)) = (
-                    current,
-                    checked.as_ref().and_then(|check| check.verified.as_ref()),
-                ) {
-                    if let Err(error) =
-                        super::record_verified_account(transaction, &current, &verified.connection)
-                    {
-                        let source = match error {
-                            Error::Source(
-                                source @ (SourceError::Unauthenticated(_)
-                                | SourceError::InvalidConfiguration(_)),
-                            ) => source,
-                            error => return Err(error),
-                        };
-                        let failure = failure_of(&source);
-                        if let Some(run) = gathered
-                            .runs
-                            .iter_mut()
-                            .find(|run| &run.provider == provider)
-                        {
-                            run.failure = Some(failure.clone());
-                            freshness::record_run(transaction, run, &HashSet::new(), attempt)?;
-                        }
-                        return Ok((
-                            RefreshReport {
-                                imported: Vec::new(),
-                                updated: Vec::new(),
-                                unchanged: 0,
-                                failures: vec![RefreshFailure {
-                                    scope: FailureScope::Source,
-                                    provider: provider.clone(),
-                                    connection_id: source_id.map(str::to_owned),
-                                    reference: None,
-                                    code: failure.code,
-                                    message: failure.message,
-                                    retry_after_secs: None,
-                                }],
-                                refreshed_at: now.to_owned(),
-                            },
-                            HashSet::new(),
-                        ));
-                    }
-                    if configured_storage::is_internal_job(&current.saved.id) {
-                        continue;
-                    }
-                    let derived = &verified.derived;
-                    let changed = configured_storage::save_derived_check(
-                        transaction,
-                        &current.saved.id,
-                        derived,
-                        now,
-                        &verified.connection.account,
-                    )?;
-                    if !super::same_discovery(&current.derived, derived) {
-                        if changed != 0 {
-                            super::clear_discovery_matches(transaction, &current)?;
-                        } else {
-                            // A newer check already established different discovery rules.
-                            replaced.insert(provider.clone());
-                        }
-                    }
-                }
-            }
-            let mut routes = RefreshRoutes::new(transaction);
-            let (mut preloaded, mut preloaded_existing) =
-                preload_apply_identities(transaction, &gathered.issues)?;
-            let unverified_github = preload_unverified_github_identities(transaction)?;
-            let mut consumed_existing: HashSet<(String, String)> = HashSet::new();
-            let descriptions = super::cached_descriptions(
-                transaction,
-                gathered
-                    .issues
-                    .iter()
-                    .map(|issue| issue.reference.identity.provider.as_str()),
-            )?;
-            let mut applied = Applied {
-                cache: RefreshWriteCache::load(transaction)?,
-                ..Applied::default()
-            };
-            // Workspace events: what a source brings in is logged with actor `sync`, and a
-            // first import logs nothing. That is every issue new to this Workspace that
-            // comes from a part of its source no run has read
-            // yet under the discovery rules it is read with now: the backlog of a new
-            // source, of a repository added to one, or shown by a loosened filter is not
-            // news. An issue that arrives in the same refresh as such a change cannot be
-            // told from that backlog and is silent too. A part counts as read once a
-            // successful run read it, so a first read
-            // that fails partway, or that skips a repository it cannot see, stays silent
-            // for it the next time too. Changes to tickets already here, and issues that
-            // arrive in a part already read, log as `sync`. The write scope folds the
-            // events of an imported ticket into its one `ticket.created`.
-            let own_actor = crate::events::actor(transaction)?;
-            let mut current_actor = own_actor;
-            let mut read_before: HashMap<String, HashSet<String>> = HashMap::new();
-            for provider in gathered
-                .issues
-                .iter()
-                .map(|issue| &issue.reference.identity.provider)
-                .chain(gathered.runs.iter().map(|run| &run.provider))
+type DiscoveryBySource = HashMap<Option<String>, (Option<String>, HashSet<String>)>;
+
+struct RefreshApplyContext<'a> {
+    connection: &'a Connection,
+    routes: RefreshRoutes<'a>,
+    tracked_identities: HashSet<(&'a str, &'a str)>,
+    by_reference: HashMap<&'a str, &'a Tracked>,
+    unverified_github: HashMap<String, String>,
+    descriptions: HashMap<String, std::borrow::Cow<'static, super::SourceDescription>>,
+    own_actor: Option<crate::events::Acting>,
+    applied: Applied,
+    pending_discovery: HashMap<String, DiscoveryBySource>,
+    failures: Vec<RefreshFailure>,
+}
+
+fn apply_refresh_batch(
+    ctx: &mut RefreshApplyContext<'_>,
+    engine: &Engine,
+    mut gathered: Gathered,
+    attempt: RefreshAttempt<'_>,
+    source_id: Option<&str>,
+    transfers: &RefreshTransfers,
+) -> Result<(), Error> {
+    let transaction = ctx.connection;
+    let now = attempt.started_at;
+    // Configuration can change while the connector is on the network.
+    // Re-read it under the same write lock as the results: old discovery
+    // cannot import new tickets or describe the rules saved afterwards.
+    let mut replaced = HashSet::new();
+    let mut routes_stale = false;
+    for (provider, checked) in &gathered.configurations {
+        let current = source_id
+            .map(|id| super::configured_source(transaction, id))
+            .transpose()?
+            .flatten();
+        if current.as_ref().map(|source| &source.revision)
+            != checked.as_ref().map(|check| &check.revision)
+        {
+            replaced.insert(provider.clone());
+            continue;
+        }
+        if let (Some(current), Some(verified)) = (
+            current,
+            checked.as_ref().and_then(|check| check.verified.as_ref()),
+        ) {
+            if let Err(error) =
+                super::record_verified_account(transaction, &current, &verified.connection)
             {
-                if !read_before.contains_key(provider.as_str()) {
-                    let read = freshness::read_partitions(
-                        transaction,
-                        source_id.unwrap_or(provider),
-                        gathered.imported_partitions.get(provider),
-                    )?;
-                    read_before.insert(provider.clone(), read);
-                }
-            }
-            let mut stale_membership = HashSet::new();
-            for issue in &gathered.issues {
-                let key = (
-                    issue.reference.identity.provider.clone(),
-                    issue.reference.identity.id.clone(),
-                );
-                if transfers.retired.contains(&key) {
-                    stale_membership.insert(key.0.clone());
-                    continue;
-                }
-                let replaced_config = replaced.contains(&key.0);
-                let (issue, followed_transfer) = if let Some(transfer) =
-                    gathered.transfers.get(&key)
-                {
-                    let claimed = transfers
-                        .origins_by_destination
-                        .get(&key)
-                        .map_or(&[][..], Vec::as_slice);
-                    if !replaced_config
-                        && apply_transfer(
-                            transaction,
-                            claimed,
-                            issue,
-                            now,
-                            source_id,
-                            &mut gathered.failures,
-                        )?
-                    {
-                        for origin in claimed {
-                            routes.clear_removed(&origin.ticket_id);
-                        }
-                        preloaded.remove(&key);
-                        preloaded_existing.remove(&key);
-                        (issue, true)
-                    } else if let Some(independent) = &transfer.independent
-                        && let Some(owner) =
-                            ticket_for_identity(transaction, &independent.reference.identity)?
-                        && transfer
-                            .origins
-                            .iter()
-                            .all(|origin| origin.ticket_id != owner)
-                    {
-                        (independent, false)
-                    } else {
-                        stale_membership.insert(key.0.clone());
-                        continue;
-                    }
-                } else {
-                    let already_tracked =
-                        tracked_identities.contains(&(key.0.as_str(), key.1.as_str()));
-                    if (already_tracked
-                        || replaced_config
-                        || transfers.origins_by_destination.contains_key(&key))
-                        && !preloaded.contains_key(&key)
-                    {
-                        if already_tracked || transfers.origins_by_destination.contains_key(&key) {
-                            stale_membership.insert(key.0.clone());
-                        }
-                        continue;
-                    }
-                    (issue, false)
+                let source = match error {
+                    Error::Source(
+                        source @ (SourceError::Unauthenticated(_)
+                        | SourceError::InvalidConfiguration(_)),
+                    ) => source,
+                    error => return Err(error),
                 };
-                let preloaded_entry = if followed_transfer {
-                    None
-                } else {
-                    preloaded.get(&key)
-                };
-                // The transfer write has already verified the old route. Its
-                // new identity and its new location must be applied together.
-                if !followed_transfer
-                    && !issue_can_refresh_preloaded(
-                        &mut routes,
-                        issue,
-                        preloaded_entry,
-                        &gathered.partitions,
-                        source_id,
-                        replaced_config,
-                        None,
-                    )?
+                let failure = failure_of(&source);
+                if let Some(run) = gathered
+                    .runs
+                    .iter_mut()
+                    .find(|run| &run.provider == provider)
                 {
-                    continue;
+                    run.failure = Some(failure.clone());
+                    freshness::record_run(transaction, run, &HashSet::new(), attempt)?;
                 }
-                if !followed_transfer
-                    && preloaded_entry.is_none()
-                    && provider_refresh::hold_unverified_identity(
-                        transaction,
-                        issue,
-                        gathered.partitions.get(&key),
-                        &mut gathered.runs,
-                        &mut gathered.failures,
-                        &unverified_github,
-                    )?
-                {
-                    continue;
-                }
-                // Only discovery brings in an issue that is not here yet.
-                let first_import = !followed_transfer
-                    && preloaded_entry.is_none()
-                    && gathered.partitions.get(&key).is_some_and(|part| {
-                        !read_before
-                            .get(key.0.as_str())
-                            .is_some_and(|read| read.contains(part))
-                    });
-                let target_actor = Some(if first_import {
-                    crate::events::Acting::Silent
-                } else {
-                    crate::events::Acting::Sync
-                });
-                if current_actor != target_actor {
-                    crate::events::set_actor(transaction, target_actor)?;
-                    current_actor = target_actor;
-                }
-                let presentation = descriptions.get(key.0.as_str()).map(|description| {
-                    (
-                        description.descriptor.name.as_str(),
-                        description.presentation.icon_svg.as_deref(),
-                    )
-                });
-                let issue_key = (
-                    issue.reference.identity.provider.clone(),
-                    issue.reference.identity.id.clone(),
-                );
-                let first_visit = consumed_existing.insert(issue_key.clone());
-                let existing = if followed_transfer || issue_key != key || !first_visit {
-                    load_existing(transaction, &issue.reference.identity)?
-                } else {
-                    preloaded_existing.remove(&issue_key)
-                };
-                let accepted = apply_issue(
-                    transaction,
-                    engine,
-                    IssueApply {
-                        issue,
-                        existing,
-                        read: gathered.conversations.get(&key),
-                        presentation,
-                    },
-                    attempt,
-                    &mut applied,
-                )?;
-                if let Some(source_id) = source_id
-                    && !replaced_config
-                    && gathered.partitions.contains_key(&key)
-                    && let Some(ticket_id) = &accepted
-                {
-                    super::bind_ticket(transaction, ticket_id, source_id)?;
-                    routes.clear_removed(ticket_id);
-                }
-                if let Some(ticket_id) = accepted
-                    && !preloaded.contains_key(&key)
-                {
-                    preloaded.insert(
-                        key,
-                        PreloadedIdentity {
-                            ticket_id,
-                            url: issue.url.clone(),
-                            partition: Some(issue.reference.partition.clone()),
-                            affinity: source_id
-                                .filter(|id| !configured_storage::is_internal_job(id))
-                                .map(str::to_owned),
-                            authority: Some("external".into()),
-                            conversation_updated_at: None,
-                        },
-                    );
-                }
-            }
-            if current_actor != own_actor {
-                crate::events::set_actor(transaction, own_actor)?;
-            }
-            for DiscoveryMembership {
-                provider,
-                site,
-                seen,
-            } in &gathered.discovery
-            {
-                if replaced.contains(provider) || stale_membership.contains(provider) {
-                    continue;
-                }
-                let mut statement = transaction.prepare_cached(
-                    "SELECT i.ticket_id, i.external_id, i.locator, i.partition, s.discovery_matches \
-                     FROM external_identities i \
-                     JOIN external_ownership o ON o.ticket_id = i.ticket_id \
-                     JOIN source_sync s ON s.ticket_id = i.ticket_id \
-                     WHERE i.provider = ?1 AND o.authority = 'external'",
-                )?;
-                let identities = statement
-                    .query_map([provider], |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, String>(1)?,
-                            row.get::<_, String>(2)?,
-                            row.get::<_, Option<String>>(3)?,
-                            row.get::<_, Option<bool>>(4)?,
-                        ))
-                    })?
-                    .collect::<Result<Vec<_>, _>>()?;
-                for (id, external_id, locator, part, current_matches) in identities {
-                    let matches = seen.contains(&external_id);
-                    if current_matches == Some(matches) {
-                        continue;
-                    }
-                    if !provider_refresh::discovery_can_update(
-                        provider,
-                        site.as_deref(),
-                        &external_id,
-                    ) {
-                        continue;
-                    }
-                    let part = part
-                        .or_else(|| {
-                            super::legacy_reference_partition(provider, &external_id, &locator)
-                        })
-                        .unwrap_or_default();
-                    if routes.selected(&id, provider, &part)?.as_deref() != source_id {
-                        continue;
-                    }
-                    if !attempt_permitted(transaction, &id, attempt)? {
-                        continue;
-                    }
-                    transaction
-                        .prepare_cached(
-                            "UPDATE source_sync SET discovery_matches = ?2 \
-                             WHERE ticket_id = ?1 AND discovery_matches IS NOT ?2",
-                        )?
-                        .execute(params![id, matches])?;
-                }
-            }
-            let by_reference: HashMap<&str, &Tracked> =
-                tracked.iter().map(|t| (t.reference.as_str(), t)).collect();
-            let mut failures = Vec::new();
-            for found in &gathered.failures {
-                if replaced.contains(&found.provider) {
-                    continue;
-                }
-                let ticket = found.reference.as_deref().and_then(|r| by_reference.get(r));
-                if let Some(ticket) = ticket
-                    && found.scope != FailureScope::Partition
-                {
-                    if let Some(identity) = &found.conversation_of
-                        && ticket_for_identity(transaction, identity)?.as_deref()
-                            != Some(ticket.ticket_id.as_str())
-                    {
-                        continue;
-                    }
-                    if found.conversation_of.is_none()
-                        && ticket_for_identity(
-                            transaction,
-                            &ExternalIdentity {
-                                provider: ticket.provider.clone(),
-                                id: ticket.external_id.clone(),
-                            },
-                        )?
-                        .as_deref()
-                            != Some(ticket.ticket_id.as_str())
-                    {
-                        // A transfer or a host reconciliation made this observation stale.
-                        continue;
-                    }
-                    if routes
-                        .selected(&ticket.ticket_id, &ticket.provider, &ticket.partition)?
-                        .as_deref()
-                        != source_id
-                    {
-                        continue;
-                    }
-                    match found.scope {
-                        FailureScope::Conversation => {
-                            if attempt_permitted(transaction, &ticket.ticket_id, attempt)? {
-                                transaction.execute(
-                                    "UPDATE source_sync SET conversation_error_code = ?2, conversation_error_message = ?3 \
-                                     WHERE ticket_id = ?1 \
-                                     AND EXISTS (SELECT 1 FROM external_ownership WHERE ticket_id = ?1 AND authority = 'external')",
-                                    params![ticket.ticket_id, found.failure.code, found.failure.message],
-                                )?;
-                            }
-                        }
-                        FailureScope::Ticket | FailureScope::Source => {
-                            // Truthful freshness: the attempt and its error are recorded,
-                            // the last successful refresh and saved content are not touched.
-                            // An attempt older than the newest recorded observation records nothing.
-                            if attempt_permitted(transaction, &ticket.ticket_id, attempt)? {
-                                if FailureCode::parse(&found.failure.code)
-                                    .is_some_and(FailureCode::is_unavailable)
-                                {
-                                    let first: bool = transaction.query_row(
-                                        "SELECT failing_since IS NULL \
-                                         AND EXISTS (SELECT 1 FROM external_ownership WHERE ticket_id = ?1 AND authority = 'external') \
-                                         FROM source_sync WHERE ticket_id = ?1",
-                                        params![ticket.ticket_id],
-                                        |row| row.get(0),
-                                    )?;
-                                    if first {
-                                        history::record(
-                                            transaction,
-                                            &ticket.ticket_id,
-                                            "source_unavailable",
-                                            "",
-                                            &found.failure.code,
-                                            Some(&found.provider),
-                                        )?;
-                                    }
-                                }
-                                let updated = transaction.execute(
-                                    "UPDATE source_sync SET last_attempt_at = ?2, last_error_code = ?3, last_error_message = ?4, \
-                                     failing_since = COALESCE(failing_since, ?2) WHERE ticket_id = ?1 \
-                                     AND EXISTS (SELECT 1 FROM external_ownership WHERE ticket_id = ?1 AND authority = 'external')",
-                                    params![ticket.ticket_id, now, found.failure.code, found.failure.message],
-                                )?;
-                                if updated != 0 {
-                                    applied.recorded.insert(ticket.ticket_id.clone());
-                                }
-                            }
-                        }
-                        FailureScope::Partition => {}
-                    }
-                }
-                failures.push(RefreshFailure {
-                    provider: found.provider.clone(),
+                ctx.failures.push(RefreshFailure {
+                    scope: FailureScope::Source,
+                    provider: provider.clone(),
                     connection_id: source_id.map(str::to_owned),
-                    reference: found.reference.clone(),
-                    code: found.failure.code.clone(),
-                    message: found.failure.message.clone(),
-                    retry_after_secs: (found.failure.code == FailureCode::RateLimited.as_str())
-                        .then(|| gathered.retry_limit.as_ref().map(|hold| hold.seconds))
-                        .flatten(),
-                    scope: found.scope,
+                    reference: None,
+                    code: failure.code,
+                    message: failure.message,
+                    retry_after_secs: None,
                 });
+                return Ok(());
             }
-            for run in &gathered.runs {
-                if replaced.contains(&run.provider) {
+            if configured_storage::is_internal_job(&current.saved.id) {
+                continue;
+            }
+            let derived = &verified.derived;
+            let changed = configured_storage::save_derived_check(
+                transaction,
+                &current.saved.id,
+                derived,
+                now,
+                &verified.connection.account,
+            )?;
+            if changed != 0 {
+                routes_stale = true;
+            }
+            if !super::same_discovery(&current.derived, derived) {
+                if changed != 0 {
+                    super::clear_discovery_matches(transaction, &current)?;
+                } else {
+                    // A newer check already established different discovery rules.
+                    replaced.insert(provider.clone());
+                }
+            }
+        }
+    }
+    if routes_stale {
+        ctx.routes = RefreshRoutes::new(transaction);
+    }
+    let (mut preloaded, mut preloaded_existing) =
+        preload_apply_identities(transaction, &gathered.issues)?;
+    let mut consumed_existing: HashSet<(String, String)> = HashSet::new();
+    // Workspace events: what a source brings in is logged with actor `sync`, and a
+    // first import logs nothing. That is every issue new to this Workspace that
+    // comes from a part of its source no run has read
+    // yet under the discovery rules it is read with now: the backlog of a new
+    // source, of a repository added to one, or shown by a loosened filter is not
+    // news. An issue that arrives in the same refresh as such a change cannot be
+    // told from that backlog and is silent too. A part counts as read once a
+    // successful run read it, so a first read
+    // that fails partway, or that skips a repository it cannot see, stays silent
+    // for it the next time too. Changes to tickets already here, and issues that
+    // arrive in a part already read, log as `sync`. The write scope folds the
+    // events of an imported ticket into its one `ticket.created`.
+    let own_actor = ctx.own_actor;
+    let mut current_actor = own_actor;
+    let mut read_before: HashMap<String, HashSet<String>> = HashMap::new();
+    for provider in gathered
+        .issues
+        .iter()
+        .map(|issue| &issue.reference.identity.provider)
+        .chain(gathered.runs.iter().map(|run| &run.provider))
+    {
+        if !read_before.contains_key(provider.as_str()) {
+            let read = freshness::read_partitions(
+                transaction,
+                source_id.unwrap_or(provider),
+                gathered.imported_partitions.get(provider),
+            )?;
+            read_before.insert(provider.clone(), read);
+        }
+    }
+    let mut stale_membership = HashSet::new();
+    for issue in &gathered.issues {
+        let key = (
+            issue.reference.identity.provider.clone(),
+            issue.reference.identity.id.clone(),
+        );
+        if transfers.retired.contains(&key) {
+            stale_membership.insert(key.0.clone());
+            continue;
+        }
+        let replaced_config = replaced.contains(&key.0);
+        let (issue, followed_transfer) = if let Some(transfer) = gathered.transfers.get(&key) {
+            let claimed = transfers
+                .origins_by_destination
+                .get(&key)
+                .map_or(&[][..], Vec::as_slice);
+            if !replaced_config
+                && apply_transfer(
+                    transaction,
+                    claimed,
+                    issue,
+                    now,
+                    source_id,
+                    &mut gathered.failures,
+                )?
+            {
+                for origin in claimed {
+                    ctx.routes.clear_removed(&origin.ticket_id);
+                }
+                preloaded.remove(&key);
+                preloaded_existing.remove(&key);
+                ctx.unverified_github = preload_unverified_github_identities(transaction)?;
+                (issue, true)
+            } else if let Some(independent) = &transfer.independent
+                && let Some(owner) =
+                    ticket_for_identity(transaction, &independent.reference.identity)?
+                && transfer
+                    .origins
+                    .iter()
+                    .all(|origin| origin.ticket_id != owner)
+            {
+                (independent, false)
+            } else {
+                stale_membership.insert(key.0.clone());
+                continue;
+            }
+        } else {
+            let already_tracked = ctx
+                .tracked_identities
+                .contains(&(key.0.as_str(), key.1.as_str()));
+            if (already_tracked
+                || replaced_config
+                || transfers.origins_by_destination.contains_key(&key))
+                && !preloaded.contains_key(&key)
+            {
+                if already_tracked || transfers.origins_by_destination.contains_key(&key) {
+                    stale_membership.insert(key.0.clone());
+                }
+                continue;
+            }
+            (issue, false)
+        };
+        let preloaded_entry = if followed_transfer {
+            None
+        } else {
+            preloaded.get(&key)
+        };
+        // The transfer write has already verified the old route. Its
+        // new identity and its new location must be applied together.
+        if !followed_transfer
+            && !issue_can_refresh_preloaded(
+                &mut ctx.routes,
+                issue,
+                preloaded_entry,
+                &gathered.partitions,
+                source_id,
+                replaced_config,
+                None,
+            )?
+        {
+            continue;
+        }
+        if !followed_transfer
+            && preloaded_entry.is_none()
+            && provider_refresh::hold_unverified_identity(
+                transaction,
+                issue,
+                gathered.partitions.get(&key),
+                &mut gathered.runs,
+                &mut gathered.failures,
+                &ctx.unverified_github,
+            )?
+        {
+            continue;
+        }
+        // Only discovery brings in an issue that is not here yet.
+        let first_import = !followed_transfer
+            && preloaded_entry.is_none()
+            && gathered.partitions.get(&key).is_some_and(|part| {
+                !read_before
+                    .get(key.0.as_str())
+                    .is_some_and(|read| read.contains(part))
+            });
+        let target_actor = Some(if first_import {
+            crate::events::Acting::Silent
+        } else {
+            crate::events::Acting::Sync
+        });
+        if current_actor != target_actor {
+            crate::events::set_actor(transaction, target_actor)?;
+            current_actor = target_actor;
+        }
+        let presentation = ctx.descriptions.get(key.0.as_str()).map(|description| {
+            (
+                description.descriptor.name.as_str(),
+                description.presentation.icon_svg.as_deref(),
+            )
+        });
+        let issue_key = (
+            issue.reference.identity.provider.clone(),
+            issue.reference.identity.id.clone(),
+        );
+        let first_visit = consumed_existing.insert(issue_key.clone());
+        let existing = if followed_transfer || issue_key != key || !first_visit {
+            load_existing(transaction, &issue.reference.identity)?
+        } else {
+            preloaded_existing.remove(&issue_key)
+        };
+        let accepted = apply_issue(
+            transaction,
+            engine,
+            IssueApply {
+                issue,
+                existing,
+                read: gathered.conversations.get(&key),
+                presentation,
+            },
+            attempt,
+            &mut ctx.applied,
+        )?;
+        if let Some(source_id) = source_id
+            && !replaced_config
+            && gathered.partitions.contains_key(&key)
+            && let Some(ticket_id) = &accepted
+        {
+            super::bind_ticket(transaction, ticket_id, source_id)?;
+            ctx.routes.clear_removed(ticket_id);
+        }
+        if let Some(ticket_id) = accepted
+            && !preloaded.contains_key(&key)
+        {
+            preloaded.insert(
+                key,
+                PreloadedIdentity {
+                    ticket_id,
+                    url: issue.url.clone(),
+                    partition: Some(issue.reference.partition.clone()),
+                    affinity: source_id
+                        .filter(|id| !configured_storage::is_internal_job(id))
+                        .map(str::to_owned),
+                    authority: Some("external".into()),
+                    conversation_updated_at: None,
+                },
+            );
+        }
+    }
+    if current_actor != own_actor {
+        crate::events::set_actor(transaction, own_actor)?;
+    }
+    for DiscoveryMembership {
+        provider,
+        site,
+        seen,
+    } in gathered.discovery
+    {
+        if replaced.contains(&provider) || stale_membership.contains(&provider) {
+            continue;
+        }
+        ctx.pending_discovery
+            .entry(provider)
+            .or_default()
+            .insert(source_id.map(str::to_owned), (site, seen));
+    }
+    for found in &gathered.failures {
+        if replaced.contains(&found.provider) {
+            continue;
+        }
+        let ticket = found
+            .reference
+            .as_deref()
+            .and_then(|r| ctx.by_reference.get(r));
+        if let Some(ticket) = ticket
+            && found.scope != FailureScope::Partition
+        {
+            if let Some(identity) = &found.conversation_of
+                && ticket_for_identity(transaction, identity)?.as_deref()
+                    != Some(ticket.ticket_id.as_str())
+            {
+                continue;
+            }
+            if found.conversation_of.is_none()
+                && ticket_for_identity(
+                    transaction,
+                    &ExternalIdentity {
+                        provider: ticket.provider.clone(),
+                        id: ticket.external_id.clone(),
+                    },
+                )?
+                .as_deref()
+                    != Some(ticket.ticket_id.as_str())
+            {
+                // A transfer or a host reconciliation made this observation stale.
+                continue;
+            }
+            if ctx
+                .routes
+                .selected(&ticket.ticket_id, &ticket.provider, &ticket.partition)?
+                .as_deref()
+                != source_id
+            {
+                continue;
+            }
+            match found.scope {
+                FailureScope::Conversation => {
+                    if attempt_permitted(transaction, &ticket.ticket_id, attempt)? {
+                        transaction
+                            .prepare_cached(
+                                "UPDATE source_sync SET conversation_error_code = ?2, conversation_error_message = ?3 \
+                                 WHERE ticket_id = ?1 \
+                                 AND EXISTS (SELECT 1 FROM external_ownership WHERE ticket_id = ?1 AND authority = 'external')",
+                            )?
+                            .execute(params![
+                                ticket.ticket_id,
+                                found.failure.code,
+                                found.failure.message
+                            ])?;
+                    }
+                }
+                FailureScope::Ticket | FailureScope::Source => {
+                    // Truthful freshness: the attempt and its error are recorded,
+                    // the last successful refresh and saved content are not touched.
+                    // An attempt older than the newest recorded observation records nothing.
+                    if attempt_permitted(transaction, &ticket.ticket_id, attempt)? {
+                        if FailureCode::parse(&found.failure.code)
+                            .is_some_and(FailureCode::is_unavailable)
+                        {
+                            let first: bool = transaction
+                                .prepare_cached(
+                                    "SELECT failing_since IS NULL \
+                                     AND EXISTS (SELECT 1 FROM external_ownership WHERE ticket_id = ?1 AND authority = 'external') \
+                                     FROM source_sync WHERE ticket_id = ?1",
+                                )?
+                                .query_row(params![ticket.ticket_id], |row| row.get(0))?;
+                            if first {
+                                history::record(
+                                    transaction,
+                                    &ticket.ticket_id,
+                                    "source_unavailable",
+                                    "",
+                                    &found.failure.code,
+                                    Some(&found.provider),
+                                )?;
+                            }
+                        }
+                        let updated = transaction
+                            .prepare_cached(
+                                "UPDATE source_sync SET last_attempt_at = ?2, last_error_code = ?3, last_error_message = ?4, \
+                                 failing_since = COALESCE(failing_since, ?2) WHERE ticket_id = ?1 \
+                                 AND EXISTS (SELECT 1 FROM external_ownership WHERE ticket_id = ?1 AND authority = 'external')",
+                            )?
+                            .execute(params![
+                                ticket.ticket_id,
+                                now,
+                                found.failure.code,
+                                found.failure.message
+                            ])?;
+                        if updated != 0 {
+                            ctx.applied.recorded.insert(ticket.ticket_id.clone());
+                        }
+                    }
+                }
+                FailureScope::Partition => {}
+            }
+        }
+        ctx.failures.push(RefreshFailure {
+            provider: found.provider.clone(),
+            connection_id: source_id.map(str::to_owned),
+            reference: found.reference.clone(),
+            code: found.failure.code.clone(),
+            message: found.failure.message.clone(),
+            retry_after_secs: (found.failure.code == FailureCode::RateLimited.as_str())
+                .then(|| gathered.retry_limit.as_ref().map(|hold| hold.seconds))
+                .flatten(),
+            scope: found.scope,
+        });
+    }
+    for run in &gathered.runs {
+        if replaced.contains(&run.provider) {
+            continue;
+        }
+        let none = HashSet::new();
+        let read = read_before.get(run.provider.as_str()).unwrap_or(&none);
+        freshness::record_run(transaction, run, read, attempt)?;
+    }
+    if let (Some(id), Some(hold)) = (source_id, gathered.retry_limit.as_ref())
+        && replaced.is_empty()
+    {
+        freshness::record_hold(transaction, id, hold, now)?;
+    }
+    Ok(())
+}
+
+/// Applies discovery membership updates across all refreshed connections in a
+/// single pass per provider, avoiding O(R * T) rescans and per-ticket affinity lookups.
+fn apply_discovery_membership(
+    ctx: &mut RefreshApplyContext<'_>,
+    attempt: RefreshAttempt<'_>,
+) -> Result<(), Error> {
+    struct DiscoveryRow {
+        id: String,
+        external_id: String,
+        locator: String,
+        partition: Option<String>,
+        current_matches: Option<bool>,
+        affinity: Option<String>,
+        stored_seq: Option<i64>,
+        last_attempt_at: Option<String>,
+        last_refreshed_at: Option<String>,
+    }
+
+    if ctx.pending_discovery.is_empty() {
+        return Ok(());
+    }
+    let pending = std::mem::take(&mut ctx.pending_discovery);
+    for (provider, by_source) in pending {
+        if by_source.is_empty() {
+            continue;
+        }
+        let identities: Vec<DiscoveryRow> = {
+            let mut statement = ctx.connection.prepare_cached(
+                "SELECT i.ticket_id, i.external_id, i.locator, i.partition, s.discovery_matches, \
+                        c.connection_id, obs.last_attempt_seq, s.last_attempt_at, s.last_refreshed_at \
+                 FROM external_identities i \
+                 JOIN external_ownership o ON o.ticket_id = i.ticket_id \
+                 JOIN source_sync s ON s.ticket_id = i.ticket_id \
+                 LEFT JOIN source_connection_tickets c ON c.ticket_id = i.ticket_id \
+                 LEFT JOIN source_refresh_observations obs ON obs.ticket_id = i.ticket_id \
+                 WHERE i.provider = ?1 AND o.authority = 'external'",
+            )?;
+            statement
+                .query_map([&provider], |row| {
+                    Ok(DiscoveryRow {
+                        id: row.get(0)?,
+                        external_id: row.get(1)?,
+                        locator: row.get(2)?,
+                        partition: row.get(3)?,
+                        current_matches: row.get(4)?,
+                        affinity: row.get(5)?,
+                        stored_seq: row.get(6)?,
+                        last_attempt_at: row.get(7)?,
+                        last_refreshed_at: row.get(8)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let single = (by_source.len() == 1)
+            .then(|| by_source.values().next())
+            .flatten();
+        for row in identities {
+            if let Some((site, seen)) = single {
+                let matches = seen.contains(&row.external_id);
+                if row.current_matches == Some(matches)
+                    || !provider_refresh::discovery_can_update(
+                        &provider,
+                        site.as_deref(),
+                        &row.external_id,
+                    )
+                {
                     continue;
                 }
-                let none = HashSet::new();
-                let read = read_before.get(run.provider.as_str()).unwrap_or(&none);
-                freshness::record_run(transaction, run, read, attempt)?;
             }
-            if let (Some(id), Some(hold)) = (source_id, gathered.retry_limit.as_ref())
-                && replaced.is_empty()
+            let part = row
+                .partition
+                .or_else(|| {
+                    super::legacy_reference_partition(&provider, &row.external_id, &row.locator)
+                })
+                .unwrap_or_default();
+            let selected = ctx.routes.selected_with_affinity(
+                &row.id,
+                row.affinity.as_deref(),
+                &provider,
+                &part,
+            )?;
+            let Some((site, seen)) = by_source.get(&selected) else {
+                continue;
+            };
+            let matches = seen.contains(&row.external_id);
+            if row.current_matches == Some(matches) {
+                continue;
+            }
+            if !provider_refresh::discovery_can_update(&provider, site.as_deref(), &row.external_id)
             {
-                freshness::record_hold(transaction, id, hold, now)?;
+                continue;
             }
-            Ok((
-                RefreshReport {
-                    imported: applied.imported,
-                    updated: applied.updated,
-                    unchanged: applied.unchanged,
-                    failures,
-                    refreshed_at: now.to_owned(),
-                },
-                applied.recorded,
-            ))
-        })
+            if !attempt_permitted_for(
+                row.stored_seq,
+                row.last_attempt_at.as_deref(),
+                row.last_refreshed_at.as_deref(),
+                attempt,
+            ) {
+                continue;
+            }
+            ctx.connection
+                .prepare_cached(
+                    "UPDATE source_sync SET discovery_matches = ?2 \
+                     WHERE ticket_id = ?1 AND discovery_matches IS NOT ?2",
+                )?
+                .execute(params![row.id, matches])?;
+        }
     }
+    Ok(())
 }
 
 #[derive(Clone, Copy)]

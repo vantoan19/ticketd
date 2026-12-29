@@ -7,19 +7,21 @@
 //! one revision. Attachments that reference a file elsewhere are not synced.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs::{self, File},
     io::Write,
     time::{Duration, Instant},
 };
 
 use super::{
-    RecordKind, SyncItem, SyncNoticeKind,
+    DirtyRecord, RecordKind, SyncItem, SyncNoticeKind,
     engine::{notify, touch},
     remote::{RemoteError, RemoteKey, RemoteKind, RemoteStorage, digest},
 };
 use crate::attachment_revisions::merge;
-use crate::{Attachment, AttachmentPurgeState, Error, Workspace, attachments, write_scope};
+use crate::{
+    Attachment, AttachmentKind, AttachmentPurgeState, Error, Workspace, attachments, write_scope,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -178,21 +180,181 @@ fn attachment_exists(connection: &Connection, id: &str) -> Result<bool, Error> {
     )?)
 }
 
-const RETAINED_LOCAL: &str = "FROM attachments a
-    WHERE a.kind = 'local_snapshot' AND a.quarantined = 0 AND a.purge_state = 'retained'";
-const ORIGINAL_LOCATOR: &str = "a.locator = a.id || '/bytes/' || a.original_filename";
+macro_rules! retained_local {
+    () => {
+        "FROM attachments a
+         WHERE a.kind = 'local_snapshot' AND a.quarantined = 0 AND a.purge_state = 'retained'"
+    };
+}
+
+macro_rules! original_locator {
+    () => {
+        "a.locator = a.id || '/bytes/' || a.original_filename"
+    };
+}
+
+macro_rules! manifest_ids_cte {
+    () => {
+        "WITH manifest_ids AS MATERIALIZED (
+            SELECT j.key AS id FROM sync_files f, json_each(f.content, '$.attachments') j
+            WHERE f.kind = 'devices' AND f.id = ?1 AND json_valid(f.content)
+              AND json_type(f.content, '$.attachments') = 'object'
+            UNION
+            SELECT j.key AS id FROM sync_files f, json_each(f.content, '$.histories') j
+            WHERE f.kind = 'devices' AND f.id = ?1 AND json_valid(f.content)
+              AND json_type(f.content, '$.histories') = 'object'
+        )"
+    };
+}
+
+const PENDING_UPLOADS_COUNT_SQL: &str = concat!(
+    manifest_ids_cte!(),
+    " SELECT COUNT(*) ",
+    retained_local!(),
+    " AND a.id NOT IN (SELECT id FROM sync_attachments)
+      AND (",
+    original_locator!(),
+    " OR a.id NOT IN (SELECT id FROM manifest_ids))"
+);
+
+const PENDING_UPLOADS_PAGE_SQL: &str = concat!(
+    manifest_ids_cte!(),
+    " SELECT a.rowid, a.id, a.display_name, a.size_bytes ",
+    retained_local!(),
+    " AND a.id NOT IN (SELECT id FROM sync_attachments)
+      AND (",
+    original_locator!(),
+    " OR a.id NOT IN (SELECT id FROM manifest_ids))
+      ORDER BY a.rowid LIMIT ?2"
+);
+
+const PENDING_UPLOADS_REMAINING_SQL: &str = concat!(
+    manifest_ids_cte!(),
+    " SELECT COUNT(*) ",
+    retained_local!(),
+    " AND a.rowid > ?2
+      AND a.id NOT IN (SELECT id FROM sync_attachments)
+      AND (",
+    original_locator!(),
+    " OR a.id NOT IN (SELECT id FROM manifest_ids))"
+);
+
+fn is_original_locator(locator: &str, id: &str, original_filename: &str) -> bool {
+    locator
+        .strip_prefix(id)
+        .and_then(|rest| rest.strip_prefix("/bytes/"))
+        == Some(original_filename)
+}
+
+struct LocalAttachmentRow {
+    name: String,
+    original_filename: String,
+    size_bytes: Option<u64>,
+    added_at: Option<String>,
+    local_snapshot: bool,
+    quarantined: bool,
+    retained: bool,
+    locator: String,
+    is_original_locator: bool,
+    state: Option<String>,
+    version: Option<String>,
+    sha256: Option<String>,
+}
+
+struct LocalAttachmentScan {
+    rows: HashMap<String, LocalAttachmentRow>,
+    renamed: BTreeMap<String, String>,
+    pending: Vec<Attachment>,
+}
+
+/// Pre-index all local attachment rows and their sync receipts in one scan for
+/// upload planning, manifest publishing, and incoming diffing.
+fn scan_local_attachments(
+    connection: &Connection,
+    changed: &BTreeSet<&str>,
+) -> Result<LocalAttachmentScan, Error> {
+    let mut statement = connection.prepare_cached(
+        "SELECT a.id, a.display_name, a.original_filename, a.size_bytes, a.locator,
+                a.kind, a.quarantined, a.added_at, a.purge_state,
+                s.state, s.version, s.sha256, s.failed
+         FROM attachments a
+         LEFT JOIN sync_attachments s ON s.id = a.id
+         ORDER BY a.rowid",
+    )?;
+    let mut rows_cursor = statement.query([])?;
+    let mut rows = HashMap::new();
+    let mut renamed = BTreeMap::new();
+    let mut pending = Vec::new();
+    while let Some(row) = rows_cursor.next()? {
+        let id: String = row.get(0)?;
+        let name: String = row.get(1)?;
+        let original_filename: String = row.get(2)?;
+        let size_bytes: Option<u64> = row.get(3)?;
+        let locator: String = row.get(4)?;
+        let kind: String = row.get(5)?;
+        let quarantined: bool = row.get(6)?;
+        let added_at: Option<String> = row.get(7)?;
+        let purge_state: String = row.get(8)?;
+        let state: Option<String> = row.get(9)?;
+        let version: Option<String> = row.get(10)?;
+        let sha256: Option<String> = row.get(11)?;
+        let failed: Option<String> = row.get(12)?;
+
+        let local_snapshot = kind == "local_snapshot";
+        let retained = purge_state == "retained";
+        let original_locator = is_original_locator(&locator, &id, &original_filename);
+        if changed.contains(id.as_str()) {
+            renamed.insert(id.clone(), name.clone());
+        }
+        let awaiting_initial_upload = local_snapshot
+            && !quarantined
+            && retained
+            && original_locator
+            && (state.is_none()
+                || (failed.as_deref() == Some(UNREADABLE_HERE) && version.is_none()));
+        if awaiting_initial_upload {
+            pending.push(Attachment {
+                id: id.clone(),
+                display_name: name.clone(),
+                original_filename: original_filename.clone(),
+                size_bytes,
+                locator: locator.clone(),
+                kind: AttachmentKind::LocalSnapshot,
+                uploaded_copy: false,
+                quarantined: false,
+                added_at: added_at.clone(),
+                purge_state: AttachmentPurgeState::Retained,
+            });
+        }
+        rows.insert(
+            id,
+            LocalAttachmentRow {
+                name,
+                original_filename,
+                size_bytes,
+                added_at,
+                local_snapshot,
+                quarantined,
+                retained,
+                locator,
+                is_original_locator: original_locator,
+                state,
+                version,
+                sha256,
+            },
+        );
+    }
+    Ok(LocalAttachmentScan {
+        rows,
+        renamed,
+        pending,
+    })
+}
 
 /// The legacy transfer writes the original locators that still need an upload.
+#[cfg(test)]
 fn awaiting_upload(connection: &Connection) -> Result<Vec<Attachment>, Error> {
-    let mut statement = connection.prepare(&format!(
-        "SELECT {} {RETAINED_LOCAL} AND {ORIGINAL_LOCATOR}
-         AND a.id NOT IN (SELECT id FROM sync_attachments WHERE NOT (failed IS ?1 AND version IS NULL))
-         ORDER BY a.rowid",
-        attachments::ATTACHMENT_COLUMNS,
-    ))?;
-    Ok(statement
-        .query_map([UNREADABLE_HERE], attachments::attachment_row)?
-        .collect::<Result<_, _>>()?)
+    Ok(scan_local_attachments(connection, &BTreeSet::new())?.pending)
 }
 
 /// Count all the pending Attachments while naming only what fits in the status.
@@ -201,34 +363,14 @@ pub(super) fn pending_uploads(
     limit: usize,
 ) -> Result<(u64, Vec<SyncItem>), Error> {
     // Status includes files awaiting first publication through history as well.
-    let manifest_cte = "WITH manifest_ids AS MATERIALIZED (
-        SELECT j.key AS id FROM sync_files f, json_each(f.content, '$.attachments') j
-        WHERE f.kind = 'devices' AND f.id = ?1 AND json_valid(f.content)
-          AND json_type(f.content, '$.attachments') = 'object'
-        UNION
-        SELECT j.key AS id FROM sync_files f, json_each(f.content, '$.histories') j
-        WHERE f.kind = 'devices' AND f.id = ?1 AND json_valid(f.content)
-          AND json_type(f.content, '$.histories') = 'object'
-    )";
-    let pending_filter = format!(
-        r#"{RETAINED_LOCAL}
-         AND a.id NOT IN (SELECT id FROM sync_attachments)
-         AND ({ORIGINAL_LOCATOR} OR a.id NOT IN (SELECT id FROM manifest_ids))"#
-    );
     if limit == 0 {
-        let total = connection.query_row(
-            &format!("{manifest_cte} SELECT COUNT(*) {pending_filter}"),
-            [MANIFEST],
-            |row| row.get(0),
-        )?;
+        let total = connection
+            .prepare_cached(PENDING_UPLOADS_COUNT_SQL)?
+            .query_row([MANIFEST], |row| row.get(0))?;
         return Ok((total, Vec::new()));
     }
 
-    let mut statement = connection.prepare(&format!(
-        "{manifest_cte}
-         SELECT a.rowid, a.id, a.display_name, a.size_bytes {pending_filter}
-         ORDER BY a.rowid LIMIT ?2"
-    ))?;
+    let mut statement = connection.prepare_cached(PENDING_UPLOADS_PAGE_SQL)?;
     let mut rows = statement.query(params![MANIFEST, limit])?;
     let mut page = Vec::new();
     let mut last_rowid = None;
@@ -242,16 +384,16 @@ pub(super) fn pending_uploads(
             size_bytes: row.get(3)?,
         });
     }
+    drop(rows);
+    drop(statement);
 
     let mut total = page.len() as u64;
     // A short page already counted everything. A full page only needs the
     // remaining rows, in the same read snapshot as the names.
     if let Some(last_rowid) = last_rowid.filter(|_| page.len() == limit) {
-        total += connection.query_row(
-            &format!("{manifest_cte} SELECT COUNT(*) {pending_filter} AND a.rowid > ?2"),
-            params![MANIFEST, last_rowid],
-            |row| row.get::<_, u64>(0),
-        )?;
+        total += connection
+            .prepare_cached(PENDING_UPLOADS_REMAINING_SQL)?
+            .query_row(params![MANIFEST, last_rowid], |row| row.get::<_, u64>(0))?;
     }
     Ok((total, page))
 }
@@ -474,22 +616,20 @@ impl Workspace {
         folder: &str,
         manifest: Option<&str>,
     ) -> Result<Manifest, Error> {
-        let marks: Vec<_> = self
-            .dirty_records()?
-            .into_iter()
-            .filter(|dirty| dirty.kind == RecordKind::Attachment)
-            .collect();
+        let marks: Vec<DirtyRecord> = self
+            .connection
+            .prepare_cached(
+                "SELECT kind, id, mark FROM sync_dirty WHERE kind = 'attachment' ORDER BY mark",
+            )?
+            .query_map([], |row| {
+                Ok(DirtyRecord {
+                    kind: row.get(0)?,
+                    id: row.get(1)?,
+                    mark: row.get(2)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
         let changed: BTreeSet<&str> = marks.iter().map(|dirty| dirty.id.as_str()).collect();
-        // The display name of each changed Attachment, to publish in the manifest.
-        let mut renamed = BTreeMap::new();
-        for id in &changed {
-            let name: Option<String> = self
-                .connection
-                .prepare_cached("SELECT display_name FROM attachments WHERE id = ?1")?
-                .query_row([id], |row| row.get(0))
-                .optional()?;
-            renamed.extend(name.map(|name| ((*id).to_owned(), name)));
-        }
 
         let initial_manifest: Manifest =
             self.shared_file(remote, folder, MANIFEST, manifest, &mut |_| false)?;
@@ -499,8 +639,12 @@ impl Workspace {
             .into_iter()
             .map(|merge| Ok((merge_key(&merge), serde_json::to_value(&merge)?)))
             .collect::<Result<Vec<_>, Error>>()?;
+        let LocalAttachmentScan {
+            rows: mut local_rows,
+            renamed,
+            pending,
+        } = scan_local_attachments(&self.connection, &changed)?;
         let mut uploaded = BTreeSet::new();
-        let pending = awaiting_upload(&self.connection)?;
         if !pending.is_empty() {
             let root = self.attachment_directory()?;
             enum UploadOutcome {
@@ -566,11 +710,22 @@ impl Workspace {
                             match outcome {
                                 UploadOutcome::Stored { sha256, version } => {
                                     upsert.execute(params![attachment.id, sha256, version])?;
+                                    if let Some(local) = local_rows.get_mut(&attachment.id) {
+                                        local.state = Some("downloaded".to_owned());
+                                        local.version = Some(version);
+                                        local.sha256 = Some(sha256);
+                                    }
                                     uploaded.insert(attachment.id);
                                     stored_any = true;
                                 }
                                 UploadOutcome::Unreadable(reason) => {
                                     mark_upload_unreadable(scope, &attachment.id)?;
+                                    if let Some(local) = local_rows.get_mut(&attachment.id)
+                                        && local.state.is_none()
+                                    {
+                                        local.state = Some("downloaded".to_owned());
+                                        local.sha256 = Some(String::new());
+                                    }
                                     notify(
                                         scope,
                                         &format!("attachment-here:{}", attachment.id),
@@ -596,33 +751,29 @@ impl Workspace {
         }
 
         let mut held: Vec<(String, Entry)> = Vec::new();
-        {
-            let mut statement = self.connection.prepare_cached(
-                "SELECT a.id, a.display_name, a.original_filename, a.size_bytes, s.sha256, s.version, a.added_at
-                 FROM attachments a JOIN sync_attachments s ON s.id = a.id
-                 WHERE s.state = 'downloaded' AND s.version IS NOT NULL AND a.size_bytes IS NOT NULL
-                    AND a.locator = a.id || '/bytes/' || a.original_filename",
-            )?;
-            let mut rows = statement.query([])?;
-            while let Some(row) = rows.next()? {
-                let id: String = row.get(0)?;
-                // Skip Entry allocations when the manifest already matches a non-uploaded row.
-                if initial_manifest.attachments.contains_key(&id) && !uploaded.contains(&id) {
-                    continue;
-                }
-                held.push((
-                    id,
-                    Entry {
-                        name: row.get(1)?,
-                        filename: row.get(2)?,
-                        size: row.get(3)?,
-                        sha256: row.get(4)?,
-                        version: row.get(5)?,
-                        added_at: row.get(6)?,
-                        other: BTreeMap::new(),
-                    },
-                ));
+        for (id, local) in &local_rows {
+            if local.state.as_deref() != Some("downloaded") || !local.is_original_locator {
+                continue;
             }
+            let (Some(version), Some(size)) = (&local.version, local.size_bytes) else {
+                continue;
+            };
+            // Skip Entry allocations when the manifest already matches a non-uploaded row.
+            if initial_manifest.attachments.contains_key(id) && !uploaded.contains(id) {
+                continue;
+            }
+            held.push((
+                id.clone(),
+                Entry {
+                    name: local.name.clone(),
+                    filename: local.original_filename.clone(),
+                    size,
+                    sha256: local.sha256.clone().unwrap_or_default(),
+                    version: version.clone(),
+                    added_at: local.added_at.clone(),
+                    other: BTreeMap::new(),
+                },
+            ));
         }
         let needs_manifest_write = histories.iter().any(|(id, history)| {
             (history.index_entry(id).is_some() && !initial_manifest.attachments.contains_key(id))
@@ -713,44 +864,7 @@ impl Workspace {
             initial_manifest
         };
 
-        // Read-only diff against local rows so idle sync runs never acquire a SQLite write lock.
-        struct LocalAttachmentRow {
-            name: String,
-            local_snapshot: bool,
-            quarantined: bool,
-            retained: bool,
-            locator: String,
-            state: Option<String>,
-            version: Option<String>,
-            sha256: Option<String>,
-        }
-        let mut local_rows: std::collections::HashMap<String, LocalAttachmentRow> =
-            std::collections::HashMap::new();
-        {
-            let mut statement = self.connection.prepare_cached(
-                "SELECT a.id, a.display_name, a.kind, a.quarantined, a.purge_state, a.locator,
-                        s.state, s.version, s.sha256
-                 FROM attachments a LEFT JOIN sync_attachments s ON s.id = a.id",
-            )?;
-            let mut rows = statement.query([])?;
-            while let Some(row) = rows.next()? {
-                let kind: String = row.get(2)?;
-                let purge_state: String = row.get(4)?;
-                local_rows.insert(
-                    row.get(0)?,
-                    LocalAttachmentRow {
-                        name: row.get(1)?,
-                        local_snapshot: kind == "local_snapshot",
-                        quarantined: row.get(3)?,
-                        retained: purge_state == "retained",
-                        locator: row.get(5)?,
-                        state: row.get(6)?,
-                        version: row.get(7)?,
-                        sha256: row.get(8)?,
-                    },
-                );
-            }
-        }
+        // Read-only diff against pre-indexed local rows so idle sync runs never acquire a SQLite write lock.
         let mut to_insert: Vec<(&str, &Entry)> = Vec::new();
         let mut inserted_ids: BTreeSet<&str> = BTreeSet::new();
         let mut to_rename: Vec<(&str, &str)> = Vec::new();
@@ -971,16 +1085,27 @@ impl Workspace {
                 Ok(())
             })?;
         }
-        for mark in &marks {
-            // An Attachment the manifest does not list gets its entry, with the
-            // name it has then, when its bytes upload.
-            let published = match (renamed.get(&mark.id), manifest.attachments.get(&mark.id)) {
-                (Some(name), Some(listed)) => listed.name == *name,
-                _ => true,
-            };
-            if published {
-                self.clear_dirty(mark)?;
-            }
+        let to_clear: Vec<&DirtyRecord> = marks
+            .iter()
+            .filter(|mark| {
+                // An Attachment the manifest does not list gets its entry, with the
+                // name it has then, when its bytes upload.
+                match (renamed.get(&mark.id), manifest.attachments.get(&mark.id)) {
+                    (Some(name), Some(listed)) => listed.name == *name,
+                    _ => true,
+                }
+            })
+            .collect();
+        if !to_clear.is_empty() {
+            write_scope::run(&self.connection, |connection| {
+                let mut delete = connection.prepare_cached(
+                    "DELETE FROM sync_dirty WHERE kind = ?1 AND id = ?2 AND mark = ?3",
+                )?;
+                for mark in to_clear {
+                    delete.execute(params![mark.kind.as_str(), mark.id, mark.mark])?;
+                }
+                Ok(())
+            })?;
         }
         Ok(manifest)
     }
@@ -1037,68 +1162,50 @@ impl Workspace {
             staged: Option<tempfile::TempDir>,
             outcome: Option<Result<bool, Error>>,
         }
+        let ids_json = serde_json::to_string(ids)?;
         let mut jobs = Vec::with_capacity(ids.len());
-        let mut row_stmt = self.connection.prepare_cached(
-            "SELECT a.locator, s.sha256, s.version, s.state FROM sync_attachments s
-             JOIN attachments a ON a.id = s.id WHERE s.id = ?1",
-        )?;
-        for id in ids {
-            let attachment = match attachments::read_attachment(&self.connection, id) {
-                Ok(attachment) => attachment,
-                Err(Error::Attachment(_)) => continue,
-                Err(error @ Error::Directory(_)) => {
-                    notify(
-                        &self.connection,
-                        &format!("attachment-save:{id}"),
-                        &SyncNoticeKind::UnreadableFile {
-                            path: format!("attachments/{id}"),
-                            reason: error.to_string(),
-                        },
-                    )?;
+        {
+            let mut stmt = self.connection.prepare_cached(
+                "SELECT a.id, a.display_name, a.original_filename, a.size_bytes, a.locator, a.kind,
+                        a.quarantined, a.added_at, a.purge_state, 0, s.sha256, s.version
+                 FROM json_each(?1) j
+                 JOIN sync_attachments s ON s.id = j.value
+                 JOIN attachments a ON a.id = s.id
+                 WHERE s.state = 'not_downloaded'
+                   AND s.version IS NOT NULL
+                   AND a.purge_state = 'retained'
+                 ORDER BY j.key",
+            )?;
+            let mut rows = stmt.query([&ids_json])?;
+            while let Some(row) = rows.next()? {
+                let attachment = attachments::attachment_row(row)?;
+                let sha256: String = row.get(10)?;
+                let version: String = row.get(11)?;
+                let Some(directory) = crate::attachment_revisions::managed_directory(&attachment)
+                else {
                     continue;
-                }
-                Err(error) => return Err(error),
-            };
-            if attachment.purge_state != AttachmentPurgeState::Retained {
-                continue;
+                };
+                let id = attachment.id.as_str();
+                let payload_id = directory
+                    .strip_prefix(&format!("revision-{id}-"))
+                    .unwrap_or(id)
+                    .to_owned();
+                let target = root.join(directory);
+                let existing = target.join("bytes").join(&attachment.original_filename);
+                let size = attachment.size_bytes.unwrap_or_default();
+                let locator = attachment.locator.clone();
+                jobs.push(Job {
+                    attachment,
+                    locator,
+                    sha256,
+                    version,
+                    size,
+                    target,
+                    payload_id,
+                    existing,
+                });
             }
-            let row: Option<(String, String, Option<String>, String)> = row_stmt
-                .query_row([id], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-                })
-                .optional()?;
-            let Some((locator, sha256, version, state)) = row else {
-                continue;
-            };
-            if locator != attachment.locator || state == "downloaded" || state == "downloading" {
-                continue;
-            }
-            let Some(version) = version else {
-                continue;
-            };
-            let Some(directory) = crate::attachment_revisions::managed_directory(&attachment)
-            else {
-                continue;
-            };
-            let payload_id = directory
-                .strip_prefix(&format!("revision-{id}-"))
-                .unwrap_or(id)
-                .to_owned();
-            let target = root.join(directory);
-            let existing = target.join("bytes").join(&attachment.original_filename);
-            let size = attachment.size_bytes.unwrap_or_default();
-            jobs.push(Job {
-                attachment,
-                locator,
-                sha256,
-                version,
-                size,
-                target,
-                payload_id,
-                existing,
-            });
         }
-        drop(row_stmt);
         if jobs.is_empty() {
             return Ok(());
         }

@@ -1,7 +1,11 @@
 //! Storage routing for configured sources and the repository integration.
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+};
 
 use rusqlite::{Connection, OptionalExtension, Statement, params};
+use uuid::Uuid;
 
 use crate::{Error, Workspace};
 
@@ -37,7 +41,6 @@ pub(super) struct StatusQueries {
     pub(super) success: &'static str,
     pub(super) failure: &'static str,
     pub(super) hold: &'static str,
-    pub(super) timing: &'static str,
 }
 
 pub(super) fn status_queries(id: &str) -> (StatusQueries, &str) {
@@ -68,7 +71,6 @@ pub(super) fn status_queries(id: &str) -> (StatusQueries, &str) {
                      END
                      WHERE (julianday(last_refreshed_at) IS NULL OR julianday(last_refreshed_at) <= julianday(?4))
                        AND (julianday(retry_attempt_at) IS NULL OR julianday(retry_attempt_at) <= julianday(?4))"),
-                timing: concat!("SELECT CAST(strftime('%s', retry_after) AS INTEGER), last_refreshed_at FROM ", $table, " WHERE ", $key, " = ?1"),
             }
         };
     }
@@ -149,20 +151,118 @@ pub(super) fn status_catalog<'a>(
     Ok((statement, jobs))
 }
 
-pub(super) fn pending_reconciliation_jobs(connection: &Connection) -> Result<Vec<String>, Error> {
-    // A migration may need an account check even when none of its rules
-    // has been verified yet and there are no tracked issues to refresh.
-    let mut statement = connection.prepare_cached(
-        "SELECT DISTINCT r.repository FROM github_repository_rules r
-         JOIN github_legacy_repository_rules l USING(repository) WHERE l.resolved = 0",
-    )?;
-    let pending = statement
-        .query_map([], |row| row.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(pending
-        .iter()
-        .map(|rule| GithubRefreshJob::Rule(rule).id())
-        .collect())
+pub(super) type ScheduledTiming = (String, Option<i64>, Option<String>);
+
+pub(super) fn scheduled_connection_timings(
+    connection: &Connection,
+) -> Result<Vec<ScheduledTiming>, Error> {
+    let mut scheduled = Vec::new();
+    {
+        let mut statement = connection.prepare_cached(
+            "SELECT c.id, CAST(strftime('%s', s.retry_after) AS INTEGER), s.last_refreshed_at
+             FROM source_connections c
+             LEFT JOIN source_connection_status s ON s.connection_id = c.id
+             ORDER BY c.rowid",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            scheduled.push((row.get(0)?, row.get(1)?, row.get(2)?));
+        }
+    }
+    {
+        let mut statement = connection.prepare_cached(
+            "SELECT r.repository, CAST(strftime('%s', s.retry_after) AS INTEGER), s.last_refreshed_at
+             FROM github_repository_rules r
+             LEFT JOIN github_repository_status s USING(repository)
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM github_legacy_repository_rules l
+                 WHERE l.repository = r.repository AND l.resolved = 0
+             )
+             ORDER BY r.repository",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let repository: String = row.get(0)?;
+            scheduled.push((
+                GithubRefreshJob::Rule(&repository).id(),
+                row.get(1)?,
+                row.get(2)?,
+            ));
+        }
+    }
+    {
+        let mut statement = connection.prepare_cached(
+            "WITH tracked_jobs AS (
+                 SELECT b.repository, a.connection_id, MIN(i.locator) AS locator
+                 FROM external_identities i JOIN external_ownership o USING(ticket_id)
+                 LEFT JOIN source_connection_removals removed USING(ticket_id)
+                 LEFT JOIN source_connection_tickets c USING(ticket_id)
+                 LEFT JOIN github_ticket_bindings b USING(ticket_id)
+                 LEFT JOIN github_legacy_ticket_bindings l USING(ticket_id)
+                 LEFT JOIN github_legacy_accounts a ON a.connection_id = l.connection_id AND b.repository IS NULL
+                 WHERE i.provider = 'github' AND o.authority = 'external' AND removed.ticket_id IS NULL
+                   AND c.ticket_id IS NULL AND (b.ticket_id IS NOT NULL OR a.connection_id IS NOT NULL)
+                   AND NOT EXISTS (SELECT 1 FROM github_repository_rules r
+                       WHERE r.repository = CASE WHEN substr(i.partition, 1, 1) = '@'
+                         THEN substr(i.partition, 2) ELSE 'github.com/' || i.partition END
+                         AND NOT EXISTS (SELECT 1 FROM github_legacy_repository_rules pending
+                             WHERE pending.repository = r.repository AND pending.resolved = 0))
+                 GROUP BY b.repository, a.connection_id, a.host, a.login, a.account_key
+             )
+             SELECT t.repository, t.connection_id, t.locator,
+                    CAST(strftime('%s', s.retry_after) AS INTEGER), s.last_refreshed_at
+             FROM tracked_jobs t
+             LEFT JOIN github_tracked_status s ON s.job_id = CASE
+                 WHEN t.repository IS NOT NULL THEN 'github-tracked:' || t.repository
+                 ELSE 'github-legacy:' || t.connection_id
+             END
+             ORDER BY t.repository, t.connection_id",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let repository: Option<String> = row.get(0)?;
+            let legacy: Option<String> = row.get(1)?;
+            let Some(job) = tracked_job(repository.as_deref(), legacy.as_deref()) else {
+                continue;
+            };
+            match job {
+                GithubRefreshJob::Tracked(repository) => {
+                    if !repository.contains('/') {
+                        return Err(Error::InvalidProjectRemote);
+                    }
+                }
+                GithubRefreshJob::Legacy(_) => {
+                    let locator: String = row.get(2)?;
+                    if github::split_locator(&locator).is_err() {
+                        continue;
+                    }
+                }
+                GithubRefreshJob::Rule(_) => continue,
+            }
+            scheduled.push((job.id(), row.get(3)?, row.get(4)?));
+        }
+    }
+    {
+        // A migration may need an account check even when none of its rules
+        // has been verified yet and there are no tracked issues to refresh.
+        let mut statement = connection.prepare_cached(
+            "SELECT DISTINCT r.repository, CAST(strftime('%s', s.retry_after) AS INTEGER), s.last_refreshed_at
+             FROM github_repository_rules r
+             JOIN github_legacy_repository_rules l USING(repository)
+             LEFT JOIN github_repository_status s USING(repository)
+             WHERE l.resolved = 0",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let repository: String = row.get(0)?;
+            scheduled.push((
+                GithubRefreshJob::Rule(&repository).id(),
+                row.get(1)?,
+                row.get(2)?,
+            ));
+        }
+    }
+    Ok(scheduled)
 }
 
 pub(super) fn cap_holds(connection: &Connection, ceiling: &str) -> Result<usize, Error> {
@@ -420,28 +520,189 @@ pub(super) fn bind_ticket(connection: &Connection, ticket_id: &str, id: &str) ->
 const CONFIGURED_SOURCE: &str = "SELECT id, name, provider, configuration, account, saved_at, derived_configuration, revision, site, account_key
      FROM source_connections WHERE (?1 IS NULL OR id = ?1) ORDER BY rowid";
 
+/// Indexed O(1) lookup of configured sources and GitHub refresh jobs, avoiding
+/// O(T * S * P) linear scans when routing many tracked tickets.
+pub(super) struct SourceRouter<'a> {
+    sources: &'a [ConfiguredSource],
+    github_rules: HashMap<&'a str, usize>,
+    github_tracked: HashMap<&'a str, usize>,
+    github_legacy: HashMap<&'a str, usize>,
+    by_provider_id: HashMap<&'a str, HashMap<&'a str, usize>>,
+    by_provider_partition: HashMap<&'a str, HashMap<&'a str, usize>>,
+}
+
+impl<'a> SourceRouter<'a> {
+    pub(super) fn new(sources: &'a [ConfiguredSource]) -> Self {
+        let mut github_rules = HashMap::new();
+        let mut github_tracked = HashMap::new();
+        let mut github_legacy = HashMap::new();
+        let mut by_provider_id: HashMap<&'a str, HashMap<&'a str, usize>> = HashMap::new();
+        let mut by_provider_partition: HashMap<&'a str, HashMap<&'a str, usize>> = HashMap::new();
+        for (index, source) in sources.iter().enumerate() {
+            if let Some(job) = GithubRefreshJob::parse(&source.saved.id) {
+                match job {
+                    GithubRefreshJob::Rule(repository) => {
+                        github_rules.entry(repository).or_insert(index);
+                    }
+                    GithubRefreshJob::Tracked(repository) => {
+                        github_tracked.entry(repository).or_insert(index);
+                    }
+                    GithubRefreshJob::Legacy(connection) => {
+                        github_legacy.entry(connection).or_insert(index);
+                    }
+                }
+            }
+            by_provider_id
+                .entry(source.saved.provider.as_str())
+                .or_default()
+                .entry(source.saved.id.as_str())
+                .or_insert(index);
+            let partitions = by_provider_partition
+                .entry(source.saved.provider.as_str())
+                .or_default();
+            for partition in &source.derived.partitions {
+                partitions.entry(partition.as_str()).or_insert(index);
+            }
+        }
+        Self {
+            sources,
+            github_rules,
+            github_tracked,
+            github_legacy,
+            by_provider_id,
+            by_provider_partition,
+        }
+    }
+
+    pub(super) fn connection(&self, ticket: &Tracked) -> Option<&'a ConfiguredSource> {
+        if ticket.removed {
+            return None;
+        }
+        if uses_repository_routing(&ticket.provider, ticket.affinity.as_deref()) {
+            let repository = repository_for_partition(&ticket.partition);
+            if let Some(&index) = self.github_rules.get(repository.as_str()) {
+                return Some(&self.sources[index]);
+            }
+            if let Some(tracked) = tracked_job(
+                ticket.github_repository.as_deref(),
+                ticket.github_legacy_account.as_deref(),
+            ) {
+                let matched = match tracked {
+                    GithubRefreshJob::Tracked(repository) => self.github_tracked.get(repository),
+                    GithubRefreshJob::Legacy(connection) => self.github_legacy.get(connection),
+                    GithubRefreshJob::Rule(repository) => self.github_rules.get(repository),
+                };
+                if let Some(&index) = matched {
+                    return Some(&self.sources[index]);
+                }
+            }
+        }
+        self.select(
+            ticket.affinity.as_deref(),
+            &ticket.provider,
+            &ticket.partition,
+        )
+    }
+
+    fn select(
+        &self,
+        affinity: Option<&str>,
+        provider: &str,
+        part: &str,
+    ) -> Option<&'a ConfiguredSource> {
+        if let Some(id) = affinity
+            && let Some(&index) = self
+                .by_provider_id
+                .get(provider)
+                .and_then(|ids| ids.get(id))
+        {
+            return Some(&self.sources[index]);
+        }
+        self.by_provider_partition
+            .get(provider)
+            .and_then(|partitions| partitions.get(part))
+            .map(|&index| &self.sources[index])
+    }
+}
+
 pub(super) fn configured_source(
     connection: &Connection,
     id: &str,
 ) -> Result<Option<ConfiguredSource>, Error> {
-    if is_internal_job(id) {
-        return Ok(github_integration::refresh_jobs(connection)?
-            .into_iter()
-            .find(|job| job.saved.id == id));
+    if let Some(job) = GithubRefreshJob::parse(id) {
+        return github_integration::refresh_job(connection, job);
     }
     let mut statement = connection.prepare_cached(CONFIGURED_SOURCE)?;
     let mut rows = statement.query([id])?;
-    rows.next()?
-        .map(|row| configured_row(connection, row))
-        .transpose()
+    let Some(row) = rows.next()? else {
+        return Ok(None);
+    };
+    let raw = RawConfiguredRow::from_row(row)?;
+    drop(rows);
+    drop(statement);
+    let credentials = credentials::references(connection, &raw.id)?;
+    let mut names = connection.prepare_cached(
+        "SELECT name FROM source_credential_env_reservations WHERE connection_id = ?1",
+    )?;
+    let permitted_env = names
+        .query_map([&raw.id], |row| row.get::<_, String>(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(Some(raw.into_configured(credentials, permitted_env)?))
 }
 
 pub(super) fn configured_sources(connection: &Connection) -> Result<Vec<ConfiguredSource>, Error> {
-    let mut statement = connection.prepare_cached(CONFIGURED_SOURCE)?;
-    let mut rows = statement.query([None::<&str>])?;
-    let mut sources = Vec::new();
-    while let Some(row) = rows.next()? {
-        sources.push(configured_row(connection, row)?);
+    let raw_rows = {
+        let mut statement = connection.prepare_cached(CONFIGURED_SOURCE)?;
+        let mut rows = statement.query([None::<&str>])?;
+        let mut raw_rows = Vec::new();
+        while let Some(row) = rows.next()? {
+            raw_rows.push(RawConfiguredRow::from_row(row)?);
+        }
+        raw_rows
+    };
+    if raw_rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut all_credentials: HashMap<String, credentials::References> = HashMap::new();
+    {
+        let mut fields = connection.prepare_cached(
+            "SELECT connection_id, field, reference FROM source_secret_references",
+        )?;
+        let mut rows = fields.query([])?;
+        while let Some(row) = rows.next()? {
+            let connection_id: String = row.get(0)?;
+            let field: String = row.get(1)?;
+            let reference: String = row.get(2)?;
+            let reference = Uuid::parse_str(&reference).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    2,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })?;
+            all_credentials
+                .entry(connection_id)
+                .or_default()
+                .insert(field, reference);
+        }
+    }
+    let mut all_permitted_env: HashMap<String, HashSet<String>> = HashMap::new();
+    {
+        let mut names = connection
+            .prepare_cached("SELECT connection_id, name FROM source_credential_env_reservations")?;
+        let mut rows = names.query([])?;
+        while let Some(row) = rows.next()? {
+            all_permitted_env
+                .entry(row.get(0)?)
+                .or_default()
+                .insert(row.get(1)?);
+        }
+    }
+    let mut sources = Vec::with_capacity(raw_rows.len());
+    for raw in raw_rows {
+        let credentials = all_credentials.remove(&raw.id).unwrap_or_default();
+        let permitted_env = all_permitted_env.remove(&raw.id).unwrap_or_default();
+        sources.push(raw.into_configured(credentials, permitted_env)?);
     }
     Ok(sources)
 }
@@ -454,46 +715,73 @@ pub(super) fn refresh_sources_configuration(
     Ok(sources)
 }
 
-fn configured_row(
-    connection: &Connection,
-    row: &rusqlite::Row<'_>,
-) -> Result<ConfiguredSource, Error> {
-    let config: String = row.get(3)?;
-    let id: String = row.get(0)?;
-    let credentials = credentials::references(connection, &id)?;
-    let mut names = connection.prepare_cached(
-        "SELECT name FROM source_credential_env_reservations WHERE connection_id = ?1",
-    )?;
-    let permitted_env = names
-        .query_map([&id], |row| row.get::<_, String>(0))?
-        .collect::<Result<_, _>>()?;
-    let saved = SavedSource {
-        id,
-        name: row.get(1)?,
-        provider: row.get(2)?,
-        config: serde_json::from_str(&config)?,
-        account: row.get(4)?,
-        saved_at: row.get(5)?,
-        secret_fields: credentials.keys().cloned().collect(),
-        session_secret_fields: credentials::session_fields(&credentials),
-    };
-    let raw: Option<String> = row.get(6)?;
-    let site: String = row.get(8)?;
-    let derived = match raw {
-        Some(raw) => serde_json::from_str(&raw)?,
-        None => github::legacy_derived_configuration(&saved.provider, &site, &saved.config)
-            .unwrap_or_default(),
-    };
-    Ok(ConfiguredSource {
-        saved,
-        derived,
-        revision: row.get(7)?,
-        site,
-        credentials,
-        permitted_env,
-        account_key: row.get(9)?,
-        github_integration: false,
-    })
+struct RawConfiguredRow {
+    id: String,
+    name: String,
+    provider: String,
+    config: String,
+    account: String,
+    saved_at: String,
+    derived_raw: Option<String>,
+    revision: String,
+    site: String,
+    account_key: String,
+}
+
+impl RawConfiguredRow {
+    fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            provider: row.get(2)?,
+            config: row.get(3)?,
+            account: row.get(4)?,
+            saved_at: row.get(5)?,
+            derived_raw: row.get(6)?,
+            revision: row.get(7)?,
+            site: row.get(8)?,
+            account_key: row.get(9)?,
+        })
+    }
+
+    fn into_configured(
+        self,
+        credentials: credentials::References,
+        permitted_env: HashSet<String>,
+    ) -> Result<ConfiguredSource, Error> {
+        let session_secret_fields = if credentials.is_empty() {
+            Vec::new()
+        } else {
+            credentials::session_fields(&credentials)
+        };
+        let saved = SavedSource {
+            id: self.id,
+            name: self.name,
+            provider: self.provider,
+            config: serde_json::from_str(&self.config)?,
+            account: self.account,
+            saved_at: self.saved_at,
+            secret_fields: credentials.keys().cloned().collect(),
+            session_secret_fields,
+        };
+        let derived = match self.derived_raw {
+            Some(raw) => serde_json::from_str(&raw)?,
+            None => {
+                github::legacy_derived_configuration(&saved.provider, &self.site, &saved.config)
+                    .unwrap_or_default()
+            }
+        };
+        Ok(ConfiguredSource {
+            saved,
+            derived,
+            revision: self.revision,
+            site: self.site,
+            credentials,
+            permitted_env,
+            account_key: self.account_key,
+            github_integration: false,
+        })
+    }
 }
 
 pub(super) fn clear_discovery_matches(
@@ -501,15 +789,15 @@ pub(super) fn clear_discovery_matches(
     source: &ConfiguredSource,
 ) -> Result<(), Error> {
     let sources = configured_sources(connection)?;
+    let router = SourceRouter::new(&sources);
+    let mut update = connection
+        .prepare_cached("UPDATE source_sync SET discovery_matches = NULL WHERE ticket_id = ?1")?;
     for ticket in tracked(connection, None)? {
-        if ticket
-            .connection(&sources)
+        if router
+            .connection(&ticket)
             .is_some_and(|selected| selected.saved.id == source.saved.id)
         {
-            connection.execute(
-                "UPDATE source_sync SET discovery_matches = NULL WHERE ticket_id = ?1",
-                [ticket.ticket_id],
-            )?;
+            update.execute([ticket.ticket_id])?;
         }
     }
     Ok(())
@@ -562,25 +850,110 @@ pub(super) fn selected_connection(
     {
         return Ok(Some(job));
     }
-    let sources = configured_sources(connection)?;
-    let selected = select_connection(&sources, affinity.as_deref(), provider, part);
-    Ok(selected.map(|source| source.saved.id.clone()))
+    if let Some(id) = affinity {
+        let matched: bool = connection
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM source_connections WHERE id = ?1 AND provider = ?2)",
+            )?
+            .query_row(params![&id, provider], |row| row.get(0))?;
+        if matched {
+            return Ok(Some(id));
+        }
+    }
+    let mut statement = connection.prepare_cached(
+        "SELECT id, configuration, derived_configuration, site
+         FROM source_connections WHERE provider = ?1 ORDER BY rowid",
+    )?;
+    let mut rows = statement.query([provider])?;
+    while let Some(row) = rows.next()? {
+        let raw_derived: Option<String> = row.get(2)?;
+        let derived: DerivedConfiguration = match raw_derived {
+            Some(raw) => serde_json::from_str(&raw)?,
+            None => {
+                let config: ConfigValues = serde_json::from_str(&row.get::<_, String>(1)?)?;
+                let site: String = row.get(3)?;
+                github::legacy_derived_configuration(provider, &site, &config).unwrap_or_default()
+            }
+        };
+        if derived.partitions.iter().any(|partition| partition == part) {
+            return Ok(Some(row.get(0)?));
+        }
+    }
+    Ok(None)
+}
+
+struct RouteIndex {
+    by_provider_id: HashMap<String, HashSet<String>>,
+    by_provider_partition: HashMap<String, HashMap<String, String>>,
+}
+
+impl RouteIndex {
+    fn load(connection: &Connection) -> Result<Self, Error> {
+        let mut statement = connection.prepare_cached(
+            "SELECT id, provider, configuration, derived_configuration, site
+             FROM source_connections ORDER BY rowid",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut by_provider_id: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut by_provider_partition: HashMap<String, HashMap<String, String>> = HashMap::new();
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let provider: String = row.get(1)?;
+            let raw_derived: Option<String> = row.get(3)?;
+            let derived: DerivedConfiguration = match raw_derived {
+                Some(raw) => serde_json::from_str(&raw)?,
+                None => {
+                    let config: ConfigValues = serde_json::from_str(&row.get::<_, String>(2)?)?;
+                    let site: String = row.get(4)?;
+                    github::legacy_derived_configuration(&provider, &site, &config)
+                        .unwrap_or_default()
+                }
+            };
+            by_provider_id
+                .entry(provider.clone())
+                .or_default()
+                .insert(id.clone());
+            let partitions = by_provider_partition.entry(provider).or_default();
+            for partition in derived.partitions {
+                partitions.entry(partition).or_insert_with(|| id.clone());
+            }
+        }
+        Ok(Self {
+            by_provider_id,
+            by_provider_partition,
+        })
+    }
+
+    fn select(&self, affinity: Option<&str>, provider: &str, part: &str) -> Option<String> {
+        if let Some(id) = affinity
+            && self
+                .by_provider_id
+                .get(provider)
+                .is_some_and(|ids| ids.contains(id))
+        {
+            return Some(id.to_owned());
+        }
+        self.by_provider_partition
+            .get(provider)
+            .and_then(|partitions| partitions.get(part))
+            .cloned()
+    }
 }
 
 /// Saved settings are stable within a read snapshot or one batch after its
 /// configuration checks. Ticket bindings can change as each issue is applied.
 pub(super) struct RefreshRoutes<'a> {
     pub(super) connection: &'a Connection,
-    sources: Option<Vec<ConfiguredSource>>,
-    active_github_rules: Option<std::collections::HashSet<String>>,
-    removed_tickets: Option<std::collections::HashSet<String>>,
+    route_index: Option<RouteIndex>,
+    active_github_rules: Option<HashSet<String>>,
+    removed_tickets: Option<HashSet<String>>,
 }
 
 impl<'a> RefreshRoutes<'a> {
     pub(super) fn new(connection: &'a Connection) -> Self {
         Self {
             connection,
-            sources: None,
+            route_index: None,
             active_github_rules: None,
             removed_tickets: None,
         }
@@ -595,7 +968,7 @@ impl<'a> RefreshRoutes<'a> {
                     .prepare_cached("SELECT ticket_id FROM source_connection_removals")?;
                 let set = statement
                     .query_map([], |row| row.get::<_, String>(0))?
-                    .collect::<Result<std::collections::HashSet<_>, _>>()?;
+                    .collect::<Result<HashSet<_>, _>>()?;
                 self.removed_tickets.insert(set)
             }
         };
@@ -667,11 +1040,10 @@ impl<'a> RefreshRoutes<'a> {
                 return Ok(Some(job));
             }
         }
-        let sources = match &mut self.sources {
-            Some(sources) => sources,
-            None => self.sources.insert(configured_sources(self.connection)?),
+        let index = match &self.route_index {
+            Some(index) => index,
+            None => self.route_index.insert(RouteIndex::load(self.connection)?),
         };
-        let selected = select_connection(sources, affinity, provider, part);
-        Ok(selected.map(|source| source.saved.id.clone()))
+        Ok(index.select(affinity, provider, part))
     }
 }

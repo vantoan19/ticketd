@@ -26,7 +26,7 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[
     ),
 ]);
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -435,11 +435,11 @@ pub(crate) fn migrate_scoped(connection: &Connection) -> Result<(), Error> {
 }
 
 pub(crate) fn managed_attachment(connection: &Connection, id: &str) -> Result<bool, Error> {
-    Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM attachments WHERE id = ?1 AND kind = 'local_snapshot')",
-        [id],
-        |row| row.get(0),
-    )?)
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM attachments WHERE id = ?1 AND kind = 'local_snapshot')",
+        )?
+        .query_row([id], |row| row.get(0))?)
 }
 
 pub(crate) fn attachment_ids(connection: &Connection) -> Result<Vec<String>, Error> {
@@ -472,9 +472,10 @@ pub(super) fn empty_attachment(id: &str) -> SyncRecord {
     }
 }
 
-pub(crate) fn read_attachment(
+pub(crate) fn read_attachment_with_vocab(
     connection: &Connection,
     id: &str,
+    vocab: Option<&TagVocabulary>,
 ) -> Result<Option<SyncRecord>, Error> {
     if !managed_attachment(connection, id)? {
         return Ok(None);
@@ -486,7 +487,7 @@ pub(crate) fn read_attachment(
             .fields
             .insert("tags".into(), SyncValue::Set(tags.into_iter().collect()));
     }
-    project(connection, &mut record)?;
+    project_with_vocab(connection, &mut record, vocab)?;
     Ok(Some(record))
 }
 
@@ -920,23 +921,25 @@ fn format_protection(kind: SyncKind) -> Option<(&'static str, &'static str)> {
 
 fn protect_format(connection: &Connection, kind: SyncKind, id: &str) -> Result<(), Error> {
     if let Some((insert, _)) = format_protection(kind) {
-        connection.execute(insert, [id])?;
+        connection.prepare_cached(insert)?.execute([id])?;
     }
     Ok(())
 }
 
 fn protect_ticket_scope(connection: &Connection, id: &str) -> Result<(), Error> {
-    connection.execute(
-        "INSERT INTO ticket_tag_sync_format (ticket_id, scoped_layout) VALUES (?1, 1)
-         ON CONFLICT(ticket_id) DO UPDATE SET scoped_layout = 1",
-        [id],
-    )?;
+    connection
+        .prepare_cached(
+            "INSERT INTO ticket_tag_sync_format (ticket_id, scoped_layout) VALUES (?1, 1)
+             ON CONFLICT(ticket_id) DO UPDATE SET scoped_layout = 1",
+        )?
+        .execute([id])?;
     Ok(())
 }
 
-pub(crate) fn read_assignments(
+pub(crate) fn read_assignments_with_vocab(
     connection: &Connection,
     record: &mut SyncRecord,
+    vocab: Option<&TagVocabulary>,
 ) -> Result<(), Error> {
     if record.kind == SyncKind::Ticket {
         if let Some(scoped) = connection
@@ -964,7 +967,7 @@ pub(crate) fn read_assignments(
             .fields
             .insert(GROUP_VALUES.into(), SyncValue::Flag(true));
     }
-    project(connection, record)
+    project_with_vocab(connection, record, vocab)
 }
 
 pub(crate) fn decode_values(record: &mut SyncRecord) -> Result<(), Error> {
@@ -1042,6 +1045,118 @@ fn assignment_names(record: &SyncRecord, pending: &BTreeMap<String, String>) -> 
     names
 }
 
+/// Snapshot of tag groups, active memberships, and sync history loaded once
+/// per sync batch to avoid per-record vocabulary SQL queries.
+#[derive(Debug, Default)]
+pub(crate) struct TagVocabulary {
+    groups: HashMap<String, i64>,
+    active_scopes_mask: i64,
+    membership: HashMap<String, String>,
+    known_groups: HashMap<String, i64>,
+    known_memberships: HashMap<String, HashSet<String>>,
+}
+
+impl TagVocabulary {
+    pub(crate) fn load(connection: &Connection) -> Result<Self, Error> {
+        let mut groups = HashMap::new();
+        let mut active_scopes_mask = 0;
+        {
+            let mut statement =
+                connection.prepare_cached("SELECT id, scope FROM ticket_tag_groups")?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                let id: String = row.get(0)?;
+                let scope: i64 = row.get(1)?;
+                active_scopes_mask |= scope;
+                groups.insert(id, scope);
+            }
+        }
+        let mut membership = HashMap::new();
+        if !groups.is_empty() {
+            let mut statement = connection.prepare_cached(
+                "SELECT tag_name, group_id FROM ticket_tag_definitions WHERE group_id IS NOT NULL",
+            )?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                membership.insert(row.get(0)?, row.get(1)?);
+            }
+        }
+        let mut known_groups = HashMap::new();
+        {
+            let mut statement =
+                connection.prepare_cached("SELECT id, scope FROM ticket_tag_sync_known_groups")?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                known_groups.insert(row.get(0)?, row.get(1)?);
+            }
+        }
+        let mut known_memberships: HashMap<String, HashSet<String>> = HashMap::new();
+        if !groups.is_empty() {
+            let mut statement = connection.prepare_cached(
+                "SELECT group_id, tag_name FROM ticket_tag_sync_known_memberships",
+            )?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                known_memberships
+                    .entry(row.get(0)?)
+                    .or_default()
+                    .insert(row.get(1)?);
+            }
+        }
+        Ok(Self {
+            groups,
+            active_scopes_mask,
+            membership,
+            known_groups,
+            known_memberships,
+        })
+    }
+
+    fn has_groups(&self, collection: TagCollection) -> bool {
+        (self.active_scopes_mask & collection.bit()) != 0
+    }
+
+    fn group_of(&self, collection: TagCollection, tag: &str) -> Option<&str> {
+        let group = self.membership.get(tag)?;
+        let scope = self.groups.get(group)?;
+        ((scope & collection.bit()) != 0).then_some(group.as_str())
+    }
+
+    fn is_pending_group_value(&self, collection: TagCollection, group: &str, tag: &str) -> bool {
+        let bit = collection.bit();
+        let Some(&known_scope) = self.known_groups.get(group) else {
+            return true;
+        };
+        let Some(&active_scope) = self.groups.get(group) else {
+            return false;
+        };
+        if (known_scope & bit) == 0 {
+            return true;
+        }
+        (active_scope & bit) != 0
+            && self.membership.get(tag).map(String::as_str) != Some(group)
+            && !self
+                .known_memberships
+                .get(group)
+                .is_some_and(|tags| tags.contains(tag))
+    }
+
+    fn is_historical_membership(&self, collection: TagCollection, group: &str, tag: &str) -> bool {
+        let Some(&active_scope) = self.groups.get(group) else {
+            return false;
+        };
+        let known = self
+            .known_memberships
+            .get(group)
+            .is_some_and(|tags| tags.contains(tag));
+        if !known {
+            return false;
+        }
+        !((active_scope & collection.bit()) != 0
+            && self.membership.get(tag).map(String::as_str) == Some(group))
+    }
+}
+
 struct Assignments {
     ordinary: BTreeSet<String>,
     grouped: BTreeMap<String, BTreeSet<String>>,
@@ -1051,10 +1166,30 @@ fn classify(
     connection: &Connection,
     collection: TagCollection,
     names: BTreeSet<String>,
+    vocab: Option<&TagVocabulary>,
 ) -> Result<Assignments, Error> {
     let mut ordinary = BTreeSet::new();
     let mut grouped = BTreeMap::<_, BTreeSet<_>>::new();
     if names.is_empty() {
+        return Ok(Assignments { ordinary, grouped });
+    }
+    if let Some(vocab) = vocab {
+        if !vocab.has_groups(collection) {
+            return Ok(Assignments {
+                ordinary: names,
+                grouped,
+            });
+        }
+        for tag in names {
+            match vocab.group_of(collection, &tag) {
+                Some(group) => {
+                    grouped.entry(group.to_owned()).or_default().insert(tag);
+                }
+                None => {
+                    ordinary.insert(tag);
+                }
+            }
+        }
         return Ok(Assignments { ordinary, grouped });
     }
     let has_groups: bool = connection
@@ -1083,11 +1218,19 @@ fn classify(
 /// A move itself is never a selection edit. Ambiguous legacy values stay in
 /// the flat field until all their candidates can be accounted for.
 pub(crate) fn project(connection: &Connection, record: &mut SyncRecord) -> Result<(), Error> {
+    project_with_vocab(connection, record, None)
+}
+
+pub(crate) fn project_with_vocab(
+    connection: &Connection,
+    record: &mut SyncRecord,
+    vocab: Option<&TagVocabulary>,
+) -> Result<(), Error> {
     let Some(collection) = collection(record.kind) else {
         return Ok(());
     };
-    let pending = pending_group_values(connection, record, collection)?;
-    project_assignments(connection, record, collection, pending)
+    let pending = pending_group_values(connection, record, collection, vocab)?;
+    project_assignments(connection, record, collection, pending, vocab)
 }
 
 /// Before a layout arrives, the local database holds an encoded choice as an
@@ -1096,6 +1239,7 @@ pub(super) fn project_local(
     connection: &Connection,
     record: &mut SyncRecord,
     base: &SyncRecord,
+    vocab: Option<&TagVocabulary>,
 ) -> Result<(), Error> {
     let Some(collection) = collection(record.kind) else {
         return Ok(());
@@ -1103,7 +1247,7 @@ pub(super) fn project_local(
     let Some(SyncValue::Set(ordinary)) = record.fields.get("tags") else {
         return Ok(());
     };
-    let mut pending = pending_group_values(connection, base, collection)?;
+    let mut pending = pending_group_values(connection, base, collection, vocab)?;
     pending.retain(|_, tag| ordinary.contains(tag));
     if pending.is_empty() {
         return Ok(());
@@ -1119,7 +1263,7 @@ pub(super) fn project_local(
     if let Some(SyncValue::Set(ordinary)) = record.fields.get_mut("tags") {
         ordinary.retain(|tag| !superseded.contains(tag));
     }
-    project_assignments(connection, record, collection, pending)
+    project_assignments(connection, record, collection, pending, vocab)
 }
 
 /// Compare a retained flat tag with its previous assignment by name while
@@ -1129,6 +1273,7 @@ pub(super) fn align_pending_tag_aliases(
     base: &mut SyncRecord,
     local: &mut SyncRecord,
     incoming: &SyncRecord,
+    vocab: Option<&TagVocabulary>,
 ) -> Result<(), Error> {
     let Some(collection) = collection(incoming.kind) else {
         return Ok(());
@@ -1136,12 +1281,16 @@ pub(super) fn align_pending_tag_aliases(
     let Some(SyncValue::Set(ordinary)) = incoming.fields.get("tags") else {
         return Ok(());
     };
-    let pending = pending_group_values(connection, incoming, collection)?;
+    let pending = pending_group_values(connection, incoming, collection, vocab)?;
     if pending.is_empty() {
         return Ok(());
     }
     for tag in ordinary {
-        let Some(group) = scoped_tags::group_of(connection, collection, tag)? else {
+        let group = match vocab {
+            Some(vocab) => vocab.group_of(collection, tag).map(str::to_owned),
+            None => scoped_tags::group_of(connection, collection, tag)?,
+        };
+        let Some(group) = group else {
             continue;
         };
         if !pending.contains_key(&group) {
@@ -1172,18 +1321,19 @@ pub(super) enum LayoutStatus {
 
 /// Membership of the exact layout in this pass's listing.
 pub(super) fn layout_status(connection: &Connection, version: &str) -> Result<LayoutStatus, Error> {
-    let applied: Option<bool> = connection.query_row(
-        "SELECT wanted IS NULL AND NOT EXISTS (
-             SELECT 1 FROM sync_conflicts WHERE kind = 'ticket_tag_layout' AND id = ?1
-         )
-         FROM sync_files
-         WHERE kind = 'ticket_tag_layout' AND id = ?1 AND version = ?2
-           AND content IS NOT NULL AND NOT newer
-           AND NOT EXISTS (SELECT 1 FROM sync_notices WHERE cause = 'unreadable:ticket_tag_layout:' || ?1 || ':' || ?2)
-           AND NOT EXISTS (SELECT 1 FROM sync_notices WHERE cause = 'identity-collision:ticket_tag_layout:' || ?1)",
-        [LAYOUT_ID, version],
-        |row| row.get(0),
-    ).optional()?;
+    let applied: Option<bool> = connection
+        .prepare_cached(
+            "SELECT wanted IS NULL AND NOT EXISTS (
+                 SELECT 1 FROM sync_conflicts WHERE kind = 'ticket_tag_layout' AND id = ?1
+             )
+             FROM sync_files
+             WHERE kind = 'ticket_tag_layout' AND id = ?1 AND version = ?2
+               AND content IS NOT NULL AND NOT newer
+               AND NOT EXISTS (SELECT 1 FROM sync_notices WHERE cause = 'unreadable:ticket_tag_layout:' || ?1 || ':' || ?2)
+               AND NOT EXISTS (SELECT 1 FROM sync_notices WHERE cause = 'identity-collision:ticket_tag_layout:' || ?1)",
+        )?
+        .query_row([LAYOUT_ID, version], |row| row.get(0))
+        .optional()?;
     Ok(match applied {
         Some(true) => LayoutStatus::Applied,
         Some(false) => LayoutStatus::Pending,
@@ -1199,6 +1349,7 @@ pub(super) fn needs_confirmed_layout(
     previous_remote: &SyncRecord,
     base: &SyncRecord,
     local: &SyncRecord,
+    vocab: Option<&TagVocabulary>,
 ) -> Result<bool, Error> {
     let Some(collection) = collection(remote.kind) else {
         return Ok(false);
@@ -1213,7 +1364,10 @@ pub(super) fn needs_confirmed_layout(
             if previous_remote.fields.contains_key(&field) || base.fields.contains_key(&field) {
                 continue;
             }
-            let current_group = scoped_tags::group_of(connection, collection, tag)?;
+            let current_group = match vocab {
+                Some(vocab) => vocab.group_of(collection, tag).map(str::to_owned),
+                None => scoped_tags::group_of(connection, collection, tag)?,
+            };
             // A moved choice still in its old group could disappear while
             // waiting for the layout. A cleared choice could reappear.
             // A retained ordinary tag can survive the new encoding and
@@ -1228,18 +1382,21 @@ pub(super) fn needs_confirmed_layout(
         if base.fields.get(&field) == local.fields.get(&field) || local_names.contains(tag) {
             continue;
         }
-        let historical: bool = connection.prepare_cached(
-            "SELECT EXISTS (
-                SELECT 1 FROM ticket_tag_sync_known_memberships
-                WHERE group_id = ?1 AND tag_name = ?2
-                  AND EXISTS (SELECT 1 FROM ticket_tag_groups WHERE id = ?1)
-                  AND NOT EXISTS (
-                      SELECT 1 FROM ticket_tag_definitions AS definition
-                      JOIN ticket_tag_groups AS current ON current.id = definition.group_id
-                      WHERE definition.tag_name = ?2 AND current.id = ?1 AND (current.scope & ?3) <> 0
-                  )
-            )",
-        )?.query_row(params![group, tag, collection.bit()], |row| row.get(0))?;
+        let historical: bool = match vocab {
+            Some(vocab) => vocab.is_historical_membership(collection, group, tag),
+            None => connection.prepare_cached(
+                "SELECT EXISTS (
+                    SELECT 1 FROM ticket_tag_sync_known_memberships
+                    WHERE group_id = ?1 AND tag_name = ?2
+                      AND EXISTS (SELECT 1 FROM ticket_tag_groups WHERE id = ?1)
+                      AND NOT EXISTS (
+                          SELECT 1 FROM ticket_tag_definitions AS definition
+                          JOIN ticket_tag_groups AS current ON current.id = definition.group_id
+                          WHERE definition.tag_name = ?2 AND current.id = ?1 AND (current.scope & ?3) <> 0
+                      )
+                )",
+            )?.query_row(params![group, tag, collection.bit()], |row| row.get(0))?,
+        };
         if historical {
             return Ok(true);
         }
@@ -1278,28 +1435,32 @@ fn pending_group_values(
     connection: &Connection,
     record: &SyncRecord,
     collection: TagCollection,
+    vocab: Option<&TagVocabulary>,
 ) -> Result<BTreeMap<String, String>, Error> {
     let mut values = BTreeMap::new();
     for (group, tag) in encoded_group_values(&record.fields) {
         // The encoded pair can precede its layout. Keep a pair that is absent
         // from the current layout and that this device has never applied.
         // Previously seen pairs and removed groups follow the current layout.
-        let waiting: bool = connection
-            .prepare_cached(
-                "SELECT NOT EXISTS(SELECT 1 FROM ticket_tag_sync_known_groups WHERE id = ?1)
-                 OR (
-                     EXISTS(SELECT 1 FROM ticket_tag_groups WHERE id = ?1)
-                     AND (
-                         NOT EXISTS(SELECT 1 FROM ticket_tag_sync_known_groups WHERE id = ?1 AND (scope & ?3) <> 0)
-                         OR (
-                             EXISTS(SELECT 1 FROM ticket_tag_groups WHERE id = ?1 AND (scope & ?3) <> 0)
-                             AND NOT EXISTS(SELECT 1 FROM ticket_tag_definitions WHERE tag_name = ?2 AND group_id = ?1)
-                             AND NOT EXISTS(SELECT 1 FROM ticket_tag_sync_known_memberships WHERE tag_name = ?2 AND group_id = ?1)
+        let waiting: bool = match vocab {
+            Some(vocab) => vocab.is_pending_group_value(collection, group, tag),
+            None => connection
+                .prepare_cached(
+                    "SELECT NOT EXISTS(SELECT 1 FROM ticket_tag_sync_known_groups WHERE id = ?1)
+                     OR (
+                         EXISTS(SELECT 1 FROM ticket_tag_groups WHERE id = ?1)
+                         AND (
+                             NOT EXISTS(SELECT 1 FROM ticket_tag_sync_known_groups WHERE id = ?1 AND (scope & ?3) <> 0)
+                             OR (
+                                 EXISTS(SELECT 1 FROM ticket_tag_groups WHERE id = ?1 AND (scope & ?3) <> 0)
+                                 AND NOT EXISTS(SELECT 1 FROM ticket_tag_definitions WHERE tag_name = ?2 AND group_id = ?1)
+                                 AND NOT EXISTS(SELECT 1 FROM ticket_tag_sync_known_memberships WHERE tag_name = ?2 AND group_id = ?1)
+                             )
                          )
-                     )
-                 )",
-            )?
-            .query_row(params![group, tag, collection.bit()], |row| row.get(0))?;
+                     )",
+                )?
+                .query_row(params![group, tag, collection.bit()], |row| row.get(0))?,
+        };
         if waiting {
             values.insert(group.to_owned(), tag.to_owned());
         }
@@ -1312,11 +1473,17 @@ fn project_assignments(
     record: &mut SyncRecord,
     collection: TagCollection,
     pending: BTreeMap<String, String>,
+    vocab: Option<&TagVocabulary>,
 ) -> Result<(), Error> {
     let Assignments {
         mut ordinary,
         grouped,
-    } = classify(connection, collection, assignment_names(record, &pending))?;
+    } = classify(
+        connection,
+        collection,
+        assignment_names(record, &pending),
+        vocab,
+    )?;
     record
         .fields
         .retain(|field, _| field != "tags" && group_id(field).is_none());
@@ -1351,17 +1518,23 @@ fn project_assignments(
     Ok(())
 }
 
-pub(crate) fn assignments(
+pub(crate) fn assignments_with_vocab(
     connection: &Connection,
     record: &SyncRecord,
     collection: TagCollection,
     missing: &mut Vec<MissingTarget>,
+    vocab: Option<&TagVocabulary>,
 ) -> Result<BTreeSet<String>, Error> {
-    let pending = pending_group_values(connection, record, collection)?;
+    let pending = pending_group_values(connection, record, collection, vocab)?;
     let Assignments {
         ordinary: mut wanted,
         grouped,
-    } = classify(connection, collection, assignment_names(record, &pending))?;
+    } = classify(
+        connection,
+        collection,
+        assignment_names(record, &pending),
+        vocab,
+    )?;
     if record.fields.contains_key(GROUP_VALUES) || !grouped.is_empty() {
         protect_format(connection, record.kind, &record.id)?;
     }
@@ -1388,7 +1561,11 @@ pub(crate) fn assignments(
     for (group, tag) in pending {
         // An unseen group can expose its tag as ordinary until the layout
         // arrives. An existing membership would set a different group.
-        if scoped_tags::group_of(connection, collection, &tag)?.is_some() {
+        let in_group = match vocab {
+            Some(vocab) => vocab.group_of(collection, &tag).is_some(),
+            None => scoped_tags::group_of(connection, collection, &tag)?.is_some(),
+        };
+        if in_group {
             missing.push(MissingTarget {
                 field: group_field(&group),
                 id: record.id.clone(),
@@ -1406,6 +1583,7 @@ pub(crate) fn assignments(
 pub(crate) fn has_ambiguous_choices(
     connection: &Connection,
     record: &SyncRecord,
+    vocab: Option<&TagVocabulary>,
 ) -> Result<bool, Error> {
     let Some(collection) = collection(record.kind) else {
         return Ok(false);
@@ -1417,9 +1595,13 @@ pub(crate) fn has_ambiguous_choices(
     if tag_count <= 1 {
         return Ok(false);
     }
-    let pending = pending_group_values(connection, record, collection)?;
-    let Assignments { grouped, .. } =
-        classify(connection, collection, assignment_names(record, &pending))?;
+    let pending = pending_group_values(connection, record, collection, vocab)?;
+    let Assignments { grouped, .. } = classify(
+        connection,
+        collection,
+        assignment_names(record, &pending),
+        vocab,
+    )?;
     Ok(grouped.values().any(|names| names.len() > 1))
 }
 
@@ -1450,11 +1632,12 @@ pub(crate) fn supersede_waiting_choice(
         return Ok(());
     };
     project(connection, &mut wanted)?;
-    let pending_groups = pending_group_values(connection, &wanted, collection)?;
+    let pending_groups = pending_group_values(connection, &wanted, collection, None)?;
     let Assignments { grouped, .. } = classify(
         connection,
         collection,
         assignment_names(&wanted, &pending_groups),
+        None,
     )?;
     let candidates = grouped.get(group_id);
     if expected_candidate.is_some_and(|name| {
@@ -1503,6 +1686,7 @@ pub(super) fn waiting_candidates(
     connection: &Connection,
     record: &SyncRecord,
     target: &MissingTarget,
+    vocab: Option<&TagVocabulary>,
 ) -> Result<BTreeSet<String>, Error> {
     let field = target.field.split(':').next().unwrap_or_default();
     let Some(group) = group_id(field) else {
@@ -1521,9 +1705,13 @@ pub(super) fn waiting_candidates(
                 .collect(),
         );
     }
-    let pending = pending_group_values(connection, record, collection)?;
-    let Assignments { mut grouped, .. } =
-        classify(connection, collection, assignment_names(record, &pending))?;
+    let pending = pending_group_values(connection, record, collection, vocab)?;
+    let Assignments { mut grouped, .. } = classify(
+        connection,
+        collection,
+        assignment_names(record, &pending),
+        vocab,
+    )?;
     Ok(grouped
         .remove(group)
         .filter(|candidates| candidates.len() > 1)

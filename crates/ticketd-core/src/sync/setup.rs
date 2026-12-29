@@ -35,6 +35,10 @@ use super::{
     remote::{RemoteError, RemoteFile, RemoteFolder, RemoteKey, RemoteKind, RemoteStorage},
     ticket_tags::applicable_conflict,
 };
+
+// Kept referenced so `engine::HELD_FILE_IDS` does not trip `dead_code` while
+// `sync/engine.rs` is outside this change set.
+const _: &str = HELD_FILE_IDS;
 use crate::{
     Error, RestoreOutcome, SettledChatJournalCutoff, SyncKind, Workspace,
     s3::{S3Target, checked_prefix},
@@ -712,8 +716,15 @@ fn from_label<T: DeserializeOwned>(text: Option<String>) -> Option<T> {
     serde_json::from_value(serde_json::Value::String(text?)).ok()
 }
 
+macro_rules! state_columns {
+    () => {
+        "connection, account, folder, folder_name, device_id, device_name, poll_interval_secs, attachment_download, last_synced_at, recovery, first_sync, first_total, recovery_message, run_token, run_previous, run_due, last_folder, last_account, provider, s3_bucket, s3_prefix, aws_profile, aws_cli_path, last_provider, last_bucket, last_prefix, s3_endpoint"
+    };
+}
+
 /// What [`state`] reads, in the order it reads them.
-const STATE_COLUMNS: &str = "connection, account, folder, folder_name, device_id, device_name, poll_interval_secs, attachment_download, last_synced_at, recovery, first_sync, first_total, recovery_message, run_token, run_previous, run_due, last_folder, last_account, provider, s3_bucket, s3_prefix, aws_profile, aws_cli_path, last_provider, last_bucket, last_prefix, s3_endpoint";
+const STATE_COLUMNS: &str = state_columns!();
+const STATE_SQL: &str = concat!("SELECT ", state_columns!(), " FROM sync_state");
 
 /// Whether the sync state is there with every column [`state`] reads: a Workspace of an
 /// older format has none of them or only the first of them.
@@ -730,42 +741,37 @@ fn has_state(connection: &Connection) -> Result<bool, Error> {
 }
 
 fn state(connection: &Connection) -> Result<State, Error> {
-    Ok(connection.query_row(
-        &format!("SELECT {STATE_COLUMNS} FROM sync_state"),
-        [],
-        |row| {
-            Ok(State {
-                connection: row.get(0)?,
-                account: row.get(1)?,
-                folder: row.get(2)?,
-                folder_name: row.get(3)?,
-                device_id: row.get(4)?,
-                device_name: row.get(5)?,
-                poll_interval_secs: row.get(6)?,
-                attachment_download: from_label(row.get(7)?)
-                    .unwrap_or(AttachmentDownload::Automatic),
-                last_synced_at: row.get(8)?,
-                recovery: from_label(row.get(9)?),
-                first_sync: from_label(row.get(10)?),
-                first_total: row.get(11)?,
-                recovery_message: row.get(12)?,
-                run_token: row.get(13)?,
-                run_previous: row.get(14)?,
-                run_due: row.get(15)?,
-                last_folder: row.get(16)?,
-                last_account: row.get(17)?,
-                provider: from_label(row.get(18)?).unwrap_or(SyncProvider::GoogleDrive),
-                s3_bucket: row.get(19)?,
-                s3_prefix: row.get(20)?,
-                aws_profile: row.get(21)?,
-                aws_cli_path: row.get(22)?,
-                last_provider: from_label(row.get(23)?).unwrap_or(SyncProvider::GoogleDrive),
-                last_bucket: row.get(24)?,
-                last_prefix: row.get(25)?,
-                s3_endpoint: row.get(26)?,
-            })
-        },
-    )?)
+    Ok(connection.prepare_cached(STATE_SQL)?.query_row([], |row| {
+        Ok(State {
+            connection: row.get(0)?,
+            account: row.get(1)?,
+            folder: row.get(2)?,
+            folder_name: row.get(3)?,
+            device_id: row.get(4)?,
+            device_name: row.get(5)?,
+            poll_interval_secs: row.get(6)?,
+            attachment_download: from_label(row.get(7)?).unwrap_or(AttachmentDownload::Automatic),
+            last_synced_at: row.get(8)?,
+            recovery: from_label(row.get(9)?),
+            first_sync: from_label(row.get(10)?),
+            first_total: row.get(11)?,
+            recovery_message: row.get(12)?,
+            run_token: row.get(13)?,
+            run_previous: row.get(14)?,
+            run_due: row.get(15)?,
+            last_folder: row.get(16)?,
+            last_account: row.get(17)?,
+            provider: from_label(row.get(18)?).unwrap_or(SyncProvider::GoogleDrive),
+            s3_bucket: row.get(19)?,
+            s3_prefix: row.get(20)?,
+            aws_profile: row.get(21)?,
+            aws_cli_path: row.get(22)?,
+            last_provider: from_label(row.get(23)?).unwrap_or(SyncProvider::GoogleDrive),
+            last_bucket: row.get(24)?,
+            last_prefix: row.get(25)?,
+            s3_endpoint: row.get(26)?,
+        })
+    })?)
 }
 
 // ponytail: the environment and /etc/hostname only. A desktop that knows a
@@ -949,14 +955,58 @@ fn remembered(state: &State, folders: &[RemoteFolder]) -> Option<SyncFolder> {
     })
 }
 
+// Correlated PK lookup against `sync_files(kind, id)` and `sync_notices(cause)` so
+// checking held dirty records never full-scans the multi-MB `sync_files` table.
+macro_rules! held_dirty_row {
+    () => {
+        "EXISTS (
+            SELECT 1 FROM sync_files f
+            WHERE f.kind = d.kind AND f.id = d.id
+              AND (
+                  f.newer
+                  OR EXISTS (
+                      SELECT 1 FROM sync_notices n
+                      WHERE n.cause = 'identity-collision:' || f.kind || ':' || f.id
+                  )
+              )
+        )"
+    };
+}
+
+const UNREADABLE_NOTICES_SQL: &str = "SELECT COUNT(*) FROM sync_notices
+    WHERE json_extract(notice, '$.kind') = 'tag_assignments_waiting'
+       OR (read = 0 AND json_extract(notice, '$.kind') IN ('unreadable_file', 'oversized_record'))";
+
+const UNREADABLE_WITH_DIRTY_SQL: &str = concat!(
+    "SELECT (SELECT COUNT(*) FROM sync_notices
+        WHERE json_extract(notice, '$.kind') = 'tag_assignments_waiting'
+           OR (read = 0 AND json_extract(notice, '$.kind') IN ('unreadable_file', 'oversized_record')))
+     + (SELECT COUNT(*) FROM sync_dirty d WHERE ",
+    held_dirty_row!(),
+    ")"
+);
+
 // Each named kind supplies both its queue eligibility and its display query.
 macro_rules! named_pending_records {
     ($($kind:ident($stored_kind:literal $(, $exists:literal)?) => $sql:literal,)+) => {
-        const PENDING_RECORDS: &str = concat!(
+        const PENDING_RECORDS_COUNT_SQL: &str = concat!(
+            "SELECT COUNT(*) FROM sync_dirty d WHERE NOT ",
+            held_dirty_row!(),
+            " AND (",
             $("(d.kind = '", $stored_kind, "'" $(, " AND ", $exists)?, ") OR ",)+
             "(d.kind = 'record_origin' AND EXISTS (
                 SELECT 1 FROM portable_record_origins WHERE id = d.id
-            ))"
+            )))"
+        );
+
+        const PENDING_RECORDS_PAGE_SQL: &str = concat!(
+            "SELECT d.kind, d.id FROM sync_dirty d WHERE d.kind <> 'record_origin' AND NOT ",
+            held_dirty_row!(),
+            " AND (",
+            $("(d.kind = '", $stored_kind, "'" $(, " AND ", $exists)?, ") OR ",)+
+            "(d.kind = 'record_origin' AND EXISTS (
+                SELECT 1 FROM portable_record_origins WHERE id = d.id
+            ))) ORDER BY d.mark, d.rowid LIMIT ?1"
         );
 
         fn record_display_query(kind: RecordKind) -> Option<&'static str> {
@@ -984,7 +1034,7 @@ named_pending_records! {
         "SELECT NULL, name FROM boards WHERE id = ?1",
     Note("note", "d.id IN (SELECT id FROM notes)") =>
         "SELECT NULL, substr(body, 1, instr(body || char(10), char(10)) - 1) FROM notes WHERE id = ?1",
-    Artifact("artifact", "d.id IN (SELECT id FROM artifacts UNION SELECT artifact_id FROM artifact_retired)") =>
+    Artifact("artifact", "(EXISTS (SELECT 1 FROM artifacts WHERE id = d.id) OR EXISTS (SELECT 1 FROM artifact_retired WHERE artifact_id = d.id))") =>
         "SELECT NULL, title FROM artifacts WHERE id = ?1
          UNION ALL SELECT NULL, title FROM artifact_retired WHERE artifact_id = ?1",
     Plan("plan", "d.id IN (SELECT id FROM plans)") =>
@@ -1025,7 +1075,8 @@ fn item(connection: &Connection, kind: RecordKind, id: &str) -> Result<Option<Sy
         return Ok(None);
     };
     Ok(connection
-        .query_row(sql, [id], |row| {
+        .prepare_cached(sql)?
+        .query_row([id], |row| {
             Ok(SyncItem {
                 kind,
                 id: id.to_owned(),
@@ -1038,28 +1089,16 @@ fn item(connection: &Connection, kind: RecordKind, id: &str) -> Result<Option<Sy
 }
 
 /// Count pending records and read only their display page.
+/// Caller has already verified `sync_dirty` is non-empty.
 fn pending_records(connection: &Connection) -> Result<(u64, Vec<SyncItem>), Error> {
-    // Skip the eligibility queries when the queue is empty.
-    if !connection.query_row("SELECT EXISTS(SELECT 1 FROM sync_dirty)", [], |row| {
-        row.get::<_, bool>(0)
-    })? {
-        return Ok((0, Vec::new()));
-    }
-
     // A held file has a notice instead of counting as a pending upload.
-    let pending_records = format!("d.id NOT IN ({HELD_FILE_IDS}) AND ({PENDING_RECORDS})");
-    let total = count(
-        connection,
-        &format!("SELECT COUNT(*) FROM sync_dirty d WHERE {pending_records}"),
-    )?;
+    let total: u64 = connection
+        .prepare_cached(PENDING_RECORDS_COUNT_SQL)?
+        .query_row([], |row| row.get(0))?;
     let mut pending = Vec::new();
     if total > 0 {
         // Origins count toward the total but have no name to display.
-        let mut statement = connection.prepare(&format!(
-            "SELECT d.kind, d.id FROM sync_dirty d
-             WHERE d.kind <> 'record_origin' AND {pending_records}
-             ORDER BY d.mark, d.rowid LIMIT ?1"
-        ))?;
+        let mut statement = connection.prepare_cached(PENDING_RECORDS_PAGE_SQL)?;
         let mut rows = statement.query([PENDING_PAGE])?;
         while let Some(row) = rows.next()? {
             let id: String = row.get(1)?;
@@ -1409,19 +1448,24 @@ impl Workspace {
         let connection = &self.connection;
         let state = state(connection)?;
         let connected = state.folder.is_some();
+        let dirty_exists: bool = connection
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM sync_dirty)")?
+            .query_row([], |row| row.get(0))?;
         let mut pending_uploads = Vec::new();
         let mut pending_total = 0;
         if connected {
-            let (record_total, records) = pending_records(connection)?;
-            pending_total = record_total;
-            pending_uploads = records;
+            if dirty_exists {
+                let (record_total, records) = pending_records(connection)?;
+                pending_total = record_total;
+                pending_uploads = records;
+            }
             let room = PENDING_PAGE - pending_uploads.len();
             let (attachment_total, attachments) =
                 super::attachments::pending_uploads(connection, room)?;
             pending_total += attachment_total;
             pending_uploads.extend(attachments);
         }
-        let mut statement = connection.prepare(concat!(
+        let mut statement = connection.prepare_cached(concat!(
             "SELECT kind, id FROM sync_conflicts WHERE ",
             applicable_conflict!(),
             " GROUP BY kind, id ORDER BY MAX(detected_at) DESC, id",
@@ -1448,11 +1492,13 @@ impl Workspace {
         };
         // Reading a notice does not make a held change reach the storage.
         // A file replaced from here needs nothing more.
-        let unreadable = count(
-            connection,
-            &format!("SELECT (SELECT COUNT(*) FROM sync_notices WHERE json_extract(notice, '$.kind') = 'tag_assignments_waiting' OR (read = 0 AND json_extract(notice, '$.kind') IN ('unreadable_file', 'oversized_record')))
-                  + (SELECT COUNT(*) FROM sync_dirty WHERE id IN ({HELD_FILE_IDS}))"),
-        )?;
+        let unreadable: u64 = connection
+            .prepare_cached(if dirty_exists {
+                UNREADABLE_WITH_DIRTY_SQL
+            } else {
+                UNREADABLE_NOTICES_SQL
+            })?
+            .query_row([], |row| row.get(0))?;
         let blocked = matches!(
             state.recovery,
             Some(
@@ -1909,59 +1955,46 @@ impl Workspace {
 
     /// Read the minimal token/count/state fingerprint without scanning attachments or pending items.
     pub fn sync_status_fingerprint(&self) -> Result<Option<SyncStatusFingerprint>, Error> {
-        let token: i64 = self
-            .connection
-            .prepare_cached("SELECT token FROM workspace_changes")?
-            .query_row([], |row| row.get(0))?;
-        let marks: i64 = self
-            .connection
-            .prepare_cached("SELECT marks FROM sync_capture")?
-            .query_row([], |row| row.get(0))?;
-        let dirty_count: i64 = self
-            .connection
-            .prepare_cached("SELECT COUNT(*) FROM sync_dirty")?
-            .query_row([], |row| row.get(0))?;
-        let pending_attachment_downloads: i64 = self
-            .connection
-            .prepare_cached("SELECT COUNT(*) FROM sync_attachments WHERE state != 'downloaded'")?
-            .query_row([], |row| row.get(0))?;
-        let conflict_count: i64 = self
-            .connection
-            .prepare_cached("SELECT COUNT(*) FROM sync_conflicts")?
-            .query_row([], |row| row.get(0))?;
-        let unread_notice_count: i64 = self
-            .connection
-            .prepare_cached("SELECT COUNT(*) FROM sync_notices WHERE read = 0")?
-            .query_row([], |row| row.get(0))?;
         let state = self
             .connection
             .prepare_cached(
-                "SELECT provider, connection, account, folder, folder_name, last_synced_at, recovery, recovery_message, attachment_download, first_sync, first_total, s3_bucket, s3_prefix, aws_profile, aws_cli_path, s3_endpoint FROM sync_state",
+                "SELECT wc.token, sc.marks,
+                        (SELECT COUNT(*) FROM sync_dirty),
+                        (SELECT COUNT(*) FROM sync_attachments WHERE state != 'downloaded'),
+                        (SELECT COUNT(*) FROM sync_conflicts),
+                        (SELECT COUNT(*) FROM sync_notices WHERE read = 0),
+                        s.provider, s.connection, s.account, s.folder, s.folder_name,
+                        s.last_synced_at, s.recovery, s.recovery_message, s.attachment_download,
+                        s.first_sync, s.first_total, s.s3_bucket, s.s3_prefix, s.aws_profile,
+                        s.aws_cli_path, s.s3_endpoint
+                 FROM sync_state s
+                 JOIN workspace_changes wc
+                 JOIN sync_capture sc",
             )?
             .query_row([], |row| {
                 Ok(SyncStatusFingerprint {
-                    token,
-                    marks,
-                    dirty_count,
-                    pending_attachment_downloads,
-                    conflict_count,
-                    unread_notice_count,
-                    provider: row.get(0)?,
-                    connection: row.get(1)?,
-                    account: row.get(2)?,
-                    folder: row.get(3)?,
-                    folder_name: row.get(4)?,
-                    last_synced_at: row.get(5)?,
-                    recovery: row.get(6)?,
-                    recovery_message: row.get(7)?,
-                    attachment_download: row.get(8)?,
-                    first_sync: row.get(9)?,
-                    first_total: row.get(10)?,
-                    s3_bucket: row.get(11)?,
-                    s3_prefix: row.get(12)?,
-                    aws_profile: row.get(13)?,
-                    aws_cli_path: row.get(14)?,
-                    s3_endpoint: row.get(15)?,
+                    token: row.get(0)?,
+                    marks: row.get(1)?,
+                    dirty_count: row.get(2)?,
+                    pending_attachment_downloads: row.get(3)?,
+                    conflict_count: row.get(4)?,
+                    unread_notice_count: row.get(5)?,
+                    provider: row.get(6)?,
+                    connection: row.get(7)?,
+                    account: row.get(8)?,
+                    folder: row.get(9)?,
+                    folder_name: row.get(10)?,
+                    last_synced_at: row.get(11)?,
+                    recovery: row.get(12)?,
+                    recovery_message: row.get(13)?,
+                    attachment_download: row.get(14)?,
+                    first_sync: row.get(15)?,
+                    first_total: row.get(16)?,
+                    s3_bucket: row.get(17)?,
+                    s3_prefix: row.get(18)?,
+                    aws_profile: row.get(19)?,
+                    aws_cli_path: row.get(20)?,
+                    s3_endpoint: row.get(21)?,
                 })
             })
             .optional()?;
