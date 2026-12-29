@@ -2110,7 +2110,7 @@ async fn a_late_connector_outcome_rides_the_next_person_input_once() {
         outcome.id,
         &outcome.owner,
         ChangeEnd::NotMade {
-            why: "The person declined this connector change.",
+            why: "The person declined this connector change.".into(),
             next: "Continue without making the change.",
         },
     )
