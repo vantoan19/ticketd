@@ -354,6 +354,16 @@ pub(crate) fn command(executable: &Path, arguments: &[&str], serving: Serving) -
     if let Some(path) = cli.and_then(|cli| path_with(cli.parent()?)) {
         command.env("PATH", path);
     }
+    #[cfg(windows)]
+    if chat_id.is_some() {
+        let previous = std::env::var_os("MSYS2_ARG_CONV_EXCL").unwrap_or_default();
+        let mut patterns = previous;
+        if !patterns.is_empty() {
+            patterns.push(";");
+        }
+        patterns.push("--set=");
+        command.env("MSYS2_ARG_CONV_EXCL", patterns);
+    }
     // What is not served is removed: an ID ticketd itself inherited must not pass on.
     for (variable, value) in [
         (ticketd_core::CHAT_ID_VARIABLE, chat_id),

@@ -97,6 +97,7 @@ const RECORDS: &[Storage] = &[
     crate::source::conversation::STORAGE,
     crate::source::credentials::STORAGE,
     crate::keys::STORAGE,
+    crate::connector_calls::STORAGE,
     crate::source::freshness::STORAGE,
     crate::source::github_integration::STORAGE,
     crate::source::STORAGE,

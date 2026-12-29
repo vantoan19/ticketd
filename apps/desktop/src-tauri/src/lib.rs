@@ -31,6 +31,7 @@ mod chats;
 mod cli_status;
 mod codex_install_commands;
 mod codex_sign_in_commands;
+mod connector_ipc;
 #[cfg(test)]
 mod desktop_bindings;
 mod diagnostics_commands;
@@ -790,6 +791,7 @@ pub fn run() -> Result<(), tauri::Error> {
                         .map(std::path::PathBuf::from)
                 }),
             ));
+            let connectors = connector_ipc::broker(terminal_registry.open_workspace_fn());
             match ticketd_core::default_workspace_path() {
                 Ok(workspace_path) => {
                     let tauri::async_runtime::RuntimeHandle::Tokio(runtime_handle) =
@@ -809,7 +811,10 @@ pub fn run() -> Result<(), tauri::Error> {
                                 .ok_or(ticketd_chat_host::CallerError::Inactive)?
                                 .admit_caller(proof, claims)
                         }),
-                        vec![terminal::ipc::part(terminal_registry.clone())],
+                        vec![
+                            terminal::ipc::part(terminal_registry.clone()),
+                            connector_ipc::part(connectors.clone()),
+                        ],
                     ) {
                         Ok(server) => {
                             tauri::Manager::manage(app, server);
@@ -823,6 +828,7 @@ pub fn run() -> Result<(), tauri::Error> {
                     tracing::warn!(%error, "could not resolve workspace path for app channel");
                 }
             }
+            tauri::Manager::manage(app, connectors);
             tauri::Manager::manage(app, terminal_registry);
             automation_runner::start(runner.clone(), app.handle().clone());
             tauri::async_runtime::spawn(chats::tend_advice(chat.chats()));
@@ -920,6 +926,11 @@ pub fn run() -> Result<(), tauri::Error> {
                 sources.shutdown();
             }
             app.state::<html_preview::PreviewHost>().shutdown();
+            if let Some(connectors) =
+                app.try_state::<std::sync::Arc<ticketd_connectors::reads::ReadBroker>>()
+            {
+                connectors.shutdown();
+            }
             terminal::shutdown(app);
             browser::shutdown(app);
             chat_commands::shutdown(app);

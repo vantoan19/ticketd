@@ -21,6 +21,7 @@ mod artifact_choice;
 mod artifact_cleanup;
 mod artifact_links;
 mod board;
+mod connector;
 mod instructions;
 mod output;
 mod retry;
@@ -48,6 +49,11 @@ enum CliCommand {
     Plugin {
         #[command(subcommand)]
         command: PluginCommand,
+    },
+    /// Discover and call connector tools from a live ticketd Chat
+    Connector {
+        #[command(subcommand)]
+        command: connector::Command,
     },
     /// Manage the current ticketd Chat
     Chat {
@@ -2938,6 +2944,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             writeln!(output, "{}", serde_json::to_string(&report)?)?;
             return Ok(());
         }
+        CliCommand::Connector { command } => return connector::run(command, output, origin),
         CliCommand::Chat { command } => return chat_command(output, origin, command),
         CliCommand::Terminal { command } => return terminal_command(output, origin, command),
         CliCommand::Workspace(command) => command,
@@ -5142,6 +5149,9 @@ fn main() {
     );
     let _correlation = correlation.enter();
     if let Err(error) = run(&mut std::io::stdout().lock(), &origin) {
+        if error.is::<connector::PrintedOutcome>() {
+            std::process::exit(1);
+        }
         // The `error:` line below is the command's answer to the person or agent that ran
         // it. This is the diagnostic record of the same failure, for `TICKETD_LOG=debug`.
         tracing::debug!(
