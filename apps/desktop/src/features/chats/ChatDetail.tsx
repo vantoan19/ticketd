@@ -513,7 +513,7 @@ export function ProblemNotice({
                     <Button
                       key={action}
                       variant={
-                        trailingActions.includes("continue")
+                        trailingActions.length > 0
                           ? "ghost"
                           : inPicker
                             ? "outline"
