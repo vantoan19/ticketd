@@ -1,6 +1,94 @@
 use super::folder::{ServerEntry, Tickets, Tool, Transport, extensions};
+use std::{collections::BTreeMap, fmt};
+
 use serde_json::{Map, Value};
-use ureq::http::header::{HeaderName, HeaderValue};
+use ureq::http::header::{HeaderMap, HeaderName, HeaderValue};
+
+#[derive(Clone)]
+pub enum ServerDescriptor {
+    Remote(RemoteDescriptor),
+    Program(ProgramDescriptor),
+}
+
+impl fmt::Debug for ServerDescriptor {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Remote(_) => "Remote",
+            Self::Program(_) => "Program",
+        })
+    }
+}
+
+#[derive(Clone)]
+pub struct RemoteDescriptor {
+    endpoint: url::Url,
+    headers: HeaderMap,
+}
+
+impl RemoteDescriptor {
+    pub fn endpoint(&self) -> &url::Url {
+        &self.endpoint
+    }
+
+    pub fn headers(&self) -> &HeaderMap {
+        &self.headers
+    }
+
+    fn visible_address(&self) -> String {
+        let mut endpoint = self.endpoint.clone();
+        endpoint.set_query(None);
+        endpoint.into()
+    }
+}
+
+#[derive(Clone)]
+pub struct ProgramDescriptor {
+    pub command: String,
+    pub args: Vec<String>,
+    pub cwd: Option<String>,
+    pub env: BTreeMap<String, String>,
+}
+
+#[derive(Clone, serde::Serialize)]
+pub struct SignInField {
+    pub key: String,
+    pub title: String,
+    pub help: Option<String>,
+    pub secret: bool,
+    #[serde(skip)]
+    header: Option<String>,
+}
+
+impl SignInField {
+    pub fn header(&self) -> Option<&str> {
+        self.header.as_deref()
+    }
+}
+
+impl fmt::Debug for SignInField {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("SignInField")
+            .field("key", &self.key)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ServerEntry {
+    pub fn remote(&self) -> Option<&RemoteDescriptor> {
+        match &self.descriptor {
+            ServerDescriptor::Remote(remote) => Some(remote),
+            ServerDescriptor::Program(_) => None,
+        }
+    }
+
+    pub fn program(&self) -> Option<&ProgramDescriptor> {
+        match &self.descriptor {
+            ServerDescriptor::Program(program) => Some(program),
+            ServerDescriptor::Remote(_) => None,
+        }
+    }
+}
 
 fn only(value: &Value, field: &str, keys: &[&str]) -> Result<(), String> {
     let object = value
@@ -32,7 +120,7 @@ fn strings<'a>(
         .ok_or_else(|| format!("{field} needs an object of string values"))
 }
 
-fn program(root: &std::path::Path, server: &Value) -> Result<(), String> {
+fn program(root: &std::path::Path, server: &Value) -> Result<ProgramDescriptor, String> {
     only(
         server,
         "stdio",
@@ -63,18 +151,34 @@ fn program(root: &std::path::Path, server: &Value) -> Result<(), String> {
             name.eq_ignore_ascii_case("PLUGIN_ROOT")
                 || name.eq_ignore_ascii_case("PLUGIN_DATA")
                 || name.contains('=')
+                || name.to_ascii_uppercase().starts_with("TICKETD_")
         })
     {
         return Err(format!("Remove the reserved or invalid env name {key:?}"));
     }
-    Ok(())
+    Ok(ProgramDescriptor {
+        command: server["command"].as_str().unwrap_or_default().into(),
+        args: server["args"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|value| value.as_str().map(str::to_owned))
+            .collect(),
+        cwd: server["cwd"].as_str().map(str::to_owned),
+        env: server["env"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(key, value)| value.as_str().map(|value| (key.clone(), value.to_owned())))
+            .collect(),
+    })
 }
 
 fn valid_header(name: &str, value: &str) -> bool {
     HeaderName::from_bytes(name.as_bytes()).is_ok() && HeaderValue::from_str(value).is_ok()
 }
 
-fn endpoint(server: &Value) -> Result<String, String> {
+fn endpoint(server: &Value) -> Result<RemoteDescriptor, String> {
     only(
         server,
         "streamable-http",
@@ -94,16 +198,22 @@ fn endpoint(server: &Value) -> Result<String, String> {
                 && url.fragment().is_none()
         })
         .ok_or("Provide an https:// URL without credentials, whitespace or fragments")?;
-    if let Some(headers) = strings(server.get("headers"), "headers")?
-        && headers
-            .iter()
-            .any(|(name, value)| !value.as_str().is_some_and(|v| valid_header(name, v)))
+    let mut headers = HeaderMap::new();
+    for (name, value) in strings(server.get("headers"), "headers")?
+        .into_iter()
+        .flatten()
     {
-        return Err("Use valid HTTP field names and values in headers".into());
+        let name = HeaderName::from_bytes(name.as_bytes())
+            .map_err(|_| "Use valid HTTP field names in headers")?;
+        let mut value = HeaderValue::from_str(value.as_str().unwrap_or_default())
+            .map_err(|_| "Use valid HTTP field values in headers")?;
+        value.set_sensitive(true);
+        headers.append(name, value);
     }
-    url.host_str()
-        .map(str::to_owned)
-        .ok_or_else(|| "Provide a URL with a host".into())
+    Ok(RemoteDescriptor {
+        endpoint: url,
+        headers,
+    })
 }
 
 pub(super) fn entry(
@@ -115,12 +225,27 @@ pub(super) fn entry(
     if name.trim().is_empty() || name.chars().any(char::is_control) {
         return Err("Use a nonempty server name without control characters".into());
     }
-    let (transport, hosts) = match server["type"].as_str().unwrap_or_default() {
-        "stdio" => {
-            program(root, server)?;
-            (Transport::Stdio, Vec::new())
+    let (transport, hosts, address, descriptor) = match server["type"].as_str().unwrap_or_default()
+    {
+        "stdio" => (
+            Transport::Stdio,
+            Vec::new(),
+            None,
+            ServerDescriptor::Program(program(root, server)?),
+        ),
+        "streamable-http" => {
+            let remote = endpoint(server)?;
+            let host = remote
+                .endpoint
+                .host_str()
+                .ok_or("Provide a URL with a host")?;
+            (
+                Transport::StreamableHttp,
+                vec![host.to_owned()],
+                Some(remote.visible_address()),
+                ServerDescriptor::Remote(remote),
+            )
         }
-        "streamable-http" => (Transport::StreamableHttp, vec![endpoint(server)?]),
         "sse" => return Err("Replace legacy sse with streamable-http".into()),
         _ => return Err("Set type to stdio or streamable-http".into()),
     };
@@ -132,6 +257,9 @@ pub(super) fn entry(
         transport,
         hosts,
         sign_in: Vec::new(),
+        sign_in_fields: Vec::new(),
+        address,
+        descriptor,
         tools: Default::default(),
         tickets: None,
     };
@@ -163,6 +291,13 @@ pub(super) fn entry(
                 )?;
                 sign_in(key, field, transport)?;
                 entry.sign_in.push(key.clone());
+                entry.sign_in_fields.push(SignInField {
+                    key: key.clone(),
+                    title: field["title"].as_str().unwrap_or_default().to_owned(),
+                    help: field["help"].as_str().map(str::to_owned),
+                    secret: field["secret"].as_bool().unwrap_or(false),
+                    header: field["header"].as_str().map(str::to_owned),
+                });
             }
         }
         if let Some(tools) = own.get("tools") {
@@ -216,30 +351,9 @@ fn sign_in(key: &str, field: &Value, transport: Transport) -> Result<(), String>
         || !key
             .bytes()
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
-        || ["XDG_", "TICKETD_"]
-            .iter()
-            .any(|prefix| key.starts_with(prefix))
-        || crate::source::inherited_env(key)
-        || matches!(
-            key,
-            "PLUGIN_ROOT"
-                | "PLUGIN_DATA"
-                | "APPDATA"
-                | "LOCALAPPDATA"
-                | "PROGRAMDATA"
-                | "PROGRAMFILES"
-                | "SYSTEMDRIVE"
-                | "COMSPEC"
-                | "PATHEXT"
-                | "HOMEDRIVE"
-                | "HOMEPATH"
-                | "USERNAME"
-                | "TZ"
-                | "NODE_EXTRA_CA_CERTS"
-                | "SSL_CERT_FILE"
-                | "SSL_CERT_DIR"
-                | "REQUESTS_CA_BUNDLE"
-        )
+        || key.starts_with("TICKETD_")
+        || super::program_launch::inherited_env(key)
+        || matches!(key, "PLUGIN_ROOT" | "PLUGIN_DATA")
     {
         return Err(format!(
             "Reserved or invalid signIn name {key:?}. Use a name such as ACME_KEY"

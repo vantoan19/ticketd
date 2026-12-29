@@ -1,9 +1,17 @@
 //! Agent Plugins folder inspection and the shared folder approval store.
 mod folder;
 mod paths;
+mod program_launch;
+mod program_wire;
+mod programs;
+mod registry;
 mod server;
 pub(crate) mod store;
 pub use folder::{Folder, FolderError, ServerEntry, Tickets, Tool, Transport, read};
+pub use programs::{Answer, Fault, Given, Program, Purpose, StartError};
+pub use registry::{ApprovedPlugin, PluginRegistry, PreparedPlugin};
+use server::ServerDescriptor;
+pub use server::{ProgramDescriptor, RemoteDescriptor, SignInField};
 
 #[cfg(test)]
 mod tests;

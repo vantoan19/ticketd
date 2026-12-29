@@ -68,6 +68,7 @@ mod conformance;
 mod connect_source;
 mod contract;
 pub(crate) mod conversation;
+pub(crate) mod plugin_tickets;
 pub(crate) mod credentials;
 mod engine;
 mod extension;
@@ -983,6 +984,7 @@ impl Workspace {
                     }
                     if credentials::check_draft_address(
                         &engine.descriptor(provider)?.schema,
+                        engine.plugin_source_name(provider).is_some(),
                         &saved,
                         raw,
                     )? {
