@@ -832,6 +832,76 @@ impl ReadServer for HoldingReads {
 }
 
 #[tokio::test]
+async fn unanswered_read_approvals_do_not_use_service_capacity() {
+    let fixture = Fixture::new();
+    let (broker, _) = fixture.comparing_broker();
+    let choice = broker
+        .tool_settings(DEVELOPMENT_CONNECTOR)
+        .unwrap()
+        .into_iter()
+        .find(|setting| setting.key.tool == "search_notes")
+        .unwrap()
+        .key;
+    broker
+        .choose_tools(
+            DEVELOPMENT_CONNECTOR,
+            ToolKind::Read,
+            Some(choice),
+            ToolChoice::Ask,
+        )
+        .unwrap();
+
+    let mut caller = fixture.caller(&fixture.chat);
+    let (waiting, mut approvals) = tokio::sync::mpsc::unbounded_channel();
+    caller.change_approval.as_mut().unwrap().ask = Arc::new(move |_| {
+        let (answer, decision) = tokio::sync::oneshot::channel();
+        waiting.send(answer).unwrap();
+        Box::pin(async move { decision.await.ok() })
+    });
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let mut pending = Vec::new();
+        let mut questions = Vec::new();
+        for index in 0..4 {
+            let command = ConnectorAction::Call {
+                connector: DEVELOPMENT_CONNECTOR.into(),
+                tool: "search_notes".into(),
+                input: Map::from_iter([("query".into(), json!(format!("query {index}")))]),
+                set: Vec::new(),
+                again: false,
+            }
+            .command()
+            .unwrap();
+            pending.push(tokio::spawn(
+                broker.clone().answers(caller.clone(), command),
+            ));
+            questions.push(approvals.recv().await.unwrap());
+        }
+        let other = new_chat(&fixture.path);
+        let read = ConnectorAction::Call {
+            connector: DEVELOPMENT_CONNECTOR.into(),
+            tool: "read_note".into(),
+            input: Map::from_iter([("id".into(), json!("launch"))]),
+            set: Vec::new(),
+            again: false,
+        }
+        .command()
+        .unwrap();
+        assert_eq!(
+            page(broker.clone().answers(fixture.caller(&other), read).await).state,
+            CallState::Made
+        );
+        for question in questions {
+            question.send(false).unwrap();
+        }
+        for call in pending {
+            assert_eq!(page(call.await.unwrap()).state, CallState::NotMade);
+        }
+    })
+    .await
+    .expect("a permitted read should finish while four approvals wait");
+}
+
+#[tokio::test]
 async fn the_preview_and_final_comparison_each_occupy_one_of_the_four_read_slots() {
     let fixture = Fixture::new();
     let session = WorkspaceSession::for_file(&fixture.path).unwrap();
