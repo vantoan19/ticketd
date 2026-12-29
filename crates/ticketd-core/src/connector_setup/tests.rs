@@ -167,9 +167,14 @@ async fn locked_keychain_does_not_end_the_sign_in_and_retries_deletion_on_reopen
         .unwrap();
 
     *keychain.locked.lock().unwrap() = true;
-    let unavailable = workspace.linear_connector().unwrap();
-    assert_eq!(unavailable.status, PluginConnectorStatus::Unavailable);
-    assert_eq!(unavailable.account.unwrap().name, "Riley Hart");
+    let locked = workspace.linear_connector().unwrap();
+    assert_eq!(locked.status, PluginConnectorStatus::KeychainLocked);
+    assert_eq!(locked.account.as_ref().unwrap().name, "Riley Hart");
+    *keychain.locked.lock().unwrap() = false;
+    let available = workspace.linear_connector().unwrap();
+    assert_eq!(available.status, PluginConnectorStatus::Connected);
+    assert_eq!(available.account, locked.account);
+    *keychain.locked.lock().unwrap() = true;
     let refused = workspace
         .complete_plugin_connector_sign_in(
             checked(begin(&workspace, REPLACEMENT), "Mika Vale").await,
