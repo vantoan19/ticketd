@@ -1045,7 +1045,7 @@ async function projectInstructions(page, capture) {
   await text(projectTopics, "Replaces Workspace").waitFor();
   await text(
     projectTopics,
-    "6 other topics have no Project instructions.",
+    "7 other topics have no Project instructions.",
   ).scrollIntoViewIfNeeded();
   const openArchivedTopic = button(
     projectTopics,
