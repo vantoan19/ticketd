@@ -45,15 +45,15 @@
   background: var(--surface);
 }
 
-.connector-tool-chevron {
+[data-connector-tool-toggle] > svg {
   transition: transform var(--dur-enter) var(--ease-out);
 }
 
-[aria-expanded="true"] > .connector-tool-chevron {
+[data-connector-tool-toggle][aria-expanded="true"] > svg {
   transform: rotate(90deg);
 }
 
-.connector-tool-list > .ui-expand-body {
+.connector-tool-group > .ui-expand > .ui-expand-body {
   padding-inline-start: var(--space-4, 1rem);
   background: var(--muted);
 }

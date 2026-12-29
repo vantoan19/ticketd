@@ -5,7 +5,6 @@ import { arrival, rowTokens, type RowTokens } from "@/components/ui/row-motion";
 import { Button } from "@/components/ui/button";
 import type { ConnectorChangeReceipt } from "@/features/chats/client";
 import { ConnectorApprovalDetails } from "@/features/chats/ConnectorApprovalDetails";
-import type { Turn } from "@/features/chats/model";
 import { useArrived } from "@/features/chats/use-arrivals";
 import { ConnectorMark } from "@/features/settings/plugins/PluginsPicture";
 import {
@@ -51,26 +50,17 @@ function OpenConnectorItem({
   );
 }
 
-type ReceiptRow = { id: string; change: ConnectorCallSummary };
-
-/** The separate arrival keys become known only when the receipt can be shown. */
-export function connectorReceipt(turn: Turn) {
-  if (turn.live) return null;
-  const rows = turn.rows.flatMap((row): ReceiptRow[] => {
-    const receipt = row.kind === "step" ? row.step.ticketd?.[0]?.receipt : null;
-    return receipt
-      ? [{ id: `connector-receipt-row:${row.key}`, change: receipt.summary }]
-      : [];
-  });
-  return rows.length ? { id: `connector-receipt:${turn.key}`, rows } : null;
-}
+export type ConnectorReceiptEntry = {
+  id: string;
+  change: ConnectorCallSummary;
+};
 
 function ConnectorReceiptRow({
   row,
   index,
   tokens,
 }: {
-  row: ReceiptRow;
+  row: ConnectorReceiptEntry;
   index: number;
   tokens: RowTokens;
 }) {
@@ -112,7 +102,7 @@ export function ConnectorReceipt({
   rows,
 }: {
   id: string;
-  rows: readonly ReceiptRow[];
+  rows: readonly ConnectorReceiptEntry[];
 }) {
   const isNew = useArrived(id);
   const tokens = rowTokens();

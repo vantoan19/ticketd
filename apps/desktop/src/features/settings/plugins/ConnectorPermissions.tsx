@@ -148,7 +148,7 @@ export function ConnectorPermissions({
             const expanded = openKind === kind;
             const groupId = `${prefix}-${kind}`;
             return (
-              <div key={kind}>
+              <div key={kind} className="connector-tool-group">
                 <SettingsRow
                   title={
                     <Button
@@ -156,14 +156,12 @@ export function ConnectorPermissions({
                       variant="ghost"
                       size="sm"
                       className="-ml-2"
+                      data-connector-tool-toggle=""
                       aria-expanded={expanded}
                       aria-controls={groupId}
                       onClick={() => setOpenKind(expanded ? null : kind)}
                     >
-                      <DesktopIcon
-                        name="ChevronRight"
-                        className="connector-tool-chevron"
-                      />
+                      <DesktopIcon name="ChevronRight" />
                       {kinds[kind]}
                     </Button>
                   }
@@ -207,11 +205,7 @@ export function ConnectorPermissions({
                     </DropdownMenu>
                   }
                 />
-                <Expand
-                  id={groupId}
-                  open={expanded}
-                  className="connector-tool-list"
-                >
+                <Expand id={groupId} open={expanded}>
                   {group.map((tool) => (
                     <SettingsRow
                       key={tool.tool}
