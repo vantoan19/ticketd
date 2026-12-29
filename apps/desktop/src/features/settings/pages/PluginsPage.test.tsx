@@ -15,6 +15,10 @@ import { PluginsPage } from "./PluginsPage";
 
 Element.prototype.scrollIntoView ??= () => {};
 
+vi.mock("@/lib/api/plugin-folders", async (load) => ({
+  ...(await load<typeof import("@/lib/api/plugin-folders")>()),
+  pluginFoldersClient: { list: async () => [] },
+}));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock(import("@/lib/api/plugins"), async (load) => {
   const api = await load();

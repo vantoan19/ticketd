@@ -20,6 +20,7 @@ import {
 } from "@/lib/api/describe-failure";
 import { pluginsClient, type PluginConnector } from "@/lib/api/plugins";
 import { workspaceClient } from "@/lib/api/workspace";
+import { PluginProgramWarning } from "./PluginFolderContents";
 import { ConnectorMark } from "./PluginsPicture";
 
 const LINEAR_KEY_SETTINGS = "https://linear.app/settings/account/security";
@@ -56,6 +57,7 @@ export function ConnectorDialog({
   const keyId = useId();
   const failureId = useId();
   const keyInput = useRef<HTMLInputElement>(null);
+  const fieldsInput = useRef<HTMLDivElement>(null);
   const consent = useRef<HTMLUListElement>(null);
   const inFlight = useRef(false);
   const [hasKey, setHasKey] = useState(false);
@@ -64,6 +66,10 @@ export function ConnectorDialog({
   const [browserStep, setBrowserStep] = useState<BrowserStep | null>(null);
   const browserRun = useRef<BrowserRun | null>(null);
   const connecting = action === "connect";
+  const folderConnector = Boolean(connector.plugin_name);
+  const fields = connector.sign_in_fields ?? [];
+  const needsValues = folderConnector ? fields.length > 0 : true;
+  const noSecret = folderConnector && !fields.some((field) => field.secret);
   const browserOnly = connecting && connector.sign_in === "browser";
   const canChooseBrowser =
     connecting && connector.sign_in === "browser_or_api_key";
@@ -98,20 +104,46 @@ export function ConnectorDialog({
   async function submit() {
     if (inFlight.current) return;
     const key = keyInput.current?.value.trim() ?? "";
-    if (connecting && !key) return;
+    const values =
+      folderConnector && connecting
+        ? Object.fromEntries(
+            Array.from(
+              fieldsInput.current?.querySelectorAll("input") ?? [],
+              (input) => [input.name, input.value],
+            ),
+          )
+        : {};
+    if (
+      connecting &&
+      (folderConnector
+        ? Object.values(values).some((value) => !value.trim())
+        : !key)
+    )
+      return;
 
     inFlight.current = true;
     setBusy(true);
     setFailure(null);
     if (keyInput.current) keyInput.current.value = "";
-    setHasKey(false);
+    fieldsInput.current
+      ?.querySelectorAll("input[type=password]")
+      .forEach((input) => {
+        if (input instanceof HTMLInputElement) input.value = "";
+      });
+    if (!folderConnector || !noSecret) setHasKey(false);
     try {
       const updated = connecting
-        ? await pluginsClient.connect(connector.id, key)
+        ? folderConnector
+          ? await pluginsClient.connectFolder(connector.id, values)
+          : await pluginsClient.connect(connector.id, key)
         : await pluginsClient.disconnect(connector.id);
       onSaved(updated);
     } catch (reason) {
       const described = describeFailure(reason, `${action} ${connector.name}`);
+      if (folderConnector) {
+        setFailure({ ...described, details: described.sentence });
+        return;
+      }
       setFailure({
         ...described,
         title:
@@ -325,14 +357,18 @@ export function ConnectorDialog({
                     disconnect any time.
                   </>
                 )
-          : connector.uses_browser
-            ? `This disconnects the service on this computer. You can also remove ticketd in your ${connector.name} account’s connected app settings.`
-            : connector.status === "unavailable" ||
-                connector.status === "keychain_locked"
-              ? "This disconnects the service now. ticketd removes the saved key when this computer’s keychain is available."
-              : connector.id === "linear"
-                ? "Agents can’t use Linear anymore, and their tool choices are forgotten. Tickets from Linear keep coming in."
-                : "This removes the connector’s sign-in from this computer. The API key stays active at the service."
+          : folderConnector && noSecret
+            ? "This disconnects the service on this computer."
+            : folderConnector
+              ? "This disconnects the service on this computer and removes its saved sign-in."
+              : connector.uses_browser
+                ? `This disconnects the service on this computer. You can also remove ticketd in your ${connector.name} account’s connected app settings.`
+                : connector.status === "unavailable" ||
+                    connector.status === "keychain_locked"
+                  ? "This disconnects the service now. ticketd removes the saved key when this computer’s keychain is available."
+                  : connector.id === "linear"
+                    ? "Agents can’t use Linear anymore, and their tool choices are forgotten. Tickets from Linear keep coming in."
+                    : "This removes the connector’s sign-in from this computer. The API key stays active at the service."
       }
       size={connecting ? "md" : "sm"}
       primaryLabel={
@@ -346,8 +382,10 @@ export function ConnectorDialog({
       }
       primaryVariant={connecting ? "default" : "destructive"}
       blockedReason={
-        connecting && showsKey && !hasKey
-          ? "Paste an API key to connect."
+        connecting && showsKey && needsValues && !hasKey
+          ? folderConnector
+            ? "Fill in the connection fields to connect."
+            : "Paste an API key to connect."
           : null
       }
       onSubmit={() => {
@@ -374,7 +412,13 @@ export function ConnectorDialog({
               </Button>
             )
       }
-      initialFocus={browserOnly ? "primary" : connecting ? keyInput : "cancel"}
+      initialFocus={
+        browserOnly
+          ? "primary"
+          : connecting && needsValues
+            ? keyInput
+            : "cancel"
+      }
       error={
         failure && (
           <div id={failureId}>
@@ -383,7 +427,67 @@ export function ConnectorDialog({
         )
       }
     >
-      {connecting && (
+      {connecting && folderConnector && (
+        <>
+          {connector.program && (
+            <PluginProgramWarning programs={[connector.program]} />
+          )}
+          <p className="text-sm text-muted-foreground">
+            Comes with {connector.plugin_display_name ?? connector.plugin_name}
+          </p>
+          {connector.host && (
+            <p className="break-all text-sm">Connects to {connector.host}</p>
+          )}
+          <p className="text-sm text-muted-foreground">
+            Agents ask before they send or change anything.
+            {noSecret
+              ? needsValues
+                ? ""
+                : " No sign-in is required."
+              : " Secret values stay in this computer’s keychain. On Linux without a keychain, they last until ticketd closes."}
+          </p>
+          {needsValues && (
+            <div
+              ref={fieldsInput}
+              onChange={() => {
+                const inputs = [
+                  ...(fieldsInput.current?.querySelectorAll("input") ?? []),
+                ];
+                setHasKey(inputs.every((input) => Boolean(input.value.trim())));
+                setFailure(null);
+              }}
+            >
+              <Steps variant="settings" label={`Connect ${connector.name}`}>
+                {fields.map((field, index) => {
+                  const id = `${keyId}-${index}`;
+                  const helpId = `${id}-help`;
+                  return (
+                    <Step
+                      key={field.key}
+                      title={<label htmlFor={id}>{field.title}</label>}
+                      description={
+                        field.help && <span id={helpId}>{field.help}</span>
+                      }
+                    >
+                      <Input
+                        ref={index === 0 ? keyInput : undefined}
+                        id={id}
+                        name={field.key}
+                        type={field.secret ? "password" : "text"}
+                        autoComplete="off"
+                        spellCheck={false}
+                        readOnly={busy}
+                        aria-describedby={field.help ? helpId : undefined}
+                      />
+                    </Step>
+                  );
+                })}
+              </Steps>
+            </div>
+          )}
+        </>
+      )}
+      {connecting && !folderConnector && (
         <>
           {browserStep || browserOnly ? (
             <div className="plugins-browser-marks" aria-hidden="true">

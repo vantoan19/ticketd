@@ -74,10 +74,12 @@ export function ConnectorDetails({
     keychain_locked: "Keychain locked",
     unavailable: "Keychain unavailable",
   }[status];
+  const folderConnector = Boolean(connector.plugin_name);
   const storageNote = {
     disconnected: "",
-    connected:
-      "The sign-in stays in this computer’s keychain. It never syncs and agents never see it.",
+    connected: connector.program
+      ? "The sign-in stays in this computer’s keychain and never syncs. An agent that runs commands could read it, because this plugin is a program."
+      : "The sign-in stays in this computer’s keychain. It never syncs and agents never see it.",
     session_only:
       "This computer’s keychain is unavailable. The sign-in lasts until ticketd closes.",
     sign_in_again: "Sign in again to use this connector.",
@@ -196,39 +198,56 @@ export function ConnectorDetails({
               description={connector.account.details}
             />
           )}
+          {folderConnector && (
+            <SettingsRow
+              title="Comes with"
+              description={
+                connector.plugin_display_name ?? connector.plugin_name
+              }
+            />
+          )}
           {connector.sign_in === "none_required" ? (
-            <SettingsRow title="Available in this development build" />
+            <SettingsRow
+              title={
+                folderConnector
+                  ? "No sign-in required"
+                  : "Available in this development build"
+              }
+            />
           ) : (
             <SettingsRow
               title="Sign-in method"
               description={
-                disconnected && onShareLinear
-                  ? "The sign-in your tickets use"
-                  : connector.uses_browser
-                    ? "Browser"
-                    : "API key"
+                folderConnector
+                  ? "Plugin sign-in"
+                  : disconnected && onShareLinear
+                    ? "The sign-in your tickets use"
+                    : connector.uses_browser
+                      ? "Browser"
+                      : "API key"
               }
             />
           )}
           {connector.host && (
             <SettingsRow title="Connects to" description={connector.host} />
           )}
-          {connector.sign_in !== "none_required" && !disconnected && (
-            <SettingsListFooter
-              actions={
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={(event) => onDisconnect(event.currentTarget)}
-                >
-                  Disconnect…
-                </Button>
-              }
-            >
-              {storageNote}
-            </SettingsListFooter>
-          )}
+          {(folderConnector || connector.sign_in !== "none_required") &&
+            !disconnected && (
+              <SettingsListFooter
+                actions={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={(event) => onDisconnect(event.currentTarget)}
+                  >
+                    Disconnect…
+                  </Button>
+                }
+              >
+                {connector.sign_in !== "none_required" && storageNote}
+              </SettingsListFooter>
+            )}
         </SettingsList>
       </SettingsSection>
     </SettingsDrillIn>

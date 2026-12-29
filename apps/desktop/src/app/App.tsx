@@ -23,6 +23,7 @@ import { setReportedRoute } from "@/lib/error-report";
 import { usePageZoom } from "./use-page-zoom";
 import { useResponsiveNavigationFocus } from "./use-responsive-navigation-focus";
 import { PageZoomStatus } from "./PageZoomStatus";
+import { PluginFolderRequest } from "@/features/settings/plugins/PluginFolderRequest";
 import { ExtensionRequest } from "@/features/settings/sources/ExtensionRequest";
 import { SourceShutdownNotice } from "./SourceShutdownNotice";
 import { useCommandKeys, type GoTo } from "./use-command-keys";
@@ -526,6 +527,8 @@ function AppContent() {
   const [contentPanel, setContentPanel] = useState<HTMLElement | null>(null);
   const [settingsSection, setSettingsPage] =
     useState<SettingsPageId>("appearance");
+  const [pluginFolderRevision, setPluginFolderRevision] = useState(0);
+  const [pluginFolderReviewOpen, setPluginFolderReviewOpen] = useState(false);
   const [syncSetupProvider, setSyncSetupProvider] = useState<SyncProvider>();
   const [sourceControlTarget, setSourceControlTarget] =
     useState<SourceControlTarget>();
@@ -1731,6 +1734,16 @@ function AppContent() {
                                       void sourceConnectionsChanged();
                                     }}
                                   />
+                                  <PluginFolderRequest
+                                    paused={pluginFolderReviewOpen}
+                                    onAdded={() => {
+                                      openView("settings");
+                                      setSettingsSection("plugins");
+                                      setPluginFolderRevision(
+                                        (revision) => revision + 1,
+                                      );
+                                    }}
+                                  />
                                   <NewPlanDialog
                                     open={creatingPlan}
                                     onOpenChange={setCreatingPlan}
@@ -2285,6 +2298,12 @@ function AppContent() {
                                               shownGraphOrigin === null && (
                                                 <SettingsView
                                                   selected={settingsSection}
+                                                  pluginFolderRevision={
+                                                    pluginFolderRevision
+                                                  }
+                                                  onPluginFolderReviewChange={
+                                                    setPluginFolderReviewOpen
+                                                  }
                                                   instructionProjectId={
                                                     instructionProjectId
                                                   }
