@@ -205,10 +205,14 @@ fn plan_counts(connection: &Connection, id: &str) -> Result<PlanCounts, Error> {
     }
     Ok(counts)
 }
-fn work_summary(connection: &Connection, plan: &Plan) -> Result<PlanWorkSummary, Error> {
+fn work_summary_and_counts(
+    connection: &Connection,
+    plan: &Plan,
+) -> Result<(PlanCounts, PlanWorkSummary), Error> {
     // Return aggregate facts for the Plan instead of loading ticket bodies or
     // materializing the dependency graph. Even a Plan beyond the Flow window
     // has complete counts and wrap-up eligibility.
+    let mut counts = PlanCounts::default();
     let mut summary = PlanWorkSummary {
         ready: 0,
         blocked: 0,
@@ -216,18 +220,34 @@ fn work_summary(connection: &Connection, plan: &Plan) -> Result<PlanWorkSummary,
         updated_at: None,
         latest_activity_at: crate::plan_activity::latest_activity_at(connection, &plan.id)?,
     };
-    let mut stmt = connection.prepare_cached(&format!(
-        "SELECT status, indicator, only_outside_blockers, count(*), MAX(updated_at)
-         FROM (
-             SELECT t.status, {} AS indicator, NOT EXISTS (
+    let has_external_ownership: bool = connection
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM external_ownership LIMIT 1)")?
+        .query_row([], |row| row.get(0))?;
+    let has_dependencies: bool = connection
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM dependencies LIMIT 1)")?
+        .query_row([], |row| row.get(0))?;
+    let only_outside_sql = if has_dependencies {
+        format!(
+            "CASE WHEN t.status = '{}' THEN NOT EXISTS (
                  SELECT 1 FROM dependencies d JOIN tickets b ON b.id = d.blocker_id
                  WHERE d.dependent_id = t.id AND {} AND (b.trashed = 1 OR b.plan_id = ?1)
-             ) AS only_outside_blockers, t.updated_at
+             ) ELSE 1 END",
+            Status::Todo,
+            readiness::unresolved_sql("b.status"),
+        )
+    } else {
+        "1".to_owned()
+    };
+    let mut stmt = connection.prepare_cached(&format!(
+        "WITH classified AS MATERIALIZED (
+             SELECT t.status, {} AS indicator, {only_outside_sql} AS only_outside_blockers,
+                    t.updated_at
              FROM tickets t WHERE t.plan_id = ?1 AND t.trashed = 0
          )
+         SELECT status, indicator, only_outside_blockers, count(*), MAX(updated_at)
+         FROM classified
          GROUP BY +status, indicator, only_outside_blockers",
-        readiness::indicator_sql("t"),
-        readiness::unresolved_sql("b.status"),
+        readiness::indicator_sql_with("t", has_external_ownership, has_dependencies),
     ))?;
     let mut rows = stmt.query([&plan.id])?;
     let mut has_members = false;
@@ -237,6 +257,7 @@ fn work_summary(connection: &Connection, plan: &Plan) -> Result<PlanWorkSummary,
         let indicator: Option<String> = row.get(1)?;
         let group = PlanWorkGroup::of(status, Readiness::from_indicator(indicator.as_deref()));
         let count: u64 = row.get(3)?;
+        counts.add(status, count);
         match group {
             PlanWorkGroup::Ready => summary.ready += count,
             PlanWorkGroup::Blocked => summary.blocked += count,
@@ -246,7 +267,7 @@ fn work_summary(connection: &Connection, plan: &Plan) -> Result<PlanWorkSummary,
         summary.updated_at = summary.updated_at.max(row.get(4)?);
     }
     summary.wrap_up &= has_members;
-    Ok(summary)
+    Ok((counts, summary))
 }
 
 fn member_status_times(
@@ -256,21 +277,18 @@ fn member_status_times(
     // Creation is recorded for recent tickets. For older ones the oldest
     // surviving history gives the earliest time we can associate with them.
     let mut stmt = connection.prepare_cached(
-        "WITH members AS (
-            SELECT id, reference, status FROM tickets WHERE plan_id = ?1 AND trashed = 0
-        ),
-        status_times AS (
+        "WITH status_times AS MATERIALIZED (
             SELECT m.id, m.reference,
                 (SELECT timestamp FROM ticket_history
                  WHERE ticket_id = m.id AND kind = 'status' AND to_value = m.status
                    AND from_value <> to_value
                  ORDER BY timestamp DESC, number DESC LIMIT 1) AS status_at
-            FROM members m
+            FROM tickets m WHERE m.plan_id = ?1 AND m.trashed = 0
         ),
-        needs_creation AS (
+        needs_creation AS MATERIALIZED (
             SELECT id FROM status_times WHERE status_at IS NULL
         ),
-        creation AS (
+        creation AS MATERIALIZED (
             SELECT ticket_id, MIN(at) AS created_at
             FROM workspace_events
             WHERE EXISTS (SELECT 1 FROM needs_creation)
@@ -609,7 +627,12 @@ impl Workspace {
     ) -> Result<PlanView, Error> {
         crate::read_scope::run(&self.connection, |tx| {
             let plan = get(tx, id)?;
-            let counts = plan_counts(tx, id)?;
+            let (counts, work_summary) = if index {
+                let (counts, summary) = work_summary_and_counts(tx, &plan)?;
+                (counts, Some(summary))
+            } else {
+                (plan_counts(tx, id)?, None)
+            };
             let bound = limit.map(i64::from).unwrap_or(-1);
             let members = if include_members {
                 let mut stmt = tx.prepare_cached(&format!(
@@ -670,7 +693,6 @@ impl Workspace {
             } else {
                 (BTreeMap::new(), None)
             };
-            let work_summary = index.then(|| work_summary(tx, &plan)).transpose()?;
             Ok(PlanView {
                 plan,
                 members,

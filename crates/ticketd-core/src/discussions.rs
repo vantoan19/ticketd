@@ -823,6 +823,22 @@ fn ensure_writable(conn: &Connection, source: &DiscussionSource) -> Result<(), E
     }
 }
 
+/// The record a discussion belongs to, without loading or checking its content.
+pub(crate) fn source_of(conn: &Connection, id: &str) -> Result<DiscussionSource, Error> {
+    conn.prepare_cached("SELECT source_kind, source_id FROM discussions WHERE id = ?1")?
+        .query_row([id], |row| {
+            let kind = row.get::<_, String>(0)?;
+            let kind = DiscussionSourceKind::parse(&kind)
+                .ok_or_else(|| rusqlite::Error::InvalidColumnType(0, kind, Type::Text))?;
+            Ok(DiscussionSource {
+                kind,
+                id: row.get(1)?,
+            })
+        })
+        .optional()?
+        .ok_or_else(|| Error::DiscussionNotFound(id.to_owned()))
+}
+
 fn find(conn: &Connection, id: &str) -> Result<Discussion, Error> {
     conn.query_row(
         &format!("SELECT {COLUMNS} FROM discussions d WHERE d.id = ?1"),
@@ -1063,8 +1079,8 @@ impl Workspace {
         let body = comment_body(body)?;
         self.in_write_scope(|workspace| {
             let conn = &workspace.connection;
-            let discussion = find(conn, id)?;
-            ensure_writable(conn, &discussion.source)?;
+            let source = source_of(conn, id)?;
+            ensure_writable(conn, &source)?;
             if let Some(parent) = parent_id {
                 let known: bool = conn.query_row(
                     "SELECT EXISTS(SELECT 1 FROM discussion_entries WHERE id = ?1 AND discussion_id = ?2)",
@@ -1089,8 +1105,8 @@ impl Workspace {
     ) -> Result<Discussion, Error> {
         self.in_write_scope(|workspace| {
             let conn = &workspace.connection;
-            let discussion = find(conn, id)?;
-            ensure_writable(conn, &discussion.source)?;
+            let source = source_of(conn, id)?;
+            ensure_writable(conn, &source)?;
             conn.execute(
                 "UPDATE discussions SET
                    resolved_at = CASE WHEN ?2 THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END,

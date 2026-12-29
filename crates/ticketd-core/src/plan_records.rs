@@ -369,48 +369,64 @@ fn latest(conn: &Connection, plan_id: &str) -> Result<Option<LatestUpdate>, Erro
         .optional()?)
 }
 
-fn evidence_newest_first(conn: &Connection, plan_id: &str) -> Result<Vec<Evidence>, Error> {
-    let mut statement = conn.prepare_cached(&format!(
-        "SELECT {EVIDENCE_COLUMNS} FROM plan_evidence WHERE plan_id = ?1
-         ORDER BY created_at DESC, number DESC"
-    ))?;
-    Ok(statement
-        .query_map([plan_id], evidence::row)?
-        .collect::<Result<_, _>>()?)
-}
-
 fn view_page(
     conn: &Connection,
     plan_id: &str,
     limit: u32,
     offset: u32,
 ) -> Result<EvidenceViewPage, Error> {
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT {EVIDENCE_COLUMNS} FROM plan_evidence WHERE plan_id = ?1
+         ORDER BY created_at DESC, number DESC"
+    ))?;
+    let until = offset.saturating_add(limit.clamp(1, 100));
     let mut linked = Vec::new();
-    let mut ordinary = Vec::new();
+    let mut items = Vec::new();
+    let mut ordinary_total: u32 = 0;
     let mut proof_top2 = evidence::ProofTop2::default();
-    for item in evidence_newest_first(conn, plan_id)? {
-        if offset == 0
-            && let Some(rank) = evidence::proof_rank(item.kind)
-            && proof_top2.would_accept(rank)
-        {
-            proof_top2.push(rank, item.clone());
-        }
-        match (item.kind == EvidenceKind::PullRequest)
-            .then(|| GithubPullRequest::from_url(&item.value))
+    let mut rows = statement.query([plan_id])?;
+    while let Some(next) = rows.next()? {
+        let kind_str = next
+            .get_ref(1)?
+            .as_str()
+            .map_err(|_| rusqlite::Error::InvalidQuery)?;
+        let kind = evidence::parse_kind(kind_str).ok_or(rusqlite::Error::InvalidQuery)?;
+        let pr_key = if kind == EvidenceKind::PullRequest {
+            let value_str = next
+                .get_ref(3)?
+                .as_str()
+                .map_err(|_| rusqlite::Error::InvalidQuery)?;
+            GithubPullRequest::from_url(value_str)
+        } else {
+            None
+        };
+        let accepted_rank = (offset == 0)
+            .then(|| evidence::proof_rank(kind))
             .flatten()
-        {
-            Some(key) => linked.push((key, item)),
-            None => ordinary.push(item),
+            .filter(|&rank| proof_top2.would_accept(rank));
+        if let Some(key) = pr_key {
+            let item = evidence::row(next)?;
+            if let Some(rank) = accepted_rank {
+                proof_top2.push(rank, item.clone());
+            }
+            linked.push((key, item));
+        } else {
+            let want_item = (offset..until).contains(&ordinary_total);
+            match (want_item, accepted_rank) {
+                (true, Some(rank)) => {
+                    let item = evidence::row(next)?;
+                    proof_top2.push(rank, item.clone());
+                    items.push(item);
+                }
+                (true, None) => items.push(evidence::row(next)?),
+                (false, Some(rank)) => proof_top2.push(rank, evidence::row(next)?),
+                (false, None) => {}
+            }
+            ordinary_total += 1;
         }
     }
     let pull_requests = group_linked_evidence(linked);
     let linked_total: usize = pull_requests.iter().map(|group| group.evidence.len()).sum();
-    let ordinary_total = ordinary.len() as u32;
-    let items = ordinary
-        .into_iter()
-        .skip(offset as usize)
-        .take(limit.clamp(1, 100) as usize)
-        .collect();
     Ok(EvidenceViewPage {
         items,
         total: ordinary_total + linked_total as u32,
@@ -528,53 +544,71 @@ impl Workspace {
             let sql = if updates_only {
                 format!(
                     "WITH page AS MATERIALIZED (
-                        SELECT 1 AS authored, number AS seq, id, plan_id, reported_at AS at, editing_agent,
-                               brief, supporting_document_id, updated_at,
-                               NULL AS kind, NULL AS from_value, NULL AS to_value, NULL AS evidence_kind
+                        SELECT number AS seq, reported_at AS at
                           FROM plan_updates WHERE plan_id = ?1
                          ORDER BY reported_at DESC, number DESC LIMIT ?2 OFFSET ?3
                      )
-                     SELECT page.authored, page.id, page.plan_id, page.at, page.editing_agent,
-                            page.brief, page.supporting_document_id, page.updated_at,
-                            page.kind, page.from_value, page.to_value, page.evidence_kind,
+                     SELECT 1, u.id, u.plan_id, page.at, u.editing_agent,
+                            u.brief, u.supporting_document_id, u.updated_at,
+                            NULL, NULL, NULL, NULL,
                             CASE WHEN d.id IS NOT NULL THEN {heading} END,
                             d.trashed,
-                            d.originating_plan_update_id IS NOT page.id
+                            d.originating_plan_update_id IS NOT u.id
                        FROM page
-                       LEFT JOIN documents d ON d.id = page.supporting_document_id
+                       JOIN plan_updates u ON u.number = page.seq
+                       LEFT JOIN documents d ON d.id = u.supporting_document_id
                       ORDER BY page.at DESC, page.seq DESC"
                 )
             } else {
                 format!(
                     "WITH page AS MATERIALIZED (
                         SELECT * FROM (
-                            SELECT 1 AS authored, number AS seq, id, plan_id, reported_at AS at, editing_agent,
-                                   brief, supporting_document_id, updated_at,
-                                   NULL AS kind, NULL AS from_value, NULL AS to_value, NULL AS evidence_kind
+                            SELECT 1 AS authored, number AS seq, reported_at AS at
                               FROM plan_updates WHERE plan_id = ?1
-                            UNION ALL
-                            SELECT 0 AS authored, number AS seq, id, plan_id, occurred_at AS at, editing_agent,
-                                   NULL AS brief, NULL AS supporting_document_id, NULL AS updated_at,
-                                   kind, from_value, to_value, evidence_kind
+                             ORDER BY reported_at DESC, number DESC
+                             LIMIT (?2 + ?3)
+                        )
+                        UNION ALL
+                        SELECT * FROM (
+                            SELECT 0 AS authored, number AS seq, occurred_at AS at
                               FROM plan_events WHERE plan_id = ?1
-                        ) ORDER BY at DESC, authored DESC, seq DESC LIMIT ?2 OFFSET ?3
+                             ORDER BY occurred_at DESC, number DESC
+                             LIMIT (?2 + ?3)
+                        )
+                        ORDER BY at DESC, authored DESC, seq DESC
+                        LIMIT ?2 OFFSET ?3
                      )
-                     SELECT page.authored, page.id, page.plan_id, page.at, page.editing_agent,
-                            page.brief, page.supporting_document_id, page.updated_at,
-                            page.kind, page.from_value, page.to_value, page.evidence_kind,
+                     SELECT page.authored,
+                            CASE WHEN page.authored = 1 THEN u.id ELSE e.id END,
+                            CASE WHEN page.authored = 1 THEN u.plan_id ELSE e.plan_id END,
+                            page.at,
+                            CASE WHEN page.authored = 1 THEN u.editing_agent ELSE e.editing_agent END,
+                            u.brief,
+                            u.supporting_document_id,
+                            u.updated_at,
+                            e.kind,
+                            e.from_value,
+                            e.to_value,
+                            e.evidence_kind,
                             CASE WHEN d.id IS NOT NULL THEN {heading} END,
                             d.trashed,
-                            d.originating_plan_update_id IS NOT page.id
+                            d.originating_plan_update_id IS NOT u.id
                        FROM page
+                       LEFT JOIN plan_updates u ON page.authored = 1 AND u.number = page.seq
+                       LEFT JOIN plan_events e ON page.authored = 0 AND e.number = page.seq
                        LEFT JOIN documents d ON d.id = CASE
-                           WHEN page.authored = 1 THEN page.supporting_document_id
-                           WHEN page.kind = 'plan_spec_changed' THEN page.to_value
+                           WHEN page.authored = 1 THEN u.supporting_document_id
+                           WHEN e.kind = 'plan_spec_changed' THEN e.to_value
                        END
                       ORDER BY page.at DESC, page.authored DESC, page.seq DESC"
                 )
             };
             let mut statement = tx.prepare_cached(&sql)?;
-            let mut rows = statement.query(params![plan_id, limit.clamp(1, 100), offset])?;
+            let mut rows = statement.query(params![
+                plan_id,
+                i64::from(limit.clamp(1, 100)),
+                i64::from(offset)
+            ])?;
             let mut feed = Vec::new();
             while let Some(row) = rows.next()? {
                 if row.get::<_, i64>(0)? == 1 {

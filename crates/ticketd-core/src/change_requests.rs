@@ -80,19 +80,15 @@ impl Workspace {
             }
             let baseline = baseline?;
             if matches!(baseline.target, ChangeTarget::Document { .. }) {
-                let source = workspace
-                    .discussion(&request.discussion_id, 1, 0)?
-                    .discussion
-                    .source;
+                let source =
+                    crate::discussions::source_of(&workspace.connection, &request.discussion_id)?;
                 if source.kind != DiscussionSourceKind::Document {
                     return Err(Error::ChangeTargetNotAvailable);
                 }
             }
             if let ChangeTarget::Artifact { id, .. } = &baseline.target {
-                let source = workspace
-                    .discussion(&request.discussion_id, 1, 0)?
-                    .discussion
-                    .source;
+                let source =
+                    crate::discussions::source_of(&workspace.connection, &request.discussion_id)?;
                 if source.kind != DiscussionSourceKind::Artifact || source.id != *id {
                     return Err(Error::ChangeTargetNotAvailable);
                 }
@@ -109,11 +105,10 @@ impl Workspace {
     fn change_baseline(&self, request_id: &str) -> Result<Option<ChangeBaseline>, Error> {
         let stored: Option<String> = self
             .connection
-            .query_row(
+            .prepare_cached(
                 "SELECT baseline FROM discussion_change_requests WHERE request_id = ?1",
-                [request_id],
-                |row| row.get(0),
-            )
+            )?
+            .query_row([request_id], |row| row.get(0))
             .optional()?;
         Ok(stored.map(|json| serde_json::from_str(&json)).transpose()?)
     }
@@ -121,19 +116,19 @@ impl Workspace {
     /// The change requests made from a discussion on this device, oldest first, each
     /// with what its target shows now.
     pub fn change_requests(&self, discussion_id: &str) -> Result<Vec<ChangeRequest>, Error> {
-        let mut changes = Vec::new();
-        for request in self.agent_requests(discussion_id)? {
-            if let Some(baseline) = self.change_baseline(&request.id)? {
-                let check = match &baseline.target {
-                    ChangeTarget::Artifact { .. } => self.artifact_request_check(&request.id)?,
-                    _ => self.check_change(&baseline)?,
-                };
-                changes.push(ChangeRequest {
-                    check,
-                    target: baseline.target,
-                    request,
-                });
-            }
+        let rows = self.discussion_change_request_rows(discussion_id)?;
+        let mut changes = Vec::with_capacity(rows.len());
+        for (request, baseline_json) in rows {
+            let baseline: ChangeBaseline = serde_json::from_str(&baseline_json)?;
+            let check = match &baseline.target {
+                ChangeTarget::Artifact { .. } => self.artifact_request_check(&request.id)?,
+                _ => self.check_change(&baseline)?,
+            };
+            changes.push(ChangeRequest {
+                check,
+                target: baseline.target,
+                request,
+            });
         }
         Ok(changes)
     }

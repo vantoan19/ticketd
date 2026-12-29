@@ -372,13 +372,42 @@ pub(crate) fn read(connection: &Connection, ticket_id: &str) -> Result<Vec<Histo
         "h.ticket_id",
     );
     let field = crate::fields::history_sql("h");
-    let mut statement = connection.prepare_cached(&format!("SELECT kind, from_value, to_value, timestamp, editing_agent, {origin},
-            (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id),
-            (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id),
-            (SELECT name FROM automation_agents a WHERE h.kind = 'assigned_agent' AND a.id = h.from_value),
-            (SELECT name FROM automation_agents a WHERE h.kind = 'assigned_agent' AND a.id = h.to_value),
-            {field}
-           FROM visible_ticket_history h WHERE ticket_id = ?1 ORDER BY timestamp, number"))?;
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT h.kind, h.from_value, h.to_value, h.timestamp, h.editing_agent,
+                CASE WHEN h.origin_id IS NOT NULL THEN {origin} END,
+                CASE WHEN h.from_status_id IS NOT NULL THEN
+                    (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id)
+                END,
+                CASE WHEN h.to_status_id IS NOT NULL THEN
+                    (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id)
+                END,
+                CASE WHEN h.kind = 'assigned_agent' THEN
+                    (SELECT name FROM automation_agents a WHERE a.id = h.from_value)
+                END,
+                CASE WHEN h.kind = 'assigned_agent' THEN
+                    (SELECT name FROM automation_agents a WHERE a.id = h.to_value)
+                END,
+                {field}
+           FROM (
+                SELECT h.number, h.ticket_id, h.kind, h.from_value, h.to_value, h.timestamp,
+                       h.editing_agent, CASE WHEN h.sync_snapshot = 0 THEN h.origin_id END AS origin_id,
+                       h.from_status_id, h.to_status_id
+                  FROM ticket_history h
+                 WHERE h.ticket_id = ?1
+                   AND (h.sync_snapshot = 0 OR NOT EXISTS (
+                         SELECT 1 FROM record_origins o WHERE o.id = h.origin_id AND o.kind = 'status'
+                          AND o.ticket_id = h.ticket_id AND o.to_status = h.to_value))
+                UNION ALL
+                SELECT -o.rowid, o.ticket_id, 'status', o.from_status, o.to_status, o.created_at,
+                       NULL, o.id, o.from_status_id, o.to_status_id
+                  FROM record_origins o
+                 WHERE o.ticket_id = ?1 AND o.kind = 'status'
+                   AND NOT EXISTS (
+                         SELECT 1 FROM ticket_history h
+                          WHERE h.origin_id = o.id AND h.origin_id IS NOT NULL AND h.sync_snapshot = 0)
+           ) h
+          ORDER BY h.timestamp, h.number"
+    ))?;
     let entries = statement
         .query_map([ticket_id], |row| {
             Ok(HistoryEntry {
@@ -402,7 +431,22 @@ pub(crate) fn read(connection: &Connection, ticket_id: &str) -> Result<Vec<Histo
 /// The ticket's history numbers, in the order [`read`] lists its entries.
 pub(crate) fn numbers(connection: &Connection, ticket_id: &str) -> Result<Vec<i64>, Error> {
     let mut statement = connection.prepare_cached(
-        "SELECT number FROM visible_ticket_history WHERE ticket_id = ?1 ORDER BY timestamp, number",
+        "SELECT number FROM (
+             SELECT h.number, h.timestamp
+               FROM ticket_history h
+              WHERE h.ticket_id = ?1
+                AND (h.sync_snapshot = 0 OR NOT EXISTS (
+                      SELECT 1 FROM record_origins o WHERE o.id = h.origin_id AND o.kind = 'status'
+                       AND o.ticket_id = h.ticket_id AND o.to_status = h.to_value))
+             UNION ALL
+             SELECT -o.rowid AS number, o.created_at AS timestamp
+               FROM record_origins o
+              WHERE o.ticket_id = ?1 AND o.kind = 'status'
+                AND NOT EXISTS (
+                      SELECT 1 FROM ticket_history h
+                       WHERE h.origin_id = o.id AND h.origin_id IS NOT NULL AND h.sync_snapshot = 0)
+         )
+         ORDER BY timestamp, number",
     )?;
     let numbers = statement
         .query_map([ticket_id], |row| row.get(0))?

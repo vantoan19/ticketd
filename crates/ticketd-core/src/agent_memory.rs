@@ -6,7 +6,7 @@
 //! record without the text, which no older copy can overwrite. Memory text is kept out of
 //! Workspace search, lookup and discussion records.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -461,20 +461,44 @@ impl Workspace {
         })
     }
 
-    /// Whether the memory revision a session was given may no longer be there: it was
-    /// forgotten, corrected, disputed or does not apply to `project_id` any more.
-    pub(crate) fn memory_withdrawn(
+    /// Whether any `(id, revision)` memory pair a session was given may no longer be
+    /// there: it was forgotten, corrected, disputed, or does not apply to `project_id`
+    /// any more. Checks all pairs in a single batched query.
+    pub(crate) fn any_memory_withdrawn(
         &self,
-        id: &str,
-        revision: &str,
+        memories: &[(&str, &str)],
         project_id: Option<&str>,
     ) -> Result<bool, Error> {
-        let project = self.memory_project(project_id)?;
-        match self.agent_memory(id) {
-            Ok(memory) => Ok(memory.revision != revision || !recallable(&memory, project)),
-            Err(Error::AgentMemoryNotFound(_)) => Ok(true),
-            Err(error) => Err(error),
+        if memories.is_empty() {
+            return Ok(false);
         }
+        let project = self.memory_project(project_id)?;
+        let mut unique_ids: Vec<&str> = memories.iter().map(|(id, _)| *id).collect();
+        unique_ids.sort_unstable();
+        unique_ids.dedup();
+        let ids_json = serde_json::to_string(&unique_ids)?;
+        let mut statement = self.connection.prepare_cached(
+            "SELECT id, project_id, all_projects, text
+             FROM agent_memories
+             WHERE id IN (SELECT value FROM json_each(?1))
+               AND forgotten = 0
+               AND alternatives = '[]'
+               AND ((all_projects = 1 AND project_id IS NULL)
+                    OR (all_projects = 0 AND project_id = ?2))",
+        )?;
+        let mut rows = statement.query(params![ids_json, project])?;
+        let mut current: HashMap<String, String> = HashMap::with_capacity(unique_ids.len());
+        while let Some(found) = rows.next()? {
+            let mem_scope = scope(found.get(1)?, found.get(2)?);
+            let text: String = found.get(3)?;
+            current.insert(found.get(0)?, revision(&text, mem_scope.as_ref()));
+        }
+        for &(id, expected_revision) in memories {
+            if current.get(id).map(String::as_str) != Some(expected_revision) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The memories to send with one question: this Agent's saved facts in scope that
@@ -601,16 +625,6 @@ impl Workspace {
             })
             .collect())
     }
-}
-
-/// Saved, undisputed, and in scope where `project` is the question's existing Project.
-fn recallable(memory: &AgentMemory, project: Option<&str>) -> bool {
-    memory.status == MemoryStatus::Saved
-        && match &memory.scope {
-            Some(MemoryScope::AllProjects) => true,
-            Some(MemoryScope::Project { project_id }) => project == Some(project_id),
-            None => false,
-        }
 }
 
 fn forget(connection: &Connection, id: &str) -> Result<(), Error> {

@@ -312,10 +312,29 @@ pub(crate) fn latest_review_report(
     let report = eligible_review_report(
         conn,
         "a.reported_at > COALESCE((
-             SELECT h.timestamp FROM visible_ticket_history h
-             WHERE h.ticket_id = ?1 AND h.kind = 'status' AND h.from_value <> h.to_value
-               AND h.from_value IN ('In review', 'Done', 'Canceled', 'Duplicate')
-             ORDER BY h.timestamp DESC, h.number DESC LIMIT 1
+             SELECT MAX(ts) FROM (
+                 SELECT (
+                     SELECT h.timestamp FROM ticket_history h
+                     WHERE h.ticket_id = ?1 AND h.kind = 'status' AND h.from_value <> h.to_value
+                       AND h.from_value IN ('In review', 'Done', 'Canceled', 'Duplicate')
+                       AND (h.sync_snapshot = 0 OR NOT EXISTS (
+                           SELECT 1 FROM record_origins o WHERE o.id = h.origin_id AND o.kind = 'status'
+                            AND o.ticket_id = h.ticket_id AND o.to_status = h.to_value
+                       ))
+                     ORDER BY h.timestamp DESC, h.number DESC LIMIT 1
+                 ) AS ts
+                 UNION ALL
+                 SELECT (
+                     SELECT o.created_at FROM record_origins o
+                     WHERE o.ticket_id = ?1 AND o.kind = 'status' AND o.from_status <> o.to_status
+                       AND o.from_status IN ('In review', 'Done', 'Canceled', 'Duplicate')
+                       AND NOT EXISTS (
+                           SELECT 1 FROM ticket_history h
+                           WHERE h.origin_id = o.id AND h.origin_id IS NOT NULL AND h.sync_snapshot = 0
+                       )
+                     ORDER BY o.created_at DESC, o.rowid ASC LIMIT 1
+                 ) AS ts
+             )
          ), '')",
         [ticket],
     )?;
@@ -409,13 +428,17 @@ fn review_event_window(
     });
     if reset.is_none() {
         // A synced origin can supply history that has no local raw row.
-        let imported_reset: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM visible_ticket_history
-                WHERE ticket_id = ?1 AND kind = 'status' AND number < 0
-                  AND from_value IN ('In review', 'Done', 'Canceled', 'Duplicate'))",
-            [ticket],
-            |row| row.get(0),
-        )?;
+        let imported_reset: bool = conn
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM record_origins o
+                    WHERE o.ticket_id = ?1 AND o.kind = 'status'
+                      AND o.from_status IN ('In review', 'Done', 'Canceled', 'Duplicate')
+                      AND NOT EXISTS (
+                          SELECT 1 FROM ticket_history h
+                          WHERE h.origin_id = o.id AND h.origin_id IS NOT NULL AND h.sync_snapshot = 0
+                      ))",
+            )?
+            .query_row([ticket], |row| row.get(0))?;
         if imported_reset {
             return Ok(None);
         }
@@ -663,10 +686,34 @@ pub(crate) fn feed(
                  LIMIT (?2 + ?3)
             )
             UNION ALL
-            SELECT 0, h.number, h.kind, h.timestamp, h.editing_agent,
-                   h.from_value, h.to_value, h.origin_id, h.from_status_id, h.to_status_id
-              FROM visible_ticket_history h
-             WHERE h.ticket_id = ?1
+            SELECT * FROM (
+                SELECT 0 AS is_activity, h.number AS seq, h.kind, h.timestamp AS reported_at,
+                       h.editing_agent, h.from_value, h.to_value,
+                       CASE WHEN h.sync_snapshot = 0 THEN h.origin_id END AS origin_id,
+                       h.from_status_id, h.to_status_id
+                  FROM ticket_history h
+                 WHERE h.ticket_id = ?1
+                   AND (h.sync_snapshot = 0 OR NOT EXISTS (
+                       SELECT 1 FROM record_origins o WHERE o.id = h.origin_id AND o.kind = 'status'
+                        AND o.ticket_id = h.ticket_id AND o.to_status = h.to_value
+                   ))
+                 ORDER BY h.timestamp DESC, h.number DESC
+                 LIMIT (?2 + ?3)
+            )
+            UNION ALL
+            SELECT * FROM (
+                SELECT 0 AS is_activity, -o.rowid AS seq, 'status' AS kind, o.created_at AS reported_at,
+                       NULL AS editing_agent, o.from_status AS from_value, o.to_status AS to_value,
+                       o.id AS origin_id, o.from_status_id, o.to_status_id
+                  FROM record_origins o
+                 WHERE o.ticket_id = ?1 AND o.kind = 'status'
+                   AND NOT EXISTS (
+                       SELECT 1 FROM ticket_history h
+                        WHERE h.origin_id = o.id AND h.origin_id IS NOT NULL AND h.sync_snapshot = 0
+                   )
+                 ORDER BY o.created_at DESC, o.rowid ASC
+                 LIMIT (?2 + ?3)
+            )
             ORDER BY reported_at DESC, is_activity DESC, seq DESC
             LIMIT ?2 OFFSET ?3
         )
@@ -680,7 +727,8 @@ pub(crate) fn feed(
                page.from_value,
                page.to_value,
                a.supporting_document_id,
-               CASE WHEN page.is_activity = 1 THEN {activity_origin} ELSE {status_origin} END,
+               CASE WHEN page.is_activity = 1 THEN {activity_origin}
+                    WHEN page.origin_id IS NOT NULL THEN {status_origin} END,
                CASE WHEN page.is_activity = 0 AND page.from_status_id IS NOT NULL THEN
                    (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = page.from_status_id)
                END,

@@ -59,25 +59,27 @@ impl Workspace {
     }
 }
 
+const LATEST_ACTIVITY_AT_SQL: &str = "SELECT
+    MAX((
+        SELECT timestamp FROM ticket_history
+        WHERE ticket_id = t.id AND (kind = 'status' OR (kind = 'plan' AND to_value = ?1))
+        ORDER BY timestamp DESC, number DESC LIMIT 1
+    )),
+    MAX((
+        SELECT MAX(reported_at) FROM activities
+        WHERE ticket_id = t.id
+    ))
+FROM tickets t
+WHERE t.plan_id = ?1 AND t.trashed = 0";
+
 pub(crate) fn latest_activity_at(conn: &Connection, id: &str) -> Result<Option<String>, Error> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT MAX(ts) FROM (
-            SELECT (
-                SELECT timestamp FROM ticket_history
-                WHERE ticket_id = t.id AND (kind = 'status' OR (kind = 'plan' AND to_value = ?1))
-                ORDER BY timestamp DESC, number DESC LIMIT 1
-            ) AS ts
-            FROM tickets t WHERE t.plan_id = ?1 AND t.trashed = 0
-            UNION ALL
-            SELECT (
-                SELECT reported_at FROM activities
-                WHERE ticket_id = t.id
-                ORDER BY reported_at DESC, number DESC LIMIT 1
-            ) AS ts
-            FROM tickets t WHERE t.plan_id = ?1 AND t.trashed = 0
-        )",
-    )?;
-    Ok(stmt.query_row([id], |row| row.get(0))?)
+    let mut stmt = conn.prepare_cached(LATEST_ACTIVITY_AT_SQL)?;
+    let (history_max, activity_max): (Option<String>, Option<String>) =
+        stmt.query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(match (history_max, activity_max) {
+        (Some(a), Some(b)) => Some(if a >= b { a } else { b }),
+        (a, b) => a.or(b),
+    })
 }
 
 const LATEST_PLAN_ACTIVITY_SQL: &str = "WITH members AS MATERIALIZED (
@@ -245,5 +247,27 @@ mod tests {
                 "{name} query scanned activities:\n{plan}"
             );
         }
+        let mut stmt = workspace
+            .connection
+            .prepare(&format!("EXPLAIN QUERY PLAN {LATEST_ACTIVITY_AT_SQL}"))
+            .unwrap();
+        let details: Vec<String> = stmt
+            .query_map(["plan-1"], |row| row.get(3))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let plan = details.join("\n");
+        assert!(
+            !plan.contains("SCAN ticket_history"),
+            "latest_activity_at scanned ticket_history:\n{plan}"
+        );
+        assert!(
+            !plan.contains("SCAN activities"),
+            "latest_activity_at scanned activities:\n{plan}"
+        );
+        assert!(
+            !plan.contains("SCAN tickets"),
+            "latest_activity_at scanned tickets:\n{plan}"
+        );
     }
 }
