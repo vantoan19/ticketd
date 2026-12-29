@@ -553,7 +553,19 @@ One placement per owner and field. A Project placement uses format 1 and a versi
 | `types`     | Names of the tags of the Type group it is limited to; empty means all. |
 | `trashed`   | Whether the owner removed the field. Ticket values are unchanged.      |
 
-A field removed from a Project is never deleted: sync does not remove files.
+Project placements with local overrides also use format 21. A missing override
+continues to follow the Workspace, even after the Project changes another setting.
+
+| Field               | Value                                                                                                    |
+| ------------------- | -------------------------------------------------------------------------------------------------------- |
+| `inherited`         | `true` when this Project placement customizes a Workspace field.                                         |
+| `position_override` | A quoted integer for the local order. A private field can also have a local rank among Workspace fields. |
+| `cards_override`    | `show` or `hide` on this Project's cards.                                                                |
+| `types_override`    | A JSON array of type names encoded as text. An explicit empty array allows all types.                    |
+
+Setting `trashed` on an inherited placement excludes the field in this Project.
+Sync retains the placement and the ticket values. Restoring the placement restores
+its local settings.
 
 ### Automation agent
 

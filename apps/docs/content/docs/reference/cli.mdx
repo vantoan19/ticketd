@@ -37,6 +37,10 @@ Check the exit status before parsing output: **`0`** succeeds, **`1`** is a runt
 | `project field option add\|edit\|move\|delete\|restore`          | Change the options of a choice field.                                                    |
 
 `change --status` takes a status name or a kind. Tickets without a Project and Projects without private statuses share the Workspace's statuses. Run `ticketd project statuses PROJECT_ID` to see which set a Project uses.
+Use `ticketd project fields PROJECT_ID --excluded` to see which Workspace fields
+the Project leaves out. Restore a field with `ticketd project field restore PROJECT_ID NAME`.
+The Project keeps its earlier order, card settings and ticket type limits.
+
 `create` and `change` take `--field NAME=VALUE` (repeat it for a multiple
 choice); `change` also takes `--clear-field NAME`, `--assigned-agent AGENT` and
 `--clear-assigned-agent`. Assigning starts no work by itself.
