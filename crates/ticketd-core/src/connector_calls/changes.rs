@@ -422,7 +422,7 @@ impl Workspace {
         })
     }
 
-    /// Run once before serving commands on desktop startup.
+    /// Settle unfinished changes at startup or after the shutdown grace period.
     pub fn recover_connector_changes(&mut self) -> Result<(), Error> {
         self.chat_write(|db| recover(db, false))
     }

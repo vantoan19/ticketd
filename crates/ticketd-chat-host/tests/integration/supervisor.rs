@@ -2119,11 +2119,21 @@ async fn a_late_connector_outcome_rides_the_next_person_input_once() {
     settle(&f.host).await;
     assert_eq!(f.submits().len(), 1, "a saved outcome never starts a turn");
 
+    let received = f.fake.hold_next_submit();
     let reply = f.send("What happened?").await;
     let submits = f.wait_for_submissions(2).await;
     assert_eq!(f.message(&reply.id).text, "What happened?");
     assert!(submits[1].text.contains("The example note: not made."));
     assert!(submits[1].text.contains(&outcome.id.to_string()));
+    assert_eq!(
+        f.core()
+            .pending_connector_change_notes(&f.chat.id)
+            .unwrap()
+            .len(),
+        1
+    );
+    received.send(SubmitReply::Acknowledge).unwrap();
+    settle(&f.host).await;
 
     f.emit(turn_ended(
         NativeTurnId::new("turn-2"),

@@ -4116,53 +4116,54 @@ impl Supervisor {
                 )))
             })
             .await;
-        let (message, attachments, shared, guide, agent, address, chat_admission, outcomes) =
-            match recorded {
-                Ok(PreparedDispatch::Ready(recorded)) => recorded,
-                Ok(PreparedDispatch::NeedsNewTurn) if self.stop_revision == stop_revision => {
-                    return DispatchProgress::NeedsNewTurn;
-                }
-                Ok(PreparedDispatch::NeedsNewTurn) => return DispatchProgress::Finished,
-                Ok(PreparedDispatch::SwitchParticipant { keep_settings }) => {
-                    return DispatchProgress::Reopen { keep_settings };
-                }
-                Ok(PreparedDispatch::FreshSession) => {
-                    self.notice(FRESH_SESSION.to_owned());
-                    return DispatchProgress::Reopen {
-                        keep_settings: true,
-                    };
-                }
-                Ok(PreparedDispatch::Held(reason)) => {
-                    self.hold_addressed(&reason);
-                    return DispatchProgress::Finished;
-                }
-                Ok(PreparedDispatch::Skipped) => return DispatchProgress::Skipped,
-                Err(HostError::Core(error)) if error.kind() == FailureKind::WorkspaceLocked => {
-                    return DispatchProgress::WorkspaceBusy;
-                }
-                Err(HostError::Core(error)) => {
-                    // A storage failure is already reported; a refusal is said here.
-                    // The queue is paused so the same refusal is not met again unasked.
-                    if is_refusal(&error) {
-                        let message = message_id.to_owned();
-                        if matches!(
-                            self.read_queue_workspace(move |core| core.is_review_handoff(&message))
-                                .await,
-                            Some(Ok(true))
-                        ) {
-                            self.pause(ChatProblem::DispatchRefused {
-                                detail: error.to_string(),
-                            });
-                        } else {
-                            self.notice(format!("A message was not sent: {error}"));
-                            let _ = self.stage_pause();
-                        }
+        let prepared = match recorded {
+            Ok(PreparedDispatch::Ready(recorded)) => recorded,
+            Ok(PreparedDispatch::NeedsNewTurn) if self.stop_revision == stop_revision => {
+                return DispatchProgress::NeedsNewTurn;
+            }
+            Ok(PreparedDispatch::NeedsNewTurn) => return DispatchProgress::Finished,
+            Ok(PreparedDispatch::SwitchParticipant { keep_settings }) => {
+                return DispatchProgress::Reopen { keep_settings };
+            }
+            Ok(PreparedDispatch::FreshSession) => {
+                self.notice(FRESH_SESSION.to_owned());
+                return DispatchProgress::Reopen {
+                    keep_settings: true,
+                };
+            }
+            Ok(PreparedDispatch::Held(reason)) => {
+                self.hold_addressed(&reason);
+                return DispatchProgress::Finished;
+            }
+            Ok(PreparedDispatch::Skipped) => return DispatchProgress::Skipped,
+            Err(HostError::Core(error)) if error.kind() == FailureKind::WorkspaceLocked => {
+                return DispatchProgress::WorkspaceBusy;
+            }
+            Err(HostError::Core(error)) => {
+                // A storage failure is already reported; a refusal is said here.
+                // The queue is paused so the same refusal is not met again unasked.
+                if is_refusal(&error) {
+                    let message = message_id.to_owned();
+                    if matches!(
+                        self.read_queue_workspace(move |core| core.is_review_handoff(&message))
+                            .await,
+                        Some(Ok(true))
+                    ) {
+                        self.pause(ChatProblem::DispatchRefused {
+                            detail: error.to_string(),
+                        });
+                    } else {
+                        self.notice(format!("A message was not sent: {error}"));
+                        let _ = self.stage_pause();
                     }
-                    return DispatchProgress::Finished;
                 }
-                Err(HostError::Working) => return DispatchProgress::WorkspaceBusy,
-                Err(_) => return DispatchProgress::Finished,
-            };
+                return DispatchProgress::Finished;
+            }
+            Err(HostError::Working) => return DispatchProgress::WorkspaceBusy,
+            Err(_) => return DispatchProgress::Finished,
+        };
+        let (message, attachments, shared, guide, agent, address, chat_admission, outcomes) =
+            prepared;
         // Settle a recorded attempt as unsent if its context cannot be prepared.
         // Anything this input would have used stays for the next one.
         let (guide, agent) = match guide.and_then(|guide| Ok((guide, agent?))) {
@@ -4240,8 +4241,7 @@ impl Supervisor {
         };
         let finished_note = self.finished_note(&finished);
         let connector_outcomes = (!outcomes.is_empty()).then(|| {
-            let mut text =
-                String::from("From ticketd: Connector outcomes since your last received result.");
+            let mut text = String::from("From ticketd: Pending connector outcomes.");
             for (id, outcome) in outcomes {
                 text.push_str(&format!("\n- {outcome} Call ID: {id}."));
             }
