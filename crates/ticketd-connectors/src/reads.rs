@@ -4,11 +4,13 @@ mod changes;
 mod policy;
 use policy::{ReadPolicy, blocked_tool, changed_tool, unanswered};
 #[cfg(debug_assertions)]
-pub use changes::{ChangeReply, ComparisonSource, DevelopmentChanges, PreparedChange};
+pub use changes::{ChangeReply, DevelopmentChanges};
+pub use changes::{ComparisonSource, PreparedChange};
 
 #[cfg(debug_assertions)]
 pub mod development;
 pub mod linear;
+pub mod remote;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
