@@ -221,7 +221,7 @@ test("a reviewed run from a ticket replays its save even when checking saved run
   };
   let requestId: string | undefined;
   let readFailed = false;
-  let workspaceLocked = true;
+  let unfinished = true;
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     const input = (args ?? {}) as { requestId?: string; reviewed?: unknown };
     switch (command) {
@@ -230,10 +230,10 @@ test("a reviewed run from a ticket replays its save even when checking saved run
         return runs;
       case "automation_run_again":
         if (!input.reviewed) return { connector_effects: [receipt] };
-        if (workspaceLocked) {
-          workspaceLocked = false;
+        if (unfinished) {
+          unfinished = false;
           throw {
-            code: "workspace_locked",
+            code: "automation_unfinished",
             message: "synthetic bridge diagnostic",
           };
         }
@@ -257,7 +257,7 @@ test("a reviewed run from a ticket replays its save even when checking saved run
   await waitFor(() => expect(confirm.hasAttribute("aria-busy")).toBe(false));
   fireEvent.click(confirm);
 
-  await within(review).findByText(/another ticketd operation/i);
+  await within(review).findByText(/finish setting it up/i);
   await waitFor(() => expect(confirm.hasAttribute("aria-busy")).toBe(false));
   expect(runs).toHaveLength(1);
   fireEvent.click(confirm);

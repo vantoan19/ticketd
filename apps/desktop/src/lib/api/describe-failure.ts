@@ -109,6 +109,10 @@ function plainCause(
     }
     case "too_large":
       return "The file is larger than the upload limit.";
+    case "automation_run_automation_deleted":
+      return "Its Automation was deleted.";
+    case "automation_unfinished":
+      return "Open the Automation and finish setting it up before running it again.";
     case "not_signed_in":
     case "unauthenticated":
       return "The account needs to be connected again.";
@@ -257,6 +261,8 @@ function nextStep(code: ReportedFailureCode): FailureDescription["action"] {
     case "publication_mismatch":
     case "worktree_selection_required":
       return "choose_another";
+    case "automation_run_automation_deleted":
+    case "automation_unfinished":
     case "forbidden":
     case "drive_unconfigured":
     case "project_archived":

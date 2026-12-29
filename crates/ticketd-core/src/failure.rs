@@ -273,6 +273,8 @@ impl Error {
             Self::ProjectCheckoutRequired(_) => "project_checkout_required",
             Self::SourceRepositoryNotListed(_) => "source_repository_not_listed",
             Self::ProjectSourceHostMismatch { .. } => "project_source_host_mismatch",
+            Self::AutomationRunAutomationDeleted => "automation_run_automation_deleted",
+            Self::AutomationUnfinished(_) => "automation_unfinished",
             Self::ConnectorSignIn(error) => error.code(),
             Self::Source(error) => error.code(),
             Self::Publication(error) => error.code(),

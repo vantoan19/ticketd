@@ -36,6 +36,8 @@ export const failureCodes = [
   "batch_operation",
   "review_changed",
   "review_mode",
+  "automation_run_automation_deleted",
+  "automation_unfinished",
   "publication_ineligible",
   "publication_failed",
   "publication_unresolved",
