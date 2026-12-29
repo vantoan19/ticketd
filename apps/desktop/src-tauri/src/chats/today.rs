@@ -90,33 +90,30 @@ impl Chats {
         rows: &[super::Summary],
         trashed: &[super::Summary],
     ) {
-        let mut workspace = None;
-        let mut changed = false;
+        let Ok(mut workspace) = self.workspace() else {
+            return;
+        };
+        let mut changed = match workspace.settle_stopped_today_delegations() {
+            Ok(updated) => updated,
+            Err(error) => {
+                tracing::warn!(?error, "could not settle stopped Today delegation");
+                false
+            }
+        };
         for chat in rows.iter().chain(trashed) {
             let Some(row) = chat.today_todo_id.as_deref() else {
                 continue;
             };
-            let stopped = chat.interruption == Some("stopped");
-            if !stopped
-                && !chat.turn_running
-                && chat.today_answer.is_none()
-                && chat.retention != "trashed"
-            {
+            if !chat.turn_running && chat.today_answer.is_none() && chat.retention != "trashed" {
                 continue;
             }
-            if workspace.is_none() {
-                workspace = self.workspace().ok();
-            }
-            let Some(workspace) = workspace.as_mut() else {
-                break;
-            };
             match workspace.settle_today_delegation(
                 row,
                 &chat.id,
                 chat.today_answer
                     .as_ref()
                     .map(|answer| answer.turn.as_str()),
-                stopped,
+                false,
             ) {
                 Ok(updated) => changed |= updated,
                 Err(error) => tracing::warn!(?error, "could not settle Today delegation"),

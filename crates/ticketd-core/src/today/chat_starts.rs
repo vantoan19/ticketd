@@ -144,6 +144,34 @@ impl Workspace {
         rows.collect::<Result<_, _>>().map_err(Error::from)
     }
 
+    /// A stopped Chat may not have spoken and therefore may never appear in the Chat list.
+    pub fn settle_stopped_today_delegations(&mut self) -> Result<bool, Error> {
+        let rows = {
+            let mut statement = self.connection.prepare_cached(
+                "SELECT start.todo_id, start.chat_id FROM today_chat_starts start
+                 JOIN today_todos todo ON todo.id = start.todo_id
+                 JOIN chat_turns turn ON turn.position = (
+                     SELECT latest.position FROM chat_turns latest WHERE latest.chat_id = start.chat_id
+                     ORDER BY latest.position DESC LIMIT 1
+                 ) AND turn.chat_id = start.chat_id
+                 WHERE turn.ending = 'stopped_by_person'
+                   AND json_extract(todo.payload, '$.delegation.device_id') = ?1
+                   AND json_extract(todo.payload, '$.deleted_at') IS NULL",
+            )?;
+            let device = workspace_generation(&self.connection)?;
+            statement
+                .query_map([device], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let mut changed = false;
+        for (row, chat) in rows {
+            changed |= self.settle_today_delegation(&row, &chat, None, true)?;
+        }
+        Ok(changed)
+    }
+
     /// Publish only the current local start’s outcome, keeping Chat data on this device.
     pub fn settle_today_delegation(
         &mut self,

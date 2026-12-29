@@ -11502,6 +11502,42 @@ fn today_start(
 }
 
 #[tokio::test(start_paused = true)]
+async fn today_releases_a_delegation_stopped_before_the_agent_speaks() {
+    use ticketd_core::today::TodayTarget;
+    let f = Fixture::new().await;
+    let (_, agent) = assigned_ticket(&f);
+    let input = today_start(
+        &f,
+        TodayTarget::Text {
+            words: "Check the receipts".into(),
+        },
+        None,
+        today::Recipient::Agent { id: agent },
+    );
+    let started = f.chats.give_today(input).await.unwrap();
+    settle().await;
+    f.chats.stop(&started.chat_id).await.unwrap();
+    f.emit(EventKind::TurnEnded {
+        turn: turn(),
+        outcome: TurnOutcome::Interrupted,
+        submissions: Vec::new(),
+    })
+    .await;
+    settle().await;
+    let (overview, rows, trashed) = f.chats.overview_digest().unwrap();
+    assert!(!rows.iter().any(|row| row.id == started.chat_id));
+    assert_eq!(overview.needs_you, 0);
+    f.chats.settle_today_delegations(&rows, &trashed);
+    assert!(
+        f.core()
+            .today_todo_for_start(&started.row)
+            .unwrap()
+            .delegation
+            .is_none()
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn today_settles_a_delegated_answer_and_releases_it_when_the_chat_goes_to_trash() {
     use ticketd_core::today::TodayTarget;
     let f = Fixture::new().await;
