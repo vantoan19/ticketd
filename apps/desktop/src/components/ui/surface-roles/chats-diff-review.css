@@ -19,7 +19,8 @@
   line-height: var(--text-ui-line);
 }
 
-.diff-review-scroller[data-variant="chat"] .diff-review-body-wrap {
+.diff-review-scroller[data-variant="chat"]
+  :is(.diff-line-row, .diff-file-header, .diff-no-newline) {
   font-size: var(--text-code);
   line-height: var(--text-code-line);
 }

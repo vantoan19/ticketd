@@ -19,7 +19,9 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
+import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
+import { ArrowUpRight, Package } from "@/lib/icons";
 import { withoutVerbatim } from "@/lib/paths";
 import type { HtmlStageCommands } from "@/features/attachments/HtmlStage";
 import { openHtmlFindShortcut } from "@/features/attachments/html-preview-keys";
@@ -186,11 +188,13 @@ function setActionState(client: ChatClient, key: string, state: ActionState) {
 function FileAction({
   actionKey,
   label,
+  icon,
   verb,
   onClick,
 }: {
   actionKey: string;
   label: string;
+  icon?: ReactNode;
   verb: string;
   onClick: () => Promise<void>;
 }) {
@@ -206,27 +210,39 @@ function FileAction({
     ),
     () => store.states.get(actionKey) ?? ACTION_IDLE,
   );
+  const run = () => {
+    setActionState(client, actionKey, { busy: true });
+    void onClick().then(
+      () => setActionState(client, actionKey, { busy: false }),
+      (error: unknown) =>
+        setActionState(client, actionKey, {
+          busy: false,
+          failure: describeFailure(error, verb),
+        }),
+    );
+  };
   return (
     <div className="min-w-0">
-      <Button
-        type="button"
-        variant="ghost"
-        size="compact"
-        disabled={busy}
-        onClick={() => {
-          setActionState(client, actionKey, { busy: true });
-          void onClick().then(
-            () => setActionState(client, actionKey, { busy: false }),
-            (error: unknown) =>
-              setActionState(client, actionKey, {
-                busy: false,
-                failure: describeFailure(error, verb),
-              }),
-          );
-        }}
-      >
-        {label}
-      </Button>
+      {icon ? (
+        <IconButton
+          label={label}
+          size="icon-compact"
+          disabled={busy}
+          onClick={run}
+        >
+          {icon}
+        </IconButton>
+      ) : (
+        <Button
+          type="button"
+          variant="ghost"
+          size="compact"
+          disabled={busy}
+          onClick={run}
+        >
+          {label}
+        </Button>
+      )}
       {failure && <FailureState size="inline" failure={failure} />}
     </div>
   );
@@ -477,10 +493,20 @@ function SaveWorkspaceFile({ file }: { file: Attachment }) {
 }
 
 /** "Save as Artifact…" in a File's toolbar, where the app can save one. */
-function SaveChatFile({ file }: { file: ChatArtifactFile }) {
+function SaveChatFile({
+  file,
+  iconOnly,
+}: {
+  file: ChatArtifactFile;
+  iconOnly?: boolean;
+}) {
   const save = useSaveChatFile()(file);
   if (!save) return null;
-  return (
+  return iconOnly ? (
+    <IconButton label="Save as Artifact…" size="icon-compact" onClick={save}>
+      <Package aria-hidden />
+    </IconButton>
+  ) : (
     <Button type="button" variant="ghost" size="compact" onClick={save}>
       Save as Artifact…
     </Button>
@@ -586,10 +612,11 @@ function DiffStage({
               </span>
             </span>
           )}
-          <SaveChatFile file={{ kind: "path", path: tab.path }} />
+          <SaveChatFile file={{ kind: "path", path: tab.path }} iconOnly />
           <FileAction
             actionKey={`diff:${chatId}:${tab.key}`}
             label="Open externally"
+            icon={<ArrowUpRight aria-hidden />}
             verb={`open “${tab.title}”`}
             onClick={() => client.openFile(chatId, tab.path)}
           />
