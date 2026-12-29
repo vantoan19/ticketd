@@ -11,13 +11,16 @@ use ticketd_chat_host::{ChatHost, ChatProblem};
 /// the event they need instead of asking for a completed save.
 pub async fn settle(host: &ChatHost) {
     tokio::time::sleep(Duration::from_millis(1)).await;
-    tokio::time::timeout(Duration::from_secs(5), async {
+    let saved = tokio::time::timeout(Duration::from_secs(5), async {
         while host.live().values().any(|live| {
             live.saving && !matches!(live.problem, Some(ChatProblem::StorageFailed { .. }))
         }) {
             tokio::time::sleep(Duration::from_millis(125)).await;
         }
     })
-    .await
-    .expect("the Chat host still has pending saves after 5 seconds");
+    .await;
+    assert!(
+        saved.is_ok(),
+        "the Chat host still has pending saves after 5 seconds"
+    );
 }
