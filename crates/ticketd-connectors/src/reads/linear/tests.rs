@@ -80,6 +80,8 @@ const INITIALIZE_AUTH: usize = 20;
 const INITIALIZE_UNSUPPORTED: usize = 21;
 const INITIALIZE_WRONG_ID: usize = 22;
 const STATEFUL: usize = 23;
+const INITIALIZE_TIMEOUT: usize = 24;
+const TOOL_UNSUPPORTED: usize = 25;
 
 struct Fixture {
     _directory: tempfile::TempDir,
@@ -685,6 +687,10 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
     let mode = service.mode.load(Ordering::SeqCst);
     let (status, extra, response) = match request["method"].as_str().unwrap() {
         "initialize" if mode == INITIALIZE_AUTH => ("401 Unauthorized", "", KEY.into()),
+        "initialize" if mode == INITIALIZE_TIMEOUT => {
+            service.entered.notify_one();
+            std::future::pending().await
+        }
         "initialize" if matches!(mode, INITIALIZE_UNSUPPORTED | INITIALIZE_WRONG_ID) => (
             "200 OK",
             "",
@@ -856,6 +862,16 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
             let issue = request["params"]["arguments"]["id"].as_str().unwrap();
             assert!(matches!(issue, "PROJ-12" | "PROJ-13"));
             match mode {
+                TOOL_UNSUPPORTED => (
+                    "200 OK",
+                    "",
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "error": {"code": -32601, "message": "Method not found"}
+                    })
+                    .to_string(),
+                ),
                 LINEAR_SAVES => (
                     "200 OK",
                     "",
@@ -1230,6 +1246,41 @@ async fn hosted_mcp_discovers_only_after_a_verified_initialize_refusal() {
     let result = fixture.tools().await;
     assert!(result.to_string().contains("get_issue"), "{result}");
     assert_eq!(fixture.service.discovered.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_hosted_startup_timeout_or_tool_refusal_does_not_try_discover() {
+    let fixture = Fixture::new().await;
+    fixture
+        .service
+        .mode
+        .store(INITIALIZE_TIMEOUT, Ordering::SeqCst);
+    let address = fixture.address;
+    let setup = tokio::spawn(async move {
+        let client = crate::setup_mcp::setup_client().unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(30),
+            crate::setup_mcp::inspect(&client, address, KEY, async |_, tools| Ok(tools)),
+        )
+        .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), fixture.service.entered.notified())
+        .await
+        .unwrap();
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(30)).await;
+    assert!(setup.await.unwrap().is_err());
+    tokio::time::resume();
+    assert_eq!(fixture.service.discovered.load(Ordering::SeqCst), 0);
+
+    fixture.connect_key().await;
+    fixture
+        .service
+        .mode
+        .store(TOOL_UNSUPPORTED, Ordering::SeqCst);
+    assert_ne!(fixture.call().await.state, CallState::Made);
+    assert_eq!(fixture.service.called.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.service.discovered.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
