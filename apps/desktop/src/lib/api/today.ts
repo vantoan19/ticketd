@@ -142,6 +142,33 @@ export type TodayAction =
     }
   | { operation: "undo"; request_id: string };
 
+export type TodayRecipient = { kind: "agent" | "app"; id: string };
+export type TodayGiveInput = {
+  request_id: string;
+  row: string | null;
+  earlier_chat: string | null;
+  to: TodayRecipient;
+  model: string | null;
+  effort: string | null;
+  permission: string | null;
+};
+
+const givenSchema = lazySchema(() =>
+  z.object({
+    chat_id: z.string(),
+    row: z.string(),
+    notice: z.string().nullable(),
+  }),
+);
+
+const startStatusSchema = lazySchema(() =>
+  z.discriminatedUnion("state", [
+    z.object({ state: z.literal("starting") }),
+    z.object({ state: z.literal("started") }),
+    z.object({ state: z.literal("failed"), message: z.string() }),
+  ]),
+);
+
 export type TodayReminderChange = {
   reference: string;
   expected: string | null;
@@ -149,6 +176,14 @@ export type TodayReminderChange = {
 };
 
 export const todayClient = {
+  async give(input: TodayGiveInput) {
+    return givenSchema.parse(await invoke("today_give", { input }));
+  },
+  async giveStatus(chatId: string) {
+    return startStatusSchema.parse(
+      await invoke("today_give_status", { chatId }),
+    );
+  },
   async changeReminder(
     change: TodayReminderChange,
     action: TodayAction | null,

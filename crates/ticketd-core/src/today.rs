@@ -1,5 +1,7 @@
+mod chat_starts;
 #[path = "today_choices.rs"]
 mod choices;
+pub use chat_starts::TodayChatStart;
 pub use choices::{TodayChoice, TodayChoices};
 
 use chrono::{DateTime, Local, NaiveDate, TimeZone};
@@ -54,6 +56,7 @@ pub(crate) const STORAGE: Storage = Storage {
             ],
         },
         sync::MIGRATION,
+        chat_starts::MIGRATION,
     ],
 };
 

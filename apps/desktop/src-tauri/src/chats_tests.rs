@@ -11465,3 +11465,182 @@ async fn an_agent_that_cannot_run_is_not_started() {
             .is_empty()
     );
 }
+
+fn today_start(
+    f: &Fixture,
+    target: ticketd_core::today::TodayTarget,
+    note: Option<&str>,
+    to: today::Recipient,
+) -> TodayGiveInput {
+    use ticketd_core::today::TodayAction;
+    let ticketd_core::WriteResult::Today(added) = f
+        .core()
+        .write(
+            None,
+            ticketd_core::WriteRequest::Today {
+                action: TodayAction::Add {
+                    target,
+                    note: note.map(str::to_owned),
+                    day: None,
+                    tomorrow: false,
+                },
+            },
+        )
+        .unwrap()
+    else {
+        panic!("expected a to-do")
+    };
+    TodayGiveInput {
+        request_id: uuid::Uuid::new_v4(),
+        row: Some(added.todo.id),
+        earlier_chat: None,
+        to,
+        model: None,
+        effort: None,
+        permission: None,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn today_saved_agent_assignment_and_retry_start_exactly_one_chat() {
+    use ticketd_core::today::TodayTarget;
+    let f = Fixture::new().await;
+    let (ticket, agent) = assigned_ticket(&f);
+    let input = today_start(
+        &f,
+        TodayTarget::ticket(&ticket.reference),
+        None,
+        today::Recipient::Agent { id: agent.clone() },
+    );
+    let before = f.core().workspace_event_head().unwrap();
+    f.fake.fail_next_open(failure(ProblemKind::QuotaExhausted));
+    let refused = f.chats.give_today(input.clone()).await.unwrap_err();
+    assert!(
+        refused.message.contains("said by the harness"),
+        "{refused:?}"
+    );
+    assert!(f.chats.list(ChatListFilter::Active).unwrap().is_empty());
+    assert!(f.submitted().is_empty());
+    let hidden = f
+        .core()
+        .list_chats(ChatListFilter::Active)
+        .unwrap()
+        .pop()
+        .unwrap();
+
+    let started = f.chats.give_today(input.clone()).await.unwrap();
+    let again = f.chats.give_today(input).await.unwrap();
+    settle().await;
+    assert_eq!(hidden.id, started.chat_id);
+    assert_eq!(again.chat_id, started.chat_id);
+    assert_eq!(
+        f.core().list_chats(ChatListFilter::Active).unwrap().len(),
+        1
+    );
+    let sent = f.submitted();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].contains(&format!(
+        "Work on {}: Interview the artist",
+        ticket.reference
+    )));
+    assert_eq!(
+        f.core()
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .assigned_agent
+            .unwrap()
+            .id,
+        agent
+    );
+    assert!(
+        f.core()
+            .workspace_events_after(before, 10)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn today_bare_app_preserves_assignment_and_sends_text_without_making_a_ticket() {
+    use ticketd_core::today::TodayTarget;
+    let f = Fixture::new().await;
+    let (ticket, agent) = assigned_ticket(&f);
+    f.core()
+        .assign_agent_to_start(&ticket.reference, &agent, None)
+        .unwrap();
+    let codex = today::Recipient::App { id: "codex".into() };
+    let linked = today_start(
+        &f,
+        TodayTarget::ticket(&ticket.reference),
+        None,
+        codex.clone(),
+    );
+    f.chats.give_today(linked).await.unwrap();
+    settle().await;
+    f.end_turn().await;
+    let text = today_start(
+        &f,
+        TodayTarget::Text {
+            words: "Call the printer".into(),
+        },
+        Some("Ask for Ava"),
+        codex,
+    );
+    let before_text = f.core().workspace_event_head().unwrap();
+    let personal = f.chats.give_today(text).await.unwrap();
+    settle().await;
+    assert!(f.core().chat(&personal.chat_id).unwrap().links.is_empty());
+    assert!(
+        f.submitted()
+            .last()
+            .unwrap()
+            .contains("Call the printer\n\nAsk for Ava")
+    );
+    assert_eq!(
+        f.core()
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .assigned_agent
+            .unwrap()
+            .id,
+        agent
+    );
+    assert!(
+        f.core()
+            .workspace_events_after(before_text, 10)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn today_chat_uses_a_scratch_folder_when_the_project_folder_is_missing() {
+    use ticketd_core::today::TodayTarget;
+    let f = Fixture::new().await;
+    let (ticket, agent) = assigned_ticket(&f);
+    let folder = f.dir.path().join("missing");
+    std::fs::create_dir(&folder).unwrap();
+    let project = f
+        .core()
+        .create_project("Paper", &folder.to_string_lossy())
+        .unwrap();
+    f.core()
+        .change_ticket(
+            &ticket.reference,
+            ticketd_core::TicketPatch {
+                project_id: Some(Some(project.id)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    std::fs::remove_dir(folder).unwrap();
+    let input = today_start(
+        &f,
+        TodayTarget::ticket(&ticket.reference),
+        None,
+        today::Recipient::Agent { id: agent },
+    );
+    let started = f.chats.give_today(input).await.unwrap();
+    assert!(started.notice.unwrap().contains("scratch folder"));
+    assert!(f.core().chat(&started.chat_id).unwrap().folder_managed);
+}

@@ -1,8 +1,8 @@
 import {
+  type ReactNode,
   useContext,
   useEffect,
   useId,
-  type ReactNode,
   useRef,
   useState,
   type KeyboardEvent,
@@ -43,6 +43,19 @@ import {
 } from "@/lib/api/today";
 import { useWaitingDelay } from "@/lib/waiting";
 import { useRead, useWrote } from "@/lib/workspace-reads";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  TodayGiveMenu,
+  useTodayRecipients,
+  type GiveChoice,
+} from "./TodayGivePicker";
+import { useTodayGive } from "./use-today-give";
 import { TodayComposer } from "./TodayComposer";
 import { TodayPictures } from "./TodayPictures";
 import { TodayTodo } from "./TodayTodo";
@@ -202,9 +215,16 @@ function CurrentDay(
         attention.rows.length + Number(attention.conflicts.length > 0)
       }
       occupied={attention.occupied}
-      attention={
-        <TodayAttention model={attention} day={props.list.day} {...props} />
-      }
+      attention={(giveToAnother) => (
+        <TodayAttention
+          model={attention}
+          day={props.list.day}
+          {...props}
+          onGiveChatToAnotherAgent={
+            props.onGiveChatToAnotherAgent ?? giveToAnother
+          }
+        />
+      )}
     />
   );
 }
@@ -222,7 +242,7 @@ function TodayListContent({
 }: TodayProps & {
   list: TodayList;
   bucket?: TodayBucket;
-  attention?: ReactNode;
+  attention?: (giveToAnother: (chat: ChatSummary) => void) => ReactNode;
   occupied?: ReadonlySet<string>;
   needsCount?: number;
   onSeeTomorrow?: () => void;
@@ -230,6 +250,11 @@ function TodayListContent({
   const { day, rows } = list;
   const destination = bucket ?? { date: day };
   const workDay = typeof destination === "object" ? destination.date : day;
+  const giving = useTodayGive();
+  const recipients = useTodayRecipients(
+    !disabledReason && bucket === undefined,
+  );
+  const [handoff, setHandoff] = useState<ChatSummary>();
   const open = rows.filter(
     (row) =>
       !row.tick?.done &&
@@ -323,6 +348,7 @@ function TodayListContent({
       leaves?: boolean;
       batch?: TodayTarget[];
       secondaryAction?: StatusLineAction;
+      onSaved?: (row: string) => void;
       reminder?: TodayReminderChange;
     } = {},
   ) {
@@ -408,6 +434,7 @@ function TodayListContent({
               }),
             },
       );
+      if (changes[0]) options.onSaved?.(changes[0].todo.id);
       return true;
     } catch (reason) {
       const failure = describeFailure(reason, "save the to-do");
@@ -419,7 +446,7 @@ function TodayListContent({
     }
   }
 
-  async function add(targets: TodayTarget[], remaining = 0) {
+  async function add(targets: TodayTarget[], remaining = 0, give?: GiveChoice) {
     const [target] = targets;
     if (!target) return false;
     const key = JSON.stringify(targets);
@@ -437,6 +464,7 @@ function TodayListContent({
           : "Added to your to-dos",
       {
         requestId: attempt.requestId,
+        ...(give && { onSaved: (id: string) => giving.give(id, give) }),
         ...(targets.length > 1 && { batch: targets }),
       },
     );
@@ -647,6 +675,15 @@ function TodayListContent({
     } = row;
     const reference = source.reference;
     const reminder = row.reminder;
+    const attempt = giving.attempts[id];
+    const delegatable =
+      bucket === undefined &&
+      !reminder?.standalone &&
+      !row.tick?.done &&
+      !source.trashed &&
+      !source.missing &&
+      !source.archived &&
+      (row.todo.target.type === "text" || row.todo.target.kind === "ticket");
     return (
       <TodayTodo
         key={id}
@@ -672,6 +709,61 @@ function TodayListContent({
         disabled={Boolean(disabledReason)}
         busy={busy}
         error={problem?.row === id ? problem.message : undefined}
+        give={
+          delegatable && (
+            <TodayGiveMenu
+              reference={reference}
+              title={source.title}
+              choices={recipients}
+              disabled={
+                Boolean(disabledReason) ||
+                giving.pending ||
+                attempt?.state === "starting"
+              }
+              onChoose={(choice) => giving.give(id, choice)}
+            />
+          )
+        }
+        giveStatus={
+          attempt?.state === "starting" ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <span role="status">Starting {attempt.choice.name}…</span>
+              {attempt.chat && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void giving.stop(id)}
+                >
+                  Stop
+                </Button>
+              )}
+            </div>
+          ) : attempt?.state === "failed" ? (
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <p role="alert" className="text-destructive">
+                {attempt.error}
+              </p>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={Boolean(disabledReason) || giving.pending}
+                onClick={() => giving.retry(id)}
+              >
+                Retry
+              </Button>
+              {attempt.details && (
+                <details>
+                  <summary>Details</summary>
+                  <p className="wrap-anywhere text-muted-foreground">
+                    {attempt.details}
+                  </p>
+                </details>
+              )}
+            </div>
+          ) : undefined
+        }
         titleRef={(node) => {
           if (node) rowButtons.current.set(id, node);
           else rowButtons.current.delete(id);
@@ -782,7 +874,52 @@ function TodayListContent({
       {bucket === undefined && disabledReason && (
         <p className="mb-3 text-sm text-muted-foreground">{disabledReason}</p>
       )}
-      {attention}
+      {attention?.(setHandoff)}
+      <Dialog
+        open={Boolean(handoff)}
+        onOpenChange={(open) => {
+          if (!open) setHandoff(undefined);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Give to another agent</DialogTitle>
+            <DialogDescription>{handoff?.title}</DialogDescription>
+          </DialogHeader>
+          {handoff && (
+            <TodayGiveMenu
+              reference={handoff.first_ticket}
+              title={handoff.title}
+              choices={recipients}
+              disabled={Boolean(disabledReason) || giving.pending}
+              onChoose={(choice) => {
+                if (giving.give(handoff.id, choice, handoff.id))
+                  setHandoff(undefined);
+              }}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+      {Object.entries(giving.attempts)
+        .filter(
+          ([, attempt]) =>
+            attempt.input.earlier_chat && attempt.state === "failed",
+        )
+        .map(([key, attempt]) => (
+          <div key={key} className="flex flex-wrap items-center gap-2 text-sm">
+            <p role="alert" className="text-destructive">
+              {attempt.error}
+            </p>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => giving.retry(key)}
+            >
+              Retry
+            </Button>
+          </div>
+        ))}
       {needsCount > 0 && (
         <h3 className="mb-2 text-sm font-medium">
           Your to-dos{" "}
@@ -804,6 +941,7 @@ function TodayListContent({
         busy={busy}
         disabled={Boolean(disabledReason)}
         onAdd={add}
+        giveChoices={giving.pending ? undefined : recipients}
       />
       {problem && !problem.row && (
         <p role="alert" className="text-sm text-destructive">

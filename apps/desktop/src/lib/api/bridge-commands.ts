@@ -354,6 +354,8 @@ export type BridgeCommand =
   | "today_choices"
   | "today_add_many"
   | "today_undo_many"
+  | "today_give"
+  | "today_give_status"
   | "today_list"
   | "today_change_reminder"
   | "today_past"
