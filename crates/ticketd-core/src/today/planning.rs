@@ -649,20 +649,19 @@ impl Workspace {
                 },
             )
             .optional()?;
-        if let Some((todo_id, target, revision, proposed, state, day, visible)) = saved {
-            if !visible
+        if let Some((todo_id, target, revision, proposed, state, day, visible)) = saved
+            && (!visible
                 || earlier_chat.is_some()
                 || (todo_id.is_none() && todo.note.is_some())
                 || state != "visible"
                 || (todo_id.is_some() && day != self.today_planning_day()?.to_string())
                 || proposed.as_ref() != Some(recipient_id)
                 || todo.target != serde_json::from_str::<super::TodayTarget>(&target)?
-                || todo_id
-                    .as_ref()
-                    .is_some_and(|row| row != &todo.id || revision.as_ref() != Some(&todo.revision))
-            {
-                return Err(invalid("this suggestion is no longer available"));
-            }
+                || todo_id.as_ref().is_some_and(|row| {
+                    row != &todo.id || revision.as_ref() != Some(&todo.revision)
+                }))
+        {
+            return Err(invalid("this suggestion is no longer available"));
         }
         let action = self
             .connection

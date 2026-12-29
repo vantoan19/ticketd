@@ -11847,7 +11847,7 @@ async fn today_saved_agent_assignment_and_retry_start_exactly_one_chat() {
         request_id: uuid::Uuid::new_v4(),
         ..input.clone()
     };
-    let started = f.chats.give_today(retry).await.unwrap();
+    let started = f.chats.give_today(retry.clone()).await.unwrap();
     wait_until("the reused Chat submits its first message", || {
         !f.submitted().is_empty()
     })
@@ -11902,6 +11902,9 @@ async fn today_saved_agent_assignment_and_retry_start_exactly_one_chat() {
     };
     assert_eq!(chat.id, started.chat_id);
     assert_eq!(chat.today_todo_id.as_deref(), Some(started.row.as_str()));
+    let replayed = f.chats.give_today(retry).await.unwrap();
+    assert_eq!(replayed.chat_id, started.chat_id);
+    assert_eq!(f.submitted().len(), 1);
 }
 
 #[tokio::test(start_paused = true)]

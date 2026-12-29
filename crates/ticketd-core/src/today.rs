@@ -76,6 +76,7 @@ pub(crate) const STORAGE: Storage = Storage {
             ).legacy_export_order(33)],
         },
         chat_starts::PENDING_MOVES,
+        chat_starts::RETRY_REQUESTS,
         planning::MIGRATION,
         conversation::MIGRATION,
         conversation::SUGGESTION_REVISIONS,
@@ -1327,8 +1328,7 @@ impl Workspace {
         carry: bool,
         now: DateTime<impl TimeZone>,
     ) -> Result<Vec<TodayRow>, Error> {
-        let current = today_date(now.naive_local())?;
-        let promote = carry && bucket == TodayBucket::Date(current);
+        let promote = carry && bucket == TodayBucket::Date(self.today_day(now.clone())?);
         let load = |connection: &Connection| {
             let mut rows = self.read_today(bucket, carry)?;
             if let TodayBucket::Date(day) = bucket {

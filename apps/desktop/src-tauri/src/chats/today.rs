@@ -51,7 +51,7 @@ pub(crate) enum TodayStartStatus {
     Failed { message: String },
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 struct Launch {
     request: TodayGiveInput,
     #[serde(default)]
@@ -450,6 +450,7 @@ impl Chats {
                     && live.activity == Activity::Idle
                     && let Some(turn) = last.filter(|turn| turn.state == ChatTurnState::Failed)
                 {
+                    host.prepare_first_send(&chat_id, picks.clone()).await?;
                     let retry = format!("{}:retry:{}", request.request_id, turn.id);
                     let mut workspace = self.workspace()?;
                     if let Some(agent) = request.agent_id() {
@@ -507,6 +508,19 @@ impl Chats {
                     ticketd_core::Error::RequestConflict(request.request_id.to_string()).into(),
                 );
             }
+            let approval_required = launch.approval_required;
+            let (saved, launch) = if let Some(original) = saved.reuses_request.as_deref() {
+                let original =
+                    Uuid::parse_str(original).map_err(|error| failed(error.to_string()))?;
+                let original = workspace
+                    .today_chat_start(original)?
+                    .ok_or_else(|| failed("The original start is unavailable."))?;
+                let canonical = serde_json::from_str(&original.plan)
+                    .map_err(|error| failed(error.to_string()))?;
+                (original, canonical)
+            } else {
+                (saved, launch)
+            };
             let completed = if let Some(chat) = &saved.chat_id {
                 self.live(chat).activity != Activity::Idle
                     || workspace
@@ -517,8 +531,10 @@ impl Chats {
                 false
             };
             if !completed {
-                if launch.approval_required
-                    && !workspace.today_start_needs_approval(request.request_id)?
+                if (approval_required
+                    && !workspace.today_start_needs_approval(request.request_id)?)
+                    || (launch.approval_required
+                        && !workspace.today_start_needs_approval(launch.request.request_id)?)
                 {
                     return Err(failed("This start is no longer authorized."));
                 }
@@ -636,7 +652,21 @@ impl Chats {
                     Some(&chat_id),
                     launch.request.earlier_chat.as_deref(),
                 ) {
-                    Ok(_) => return Ok((row, launch, Some(chat_id), saved.row_revision)),
+                    Ok(_) => {
+                        let mut retry = launch.clone();
+                        retry.request = request.clone();
+                        retry.approval_required = approval_required;
+                        let plan = serde_json::to_string(&retry)
+                            .map_err(|error| failed(error.to_string()))?;
+                        workspace.save_today_chat_retry(
+                            request.request_id,
+                            launch.request.request_id,
+                            &row,
+                            &plan,
+                            &todo.revision,
+                        )?;
+                        return Ok((row, launch, Some(chat_id), saved.row_revision));
+                    }
                     Err(ticketd_core::Error::InvalidToday(_)) => {}
                     Err(error) => return Err(error.into()),
                 }

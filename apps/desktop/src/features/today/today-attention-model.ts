@@ -66,13 +66,11 @@ export function attentionRows(
 ) {
   if (!attention) return [];
   const working = attention.chats.filter((chat) => activeWork(chat, now));
-  const activeTickets =
-    workingTickets ??
-    new Set(working.flatMap((chat) => [...chatTickets(chat)]));
-  const occupied = new Set([
-    ...activeTickets,
+  const activeTickets = new Set([
+    ...(workingTickets ?? working.flatMap((chat) => [...chatTickets(chat)])),
     ...(attention.busyTickets ?? []),
   ]);
+  const occupied = new Set(activeTickets);
   const waiting: TodayAttentionRow[] = [];
   const problems: ChatSummary[] = [];
   const runs: TodayAttentionRow[] = [];
@@ -151,7 +149,10 @@ export function attentionRows(
       !answer ||
       waiting.some((row) => row.key === `chat:${chat.id}`) ||
       [...chatTickets(chat)].some(
-        (reference) => occupied.has(reference) || reviewed.has(reference),
+        (reference) =>
+          occupied.has(reference) ||
+          reviewed.has(reference) ||
+          attention.closedChatTickets?.has(reference),
       )
     )
       continue;

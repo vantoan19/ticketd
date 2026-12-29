@@ -54,11 +54,26 @@ pub(super) const PENDING_MOVES: Migration = Migration {
     tables: &[],
 };
 
+pub(super) const RETRY_REQUESTS: Migration = Migration {
+    id: "today.chat_start_retry_requests",
+    requires: &["today.chat_start_revisions"],
+    apply: |tx| {
+        tx.execute(
+            "ALTER TABLE today_chat_starts ADD COLUMN reuses_request TEXT
+                 REFERENCES today_chat_starts(request_id) ON DELETE CASCADE",
+            [],
+        )?;
+        Ok(())
+    },
+    tables: &[],
+};
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct TodayChatStart {
     pub todo_id: String,
     pub chat_id: Option<String>,
     pub row_revision: Option<String>,
+    pub reuses_request: Option<String>,
     /// The desktop's frozen launch arguments, for idempotent Chat creation.
     pub plan: String,
 }
@@ -152,11 +167,10 @@ impl Workspace {
     ) -> Result<TodayTodo, Error> {
         let todo = self.check_today_start_revision(row, revision)?;
         self.check_chat_suggestion_start(request, &todo, recipient, earlier_chat)?;
-        if let Some(earlier) = earlier_chat {
-            let chat = self.chat(earlier)?;
-            if chat.trashed {
-                return Err(invalid("the earlier Chat is unavailable"));
-            }
+        if let Some(earlier) = earlier_chat
+            && self.chat(earlier)?.trashed
+        {
+            return Err(invalid("the earlier Chat is unavailable"));
         }
         let own_delegation = if let Some(chat) = own_chat {
             self.latest_today_chat_start(&todo.id)?
@@ -236,7 +250,7 @@ impl Workspace {
     pub fn today_chat_start(&self, request: Uuid) -> Result<Option<TodayChatStart>, Error> {
         self.connection
             .query_row(
-                "SELECT todo_id, chat_id, plan, row_revision FROM today_chat_starts WHERE request_id = ?1",
+                "SELECT todo_id, chat_id, plan, row_revision, reuses_request FROM today_chat_starts WHERE request_id = ?1",
                 [request.to_string()],
                 |row| {
                     Ok(TodayChatStart {
@@ -244,6 +258,7 @@ impl Workspace {
                         chat_id: row.get(1)?,
                         plan: row.get(2)?,
                         row_revision: row.get(3)?,
+                        reuses_request: row.get(4)?,
                     })
                 },
             )
@@ -265,6 +280,7 @@ impl Workspace {
                         chat_id: row.get(1)?,
                         plan: row.get(2)?,
                         row_revision: row.get(3)?,
+                        reuses_request: None,
                     })
                 },
             )
@@ -291,6 +307,29 @@ impl Workspace {
                  VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![request.to_string(), row, plan, revision, pending],
             )?;
+            Ok(())
+        })
+    }
+
+    pub fn save_today_chat_retry(
+        &mut self,
+        request: Uuid,
+        original: Uuid,
+        row: &str,
+        plan: &str,
+        revision: &str,
+    ) -> Result<(), Error> {
+        self.in_immediate_write(|workspace| {
+            workspace.check_today_start_revision(row, Some(revision))?;
+            let saved = workspace.connection.execute(
+                "INSERT INTO today_chat_starts (request_id, todo_id, plan, row_revision, reuses_request)
+                 SELECT ?1, todo_id, ?4, row_revision, request_id FROM today_chat_starts
+                 WHERE request_id = ?2 AND todo_id = ?3 AND row_revision = ?5 AND chat_id IS NOT NULL",
+                params![request.to_string(), original.to_string(), row, plan, revision],
+            )?;
+            if saved != 1 {
+                return Err(Error::RequestConflict(request.to_string()));
+            }
             Ok(())
         })
     }
