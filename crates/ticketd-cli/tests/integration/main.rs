@@ -25,4 +25,5 @@ mod skills_command;
 mod source_command;
 mod source_extension;
 mod terminal_command;
+mod today;
 mod workspace_command;

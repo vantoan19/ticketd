@@ -499,7 +499,7 @@ fn net_notes(writes: Vec<NoteWrite>) -> Vec<ChatAgentChange> {
 }
 
 /// The invoking Chat and tool key on this connection, when prepared by the CLI.
-pub(super) fn writer(connection: &Connection) -> Result<Option<(String, Option<String>)>, Error> {
+pub(crate) fn writer(connection: &Connection) -> Result<Option<(String, Option<String>)>, Error> {
     let prepared: bool = connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'acting_chat')",
         [],

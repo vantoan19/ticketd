@@ -200,6 +200,14 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Ticket source extension / Source connection / Conformance suite**: Out-of-process program implementing ticketd's versioned source contract (`extension`), its device-local account/site config (`Source connection`), and shared contract verification tests (`Conformance suite`).
 
+### Today
+
+**Today** is the daily work list. Its day starts at 04:00 on the local computer.
+
+A **to-do** is a dated or Later item on that list. It can contain the person's own words or point to an existing record.
+
+A **tick** records completion of a to-do on a particular day.
+
 ### Native Chats, Automations, and navigation
 
 **Chat** is a standalone conversation with optional links to Projects, tickets, Documents and Plans. A Chat can span separate Harness sessions for different participants or a fresh session for the same participant.
