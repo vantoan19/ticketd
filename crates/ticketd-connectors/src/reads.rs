@@ -682,11 +682,16 @@ impl ReadBroker {
             again,
             id,
         } = request;
-        let canonical = connector.trim().to_ascii_lowercase();
+        let requested = connector.trim();
+        let canonical = if self.servers.contains_key(requested) {
+            Cow::Borrowed(requested)
+        } else {
+            Cow::Owned(requested.to_ascii_lowercase())
+        };
         if let Some(shape) = self.changes.shape(&canonical, tool.trim()) {
             return self.change(admission, shape, id, input, set, again).await;
         }
-        let Some((connector, server)) = self.servers.get_key_value(canonical.as_str()) else {
+        let Some((connector, server)) = self.servers.get_key_value(canonical.as_ref()) else {
             admission.refuse(
                 "Connector",
                 "call",

@@ -51,8 +51,8 @@ impl GuardedClient {
         }
         let changed = self.inventory_changed.clone();
         stream
-            .map(move |event| {
-                if let Ok(event) = &event
+            .inspect(move |event| {
+                if let Ok(event) = event
                     && let Some(data) = &event.data
                     && let Ok(message) = serde_json::from_str::<RpcEnvelope<'_>>(data)
                     && let Some(method) = message.method
@@ -61,7 +61,6 @@ impl GuardedClient {
                 {
                     changed.store(true, Ordering::Release);
                 }
-                event
             })
             .boxed()
     }
@@ -263,7 +262,7 @@ pub(in crate::reads) struct WriteDispatch {
     status: Mutex<Option<(&'static str, Input)>>,
 }
 
-pub(in crate::reads) enum DispatchState {
+enum DispatchState {
     Waiting(FirstEffect),
     Started,
     Rejected(ReadError),
@@ -296,9 +295,10 @@ impl WriteDispatch {
                 return Poll::Ready(Err(std::io::Error::other(changed_tool()).into()));
             }
         };
+        // The SDK supplies envelope metadata like progressToken. Its arguments
+        // must still be byte-for-byte equivalent as structured JSON.
         if call.name != self.tool
             || call.arguments.as_ref() != Some(&self.input)
-            || call.meta.is_some()
             || call.input_responses.is_some()
             || call.request_state.is_some()
             || inventory_changed.load(Ordering::Acquire)

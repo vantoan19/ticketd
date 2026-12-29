@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use serde_json::{Map, json};
 use ticketd_core::{
@@ -61,6 +62,7 @@ const WRITE_ECHO: usize = 13;
 const WRITE_PENDING: usize = 14;
 const WRITE_INVENTORY_CHANGED: usize = 15;
 const WRITE_DONE: usize = 16;
+const WRITE_PAUSE_BEFORE_SEND: usize = 17;
 
 struct Fixture {
     _directory: tempfile::TempDir,
@@ -565,6 +567,10 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
             ("200 OK", "", rpc(result))
         }
         "tools/list" if mode >= WRITE_AUTH => {
+            if mode == WRITE_PAUSE_BEFORE_SEND {
+                service.entered.notify_one();
+                service.release.notified().await;
+            }
             let mut write = write_shape();
             if mode == WRITE_INVENTORY_CHANGED {
                 write.input["properties"]["page_id"]["maxLength"] = json!(12);
@@ -881,4 +887,33 @@ async fn checked_remote_changes_keep_confirmed_results_and_withhold_echoed_crede
     }
     assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 3);
     assert_eq!(fixture.service.status_calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_remote_change_rechecks_current_permission_after_opening_the_line() {
+    let mut fixture = Fixture::new().await;
+    fixture.register_remote_fixture();
+    fixture
+        .service
+        .mode
+        .store(WRITE_PAUSE_BEFORE_SEND, Ordering::SeqCst);
+    let result = fixture.answer(write_comment("permission-changed", "notion"));
+    let revoke = async {
+        fixture.service.entered.notified().await;
+        fixture
+            .broker
+            .choose_tools("notion", ToolKind::Send, None, ToolChoice::Block)
+            .unwrap();
+        fixture.service.release.notify_one();
+    };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(result, revoke)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        result["state"].as_str(),
+        Some("blocked" | "not_made")
+    ));
+    assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 0);
 }
