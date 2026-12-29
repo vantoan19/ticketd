@@ -292,6 +292,31 @@ fn offline_workspace_and_project_field_collisions_keep_both_ids_and_values() {
         markdown.contains(&format!("\"{local}\": \"Shop\"")),
         "{markdown}"
     );
+
+    let other_checkout = tempfile::tempdir().unwrap();
+    let other = desk
+        .create_project("Studio", other_checkout.path().to_str().unwrap())
+        .unwrap()
+        .id;
+    for destination in [None, Some(other)] {
+        desk.change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                project_id: Some(destination),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let markdown = desk.ticket_export_markdown(&ticket.reference).unwrap();
+        assert!(
+            markdown.contains(&format!("\"{shared}\": \"Studio\"")),
+            "{markdown}"
+        );
+        assert!(
+            markdown.contains(&format!("\"{local}\": \"Shop\"")),
+            "{markdown}"
+        );
+    }
 }
 
 #[test]

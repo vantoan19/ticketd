@@ -679,29 +679,38 @@ pub(crate) fn used_sql(field: &str) -> String {
     )
 }
 
-/// Effective name collisions involving Workspace ownership require IDs in portable Markdown.
+/// Name collisions involving a Workspace field require IDs in portable Markdown, including retained values.
 pub(crate) fn workspace_name_collisions(
     connection: &Connection,
-    project_id: Option<&str>,
+    ticket: &crate::Ticket,
 ) -> Result<BTreeSet<String>, Error> {
     let mut statement = connection.prepare_cached(&format!(
-        "SELECT f.name, p.workspace FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
+        "SELECT f.id, f.name, p.workspace FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
           WHERE (p.workspace = 1 OR p.project_id = ?1) AND p.trashed = 0 AND {}",
         used_sql("f.id"),
     ))?;
-    let names = statement.query_map([project_id], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+    let names = statement.query_map([ticket.project_id.as_deref()], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, bool>(2)?,
+        ))
     })?;
-    let mut counts = BTreeMap::<String, (usize, bool)>::new();
+    let mut same_name = BTreeMap::<String, (BTreeSet<String>, bool)>::new();
     for name in names {
-        let (name, workspace) = name?;
-        let (count, has_workspace) = counts.entry(name.to_lowercase()).or_default();
-        *count += 1;
+        let (id, name, workspace) = name?;
+        let (ids, has_workspace) = same_name.entry(name.to_lowercase()).or_default();
+        ids.insert(id);
         *has_workspace |= workspace;
     }
-    Ok(counts
+    for field in &ticket.fields {
+        if let Some((ids, true)) = same_name.get_mut(&field.name.to_lowercase()) {
+            ids.insert(field.id.clone());
+        }
+    }
+    Ok(same_name
         .into_iter()
-        .filter(|(_, (count, workspace))| *count > 1 && *workspace)
+        .filter(|(_, (ids, workspace))| ids.len() > 1 && *workspace)
         .map(|(name, _)| name)
         .collect())
 }
