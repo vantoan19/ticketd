@@ -8,7 +8,7 @@ use ticketd_core::{
 
 #[derive(Args)]
 pub struct Arguments {
-    /// Choose tickets, updates, documents, files, evidence, plans or whiteboards
+    /// Choose tickets, updates, documents, files, evidence, plans, whiteboards or today
     topic: Option<InstructionTopic>,
     /// Return saved instructions as JSON without inferring a Project from the current directory
     #[arg(long)]
@@ -29,6 +29,12 @@ pub struct Arguments {
     workspace: bool,
     #[command(subcommand)]
     command: Option<Command>,
+}
+
+impl Arguments {
+    pub(crate) fn is_read_only(&self) -> bool {
+        self.command.is_none()
+    }
 }
 
 #[derive(Subcommand)]

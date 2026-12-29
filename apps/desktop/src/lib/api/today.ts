@@ -233,6 +233,8 @@ const planningViewSchema = lazySchema(() =>
         started_at: z.number(),
         question: z.string().nullable(),
         suggested: z.boolean(),
+        helper: planningHelperSchema.optional(),
+        message: z.string().nullable().optional(),
       })
       .nullable(),
     suggestions: z.array(
@@ -244,17 +246,49 @@ const planningViewSchema = lazySchema(() =>
         reason: z.string(),
         recipient: z.string().nullable(),
         helper_name: z.string(),
+        row: z.string().nullable().optional(),
       }),
     ),
     step: z.string().nullable(),
     resets_at: z.number().nullable(),
+    conversation: z
+      .object({
+        reply: z.string().nullable(),
+        options: z.array(z.string()),
+        next_step: z.string().nullable(),
+        changes: z.array(z.string()),
+        actions: z.array(z.string()),
+        can_undo: z.boolean(),
+      })
+      .optional(),
   }),
 );
 export type PlanningSettings = z.infer<typeof planningSettingsSchema>;
 export type PlanningView = z.infer<typeof planningViewSchema>;
 export type DaySuggestion = PlanningView["suggestions"][number];
 
+export type PlanningPlace = "today" | "past" | "upcoming";
+export type PlanningMessage =
+  | { kind: "text"; message: string }
+  | { kind: "choice"; claim: string; option: number | null };
+
 export const planningClient = {
+  async message(
+    helper: TodayRecipient,
+    message: PlanningMessage,
+    place: PlanningPlace,
+  ) {
+    return z
+      .string()
+      .parse(
+        await invoke("today_planning_message", { helper, message, place }),
+      );
+  },
+  async undo(chat: string, claim: string) {
+    return z
+      .object({ restored: z.number().int(), skipped: z.number().int() })
+      .parse(await invoke("today_planning_undo", { chat, claim }));
+  },
   async view(day: string) {
     return planningViewSchema.parse(await invoke("today_planning", { day }));
   },

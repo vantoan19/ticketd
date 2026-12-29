@@ -231,6 +231,27 @@ async fn today_planning_start(
 }
 
 #[tauri::command]
+async fn today_planning_message(
+    bridge: State<'_, ChatBridge>,
+    helper: ticketd_core::today::PlanningHelper,
+    message: crate::chats::PlanningMessage,
+    place: crate::chats::PlanningPlace,
+) -> Result<String, ChatFailure> {
+    bridge
+        .chats()
+        .write_today_planning(helper, message, place)
+        .await
+}
+
+#[tauri::command]
+fn today_planning_undo(
+    chat: String,
+    claim: String,
+) -> Result<ticketd_core::today::PlanningUndo, BridgeFailure> {
+    Ok(open_workspace()?.undo_planning_changes(&chat, &claim)?)
+}
+
+#[tauri::command]
 async fn today_planning_stop(
     bridge: State<'_, ChatBridge>,
     day: chrono::NaiveDate,
@@ -254,6 +275,8 @@ command_family![
     today_planning: blocking,
     today_planning_settings: blocking,
     today_planning_start,
+    today_planning_message,
+    today_planning_undo: blocking,
     today_planning_stop,
     today_planning_dismiss: blocking,
     today_suggestion_decide: blocking,

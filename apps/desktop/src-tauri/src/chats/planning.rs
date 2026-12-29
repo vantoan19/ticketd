@@ -1,15 +1,21 @@
 use std::{sync::Arc, time::Duration};
 
 use chrono::{Local, NaiveDate};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ticketd_chat_host::{HostError, ProblemKind, SendMode, StartSettings, TurnEnd, Unattended};
 use ticketd_core::{
-    AutomationAgentTools, ChatTurnState, NewChat,
-    today::{DaySuggestion, PlanningHelper, PlanningSettings, PlanningTurn},
+    AutomationAgentTools, ChatTurnState, InstructionTopic, NewChat,
+    today::{
+        DaySuggestion, PlanningAction, PlanningConversation, PlanningHelper, PlanningSettings,
+        PlanningTurn,
+    },
 };
 use uuid::Uuid;
 
-use super::{ChatFailure, Chats, Outcome, failed, managed_chat_folders};
+use super::{
+    Answer, ChatFailure, Chats, Outcome, failed, managed_chat_folders,
+    today::{Recipient, TodayGiveInput},
+};
 
 #[derive(Serialize)]
 pub(crate) struct PlanningView {
@@ -18,6 +24,27 @@ pub(crate) struct PlanningView {
     suggestions: Vec<DaySuggestion>,
     step: Option<String>,
     resets_at: Option<i64>,
+    conversation: PlanningConversation,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PlanningPlace {
+    Today,
+    Past,
+    Upcoming,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum PlanningMessage {
+    Text {
+        message: String,
+    },
+    Choice {
+        claim: String,
+        option: Option<usize>,
+    },
 }
 
 impl Chats {
@@ -36,12 +63,19 @@ impl Chats {
             .and_then(|turn| turn.detail.clone());
         let resets_at = latest.and_then(|turn| turn.problem_resets_at);
         let suggestions = workspace.day_suggestions(day)?;
+        let conversation = turn
+            .as_ref()
+            .filter(|turn| turn.state != "dismissed")
+            .map(|turn| workspace.planning_conversation(turn))
+            .transpose()?
+            .unwrap_or_default();
         Ok(PlanningView {
             settings,
             turn,
             suggestions,
             step,
             resets_at,
+            conversation,
         })
     }
 
@@ -56,6 +90,28 @@ impl Chats {
         temporary_helper: Option<PlanningHelper>,
         automatic: bool,
     ) -> Outcome<()> {
+        self.begin_today_planning(temporary_helper, automatic, None, PlanningPlace::Today)
+            .await
+            .map(|_| ())
+    }
+
+    pub(crate) async fn write_today_planning(
+        self: &Arc<Self>,
+        helper: PlanningHelper,
+        message: PlanningMessage,
+        place: PlanningPlace,
+    ) -> Outcome<String> {
+        self.begin_today_planning(Some(helper), false, Some(message), place)
+            .await
+    }
+
+    async fn begin_today_planning(
+        self: &Arc<Self>,
+        temporary_helper: Option<PlanningHelper>,
+        automatic: bool,
+        input: Option<PlanningMessage>,
+        place: PlanningPlace,
+    ) -> Outcome<String> {
         let _start = self.planning_starts.lock().await;
         let host = self.host()?;
         let now = Local::now();
@@ -64,8 +120,18 @@ impl Chats {
             let day = workspace.today_day(now)?;
             let settings = workspace.planning_settings()?;
             if automatic && !workspace.planning_weekday_due(now)? {
-                return Ok(());
+                return Ok(String::new());
             }
+            let (temporary_helper, person) = match input {
+                Some(PlanningMessage::Text { message }) => {
+                    (temporary_helper, Some((message, true)))
+                }
+                Some(PlanningMessage::Choice { claim, option }) => {
+                    let (helper, message) = workspace.planning_choice(day, &claim, option)?;
+                    (Some(helper), Some((message, false)))
+                }
+                None => (temporary_helper, None),
+            };
 
             let helper = temporary_helper
                 .or(settings.helper.clone())
@@ -93,7 +159,7 @@ impl Chats {
                 PlanningHelper::App { ref id } => (helper.clone(), id.clone(), None),
             };
             if automatic && harness == "antigravity" {
-                return Ok(());
+                return Ok(String::new());
             }
             self.check_agent_app(&harness)?;
             if let Some(turn) = workspace
@@ -141,6 +207,34 @@ impl Chats {
                 serde_json::to_string(&current).map_err(|error| failed(error.to_string()))?,
                 serde_json::to_string(&candidates).map_err(|error| failed(error.to_string()))?,
             );
+            if let Some((message, direct)) = &person {
+                let scope = match place {
+                    PlanningPlace::Today => "Today",
+                    PlanningPlace::Past => "Past. Read earlier days with today --day YYYY-MM-DD",
+                    PlanningPlace::Upcoming => {
+                        "Upcoming. Use tomorrow or explicit future dates or Later"
+                    }
+                };
+                let authority = if *direct {
+                    "For an explicitly requested start, use today give ROW --to AGENT. For answers use today requests and today answer ROW TEXT."
+                } else {
+                    "The person selected a planning choice. Use it to plan or edit the list."
+                };
+                prompt = format!(
+                    "The person is viewing {scope}. Current Today day: {day}. Use ticketd skills get today for the command guide. \
+                     Read ticketd instructions today before planning. You can read and edit the list with ticketd today. \
+                     Only act on the person's request. {authority} Permission requests always belong to the person. \
+                     Use today ask with --answer options if you need a decision. For a useful list edit to offer without making it, use today next with a short action label. \
+                     Record suggestions with today suggest. State actual results from the tools.\n\nPerson’s message:\n{message}"
+                );
+            } else if let Some(document) = workspace.topic_instructions(InstructionTopic::Today)? {
+                use std::fmt::Write;
+                let _ = write!(
+                    prompt,
+                    "\n\nWorkspace instructions for Today:\n{}",
+                    document.body
+                );
+            }
             if let Some(agent) = &agent {
                 use std::fmt::Write;
                 let _ = write!(
@@ -149,7 +243,11 @@ impl Chats {
                     agent.name, agent.instructions, agent.preferences
                 );
             }
-            let claim = workspace.begin_planning_turn(&chat.id)?;
+            let claim = if let Some((message, direct)) = &person {
+                workspace.begin_planning_message(&chat.id, message, *direct)?
+            } else {
+                workspace.begin_planning_turn(&chat.id)?
+            };
             if let Some(agent) = &agent
                 && let Err(error) =
                     workspace.prepare_chat_input(&claim, &chat.id, Some(&agent.id), &[])
@@ -161,6 +259,7 @@ impl Chats {
             (chat, claim, prompt, model, harness)
         };
         let service = self.clone();
+        let started = claim.clone();
         tauri::async_runtime::spawn(async move {
             let result = if harness == "antigravity" {
                 service
@@ -203,6 +302,14 @@ impl Chats {
                     _ => "failed",
                 },
             };
+            if state == "finished"
+                && let Err(error) = service.dispatch_planning_actions(&chat.id, &claim).await
+            {
+                tracing::warn!(
+                    error_kind = error.code,
+                    "could not carry out the planning requests"
+                );
+            }
             if let Ok(mut workspace) = service.workspace()
                 && let Err(error) = workspace.finish_planning_turn(&claim, state)
             {
@@ -211,7 +318,55 @@ impl Chats {
             crate::wake::CHANGED.notify();
         });
         crate::wake::CHANGED.notify();
-        Ok(())
+        Ok(started)
+    }
+
+    async fn dispatch_planning_actions(self: &Arc<Self>, chat: &str, claim: &str) -> Outcome<()> {
+        let _start = self.planning_starts.lock().await;
+        loop {
+            let action = self.workspace()?.take_planning_action(chat, claim)?;
+            let Some((id, action)) = action else {
+                return Ok(());
+            };
+            if !self.workspace()?.planning_has_claim(chat, claim)? {
+                return Ok(());
+            }
+            let outcome = match action {
+                PlanningAction::Give { row, revision, to } => {
+                    let to = match to {
+                        PlanningHelper::Agent { id } => Recipient::Agent { id },
+                        PlanningHelper::App { id } => Recipient::App { id },
+                    };
+                    match self
+                        .give_today_checked(
+                            TodayGiveInput {
+                                request_id: id,
+                                row: Some(row),
+                                earlier_chat: None,
+                                to,
+                                model: None,
+                                effort: None,
+                                permission: None,
+                            },
+                            Some(revision),
+                        )
+                        .await
+                    {
+                        Ok(_) => "Queued a to-do for an agent",
+                        Err(_) => "Could not start the agent",
+                    }
+                }
+                PlanningAction::Answer {
+                    chat,
+                    question,
+                    text,
+                } => match self.answer(&chat, &question, Answer::Text { text }).await {
+                    Ok(()) => "Answered a question",
+                    Err(_) => "Could not answer the question",
+                },
+            };
+            self.workspace()?.finish_planning_action(id, outcome)?;
+        }
     }
 
     async fn manual_antigravity_planning(

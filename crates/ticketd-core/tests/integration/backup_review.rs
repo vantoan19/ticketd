@@ -146,6 +146,9 @@ fn attachment_preview_backups_inspect_and_restore_with_their_chat_data() {
             .execute_batch(
                 "DROP TABLE workspace_migrations;
                  DROP VIEW synced_review_decisions;
+                 DROP TABLE today_planning_actions;
+                 DROP TABLE today_planning_messages;
+                 DROP TABLE today_chat_suggestions;
                  DROP TABLE today_suggestions;
                  DROP TABLE today_planning_turns;
                  DROP TABLE today_planning_chats;

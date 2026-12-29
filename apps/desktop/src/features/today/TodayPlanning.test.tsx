@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -15,10 +16,12 @@ import {
 import { planningClient, type PlanningView } from "@/lib/api/today";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { TodayPlanning } from "./TodayPlanning";
+import { TodayPlanningConversation } from "./TodayPlanningConversation";
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 test("shows the reason and helper, then skips a suggestion without adding it", async () => {
@@ -81,4 +84,203 @@ test("shows the reason and helper, then skips a suggestion without adding it", a
   fireEvent.click(screen.getByRole("button", { name: "Skip Get paper" }));
   await waitFor(() => expect(screen.queryByText("Get paper")).toBeNull());
   expect(decide).toHaveBeenCalledWith("suggestion", false);
+});
+
+const helper = {
+  to: { kind: "app", id: "codex" },
+  name: "Codex",
+  harness: "codex",
+  busy: false,
+} as const;
+const another = {
+  to: { kind: "app", id: "claude-code" },
+  name: "Claude Code",
+  harness: "claude-code",
+  busy: false,
+} as const;
+const settings = {
+  helper: helper.to,
+  fallback_app: "codex",
+  hidden: true,
+  weekday: false,
+  weekday_minute: 480,
+};
+const reply = {
+  id: "claim",
+  chat_id: "chat",
+  state: "finished",
+  started_at: 0,
+  question: null,
+  suggested: false,
+  helper: helper.to,
+  message: "I only have two hours",
+} as const;
+const noChanges = {
+  reply: null,
+  options: [],
+  next_step: null,
+  changes: [],
+  actions: [],
+  can_undo: false,
+};
+
+function ConversationHarness({
+  data,
+  open = () => {},
+}: {
+  data: PlanningView;
+  open?: () => void;
+}) {
+  return (
+    <StatusLineRegion inside>
+      <TodayPlanningConversation
+        data={data}
+        helper={helper}
+        replacement={another}
+        place="today"
+        picker={<button type="button">Choose helper</button>}
+        speaker={<span>Codex</span>}
+        onOpenChat={open}
+        refresh={async () => {}}
+      />
+    </StatusLineRegion>
+  );
+}
+
+test("shows saved edits with one guarded Undo and opens the full Chat", async () => {
+  const open = vi.fn();
+  const undo = vi
+    .spyOn(planningClient, "undo")
+    .mockResolvedValue({ restored: 1, skipped: 1 });
+  const data = {
+    settings,
+    turn: reply,
+    suggestions: [],
+    step: null,
+    resets_at: null,
+    conversation: {
+      ...noChanges,
+      reply: "My unverified account of what I did",
+      changes: ["Moved the paper order to Monday", "Removed the draft"],
+      can_undo: true,
+    },
+  };
+  const field = render(<ConversationHarness data={data} open={open} />, {
+    wrapper: TestReads,
+  });
+  expect(screen.getByText("I only have two hours")).toBeTruthy();
+  expect(
+    screen.getByText("Moved the paper order to Monday. Removed the draft."),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Open Chat" }));
+  expect(open).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(
+    await screen.findByText("Restored 1 changes. Left 1 newer edits in place."),
+  ).toBeTruthy();
+  expect(undo).toHaveBeenCalledWith("chat", "claim");
+  fireEvent.click(screen.getByRole("button", { name: "Close planning reply" }));
+  expect(
+    screen.queryByText("Moved the paper order to Monday. Removed the draft."),
+  ).toBeNull();
+  expect(field.getByRole("textbox", { name: "Message to Codex" })).toBe(
+    document.activeElement,
+  );
+});
+
+test("keeps the composer when the offer is hidden and sends a chosen answer as the next turn", async () => {
+  const data = {
+    settings,
+    turn: { ...reply, question: "How much time?\nHalf a day" },
+    suggestions: [],
+    step: null,
+    resets_at: null,
+    conversation: { ...noChanges, options: ["Half a day"] },
+  };
+  vi.spyOn(planningClient, "view").mockResolvedValue(data);
+  const message = vi
+    .spyOn(planningClient, "message")
+    .mockResolvedValue("next-claim");
+  render(
+    <ChatClientContext.Provider value={unavailableChatClient}>
+      <StatusLineRegion inside>
+        <TodayPlanning
+          day="2026-12-29"
+          recipients={[helper]}
+          place="upcoming"
+        />
+      </StatusLineRegion>
+    </ChatClientContext.Provider>,
+    { wrapper: TestReads },
+  );
+  expect(await screen.findByText("How much time?")).toBeTruthy();
+  expect(screen.getByPlaceholderText("Ask Codex to plan ahead…")).toBeTruthy();
+  vi.useFakeTimers();
+  fireEvent.click(screen.getByRole("button", { name: "Half a day" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1);
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(4_998);
+  });
+  expect(message).not.toHaveBeenCalled();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2);
+  });
+  expect(message).toHaveBeenCalledWith(
+    helper.to,
+    { kind: "choice", claim: "claim", option: 0 },
+    "upcoming",
+  );
+});
+
+test("preserves queued messages in order and restores a failed draft for another app", async () => {
+  vi.useFakeTimers();
+  const message = vi
+    .spyOn(planningClient, "message")
+    .mockRejectedValue(new Error("Service unavailable"));
+  const data: PlanningView = {
+    settings,
+    turn: { ...reply, state: "working" },
+    suggestions: [],
+    step: null,
+    resets_at: null,
+  };
+  const view = render(<ConversationHarness data={data} />, {
+    wrapper: TestReads,
+  });
+  const input = screen.getByRole<HTMLInputElement>("textbox", {
+    name: "Message to Codex",
+  });
+  const send = () =>
+    fireEvent.click(
+      screen.getByRole("button", { name: "Send planning message" }),
+    );
+  act(() => input.focus());
+  expect(screen.getByRole("button", { name: "What can wait?" })).toBeTruthy();
+  fireEvent.change(input, { target: { value: "Please move the paper order" } });
+  send();
+  fireEvent.change(input, { target: { value: "Also keep the layout" } });
+  send();
+  expect(screen.getByText("Next: Please move the paper order")).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Take back Also keep the layout" }),
+  );
+  expect(screen.queryByText("Next: Also keep the layout")).toBeNull();
+  expect(message).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "" } });
+  view.rerender(<ConversationHarness data={{ ...data, turn: reply }} />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1);
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5_001);
+  });
+  expect(message).toHaveBeenCalledWith(
+    helper.to,
+    { kind: "text", message: "Please move the paper order" },
+    "today",
+  );
+  expect(input.value).toBe("Please move the paper order");
+  expect(screen.getByRole("button", { name: "Ask Claude Code" })).toBeTruthy();
 });

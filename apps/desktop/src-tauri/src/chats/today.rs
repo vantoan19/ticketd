@@ -128,12 +128,21 @@ impl Chats {
         self: &Arc<Self>,
         request: TodayGiveInput,
     ) -> Outcome<TodayGiven> {
+        self.give_today_checked(request, None).await
+    }
+
+    pub(super) async fn give_today_checked(
+        self: &Arc<Self>,
+        request: TodayGiveInput,
+        expected_revision: Option<String>,
+    ) -> Outcome<TodayGiven> {
         let _one_at_a_time = self.ticket_starts.lock().await;
         let host = self.host()?;
         let service = Arc::clone(self);
-        let (row, launch, existing) = blocking(move || service.plan_today_start(request))
-            .await
-            .map_err(|error| failed(error.to_string()))??;
+        let (row, launch, existing) =
+            blocking(move || service.plan_today_start(request, expected_revision.as_deref()))
+                .await
+                .map_err(|error| failed(error.to_string()))??;
         let request = &launch.request;
         self.check_agent_app(&launch.harness)?;
         let picks = StartSettings {
@@ -213,6 +222,7 @@ impl Chats {
     fn plan_today_start(
         &self,
         request: TodayGiveInput,
+        expected_revision: Option<&str>,
     ) -> Outcome<(String, Launch, Option<String>)> {
         let mut workspace = self.workspace()?;
         if let Some(saved) = workspace.today_chat_start(request.request_id)? {
@@ -290,6 +300,9 @@ impl Chats {
             (None, None) => return Err(failed("Choose a to-do first.")),
         };
         let todo = workspace.today_todo_for_start(&row)?;
+        if expected_revision.is_some_and(|revision| revision != todo.revision) {
+            return Err(failed("The to-do changed before it could be given."));
+        }
         let launches = workspace.today_chat_rows()?;
         if let Some(saved) = workspace.latest_today_chat_start(&row)?
             && let Some(chat_id) = saved.chat_id

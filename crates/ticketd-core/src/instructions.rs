@@ -7,23 +7,35 @@ pub(crate) const STORAGE: Storage = Storage {
         Moves,
     )
     .legacy_export_order(12)],
-    migrations: &[Migration {
-        id: "instructions.whiteboards-topic",
-        requires: &[],
-        apply: |transaction| allow_whiteboards_role(transaction),
-        tables: &[],
-    }],
+    migrations: &[
+        Migration {
+            id: "instructions.whiteboards-topic",
+            requires: &[],
+            apply: |transaction| allow_whiteboards_role(transaction),
+            tables: &[],
+        },
+        Migration {
+            id: "instructions.today-topic",
+            requires: &["instructions.whiteboards-topic"],
+            apply: |tx| widen_document_roles(tx, "'whiteboards'))", "'whiteboards', 'today'))"),
+            tables: &[],
+        },
+    ],
 };
 
 /// SQLite cannot alter a CHECK, so the role list is widened where the schema
 /// keeps it, as its documentation describes for loosening a constraint.
 fn allow_whiteboards_role(connection: &Connection) -> Result<(), Error> {
+    widen_document_roles(connection, "'plans'))", "'plans', 'whiteboards'))")
+}
+
+fn widen_document_roles(connection: &Connection, old: &str, new: &str) -> Result<(), Error> {
     let version: i64 = connection.pragma_query_value(None, "schema_version", |row| row.get(0))?;
     connection.execute_batch("PRAGMA writable_schema = ON")?;
     let changed = connection.execute(
-        "UPDATE sqlite_schema SET sql = replace(sql, '''plans''))', '''plans'', ''whiteboards''))')
-         WHERE type = 'table' AND name = 'documents' AND instr(sql, '''plans''))') > 0",
-        [],
+        "UPDATE sqlite_schema SET sql = replace(sql, ?1, ?2)
+         WHERE type = 'table' AND name = 'documents' AND instr(sql, ?1) > 0",
+        params![old, new],
     );
     connection.pragma_update(None, "schema_version", version + 1)?;
     connection.execute_batch("PRAGMA writable_schema = RESET")?;
@@ -55,10 +67,11 @@ pub enum InstructionTopic {
     Evidence,
     Plans,
     Whiteboards,
+    Today,
 }
 
 impl InstructionTopic {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Tickets,
         Self::Updates,
         Self::Documents,
@@ -66,6 +79,7 @@ impl InstructionTopic {
         Self::Evidence,
         Self::Plans,
         Self::Whiteboards,
+        Self::Today,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -77,6 +91,7 @@ impl InstructionTopic {
             Self::Evidence => "evidence",
             Self::Plans => "plans",
             Self::Whiteboards => "whiteboards",
+            Self::Today => "today",
         }
     }
 
@@ -89,6 +104,7 @@ impl InstructionTopic {
             Self::Evidence => "Instructions for evidence",
             Self::Plans => "Instructions for Plans",
             Self::Whiteboards => "Instructions for Whiteboards",
+            Self::Today => "Instructions for Today",
         }
     }
 
@@ -111,6 +127,9 @@ impl InstructionTopic {
             }
             Self::Plans => {
                 "- One Plan per feature, with its spec as a Document.\n- Break work into tickets an agent can finish in a day.\n- Mark what blocks what."
+            }
+            Self::Today => {
+                "- Plan around the person’s priorities and available time.\n- Ask when the order is unclear.\n- Confirm what actually changed on the list."
             }
             Self::Whiteboards => {
                 "- One thought per note, in a few lines.\n- Add notes beside what is there; rewrite or trash a note only when asked.\n- Tag with the Workspace's existing tags."

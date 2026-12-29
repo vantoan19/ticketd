@@ -79,6 +79,7 @@ type TodayProps = {
 export function Today(props: TodayProps) {
   const shellLine = useContext(StatusLineContext);
   const openAutomation = useContext(AutomationNavigation);
+  const planningRecipients = useTodayRecipients(!props.disabledReason);
   const result = useRead(todayRead, null);
   const [tab, setTab] = useState<(typeof tabs)[number]>("Today");
   const tabId = useId();
@@ -123,33 +124,53 @@ export function Today(props: TodayProps) {
               visible={tab === "Today"}
               onLook={() => setTab("Today")}
             />
-            {tab === "Today" && (
-              <CurrentDay
-                {...props}
-                list={list}
-                onSeeTomorrow={() => setTab("Upcoming")}
-              />
-            )}
-            {tab === "Past" && <PastDays day={list.day} {...props} />}
-            {tab === "Upcoming" && (
-              <UpcomingDays
-                day={list.day}
-                onOpenAutomation={openAutomation ?? undefined}
-              >
-                {(group) => (
-                  <TodayListContent
-                    {...props}
-                    key={
-                      typeof group.bucket === "object"
-                        ? group.bucket.date
-                        : "later"
-                    }
-                    list={{ ...list, rows: group.rows }}
-                    bucket={group.bucket}
-                  />
-                )}
-              </UpcomingDays>
-            )}
+            <TodayPlanning
+              day={list.day}
+              recipients={planningRecipients ?? []}
+              place={
+                tab === "Today" ? "today" : tab === "Past" ? "past" : "upcoming"
+              }
+              onNewAgent={props.onNewAgent}
+              onOpenChat={
+                props.onOpenRecord
+                  ? (id) =>
+                      props.onOpenRecord?.({ type: "record", kind: "chat", id })
+                  : undefined
+              }
+              render={(suggestions, conversation) => (
+                <>
+                  {tab === "Today" && (
+                    <CurrentDay
+                      {...props}
+                      list={list}
+                      suggestions={suggestions}
+                      onSeeTomorrow={() => setTab("Upcoming")}
+                    />
+                  )}
+                  {tab === "Past" && <PastDays day={list.day} {...props} />}
+                  {tab === "Upcoming" && (
+                    <UpcomingDays
+                      day={list.day}
+                      onOpenAutomation={openAutomation ?? undefined}
+                    >
+                      {(group) => (
+                        <TodayListContent
+                          {...props}
+                          key={
+                            typeof group.bucket === "object"
+                              ? group.bucket.date
+                              : "later"
+                          }
+                          list={{ ...list, rows: group.rows }}
+                          bucket={group.bucket}
+                        />
+                      )}
+                    </UpcomingDays>
+                  )}
+                  {conversation}
+                </>
+              )}
+            />
           </TodayPlaces.Provider>
         ) : (
           <WaitingGate when={waiting} label="Reading Today">
@@ -203,7 +224,11 @@ export function Today(props: TodayProps) {
 const tabs = ["Past", "Today", "Upcoming"] as const;
 
 function CurrentDay(
-  props: TodayProps & { list: TodayList; onSeeTomorrow: () => void },
+  props: TodayProps & {
+    list: TodayList;
+    suggestions: ReactNode;
+    onSeeTomorrow: () => void;
+  },
 ) {
   const attention = useTodayAttention(props.list);
   const status = useStatusLine();
@@ -254,8 +279,8 @@ function TodayListContent({
   disabledReason,
   onOpenTicket,
   onOpenRecord,
-  onNewAgent,
   migrationHint,
+  suggestions,
   bucket,
   attention,
   occupied,
@@ -267,6 +292,7 @@ function TodayListContent({
 }: TodayProps & {
   list: TodayList;
   bucket?: TodayBucket;
+  suggestions?: ReactNode;
   attention?: (giveToAnother: (chat: ChatSummary) => void) => ReactNode;
   occupied?: ReadonlySet<string>;
   occupiedTodos?: ReadonlySet<string>;
@@ -999,20 +1025,7 @@ function TodayListContent({
         onAdd={add}
         giveChoices={giving.pending ? undefined : recipients}
       />
-      {bucket === undefined &&
-        !disabledReason &&
-        Boolean(recipients?.length) && (
-          <TodayPlanning
-            day={day}
-            recipients={recipients ?? []}
-            onNewAgent={onNewAgent}
-            onOpenChat={
-              onOpenRecord
-                ? (id) => onOpenRecord({ type: "record", kind: "chat", id })
-                : undefined
-            }
-          />
-        )}
+      {suggestions}
       {problem && !problem.row && (
         <p role="alert" className="text-sm text-destructive">
           {problem.message}

@@ -256,7 +256,7 @@ fn trash_remembers_the_chosen_guide_and_restore_leaves_it_unchosen() {
 }
 
 #[test]
-fn all_seven_topics_have_fixed_titles_and_starters_and_outlive_guide_choices() {
+fn all_topics_have_fixed_titles_and_starters_and_outlive_guide_choices() {
     use ticketd_core::{DocumentPatch, Error, InstructionTopic};
 
     let dir = tempfile::tempdir().unwrap();
@@ -296,6 +296,11 @@ fn all_seven_topics_have_fixed_titles_and_starters_and_outlive_guide_choices() {
             InstructionTopic::Whiteboards,
             "Instructions for Whiteboards",
             "One thought per note, in a few lines.",
+        ),
+        (
+            InstructionTopic::Today,
+            "Instructions for Today",
+            "Plan around the person’s priorities and available time.",
         ),
     ];
     for (topic, title, first_line) in cases {

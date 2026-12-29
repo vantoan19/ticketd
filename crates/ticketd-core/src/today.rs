@@ -1,5 +1,7 @@
 mod chat_starts;
+mod conversation;
 mod planning;
+pub use conversation::*;
 pub use planning::*;
 #[path = "today_choices.rs"]
 mod choices;
@@ -60,6 +62,7 @@ pub(crate) const STORAGE: Storage = Storage {
         sync::MIGRATION,
         chat_starts::MIGRATION,
         planning::MIGRATION,
+        conversation::MIGRATION,
     ],
 };
 
@@ -322,7 +325,10 @@ impl Workspace {
     }
 
     pub(crate) fn remember_today_write(&self, request_id: &str) -> Result<(), Error> {
-        let Some((chat_id, Some(turn_id))) = crate::chats::writer(&self.connection)? else {
+        let author = conversation::planning_writer(&self.connection)?
+            .map(|(chat, claim)| (chat, Some(claim)))
+            .or(crate::chats::writer(&self.connection)?);
+        let Some((chat_id, Some(turn_id))) = author else {
             return Ok(());
         };
         self.connection.execute(

@@ -113,3 +113,206 @@ fn suggestion_turn_cannot_use_other_cli_commands_or_an_old_claim() {
     assert_eq!(workspace.day_suggestions(day).unwrap().len(), 1);
     assert!(!run(&suggest, &claim).status.success());
 }
+
+#[test]
+fn planning_messages_authorize_only_the_named_start_and_never_a_permission() {
+    use ticketd_core::{
+        ChatInteractionKind, ChatObservation, ChatOwner, NewChat, Workspace,
+        today::{PlanningAction, PlanningHelper},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("workspace.sqlite3");
+    let workspace = &mut Workspace::open(&database).unwrap();
+    let day = workspace.today_planning_day().unwrap();
+    let new = |title: &str| NewChat {
+        title: Some(title.into()),
+        harness: "codex".into(),
+        execution_folder: dir.path().to_string_lossy().into_owned(),
+        folder_managed: false,
+        links: Vec::new(),
+    };
+    let planner = workspace
+        .planning_chat(
+            day,
+            &PlanningHelper::App { id: "codex".into() },
+            new("Plan for today"),
+        )
+        .unwrap();
+    let worker = workspace.create_chat(None, new("Cabinet maker")).unwrap();
+    workspace
+        .record_chat_observations(
+            &worker.id,
+            vec![
+                ChatObservation::InteractionRequested {
+                    interaction_id: "permission".into(),
+                    turn_id: None,
+                    owner: ChatOwner::Main,
+                    kind: ChatInteractionKind::Approval,
+                    native_request_id: None,
+                    prompt: "May I overwrite it?".into(),
+                    reason: None,
+                    tool_id: None,
+                },
+                ChatObservation::InteractionRequested {
+                    interaction_id: "question".into(),
+                    turn_id: None,
+                    owner: ChatOwner::Main,
+                    kind: ChatInteractionKind::Question,
+                    native_request_id: None,
+                    prompt: "Which finish?".into(),
+                    reason: None,
+                    tool_id: None,
+                },
+            ],
+        )
+        .unwrap();
+    let run = |args: &[&str], chat: &str, claim: Option<&str>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ticketd"));
+        command
+            .args(args)
+            .env("TICKETD_TEST_WORKSPACE", &database)
+            .env(ticketd_core::CHAT_ID_VARIABLE, chat)
+            .env_remove(ticketd_core::AUTOMATION_RUN_ID_VARIABLE);
+        if let Some(claim) = claim {
+            command.env(ticketd_core::AUTOMATION_RUN_ID_VARIABLE, claim);
+        }
+        command.output().unwrap()
+    };
+    let claim = workspace
+        .begin_planning_message(&planner.id, "Plan my day", true)
+        .unwrap();
+    let add = run(&["today", "add", "Order paper"], &planner.id, Some(&claim));
+    assert!(
+        add.status.success(),
+        "{}",
+        String::from_utf8_lossy(&add.stderr)
+    );
+    let added: serde_json::Value = serde_json::from_slice(&add.stdout).unwrap();
+    let row = added["todo"]["id"].as_str().unwrap();
+    assert_eq!(
+        workspace
+            .today_changes_for_turn(&planner.id, &claim)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        run(
+            &["today", "ask", "How much time?", "--answer", "Two hours"],
+            &planner.id,
+            Some(&claim)
+        )
+        .status
+        .success()
+    );
+    assert!(
+        run(
+            &["today", "next", "Move the paper order to Monday"],
+            &planner.id,
+            Some(&claim)
+        )
+        .status
+        .success()
+    );
+    assert!(
+        !run(&["today", "add", "Forged"], &worker.id, Some(&claim))
+            .status
+            .success()
+    );
+    assert!(
+        !run(&["create", "Unrequested ticket"], &planner.id, Some(&claim))
+            .status
+            .success()
+    );
+    workspace.finish_planning_turn(&claim, "finished").unwrap();
+    let result = workspace
+        .planning_conversation(&workspace.latest_planning_turn(day).unwrap().unwrap())
+        .unwrap();
+    assert_eq!(result.options, ["Two hours"]);
+    assert_eq!(
+        result.next_step.as_deref(),
+        Some("Move the paper order to Monday")
+    );
+    assert_eq!(result.changes, ["Added Order paper"]);
+
+    let give = ["today", "give", row, "--to", "codex"];
+    let outside = run(&give, &worker.id, None);
+    assert!(
+        outside.status.success(),
+        "{}",
+        String::from_utf8_lossy(&outside.stderr)
+    );
+    assert_eq!(
+        workspace.day_suggestions(day).unwrap()[0].row.as_deref(),
+        Some(row)
+    );
+    assert!(
+        !run(&["today", "answer", "question", "Oak"], &worker.id, None)
+            .status
+            .success()
+    );
+
+    let claim = workspace
+        .begin_planning_message(&planner.id, "Please give Order paper to Codex", true)
+        .unwrap();
+    assert!(run(&give, &planner.id, Some(&claim)).status.success());
+    assert!(run(&give, &planner.id, Some(&claim)).status.success());
+    assert!(matches!(
+        workspace.take_planning_action(&planner.id, &claim).unwrap(),
+        Some((_, PlanningAction::Give { .. }))
+    ));
+    assert!(
+        workspace
+            .take_planning_action(&planner.id, &claim)
+            .unwrap()
+            .is_none()
+    );
+    workspace.finish_planning_turn(&claim, "finished").unwrap();
+
+    let claim = workspace
+        .begin_planning_message(&planner.id, "Answer Cabinet maker: Oak", true)
+        .unwrap();
+    for request in ["permission", "missing"] {
+        assert!(
+            !run(
+                &["today", "answer", request, "Oak"],
+                &planner.id,
+                Some(&claim)
+            )
+            .status
+            .success()
+        );
+    }
+    assert!(
+        !run(
+            &["today", "answer", "question", "Walnut"],
+            &planner.id,
+            Some(&claim)
+        )
+        .status
+        .success()
+    );
+    assert!(
+        run(
+            &["today", "answer", "question", "Oak"],
+            &planner.id,
+            Some(&claim)
+        )
+        .status
+        .success()
+    );
+    assert!(
+        matches!(workspace.take_planning_action(&planner.id, &claim).unwrap(), Some((_, PlanningAction::Answer { text, .. })) if text == "Oak")
+    );
+    workspace.finish_planning_turn(&claim, "finished").unwrap();
+    assert!(
+        !run(
+            &["today", "answer", "question", "Oak"],
+            &planner.id,
+            Some(&claim)
+        )
+        .status
+        .success()
+    );
+}

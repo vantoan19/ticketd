@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -27,12 +27,14 @@ import {
   todayClient,
   type DaySuggestion,
   type PlanningSettings,
+  type PlanningPlace,
   type TodayRecipient,
 } from "@/lib/api/today";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { read, useRead, useWrote } from "@/lib/workspace-reads";
 import type { GiveChoice } from "./use-today-recipients";
 import { useTodaySend } from "./use-today-send";
+import { TodayPlanningConversation } from "./TodayPlanningConversation";
 
 const planningRead = read({
   key: "today-planning",
@@ -40,7 +42,7 @@ const planningRead = read({
   failure: "read planning suggestions",
 });
 
-function face(choice: GiveChoice | undefined) {
+function planningFace(choice: GiveChoice | undefined) {
   if (!choice) return null;
   return choice.to.kind === "app" ? (
     <HarnessMark harness={choice.harness} name={choice.name} decorative />
@@ -55,7 +57,7 @@ function face(choice: GiveChoice | undefined) {
 const same = (a: TodayRecipient | null | undefined, b: TodayRecipient) =>
   a?.kind === b.kind && a.id === b.id;
 
-type PlanningChoice = GiveChoice & {
+export type PlanningChoice = GiveChoice & {
   unavailable?: string;
   fixes?: "signed_out" | "incompatible";
   resets?: number;
@@ -68,6 +70,7 @@ export function TodayPlanningPicker({
   onChange,
   onNewAgent,
   onOpenChat,
+  compact = false,
 }: {
   helper: PlanningChoice;
   choices: PlanningChoice[];
@@ -75,6 +78,7 @@ export function TodayPlanningPicker({
   onChange: (settings: PlanningSettings) => void;
   onNewAgent?: (() => void) | undefined;
   onOpenChat?: (() => void) | undefined;
+  compact?: boolean;
 }) {
   const select = (choice: GiveChoice) =>
     onChange({
@@ -92,8 +96,8 @@ export function TodayPlanningPicker({
           size="sm"
           aria-label={`Who helps you plan? ${helper.name}`}
         >
-          {face(helper)}
-          {helper.name}
+          {planningFace(helper)}
+          {!compact && helper.name}
           <DesktopIcon name="ChevronDown" size={12} />
         </Button>
       </DropdownMenuTrigger>
@@ -113,7 +117,7 @@ export function TodayPlanningPicker({
                   disabled={Boolean(choice.unavailable)}
                   onSelect={() => select(choice)}
                 >
-                  {face(choice)}
+                  {planningFace(choice)}
                   <span className="min-w-0 wrap-anywhere">
                     {choice.name}{" "}
                     <span className="text-muted-foreground">
@@ -171,8 +175,12 @@ export function TodayPlanning({
   recipients,
   onNewAgent,
   onOpenChat,
+  place = "today",
+  render,
 }: {
   day: string;
+  place?: PlanningPlace;
+  render?: (suggestions: ReactNode, conversation: ReactNode) => ReactNode;
   recipients: GiveChoice[];
   onNewAgent?: (() => void) | undefined;
   onOpenChat?: ((id: string) => void) | undefined;
@@ -258,9 +266,9 @@ export function TodayPlanning({
         (status) => status.id === item.harness && status.usable,
       ),
   );
-  if (!data || !settings || settings.hidden || !helper) return null;
-  if (!settings.helper && !choices.some((item) => !item.unavailable))
-    return null;
+  if (!data || !settings || !helper) return render?.(null, null) ?? null;
+  if (!settings.helper && !choices.some((item) => !item.unavailable) && !turn)
+    return render?.(null, null) ?? null;
 
   async function start(recipient = helper) {
     if (!recipient || !settings || continuing) return;
@@ -291,10 +299,19 @@ export function TodayPlanning({
     setContinuing(true);
     setIssue(undefined);
     try {
-      if (working && !same(settings?.helper, next.helper ?? helper!.to))
+      if (
+        working &&
+        !turn?.message &&
+        !same(settings?.helper, next.helper ?? helper!.to)
+      )
         await planningClient.stop(day);
       await planningClient.settings(next);
-      if (working && next.helper && !same(settings?.helper, next.helper))
+      if (
+        working &&
+        !turn?.message &&
+        next.helper &&
+        !same(settings?.helper, next.helper)
+      )
         await planningClient.start(next.helper);
     } catch (reason) {
       setIssue(describeFailure(reason, "change who helps").sentence);
@@ -342,14 +359,18 @@ export function TodayPlanning({
         for (const item of current) {
           const recipient = recipientFor(item);
           if (item.recipient && (!recipient || recipient.unavailable)) continue;
-          const added = await todayClient.write(
-            { operation: "add", target: item.target, day: { date: day } },
-            item.id,
-          );
+          const row =
+            item.row ??
+            (
+              await todayClient.write(
+                { operation: "add", target: item.target, day: { date: day } },
+                item.id,
+              )
+            ).todo.id;
           if (recipient) {
             await todayClient.give({
               request_id: item.id,
-              row: added.todo.id,
+              row,
               earlier_chat: null,
               to: recipient.to,
               ...rememberedPick(recipient.harness),
@@ -408,8 +429,8 @@ export function TodayPlanning({
         {helper.fixes === "signed_out" ? "Sign in" : "Update"}
       </Button>
     ) : undefined;
-  return (
-    <section aria-label="Day suggestions" className="mt-8">
+  const suggestionPanel = !settings.hidden && place === "today" && (
+    <section aria-label="Day suggestions" className="mt-8 empty:hidden">
       {suggestions.length > 0 && (
         <>
           <header className="flex flex-wrap items-start justify-between gap-2">
@@ -441,7 +462,7 @@ export function TodayPlanning({
                   key={item.id}
                   className="flex flex-wrap items-center gap-3 py-2"
                 >
-                  {face(recipient)}
+                  {planningFace(recipient)}
                   <div className="min-w-0 flex-1 wrap-anywhere">
                     <p className="text-sm">{item.title}</p>
                     <p className="text-xs text-muted-foreground">
@@ -488,7 +509,9 @@ export function TodayPlanning({
           </ul>
         </>
       )}
-      {(suggestions.length === 0 || working || issue) &&
+      {!turn?.message &&
+        !turn?.question &&
+        (suggestions.length === 0 || working || issue) &&
         turn?.state !== "dismissed" &&
         (!answered || issue) && (
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-y py-2">
@@ -570,5 +593,42 @@ export function TodayPlanning({
           </div>
         )}
     </section>
+  );
+  const conversation = (
+    <TodayPlanningConversation
+      data={data}
+      helper={helper}
+      replacement={replacement}
+      place={place}
+      picker={
+        <TodayPlanningPicker
+          helper={helper}
+          choices={choices}
+          settings={settings}
+          onChange={(next) => void change(next)}
+          onNewAgent={onNewAgent}
+          onOpenChat={openChat}
+          compact
+        />
+      }
+      responder={
+        choices.find((choice) => same(turn?.helper, choice.to)) ?? helper
+      }
+      speaker={planningFace(
+        choices.find((choice) => same(turn?.helper, choice.to)) ?? helper,
+      )}
+      onOpenChat={openChat}
+      refresh={async () => {
+        await retry();
+      }}
+    />
+  );
+  return render ? (
+    render(suggestionPanel, conversation)
+  ) : (
+    <>
+      {suggestionPanel}
+      {conversation}
+    </>
   );
 }

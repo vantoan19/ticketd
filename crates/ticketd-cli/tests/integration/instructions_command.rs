@@ -370,7 +370,7 @@ fn an_unknown_topic_names_the_six_choices() {
     assert!(output.stdout.is_empty());
     assert!(
         String::from_utf8_lossy(&output.stderr)
-            .contains("unknown instructions topic 'reporting'; use tickets, updates, documents, files, evidence, plans or whiteboards")
+            .contains("unknown instructions topic 'reporting'; use tickets, updates, documents, files, evidence, plans, whiteboards or today")
     );
     assert!(!workspace.exists());
 }
