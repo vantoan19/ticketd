@@ -7,17 +7,17 @@ use ticketd_chat_host::{ChatHost, ChatProblem};
 /// Lets every task run until all of them wait, then until no Chat is still saving.
 ///
 /// Paused time does not move while a save runs on a blocking thread, so a Chat still
-/// saving after that is waiting for a retry timer. The wait is bounded: a test that
-/// holds the Workspace locked stays saving.
+/// saving after that is waiting for a retry timer. Tests holding a lock must wait for
+/// the event they need instead of asking for a completed save.
 pub async fn settle(host: &ChatHost) {
     tokio::time::sleep(Duration::from_millis(1)).await;
-    for _ in 0..2 {
-        if !host.live().values().any(|live| {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while host.live().values().any(|live| {
             live.saving && !matches!(live.problem, Some(ChatProblem::StorageFailed { .. }))
         }) {
-            break;
+            tokio::time::sleep(Duration::from_millis(125)).await;
         }
-        // The retry delay for a save the Workspace or the journal could not take.
-        tokio::time::sleep(Duration::from_millis(125)).await;
-    }
+    })
+    .await
+    .expect("the Chat host still has pending saves after 5 seconds");
 }

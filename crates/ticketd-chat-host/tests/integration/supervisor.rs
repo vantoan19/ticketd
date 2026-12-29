@@ -275,8 +275,12 @@ impl Fixture {
         message
     }
 
-    async fn emit(&self, kind: EventKind) {
+    async fn emit_without_waiting_for_save(&self, kind: EventKind) {
         assert!(self.fake.emit(kind).await);
+    }
+
+    async fn emit(&self, kind: EventKind) {
+        self.emit_without_waiting_for_save(kind).await;
         settle(&self.host).await;
     }
 
@@ -286,7 +290,7 @@ impl Fixture {
 
     async fn request_approval(&self) -> String {
         let (_, mut view) = self.host.attach(&self.chat.id).await.unwrap();
-        self.emit(EventKind::InteractionRequested(InteractionRequest {
+        self.emit_without_waiting_for_save(EventKind::InteractionRequested(InteractionRequest {
             request: NativeRequestId::new("approval-1"),
             turn: None,
             owner: None,
@@ -696,8 +700,9 @@ async fn live_chat_drains_ordered_history(durable: bool) {
     let writer = rusqlite::Connection::open(&f.path).unwrap();
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
     let locked_at = tokio::time::Instant::now();
-    f.emit(text_delta("Checking the build.")).await;
-    f.emit(EventKind::ToolUpdated {
+    f.emit_without_waiting_for_save(text_delta("Checking the build."))
+        .await;
+    f.emit_without_waiting_for_save(EventKind::ToolUpdated {
         turn: turn_1(),
         item: NativeItemId::new("build"),
         title: "Build check".into(),
@@ -732,13 +737,14 @@ async fn live_chat_drains_ordered_history(durable: bool) {
         .respond(&f.chat.id, &interaction, approve(ApprovalDecision::Allow))
         .await
         .unwrap();
-    f.emit(EventKind::MessageCompleted {
+    f.emit_without_waiting_for_save(EventKind::MessageCompleted {
         turn: turn_1(),
         item: NativeItemId::new("final"),
         text: "The build passed.".into(),
     })
     .await;
-    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    f.emit_without_waiting_for_save(turn_ended(turn_1(), TurnOutcome::Completed))
+        .await;
     tokio::time::sleep_until(locked_at + Duration::from_secs(32)).await;
     let live = &f.host.live()[&f.chat.id];
     assert!(live.running);
@@ -798,7 +804,8 @@ async fn stop_reaches_the_live_harness_while_workspace_checkout_waits() {
     let writer = rusqlite::Connection::open(&f.path).unwrap();
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
     locked.store(true, Ordering::SeqCst);
-    f.emit(text_delta("Before Stop.")).await;
+    f.emit_without_waiting_for_save(text_delta("Before Stop."))
+        .await;
     eventually(|| attempts.load(Ordering::SeqCst) > 0).await;
     tokio::time::timeout(Duration::from_secs(2), f.host.stop(&f.chat.id))
         .await
@@ -813,7 +820,8 @@ async fn stop_reaches_the_live_harness_while_workspace_checkout_waits() {
             })
     })
     .await;
-    f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
+    f.emit_without_waiting_for_save(turn_ended(turn_1(), TurnOutcome::Interrupted))
+        .await;
     assert_eq!(f.submits().len(), 1);
     assert_eq!(f.turns()[0].state, ChatTurnState::Active);
 
@@ -895,7 +903,8 @@ async fn a_delayed_turn_receipt_excludes_later_writes_even_if_the_cutoff_was_una
         } else {
             None
         };
-        f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+        f.emit_without_waiting_for_save(turn_ended(turn_1(), TurnOutcome::Completed))
+            .await;
         eventually(|| {
             let live = &f.host.live()[&f.chat.id];
             live.activity == Activity::Idle && live.saving && attempts.load(Ordering::SeqCst) > 0
@@ -1001,7 +1010,7 @@ async fn workspace_contention_rejects_queue_input_promptly_and_the_same_request_
 
     let writer = rusqlite::Connection::open(&f.path).unwrap();
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
-    f.emit(EventKind::MessageCompleted {
+    f.emit_without_waiting_for_save(EventKind::MessageCompleted {
         turn: turn_1(),
         item: NativeItemId::new("before-retry"),
         text: "Progress during the lock".into(),
@@ -1112,13 +1121,14 @@ async fn replacing_the_workspace_keeps_the_old_journal_tail_unsettled() {
         .wait_for_settlement(|| {})
         .unwrap();
     locked.store(true, Ordering::SeqCst);
-    f.emit(EventKind::MessageCompleted {
+    f.emit_without_waiting_for_save(EventKind::MessageCompleted {
         turn: turn_1(),
         item: NativeItemId::new("after-backup"),
         text: "Only the original Workspace accepted this.".into(),
     })
     .await;
-    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    f.emit_without_waiting_for_save(turn_ended(turn_1(), TurnOutcome::Completed))
+        .await;
     eventually(|| {
         let live = &f.host.live()[&f.chat.id];
         attempts.load(Ordering::SeqCst) > 0 && live.activity == Activity::Idle && live.saving
@@ -1216,7 +1226,7 @@ async fn a_busy_sidecar_keeps_both_chats_and_live_stop_responsive() {
     .await;
     let (_, mut view) = f.host.attach(&second.id).await.unwrap();
 
-    f.emit(EventKind::MessageCompleted {
+    f.emit_without_waiting_for_save(EventKind::MessageCompleted {
         turn: turn_1(),
         item: NativeItemId::new("hold"),
         text: "Hold retirement".into(),
@@ -1408,7 +1418,7 @@ async fn an_unavailable_journal_keeps_the_accepted_prefix_and_holds_dispatch() {
     let before = ticketd_core::ChatJournalCutoff::capture(&f.path)
         .unwrap()
         .accepted();
-    f.emit(EventKind::ToolUpdated {
+    f.emit_without_waiting_for_save(EventKind::ToolUpdated {
         turn: turn_1(),
         item: NativeItemId::new("retained"),
         title: "Retained Step".into(),
@@ -1435,7 +1445,7 @@ async fn an_unavailable_journal_keeps_the_accepted_prefix_and_holds_dispatch() {
              BEGIN SELECT RAISE(ABORT, 'test failure writing the journal'); END",
         )
         .unwrap();
-    f.emit(EventKind::MessageCompleted {
+    f.emit_without_waiting_for_save(EventKind::MessageCompleted {
         turn: turn_1(),
         item: NativeItemId::new("rejected"),
         text: "Recording is unavailable".into(),
@@ -1513,12 +1523,12 @@ async fn streamed_checkpoints_use_the_pending_budget_once_and_keep_committed_met
         .accepted();
     let section = "é".repeat(32 * 1024);
     for _ in 0..2 {
-        f.emit(text_delta(&section)).await;
+        f.emit_without_waiting_for_save(text_delta(&section)).await;
     }
-    f.emit(step(ToolStatus::Succeeded, Some("Read result".into())))
+    f.emit_without_waiting_for_save(step(ToolStatus::Succeeded, Some("Read result".into())))
         .await;
     for _ in 0..2 {
-        f.emit(text_delta(&section)).await;
+        f.emit_without_waiting_for_save(text_delta(&section)).await;
     }
     // Four text checkpoints and the interleaved Step completion have been admitted.
     eventually(|| {
@@ -1639,7 +1649,7 @@ async fn a_full_pending_store_reports_the_failure_and_preserves_accepted_history
         ("first", "Accepted Step", "saved output".to_owned()),
         ("too-large", "Unaccepted Step", "x".repeat(4 * 1024)),
     ] {
-        f.emit(EventKind::ToolUpdated {
+        f.emit_without_waiting_for_save(EventKind::ToolUpdated {
             turn: turn_1(),
             item: NativeItemId::new(id),
             title: title.to_owned(),
@@ -2751,7 +2761,7 @@ async fn a_checkpoint_drained_after_new_text_never_replaces_the_displayed_prefix
     })
     .await;
     locked.store(true, Ordering::SeqCst);
-    f.emit(text_delta("First")).await;
+    f.emit_without_waiting_for_save(text_delta("First")).await;
     tokio::time::timeout(Duration::from_secs(5), async {
         while !matches!(subscription.next().await.unwrap(),
             ChatUpdate::Text { delta, .. } if delta == "First"
@@ -2761,7 +2771,8 @@ async fn a_checkpoint_drained_after_new_text_never_replaces_the_displayed_prefix
     .expect("the subscription should display the first chunk");
     // The Turn start was already saved, so this attempt is the first text checkpoint.
     eventually(|| attempts.load(Ordering::SeqCst) > 0 && f.host.live()[&f.chat.id].saving).await;
-    f.emit(text_delta(" and second")).await;
+    f.emit_without_waiting_for_save(text_delta(" and second"))
+        .await;
 
     tokio::time::timeout(Duration::from_secs(5), async {
         while !matches!(subscription.next().await.unwrap(),
@@ -3555,11 +3566,16 @@ async fn storage_recovery_keeps_an_unconfirmed_shutdown_visible() {
 async fn a_workspace_lock_while_opening_storage_does_not_interrupt_the_turn() {
     let mut f = Fixture::new(FakeAdapter::codex());
     let session = WorkspaceSession::for_file(&f.path).unwrap();
-    let locked = Arc::new(AtomicBool::new(false));
+    let locked = Arc::new(AtomicUsize::new(0));
     let report_lock = Arc::clone(&locked);
     f.host = ChatHost::new(
         Arc::new(move || {
-            if report_lock.swap(false, Ordering::SeqCst) {
+            if report_lock
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                    left.checked_sub(1)
+                })
+                .is_ok()
+            {
                 return Err(rusqlite::Error::SqliteFailure(
                     rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
                     Some("database is locked".into()),
@@ -3574,17 +3590,18 @@ async fn a_workspace_lock_while_opening_storage_does_not_interrupt_the_turn() {
     f.send("first").await;
     f.emit(text_delta("response")).await;
 
-    locked.store(true, Ordering::SeqCst);
+    locked.store(4, Ordering::SeqCst);
     tokio::time::sleep(TEXT_CHECKPOINT_INTERVAL + Duration::from_millis(1)).await;
-    assert!(!locked.load(Ordering::SeqCst));
+    settle(&f.host).await;
+    assert_eq!(locked.load(Ordering::SeqCst), 0);
+    assert!(!f.host.live()[&f.chat.id].saving);
     assert_eq!(f.live().await.problem, None);
     assert_eq!(f.turns()[0].state, ChatTurnState::Active);
     assert_eq!(f.fake.written().len(), 1);
-    eventually(|| f.items().iter().any(|item| matches!(
+    assert!(f.items().iter().any(|item| matches!(
         item,
         ChatItem::Message(message) if message.role == ChatRole::Assistant && message.text == "response"
-    )))
-    .await;
+    )));
 
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
     assert_eq!(f.turns()[0].state, ChatTurnState::Completed);
@@ -7282,7 +7299,7 @@ async fn a_permission_choice_follows_pending_harness_settings() {
     })
     .await;
     locked.store(true, Ordering::SeqCst);
-    f.emit(EventKind::Notice {
+    f.emit_without_waiting_for_save(EventKind::Notice {
         turn: None,
         kind: NoticeKind::EffectiveSettings,
         message: r#"{"permission":"full","model":"new-model"}"#.to_owned(),
@@ -9637,12 +9654,14 @@ async fn agent_cli_unlink_before_context_record_drains_still_reinjects_on_native
     reads.recv().await.unwrap();
     drain_blocked.store(true, Ordering::SeqCst);
     release_submit.send(SubmitReply::Acknowledge).unwrap();
-    settle(&f.host).await;
-    f.emit(EventKind::SessionIdentified {
+    eventually(|| f.host.live()[&f.chat.id].saving).await;
+    f.emit_without_waiting_for_save(EventKind::SessionIdentified {
         native_session: NativeSessionId::new("session-1"),
     })
     .await;
-    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    f.emit_without_waiting_for_save(turn_ended(turn_1(), TurnOutcome::Completed))
+        .await;
+    eventually(|| f.host.live()[&f.chat.id].activity == Activity::Idle).await;
 
     // 2. Agent unlinks T-1 via CLI while Turn 1's context tool record is still undrained,
     //    then unblock so the context record drains with a higher chat_changes sequence.
@@ -9861,14 +9880,14 @@ async fn a_sub_agent_settlement_waits_for_storage_without_holding_frames_or_stop
 
     let writer = rusqlite::Connection::open(&f.path).unwrap();
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
-    f.emit(EventKind::SubAgentInputAccepted {
+    f.emit_without_waiting_for_save(EventKind::SubAgentInputAccepted {
         sub_agent: child.clone(),
         submission: ticketd_chat_host::SubmissionId::new("child-input"),
         run: NativeTurnId::new("child-run"),
         launch_confirmed: true,
     })
     .await;
-    f.emit(EventKind::SubAgentDirectInput {
+    f.emit_without_waiting_for_save(EventKind::SubAgentDirectInput {
         sub_agent: child,
         available: true,
     })

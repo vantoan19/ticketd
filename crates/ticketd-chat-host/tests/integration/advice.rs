@@ -1025,7 +1025,7 @@ async fn a_resume_that_never_left_is_dropped_once_the_person_carried_on() {
         .send(&f.chat, None, "Never mind.", SendMode::Auto)
         .await
         .unwrap();
-    settle().await;
+    second_submission(&f.lead).await;
     begin(&f.lead, "turn-2").await;
     // This one is cut off too, which does not bring the old question back.
     end(&f.lead, "turn-2", TurnOutcome::Interrupted).await;
