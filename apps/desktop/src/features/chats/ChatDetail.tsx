@@ -89,7 +89,11 @@ import {
   codexSignInFeedback,
   useCodexSignIn,
 } from "@/features/chats/use-codex-sign-in";
-import { turnOutline } from "@/features/chats/chat-transcript-tools";
+import {
+  turnOutline,
+  type OutlineAgent,
+  type OutlineTurn,
+} from "@/features/chats/chat-transcript-tools";
 import {
   ChatSearchContext,
   useChatSearch,
@@ -287,6 +291,7 @@ import {
   STRIP_OPENER,
   agentBranches,
   subAgentView,
+  type AgentBranch,
 } from "@/features/chats/sub-agents";
 import { ReturnCrumb } from "@/components/ui/list-header";
 import { BesideTicket } from "@/features/tickets/navigation";
@@ -326,8 +331,44 @@ function NoticeText({ text, path }: { text: string; path?: string }) {
   return nodes;
 }
 
-const EMPTY_REQUESTS: TranscriptItem[] = [];
+const EMPTY_REQUESTS: PendingRequest[] = [];
+const EMPTY_ITEMS: TranscriptItem[] = [];
+const EMPTY_BRANCHES: AgentBranch[] = [];
+const EMPTY_OUTLINE: OutlineTurn[] = [];
 const EMPTY_ADDRESSED = new Map<string, { id: string; name: string }>();
+
+const MemoActivityDock = memo(ActivityDock);
+const MemoComposer = memo(Composer);
+const MemoChatQueueSection = memo(ChatQueueSection);
+const MemoComposerControls = memo(ComposerControls);
+
+function sameOutline(
+  a: readonly OutlineTurn[],
+  b: readonly OutlineTurn[],
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (
+      x.id !== y.id ||
+      x.anchor !== y.anchor ||
+      x.label !== y.label ||
+      x.agents.length !== y.agents.length
+    ) {
+      return false;
+    }
+    for (let j = 0; j < x.agents.length; j += 1) {
+      const ax = x.agents[j]!;
+      const ay = y.agents[j]!;
+      if (ax.id !== ay.id || ax.anchor !== ay.anchor || ax.label !== ay.label) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
 
 function sameRequests(
   a: readonly TranscriptItem[],
@@ -876,6 +917,7 @@ function Conversation({
   items,
   parts,
   chat,
+  pendingRequests,
   historyControl,
   focusRequest,
   requestTarget,
@@ -910,6 +952,7 @@ function Conversation({
   items: TranscriptItem[];
   parts: TranscriptPart[];
   chat: ChatState;
+  pendingRequests: PendingRequest[];
   historyControl: ReactNode;
   focusRequest: boolean;
   requestTarget?: { id: string; n: number } | undefined;
@@ -1141,22 +1184,12 @@ function Conversation({
   const retrySend = useRef<(() => void) | null>(null);
   const dock = useRef<HTMLDivElement>(null);
   // The transcript's items leave sub-agents' own out, so their requests are
-  // read from everything the Chat holds.
-  const rawAgentRequests = useMemo(() => {
-    const filtered = all.filter(
-      (item) =>
-        item.kind === "request" && item.state === "pending" && !!item.owner,
-    );
+  // read from the pending requests shared with ChatDetail.
+  const agentRequests = useMemo(() => {
+    if (pendingRequests.length === 0) return EMPTY_REQUESTS;
+    const filtered = pendingRequests.filter((item) => Boolean(item.owner));
     return filtered.length === 0 ? EMPTY_REQUESTS : filtered;
-  }, [all]);
-  const [stableAgentRequests, setStableAgentRequests] =
-    useState<TranscriptItem[]>(EMPTY_REQUESTS);
-  const agentRequests = sameRequests(stableAgentRequests, rawAgentRequests)
-    ? stableAgentRequests
-    : rawAgentRequests;
-  if (agentRequests !== stableAgentRequests) {
-    setStableAgentRequests(agentRequests);
-  }
+  }, [pendingRequests]);
   const waitingAgents = useMemo(() => {
     const waits = new Map<string, string>();
     for (const item of agentRequests)
@@ -1227,9 +1260,14 @@ function Conversation({
   const folder = chat.folder;
   const codex = chat.harness.id === "codex";
   const permission = chat.settings?.permission;
-  const { commands, openers } = useCodexCommands(
+  const { commands, openers: rawOpeners } = useCodexCommands(
     codex,
     Boolean(permission?.changeable && shownOf(permission)),
+  );
+  const { model: modelOpener, permission: permissionOpener } = rawOpeners;
+  const openers = useMemo(
+    () => ({ model: modelOpener, permission: permissionOpener }),
+    [modelOpener, permissionOpener],
   );
   const { links, commands: reportedCommands } = chat;
   const agentParts = useAgentChatParts(chat, all, chatAgents, homeAgentId);
@@ -1300,12 +1338,13 @@ function Conversation({
     [client, id, quotes, answeringAgent],
   );
   // A sub-agent's request is answered here too until its view takes it.
-  const pending = prioritizeRequest(
-    all.filter(
-      (item): item is PendingRequest =>
-        item.kind === "request" && item.state === "pending",
-    ),
-    requestTarget?.id,
+  const requestTargetId = requestTarget?.id;
+  const pending = useMemo(
+    () =>
+      pendingRequests.length === 0
+        ? EMPTY_REQUESTS
+        : prioritizeRequest(pendingRequests, requestTargetId),
+    [pendingRequests, requestTargetId],
   );
   const discussion = Boolean(quote);
   const [contextSlot, setContextSlot] = useState<HTMLElement | null>(null);
@@ -1390,17 +1429,23 @@ function Conversation({
   const [notifiedRequest] = useState(() =>
     focusRequest ? pending[0]?.id : undefined,
   );
-  const dockTarget =
-    requestTarget ??
-    (notifiedRequest !== undefined ? { id: notifiedRequest } : null);
-  const requestSelection = useState<RequestSelection>({
+  const dockTarget = useMemo(
+    () =>
+      requestTarget ??
+      (notifiedRequest !== undefined ? { id: notifiedRequest } : null),
+    [requestTarget, notifiedRequest],
+  );
+  const [selectedRequest, setSelectedRequest] = useState<RequestSelection>({
     selectedId: null,
     targetKey: null,
   });
+  const requestSelection = useMemo<
+    [RequestSelection, (next: RequestSelection) => void]
+  >(() => [selectedRequest, setSelectedRequest], [selectedRequest]);
   // The message box answers a question only while that question is the card on
   // screen: an answer never reaches one the person cannot see.
   const shown =
-    pending[shownRequestIndex(pending, requestSelection[0], dockTarget)];
+    pending[shownRequestIndex(pending, selectedRequest, dockTarget)];
   const question =
     shown?.request === "question" && shown.free_text ? shown : undefined;
   const draft = draftOf(client, id);
@@ -1764,11 +1809,21 @@ function Conversation({
   }, [messageTarget]);
   const readingPane = useRef<HTMLDivElement>(null);
   const narrowOutline = useNarrowPane(readingPane, 580);
-  const outline = useMemo(
+  const rawOutline = useMemo(
     () =>
-      picked || narrowOutline ? [] : turnOutline(parts, items, chat.sub_agents),
+      picked || narrowOutline
+        ? EMPTY_OUTLINE
+        : turnOutline(parts, items, chat.sub_agents),
     [chat.sub_agents, items, narrowOutline, parts, picked],
   );
+  const [stableOutline, setStableOutline] =
+    useState<OutlineTurn[]>(EMPTY_OUTLINE);
+  const outline = sameOutline(stableOutline, rawOutline)
+    ? stableOutline
+    : rawOutline;
+  if (outline !== stableOutline) {
+    setStableOutline(outline);
+  }
   const outlineIds = useMemo(
     () => new Map(outline.map((turn) => [turn.anchor, turn.id])),
     [outline],
@@ -1778,6 +1833,17 @@ function Conversation({
     Array.from(
       root.current?.querySelectorAll<HTMLElement>("[data-chat-jump]") ?? [],
     ).find((anchor) => anchor.dataset.chatJump === id);
+  const onOutlineTurn = useSteady((turn: OutlineTurn) => {
+    const anchor = outlineAnchor(turn.anchor);
+    if (!anchor) return;
+    anchor.tabIndex = -1;
+    anchor.focus({ preventScroll: true });
+    reading.jump?.(anchor);
+    setCurrentOutlineTurn(turn.id);
+  });
+  const onOutlineAgent = useSteady((agent: OutlineAgent) =>
+    showSubAgent(agent.id, agent.anchor),
+  );
   const followOutline = () => {
     if (narrowOutline || outline.length < 2 || !root.current) return;
     const box = root.current;
@@ -2297,6 +2363,352 @@ function Conversation({
   // Let styles read the composer mode without matching :has() across the
   // transcript whenever the textarea changes.
   const showComposer = !picked && !trashed && chat.has_composer && !paused;
+  const openDockAsker = useSteady((agent: SubAgent, opener: string) =>
+    showSubAgent(agent.id, opener),
+  );
+  const steadyAnswer = useSteady(answer);
+  const onDockAnswered = useSteady(
+    (requestId: string, origin: Element | null) =>
+      setAnswered({ id: requestId, origin }),
+  );
+  const onDockLeave = useSteady(() => messageBox.current?.focus());
+  const restartNotice = chat.restart_notice;
+  const dockLead = useMemo(
+    () =>
+      restartNotice ? (
+        <RestartNotice notice={restartNotice} harness={harness} />
+      ) : undefined,
+    [restartNotice, harness],
+  );
+  const chatSubAgents = chat.sub_agents;
+  const dockAsker = useMemo(
+    () =>
+      chatSubAgents.length > 0
+        ? { agents: chatSubAgents, open: openDockAsker }
+        : undefined,
+    [chatSubAgents, openDockAsker],
+  );
+  const isEditingBranch = Boolean(editingBranch);
+  const branchHasKeptAttachments = Boolean(
+    editingBranch && editingBranch.keptAttachments.length > 0,
+  );
+  const questionPending = Boolean(questionDraft?.pending);
+  const hasLastInput = Boolean(lastInput);
+  const answeringForComposer = !isEditingBranch && answering;
+  const deniedWithoutPending =
+    !isEditingBranch && denied && pending.length === 0;
+  const composerPlaceholderFor = useCallback(
+    (name: string) => {
+      const words = composerPlaceholder(
+        chat,
+        answeringForComposer,
+        deniedWithoutPending,
+        hasImages,
+        name,
+      );
+      const plain =
+        words === `Message ${name}` || words === `Queue for ${name}`;
+      if (!plain) return words;
+      // An Agent's Home is one running Chat, not replies.
+      if (homeAgentId) return `Message ${name}…`;
+      if (discussion && chat.activity === "failed") return `Write to ${name}…`;
+      return hasLastInput ? `Reply to ${name}…` : `Message ${name}…`;
+    },
+    [
+      chat,
+      answeringForComposer,
+      deniedWithoutPending,
+      hasImages,
+      homeAgentId,
+      discussion,
+      hasLastInput,
+    ],
+  );
+  const composerControlsFn = useCallback(
+    (text: string, hasAtt: boolean) => {
+      if (isEditingBranch)
+        return {
+          send: "send" as const,
+          label: "Send in new Chat",
+          enabled: text.trim().length > 0 || hasAtt || branchHasKeptAttachments,
+        };
+      const controls = composerControls(
+        chat,
+        text,
+        answering,
+        hasAtt,
+        hasImages,
+      );
+      if (recoverAccount)
+        return {
+          ...controls,
+          enabled: false,
+          queues: false,
+          steers: false,
+        };
+      return answering && questionPending
+        ? { ...controls, enabled: false }
+        : controls;
+    },
+    [
+      isEditingBranch,
+      branchHasKeptAttachments,
+      chat,
+      answering,
+      hasImages,
+      recoverAccount,
+      questionPending,
+    ],
+  );
+  const steadySendQueued = useSteady(sendQueued);
+  const steadyReorderQueued = useSteady((expected: string[], order: string[]) =>
+    run(
+      client.reorderQueued(id, expected, order),
+      "reorder the queued messages",
+    ),
+  );
+  const steadyEditQueued = useSteady(edit);
+  const steadyRemoveQueued = useSteady((queuedId: string) => {
+    const remove = () => {
+      if (draft.locked()) return;
+      draft.rememberQueueRemoval(queuedId);
+      const origin = document.activeElement;
+      void run(
+        client.removeQueued(id, queuedId),
+        "remove the queued message",
+        remove,
+      )
+        .then(() => {
+          if (!draft.belongsToWorkspace()) return;
+          draft.settleQueueEdits({
+            saved: [],
+            removed: [queuedId],
+          });
+          // Undo queues the text again, at the end. A message with
+          // files cannot be rebuilt from what the queue shows.
+          const removed = chat?.queue.find((each) => each.id === queuedId);
+          if (removed?.text && !removed.attachments?.length)
+            statusLine.show({
+              message: "Removed the message from the queue",
+              undo: () => queueAgain(client, id, removed.id, removed.text),
+            });
+          if (
+            document.activeElement === origin ||
+            document.activeElement === document.body
+          )
+            messageBox.current?.focus();
+        })
+        .catch(() => {});
+    };
+    remove();
+  });
+  const steadyResumeQueue = useSteady(() =>
+    quietly(client.resumeQueue(id), "resume the queue"),
+  );
+  const composerQueue = useMemo(
+    () =>
+      isEditingBranch ? undefined : (
+        <MemoChatQueueSection
+          chat={chat}
+          onSendNow={steadySendQueued}
+          onReorder={steadyReorderQueued}
+          queueEdits={queueEdits}
+          draftLocked={draftLocked}
+          onEdit={steadyEditQueued}
+          onRemove={steadyRemoveQueued}
+          onResume={steadyResumeQueue}
+        />
+      ),
+    [
+      isEditingBranch,
+      chat,
+      steadySendQueued,
+      steadyReorderQueued,
+      queueEdits,
+      draftLocked,
+      steadyEditQueued,
+      steadyRemoveQueued,
+      steadyResumeQueue,
+    ],
+  );
+  const steadyCancelBranchEdit = useSteady(cancelBranchEdit);
+  const steadyAdoptTransfer = useSteady(() =>
+    quietly(
+      draft.adoptTransfer()?.then(finishEdit) ?? Promise.resolve(),
+      "edit the queued message",
+    ),
+  );
+  const steadyRetryTransfer = useSteady(() => {
+    focusEdit();
+    quietly(
+      draft.retryTransfer()?.then(finishEdit) ?? Promise.resolve(),
+      "edit the queued message",
+    );
+  });
+  const composerAbove = useMemo(
+    () =>
+      editingBranch ? (
+        <>
+          <div className="chat-branch-banner" role="status">
+            <span className="chat-branch-banner-lead">
+              <Pencil size={14} className="shrink-0" aria-hidden />
+              <span>
+                Sending starts a new Chat from here. This Chat and your files
+                stay as they are.
+              </span>
+            </span>
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="icon-compact"
+              label="Cancel editing"
+              onClick={steadyCancelBranchEdit}
+            >
+              <X aria-hidden />
+            </IconButton>
+          </div>
+          {editingBranch.keptAttachments.length > 0 && (
+            <ul
+              className="chat-branch-attachments"
+              aria-label="Kept attachments"
+            >
+              {editingBranch.keptAttachments.map((file) => (
+                <li key={file.id} className="chat-branch-file">
+                  <span>{file.name}</span>
+                  <IconButton
+                    type="button"
+                    variant="ghost"
+                    size="icon-compact"
+                    label={`Remove ${file.name}`}
+                    onClick={() =>
+                      setEditingBranch((current) =>
+                        current
+                          ? {
+                              ...current,
+                              keptAttachments: current.keptAttachments.filter(
+                                (item) => item.id !== file.id,
+                              ),
+                            }
+                          : current,
+                      )
+                    }
+                  >
+                    <X aria-hidden />
+                  </IconButton>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      ) : (
+        <>
+          {transfer === "adopting" && (
+            <AdoptQueueEdit adopt={steadyAdoptTransfer} />
+          )}
+          {transfer === "unconfirmed" && (
+            <div className="flex items-center gap-2 px-3 py-2" role="status">
+              Couldn’t confirm the queued message moved into the draft.
+              <Button
+                type="button"
+                variant="outline"
+                size="compact"
+                onClick={steadyRetryTransfer}
+              >
+                Retry queue edit
+              </Button>
+            </div>
+          )}
+          <ComposerQuotes quotes={quotes} onRemove={removeQuote} />
+        </>
+      ),
+    [
+      editingBranch,
+      setEditingBranch,
+      steadyCancelBranchEdit,
+      transfer,
+      steadyAdoptTransfer,
+      steadyRetryTransfer,
+      quotes,
+      removeQuote,
+    ],
+  );
+  const steadyComposerSend = useSteady(
+    (
+      text: string,
+      linksToSend: LinkRef[],
+      attachmentsToSend?: ChatAttachmentInput[],
+      recipient?: string,
+      excluded?: string[],
+    ) =>
+      editingBranch
+        ? sendBranchFromComposer(text, linksToSend, attachmentsToSend)
+        : sendFromComposer(
+            text,
+            linksToSend,
+            attachmentsToSend,
+            recipient,
+            excluded,
+          ),
+  );
+  const steadyComposerQueue = useSteady(queueFromComposer);
+  const steadySteerHead = useSteady(() => {
+    const head = steerableQueued(chat);
+    if (
+      !editingBranch &&
+      !recoverAccount &&
+      head &&
+      turnRuns(chat) &&
+      (addressed.get(head.id)?.id ?? null) === turnRecipient
+    )
+      void sendQueued(head.id).catch(() => {});
+  });
+  const canArrowUpFromEmpty =
+    !isEditingBranch &&
+    !hasAttachments &&
+    (pending.length > 0 || (!answering && recalledMessage !== undefined));
+  const steadyArrowUpFromEmpty = useSteady(() => {
+    if (pending.length > 0) focusFirstChoice(dock.current);
+    else if (recalledMessage !== undefined) draft.setText(recalledMessage, []);
+  });
+  const steadyStop = useSteady(stop);
+  const steadyChangeSettingFromComposer = useSteady(changeSettingFromComposer);
+  const composerLeadingChat = editingBranch ? branchChat : chat;
+  const composerAgentName = onlyAgent(chatAgents);
+  const composerShortcutActive = visible && !inspectorMaximized;
+  const composerLeading = useMemo(
+    () => (
+      <MemoComposerControls
+        hideModel={discussion}
+        agentName={composerAgentName}
+        chat={composerLeadingChat}
+        inputRef={messageBox}
+        openers={openers}
+        shortcutActive={composerShortcutActive}
+        onChange={steadyChangeSettingFromComposer}
+      />
+    ),
+    [
+      discussion,
+      composerAgentName,
+      composerLeadingChat,
+      openers,
+      composerShortcutActive,
+      steadyChangeSettingFromComposer,
+    ],
+  );
+  const chatContext = chat.context;
+  const composerBeforeStop = useMemo(
+    () =>
+      chatContext ? (
+        <ContextCount
+          chat={chat}
+          context={chatContext}
+          asOf={turnStartedAt}
+          returnTo={messageBox}
+        />
+      ) : undefined,
+    [chat, chatContext, turnStartedAt],
+  );
   return (
     <AgentChatContext value={agentChat}>
       <AddressedContext value={addressed}>
@@ -2385,15 +2797,8 @@ function Conversation({
                   turns={outline}
                   narrow={narrowOutline}
                   current={currentOutlineTurn ?? outline.at(-1)?.id}
-                  onTurn={(turn) => {
-                    const anchor = outlineAnchor(turn.anchor);
-                    if (!anchor) return;
-                    anchor.tabIndex = -1;
-                    anchor.focus({ preventScroll: true });
-                    reading.jump?.(anchor);
-                    setCurrentOutlineTurn(turn.id);
-                  }}
-                  onAgent={(agent) => showSubAgent(agent.id, agent.anchor)}
+                  onTurn={onOutlineTurn}
+                  onAgent={onOutlineAgent}
                 />
                 <JumpToLatest
                   shown={!following}
@@ -2712,7 +3117,7 @@ function Conversation({
                             folderPicker={folderPicker}
                           />
                         )}
-                      <ActivityDock
+                      <MemoActivityDock
                         chat={chat}
                         showQueue={false}
                         focusTarget={dockTarget}
@@ -2723,333 +3128,58 @@ function Conversation({
                             : false
                         }
                         requests={pending}
-                        {...(chat.restart_notice && {
-                          lead: (
-                            <RestartNotice
-                              notice={chat.restart_notice}
-                              harness={harness}
-                            />
-                          ),
-                        })}
-                        {...(chat.sub_agents.length > 0 && {
-                          asker: {
-                            agents: chat.sub_agents,
-                            open: (agent: SubAgent, opener: string) =>
-                              showSubAgent(agent.id, opener),
-                          },
-                        })}
+                        {...(dockLead && { lead: dockLead })}
+                        {...(dockAsker && { asker: dockAsker })}
                         dockRef={dock}
-                        onAnswer={answer}
+                        onAnswer={steadyAnswer}
                         composerQuestion={answering ? question?.id : undefined}
                         answerDrafts={answerDrafts}
                         questionDrafts={questionDrafts}
-                        onAnswered={(requestId, origin) =>
-                          setAnswered({ id: requestId, origin })
-                        }
-                        onLeave={() => messageBox.current?.focus()}
+                        onAnswered={onDockAnswered}
+                        onLeave={onDockLeave}
                       />
                       {!inspectorMaximized && accountNotice}
                     </DockSlot>
-                    <Composer
+                    <MemoComposer
                       retryRef={retrySend}
                       key={
                         editingBranch ? `branch:${editingBranch.messageId}` : id
                       }
                       inputRef={messageBox}
-                      placeholderFor={(name) => {
-                        const words = composerPlaceholder(
-                          chat,
-                          !editingBranch && answering,
-                          !editingBranch && denied && pending.length === 0,
-                          hasImages,
-                          name,
-                        );
-                        const plain =
-                          words === `Message ${name}` ||
-                          words === `Queue for ${name}`;
-                        if (!plain) return words;
-                        // An Agent's Home is one running Chat, not replies.
-                        if (homeAgentId) return `Message ${name}…`;
-                        if (discussion && chat.activity === "failed")
-                          return `Write to ${name}…`;
-                        return lastInput
-                          ? `Reply to ${name}…`
-                          : `Message ${name}…`;
-                      }}
+                      placeholderFor={composerPlaceholderFor}
                       placeholder={composerPlaceholder(
                         chat,
-                        !editingBranch && answering,
-                        !editingBranch && denied && pending.length === 0,
+                        answeringForComposer,
+                        deniedWithoutPending,
                         hasImages,
                       )}
                       draft={editingBranch ? editingBranch.draft : draft}
-                      allowEmptySubmit={Boolean(
-                        editingBranch &&
-                        editingBranch.keptAttachments.length > 0,
-                      )}
+                      allowEmptySubmit={branchHasKeptAttachments}
                       answeringQuestion={
-                        !editingBranch && answering ? question?.id : undefined
+                        answeringForComposer ? question?.id : undefined
                       }
                       mentions={mentions}
                       context={context}
                       turnRecipient={turnRecipient}
-                      queue={
-                        editingBranch ? undefined : (
-                          <ChatQueueSection
-                            chat={chat}
-                            onSendNow={sendQueued}
-                            onReorder={(expected, order) =>
-                              run(
-                                client.reorderQueued(id, expected, order),
-                                "reorder the queued messages",
-                              )
-                            }
-                            queueEdits={queueEdits}
-                            draftLocked={draftLocked}
-                            onEdit={edit}
-                            onRemove={(queuedId) => {
-                              const remove = () => {
-                                if (draft.locked()) return;
-                                draft.rememberQueueRemoval(queuedId);
-                                const origin = document.activeElement;
-                                void run(
-                                  client.removeQueued(id, queuedId),
-                                  "remove the queued message",
-                                  remove,
-                                )
-                                  .then(() => {
-                                    if (!draft.belongsToWorkspace()) return;
-                                    draft.settleQueueEdits({
-                                      saved: [],
-                                      removed: [queuedId],
-                                    });
-                                    // Undo queues the text again, at the end. A message with
-                                    // files cannot be rebuilt from what the queue shows.
-                                    const removed = chat?.queue.find(
-                                      (each) => each.id === queuedId,
-                                    );
-                                    if (
-                                      removed?.text &&
-                                      !removed.attachments?.length
-                                    )
-                                      statusLine.show({
-                                        message:
-                                          "Removed the message from the queue",
-                                        undo: () =>
-                                          queueAgain(
-                                            client,
-                                            id,
-                                            removed.id,
-                                            removed.text,
-                                          ),
-                                      });
-                                    if (
-                                      document.activeElement === origin ||
-                                      document.activeElement === document.body
-                                    )
-                                      messageBox.current?.focus();
-                                  })
-                                  .catch(() => {});
-                              };
-                              remove();
-                            }}
-                            onResume={() =>
-                              quietly(
-                                client.resumeQueue(id),
-                                "resume the queue",
-                              )
-                            }
-                          />
-                        )
-                      }
-                      above={
-                        editingBranch ? (
-                          <>
-                            <div className="chat-branch-banner" role="status">
-                              <span className="chat-branch-banner-lead">
-                                <Pencil
-                                  size={14}
-                                  className="shrink-0"
-                                  aria-hidden
-                                />
-                                <span>
-                                  Sending starts a new Chat from here. This Chat
-                                  and your files stay as they are.
-                                </span>
-                              </span>
-                              <IconButton
-                                type="button"
-                                variant="ghost"
-                                size="icon-compact"
-                                label="Cancel editing"
-                                onClick={cancelBranchEdit}
-                              >
-                                <X aria-hidden />
-                              </IconButton>
-                            </div>
-                            {editingBranch.keptAttachments.length > 0 && (
-                              <ul
-                                className="chat-branch-attachments"
-                                aria-label="Kept attachments"
-                              >
-                                {editingBranch.keptAttachments.map((file) => (
-                                  <li
-                                    key={file.id}
-                                    className="chat-branch-file"
-                                  >
-                                    <span>{file.name}</span>
-                                    <IconButton
-                                      type="button"
-                                      variant="ghost"
-                                      size="icon-compact"
-                                      label={`Remove ${file.name}`}
-                                      onClick={() =>
-                                        setEditingBranch((current) =>
-                                          current
-                                            ? {
-                                                ...current,
-                                                keptAttachments:
-                                                  current.keptAttachments.filter(
-                                                    (item) =>
-                                                      item.id !== file.id,
-                                                  ),
-                                              }
-                                            : current,
-                                        )
-                                      }
-                                    >
-                                      <X aria-hidden />
-                                    </IconButton>
-                                  </li>
-                                ))}
-                              </ul>
-                            )}
-                          </>
-                        ) : (
-                          <>
-                            {transfer === "adopting" && (
-                              <AdoptQueueEdit
-                                adopt={() =>
-                                  quietly(
-                                    draft.adoptTransfer()?.then(finishEdit) ??
-                                      Promise.resolve(),
-                                    "edit the queued message",
-                                  )
-                                }
-                              />
-                            )}
-                            {transfer === "unconfirmed" && (
-                              <div
-                                className="flex items-center gap-2 px-3 py-2"
-                                role="status"
-                              >
-                                Couldn’t confirm the queued message moved into
-                                the draft.
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="compact"
-                                  onClick={() => {
-                                    focusEdit();
-                                    quietly(
-                                      draft.retryTransfer()?.then(finishEdit) ??
-                                        Promise.resolve(),
-                                      "edit the queued message",
-                                    );
-                                  }}
-                                >
-                                  Retry queue edit
-                                </Button>
-                              </div>
-                            )}
-                            <ComposerQuotes
-                              quotes={quotes}
-                              onRemove={removeQuote}
-                            />
-                          </>
-                        )
-                      }
-                      controls={(text, hasAttachments) => {
-                        if (editingBranch)
-                          return {
-                            send: "send",
-                            label: "Send in new Chat",
-                            enabled:
-                              text.trim().length > 0 ||
-                              hasAttachments ||
-                              editingBranch.keptAttachments.length > 0,
-                          };
-                        const controls = composerControls(
-                          chat,
-                          text,
-                          answering,
-                          hasAttachments,
-                          hasImages,
-                        );
-                        if (recoverAccount)
-                          return {
-                            ...controls,
-                            enabled: false,
-                            queues: false,
-                            steers: false,
-                          };
-                        return answering && questionDraft?.pending
-                          ? { ...controls, enabled: false }
-                          : controls;
-                      }}
-                      onSend={
-                        editingBranch
-                          ? sendBranchFromComposer
-                          : sendFromComposer
-                      }
-                      {...(!editingBranch && { onQueue: queueFromComposer })}
-                      onSteerHead={() => {
-                        const head = steerableQueued(chat);
-                        if (
-                          !editingBranch &&
-                          !recoverAccount &&
-                          head &&
-                          turnRuns(chat) &&
-                          (addressed.get(head.id)?.id ?? null) === turnRecipient
-                        )
-                          void sendQueued(head.id).catch(() => {});
-                      }}
-                      {...(!editingBranch &&
-                        !hasAttachments &&
-                        (pending.length > 0 ||
-                          (!answering && recalledMessage !== undefined)) && {
-                          onArrowUpFromEmpty: () => {
-                            if (pending.length > 0)
-                              focusFirstChoice(dock.current);
-                            else if (recalledMessage !== undefined)
-                              draft.setText(recalledMessage, []);
-                          },
-                        })}
-                      {...(!editingBranch &&
-                        canStopFromComposer && { onStop: stop })}
+                      queue={composerQueue}
+                      above={composerAbove}
+                      controls={composerControlsFn}
+                      onSend={steadyComposerSend}
+                      {...(!isEditingBranch && {
+                        onQueue: steadyComposerQueue,
+                      })}
+                      onSteerHead={steadySteerHead}
+                      {...(canArrowUpFromEmpty && {
+                        onArrowUpFromEmpty: steadyArrowUpFromEmpty,
+                      })}
+                      {...(!isEditingBranch &&
+                        canStopFromComposer && { onStop: steadyStop })}
                       stopLabel={stopWords(chat)}
                       stopKey={turnRuns(chat)}
                       stopping={chat.stopping || unconfirmedStart}
-                      leading={
-                        <ComposerControls
-                          hideModel={discussion}
-                          agentName={onlyAgent(chatAgents)}
-                          chat={editingBranch ? branchChat : chat}
-                          inputRef={messageBox}
-                          openers={openers}
-                          shortcutActive={visible && !inspectorMaximized}
-                          onChange={changeSettingFromComposer}
-                        />
-                      }
-                      {...(chat.context && {
-                        beforeStop: (
-                          <ContextCount
-                            chat={chat}
-                            context={chat.context}
-                            asOf={turnStartedAt}
-                            returnTo={messageBox}
-                          />
-                        ),
+                      leading={composerLeading}
+                      {...(composerBeforeStop && {
+                        beforeStop: composerBeforeStop,
                       })}
                     />
                     {(() => {
@@ -3351,11 +3481,20 @@ export const ChatDetail = memo(function ChatDetail({
   const savingSlowly = useWaitingDelay(Boolean(chat?.saving_history));
   const agents = chat?.sub_agents;
   const items = snapshot?.items;
-  const chatAgents = useChatAgents(
-    client,
-    id,
-    [...(chat?.queue.map((queued) => queued.id) ?? []), items?.length].join(),
-  );
+  const chatQueue = chat?.queue;
+  const chatAgentsKey = useMemo(() => {
+    const parts: string[] = [];
+    if (chatQueue?.length) {
+      for (const queued of chatQueue) parts.push(`q:${queued.id}`);
+    }
+    if (items?.length) {
+      for (const item of items) {
+        if (item.kind === "user") parts.push(`u:${item.id}`);
+      }
+    }
+    return parts.join(",");
+  }, [chatQueue, items]);
+  const chatAgents = useChatAgents(client, id, chatAgentsKey);
   // Who the header names: the Agent words with no recipient go to, which is who
   // the composer shows until the person picks another.
   const headerHandle = chatAgents?.answering?.handle;
@@ -3372,12 +3511,13 @@ export const ChatDetail = memo(function ChatDetail({
   const rawPendingRequests = useMemo(() => {
     if (!items) return EMPTY_REQUESTS;
     const filtered = items.filter(
-      (item) => item.kind === "request" && item.state === "pending",
+      (item): item is PendingRequest =>
+        item.kind === "request" && item.state === "pending",
     );
     return filtered.length === 0 ? EMPTY_REQUESTS : filtered;
   }, [items]);
   const [stablePendingRequests, setStablePendingRequests] =
-    useState<TranscriptItem[]>(EMPTY_REQUESTS);
+    useState<PendingRequest[]>(EMPTY_REQUESTS);
   const pendingRequests = sameRequests(
     stablePendingRequests,
     rawPendingRequests,
@@ -3799,11 +3939,11 @@ export const ChatDetail = memo(function ChatDetail({
     setTabsPanelOpen(false);
     besideTicket?.onClose("dismiss");
   }
-  function toggleTabsLayout() {
+  const toggleTabsLayout = useSteady(() => {
     if (singlePaneTabs) returnFromTabs();
     else setInspectorMaximized((current) => !current);
-  }
-  function closeTab(key: string) {
+  });
+  const closeTab = useSteady((key: string) => {
     tabs.close(key);
     if (
       tabsPanelOpen &&
@@ -3812,7 +3952,9 @@ export const ChatDetail = memo(function ChatDetail({
     ) {
       returnFromTabs();
     }
-  }
+  });
+  const showReviewDraft = useSteady(() => returnFromTabs("review-draft"));
+  const openTabsPanel = useSteady(() => setTabsPanelOpen(true));
   useTabsShortcuts({
     enabled: visible && !beside && Boolean(snapshot),
     panelOpen: tabsPanelOpen,
@@ -3928,12 +4070,12 @@ export const ChatDetail = memo(function ChatDetail({
       chat.problem?.kind === "uncertain_delivery" ||
       pendingRequests.length > 0),
   );
-  function closeSidebar() {
+  const closeSidebar = useSteady(() => {
     if (detailsDocked) setDockedPreference(false);
     setSidebarPreference(false);
     if (!compact) sidebarToggle.current?.focus({ preventScroll: true });
-  }
-  function backToDetails() {
+  });
+  const backToDetails = useSteady(() => {
     pendingRestoreRef.current = "back";
     setInspectorMaximized(false);
     setSidebarPreference(true);
@@ -3941,7 +4083,7 @@ export const ChatDetail = memo(function ChatDetail({
     setOpenedByDetails(false);
     tabs.select(null);
     besideTicket?.onClose("back");
-  }
+  });
   function closeInspector(hideSidebar = true) {
     const shouldRestoreFile =
       previewActive &&
@@ -4588,6 +4730,7 @@ export const ChatDetail = memo(function ChatDetail({
               key={id}
               snapshot={snapshot}
               {...main}
+              pendingRequests={pendingRequests}
               historyControl={historyControl}
               focusRequest={focusRequest}
               requestTarget={requestTarget}
@@ -4665,6 +4808,36 @@ export const ChatDetail = memo(function ChatDetail({
   const presentationVisible = visible && presentationRegionVisible;
   // Back on show, the first draw holds all that was missed: only what follows it arrives.
   const following = useDeferredValue(presentationVisible);
+  const columnSidebarOpen = detailsOpen && !detailsDocked;
+  const snapshotChat = snapshot?.chat;
+  const snapshotEarlier = snapshot?.earlier;
+  const snapshotHistoryStart = snapshot?.history_start;
+  const closedSnapshot = useMemo<ChatSnapshot | undefined>(() => {
+    if (!snapshotChat) return undefined;
+    return {
+      chat: snapshotChat,
+      items: EMPTY_ITEMS,
+      earlier: snapshotEarlier ?? false,
+      ...(snapshotHistoryStart !== undefined && {
+        history_start: snapshotHistoryStart,
+      }),
+      cursor: 0,
+    };
+  }, [snapshotChat, snapshotEarlier, snapshotHistoryStart]);
+  const renderNewTabControl = mainTabs?.extensions.renderNewTabControl;
+  const chatTitle = chat?.title;
+  const chatNewTabControl = useMemo(
+    () =>
+      renderNewTabControl?.({
+        owner: {
+          kind: "chat",
+          id,
+          ...(chatTitle && { label: chatTitle }),
+        },
+        openPanel: openTabsPanel,
+      }),
+    [renderNewTabControl, id, chatTitle, openTabsPanel],
+  );
   const body = (
     <MainObjectDocumentNavigationProvider
       openDocument={!beside ? openDocumentInChatTabs : null}
@@ -4675,17 +4848,17 @@ export const ChatDetail = memo(function ChatDetail({
           {pane}
         </ChatPresentationVisible>
       </ChatSearchContext>
-      {snapshot && (
+      {snapshot && closedSnapshot && (
         <RightChatSidebar
           id={sidebarId}
-          snapshot={snapshot}
+          snapshot={columnSidebarOpen ? snapshot : closedSnapshot}
           visible={presentationVisible}
           tabStore={tabs}
           onPreview={openPreview}
-          branches={branches}
+          branches={columnSidebarOpen ? branches : EMPTY_BRANCHES}
           selected={from}
           select={selectColumnAgent}
-          open={detailsOpen && !detailsDocked}
+          open={columnSidebarOpen}
           detailsMode="column"
           beside={beside || Boolean(besideTicket?.reference)}
           inspecting={false}
@@ -4703,10 +4876,10 @@ export const ChatDetail = memo(function ChatDetail({
           onTreeStateChange={setTreeState}
         />
       )}
-      {snapshot && !beside && (
+      {snapshot && closedSnapshot && !beside && (
         <ChatTabsPanel
           open={tabsPanelOpen}
-          snapshot={snapshot}
+          snapshot={tabsPanelOpen ? snapshot : closedSnapshot}
           store={tabs}
           width={panelWidth}
           canvasWidth={layoutWidth}
@@ -4715,9 +4888,7 @@ export const ChatDetail = memo(function ChatDetail({
           onWidthChange={setPreferredPanelWidth}
           onToggleExpand={toggleTabsLayout}
           onCloseTab={closeTab}
-          onShowReviewDraft={
-            singlePaneTabs ? () => returnFromTabs("review-draft") : undefined
-          }
+          onShowReviewDraft={singlePaneTabs ? showReviewDraft : undefined}
           besideTicket={besideTicket}
           allowFloatingComposer={
             !singlePaneTabs &&
@@ -4731,14 +4902,7 @@ export const ChatDetail = memo(function ChatDetail({
             chat?.retention !== "trashed"
           }
           composerBridge={composerBridge.store}
-          newTabControl={mainTabs?.extensions.renderNewTabControl?.({
-            owner: {
-              kind: "chat",
-              id,
-              ...(chat?.title && { label: chat.title }),
-            },
-            openPanel: () => setTabsPanelOpen(true),
-          })}
+          newTabControl={chatNewTabControl}
           emptyState={mainTabs?.extensions.emptyState}
         />
       )}

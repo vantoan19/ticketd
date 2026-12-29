@@ -789,7 +789,7 @@ export const RightChatSidebar = memo(function RightChatSidebar({
   onTreeStateChange?: Dispatch<SetStateAction<AgentTreeState>> | undefined;
 }) {
   const { chat, items } = snapshot;
-  const { status: gitStatus } = useChatGitStatus(chat);
+  const { status: gitStatus } = useChatGitStatus(open ? chat : null);
   const {
     open: openTabs,
     active: activeTabKey,
@@ -968,10 +968,10 @@ export const RightChatSidebar = memo(function RightChatSidebar({
     previewFromDrawer.current = drawerHost !== null;
     onPreview(file, opener);
   };
-  const plan = useMemo(() => (open ? runningPlan(items) : undefined), [
-    items,
-    open,
-  ]);
+  const plan = useMemo(
+    () => (open ? runningPlan(items) : undefined),
+    [items, open],
+  );
   const hasPlan = !!plan?.steps.length;
   const currentStep =
     plan?.steps.find((step) => step.status === "in_progress") ??

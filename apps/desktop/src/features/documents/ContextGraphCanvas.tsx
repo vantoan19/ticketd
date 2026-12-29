@@ -1,5 +1,13 @@
 import { DesktopIcon } from "@/components/ui/desktop-icon";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { useSteady } from "@/lib/steady";
 import {
   Background,
   BackgroundVariant,
@@ -136,7 +144,10 @@ const SIDES = ["top", "right", "bottom", "left"] as const;
  * on line 2. The card is a button, so the map is reachable by keyboard; React
  * Flow's node click selects it. Handles are plumbing.
  */
-function CardNode({ id, data }: NodeProps<Node<CardData>>) {
+const CardNode = memo(function CardNode({
+  id,
+  data,
+}: NodeProps<Node<CardData>>) {
   const digest = useTicketAgentDigest();
   const agents = liveTicketAgents(digest?.get(id));
   const requests = ticketAgentRequests(agents);
@@ -195,7 +206,7 @@ function CardNode({ id, data }: NodeProps<Node<CardData>>) {
       )}
     </>
   );
-}
+});
 export type WorkspaceIsland = {
   id: string;
   title: string;
@@ -208,7 +219,7 @@ export type WorkspaceIsland = {
   /** The cards inside it, which stay lit when the island is focused. */
   memberIds?: string[];
 };
-function IslandNode({
+const IslandNode = memo(function IslandNode({
   data,
 }: NodeProps<
   Node<{
@@ -238,9 +249,12 @@ function IslandNode({
       />
     </>
   );
-}
+});
 const NODE_TYPES = { card: CardNode, island: IslandNode };
 const EDGE_TYPES = { routed: RoutedEdge };
+const KIND_BY_LABEL = Object.fromEntries(
+  Object.entries(edgeLineLabels).map(([kind, label]) => [label, kind]),
+);
 
 export function ContextGraphCanvas({
   nodes,
@@ -319,18 +333,25 @@ export function ContextGraphCanvas({
     onPositionsRef.current = onPositions;
     onErrorRef.current = onError;
   }, [centerId, positions, onPositions, onError]);
-  const topology = JSON.stringify({
-    nodes: nodes.map((node) => node.id).sort(),
-    edges: edges
-      .map(({ source, target, label }) => ({
-        source,
-        target,
-        label: typeof label === "string" ? label : "",
-      }))
-      .sort((a, b) =>
-        `${a.source}:${a.target}`.localeCompare(`${b.source}:${b.target}`),
-      ),
-  });
+  const handleSelect = useSteady(onSelect);
+  const hasNodeMenu = Boolean(nodeMenu);
+  const openNodeMenu = useSteady((id: string) => nodeMenu?.(id) ?? null);
+  const topology = useMemo(
+    () =>
+      JSON.stringify({
+        nodes: nodes.map((node) => node.id).sort(),
+        edges: edges
+          .map(({ source, target, label }) => ({
+            source,
+            target,
+            label: typeof label === "string" ? label : "",
+          }))
+          .sort((a, b) =>
+            `${a.source}:${a.target}`.localeCompare(`${b.source}:${b.target}`),
+          ),
+      }),
+    [nodes, edges],
+  );
   const generation = useRef(0);
   useEffect(() => {
     if (islands) return;
@@ -609,22 +630,23 @@ export function ContextGraphCanvas({
   >({});
   // Cards cut by an edge count too: Fit at its legibility floor can clip a card
   // without hiding it, and the person should be told either way.
-  const notFullyShown = countNotFullyShown(
-    nodes.flatMap((node) => {
-      const at = positions[node.id];
-      return at
-        ? [
-            {
-              ...at,
-              width: sizes[node.id]?.width || CARD_WIDTH,
-              height: Math.max(CARD_HEIGHT, sizes[node.id]?.height ?? 0),
-            },
-          ]
-        : [];
-    }),
-    viewport,
-    size,
+  const notFullyShownCards = useMemo(
+    () =>
+      nodes.flatMap((node) => {
+        const at = positions[node.id];
+        return at
+          ? [
+              {
+                ...at,
+                width: sizes[node.id]?.width || CARD_WIDTH,
+                height: Math.max(CARD_HEIGHT, sizes[node.id]?.height ?? 0),
+              },
+            ]
+          : [];
+      }),
+    [nodes, positions, sizes],
   );
+  const notFullyShown = countNotFullyShown(notFullyShownCards, viewport, size);
   function rememberSizes(changes: NodeChange[]) {
     const seen = changes.flatMap((change) =>
       change.type === "dimensions" && change.dimensions
@@ -741,7 +763,7 @@ export function ContextGraphCanvas({
           title: island.title,
           caption: island.caption,
           icon: island.icon,
-          onSelect: () => onSelect(island.id),
+          onSelect: () => handleSelect(island.id),
         },
         selectable: false,
         zIndex: -1,
@@ -767,7 +789,7 @@ export function ContextGraphCanvas({
               status: node.status ?? "",
               selected: node.id === selected,
               availability: node.availability ?? "",
-              menu: nodeMenu && (() => nodeMenu(node.id)),
+              menu: hasNodeMenu ? () => openNodeMenu(node.id) : undefined,
               ...(node.variant && { variant: node.variant }),
             },
             ariaLabel: node.label,
@@ -790,16 +812,27 @@ export function ContextGraphCanvas({
           };
         }),
     ],
-    [nodes, positions, selected, sizes, islands, onSelect, lit, nodeMenu],
+    [
+      nodes,
+      positions,
+      selected,
+      sizes,
+      islands,
+      handleSelect,
+      lit,
+      hasNodeMenu,
+      openNodeMenu,
+    ],
   );
-  const kindByLabel = Object.fromEntries(
-    Object.entries(edgeLineLabels).map(([kind, label]) => [label, kind]),
-  );
-  const legend = legendItems(
-    edges.map((edge) => {
-      const kind = (edge.data as { kind?: string } | undefined)?.kind;
-      return kind ?? kindByLabel[String(edge.label ?? "")] ?? "";
-    }),
+  const legend = useMemo(
+    () =>
+      legendItems(
+        edges.map((edge) => {
+          const kind = (edge.data as { kind?: string } | undefined)?.kind;
+          return kind ?? KIND_BY_LABEL[String(edge.label ?? "")] ?? "";
+        }),
+      ),
+    [edges],
   );
   const showAll = () => {
     autoFitted.current = true;
@@ -871,7 +904,7 @@ export function ContextGraphCanvas({
           nodeTypes={NODE_TYPES}
           edgeTypes={EDGE_TYPES}
           onNodeClick={(_, node) => {
-            if (node.type !== "island") onSelect(node.id);
+            if (node.type !== "island") handleSelect(node.id);
           }}
           onInit={(value) => {
             instance.current = value;

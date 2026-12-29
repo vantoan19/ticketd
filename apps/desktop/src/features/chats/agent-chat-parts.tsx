@@ -76,7 +76,16 @@ export function useAgentChatParts(
   );
   const id = involved ? chat.id : null;
   const agents = useAgentRecords(involved);
-  const references = useMessageReferences(id, items.length);
+  const userMessageKey = useMemo(() => {
+    let key = "";
+    for (const item of items) {
+      if (item.kind === "user") {
+        key = key ? `${key},${item.id}` : item.id;
+      }
+    }
+    return key;
+  }, [items]);
+  const references = useMessageReferences(id, userMessageKey);
   const [advice, reload] = useAdvice(id, items.length);
   const rawPlaced = useMemo(
     () => (advice?.length ? placeAdvice(items, advice) : EMPTY_PLACED),

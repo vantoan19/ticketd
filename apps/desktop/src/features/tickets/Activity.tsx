@@ -23,10 +23,13 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import {
   Fragment,
+  memo,
+  useCallback,
   useContext,
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -34,6 +37,8 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { useSteady } from "@/lib/steady";
+import type { RecordClickOptions } from "@/features/tabs/record-tab-navigation";
 import { LazyMarkdownEditor } from "@/features/markdown/LazyMarkdownEditor";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
 import { chatSource } from "@/features/chats/quotes";
@@ -142,6 +147,7 @@ const editDraftSchema = z.object({
 const requestSchema = z.object({ payload: z.string(), id: z.string() });
 const drafts = new Map<string, Draft>();
 const noFeed: ActivityFeedEntry[] = [];
+const DRAFT_RECOVERY_DEBOUNCE_MS = 250;
 const activityViewKey = "ticketd:activity-view";
 type ActivityView = "all" | "updates";
 const activityViewChanged = "ticketd:activity-view-changed";
@@ -243,10 +249,7 @@ type ActivityProps = {
   projects: Project[];
   active: boolean;
   trashed: boolean;
-  select?: (
-    reference: string,
-    options?: import("@/features/tabs/record-tab-navigation").RecordClickOptions,
-  ) => void;
+  select?: (reference: string, options?: RecordClickOptions) => void;
   target?: { id: string; key: number } | null;
   plans?: Plan[];
 };
@@ -277,7 +280,6 @@ function RecoveredActivity({
   composeOnOpen = false,
   defaultView = "updates",
 }: ActivityProps) {
-  const editingHarness = useEditingHarness();
   const inTab = useInRecordTab();
   const recovery = useDraftRecovery();
   const targetId = target?.id;
@@ -330,11 +332,16 @@ function RecoveredActivity({
       ? targetId
       : null;
   const feed = activity.value ?? noFeed;
-  const notes = feed.flatMap((item) =>
-    item.type === "authored" ? [item.activity] : [],
+  const notes = useMemo(
+    () =>
+      feed.flatMap((item) => (item.type === "authored" ? [item.activity] : [])),
+    [feed],
   );
-  const history = (readHistory ? (all.value ?? noFeed) : feed).flatMap(
-    (item) => (item.type === "automatic" ? [item] : []),
+  const historyFeed = readHistory ? (all.value ?? noFeed) : feed;
+  const history = useMemo(
+    () =>
+      historyFeed.flatMap((item) => (item.type === "automatic" ? [item] : [])),
+    [historyFeed],
   );
   const loading =
     (activity.value === undefined && activity.failure === null) ||
@@ -349,6 +356,25 @@ function RecoveredActivity({
         : loadDraft(ticketId)),
   );
   const savedRef = useRef(saved);
+  const draftPutTimer = useRef<number | null>(null);
+  const draftDirty = useRef(false);
+  const flushDraftRecovery = useCallback(() => {
+    if (draftPutTimer.current !== null) {
+      window.clearTimeout(draftPutTimer.current);
+      draftPutTimer.current = null;
+    }
+    if (!draftDirty.current) return;
+    draftDirty.current = false;
+    if (!recovery.active) return;
+    const current = savedRef.current;
+    void recovery
+      .put(
+        recoveryOwner,
+        hasDraft(current) ? current : null,
+        [current.brief, current.details ?? ""].filter(Boolean),
+      )
+      .catch(() => {});
+  }, [recovery, recoveryOwner]);
   const [composing, setComposing] = useState(
     () => composeOnOpen || hasDraft(saved),
   );
@@ -359,13 +385,23 @@ function RecoveredActivity({
     savedRef.current = next;
     setSaved(next);
     if (recovery.active) {
-      void recovery
-        .put(
-          recoveryOwner,
-          hasDraft(next) ? next : null,
-          [next.brief, next.details ?? ""].filter(Boolean),
-        )
-        .catch(() => {});
+      if (!hasDraft(next)) {
+        if (draftPutTimer.current !== null) {
+          window.clearTimeout(draftPutTimer.current);
+          draftPutTimer.current = null;
+        }
+        draftDirty.current = false;
+        void recovery.put(recoveryOwner, null, []).catch(() => {});
+        return;
+      }
+      draftDirty.current = true;
+      if (draftPutTimer.current !== null) {
+        window.clearTimeout(draftPutTimer.current);
+      }
+      draftPutTimer.current = window.setTimeout(
+        flushDraftRecovery,
+        DRAFT_RECOVERY_DEBOUNCE_MS,
+      );
       return;
     }
     try {
@@ -388,9 +424,57 @@ function RecoveredActivity({
       );
     }
   }
+  const [edit, setEdit] = useState<{
+    id: string;
+    original: string;
+    content: string;
+  } | null>(() => recovery.read(`activity-edit:${ticketId}`, editDraftSchema));
+  const editRef = useRef(edit);
+  useLayoutEffect(() => {
+    editRef.current = edit;
+  }, [edit]);
+  const editPutTimer = useRef<number | null>(null);
+  const editDirty = useRef(false);
+  const flushEditRecovery = useCallback(() => {
+    if (editPutTimer.current !== null) {
+      window.clearTimeout(editPutTimer.current);
+      editPutTimer.current = null;
+    }
+    if (!editDirty.current) return;
+    editDirty.current = false;
+    const current = editRef.current;
+    void recovery
+      .put(
+        `activity-edit:${ticketId}`,
+        current,
+        current ? [current.content] : [],
+      )
+      .catch(() => {});
+  }, [recovery, ticketId]);
+  useEffect(() => {
+    if (edit === null) {
+      if (editPutTimer.current !== null) {
+        window.clearTimeout(editPutTimer.current);
+        editPutTimer.current = null;
+      }
+      editDirty.current = false;
+      void recovery.put(`activity-edit:${ticketId}`, null, []).catch(() => {});
+      return;
+    }
+    editDirty.current = true;
+    if (editPutTimer.current !== null) {
+      window.clearTimeout(editPutTimer.current);
+    }
+    editPutTimer.current = window.setTimeout(
+      flushEditRecovery,
+      DRAFT_RECOVERY_DEBOUNCE_MS,
+    );
+  }, [edit, flushEditRecovery, recovery, ticketId]);
   // Write the draft once more as the page goes away, so a quick quit keeps it.
   useEffect(() => {
     const flush = () => {
+      flushDraftRecovery();
+      flushEditRecovery();
       if (recovery.active) return;
       try {
         if (hasDraft(savedRef.current))
@@ -403,12 +487,16 @@ function RecoveredActivity({
       }
     };
     window.addEventListener("pagehide", flush);
+    window.addEventListener("ticketd:window-closing", flush);
     document.addEventListener("visibilitychange", flush);
     return () => {
       window.removeEventListener("pagehide", flush);
+      window.removeEventListener("ticketd:window-closing", flush);
       document.removeEventListener("visibilitychange", flush);
+      flushDraftRecovery();
+      flushEditRecovery();
     };
-  }, [ticketId, recovery]);
+  }, [ticketId, recovery, flushDraftRecovery, flushEditRecovery]);
   function clearDraft() {
     updateDraft({ brief: "", details: null, support: "", replyTo: undefined });
     if (recovery.active) {
@@ -482,16 +570,6 @@ function RecoveredActivity({
       current = false;
     };
   }, [active, support]);
-  const [edit, setEdit] = useState<{
-    id: string;
-    original: string;
-    content: string;
-  } | null>(() => recovery.read(`activity-edit:${ticketId}`, editDraftSchema));
-  useEffect(() => {
-    void recovery
-      .put(`activity-edit:${ticketId}`, edit, edit ? [edit.content] : [])
-      .catch(() => {});
-  }, [edit, recovery, ticketId]);
   const busy = useRef(false);
   function startDetails() {
     setDetails("");
@@ -542,6 +620,8 @@ function RecoveredActivity({
     else setError(null);
     let reported: Promise<void> | null = null;
     try {
+      flushDraftRecovery();
+      flushEditRecovery();
       await recovery.flush();
       if (edit) {
         const updated = await client.editActivity(
@@ -679,14 +759,17 @@ function RecoveredActivity({
   }
   // A note reached from elsewhere may be older than the loaded page. Add it to
   // the same chronological list, and replace it with the paged copy when loaded.
-  const availableNotes =
-    active &&
-    targetNote !== null &&
-    targetId !== undefined &&
-    targetNote.id === targetId &&
-    !notes.some((note) => note.id === targetId)
-      ? [...notes, targetNote]
-      : notes;
+  const availableNotes = useMemo(
+    () =>
+      active &&
+      targetNote !== null &&
+      targetId !== undefined &&
+      targetNote.id === targetId &&
+      !notes.some((note) => note.id === targetId)
+        ? [...notes, targetNote]
+        : notes,
+    [active, targetNote, targetId, notes],
+  );
   // Editing the stub reveals its full row, even when that row is off-page.
   const editedNote = useOpenTicket(
     "activityNote",
@@ -694,10 +777,14 @@ function RecoveredActivity({
       ? edit.id
       : undefined,
   );
-  const sortedNotes = [
-    ...availableNotes,
-    ...(editedNote.value ? [editedNote.value] : []),
-  ].sort((a, b) => b.reported_at.localeCompare(a.reported_at));
+  const editedNoteValue = editedNote.value;
+  const sortedNotes = useMemo(
+    () =>
+      [...availableNotes, ...(editedNoteValue ? [editedNoteValue] : [])].sort(
+        (a, b) => b.reported_at.localeCompare(a.reported_at),
+      ),
+    [availableNotes, editedNoteValue],
+  );
   const latest = sortedNotes[0];
   // An explicit update link or a saved edit must still reach the full row.
   const stub =
@@ -710,8 +797,10 @@ function RecoveredActivity({
       ? representedUpdate
       : null;
   const latestBadgeId = stub?.activity_id ?? latest?.id ?? latestNoteId;
-  const pagedStubNote = sortedNotes.find(
-    (note) => note.id === stub?.activity_id,
+  const stubActivityId = stub?.activity_id;
+  const pagedStubNote = useMemo(
+    () => sortedNotes.find((note) => note.id === stubActivityId),
+    [sortedNotes, stubActivityId],
   );
   const representedNote = useOpenTicket(
     "activityNote",
@@ -727,8 +816,11 @@ function RecoveredActivity({
     editedNote.failure ??
     representedNote.failure ??
     updateCount.failure;
-  const remaining = sortedNotes.filter((note) => note.id !== stub?.activity_id);
-  const recentNotes = remaining.slice(0, 3);
+  const remaining = useMemo(
+    () => sortedNotes.filter((note) => note.id !== stubActivityId),
+    [sortedNotes, stubActivityId],
+  );
+  const recentNotes = useMemo(() => remaining.slice(0, 3), [remaining]);
   const totalUpdates = updateCount.value ?? notes.length;
   const earlierCount = Math.max(
     0,
@@ -760,20 +852,32 @@ function RecoveredActivity({
     loadingMore,
     showMore,
   ]);
-  const displayedNotes =
-    view === "all"
-      ? remaining
-      : earlierOpen
+  const activeReplyTo = composing ? saved.replyTo : undefined;
+  const editId = edit?.id;
+  const displayedNotes = useMemo(
+    () =>
+      view === "all" || earlierOpen
         ? remaining
         : remaining.filter(
             (note) =>
               recentNotes.includes(note) ||
               note.id === targetId ||
-              (composing && note.id === saved.replyTo) ||
-              note.id === edit?.id,
-          );
-  const firstEarlierNote = displayedNotes.find(
-    (note) => !recentNotes.includes(note),
+              note.id === activeReplyTo ||
+              note.id === editId,
+          ),
+    [
+      view,
+      earlierOpen,
+      remaining,
+      recentNotes,
+      targetId,
+      activeReplyTo,
+      editId,
+    ],
+  );
+  const firstEarlierNote = useMemo(
+    () => displayedNotes.find((note) => !recentNotes.includes(note)),
+    [displayedNotes, recentNotes],
   );
   const detailIds = new Set(
     displayedNotes.flatMap((note) =>
@@ -827,81 +931,14 @@ function RecoveredActivity({
     window.setTimeout(() => element.classList.remove("ui-arrived"), 1600);
     revealedTarget.current = { id: targetId, key: targetKey };
   }, [active, targetId, targetKey, feed, targetNote]);
-  const chronological = [
-    ...(stub ? [{ type: "report" as const, timestamp: stub.reported_at }] : []),
-    ...displayedNotes.map((note) => ({
-      type: "note" as const,
-      timestamp: note.reported_at,
-      note,
-    })),
-    ...history.map((item) => ({
-      type: "history" as const,
-      timestamp: item.event.timestamp,
-      id: item.id,
-      entry: item.event,
-    })),
-  ]
-    .filter((item) => view === "all" || item.type !== "history")
-    .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
-  // Fold only adjacent recorded changes in the merged chronology. Authored
-  // updates are boundaries, even when changes share a kind or timestamp.
-  type Group = {
-    type: "history";
-    id: number;
-    timestamp: string;
-    changes: Entry[];
-  };
-  const entries = chronological.reduce<
-    (Exclude<(typeof chronological)[number], { type: "history" }> | Group)[]
-  >((rows, item) => {
-    if (item.type !== "history") rows.push(item);
-    else {
-      const previous = rows.at(-1);
-      if (previous?.type === "history") previous.changes.push(item.entry);
-      else
-        rows.push({
-          type: "history",
-          id: item.id,
-          timestamp: item.timestamp,
-          changes: [item.entry],
-        });
-    }
-    return rows;
-  }, []);
+  const hasTimelineEntries =
+    Boolean(stub) ||
+    displayedNotes.length > 0 ||
+    (view === "all" && history.length > 0);
   const waitingActivity = useWaitingDelay(
-    loading && entries.length === 0 && !stub,
+    loading && !hasTimelineEntries && !stub,
     ticketId,
   );
-  // Rows glide only when this changes, not on every keystroke in the composer.
-  const order = entries
-    .map((item) => {
-      if (item.type === "note") return `n${item.note.id}`;
-      if (item.type === "history") return `h${item.id}`;
-      return `r${stub?.activity_id}`;
-    })
-    .join();
-  // An update newer than the newest already shown arrives with motion: yours
-  // posted, or one an agent reports. The first list, older pages and a changed
-  // filter appear without it.
-  const newestEntry = entries[0]?.timestamp ?? null;
-  // shownThrough is the newest entry of the list before this one.
-  const [seenNewest, setSeenNewest] = useState<string | null>(null);
-  const [shownThrough, setShownThrough] = useState<string | null>(null);
-  if (newestEntry !== seenNewest) {
-    setSeenNewest(newestEntry);
-    setShownThrough(seenNewest);
-  }
-  const { entries: sources } = useSources();
-  const lookups = {
-    source: (id: string) => providerName(id, sources),
-    project: (id: string) =>
-      projects.find((project) => project.id === id)?.name,
-    plan: (id: string) => plans.find((plan) => plan.id === id)?.name,
-    fieldType: (id: string) =>
-      projects
-        .flatMap((project) => project.fields ?? [])
-        .find((f) => f.id === id)?.type,
-  };
   const hasText = hasVisibleText(draft);
   const postHintId = `post-hint-${ticketId}`;
   // ⌘↵ / Ctrl+Enter posts from anywhere in the frame (DB-10).
@@ -1054,74 +1091,35 @@ function RecoveredActivity({
       </div>
     </form>
   );
-  const updateActions = {
-    disabled: pending,
-    editing: Boolean(edit),
-    confirmingId: confirmDelete,
-    failure: deleteError,
-    onReply: reply,
-    onComment,
-    onEdit: (note: AuthoredActivity) => {
-      setEditError(null);
-      setEdit({ id: note.id, original: note.brief, content: note.brief });
-    },
-    onConfirm: (id: string, open: boolean) => {
-      if (open) setDeleteError(null);
-      setConfirmDelete(open ? id : null);
-    },
-    onDelete: (note: AuthoredActivity) => void remove(note),
-    focusReplied: () => {
-      if (!replied.current) return false;
-      replied.current = false;
-      setFocusUpdate((count) => count + 1);
-      return true;
-    },
-  };
-  const detailsFor = (
-    id: string | null | undefined,
-    presentation: "chip" | "strip" = "chip",
-  ) =>
-    id && (
-      <DetailsChip
-        info={detailDocuments[id]}
-        open={() => openDocument?.(id)}
-        presentation={presentation}
-      />
-    );
-  const earlier = view === "updates" && earlierCount > 0 && (
-    <SpineRow key="earlier" icon="History" data-earlier="">
-      <button
-        type="button"
-        className="ui-spine-action"
-        aria-expanded={earlierOpen}
-        onClick={() => setEarlierOpen(!earlierOpen)}
-      >
-        <span>
-          {earlierOpen ? "Hide" : "Show"}{" "}
-          {plural(earlierCount, "earlier update")}
-        </span>
-        <span className="ui-spine-chevron" data-open={earlierOpen || undefined}>
-          <DesktopIcon name="ChevronDown" size={14} />
-        </span>
-      </button>
-    </SpineRow>
+  const steadyReply = useSteady(reply);
+  const steadyComment = useSteady((activityId: string) =>
+    onComment?.(activityId),
   );
-  const firstEarlierIndex = entries.findIndex(
-    (entry) => entry.type === "note" && entry.note.id === firstEarlierNote?.id,
-  );
-  const earlierIndex =
-    firstEarlierIndex < 0 ? entries.length : firstEarlierIndex;
-  const firstNewIndex = entries.findIndex(
-    (entry) =>
-      entry.type === "note" &&
-      entry.note.id !== stub?.activity_id &&
-      isNewUpdate(entry.note, seenTime),
+  const steadyEdit = useSteady((note: AuthoredActivity) => {
+    setEditError(null);
+    setEdit({ id: note.id, original: note.brief, content: note.brief });
+  });
+  const steadyConfirm = useSteady((id: string, open: boolean) => {
+    if (open) setDeleteError(null);
+    setConfirmDelete(open ? id : null);
+  });
+  const steadyDelete = useSteady((note: AuthoredActivity) => void remove(note));
+  const steadyFocusReplied = useSteady(() => {
+    if (!replied.current) return false;
+    replied.current = false;
+    setFocusUpdate((count) => count + 1);
+    return true;
+  });
+  const steadyOpenDocument = useSteady((id: string) => openDocument?.(id));
+  const steadyToggleEarlier = useSteady(() => setEarlierOpen((open) => !open));
+  const steadySelect = useSteady((ref: string, options?: RecordClickOptions) =>
+    select?.(ref, options),
   );
   const replyRowId =
-    composing &&
-    (stub?.activity_id === saved.replyTo ||
-      displayedNotes.some((note) => note.id === saved.replyTo))
-      ? saved.replyTo
+    activeReplyTo &&
+    (stub?.activity_id === activeReplyTo ||
+      displayedNotes.some((note) => note.id === activeReplyTo))
+      ? activeReplyTo
       : undefined;
 
   const composer = !trashed && (
@@ -1276,6 +1274,421 @@ function RecoveredActivity({
       </form>
     </Card>
   );
+  const editedDisplayedNote = edit
+    ? displayedNotes.find((note) => note.id === edit.id)
+    : undefined;
+  const editFormNode =
+    edit && editedDisplayedNote
+      ? editForm(edit, editedDisplayedNote.brief)
+      : null;
+  return (
+    <ActivityScrollSection
+      ref={section}
+      active={active}
+      reportId={stub?.activity_id}
+      view={view}
+      earlierOpen={earlierOpen}
+      targetKey={targetKey}
+    >
+      <SectionHeader
+        level={2}
+        title="Activity"
+        variant="compact"
+        // The read gives no total, so while more is waiting the count only
+        // says how many updates are loaded so far.
+        count={
+          totalUpdates
+            ? `${totalUpdates}${activity.more && updateCount.value === undefined ? "+" : ""}`
+            : undefined
+        }
+        actions={
+          (loading || notes.length > 0 || history.length > 0) && (
+            <SegmentedControl
+              aria-label="Show activity"
+              variant="section"
+              value={view}
+              onValueChange={chooseActivityView}
+              options={[
+                { value: "updates", label: "Updates" },
+                { value: "all", label: "All" },
+              ]}
+            />
+          )
+        }
+      />
+      {targetMissing === targetId && targetId !== undefined && (
+        <Alert size="compact">
+          <AlertDescription>
+            This update is no longer available.
+          </AlertDescription>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              // The update is gone: the notice has been read, and the refresh
+              // looks for what else changed.
+              setLeftTargetKey(targetKey);
+              void changed();
+            }}
+          >
+            Refresh updates
+          </Button>
+        </Alert>
+      )}
+      {!composing && error ? (
+        <FailureAlert size="compact" failure={error} />
+      ) : (
+        loadError && (
+          <FailureAlert
+            size="compact"
+            failure={loadError}
+            onRetry={() => {
+              if (activity.failure) activity.retry();
+              if (readHistory && all.failure) all.retry();
+              if (note.failure) note.retry();
+              if (editedNote.failure) editedNote.retry();
+              if (representedNote.failure) representedNote.retry();
+              if (updateCount.failure) updateCount.retry();
+            }}
+          />
+        )
+      )}
+      {!replyRowId && composer}
+      {edit &&
+        !editedDisplayedNote &&
+        // A recovered edit of an update not on this page is never lost.
+        editForm(edit, edit.original)}
+      {loading && !hasTimelineEntries && !stub ? (
+        waitingActivity && (
+          <p className="activity-muted" role="status">
+            Loading activity…
+          </p>
+        )
+      ) : !hasTimelineEntries && !stub && !error && !loadError ? (
+        // The filter can hide the history alone: say what is really empty (DB-21).
+        view === "updates" && history.length > 0 ? (
+          <EmptyState
+            size="inline"
+            plain
+            description="No updates yet."
+            action={
+              <Button
+                variant="link"
+                size="inline"
+                onClick={() => chooseActivityView("all")}
+              >
+                Show all activity
+              </Button>
+            }
+          />
+        ) : (
+          <EmptyState
+            size="inline"
+            plain
+            description="No updates or recorded changes yet."
+          />
+        )
+      ) : (
+        <ActivityTimeline
+          reference={reference}
+          ticketId={ticketId}
+          active={active}
+          trashed={trashed}
+          inTab={inTab}
+          revision={revision}
+          view={view}
+          earlierOpen={earlierOpen}
+          earlierCount={earlierCount}
+          seenTime={seenTime}
+          targetId={targetId}
+          targetNote={targetNote}
+          stub={stub}
+          stubNote={stubNote}
+          latestBadgeId={latestBadgeId}
+          displayedNotes={displayedNotes}
+          firstEarlierNote={firstEarlierNote}
+          history={history}
+          detailDocuments={detailDocuments}
+          projects={projects}
+          plans={plans}
+          pending={pending}
+          confirmDelete={confirmDelete}
+          deleteError={deleteError}
+          editingNoteId={edit?.id ?? null}
+          editFormNode={editFormNode}
+          replyRowId={replyRowId}
+          replyComposer={replyRowId ? composer : null}
+          onReply={steadyReply}
+          onComment={onComment ? steadyComment : undefined}
+          onEdit={steadyEdit}
+          onConfirm={steadyConfirm}
+          onDelete={steadyDelete}
+          focusReplied={steadyFocusReplied}
+          onOpenDocument={steadyOpenDocument}
+          onToggleEarlier={steadyToggleEarlier}
+          select={select ? steadySelect : undefined}
+        />
+      )}
+      {view === "updates" && earlierOpen && moreEarlier && !failedMore && (
+        <p className="activity-muted" role="status">
+          Loading earlier updates…
+        </p>
+      )}
+      {view === "all" && activity.more && (
+        <Pager
+          noun="activity"
+          loading={pending || activity.loadingMore}
+          onMore={activity.showMore}
+        />
+      )}
+    </ActivityScrollSection>
+  );
+}
+
+type HistoryFeedItem = Extract<ActivityFeedEntry, { type: "automatic" }>;
+type TimelineGroup = {
+  type: "history";
+  id: number;
+  timestamp: string;
+  changes: Entry[];
+};
+
+const ActivityTimeline = memo(function ActivityTimeline({
+  reference,
+  ticketId,
+  active,
+  trashed,
+  inTab,
+  revision,
+  view,
+  earlierOpen,
+  earlierCount,
+  seenTime,
+  targetId,
+  targetNote,
+  stub,
+  stubNote,
+  latestBadgeId,
+  displayedNotes,
+  firstEarlierNote,
+  history,
+  detailDocuments,
+  projects,
+  plans,
+  pending,
+  confirmDelete,
+  deleteError,
+  editingNoteId,
+  editFormNode,
+  replyRowId,
+  replyComposer,
+  onReply,
+  onComment,
+  onEdit,
+  onConfirm,
+  onDelete,
+  focusReplied,
+  onOpenDocument,
+  onToggleEarlier,
+  select,
+}: {
+  reference: string;
+  ticketId: string;
+  active: boolean;
+  trashed: boolean;
+  inTab: boolean;
+  revision: number;
+  view: ActivityView;
+  earlierOpen: boolean;
+  earlierCount: number;
+  seenTime: number | null;
+  targetId: string | undefined;
+  targetNote: AuthoredActivity | null;
+  stub: LatestUpdate | null;
+  stubNote: AuthoredActivity | null | undefined;
+  latestBadgeId: string | undefined;
+  displayedNotes: readonly AuthoredActivity[];
+  firstEarlierNote: AuthoredActivity | undefined;
+  history: readonly HistoryFeedItem[];
+  detailDocuments: Record<
+    string,
+    { heading: string; trashed: boolean; attached: boolean }
+  >;
+  projects: Project[];
+  plans: Plan[];
+  pending: boolean;
+  confirmDelete: string | null;
+  deleteError: FailureDescription | null;
+  editingNoteId: string | null;
+  editFormNode: ReactNode;
+  replyRowId: string | undefined;
+  replyComposer: ReactNode;
+  onReply: ReplyToUpdate;
+  onComment: ((activityId: string) => void) | undefined;
+  onEdit: (note: AuthoredActivity) => void;
+  onConfirm: (id: string, open: boolean) => void;
+  onDelete: (note: AuthoredActivity) => void;
+  focusReplied: () => boolean;
+  onOpenDocument: (id: string) => void;
+  onToggleEarlier: () => void;
+  select:
+    ((reference: string, options?: RecordClickOptions) => void) | undefined;
+}) {
+  const editingHarness = useEditingHarness();
+  const { entries: sources } = useSources();
+
+  const entries = useMemo(() => {
+    const chronological = [
+      ...(stub
+        ? [{ type: "report" as const, timestamp: stub.reported_at }]
+        : []),
+      ...displayedNotes.map((note) => ({
+        type: "note" as const,
+        timestamp: note.reported_at,
+        note,
+      })),
+      ...(view === "all"
+        ? history.map((item) => ({
+            type: "history" as const,
+            timestamp: item.event.timestamp,
+            id: item.id,
+            entry: item.event,
+          }))
+        : []),
+    ].sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+
+    // Fold only adjacent recorded changes in the merged chronology. Authored
+    // updates are boundaries, even when changes share a kind or timestamp.
+    return chronological.reduce<
+      (
+        | Exclude<(typeof chronological)[number], { type: "history" }>
+        | TimelineGroup
+      )[]
+    >((rows, item) => {
+      if (item.type !== "history") rows.push(item);
+      else {
+        const previous = rows.at(-1);
+        if (previous?.type === "history") previous.changes.push(item.entry);
+        else
+          rows.push({
+            type: "history",
+            id: item.id,
+            timestamp: item.timestamp,
+            changes: [item.entry],
+          });
+      }
+      return rows;
+    }, []);
+  }, [stub, displayedNotes, history, view]);
+
+  // Rows glide only when this changes, not on every keystroke in the composer.
+  const stubActivityId = stub?.activity_id;
+  const order = useMemo(
+    () =>
+      entries
+        .map((item) => {
+          if (item.type === "note") return `n${item.note.id}`;
+          if (item.type === "history") return `h${item.id}`;
+          return `r${stubActivityId}`;
+        })
+        .join(),
+    [entries, stubActivityId],
+  );
+
+  // An update newer than the newest already shown arrives with motion: yours
+  // posted, or one an agent reports. The first list, older pages and a changed
+  // filter appear without it.
+  const newestEntry = entries[0]?.timestamp ?? null;
+  // shownThrough is the newest entry of the list before this one.
+  const [seenNewest, setSeenNewest] = useState<string | null>(null);
+  const [shownThrough, setShownThrough] = useState<string | null>(null);
+  if (newestEntry !== seenNewest) {
+    setSeenNewest(newestEntry);
+    setShownThrough(seenNewest);
+  }
+
+  const lookups = useMemo(
+    () => ({
+      source: (id: string) => providerName(id, sources),
+      project: (id: string) =>
+        projects.find((project) => project.id === id)?.name,
+      plan: (id: string) => plans.find((plan) => plan.id === id)?.name,
+      fieldType: (id: string) =>
+        projects
+          .flatMap((project) => project.fields ?? [])
+          .find((f) => f.id === id)?.type,
+    }),
+    [sources, projects, plans],
+  );
+
+  const days = useMemo(
+    () =>
+      view === "updates" && earlierOpen
+        ? dayHeadings(
+            entries.flatMap((entry) =>
+              entry.type === "note" ? [entry.note] : [],
+            ),
+          )
+        : undefined,
+    [view, earlierOpen, entries],
+  );
+
+  const updateActions = {
+    disabled: pending,
+    editing: editingNoteId !== null,
+    confirmingId: confirmDelete,
+    failure: deleteError,
+    onReply,
+    onComment,
+    onEdit,
+    onConfirm,
+    onDelete,
+    focusReplied,
+  };
+
+  const detailsFor = (
+    id: string | null | undefined,
+    presentation: "chip" | "strip" = "chip",
+  ) =>
+    id && (
+      <DetailsChip
+        info={detailDocuments[id]}
+        open={() => onOpenDocument(id)}
+        presentation={presentation}
+      />
+    );
+
+  const earlier = view === "updates" && earlierCount > 0 && (
+    <SpineRow key="earlier" icon="History" data-earlier="">
+      <button
+        type="button"
+        className="ui-spine-action"
+        aria-expanded={earlierOpen}
+        onClick={onToggleEarlier}
+      >
+        <span>
+          {earlierOpen ? "Hide" : "Show"}{" "}
+          {plural(earlierCount, "earlier update")}
+        </span>
+        <span className="ui-spine-chevron" data-open={earlierOpen || undefined}>
+          <DesktopIcon name="ChevronDown" size={14} />
+        </span>
+      </button>
+    </SpineRow>
+  );
+
+  const firstEarlierIndex = entries.findIndex(
+    (entry) => entry.type === "note" && entry.note.id === firstEarlierNote?.id,
+  );
+  const earlierIndex =
+    firstEarlierIndex < 0 ? entries.length : firstEarlierIndex;
+  const firstNewIndex = entries.findIndex(
+    (entry) =>
+      entry.type === "note" &&
+      entry.note.id !== stub?.activity_id &&
+      isNewUpdate(entry.note, seenTime),
+  );
+
   const stubAuthor =
     stub &&
     (updateAuthor(stub) ??
@@ -1302,18 +1715,11 @@ function RecoveredActivity({
         }}
       />
       {replyRowId === stub.activity_id && (
-        <li className="activity-spine-reply">{composer}</li>
+        <li className="activity-spine-reply">{replyComposer}</li>
       )}
     </Fragment>
   );
-  const days =
-    view === "updates" && earlierOpen
-      ? dayHeadings(
-          entries.flatMap((entry) =>
-            entry.type === "note" ? [entry.note] : [],
-          ),
-        )
-      : undefined;
+
   const rows = entries.map((item, index) => {
     if (item.type === "report") return stubNode;
     if (item.type === "note") {
@@ -1347,11 +1753,11 @@ function RecoveredActivity({
           )}
           <ContextMenuTarget
             label="Update actions"
-            disabled={trashed || edit?.id === item.note.id || pending}
+            disabled={trashed || editingNoteId === item.note.id || pending}
             menu={() => (
               <UpdateRows
                 note={item.note}
-                editing={Boolean(edit)}
+                editing={editingNoteId !== null}
                 onReply={updateActions.onReply}
                 onComment={updateActions.onComment}
                 onEdit={updateActions.onEdit}
@@ -1466,7 +1872,7 @@ function RecoveredActivity({
               }
               actions={
                 !trashed &&
-                edit?.id !== item.note.id && (
+                editingNoteId !== item.note.id && (
                   <UpdateActions
                     {...updateActions}
                     note={item.note}
@@ -1475,9 +1881,9 @@ function RecoveredActivity({
                 )
               }
             >
-              {edit?.id === item.note.id ? (
+              {editingNoteId === item.note.id ? (
                 // Edit in place: the row's body becomes the editor (DB-08).
-                editForm(edit, item.note.brief)
+                editFormNode
               ) : (
                 <div
                   {...chatSource(
@@ -1507,7 +1913,7 @@ function RecoveredActivity({
                 </div>
               )}
               {detailsFor(item.note.supporting_document_id, "strip")}
-              {replyRowId === item.note.id && composer}
+              {replyRowId === item.note.id && replyComposer}
             </CommentRow>
           </ContextMenuTarget>
         </Fragment>
@@ -1523,9 +1929,9 @@ function RecoveredActivity({
         summary={changeSummary(item.changes)}
         time={<Time value={item.timestamp} format="compact" />}
       >
-        {item.changes.map((entry, index) => (
+        {item.changes.map((entry, entryIndex) => (
           <EventRow
-            key={index}
+            key={entryIndex}
             icon={historyIcon(entry.kind, entry.to_value)}
             time={<Time value={entry.timestamp} format="compact" />}
             meta={
@@ -1556,140 +1962,15 @@ function RecoveredActivity({
       </EventGroup>
     );
   });
+
+  if (rows.length === 0 && !earlier) return null;
   return (
-    <ActivityScrollSection
-      ref={section}
-      active={active}
-      reportId={stub?.activity_id}
-      view={view}
-      earlierOpen={earlierOpen}
-      targetKey={targetKey}
-    >
-      <SectionHeader
-        level={2}
-        title="Activity"
-        variant="compact"
-        // The read gives no total, so while more is waiting the count only
-        // says how many updates are loaded so far.
-        count={
-          totalUpdates
-            ? `${totalUpdates}${activity.more && updateCount.value === undefined ? "+" : ""}`
-            : undefined
-        }
-        actions={
-          (loading || notes.length > 0 || history.length > 0) && (
-            <SegmentedControl
-              aria-label="Show activity"
-              variant="section"
-              value={view}
-              onValueChange={chooseActivityView}
-              options={[
-                { value: "updates", label: "Updates" },
-                { value: "all", label: "All" },
-              ]}
-            />
-          )
-        }
-      />
-      {targetMissing === targetId && targetId !== undefined && (
-        <Alert size="compact">
-          <AlertDescription>
-            This update is no longer available.
-          </AlertDescription>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              // The update is gone: the notice has been read, and the refresh
-              // looks for what else changed.
-              setLeftTargetKey(targetKey);
-              void changed();
-            }}
-          >
-            Refresh updates
-          </Button>
-        </Alert>
-      )}
-      {!composing && error ? (
-        <FailureAlert size="compact" failure={error} />
-      ) : (
-        loadError && (
-          <FailureAlert
-            size="compact"
-            failure={loadError}
-            onRetry={() => {
-              if (activity.failure) activity.retry();
-              if (readHistory && all.failure) all.retry();
-              if (note.failure) note.retry();
-              if (editedNote.failure) editedNote.retry();
-              if (representedNote.failure) representedNote.retry();
-              if (updateCount.failure) updateCount.retry();
-            }}
-          />
-        )
-      )}
-      {!replyRowId && composer}
-      {edit &&
-        !displayedNotes.some((note) => note.id === edit.id) &&
-        // A recovered edit of an update not on this page is never lost.
-        editForm(edit, edit.original)}
-      {loading && entries.length === 0 && !stub ? (
-        waitingActivity && (
-          <p className="activity-muted" role="status">
-            Loading activity…
-          </p>
-        )
-      ) : entries.length === 0 && !stub && !error && !loadError ? (
-        // The filter can hide the history alone: say what is really empty (DB-21).
-        view === "updates" && history.length > 0 ? (
-          <EmptyState
-            size="inline"
-            plain
-            description="No updates yet."
-            action={
-              <Button
-                variant="link"
-                size="inline"
-                onClick={() => chooseActivityView("all")}
-              >
-                Show all activity
-              </Button>
-            }
-          />
-        ) : (
-          <EmptyState
-            size="inline"
-            plain
-            description="No updates or recorded changes yet."
-          />
-        )
-      ) : (
-        (rows.length > 0 || earlier) && (
-          <Timeline variant="spine" aria-label="Activity timeline">
-            {/* Keep a linked update mounted when it moves past the Earlier divider. */}
-            {[
-              ...rows.slice(0, earlierIndex),
-              earlier,
-              ...rows.slice(earlierIndex),
-            ]}
-          </Timeline>
-        )
-      )}
-      {view === "updates" && earlierOpen && moreEarlier && !failedMore && (
-        <p className="activity-muted" role="status">
-          Loading earlier updates…
-        </p>
-      )}
-      {view === "all" && activity.more && (
-        <Pager
-          noun="activity"
-          loading={pending || activity.loadingMore}
-          onMore={activity.showMore}
-        />
-      )}
-    </ActivityScrollSection>
+    <Timeline variant="spine" aria-label="Activity timeline">
+      {/* Keep a linked update mounted when it moves past the Earlier divider. */}
+      {[...rows.slice(0, earlierIndex), earlier, ...rows.slice(earlierIndex)]}
+    </Timeline>
   );
-}
+});
 
 /** An update's text, clamped; three pictures or more also fold into a grid. */
 function UpdateBody({

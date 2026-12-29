@@ -5,7 +5,7 @@ import {
   type ChatOverview,
   type OpenRequest,
   type Stopping,
-} from "@/features/chats/client";
+} from "@/features/chats/client-core";
 import { keepUnchanged } from "@/lib/workspace-reads";
 import {
   ChatFeatureContext,

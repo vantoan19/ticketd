@@ -85,6 +85,8 @@ type InboxTarget = { reference: string; id: string; key: number };
 
 /** Hidden pages kept besides the selected one; any page holding a draft is kept too. */
 const RECENT_PAGES = 3;
+const ACTIVE_TITLE_SELECTOR =
+  ".detail-content:not([hidden], [data-leaving]) .editor-title, .detail-content:not([hidden], [data-leaving]) .detail-title";
 
 /** Two ways to arrive at a note (the Inbox, a backlink); the later one wins. */
 function newest(
@@ -309,6 +311,7 @@ export function TicketDetails({
     return attachQuietScroll(scrollerNode);
   }, [scrollerNode]);
   const place = useContext(ReadingPlaceContext);
+  const titleBottomRef = useRef(0);
   const narrow = useNarrowPane(pane, RECORD_INSPECTOR_MIN_WIDTH, true);
   const [discussionColumn, setDiscussionColumn] =
     useState<HTMLDivElement | null>(null);
@@ -412,6 +415,56 @@ export function TicketDetails({
   // session and the triage card sit above the pages and read it from here.
   const record = useTicket(selected);
   const ticket = record.value ?? undefined;
+  const ticketId = ticket?.id;
+  const ticketTitle = ticket?.title;
+  useLayoutEffect(() => {
+    void ticketId;
+    void ticketTitle;
+    if (!scrollerNode || !selected || hidden || leaving) {
+      titleBottomRef.current = 0;
+      return;
+    }
+    let observedTitle: HTMLElement | null = null;
+    let resizeObserver: ResizeObserver | null = null;
+    let mutationObserver: MutationObserver | null = null;
+    const measure = () => {
+      const title = scrollerNode.querySelector<HTMLElement>(
+        ACTIVE_TITLE_SELECTOR,
+      );
+      if (title !== observedTitle) {
+        if (observedTitle) resizeObserver?.unobserve(observedTitle);
+        observedTitle = title;
+        if (observedTitle) resizeObserver?.observe(observedTitle);
+      }
+      titleBottomRef.current = title
+        ? title.getBoundingClientRect().bottom -
+          scrollerNode.getBoundingClientRect().top +
+          scrollerNode.scrollTop
+        : 0;
+      if (observedTitle && mutationObserver) {
+        mutationObserver.disconnect();
+        mutationObserver = null;
+      }
+    };
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(measure);
+      resizeObserver.observe(scrollerNode);
+    }
+    measure();
+    if (!observedTitle && typeof MutationObserver !== "undefined") {
+      mutationObserver = new MutationObserver(measure);
+      mutationObserver.observe(scrollerNode, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["hidden", "data-leaving"],
+      });
+    }
+    return () => {
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
+    };
+  }, [selected, scrollerNode, ticketId, ticketTitle, hidden, leaving]);
   useMentionReadiness({
     selected,
     mention,
@@ -512,20 +565,14 @@ export function TicketDetails({
                       ref={setScroller}
                       className="detail-scroll q-scroll"
                       onScroll={(event) => {
-                        const scroller = event.currentTarget;
-                        const title = scroller.querySelector<HTMLElement>(
-                          ".detail-content:not([hidden], [data-leaving]) .editor-title, .detail-content:not([hidden], [data-leaving]) .detail-title",
-                        );
-                        const titleBottom = title
-                          ? title.getBoundingClientRect().bottom -
-                            scroller.getBoundingClientRect().top +
-                            scroller.scrollTop
-                          : 0;
+                        const target = event.currentTarget;
                         setScrolledReference(
-                          scroller.scrollTop > titleBottom ? selected : null,
+                          target.scrollTop > titleBottomRef.current
+                            ? selected
+                            : null,
                         );
                         if (selected)
-                          place?.remember(selected, scroller.scrollTop);
+                          place?.remember(selected, target.scrollTop);
                       }}
                     >
                       {agentLoading && (

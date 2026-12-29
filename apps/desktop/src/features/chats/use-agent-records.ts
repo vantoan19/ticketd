@@ -3,7 +3,7 @@
  * failed read leaves that part out: the Chat works without it. A Chat with no
  * saved Agent asks for none of them.
  */
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { agentsClient, type Agent } from "@/features/agents/client";
 import { adviceClient, type Advice } from "@/lib/api/advice";
 import { changes } from "@/lib/api/discussion-changes";
@@ -14,17 +14,18 @@ import {
   type MessageReferences,
 } from "@/lib/api/agent-work";
 import { useWorkspaceChange } from "@/lib/workspace-change";
+import { keepUnchanged } from "@/lib/workspace-reads";
 
 /** `load` is read again when `key` or the Workspace changes; `null` reads nothing. */
 function useQuietRead<T>(key: string | null, load: () => Promise<T>) {
   const change = useWorkspaceChange();
-  const [read, setRead] = useState<{ key: string; value: T }>();
+  const [read, setRead] = useState<{ value: T }>();
   const [version, setVersion] = useState(0);
   useEffect(() => {
     if (key === null) return;
     let current = true;
     load().then(
-      (value) => current && setRead({ key, value }),
+      (value) => current && setRead((last) => keepUnchanged(last, { value })),
       () => {},
     );
     return () => {
@@ -33,24 +34,27 @@ function useQuietRead<T>(key: string | null, load: () => Promise<T>) {
     // `load` is named by `key`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, change, version]);
+  const reload = useCallback(() => setVersion((current) => current + 1), []);
   // The last answer stays while a newer one is on its way.
   const value = key === null ? undefined : read?.value;
-  return [value, () => setVersion((current) => current + 1)] as const;
+  return [value, reload] as const;
 }
 
 export function useAgentRecords(
   enabled: boolean,
 ): ReadonlyMap<string, Agent> | undefined {
-  const [agents] = useQuietRead(enabled ? "agents" : null, async () => {
-    const list = await agentsClient.list();
-    return new Map(list.map((agent) => [agent.id, agent]));
-  });
-  return agents;
+  const [list] = useQuietRead(enabled ? "agents" : null, () =>
+    agentsClient.list(),
+  );
+  return useMemo(
+    () => (list ? new Map(list.map((agent) => [agent.id, agent])) : undefined),
+    [list],
+  );
 }
 
 export function useMessageReferences(
   chatId: string | null,
-  messages: number,
+  messages: string | number,
 ): MessageReferences[] | undefined {
   return useQuietRead(chatId && `${chatId}:${messages}`, () =>
     agentWork.references(chatId ?? ""),

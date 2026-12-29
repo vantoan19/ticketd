@@ -1,6 +1,7 @@
 import { useContext, type ReactNode } from "react";
 import { ArtifactNavigation } from "@/features/documents/navigation";
 import { artifactOrganize } from "@/lib/api/artifact-organize";
+import { useSteady } from "@/lib/steady";
 import {
   ArtifactChat,
   ArtifactTabOpener,
@@ -39,11 +40,12 @@ export function ArtifactTabLinks({
       outer?.(uri);
     }
   }
+  const followLink = useSteady((uri: string) => void follow(uri));
   // The same tree with and without tabs, so what is below keeps its state.
   return (
     <ArtifactTabOpener value={onOpen}>
       <ArtifactChat value={chatId}>
-        <ArtifactNavigation value={onOpen ? (uri) => void follow(uri) : outer}>
+        <ArtifactNavigation value={onOpen ? followLink : outer}>
           {children}
         </ArtifactNavigation>
       </ArtifactChat>

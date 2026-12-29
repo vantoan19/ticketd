@@ -1,6 +1,7 @@
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import "@/features/chats/chats.css";
 import {
+  memo,
   Suspense,
   useContext,
   useCallback,
@@ -148,7 +149,7 @@ function diskPathForTab(tab: OwnerTab, folder?: string): string | undefined {
  * output, background task logs, interactive Terminals, and an optional
  * beside-Chat ticket tab.
  */
-export function ChatTabsPanel({
+export const ChatTabsPanel = memo(function ChatTabsPanel({
   open,
   snapshot,
   store,
@@ -354,7 +355,16 @@ export function ChatTabsPanel({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, expanded, activeKey, besideReference]);
 
+  const activeFileTab =
+    activeKey && activeKey !== TICKET_TAB_KEY
+      ? (tabState.open.find((tab) => tab.key === activeKey) ?? tabState.open[0])
+      : undefined;
+
+  const showGitInspector =
+    open && activeKey !== TICKET_TAB_KEY && activeFileTab?.kind === "diff";
+
   const gitRefreshToken = useMemo(() => {
+    if (!showGitInspector) return "";
     const { files } = conversationFiles(snapshot.items, false);
     return [
       snapshot.items.length,
@@ -364,12 +374,7 @@ export function ChatTabsPanel({
           `${reportId}:${file.open_path}:${file.added_lines ?? ""}:${file.removed_lines ?? ""}`,
       ),
     ].join("|");
-  }, [snapshot.items, chat.activity]);
-
-  const activeFileTab =
-    activeKey && activeKey !== TICKET_TAB_KEY
-      ? (tabState.open.find((tab) => tab.key === activeKey) ?? tabState.open[0])
-      : undefined;
+  }, [showGitInspector, snapshot.items, chat.activity]);
 
   const saveCurrentScroll = useCallback(() => {
     if (!activeKey || !stageRef.current) return;
@@ -540,7 +545,7 @@ export function ChatTabsPanel({
           data-chat-file-preview=""
           onScrollCapture={saveCurrentScroll}
         >
-          {activeKey !== TICKET_TAB_KEY && activeFileTab?.kind === "diff" && (
+          {showGitInspector && (
             <ChatGitInspectorBar chat={chat} refreshToken={gitRefreshToken} />
           )}
           {activeKey === TICKET_TAB_KEY && besideTicket && (
@@ -663,4 +668,4 @@ export function ChatTabsPanel({
       </TabsPanel>
     </TooltipLayer>
   );
-}
+});

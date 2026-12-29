@@ -237,6 +237,7 @@ const noop = () => {};
 const EMPTY_TRANSCRIPT_REQUESTS: readonly TranscriptItem[] = [];
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 const EMPTY_QUEUE: ChatState["queue"] = [];
+const EMPTY_ARRIVAL_KEYS: readonly string[] = [];
 
 const DELIVERY_CAPTION = {
   // Saved here is not the same as received there.
@@ -3040,27 +3041,49 @@ export function Transcript({
   );
   // Every chat change brings new arrays; the value moves only when the links
   // read differently, so the rows reading them are not drawn again.
-  const linksKey = JSON.stringify({
-    links: chat.links,
-    trashed: chat.trashed_links,
-  });
+  const linksKey = useMemo(
+    () =>
+      JSON.stringify({
+        links: chat.links,
+        trashed: chat.trashed_links,
+      }),
+    [chat.links, chat.trashed_links],
+  );
   const sentLinks = useMemo(
     () => JSON.parse(linksKey) as { links: LinkedRecord[]; trashed: string[] },
     [linksKey],
   );
   const visible = useContext(ChatPresentationVisible);
+  const lastPart = parts.at(-1);
+  const lastPartKey =
+    lastPart?.kind === "turn"
+      ? `${lastPart.turn.key}:${lastPart.turn.rows.length}:${lastPart.turn.rows.at(-1)?.key ?? ""}:${lastPart.turn.final?.id ?? ""}`
+      : lastPart?.kind === "item"
+        ? lastPart.item.id
+        : (lastPart?.key ?? "");
+  const arrivalsSignature = `${chat.id}|${items.length}|${items[0]?.id ?? ""}|${items.at(-1)?.id ?? ""}|${parts.length}|${lastPartKey}`;
+  const [seenArrivalsSignature, setSeenArrivalsSignature] = useState<
+    string | null
+  >(null);
+  const arrivalsChanged = seenArrivalsSignature !== arrivalsSignature;
+  if (arrivalsChanged) {
+    setSeenArrivalsSignature(arrivalsSignature);
+  }
+  const arrivalKeys = arrivalsChanged
+    ? parts.flatMap((part) =>
+        part.kind === "turn"
+          ? [
+              ...part.turn.rows.map((row) => row.key),
+              ...(part.turn.final ? [part.turn.final.id] : []),
+            ]
+          : part.kind === "item"
+            ? [part.item.id]
+            : [],
+      )
+    : EMPTY_ARRIVAL_KEYS;
   const arrivals = useArrivals(
     chat.id,
-    parts.flatMap((part) =>
-      part.kind === "turn"
-        ? [
-            ...part.turn.rows.map((row) => row.key),
-            ...(part.turn.final ? [part.turn.final.id] : []),
-          ]
-        : part.kind === "item"
-          ? [part.item.id]
-          : [],
-    ),
+    arrivalKeys,
     chat.catching_up || !visible,
   );
   // Only sub-agents run after the reply: the strip is the live signal, not a working line.
@@ -3079,7 +3102,10 @@ export function Transcript({
     steering,
     editable_message_ids: editableList,
   } = chat;
-  const queueKey = queue.length > 0 ? JSON.stringify(queue) : "";
+  const queueKey = useMemo(
+    () => (queue.length > 0 ? JSON.stringify(queue) : ""),
+    [queue],
+  );
   const stableQueue = useMemo(
     () =>
       queueKey ? (JSON.parse(queueKey) as ChatState["queue"]) : EMPTY_QUEUE,
