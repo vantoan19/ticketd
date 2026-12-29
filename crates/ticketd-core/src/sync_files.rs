@@ -5104,6 +5104,9 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             );
         assert_ne!(format_20, format_19);
         let format_21 = format_20.replace(
+            "project: name archived workflow_guide\n",
+            "project: name archived workflow_guide status_source\n",
+        ).replace(
             "project_status: project name status_kind color position default trashed\n",
             "project_status: project name status_kind color position default trashed workspace\n",
         ).replace(

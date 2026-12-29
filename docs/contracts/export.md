@@ -126,7 +126,9 @@ The root object has integer `format_version` 3 and arrays named `projects`,
 `duplicate_tickets`, `ticket_parents`, `external_identities`, `external_ownership`, `source_sync`, `external_duplicate_targets`, `source_conversation`, `source_status`, `publication_attempts`, `discussions`, `discussion_entries`, `discussion_outcomes`, and the attachment, reminder, relationship, Chat and Automation arrays described below. Each array contains objects
 with the corresponding record fields.
 
-`project_statuses` holds the statuses Projects own: `id`, `project_id`, `name`,
+A Project’s `status_source` is `workspace`, `private`, or `built_in` when chosen explicitly. It is null when the Project still follows its existing private definitions or, when it has none, the Workspace.
+
+`project_statuses` holds the Workspace and Project status definitions. The `project_id` is null for a Workspace definition. Its fields are `id`, `project_id`, `name`,
 `kind`, `color`, `position`, `is_default` and `trashed` (1 for a deleted status,
 kept so that history can name it). A ticket's `project_status_id` names one of
 them, of the kind in its `status`; null shows the default status of that kind.

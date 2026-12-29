@@ -19,8 +19,8 @@ ticketd show T-RL12
 
 ## Status
 
-Every status has one of six **kinds**. Without statuses of its own, a Project
-shows the kinds themselves:
+Every status has one of six **kinds**. A Workspace or Project can display a name
+for a status of that kind:
 
 | Status      | Meaning                                           |
 | ----------- | ------------------------------------------------- |
@@ -51,6 +51,18 @@ If the counts change, review them again before you confirm.
 Choose a Project beside **Workflow** to see its settings. You stay on
 **Statuses** or **Fields** as you switch. **Back** returns to the view where
 you opened Settings. Switching alone changes no tickets.
+
+### A Project's status source
+
+A Project can follow the Workspace, copy the Workspace statuses for its own
+use, or keep the built-in kinds. The first edit in a Project that follows the
+Workspace asks where the change should apply. A private copy keeps the names and
+kinds of its tickets’ statuses. Later Workspace edits stay in the Workspace.
+
+Before returning to the Workspace workflow, ticketd shows how many tickets will
+display a different status. Each ticket gets its same name and kind if available
+or the kind’s default. Undo restores the previous workflow and preserves later
+ticket edits. Changing the status source starts no Automations.
 
 ### A Project's own statuses
 

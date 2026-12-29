@@ -957,6 +957,37 @@ fn a_restored_backup_holds_the_statuses_and_the_ticket_values() {
 }
 
 #[test]
+fn a_backup_restores_an_explicit_built_in_source_with_private_definitions_present() {
+    use ticketd_core::{ProjectStatusSource, ProjectStatusSourceOutcome};
+
+    let (dir, mut workspace, project, ticket) = drafting();
+    let source = ProjectStatusSource::BuiltIn;
+    let preview = workspace
+        .preview_project_status_source(&project, source)
+        .unwrap();
+    assert!(matches!(
+        workspace
+            .change_project_status_source(&project, source, &preview)
+            .unwrap(),
+        ProjectStatusSourceOutcome::Applied(_)
+    ));
+    let backup = dir.path().join("backup.sqlite3");
+    workspace.backup(&backup).unwrap();
+    drop(workspace);
+
+    Workspace::restore(dir.path().join("w.sqlite3"), &backup).unwrap();
+    let restored = Workspace::open(dir.path().join("w.sqlite3")).unwrap();
+    assert_eq!(restored.project_status_source(&project).unwrap(), source);
+    let ticket = restored.show_ticket(&ticket).unwrap();
+    assert_eq!(ticket.status, Status::InProgress);
+    assert!(ticket.project_status.is_none());
+    assert_eq!(
+        restored.export().unwrap()["projects"][0]["status_source"],
+        "built_in"
+    );
+}
+
+#[test]
 fn the_json_export_holds_the_statuses_and_the_ticket_values() {
     let (_dir, workspace, _, _) = drafting();
     let export = workspace.export().unwrap();
@@ -970,6 +1001,7 @@ fn the_json_export_holds_the_statuses_and_the_ticket_values() {
     assert_eq!(drafting["color"], "red");
     assert!(drafting["position"].as_i64().unwrap() < 1000);
     assert_eq!(export["tickets"][0]["project_status_id"], drafting["id"]);
+    assert_eq!(export["projects"][0]["status_source"], "private");
 }
 
 #[test]

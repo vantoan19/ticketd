@@ -27,7 +27,9 @@ Check the exit status before parsing output: **`0`** succeeds, **`1`** is a runt
 | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | `workspace statuses`                                             | List Workspace statuses and ticket counts.                                               |
 | `workspace status add\|edit\|move\|delete NAME`                  | Change Workspace statuses. Preview a deletion before choosing a replacement.             |
-| `project statuses PROJECT_ID`                                    | List a Project's statuses.                                                               |
+| `project statuses PROJECT_ID`                                    | List a Project's statuses and which set it uses.                                         |
+| `project status use PROJECT_ID workspace\|copy\|built-in`        | Choose its workflow. Use `--preview` to see the impact.                                  |
+| `project status undo-use RECEIPT`                                | Restore the earlier workflow using the saved JSON output of `project status use`.        |
 | `project status add\|edit\|move\|delete PROJECT_ID NAME`         | Change them (`delete` needs `--to` when tickets use it, except for the last Canceled).   |
 | `workspace fields`                                               | List fields available across the Workspace.                                              |
 | `workspace field promote PROJECT_ID FIELD`                       | Make a Project field available across the Workspace and keep its values and options.     |
@@ -37,7 +39,7 @@ Check the exit status before parsing output: **`0`** succeeds, **`1`** is a runt
 | `project field add\|edit\|move\|delete\|restore PROJECT_ID NAME` | Change them. `add --type` makes a field; without it, a field another Project uses joins. |
 | `project field option add\|edit\|move\|delete\|restore`          | Change the options of a choice field.                                                    |
 
-`change --status` takes a status name or a kind. Tickets without a Project and Projects without private statuses share the Workspace's statuses. Run `ticketd project statuses PROJECT_ID` to see which set a Project uses.
+`change --status` takes a status name or a kind. Tickets without a Project and Projects that follow the Workspace share the Workspace's statuses. Editing a status with `ticketd project status edit` copies the shared statuses into that Project before applying the edit.
 Use `ticketd project fields PROJECT_ID --excluded` to see which Workspace fields
 the Project leaves out. Restore a field with `ticketd project field restore PROJECT_ID NAME`.
 The Project keeps its earlier order, card settings and ticket type limits.
