@@ -4414,7 +4414,18 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     destination.as_deref(),
                 )?)?
             } else {
-                let result = workspace.publish_ticket(
+                let connection = connection.or_else(|| workspace.default_publication_provider(&engine).ok());
+                if let Some(connection) = connection.as_ref()
+                    && workspace.command_publication_requires_app(&engine, connection)?
+                {
+                    return publish_through_app(output, origin, ticketd_core::source::PublicationCommand {
+                        reference: ticket,
+                        connection: connection.clone(),
+                        destination,
+                        expected_fingerprint: expect,
+                    });
+                }
+                let result = workspace.publish_ticket_from_shell(
                     &engine,
                     &ticket,
                     &ticketd_core::source::PublishOptions {
@@ -4525,6 +4536,51 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
     };
     writeln!(output, "{text}")?;
     Ok(())
+}
+
+fn publish_through_app(
+    output: &mut impl Write,
+    origin: &Origin,
+    publication: ticketd_core::source::PublicationCommand,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use ticketd_core::app_channel::{self, AppReply, CallerClaims, SessionSecret};
+
+    let proof = std::env::var(app_channel::SESSION_VARIABLE)
+        .ok()
+        .and_then(|value| SessionSecret::parse(&value))
+        .ok_or_else(ticketd_core::source::PublicationCommand::window_guidance)?;
+    let path = match ticketd_core::test_workspace_env() {
+        Some(path) => path,
+        None => ticketd_core::default_workspace_path()?,
+    };
+    let mut command = publication.command()?;
+    command.step.clone_from(&origin.call_id);
+    let result = app_channel::call(
+        &path,
+        CallerClaims {
+            chat_id: origin.chat_id.clone(),
+            run_id: origin.automation_run_id.clone(),
+            ..CallerClaims::default()
+        },
+        proof,
+        command,
+    ).map_err(|error| format!("{error} The command may still be running if ticketd received it. Review {} before publishing again.", publication.reference))?;
+    match &result.reply {
+        AppReply::Success { output: published } => {
+            writeln!(output, "{}", serde_json::to_string(published)?)?;
+            output.flush()?;
+            result.acknowledge_printed();
+            Ok(())
+        }
+        AppReply::Waiting { id } => Err(format!(
+            "Publication command {id} is waiting in ticketd. Review {} in ticketd, or run `ticketd source resolve {}` to review the attempt.",
+            publication.reference, publication.reference,
+        ).into()),
+        AppReply::Error { code, message } if matches!(code.as_str(), "missing_session_proof" | "inactive_session" | "caller_mismatch") => {
+            Err(format!("{message} {}", ticketd_core::source::PublicationCommand::window_guidance()).into())
+        }
+        AppReply::Error { message, .. } => Err(message.clone().into()),
+    }
 }
 
 fn extension_command(

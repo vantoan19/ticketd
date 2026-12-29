@@ -10,6 +10,7 @@ pub use linear_tools::{
 mod notion;
 pub use notion::{NotionTool, notion_tool};
 mod shared_linear;
+pub(crate) use shared_linear::{linear_publication_enabled, linear_publication_tool_on};
 mod storage;
 
 use credentials::StoredBrowserGrant;
@@ -438,9 +439,13 @@ pub enum ConnectorFailure {
     NoSignIn,
     #[error("The connection changed. Open it again and try again")]
     Changed,
-    #[error("The Linear ticket source changed or its saved key is no longer available. Choose the ticket source again")]
+    #[error(
+        "The Linear ticket source changed or its saved key is no longer available. Choose the ticket source again"
+    )]
     LinearSourceChanged,
-    #[error("This key signs in to a different Linear account or workspace. Reconnect the ticket source before sharing it")]
+    #[error(
+        "This key signs in to a different Linear account or workspace. Reconnect the ticket source before sharing it"
+    )]
     LinearSourceAccount,
     #[error("The Linear connection cannot create issues. Review the sign-in in Settings → Plugins")]
     LinearPublicationUnavailable,

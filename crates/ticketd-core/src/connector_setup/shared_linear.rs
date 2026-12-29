@@ -30,6 +30,9 @@ pub struct CheckedLinearSourceSignIn {
 
 /// The create-issue choice and exact bindings to recheck before publication.
 pub struct LinearPublicationTool {
+    pub(crate) account_id: String,
+    pub(crate) workspace_id: String,
+    pub(crate) key_reference: Uuid,
     pub setting: crate::connector_calls::ConnectorToolSetting,
     pub connector_revision: Uuid,
     pub source_revision: String,
@@ -46,7 +49,10 @@ impl PendingLinearSourceSignIn {
             Box<dyn Future<Output = Result<SignIn, SignInError>> + Send + 'key>,
         >,
     ) -> Result<CheckedLinearSourceSignIn, Error> {
-        let checked = self.pending.check(LINEAR_MCP_ADDRESS, server, verify).await?;
+        let checked = self
+            .pending
+            .check(LINEAR_MCP_ADDRESS, server, verify)
+            .await?;
         let account = &checked
             .binding
             .sign_in
@@ -74,44 +80,59 @@ impl Workspace {
         let (_approval, _) = registry
             .lock_bundled_source(PROVIDER)?
             .ok_or(ConnectorFailure::LinearSourceChanged)?;
-        let source = linear_source_sign_ins(&self.connection, Some(source_id))?
-            .pop()
-            .ok_or(ConnectorFailure::LinearSourceChanged)?;
-        let saved = storage::read(&self.connection, &PluginConnectorId::Linear.into())?;
-        let binding = saved
-            .binding
-            .filter(|binding| {
-                !binding.key_refused
-                    && saved.address.as_deref() == Some(LINEAR_MCP_ADDRESS)
-                    && !saved.browser
-                    && saved.reference == Some(source.reference)
-            })
-            .ok_or(ConnectorFailure::LinearSourceAccount)?;
-        let sign_in = binding
-            .sign_in
-            .filter(|signed| {
-                signed.account.id == source.account_id
-                    && signed.account.workspace_id == source.site
-            })
-            .ok_or(ConnectorFailure::LinearSourceAccount)?;
-        let tool = linear_change_tool(LINEAR_CREATE_ISSUE).ok_or(ConnectorFailure::Damaged)?;
-        let shape = sign_in
-            .tools
-            .iter()
-            .find(|shape| shape.name == tool.wire && shape.kind == tool.kind && tool.supports(&shape.input))
-            .ok_or(ConnectorFailure::LinearPublicationUnavailable)?;
-        let setting = crate::connector_calls::policy::setting_for_review(
-            &self.connection,
-            &tool.reviewed(shape),
-        )?
-        .ok_or(ConnectorFailure::LinearPublicationUnavailable)?;
-        Ok(LinearPublicationTool {
-            setting,
-            connector_revision: binding.revision,
-            source_revision: source.revision,
-        })
+        linear_publication_tool_on(&self.connection, source_id)
     }
+}
 
+pub(crate) fn linear_publication_enabled(db: &rusqlite::Connection) -> Result<bool, Error> {
+    let saved = storage::read(db, &PluginConnectorId::Linear.into())?;
+    Ok(saved.binding.is_some() || saved.reference.is_some() || saved.browser)
+}
+
+pub(crate) fn linear_publication_tool_on(
+    db: &rusqlite::Connection,
+    source_id: &str,
+) -> Result<LinearPublicationTool, Error> {
+    let source = linear_source_sign_ins(db, Some(source_id))?
+        .pop()
+        .ok_or(ConnectorFailure::LinearSourceChanged)?;
+    let saved = storage::read(db, &PluginConnectorId::Linear.into())?;
+    let binding = saved
+        .binding
+        .filter(|binding| {
+            !binding.key_refused
+                && saved.address.as_deref() == Some(LINEAR_MCP_ADDRESS)
+                && !saved.browser
+                && saved.reference == Some(source.reference)
+        })
+        .ok_or(ConnectorFailure::LinearSourceAccount)?;
+    let sign_in = binding
+        .sign_in
+        .filter(|signed| {
+            signed.account.id == source.account_id && signed.account.workspace_id == source.site
+        })
+        .ok_or(ConnectorFailure::LinearSourceAccount)?;
+    let tool = linear_change_tool(LINEAR_CREATE_ISSUE).ok_or(ConnectorFailure::Damaged)?;
+    let shape = sign_in
+        .tools
+        .iter()
+        .find(|shape| {
+            shape.name == tool.wire && shape.kind == tool.kind && tool.supports(&shape.input)
+        })
+        .ok_or(ConnectorFailure::LinearPublicationUnavailable)?;
+    let setting = crate::connector_calls::policy::setting_for_review(db, &tool.reviewed(shape))?
+        .ok_or(ConnectorFailure::LinearPublicationUnavailable)?;
+    Ok(LinearPublicationTool {
+        account_id: source.account_id,
+        workspace_id: source.site,
+        key_reference: source.reference,
+        setting,
+        connector_revision: binding.revision,
+        source_revision: source.revision,
+    })
+}
+
+impl Workspace {
     pub fn linear_source_sign_in_choices(
         &self,
         registry: &ExtensionRegistry,
@@ -123,7 +144,11 @@ impl Workspace {
             .into_iter()
             .filter(|source| {
                 source.reference.get_version() != Some(uuid::Version::Custom)
-                    || source.source.session_secret_fields.iter().any(|field| field == API_KEY)
+                    || source
+                        .source
+                        .session_secret_fields
+                        .iter()
+                        .any(|field| field == API_KEY)
             })
             .map(|source| LinearSourceChoice {
                 id: source.source.id,
@@ -149,11 +174,14 @@ impl Workspace {
             .ok_or(ConnectorFailure::LinearSourceChanged)?;
         // Read the exact reference. Finding an environment or command override
         // belongs to source workflows and grants no connector use.
-        let key = self.keys.read(source.reference).map_err(|error| match error {
-            KeychainError::Missing => ConnectorFailure::LinearSourceChanged,
-            KeychainError::Locked => ConnectorFailure::KeychainLocked(error.guidance()),
-            _ => ConnectorFailure::KeychainUnavailable(error.guidance()),
-        })?;
+        let key = self
+            .keys
+            .read(source.reference)
+            .map_err(|error| match error {
+                KeychainError::Missing => ConnectorFailure::LinearSourceChanged,
+                KeychainError::Locked => ConnectorFailure::KeychainLocked(error.guidance()),
+                _ => ConnectorFailure::KeychainUnavailable(error.guidance()),
+            })?;
         validate_pasted_api_key(&key).map_err(ConnectorFailure::Service)?;
         Ok(PendingLinearSourceSignIn {
             origin: SharedOrigin { source, approval },
@@ -194,8 +222,7 @@ impl Workspace {
                 if current != context.before {
                     return Err(ConnectorFailure::Changed.into());
                 }
-                let source =
-                    linear_source_sign_ins(tx, Some(&origin.source.source.id))?.pop();
+                let source = linear_source_sign_ins(tx, Some(&origin.source.source.id))?.pop();
                 if source.as_ref() != Some(&origin.source) {
                     return Err(ConnectorFailure::LinearSourceChanged.into());
                 }

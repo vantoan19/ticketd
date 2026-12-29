@@ -411,6 +411,7 @@ async fn a_deadline_before_writing_is_a_definite_no_send() {
                 deadline: Some(Instant::now()),
                 source_id: None,
                 approval: None,
+                fence: None,
                 sent: false,
             },
             false,
@@ -2167,6 +2168,7 @@ async fn a_pipe_that_becomes_writable_after_replacement_cannot_accept_an_old_req
             b"\n",
             Some(&approval),
             AsyncInstant::now() + Duration::from_secs(15),
+            None,
         )
         .await
     });
