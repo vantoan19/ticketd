@@ -46,7 +46,10 @@ impl PendingLinearSourceSignIn {
             Box<dyn Future<Output = Result<SignIn, SignInError>> + Send + 'key>,
         >,
     ) -> Result<CheckedLinearSourceSignIn, Error> {
-        let checked = self.pending.check(LINEAR_MCP_ADDRESS, server, verify).await?;
+        let checked = self
+            .pending
+            .check(LINEAR_MCP_ADDRESS, server, verify)
+            .await?;
         let account = &checked
             .binding
             .sign_in
@@ -90,15 +93,16 @@ impl Workspace {
         let sign_in = binding
             .sign_in
             .filter(|signed| {
-                signed.account.id == source.account_id
-                    && signed.account.workspace_id == source.site
+                signed.account.id == source.account_id && signed.account.workspace_id == source.site
             })
             .ok_or(ConnectorFailure::LinearSourceAccount)?;
         let tool = linear_change_tool(LINEAR_CREATE_ISSUE).ok_or(ConnectorFailure::Damaged)?;
         let shape = sign_in
             .tools
             .iter()
-            .find(|shape| shape.name == tool.wire && shape.kind == tool.kind && tool.supports(&shape.input))
+            .find(|shape| {
+                shape.name == tool.wire && shape.kind == tool.kind && tool.supports(&shape.input)
+            })
             .ok_or(ConnectorFailure::LinearPublicationUnavailable)?;
         let setting = crate::connector_calls::policy::setting_for_review(
             &self.connection,
@@ -123,7 +127,11 @@ impl Workspace {
             .into_iter()
             .filter(|source| {
                 source.reference.get_version() != Some(uuid::Version::Custom)
-                    || source.source.session_secret_fields.iter().any(|field| field == API_KEY)
+                    || source
+                        .source
+                        .session_secret_fields
+                        .iter()
+                        .any(|field| field == API_KEY)
             })
             .map(|source| LinearSourceChoice {
                 id: source.source.id,
@@ -149,11 +157,14 @@ impl Workspace {
             .ok_or(ConnectorFailure::LinearSourceChanged)?;
         // Read the exact reference. Finding an environment or command override
         // belongs to source workflows and grants no connector use.
-        let key = self.keys.read(source.reference).map_err(|error| match error {
-            KeychainError::Missing => ConnectorFailure::LinearSourceChanged,
-            KeychainError::Locked => ConnectorFailure::KeychainLocked(error.guidance()),
-            _ => ConnectorFailure::KeychainUnavailable(error.guidance()),
-        })?;
+        let key = self
+            .keys
+            .read(source.reference)
+            .map_err(|error| match error {
+                KeychainError::Missing => ConnectorFailure::LinearSourceChanged,
+                KeychainError::Locked => ConnectorFailure::KeychainLocked(error.guidance()),
+                _ => ConnectorFailure::KeychainUnavailable(error.guidance()),
+            })?;
         validate_pasted_api_key(&key).map_err(ConnectorFailure::Service)?;
         Ok(PendingLinearSourceSignIn {
             origin: SharedOrigin { source, approval },
@@ -194,8 +205,7 @@ impl Workspace {
                 if current != context.before {
                     return Err(ConnectorFailure::Changed.into());
                 }
-                let source =
-                    linear_source_sign_ins(tx, Some(&origin.source.source.id))?.pop();
+                let source = linear_source_sign_ins(tx, Some(&origin.source.source.id))?.pop();
                 if source.as_ref() != Some(&origin.source) {
                     return Err(ConnectorFailure::LinearSourceChanged.into());
                 }

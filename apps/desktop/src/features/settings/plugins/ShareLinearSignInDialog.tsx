@@ -41,7 +41,10 @@ export function ShareLinearSignInDialog({
   const [id, setId] = useState("");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
-  const selected = sources.length === 1 ? sources[0] : sources.find((source) => source.id === id);
+  const selected =
+    sources.length === 1
+      ? sources[0]
+      : sources.find((source) => source.id === id);
 
   async function share() {
     if (inFlight.current || !selected) return;
@@ -51,7 +54,9 @@ export function ShareLinearSignInDialog({
     try {
       onSaved(await pluginsClient.shareLinearSourceSignIn(selected));
     } catch (reason) {
-      setFailure(describeFailure(reason, "share the Linear ticket source sign-in"));
+      setFailure(
+        describeFailure(reason, "share the Linear ticket source sign-in"),
+      );
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -67,9 +72,11 @@ export function ShareLinearSignInDialog({
       onExitComplete={onExitComplete}
       returnFocus={returnFocus}
       title="Let agents use Linear"
-      description={selected
-        ? `Agents will use your sign-in for tickets, ${selected.account}.`
-        : "Choose which ticket source sign-in agents can use."}
+      description={
+        selected
+          ? `Agents will use your sign-in for tickets, ${selected.account}.`
+          : "Choose which ticket source sign-in agents can use."
+      }
       size="sm"
       primaryLabel="Let agents use it"
       blockedReason={selected ? null : "Choose a Linear ticket source first."}
@@ -79,11 +86,17 @@ export function ShareLinearSignInDialog({
     >
       {sources.length > 1 && (
         <div className="mb-3 flex flex-col gap-2">
-          <span className="text-sm font-medium" id={label}>Ticket source</span>
-          <Select value={id} disabled={busy} onValueChange={(next) => {
-            setId(next);
-            setFailure(null);
-          }}>
+          <span className="text-sm font-medium" id={label}>
+            Ticket source
+          </span>
+          <Select
+            value={id}
+            disabled={busy}
+            onValueChange={(next) => {
+              setId(next);
+              setFailure(null);
+            }}
+          >
             <SelectTrigger size="sm" aria-labelledby={label}>
               <SelectValue placeholder="Choose a ticket source" />
             </SelectTrigger>
@@ -97,14 +110,24 @@ export function ShareLinearSignInDialog({
           </Select>
         </div>
       )}
-      <ul className="plugins-consent" aria-label="Before you connect" role="list">
+      <ul
+        className="plugins-consent"
+        aria-label="Before you connect"
+        role="list"
+      >
         <Disclosure icon="Shield" heading="Agents can open whatever you can">
           {connector.opens}
         </Disclosure>
-        <Disclosure icon="Eye" heading="In your Chats, agents read without asking">
+        <Disclosure
+          icon="Eye"
+          heading="In your Chats, agents read without asking"
+        >
           {connector.reads}
         </Disclosure>
-        <Disclosure icon="CircleDot" heading="They ask before they send or change anything">
+        <Disclosure
+          icon="CircleDot"
+          heading="They ask before they send or change anything"
+        >
           {connector.asks}
         </Disclosure>
         <Disclosure icon="Lock" heading="The sign-in stays on this computer">

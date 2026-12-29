@@ -125,9 +125,13 @@ export const pluginsClient = {
     return connectorsSchema.parse(await invoke("list_plugin_connectors"));
   },
   async linearSourceSignIns(): Promise<LinearSourceChoice[]> {
-    return linearSourcesSchema.parse(await invoke("list_linear_source_sign_ins"));
+    return linearSourcesSchema.parse(
+      await invoke("list_linear_source_sign_ins"),
+    );
   },
-  async shareLinearSourceSignIn(source: LinearSourceChoice): Promise<PluginConnector> {
+  async shareLinearSourceSignIn(
+    source: LinearSourceChoice,
+  ): Promise<PluginConnector> {
     return connectorSchema.parse(
       await invoke("share_linear_source_sign_in", {
         sourceId: source.id,

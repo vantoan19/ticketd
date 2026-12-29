@@ -19,7 +19,10 @@ pub(crate) fn broker(open_workspace: OpenWorkspaceFn, changes_recovered: bool) -
         use ticketd_connectors::reads::development::Development;
         use ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR;
         let service = Arc::new(Development::default());
-        let mut servers: std::collections::HashMap<_, Arc<dyn ticketd_connectors::reads::ReadServer>> = servers;
+        let mut servers: std::collections::HashMap<
+            _,
+            Arc<dyn ticketd_connectors::reads::ReadServer>,
+        > = servers;
         servers.insert(DEVELOPMENT_CONNECTOR, service.clone());
         let broker = ReadBroker::new(open_workspace, servers);
         if changes_recovered {

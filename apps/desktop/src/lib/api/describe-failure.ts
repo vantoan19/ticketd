@@ -154,6 +154,12 @@ function plainCause(
       return "This connector changed while you were using it. Open Plugins again to check its sign-in.";
     case "connector_damaged":
       return "ticketd couldn’t read the saved connection. Its sign-in is unavailable.";
+    case "linear_source_changed":
+      return "The Linear ticket source changed or its saved key is unavailable. Choose the ticket source again.";
+    case "linear_source_account_changed":
+      return "The key signs in to another Linear account or workspace. Reconnect the ticket source before sharing it.";
+    case "linear_publication_unavailable":
+      return "This Linear connection cannot create issues. Review its sign-in in Settings → Plugins.";
     case "not_configured":
       return "Configure the source before using it.";
     case "extension_crash_limit":
@@ -218,7 +224,11 @@ function nextStep(code: ReportedFailureCode): FailureDescription["action"] {
     case "atlassian_admin_approval":
       return "choose_another";
     case "connector_changed":
+    case "linear_source_changed":
       return "reload";
+    case "linear_source_account_changed":
+    case "linear_publication_unavailable":
+      return "reconnect";
     case "unrecognized":
     case "connector_damaged":
     case "extension_shutdown_unconfirmed":

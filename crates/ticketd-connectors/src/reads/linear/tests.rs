@@ -127,8 +127,10 @@ impl Fixture {
             "development",
             Arc::new(crate::reads::development::Development::default()),
         );
-        let broker = Arc::new(ReadBroker::new(store, servers)
-            .with_remote_connector(Arc::new(LinearTools { address }), true));
+        let broker = Arc::new(
+            ReadBroker::new(store, servers)
+                .with_remote_connector(Arc::new(LinearTools { address }), true),
+        );
         let caller = ReadAdmission {
             change_approval: None,
             unattended_refusal: None,
