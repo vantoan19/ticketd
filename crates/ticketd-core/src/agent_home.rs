@@ -212,7 +212,7 @@ impl Workspace {
                     let _ = write!(text, "\n\n{label}:\n{}", value.trim());
                 }
             }
-            if let Some(guide) = self.adviser_guide(chat_id, &agent)? {
+            if let Some(guide) = self.adviser_guide(&agent)? {
                 let _ = write!(text, "\n\n{guide}");
             }
             text.push_str(
