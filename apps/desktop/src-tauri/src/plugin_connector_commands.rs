@@ -79,7 +79,7 @@ fn list_plugin_connectors(
         })
         .collect();
     connectors.extend(
-        plugin_folder_commands::online_views(&sources.plugins())?
+        plugin_folder_commands::connector_views(&sources.plugins())?
             .into_iter()
             .map(|connector| ConnectorDirectoryEntry {
                 connector: ConnectorView::Folder(connector),
@@ -151,11 +151,27 @@ async fn connect_folder_connector(
 ) -> Result<FolderConnectorView, BridgeFailure> {
     let registry = sources.plugins();
     let find = registry.clone();
-    let (plugin, entry, pending) = blocking(move || {
-        let (plugin, entry) = plugin_folder_commands::find_online(&find, &connector_id)?;
-        let pending =
-            open_workspace()?.begin_folder_connector_sign_in(plugin.clone(), &entry, values)?;
-        Ok::<_, BridgeFailure>((plugin, entry, pending))
+    let (plugin, entry) =
+        blocking(move || plugin_folder_commands::find_connector(&find, &connector_id)).await??;
+    let broker = broker.inner().clone();
+    let changes_recovered = changes.0;
+    if entry.program().is_some() {
+        return connect_program_connector(
+            registry,
+            plugin,
+            entry,
+            values,
+            broker,
+            changes_recovered,
+        )
+        .await;
+    }
+    let use_plugin = plugin.clone();
+    let use_entry = entry.clone();
+    let pending = blocking(move || {
+        open_workspace()?
+            .begin_folder_connector_sign_in(use_plugin, &use_entry, values)
+            .map_err(BridgeFailure::from)
     })
     .await??;
     let adapter = FolderRemote::new(registry.clone(), plugin.clone(), entry.clone(), Vec::new())
@@ -165,14 +181,125 @@ async fn connect_folder_connector(
             "Could not connect to the plugin’s server. Check the address and sign-in values.";
         BridgeFailure::coded(error.bridge_code(), message.into())
     })?;
-    let broker = broker.inner().clone();
-    let changes_recovered = changes.0;
     blocking(move || {
         let view = open_workspace()?.complete_folder_connector_sign_in(checked, &registry)?;
         plugin_folder_commands::register(&broker, &registry, plugin, entry, changes_recovered)?;
         Ok(view)
     })
     .await?
+}
+
+async fn connect_program_connector(
+    registry: ticketd_core::plugins::PluginRegistry,
+    plugin: ticketd_core::plugins::ApprovedPlugin,
+    entry: ticketd_core::plugins::ServerEntry,
+    values: BTreeMap<String, String>,
+    broker: Arc<ReadBroker>,
+    changes_recovered: bool,
+) -> Result<FolderConnectorView, BridgeFailure> {
+    let candidate = plugin.clone();
+    let server = entry.clone();
+    let pending = blocking(move || {
+        open_workspace()?
+            .begin_program_connector_sign_in(candidate, &server, values)
+            .map_err(BridgeFailure::from)
+    })
+    .await??;
+    complete_program_connector(registry, plugin, entry, pending, broker, changes_recovered).await
+}
+
+pub(super) async fn complete_program_connector(
+    registry: ticketd_core::plugins::PluginRegistry,
+    plugin: ticketd_core::plugins::ApprovedPlugin,
+    entry: ticketd_core::plugins::ServerEntry,
+    pending: ticketd_core::connector_setup::PendingProgramSignIn,
+    broker: Arc<ReadBroker>,
+    changes_recovered: bool,
+) -> Result<FolderConnectorView, BridgeFailure> {
+    use ticketd_core::{connector_setup::ProgramAccount, plugins::Purpose};
+
+    let trial = registry
+        .try_program(
+            &plugin.folder.name,
+            &entry.name,
+            &plugin.revision,
+            Purpose::Tools,
+            pending.given(),
+        )
+        .await
+        .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
+    let inventory = trial.program().tools();
+    let adapter = FolderRemote::new(registry.clone(), plugin.clone(), entry.clone(), Vec::new())
+        .ok_or("The plugin connector is unavailable.")?;
+    let tools = adapter.review_inventory(&inventory).map_err(|error| {
+        BridgeFailure::coded(
+            error.bridge_code(),
+            "The program returned a tool list that does not match its plugin folder.",
+        )
+    })?;
+    trial.end().await;
+    let account = if entry.tickets.is_some() {
+        let trial = registry
+            .try_program(
+                &plugin.folder.name,
+                &entry.name,
+                &plugin.revision,
+                Purpose::Tickets,
+                pending.given(),
+            )
+            .await
+            .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
+        let account = ProgramAccount::check(trial.program()).await?;
+        trial.end().await;
+        Some(account)
+    } else {
+        None
+    };
+    blocking(move || {
+        let view = open_workspace()?
+            .complete_program_connector_sign_in(pending, &registry, tools, account)?;
+        registry.end_wait(&plugin.folder.name, &entry.name, Purpose::Tools);
+        registry.remember_program_tools(&plugin, &entry.name, &inventory);
+        plugin_folder_commands::register(&broker, &registry, plugin, entry, changes_recovered)?;
+        Ok(view)
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn retry_program_connector(
+    connector_id: String,
+    sources: State<'_, SourceRegistry>,
+) -> Result<(), BridgeFailure> {
+    use ticketd_core::plugins::Purpose;
+
+    let registry = sources.plugins();
+    let find = registry.clone();
+    let (plugin, entry, sign_in) = blocking(move || {
+        let (plugin, entry) = plugin_folder_commands::find_connector(&find, &connector_id)?;
+        if entry.program().is_none() {
+            return Err(BridgeFailure::rejected(
+                "Choose a connector that runs a program.",
+            ));
+        }
+        let sign_in = open_workspace()?.program_connector_sign_in(&plugin, &entry)?;
+        Ok((plugin, entry, sign_in))
+    })
+    .await??;
+    registry
+        .end(&plugin.folder.name, &entry.name, Purpose::Tools)
+        .await;
+    registry
+        .program(
+            &plugin.folder.name,
+            &entry.name,
+            &plugin.revision,
+            Purpose::Tools,
+            sign_in.given(),
+        )
+        .await
+        .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -202,8 +329,15 @@ fn disconnect_plugin_connector(
 ) -> Result<ConnectorView, BridgeFailure> {
     if connector_id.starts_with("plugin:") {
         let registry = sources.plugins();
-        let (plugin, entry) = plugin_folder_commands::find_online(&registry, &connector_id)?;
+        let (plugin, entry) = plugin_folder_commands::find_connector(&registry, &connector_id)?;
+        use ticketd_core::plugins::Purpose;
+        if entry.program().is_some() {
+            registry.end_wait(&plugin.folder.name, &entry.name, Purpose::Tools);
+        }
         let view = open_workspace()?.disconnect_folder_connector(&plugin, &entry)?;
+        if entry.program().is_some() {
+            registry.end_wait(&plugin.folder.name, &entry.name, Purpose::Tools);
+        }
         plugin_folder_commands::register(&broker, &registry, plugin, entry, changes.0)?;
         return Ok(ConnectorView::Folder(view));
     }
@@ -424,6 +558,7 @@ command_family![
     list_recent_connector_calls: blocking,
     connect_plugin_connector,
     connect_folder_connector,
+    retry_program_connector,
     share_linear_source_sign_in,
     disconnect_plugin_connector: blocking,
     prepare_plugin_connector_browser,

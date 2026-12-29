@@ -8,7 +8,9 @@ pub(crate) mod programs;
 mod registry;
 mod server;
 pub(crate) mod store;
-pub use folder::{Folder, FolderError, ServerEntry, Tickets, Tool, Transport, read};
+pub use folder::{
+    Folder, FolderError, ProgramPreview, ServerEntry, Tickets, Tool, Transport, read,
+};
 pub use programs::{Answer, Fault, Given, Program, ProgramTrial, Purpose, StartError};
 pub use registry::{ApprovedPlugin, PluginRegistry, PreparedPlugin};
 use server::ServerDescriptor;

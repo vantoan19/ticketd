@@ -47,7 +47,7 @@ pub struct ApprovedPlugin {
     #[serde(skip)]
     pub installed: PathBuf,
     #[serde(skip)]
-    pub(super) generation: Uuid,
+    pub(crate) generation: Uuid,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -283,7 +283,7 @@ impl PluginRegistry {
         Ok(approval)
     }
 
-    pub(super) fn program_approval_current(
+    pub(crate) fn program_approval_current(
         &self,
         plugin: &str,
         revision: &str,
@@ -312,6 +312,18 @@ impl PluginRegistry {
                 "The saved tool list is unavailable.".into(),
             )),
         }
+    }
+
+    /// Remember the complete list observed during a verified sign-in.
+    pub fn remember_program_tools(
+        &self,
+        plugin: &ApprovedPlugin,
+        server: &str,
+        tools: &[rmcp::model::Tool],
+    ) {
+        let _ = self.with_current(plugin, || {
+            self.save_program_tools(plugin.generation, server, tools)
+        });
     }
 
     pub(super) fn save_program_tools(
