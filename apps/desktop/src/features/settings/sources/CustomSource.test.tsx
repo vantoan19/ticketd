@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -110,6 +111,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.clearAllMocks();
 });
@@ -521,6 +523,39 @@ test("an undismissed wrong folder can be canceled again from the source page", a
   await waitFor(() =>
     expect(sourcesClient.cancelExtension).toHaveBeenCalledTimes(2),
   );
+  expect(sourcesClient.addExtension).not.toHaveBeenCalled();
+});
+
+test("dismissing a failed cancellation and leaving Settings still releases the wrong folder", async () => {
+  vi.mocked(sourcesClient.prepareExtension)
+    .mockResolvedValueOnce({
+      ...consent,
+      extension: { ...extension, id: "other" },
+    })
+    .mockResolvedValueOnce({ ...consent, token: "token-2" });
+  vi.mocked(sourcesClient.cancelExtension)
+    .mockRejectedValueOnce(new Error("bridge failed"))
+    .mockRejectedValueOnce(new Error("still unavailable"));
+  showSource(stopped);
+  vi.useFakeTimers();
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Add again…" }));
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  cleanup();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(vi.mocked(sourcesClient.cancelExtension).mock.calls).toEqual([
+    ["token-1"],
+    ["token-1"],
+    ["token-1"],
+  ]);
+  vi.useRealTimers();
+
+  showSource(stopped);
+  fireEvent.click(screen.getByRole("button", { name: "Add again…" }));
+  expect(
+    await screen.findByRole("dialog", { name: "Add Jira as a ticket source?" }),
+  ).toBeTruthy();
   expect(sourcesClient.addExtension).not.toHaveBeenCalled();
 });
 

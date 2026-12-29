@@ -21,17 +21,42 @@ const REFUSALS: readonly string[] = [
   "invalid_manifest",
 ];
 
-// A rejected folder or a closed page has no dialog left to retry from.
+// Settings and the CLI share one pending request. Retry its token even after
+// the page or the status line goes away. Cancel is idempotent and token-scoped.
 function cancelUnused(token: string, line: StatusLine) {
-  void sourcesClient.cancelExtension(token).catch((reason: unknown) => {
-    const failure = describeFailure(reason, "cancel the ticket source request");
-    line.show({
-      tone: "error",
-      message: failure.title,
-      details: failure.details,
-      action: { label: "Retry", run: () => cancelUnused(token, line) },
-    });
-  });
+  let delay = 1_000;
+  let timer: number | undefined;
+  let dismiss: (() => void) | void;
+
+  async function cancel(report: boolean) {
+    window.clearTimeout(timer);
+    timer = undefined;
+    try {
+      await sourcesClient.cancelExtension(token);
+      dismiss?.();
+    } catch (reason) {
+      timer = window.setTimeout(() => void cancel(false), delay);
+      delay = Math.min(delay * 2, 30_000);
+      if (!report) return;
+      const failure = describeFailure(
+        reason,
+        "cancel the ticket source request",
+      );
+      dismiss = line.show({
+        tone: "error",
+        message: failure.title,
+        details: failure.details,
+        action: {
+          label: "Retry",
+          run: () => {
+            if (timer !== undefined) return cancel(true);
+          },
+        },
+      });
+    }
+  }
+
+  void cancel(true);
 }
 
 /**

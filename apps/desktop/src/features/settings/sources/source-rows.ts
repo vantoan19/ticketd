@@ -2,7 +2,7 @@ import type { FailureCode } from "@/lib/api/bridge-failure";
 import type { GithubIntegration } from "@/lib/api/github";
 import { githubRepositoryHost, lastGithubRefresh } from "./github-repositories";
 import type { SettingsPageId } from "@/features/settings/settings-sections";
-import type { SourceEntry, SourceStatus } from "@/lib/api/sources";
+import type { SavedSource, SourceEntry, SourceStatus } from "@/lib/api/sources";
 import { relativeDateTime } from "@/lib/format";
 
 /** The core says these when the account itself is the problem. */
@@ -109,6 +109,14 @@ function statusOf(
   if (health?.error && SIGNED_OUT.includes(health.error.code))
     return "Needs sign-in";
   return "Connected";
+}
+
+/** Local writes return saved settings without their new connection revision. */
+export function afterSourceWrite(
+  entry: SourceEntry,
+  saved: SavedSource,
+): SourceEntry {
+  return { ...entry, saved, connection_revision: undefined };
 }
 
 /** The Settings page id for a saved connection (`source-<id>`). */

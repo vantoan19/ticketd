@@ -11,7 +11,10 @@ import { SourceCard } from "@/features/settings/sources/SourceCard";
 import { MissingSourceRecovery } from "@/features/settings/sources/MissingSourceRecovery";
 import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
 import type { SettingsPageId } from "@/features/settings/settings-sections";
-import { sourceConnectionPageId } from "@/features/settings/sources/source-rows";
+import {
+  afterSourceWrite,
+  sourceConnectionPageId,
+} from "@/features/settings/sources/source-rows";
 import { CircleDot } from "@/features/settings/icons";
 import "@/features/settings/sources/sources.css";
 
@@ -46,7 +49,7 @@ export function SourcePage({
   if (active && !visited) setVisited(true);
   if (!visited) return null;
   const openCreated = (source: NonNullable<SourceEntry["saved"]>) => {
-    if (onChanged) void onChanged({ ...entry, saved: source });
+    if (onChanged) void onChanged(afterSourceWrite(entry, source));
     else schedule.readCatalog?.();
     if (source.id) onOpen?.(sourceConnectionPageId(source.id));
   };

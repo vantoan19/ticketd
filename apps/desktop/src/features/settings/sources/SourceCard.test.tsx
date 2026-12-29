@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { githubSource } from "@/test/source-fixtures";
+import { beaconSource, githubSource } from "@/test/source-fixtures";
 import {
   act,
   cleanup,
@@ -1118,6 +1118,169 @@ test("a replacement cannot turn a draft key into public configuration", () => {
     { assignee: "octo" },
     "b",
   );
+});
+
+const credentialSource = {
+  source: {
+    ...beaconSource.source,
+    schema: {
+      fields: [
+        ...beaconSource.source.schema.fields,
+        {
+          key: "api_key",
+          label: "API key",
+          required: true,
+          type: "secret" as const,
+        },
+      ],
+    },
+  },
+  saved: { ...beaconSource.saved!, id: "beacon", secret_fields: ["api_key"] },
+  connection_revision: "original",
+};
+
+async function openRecovery() {
+  vi.mocked(sourcesClient.checkConnection).mockRejectedValueOnce(
+    new SourceFailure("unauthenticated", "The key expired"),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Check connection" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Re-enter credentials" }),
+  );
+}
+
+async function recoverCredentials() {
+  await openRecovery();
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Re-enter credentials" }),
+  );
+  fireEvent.change(dialog.getByLabelText(/API key/), {
+    target: { value: "replacement" },
+  });
+  fireEvent.click(dialog.getByRole("button", { name: "Save credentials" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+}
+
+test("a catalog refresh before credential recovery supplies the revision for the same saved connection", async () => {
+  const { rerender } = render(<SourceCard entry={credentialSource} />);
+  rerender(
+    <SourceCard
+      entry={{ ...credentialSource, connection_revision: "refreshed" }}
+    />,
+  );
+  vi.mocked(sourcesClient.signIn).mockResolvedValue(credentialSource.saved);
+  await recoverCredentials();
+  expect(sourcesClient.signIn).toHaveBeenCalledWith(
+    "beacon",
+    { api_key: "replacement" },
+    "beacon",
+    "refreshed",
+    undefined,
+  );
+});
+
+test("credential recovery uses each new revision after saving rules and replacing a key before the shared catalog refreshes", async () => {
+  const saved = { ...credentialSource.saved, config: { team: "OPS" } };
+  const matches = {
+    ...preview,
+    provider: saved.provider,
+    account: saved.account,
+  };
+  vi.mocked(sourcesClient.preview).mockResolvedValue(matches);
+  vi.mocked(sourcesClient.save).mockResolvedValue({
+    source: saved,
+    preview: matches,
+  });
+  vi.mocked(sourcesClient.signIn).mockResolvedValue(saved);
+  vi.mocked(sourcesClient.list).mockResolvedValue([
+    { ...credentialSource, saved, connection_revision: "after-save" },
+  ]);
+  const { rerender } = render(<SourceCard entry={credentialSource} />);
+  fireEvent.change(screen.getByPlaceholderText("e.g. PLATFORM"), {
+    target: { value: "OPS" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Preview matches" }));
+  await screen.findByRole("region", { name: "Preview" });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByText(/Matching issues are imported on the next sync/);
+  await recoverCredentials();
+  expect(sourcesClient.signIn).toHaveBeenLastCalledWith(
+    saved.id,
+    { api_key: "replacement" },
+    saved.provider,
+    "after-save",
+    undefined,
+  );
+  rerender(
+    <SourceCard
+      entry={{ ...credentialSource, saved, connection_revision: "after-save" }}
+    />,
+  );
+  vi.mocked(sourcesClient.list).mockResolvedValue([
+    { ...credentialSource, saved, connection_revision: "after-credential" },
+  ]);
+  await recoverCredentials();
+  expect(sourcesClient.signIn).toHaveBeenLastCalledWith(
+    saved.id,
+    { api_key: "replacement" },
+    saved.provider,
+    "after-credential",
+    undefined,
+  );
+});
+
+test("a second connection never reuses the first connection's revision or follows a changed account with identical rules", async () => {
+  const source = {
+    ...credentialSource.saved,
+    id: "beacon-2",
+    name: "Second",
+    account: "user2",
+  };
+  const matches = {
+    ...preview,
+    provider: source.provider,
+    account: source.account,
+  };
+  vi.mocked(sourcesClient.preview).mockResolvedValue(matches);
+  vi.mocked(sourcesClient.add).mockResolvedValue({ source, preview: matches });
+  vi.mocked(sourcesClient.list).mockResolvedValue([
+    credentialSource,
+    {
+      ...credentialSource,
+      saved: { ...source, account: "another" },
+      connection_revision: "different-account",
+    },
+  ]);
+  render(
+    <CollidingSettingsHarness
+      initialEntries={[{ ...credentialSource, next_id: source.id }]}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /^Beacon Tracker/ }));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Add another Beacon Tracker connection",
+    }),
+  );
+  fireEvent.change(screen.getByLabelText("Connection name"), {
+    target: { value: source.name },
+  });
+  fireEvent.change(screen.getByPlaceholderText("e.g. PLATFORM"), {
+    target: { value: "PLATFORM" },
+  });
+  fireEvent.change(screen.getByLabelText(/API key/), {
+    target: { value: "new key" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Preview matches" }));
+  await screen.findByRole("region", { name: "Preview" });
+  fireEvent.click(screen.getByRole("button", { name: "Add connection" }));
+  await screen.findByRole("button", { name: "Rename Second" });
+  await openRecovery();
+  await screen.findByText(/changed elsewhere since it was loaded/);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(sourcesClient.signIn).not.toHaveBeenCalled();
 });
 
 test("credential replacement stays signed in through an unavailable health read", async () => {
