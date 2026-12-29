@@ -1256,7 +1256,7 @@ fn past_uses_the_reopening_after_a_same_day_clock_rollback() {
         if legacy_reopen {
             fixture
                 .execute(
-                    "UPDATE record_origins SET today_order = NULL, today_day = NULL
+                    "UPDATE record_origins SET today_order = NULL, today_day = NULL, today_wall_day = NULL
                      WHERE ticket_id = ?1 AND kind = 'status' AND to_status = 'Todo'",
                     [&ticket.id],
                 )
