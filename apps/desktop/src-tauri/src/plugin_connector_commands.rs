@@ -287,6 +287,55 @@ async fn retry_program_connector(
 }
 
 #[tauri::command]
+fn list_program_source_sign_ins(
+    sources: State<'_, SourceRegistry>,
+    connector_id: String,
+) -> Result<Vec<ticketd_core::source::PluginSignInChoice>, BridgeFailure> {
+    let (plugin, entry) =
+        plugin_folder_commands::find_connector(&sources.plugins(), &connector_id)?;
+    Ok(open_workspace()?.program_connector_source_choices(&plugin, &entry)?)
+}
+
+#[tauri::command]
+async fn share_program_source_sign_in(
+    sources: State<'_, SourceRegistry>,
+    broker: State<'_, Arc<ReadBroker>>,
+    changes: State<'_, FolderChanges>,
+    connector_id: String,
+    source_id: String,
+    revision: String,
+    approval: String,
+) -> Result<FolderConnectorView, BridgeFailure> {
+    let registry = sources.plugins();
+    let find = registry.clone();
+    let (plugin, entry, pending) = blocking(move || {
+        let (plugin, entry) = plugin_folder_commands::find_connector(&find, &connector_id)?;
+        if plugin.approval_id() != approval {
+            return Err(BridgeFailure::rejected(
+                "The plugin changed. Choose the sign-in again.",
+            ));
+        }
+        let pending = open_workspace()?.begin_program_connector_source_sign_in(
+            plugin.clone(),
+            &entry,
+            &source_id,
+            &revision,
+        )?;
+        Ok((plugin, entry, pending))
+    })
+    .await??;
+    complete_program_connector(
+        registry,
+        plugin,
+        entry,
+        pending,
+        broker.inner().clone(),
+        changes.0,
+    )
+    .await
+}
+
+#[tauri::command]
 async fn share_linear_source_sign_in(
     sources: State<'_, SourceRegistry>,
     source_id: String,
@@ -543,6 +592,8 @@ command_family![
     connect_plugin_connector,
     connect_folder_connector,
     retry_program_connector,
+    list_program_source_sign_ins: blocking,
+    share_program_source_sign_in,
     share_linear_source_sign_in,
     disconnect_plugin_connector: blocking,
     prepare_plugin_connector_browser,

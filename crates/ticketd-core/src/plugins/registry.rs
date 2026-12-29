@@ -50,6 +50,13 @@ pub struct ApprovedPlugin {
     pub(crate) generation: Uuid,
 }
 
+impl ApprovedPlugin {
+    /// Identifies the exact approved install, including an identical folder added again.
+    pub fn approval_id(&self) -> String {
+        format!("{}@{}", self.revision, self.generation)
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Record {
     package: Uuid,
