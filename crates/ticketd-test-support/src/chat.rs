@@ -74,6 +74,7 @@ struct State {
     setting_replies: VecDeque<oneshot::Receiver<SettingOutcome>>,
     submit_replies: VecDeque<ScriptedReply>,
     submit_write_holds: VecDeque<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
+    admitted_submit_write_holds: VecDeque<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
     prompt_refusal_holds: VecDeque<(oneshot::Sender<Refusal>, oneshot::Receiver<()>)>,
     interrupt_outcomes: VecDeque<InterruptOutcome>,
     stop_task_outcomes: VecDeque<ticketd_chat_host::StopBackgroundTaskOutcome>,
@@ -149,6 +150,7 @@ impl FakeAdapter {
                 setting_replies: VecDeque::new(),
                 submit_replies: VecDeque::new(),
                 submit_write_holds: VecDeque::new(),
+                admitted_submit_write_holds: VecDeque::new(),
                 prompt_refusal_holds: VecDeque::new(),
                 interrupt_outcomes: VecDeque::new(),
                 stop_task_outcomes: VecDeque::new(),
@@ -288,6 +290,17 @@ impl FakeAdapter {
         let (reached, boundary) = oneshot::channel();
         let (release, permit) = oneshot::channel();
         self.state().submit_write_holds.push_back((reached, permit));
+        (boundary, release)
+    }
+
+    /// Holds an admitted Prompt's write before completion, with the run fence
+    /// still locked. Admission represents the transport accepting the first byte.
+    pub fn hold_next_admitted_submit_write(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (reached, boundary) = oneshot::channel();
+        let (release, permit) = oneshot::channel();
+        self.state()
+            .admitted_submit_write_holds
+            .push_back((reached, permit));
         (boundary, release)
     }
 
@@ -632,6 +645,11 @@ impl HarnessRuntime for FakeRuntime {
                 let _ = permit.await;
             }
             return DispatchOutcome::NotSent(refusal);
+        }
+        let hold = self.fake.state().admitted_submit_write_holds.pop_front();
+        if let Some((reached, permit)) = hold {
+            let _ = reached.send(());
+            let _ = permit.await;
         }
         let scripted = {
             let mut state = self.fake.state();

@@ -2309,7 +2309,7 @@ async fn a_run_ended_with_its_first_message_unconfirmed_does_not_offer_to_send_i
 async fn reply_and_stop_takeover_wait_for_an_admitted_prompt_write() {
     for stop in [false, true] {
         let f = Fixture::new();
-        let (admitted, release) = f.fake.hold_next_submit_write();
+        let (admitted, release) = f.fake.hold_next_admitted_submit_write();
         f.tag("Fix login");
         f.tick().await;
         tokio::time::timeout(Duration::from_secs(10), admitted)
@@ -2352,12 +2352,71 @@ async fn reply_and_stop_takeover_wait_for_an_admitted_prompt_write() {
             f.core().automation_run(&run.id).unwrap().status,
             AutomationRunStatus::TakenOver
         );
-        assert!(matches!(f.fake.written().first(), Some(Written::Submit(_))));
+        let written = f.fake.written();
+        assert!(
+            matches!(written.first(), Some(Written::Submit(_))),
+            "stop={stop}: {written:?}"
+        );
+        assert_eq!(
+            written
+                .iter()
+                .filter(|event| matches!(event, Written::Submit(_)))
+                .count(),
+            1
+        );
         assert_eq!(
             f.core().chat_queue(&chat).unwrap().len(),
             usize::from(!stop)
         );
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn chat_stop_refuses_a_prompt_that_holds_the_run_fence_before_admission() {
+    let f = Fixture::new();
+    let (at_write, release) = f.fake.hold_next_submit_write();
+    let (refused, finish_refusal) = f.fake.hold_next_prompt_refusal();
+    f.tag("Fix login");
+    f.tick().await;
+    tokio::time::timeout(Duration::from_secs(10), at_write)
+        .await
+        .unwrap()
+        .unwrap();
+    let run = f.runs().remove(0);
+    let chat = f.chat();
+
+    let mut stop = std::pin::pin!(f.host.stop(&chat));
+    std::future::poll_fn(|cx| {
+        assert!(stop.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+    assert_eq!(
+        f.core().automation_run(&run.id).unwrap().status,
+        AutomationRunStatus::Running
+    );
+
+    release.send(()).unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(10), refused)
+            .await
+            .unwrap()
+            .unwrap(),
+        Refusal::UnknownRequest
+    );
+    stop.await.unwrap();
+    finish_refusal.send(()).unwrap();
+    assert_eq!(
+        f.core().automation_run(&run.id).unwrap().status,
+        AutomationRunStatus::TakenOver
+    );
+    assert!(f.core().chat_queue(&chat).unwrap().is_empty());
+    assert!(
+        !f.fake
+            .written()
+            .iter()
+            .any(|event| matches!(event, Written::Submit(_)))
+    );
 }
 
 #[tokio::test(start_paused = true)]
