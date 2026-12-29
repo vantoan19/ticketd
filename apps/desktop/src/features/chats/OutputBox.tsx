@@ -8,6 +8,21 @@ import { plainOutput } from "@/features/chats/model";
 
 const TOLERANCE = 1;
 
+function clipsOutputWidth(view: HTMLElement, output: HTMLElement | null) {
+  if (!output || view.scrollWidth - view.clientWidth <= TOLERANCE) return false;
+  if (output.scrollWidth - output.clientWidth > TOLERANCE) return true;
+
+  // WebKit can include the vertical scrollbar in a block's layout width.
+  // Check whether the text reaches past the scrollbar's visible edge.
+  const lines = document.createRange();
+  lines.selectNodeContents(output);
+  const textEdge = lines.getBoundingClientRect().right;
+  return (
+    textEdge - output.getBoundingClientRect().left - view.clientWidth >
+    TOLERANCE
+  );
+}
+
 /** The same command and output block in a Step, an output tab or a task log. */
 export function OutputBox({
   id,
@@ -39,6 +54,7 @@ export function OutputBox({
   copyOutputOnly?: boolean;
 }) {
   const view = useRef<HTMLDivElement>(null);
+  const outputView = useRef<HTMLPreElement>(null);
   const text = output ? plainOutput(output) : "";
   const [wrap, setWrap] = useState(initialWrap);
   const [clipped, setClipped] = useState({ width: false, height: false });
@@ -47,7 +63,7 @@ export function OutputBox({
     const box = view.current;
     if (!box) return;
     const measure = () => {
-      const width = box.scrollWidth - box.clientWidth > TOLERANCE;
+      const width = clipsOutputWidth(box, outputView.current);
       const height = box.scrollHeight - box.clientHeight > TOLERANCE;
       setClipped((last) =>
         last.width === width && last.height === height
@@ -122,7 +138,7 @@ export function OutputBox({
           )}
           {command && text && "\n\n"}
           {(text || streaming || empty) && (
-            <pre className="chat-output-text">
+            <pre ref={outputView} className="chat-output-text">
               {text ||
                 (!streaming && empty && (
                   <span className="chat-output-empty">{empty}</span>
