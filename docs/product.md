@@ -44,6 +44,9 @@ After seven days, a review moves under **Reviews older than seven days** and no 
 
 - People can write, annotate and order daily to-dos without an agent. Deleting a written to-do removes it from the list. The desktop offers ten seconds to undo a write, and the core restores a prior value only while the affected to-do or tick is unchanged.
 
+- Workspace sync carries the list, ticks, delegation and the decision to dismiss or defer a review. A linked Chat stays on its own computer. If a linked record is unavailable on this computer, the to-do keeps its last-known title.
+- A backup restores the list, including earlier days and review decisions. Full-workspace JSON exports include the same Today records.
+
 ### Context management
 
 - **Documents:** Stable-identity Markdown records with optional title and optional author-written one-line summary (never auto-generated). Linkable from multiple tickets, Plans, and Documents without duplication. `Current work` classifies ordinary Documents by active Plan or open non-trashed ticket links, keeps Workflow guides, Workspace topics and active Project topic Instructions in an **Instructions** group, and loads finished (including archived Projects' topics) and unlinked groups on demand.

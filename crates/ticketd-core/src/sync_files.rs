@@ -62,11 +62,14 @@ pub enum SyncKind {
     Automation,
     AgentMemory,
     RecordOrigin,
+    TodayTodo,
+    TodayTick,
+    ReviewDecision,
     Discussion,
 }
 
 impl SyncKind {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 23] = [
         Self::TicketTagLayout,
         Self::TicketTagAppearance,
         Self::AttachmentTags,
@@ -86,6 +89,9 @@ impl SyncKind {
         Self::Automation,
         Self::AgentMemory,
         Self::RecordOrigin,
+        Self::TodayTodo,
+        Self::TodayTick,
+        Self::ReviewDecision,
         Self::Discussion,
     ];
 
@@ -112,6 +118,9 @@ impl SyncKind {
             Self::AgentMemory => "agent_memory",
             Self::RecordOrigin => "record_origin",
             Self::Discussion => "discussion",
+            Self::TodayTodo => "today_todo",
+            Self::TodayTick => "today_tick",
+            Self::ReviewDecision => "review_decision",
         }
     }
 
@@ -142,12 +151,16 @@ impl SyncKind {
             Self::AgentMemory => "agent_memories",
             Self::RecordOrigin => "record_origins",
             Self::Discussion => "discussions",
+            Self::TodayTodo => "today_todos",
+            Self::TodayTick => "today_ticks",
+            Self::ReviewDecision => "inbox_review_decisions",
         }
     }
 
     pub(crate) fn scan_table(self) -> &'static str {
         match self {
             Self::RecordOrigin => "portable_record_origins",
+            Self::ReviewDecision => "synced_review_decisions",
             _ => self.table(),
         }
     }
@@ -831,6 +844,11 @@ const PLAN_EVENT: &[Field] = &[
 /// The whole record or passage is one field, so competing relocations are one review.
 /// `pinned` and `original_pin` place it in a File. They are carried as stored: a new
 /// kind of location needs nothing here.
+const REVIEW_DECISION: &[Field] = &[
+    ("dismissed", Type::Flag, true),
+    ("changed_at", Type::Time, true),
+    ("deferred_until", Type::Text, false),
+];
 const DISCUSSION: &[Field] = &[
     (
         "source_kind",
@@ -938,6 +956,8 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         Block::Part(SyncPartKind::Evidence) => (EVIDENCE, false),
         Block::Part(SyncPartKind::PlanEvent) => (PLAN_EVENT, false),
         Block::Record(SyncKind::Discussion) => (DISCUSSION, false),
+        Block::Record(SyncKind::TodayTodo | SyncKind::TodayTick) => (&[], true),
+        Block::Record(SyncKind::ReviewDecision) => (REVIEW_DECISION, false),
         Block::Part(SyncPartKind::Comment) => (COMMENT, true),
         Block::Part(SyncPartKind::Outcome) => (OUTCOME, true),
         Block::Part(SyncPartKind::ArtifactVersion) => (ARTIFACT_VERSION, false),
@@ -2096,6 +2116,9 @@ impl SyncRecord {
             SyncKind::RecordOrigin => format!("{} origin ({})", field("record_kind"), self.id),
             SyncKind::WorkspaceInstructions => "Workflow guide".to_owned(),
             SyncKind::Discussion => format!("Discussion {}", self.id),
+            SyncKind::TodayTodo => format!("To-do {}", self.id),
+            SyncKind::TodayTick => format!("To-do tick {}", self.id),
+            SyncKind::ReviewDecision => format!("Review decision {}", self.id),
             SyncKind::Plan
             | SyncKind::Project
             | SyncKind::Board
@@ -2384,6 +2407,9 @@ impl SyncRecord {
         if self.kind == SyncKind::Artifact {
             crate::sync::artifacts::validate(self)?;
         }
+        if crate::today::sync::owns(self.kind) {
+            crate::today::sync::validate(self)?;
+        }
         if self.kind == SyncKind::RecordOrigin {
             provenance::validate_sync_record(self)?;
         }
@@ -2607,6 +2633,9 @@ fn read_record(c: &Connection, kind: SyncKind, id: &str) -> Result<Option<SyncRe
     }
     if kind == SyncKind::Artifact {
         return crate::sync::artifacts::read(c, id);
+    }
+    if crate::today::sync::owns(kind) {
+        return crate::today::sync::read(c, kind, id);
     }
     let mut record = read_record_before_source_presentation(c, kind, id)?;
     if let Some(record) = &mut record {
@@ -3026,6 +3055,7 @@ fn read_record_before_source_presentation(
             "SELECT name, definition, trashed FROM automations WHERE id = ?1",
             &["name", "body", "trashed"],
         )],
+        SyncKind::TodayTodo | SyncKind::TodayTick | SyncKind::ReviewDecision => return Err(bad("expected a non-Today record")),
         SyncKind::Discussion => &[(
             "SELECT source_kind, source_id, CASE WHEN quote IS NOT NULL THEN json_object('quote', quote, 'original_quote', original_quote, 'prefix', prefix, 'suffix', suffix, 'position', position, 'revision', revision) END, a.pinned, a.original, resolved_at, created_at, updated_at FROM discussions LEFT JOIN discussion_file_anchors a ON a.discussion_id = discussions.id WHERE id = ?1",
             &[
@@ -3135,6 +3165,9 @@ fn read_record_before_source_presentation(
         | SyncKind::Artifact
         | SyncKind::RecordOrigin
         | SyncKind::Discussion
+        | SyncKind::TodayTodo
+        | SyncKind::TodayTick
+        | SyncKind::ReviewDecision
         | SyncKind::Ticket => {}
     }
     let mut parts = Vec::new();
@@ -3591,7 +3624,10 @@ impl Apply<'_> {
             SyncKind::TicketTagLayout
             | SyncKind::TicketTagAppearance
             | SyncKind::AttachmentTags
-            | SyncKind::RecordOrigin => {
+            | SyncKind::RecordOrigin
+            | SyncKind::TodayTodo
+            | SyncKind::TodayTick
+            | SyncKind::ReviewDecision => {
                 return Err(bad("this record kind must be applied as a whole"));
             }
         }
@@ -4318,7 +4354,10 @@ impl Apply<'_> {
                 | SyncKind::AttachmentTags
                 | SyncKind::Artifact
                 | SyncKind::RecordOrigin
-                | SyncKind::Discussion => {}
+                | SyncKind::Discussion
+                | SyncKind::TodayTodo
+                | SyncKind::TodayTick
+                | SyncKind::ReviewDecision => {}
             }
         }
         if matches!(
@@ -4409,7 +4448,10 @@ impl Workspace {
             | SyncKind::TicketField
             | SyncKind::TicketFieldOption
             | SyncKind::ProjectField
-            | SyncKind::RecordOrigin => Error::NotFound(id.to_owned()),
+            | SyncKind::RecordOrigin
+            | SyncKind::TodayTodo
+            | SyncKind::TodayTick
+            | SyncKind::ReviewDecision => Error::NotFound(id.to_owned()),
             SyncKind::AutomationAgent => Error::AutomationAgentNotFound(id.to_owned()),
             SyncKind::AgentMemory => Error::AgentMemoryNotFound(id.to_owned()),
             SyncKind::Automation => Error::AutomationNotFound(id.to_owned()),
@@ -4521,6 +4563,10 @@ impl Workspace {
             ));
         }
         crate::write_scope::run(&self.connection, |transaction| {
+            if crate::today::sync::owns(record.kind) {
+                crate::today::sync::apply(transaction, record)?;
+                return Ok(Vec::new());
+            }
             if record.kind == SyncKind::RecordOrigin {
                 provenance::apply_sync_record(transaction, record)?;
                 return Ok(Vec::new());
@@ -4690,6 +4736,9 @@ automation_agent: name harness model turn_limit time_limit_minutes read_files ed
 ticket: ref title status project_status project assigned_agent fields plan parent blocked_by blocked_since blocked_by_removed parent_removed related discovered duplicate_of duplicate_restore duplicate_restore_project_status tags documents attachments trashed following reminder source_provider source_external_id source_locator source_display source_url source_origin source_linked_at source_authority source_authority_changed_at source_state source_closure_reason source_updated_at
 automation: name trashed
 record_origin: record_kind record_id ticket_id created_at actor device_label checkout_label channel source_label from_status to_status work_action
+today_todo:
+today_tick:
+review_decision: dismissed changed_at deferred_until
 <!-- ticketd:activity -->: reported_at updated_at agent document
 <!-- ticketd:evidence -->: kind name value created_at updated_at agent
 ";

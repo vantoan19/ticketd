@@ -112,3 +112,42 @@ test("undo sends the original write ID and restores the deleted row", async () =
     await screen.findByRole("button", { name: "Call the printer" }),
   ).toBeTruthy();
 });
+
+test("keeps missing record titles visible and removes the unavailable source action", async () => {
+  const day = "2026-12-29";
+  const rows = [
+    {
+      kind: "ticket",
+      title: "Order test prints in Kochi",
+      reference: "T-ST20",
+    },
+    { kind: "chat", title: "Room preview", reference: null },
+  ].map(({ kind, title, reference }) => ({
+    todo: {
+      id: kind,
+      target: { type: "record", kind, id: kind },
+      bucket: { date: day },
+      origin: { actor: null, device_label: "the studio Mac" },
+      note: null,
+    },
+    source: { title, reference, missing: true, trashed: false, status: null },
+    tick: null,
+  }));
+  bridge.list.mockResolvedValue({ day, rows });
+  const openTicket = vi.fn();
+  render(<Today onOpenTicket={openTicket} />, { wrapper: TestReads });
+
+  const ticket = await screen.findByRole("button", {
+    name: "Order test prints in Kochi",
+    description: "Hasn’t arrived from the studio Mac yet",
+  });
+  expect(
+    screen.getByRole("button", {
+      name: "Room preview",
+      description: "This Chat is on the studio Mac",
+    }),
+  ).toBeTruthy();
+  fireEvent.click(ticket);
+  expect(screen.queryByRole("button", { name: /Open ticket for/ })).toBeNull();
+  expect(openTicket).not.toHaveBeenCalled();
+});

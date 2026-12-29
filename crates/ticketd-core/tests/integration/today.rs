@@ -233,6 +233,315 @@ fn readding_a_finished_todo_keeps_its_earlier_tick() {
 }
 
 #[test]
+fn sync_preserves_a_move_and_a_tick_made_on_different_computers() {
+    let mut devices = super::support::sync_desks::Devices::new(&["Studio", "Laptop"]);
+    let ticket = devices.workspaces[0]
+        .create_ticket("Check the light")
+        .unwrap();
+    let monday = date("2026-12-28");
+    let tuesday = date("2026-12-29");
+    let original = change(
+        &mut devices.workspaces[0],
+        "add",
+        TodayAction::Add {
+            target: TodayTarget::ticket(&ticket.reference),
+            note: None,
+            day: Some(monday),
+            tomorrow: false,
+        },
+    );
+    devices.sync(0);
+    devices.sync(1);
+    change(
+        &mut devices.workspaces[0],
+        "move",
+        TodayAction::Change {
+            row: original.todo.id.clone(),
+            words: None,
+            note: None,
+            day: Some(tuesday),
+            tomorrow: false,
+            before: None,
+            after: None,
+        },
+    );
+    change(
+        &mut devices.workspaces[1],
+        "tick",
+        TodayAction::Done {
+            row: original.todo.id.clone(),
+            day: Some(monday),
+            undo: false,
+        },
+    );
+    devices.sync(0);
+    assert_eq!(devices.sync(1).conflicts, 0);
+    devices.sync(0);
+    for desk in &devices.workspaces {
+        let on_monday = desk.today_list(monday).unwrap();
+        assert_eq!(on_monday.len(), 1);
+        assert!(on_monday[0].tick.as_ref().unwrap().done);
+        let on_tuesday = desk.today_list(tuesday).unwrap();
+        assert_eq!(on_tuesday.len(), 1);
+        assert_eq!(on_tuesday[0].todo.id, original.todo.id);
+        assert!(on_tuesday[0].tick.is_none());
+    }
+}
+
+#[test]
+fn two_additions_of_the_same_ticket_and_competing_edits_converge() {
+    let mut devices = super::support::sync_desks::Devices::new(&["Studio", "Laptop"]);
+    let ticket = devices.workspaces[0]
+        .create_ticket("Check the light")
+        .unwrap();
+    devices.sync(0);
+    devices.sync(1);
+    let add = |day| TodayAction::Add {
+        target: TodayTarget::ticket(&ticket.reference),
+        note: None,
+        day: Some(date(day)),
+        tomorrow: false,
+    };
+    let first = change(&mut devices.workspaces[0], "add", add("2026-12-28"));
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let later = change(&mut devices.workspaces[1], "add", add("2026-12-29"));
+    assert_eq!(first.todo.id, later.todo.id);
+    assert!(later.todo.updated_at > first.todo.updated_at);
+    devices.sync(1);
+    assert_eq!(devices.sync(0).conflicts, 0);
+    devices.sync(1);
+    for desk in &devices.workspaces {
+        assert!(desk.today_list(date("2026-12-28")).unwrap().is_empty());
+        let rows = desk.today_list(date("2026-12-29")).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].todo, later.todo);
+    }
+
+    let edited = change(
+        &mut devices.workspaces[1],
+        "edit",
+        TodayAction::Change {
+            row: later.todo.id.clone(),
+            words: None,
+            note: Some("Keep the extra bulb".into()),
+            day: None,
+            tomorrow: false,
+            before: None,
+            after: None,
+        },
+    );
+    change(
+        &mut devices.workspaces[0],
+        "remove",
+        TodayAction::Remove {
+            row: later.todo.id.clone(),
+        },
+    );
+    devices.sync(0);
+    assert_eq!(devices.sync(1).conflicts, 0);
+    devices.sync(0);
+    for desk in &devices.workspaces {
+        assert_eq!(
+            desk.today_list(date("2026-12-29")).unwrap()[0].todo,
+            edited.todo
+        );
+    }
+    change(
+        &mut devices.workspaces[0],
+        "remove-after-edit",
+        TodayAction::Remove { row: later.todo.id },
+    );
+    devices.sync(0);
+    devices.sync(1);
+    assert!(
+        devices.workspaces[1]
+            .today_list(date("2026-12-29"))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn review_deferrals_and_dismissals_travel_with_the_current_review_only() {
+    use ticketd_core::{Status, TicketPatch};
+
+    let mut devices = super::support::sync_desks::Devices::new(&["Studio", "Laptop"]);
+    let ticket = devices.workspaces[0]
+        .create_ticket("Review the lighting")
+        .unwrap();
+    let review = |desk: &Workspace| {
+        desk.inbox_attention()
+            .unwrap()
+            .entries
+            .into_iter()
+            .find(|entry| entry.reference == ticket.reference)
+            .and_then(|entry| entry.review_cycle)
+    };
+    let set_status = |desk: &mut Workspace, status| {
+        desk.change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                status: Some(status),
+                ..TicketPatch::default()
+            },
+        )
+        .unwrap();
+    };
+    devices.workspaces[0].act_from_command_line().unwrap();
+    set_status(&mut devices.workspaces[0], Status::InReview);
+    let cycle = review(&devices.workspaces[0]).unwrap();
+    devices.sync(0);
+    devices.sync(1);
+    assert_eq!(review(&devices.workspaces[1]).unwrap().id, cycle.id);
+
+    let tomorrow = "2026-12-30";
+    devices.workspaces[1]
+        .set_reviews_deferred(
+            std::slice::from_ref(&cycle.id),
+            Some(tomorrow.parse().unwrap()),
+        )
+        .unwrap();
+    devices.sync(1);
+    devices.sync(0);
+    assert_eq!(
+        review(&devices.workspaces[0])
+            .unwrap()
+            .deferred_until
+            .as_deref(),
+        Some(tomorrow)
+    );
+
+    devices.workspaces[0]
+        .set_reviews_dismissed(std::slice::from_ref(&cycle.id), true)
+        .unwrap();
+    devices.sync(0);
+    devices.sync(1);
+    assert!(review(&devices.workspaces[1]).is_none());
+    set_status(&mut devices.workspaces[0], Status::InProgress);
+    set_status(&mut devices.workspaces[0], Status::InReview);
+    devices.sync(0);
+    devices.sync(1);
+    let next = review(&devices.workspaces[1]).unwrap();
+    assert_ne!(next.id, cycle.id);
+    assert_eq!(next.deferred_until, None);
+}
+
+#[test]
+fn a_chat_todo_shows_its_title_without_copying_the_chat_to_another_computer() {
+    use ticketd_core::NewChat;
+    use ticketd_core::today::TodayRecordKind;
+
+    let mut devices = super::support::sync_desks::Devices::new(&["Studio", "Laptop"]);
+    let folder = devices.desks.directory.path().display().to_string();
+    let chat = devices.workspaces[0]
+        .create_chat(
+            None,
+            NewChat {
+                title: Some("Lighting research".into()),
+                harness: "codex".into(),
+                execution_folder: folder,
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    let day = date("2026-12-29");
+    change(
+        &mut devices.workspaces[0],
+        "add-chat",
+        TodayAction::Add {
+            target: TodayTarget::Record {
+                kind: TodayRecordKind::Chat,
+                id: chat.id.clone(),
+            },
+            note: None,
+            day: Some(day),
+            tomorrow: false,
+        },
+    );
+    devices.sync(0);
+    devices.sync(1);
+    let rows = devices.workspaces[1].today_list(day).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].source.title, "Lighting research");
+    assert!(rows[0].source.missing);
+    assert!(devices.workspaces[1].chat(&chat.id).is_err());
+}
+
+#[test]
+fn today_survives_a_workspace_backup_restore_and_is_in_json_exports() {
+    use ticketd_core::{Status, TicketPatch};
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("studio.sqlite3")).unwrap();
+    let review = workspace.create_ticket("Review the light").unwrap();
+    workspace.act_from_command_line().unwrap();
+    workspace
+        .change_ticket(
+            &review.reference,
+            TicketPatch {
+                status: Some(Status::InReview),
+                ..TicketPatch::default()
+            },
+        )
+        .unwrap();
+    let review_id = workspace
+        .inbox_attention()
+        .unwrap()
+        .entries
+        .into_iter()
+        .find_map(|entry| entry.review_cycle.map(|cycle| cycle.id))
+        .unwrap();
+    workspace.set_reviews_dismissed(&[review_id], true).unwrap();
+
+    let day = date("2026-12-29");
+    let item = change(
+        &mut workspace,
+        "add",
+        TodayAction::Add {
+            target: TodayTarget::Text {
+                words: "Change the bulb".into(),
+            },
+            note: Some("Use the spare".into()),
+            day: Some(day),
+            tomorrow: false,
+        },
+    );
+    change(
+        &mut workspace,
+        "tick",
+        TodayAction::Done {
+            row: item.todo.id,
+            day: Some(day),
+            undo: false,
+        },
+    );
+
+    let backup = directory.path().join("saved.backup");
+    let copy = directory.path().join("laptop.sqlite3");
+    workspace.backup(&backup).unwrap();
+    Workspace::restore(&copy, &backup).unwrap();
+    let restored = Workspace::open(copy).unwrap();
+    assert_eq!(
+        restored.today_list(day).unwrap(),
+        workspace.today_list(day).unwrap()
+    );
+    assert!(
+        restored
+            .inbox_attention()
+            .unwrap()
+            .entries
+            .iter()
+            .all(|entry| entry.review_cycle.is_none())
+    );
+    let exported = restored.export().unwrap();
+    for table in ["today_todos", "today_ticks", "inbox_review_decisions"] {
+        assert_eq!(exported[table].as_array().unwrap().len(), 1, "{table}");
+    }
+    assert!(exported.get("today_clock").is_none());
+}
+
+#[test]
 fn today_appends_after_carried_work_and_reorders_it_without_changing_its_day() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");

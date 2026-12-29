@@ -125,6 +125,9 @@ fn subfolder(kind: RemoteKind) -> Option<&'static str> {
         RemoteKind::TicketTagAppearance => Some("ticket_tag_appearances"),
         RemoteKind::RecordOrigin => Some("record_origins"),
         RemoteKind::Discussion => Some("discussions"),
+        RemoteKind::TodayTodo => Some("today_todos"),
+        RemoteKind::TodayTick => Some("today_ticks"),
+        RemoteKind::ReviewDecision => Some("inbox_review_decisions"),
         RemoteKind::Attachment => Some("attachments"),
         RemoteKind::Devices => None,
     }
@@ -268,6 +271,9 @@ fn content_type(kind: RemoteKind) -> &'static str {
         | RemoteKind::Artifact
         | RemoteKind::RecordOrigin
         | RemoteKind::Discussion
+        | RemoteKind::TodayTodo
+        | RemoteKind::TodayTick
+        | RemoteKind::ReviewDecision
         | RemoteKind::TicketTagAppearance => "text/markdown",
         RemoteKind::Attachment => "application/octet-stream",
         RemoteKind::Devices => "application/json",
