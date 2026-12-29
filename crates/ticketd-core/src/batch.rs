@@ -112,7 +112,7 @@ impl Workspace {
                             .prepare_cached(
                                 "SELECT t.reference FROM json_each(?1) j
                                    JOIN tickets t ON t.reference = j.value
-                                  WHERE EXISTS (SELECT 1 FROM dependencies d WHERE d.blocker_id = t.id OR d.dependent_id = t.id)
+                                  WHERE EXISTS (SELECT 1 FROM dependencies d WHERE d.dependent_id = t.id)
                                      OR EXISTS (SELECT 1 FROM ticket_parents p WHERE p.parent_id = t.id OR p.child_id = t.id)
                                      OR EXISTS (SELECT 1 FROM duplicate_tickets q WHERE q.source_id = t.id OR q.canonical_id = t.id)",
                             )?
