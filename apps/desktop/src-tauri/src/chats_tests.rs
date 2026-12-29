@@ -11565,12 +11565,21 @@ async fn today_saved_agent_assignment_and_retry_start_exactly_one_chat() {
         text: "I have the interview notes.".into(),
     })
     .await;
-    settle().await;
+    // Streamed text reaches list summaries when the host checkpoints it.
+    wait_until("the first words make the Today Chat visible", || {
+        f.chats
+            .list(ChatListFilter::Active)
+            .unwrap()
+            .iter()
+            .any(|chat| chat.id == started.chat_id)
+    })
+    .await;
     let visible = f.chats.list(ChatListFilter::Active).unwrap();
-    assert_eq!(
-        visible[0].today_todo_id.as_deref(),
-        Some(started.row.as_str())
-    );
+    let [chat] = visible.as_slice() else {
+        panic!("expected only the retried Chat, got {visible:?}");
+    };
+    assert_eq!(chat.id, started.chat_id);
+    assert_eq!(chat.today_todo_id.as_deref(), Some(started.row.as_str()));
 }
 
 #[tokio::test(start_paused = true)]
