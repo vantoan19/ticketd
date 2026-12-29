@@ -30,15 +30,17 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Open Ticket**: The Ticket currently shown in the detail pane; says nothing about its status or external issue state.
 
-**Ticket status**: What a ticket shows: a Project status, or else the built-in status named after its status kind. Status changes never cascade automatically to related tickets.
+**Ticket status**: The name a ticket shows for its status kind. A Workspace or Project can supply that name. Otherwise the ticket shows the built-in name. Status changes never cascade automatically to related tickets.
 
 **Status kind**: One of `Todo`, `In progress`, `In review`, `Done`, `Canceled`, or `Duplicate`. Ready, Blocked, Plan progress, review requests and source closure read the kind. _Avoid_: category, state.
+
+**Workspace status**: A named, colored status shared by tickets without a Project and Projects that use the Workspace workflow. Each has one status kind other than `Duplicate`.
 
 **Project status**: A named, colored status that a Project owns, with one status kind other than `Duplicate`.
 
 **Field**: A named, typed piece of information that a Project adds to its tickets: text, number, date, link, checkbox, single choice or multiple choice. An **option** is one choice of a choice field, with a name and a color; it is not a tag. A **field value** belongs to a ticket and stays when the ticket's type or Project changes. _Avoid_: property, custom column.
 
-**Default status**: The Project status a ticket gets when something names only its kind.
+**Default status**: The status a ticket gets when something names only its kind, drawn from the ticket's current workflow.
 
 **In review**: Implementation is finished and awaiting review; remains an unresolved blocker for dependent tickets.
 
