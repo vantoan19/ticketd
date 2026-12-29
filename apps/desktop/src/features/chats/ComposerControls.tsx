@@ -714,7 +714,7 @@ export function HarnessPicker({
         sideOffset={compact ? 8 : 6}
         {...(compact && { collisionBoundary: [], collisionPadding: 8 })}
         variant="form-footer"
-        className={locked && !homeAgent && !discussion ? "w-80" : "w-95"}
+        className={locked && !homeAgent && !discussion ? "w-80" : "w-[380px]"}
         data-agent-picker={homeAgent || discussion ? "" : undefined}
         data-chat-harness-picker={locked ? undefined : ""}
         data-compact-harness-picker={compact ? "" : undefined}
@@ -1181,9 +1181,9 @@ function PermissionPicker({
   const face = (
     <>
       {(discussion || homeAgent) && !fullAccess ? (
-        <DesktopIcon name="ShieldCheck" data-permission-mark="" />
+        <DesktopIcon name="ShieldCheck" className="chat-permission-mark" />
       ) : (
-        <Mark aria-hidden data-permission-mark="" />
+        <Mark aria-hidden className="chat-permission-mark" />
       )}
       <span className="chat-control-label chat-permission-label">{label}</span>
     </>
@@ -1261,6 +1261,9 @@ function PermissionPicker({
                 value={option.id}
                 disabled={!option.allowed}
                 className="items-start wrap-anywhere whitespace-normal"
+                data-chat-permission-option={
+                  homeAgent || discussion ? "" : undefined
+                }
               >
                 {option.permission === "full_access" ? (
                   <ShieldOff
@@ -1280,7 +1283,7 @@ function PermissionPicker({
         {/* The whole explanation is visible: a menu note cannot take focus. */}
         <p className="chat-pick-note">
           {homeAgent
-            ? `This Chat only. ${homeAgent.name}’s saved settings are unchanged.`
+            ? `This Chat only. ${homeAgent.name}’s settings are unchanged.`
             : `This Chat only. Your ${harness} settings are unchanged.`}
         </p>
       </DropdownMenuContent>
@@ -1408,7 +1411,7 @@ function ComposerControlsBody({
         pending={changePending(model) || changePending(effort)}
         note={
           homeAgent
-            ? `This Chat only. ${homeAgent.name}’s saved settings are unchanged.`
+            ? `This Chat only. ${homeAgent.name}’s settings are unchanged.`
             : NEXT_MESSAGE
         }
         held={changeHeld(model) || changeHeld(effort)}
@@ -1567,7 +1570,7 @@ export function NewChatControls({
         notice={notice}
         note={
           homeAgent
-            ? `This Chat only. ${homeAgent.name}’s saved settings are unchanged.`
+            ? `This Chat only. ${homeAgent.name}’s settings are unchanged.`
             : null
         }
         onOpenChange={onOpenChange}

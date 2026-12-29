@@ -193,7 +193,6 @@ import {
 } from "@/features/chats/agent-chat-context";
 import { agentIssue, type AgentIssue } from "@/features/chats/agent-issue";
 import { AgentSettingsMenu } from "@/features/chats/AgentSettingsMenu";
-import { AgentWorking } from "@/features/chats/AgentWorking";
 import { ContinuedLink } from "@/features/chats/ContinuedLink";
 import { useAgentChatParts } from "@/features/chats/agent-chat-parts";
 import type { ComposerMentions } from "@/features/chats/ComposerField";
@@ -2461,10 +2460,9 @@ function Conversation({
                       chatAgents?.answering &&
                       turnRuns(chat) &&
                       pending.length === 0 && (
-                        <AgentWorking
-                          agent={chatAgents.answering}
-                          onStop={canStopFromComposer ? stop : undefined}
-                        />
+                        <span role="status" className="sr-only">
+                          {chatAgents.answering.name} is working
+                        </span>
                       )}
                     {(() => {
                       // T-UB837 (variant B): what still runs floats as one pill per

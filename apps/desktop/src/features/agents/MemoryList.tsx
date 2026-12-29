@@ -341,7 +341,7 @@ function MemoryRow({
           {memory.alternatives.map(
             ({ text, scope }, index) =>
               scope && (
-                <div key={index} className="agent-home-actions">
+                <div key={index} className="agent-home-suggestion">
                   <Button
                     size="control"
                     variant="outline"
@@ -392,7 +392,7 @@ function SuggestedMemories({
           <h3>Suggested memory</h3>
         </header>
         <p>{only.text}</p>
-        <div className="agent-home-actions">
+        <div className="agent-home-suggestion">
           <Button
             variant="edge"
             size="control"
@@ -532,13 +532,14 @@ export function HomeSuggestions({
       {memories
         .filter((memory) => memory.status === "suggested")
         .map((memory) => (
-          <span key={memory.id} className="agent-home-actions">
+          <span key={memory.id} className="agent-home-suggestion">
             <span>
               {name} suggests remembering “{memory.text}” (
               {scopeName(memory.scope, projects)}).
             </span>
             <Button
               size="control"
+              variant="secondary"
               onClick={() => void accept(change, memory.id)}
             >
               Save

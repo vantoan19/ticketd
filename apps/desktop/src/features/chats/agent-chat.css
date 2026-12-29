@@ -515,9 +515,9 @@
 .chat-new[data-home] .agent-intro h2 {
   margin: 0;
   overflow-wrap: anywhere;
-  font-size: var(--text-entry, var(--text-hero));
+  font-size: var(--text-entry);
   font-weight: 400;
-  line-height: var(--text-entry-line, var(--text-hero-line));
+  line-height: var(--text-entry-line);
 }
 .agent-intro > p,
 .agent-starts > p {
@@ -625,29 +625,6 @@
   max-width: 82%;
 }
 
-/* While the Agent answers: one line says so and stops it, so the box drops its
-   own stop and the reading its shimmer. */
-.agent-working {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  margin-bottom: 8px;
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.agent-working > span[role="status"],
-.agent-working-handle {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.agent-working button {
-  height: 26px;
-  padding-inline: 4px;
-  color: var(--foreground);
-}
 .chat-pane .chat-body[data-discussion] .chat-working {
   display: none;
 }
@@ -726,10 +703,6 @@
 .agent-replied > summary > small {
   margin-inline-start: 8px;
 }
-.agent-working button svg * {
-  fill: currentColor;
-  fill-opacity: 1;
-}
 .agent-cut-line {
   display: flex;
   align-items: center;
@@ -790,7 +763,6 @@
 .agent-link-anchor {
   width: 20rem;
 }
-.agent-working .agent-face[data-size="20"],
 .agent-asked-row .agent-face[data-size="20"],
 .agent-replied .agent-face[data-size="20"] {
   --agent-face-radius: var(--radius-card);
@@ -820,4 +792,19 @@
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+
+.agent-home-suggestion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.agent-home-suggestion > :first-child {
+  flex: 1 1 18rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.chat-dock > .chat-note:has(> .agent-home-suggestion) {
+  padding: 0 16px 6px;
 }
