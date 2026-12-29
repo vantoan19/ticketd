@@ -592,6 +592,7 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
         .active_turn
         .unwrap()
         .id;
+    let review = fixture.broker().tool_settings(DEVELOPMENT_CONNECTOR).unwrap()[0].key.clone();
     let open = |fingerprint, place: &str| NewChange {
         id: Uuid::new_v4(),
         owner: owner.clone(),
@@ -601,6 +602,7 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
         advice_lead_chat_id: None,
         connector: DEVELOPMENT_CONNECTOR,
         tool: "update_note",
+        review: review.clone(),
         fingerprint: [fingerprint; 32],
         place: place.into(),
         target: place.into(),
@@ -610,9 +612,9 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
     let sending = open(2, "Sending cut");
     for call in [&waiting, &sending] {
         assert!(matches!(
-            workspace.open_connector_change(call, || true).unwrap(),
+            workspace.open_connector_change(call, false, || true).unwrap(),
             ChangeStart::Opened {
-                prior_uncertain: false
+                prior_uncertain: None, ..
             }
         ));
     }
@@ -626,10 +628,13 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
         preview: None,
         exact: "{}".into(),
         prior_uncertain: false,
+        prior_uncertain_call: None,
+        tool_review: Some(review),
+        always_allow: true,
     };
     assert!(
         !workspace
-            .claim_connector_change(&sending, &approval, || true)
+            .claim_connector_change(&sending, Some(&approval), || true)
             .unwrap()
     );
     approve(&mut workspace, &fixture.chat, &approval);
@@ -639,17 +644,17 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
     };
     assert!(
         !workspace
-            .claim_connector_change(&sending, &changed, || true)
+            .claim_connector_change(&sending, Some(&changed), || true)
             .unwrap()
     );
     assert!(
         workspace
-            .claim_connector_change(&sending, &approval, || true)
+            .claim_connector_change(&sending, Some(&approval), || true)
             .unwrap()
     );
     assert!(
         !workspace
-            .claim_connector_change(&sending, &approval, || true)
+            .claim_connector_change(&sending, Some(&approval), || true)
             .unwrap()
     );
 
@@ -671,7 +676,7 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
         );
         assert!(
             !workspace
-                .claim_connector_change(call, &approval, || true)
+                .claim_connector_change(call, Some(&approval), || true)
                 .unwrap()
         );
     }

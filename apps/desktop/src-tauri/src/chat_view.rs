@@ -2218,6 +2218,7 @@ fn approval_outcome(interaction: &ChatInteraction) -> Option<String> {
     Some(
         match interaction.response.as_deref()? {
             "allow" => "You allowed this once",
+            "always_allow" => "You chose Always allow",
             "allow for session" => "You allowed this for this session",
             "deny" => "You declined this",
             choice if let Some(label) = choice.strip_prefix("choice:") => {
