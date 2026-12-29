@@ -38,11 +38,7 @@ impl HostedSessions {
         {
             let mut slot = lock(&self.slot);
             if let Some(current) = slot.as_ref()
-                && current.matches(pin)
-                && current
-                    .idle
-                    .borrow()
-                    .is_none_or(|expires| Instant::now() < expires)
+                && current.can_reuse(pin)
             {
                 return Ok(current.lease());
             }
@@ -85,7 +81,8 @@ impl HostedSessions {
                             if !Arc::downgrade(current).ptr_eq(&session) {
                                 break;
                             }
-                            if *current.idle.borrow() == Some(expiry) {
+                            let current_expiry = *current.idle.borrow();
+                            if current_expiry == Some(expiry) {
                                 slot.take();
                                 break;
                             }
@@ -101,8 +98,10 @@ impl HostedSessions {
 }
 
 impl Session {
-    fn matches(&self, pin: &CredentialPin) -> bool {
+    fn can_reuse(&self, pin: &CredentialPin) -> bool {
+        let idle_until = *self.idle.borrow();
         self.pin.binding.revision() == pin.binding.revision()
+            && idle_until.is_none_or(|expires| Instant::now() < expires)
             && self.pin.secret.same_transport_key(&pin.secret)
             && !self.retired.load(Ordering::Acquire)
             && !self.line.is_closed()
