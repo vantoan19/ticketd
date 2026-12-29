@@ -2245,6 +2245,10 @@ button.chat-steps:hover .chat-step-command {
   font-variant-numeric: tabular-nums;
 }
 
+[data-chat-rail] .rail-row-meta[data-tone="error"] {
+  color: var(--error-foreground);
+}
+
 /* Design v4: the branch row's ahead count is a plain muted note. */
 [data-chat-rail] .chat-git-ahead {
   color: var(--muted-foreground);

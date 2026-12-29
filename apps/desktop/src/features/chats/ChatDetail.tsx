@@ -2291,6 +2291,10 @@ function Conversation({
                       contentRef={content}
                       lead={transcriptLead}
                       workingName={agentParts.running}
+                      requestVisible={
+                        issue.handles === "approval" ||
+                        (showComposer && Boolean(shown))
+                      }
                       trail={
                         chatAgents?.followed_by?.length ? (
                           <>
