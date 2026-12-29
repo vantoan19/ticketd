@@ -152,6 +152,22 @@ function statusCriteria(status: string) {
     ...(status && !kind && { project_statuses: [status] }),
   };
 }
+
+function statusLayoutFilter(plan: string): FindFilter {
+  return {
+    query: "",
+    project: null,
+    unlinked: false,
+    plan: plan || null,
+    status: null,
+    tags: [],
+    availability: null,
+    family: null,
+    limit: 1,
+    offset: 0,
+  };
+}
+
 /** What each filter holds when it says nothing. */
 const NO_FILTERS: Filters = {
   query: "",
@@ -283,8 +299,20 @@ export function useTicketWorkspace(
   const broadStatusScope = navigation.kind !== "trash" && filter === "all";
   const statusNeedsScope =
     Boolean(statusKept) && !ticketStatuses.some((kind) => kind === statusKept);
+  // A dormant private status can be active again when its Project changes source.
+  const localStatusName = statusNeedsScope
+    ? (projects.find(
+        ({ retained_status_names }) =>
+          retained_status_names?.[statusKept] !== undefined,
+      )?.retained_status_names?.[statusKept] ??
+      projects
+        .flatMap(({ statuses }) => statuses ?? [])
+        .find(({ id }) => id === statusKept)?.name)
+    : undefined;
+  const needsWorkspaceLayout = broadStatusScope || usesWorkspaceStatuses;
   const readsWorkspaceCatalog =
-    broadStatusScope || usesWorkspaceStatuses || statusNeedsScope;
+    needsWorkspaceLayout ||
+    (statusNeedsScope && projectsKnown && localStatusName === undefined);
   const workspaceStatusCatalog = useRead(
     workspaceStatusColumnsRead,
     readsWorkspaceCatalog ? undefined : skip,
@@ -293,26 +321,15 @@ export function useTicketWorkspace(
     broadStatusScope && Boolean(workspaceStatusCatalog.value?.length);
   const boardStatusLayout = useRead(
     boardStatusLayoutRead,
-    readsBoardLayout
-      ? {
-          query: "",
-          project: null,
-          unlinked: false,
-          plan: plan || null,
-          status: null,
-          tags: [],
-          availability: null,
-          family: null,
-          limit: 1,
-          offset: 0,
-        }
-      : skip,
+    readsBoardLayout ? statusLayoutFilter(plan) : skip,
   );
   const needsWorkspaceCatalog =
     readsWorkspaceCatalog && workspaceStatusCatalog.value === undefined;
   const needsBoardLayout =
     readsBoardLayout && boardStatusLayout.value === undefined;
-  const layoutReady = !needsWorkspaceCatalog && !needsBoardLayout;
+  // A label lookup for a paused status need not hold up rows or columns.
+  const layoutReady =
+    !(needsWorkspaceLayout && needsWorkspaceCatalog) && !needsBoardLayout;
   const retryWorkspaceCatalog =
     needsWorkspaceCatalog || workspaceStatusCatalog.failure !== null;
   const retryBoardLayout =
@@ -343,21 +360,16 @@ export function useTicketWorkspace(
   const matchingStatus = scopedStatuses?.some(({ id }) => id === statusKept);
   const statusScopeReady = layoutReady && projectsKnown;
   const status = !statusNeedsScope || matchingStatus ? statusKept : "";
-  // A dormant private status can be active again when its Project changes source.
   const savedStatusName =
     statusNeedsScope && !matchingStatus
-      ? (workspaceStatusCatalog.value?.find(({ id }) => id === statusKept)
-          ?.name ??
-        projects.find(
-          ({ retained_status_names }) =>
-            retained_status_names?.[statusKept] !== undefined,
-        )?.retained_status_names?.[statusKept] ??
-        projects
-          .flatMap(({ statuses }) => statuses ?? [])
-          .find(({ id }) => id === statusKept)?.name)
+      ? (localStatusName ??
+        workspaceStatusCatalog.value?.find(({ id }) => id === statusKept)?.name)
       : undefined;
   const statusFilter =
-    status || (!statusScopeReady || savedStatusName ? statusKept : "");
+    status ||
+    (!statusScopeReady || needsWorkspaceCatalog || savedStatusName
+      ? statusKept
+      : "");
   const statusMissing =
     statusNeedsScope && statusScopeReady && savedStatusName
       ? {
@@ -1100,7 +1112,9 @@ export function useTicketWorkspace(
   );
   // Only a saved named status needs its scope resolved before querying the list.
   const listActive =
-    (layout !== "board" || trash) && (!statusNeedsScope || layoutReady);
+    (layout !== "board" || trash) &&
+    (!statusNeedsScope ||
+      (layoutReady && (needsWorkspaceLayout || projectsKnown)));
   const ticketListState = usePagedRead(ticketListRead, listArgs, {
     active: listActive,
     keepPreviousData: true,
@@ -1786,24 +1800,18 @@ export function useTicketWorkspace(
     visit: number,
     token: number,
   ) {
+    const destination = statusLayoutFilter(kept.plan);
     const base: FindFilter = {
-      query: "",
-      project: null,
-      unlinked: false,
+      ...destination,
       plan: null,
-      status: null,
-      tags: [],
-      availability: null,
-      family: null,
       order: "Workflow",
-      limit: 1,
-      offset: 0,
     };
     const definitions = kept.tags ? tagVocabulary?.tags : undefined;
+    const savedStatus = statusCriteria(kept.status);
     const narrowing: [keyof Filters, Partial<FindFilter>][] = [
       ["query", { query: kept.query, order: "Newest" }],
       ["plan", { plan: kept.plan || null }],
-      ["status", statusCriteria(kept.status)],
+      ["status", savedStatus],
       ["availability", { availability: kept.availability || null }],
       ["tags", tagCriteria(kept.tags, [], definitions)],
       ["tagGroups", tagCriteria("", kept.tagGroups, undefined)],
@@ -1828,6 +1836,16 @@ export function useTicketWorkspace(
         if (jumpToken.current !== token) return;
         const found = await Promise.all(
           narrowed.map(async ([name, criteria]) => {
+            if (name === "status" && savedStatus.project_statuses) {
+              const layout = await client
+                .boardStatusLayout(destination)
+                .catch(() => null);
+              if (
+                jumpToken.current !== token ||
+                !layout?.columns.some(({ id }) => id === kept.status)
+              )
+                return null;
+            }
             const { items } = await client.findTicketMetadata(
               { ...base, ...criteria },
               [id],
