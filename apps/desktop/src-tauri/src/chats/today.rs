@@ -1,12 +1,12 @@
 use super::{
-    Activity, ChatFailure, Chats, LinkKind, LinkRef, NewChatInput, Outcome, blocking, failed,
-    folder_users, harness_name,
+    Activity, Chats, LinkKind, LinkRef, NewChatInput, Outcome, blocking, failed, folder_users,
+    harness_name,
 };
 use serde::{Deserialize, Serialize};
 use std::{path::Path, sync::Arc};
 use ticketd_chat_host::{ChatProblem, HostError, StartSettings};
 use ticketd_core::{
-    ChatLink, ChatTurnState, NewManagedWorktree, Workspace, WriteRequest, WriteResult,
+    ChatLink, ChatTurnState, NewManagedWorktree, WriteRequest, WriteResult,
     today::{TodayAction, TodayTarget},
 };
 use uuid::Uuid;
