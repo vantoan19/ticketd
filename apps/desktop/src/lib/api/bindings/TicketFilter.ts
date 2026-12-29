@@ -7,7 +7,11 @@ import type { TicketOrder } from "./TicketOrder";
 import type { TicketSort } from "./TicketSort";
 import type { TicketTagGroupFilter } from "./TicketTagGroupFilter";
 
-export type TicketFilter = { query: string, project: string | null, unlinked: boolean, plan: string | null, status: Status | null,
+export type TicketFilter = { query: string, project: string | null, unlinked: boolean,
+/**
+ * Limit Workflow samples to tickets using the Workspace statuses.
+ */
+workspace_status_scope: boolean, plan: string | null, status: Status | null,
 /**
  * Project statuses by ID; a ticket passes with the kind above or one of these.
  */

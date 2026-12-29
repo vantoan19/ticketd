@@ -85,6 +85,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::WorkspaceFieldDelete,
         core::FieldOptionRemoval,
         core::ProjectStatuses,
+        core::StatusChangePreview,
         core::ProjectStatusRemovalPreview,
         core::RemovedProjectStatus,
         core::TicketPatch,
