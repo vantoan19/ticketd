@@ -5035,6 +5035,13 @@ button.web-source-pill {
   color: var(--icon-foreground);
 }
 
+.chat-stretch + .chat-turn-response {
+  margin-block-start: 12px;
+}
+.chat-turn-response + .chat-subagent-group,
+.chat-subagent-group + .chat-stretch {
+  margin-block-start: 16px;
+}
 .chat-turn-response + :is(.chat-subagent-row, .chat-subagent-crowd) {
   margin-top: 8px;
 }
