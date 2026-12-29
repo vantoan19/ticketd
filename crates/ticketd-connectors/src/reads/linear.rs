@@ -350,9 +350,6 @@ async fn watch_binding(credentials: &Arc<LinearCredentials>, permit: &ReadPermit
     // in use. Disconnect and replacement end it even while waiting for a reply.
     loop {
         tokio::time::sleep(Duration::from_millis(400)).await;
-        if let Err(error) = permit.check() {
-            return error;
-        }
         let credentials = credentials.clone();
         match tokio::task::spawn_blocking(move || credentials.check_current()).await {
             Ok(Err(
@@ -362,6 +359,9 @@ async fn watch_binding(credentials: &Arc<LinearCredentials>, permit: &ReadPermit
             }
             Ok(_) => {}
             Err(_) => return unavailable(),
+        }
+        if let Err(error) = permit.check() {
+            return error;
         }
     }
 }

@@ -583,7 +583,7 @@ impl ReadBroker {
     }
 
     async fn prepare_comparison(
-        &self,
+        self: &Arc<Self>,
         admission: &ReadAdmission,
         call: &NewChange,
         prepared: &PreparedChange,

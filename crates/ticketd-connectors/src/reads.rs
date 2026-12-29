@@ -860,7 +860,7 @@ impl ReadBroker {
         self.wait(result, id, 0, &admission).await
     }
 
-    async fn run_read(&self, work: ReadWork) {
+    async fn run_read(self: &Arc<Self>, work: ReadWork) {
         let ReadWork {
             admission,
             id,
@@ -958,7 +958,7 @@ impl ReadBroker {
     }
 
     async fn authorize_read(
-        &self,
+        self: &Arc<Self>,
         admission: &ReadAdmission,
         server: &Arc<dyn ReadServer>,
         tool: &ReadTool,
@@ -966,26 +966,21 @@ impl ReadBroker {
         id: Uuid,
         generation: String,
     ) -> Result<ReadPolicy, ReadError> {
-        let store = self.open_workspace.clone();
+        let broker = self.clone();
         let caller = admission.caller.clone();
         let server_snapshot = server.clone();
         let name = tool.tool;
         let connector = tool.connector;
         let input = call.input.clone();
         let (setting, shape, asker) = tokio::task::spawn_blocking(move || {
-            let mut workspace = store().map_err(|_| ReadError::stopped())?;
-            let inventory = server_snapshot.policy_tools(&workspace);
-            let mut settings = workspace
-                .review_connector_tools(connector, &inventory)
-                .map_err(|_| ReadError::stopped())?;
-            let shape = inventory
-                .into_iter()
-                .find(|shape| shape.tool == name)
+            let mut workspace = (broker.open_workspace)().map_err(|_| ReadError::stopped())?;
+            let (setting, shape) = broker
+                .review_selection(&mut workspace, connector, name)
+                .map_err(|_| ReadError::stopped())?
                 .ok_or_else(|| server_snapshot.unavailable_policy(&workspace))?;
-            let setting = settings
-                .drain(..)
-                .find(|setting| setting.key.tool == name)
-                .ok_or_else(changed_tool)?;
+            if setting.key.kind != ToolKind::Read {
+                return Err(changed_tool());
+            }
             if caller.run_id.is_some()
                 && !caller
                     .automation_allowed(&workspace, &setting.key)
