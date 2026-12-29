@@ -620,7 +620,7 @@ pub enum Error {
     RequestConflict(String),
     #[error("Today: {0}")]
     InvalidToday(String),
-    #[error("the to-do changed since that action")]
+    #[error("the item changed since that action")]
     TodayUndoChanged,
     #[error("request ID must not be empty")]
     EmptyRequestId,
