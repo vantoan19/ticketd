@@ -243,10 +243,19 @@ export function StatusFlow({
     kind: item.kind,
   });
   /** Nothing starts at a status that is not saved. */
+  const sharingProjectIds =
+    projectId === null
+      ? projects
+          ?.filter(({ status_source }) => status_source === "workspace")
+          .map(({ id }) => id)
+      : undefined;
   const startsOf = (item: Step) =>
-    item.key === draft?.key || (projectId === null && !item.id)
+    item.key === draft?.key
       ? []
-      : startsAt(automations, placeOf(item));
+      : startsAt(automations, {
+          ...placeOf(item),
+          ...(sharingProjectIds && { sharingProjectIds }),
+        });
   /** A status as the core knows it: by ID, or by name while it is built in. */
   const refOf = (item: Step) =>
     ids.current.get(item.key) ?? item.id ?? item.name;
@@ -264,7 +273,8 @@ export function StatusFlow({
       });
       return;
     }
-    if (intent.action === "rename") rename(item);
+    if (intent.action === "open") select(item.key);
+    else if (intent.action === "rename") rename(item);
     else if (intent.action === "delete") askDelete(item);
     else if (intent.action === "insert") insert(saved.indexOf(item) + 1);
     else if (intent.action === "move") {
@@ -1146,6 +1156,13 @@ export function StatusFlow({
                     Delete status…
                   </Button>
                 </div>
+                {startsOf(step).length > 0 && (
+                  <PanelStarts
+                    name={step.name}
+                    automations={startsOf(step)}
+                    agents={agents}
+                  />
+                )}
               </>
             ) : (
               <StepSettings
@@ -1176,12 +1193,16 @@ export function StatusFlow({
                 onDelete={() => askDelete(step)}
                 starts={
                   nameOf(step) &&
-                  (projectId !== null || step.id) && (
+                  (projectId !== null ||
+                    step.id ||
+                    startsOf(step).length > 0) && (
                     <PanelStarts
                       name={nameOf(step)}
                       automations={startsOf(step)}
                       agents={agents}
-                      onAdd={(does) => start(step, does)}
+                      {...((projectId !== null || step.id) && {
+                        onAdd: (does: Does) => start(step, does),
+                      })}
                       onSwitch={(automation, on) => void setOn(automation, on)}
                     />
                   )

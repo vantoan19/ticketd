@@ -4,7 +4,7 @@ import type { ProjectStatus } from "@/lib/api/project-statuses";
 export type WorkflowTab = "statuses" | "fields";
 export type StatusReference = Pick<ProjectStatus, "id" | "name" | "kind">;
 export type StatusFlowIntent =
-  | { action: "rename" | "delete" | "insert"; step: StatusReference }
+  | { action: "open" | "rename" | "delete" | "insert"; step: StatusReference }
   | {
       action: "move";
       step: StatusReference;

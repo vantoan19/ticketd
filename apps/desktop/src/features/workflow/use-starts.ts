@@ -79,7 +79,7 @@ export function useStartActions(place: { projectId: string | null }) {
                 ? `Run ${does.agent.name}`
                 : WORDS[does.kind].label,
             trigger,
-            // A status ID belongs to one Project; a kind alone needs naming it.
+            // An exact status ID already determines scope. A kind here is Project-specific.
             conditions:
               at.id || place.projectId === null
                 ? []

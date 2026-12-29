@@ -197,10 +197,17 @@ export function ProjectStatusSourceDialog({
             {impact.automations > 0 && (
               <>
                 <p>
-                  Coverage for {plural(impact.automations, "Automation")} will
-                  change in {name}.
+                  {impact.from === "workspace"
+                    ? `These Automations will no longer start for tickets in ${name}.`
+                    : `Coverage for ${plural(impact.automations, "Automation")} will change in ${name}.`}
                 </p>
-                <ul aria-label="Automations with changed coverage">
+                <ul
+                  aria-label={
+                    impact.from === "workspace"
+                      ? "Automations losing coverage"
+                      : "Automations with changed coverage"
+                  }
+                >
                   {impact.automation_names.map((name, index) => (
                     <li key={`${index}:${name}`}>{name}</li>
                   ))}

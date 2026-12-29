@@ -307,7 +307,15 @@ test("the private choice copies both named statuses and continues the edit with 
       selector: "p",
     }),
   ).toBeTruthy();
-  expect(screen.getByText("Prepare work")).toBeTruthy();
+  expect(
+    screen.getByText(
+      "These Automations will no longer start for tickets in Marketing.",
+    ),
+  ).toBeTruthy();
+  const losingCoverage = screen.getByRole("list", {
+    name: "Automations losing coverage",
+  });
+  expect(within(losingCoverage).getByText("Prepare work")).toBeTruthy();
   expect(
     bridge.calls.some(
       ([command]) => command === "change_project_status_source",
