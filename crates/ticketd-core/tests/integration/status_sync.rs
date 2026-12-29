@@ -1015,6 +1015,7 @@ fn a_custom_review_status_keeps_the_same_cycle_on_both_desktops() {
             .unwrap()
             .id
     };
+    assert_eq!(two.shown(0, &ticket), is(Status::InReview, "In review"));
     let before = cycle_id(&two.devices.workspaces[0]);
     assert_eq!(cycle_id(&two.devices.workspaces[1]), before);
     two.change(0, &ticket, named("Proofing"));

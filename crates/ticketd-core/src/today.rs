@@ -31,7 +31,12 @@ pub(crate) const STORAGE: Storage = Storage {
             },
             tables: &[
                 Table::exported("today_todos", "id, payload", ChangeToken::Moves),
-                Table::exported("today_ticks", "todo_id, day, payload", ChangeToken::Moves),
+                Table::exported_with_omissions(
+                    "today_ticks",
+                    "todo_id, day, payload",
+                    &[("id", "the sync identity is derived from the to-do and day")],
+                    ChangeToken::Moves,
+                ),
                 Table::omitted(
                     "today_write_turns",
                     "device-local associations between Today writes and Chat Turns",
