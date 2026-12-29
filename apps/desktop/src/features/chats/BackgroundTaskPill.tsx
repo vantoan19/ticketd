@@ -188,9 +188,7 @@ export function BackgroundTaskPill({
                       )
                     }
                     title={title}
-                    titleClassName={
-                      readsAsCommand(task) ? "chat-task-command" : undefined
-                    }
+                    titleStyle={readsAsCommand(task) ? "code" : undefined}
                     meta={quietTask ? "Monitoring" : taskClock(task, now)}
                     label={`Open ${kindWord(task.kind)} ${title}, ${quietTask ? "monitoring" : "running"}`}
                     onOpen={() => {

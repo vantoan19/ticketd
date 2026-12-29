@@ -42,6 +42,7 @@ const groups = {
     textarea: [1, "Edit multiline plain text."],
   },
   overlays: {
+    "compact-popover": [2, "Inspect grouped work with a separate row action."],
     command: [2, "Provide a searchable keyboard command list."],
     "confirm-popover": [2, "Confirm a local consequence next to its trigger."],
     "context-menu": [2, "Group actions available from a context target."],

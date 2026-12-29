@@ -3337,6 +3337,7 @@ button.web-source-pill {
    linked tickets after model) and duration, state, and › on the right. */
 .chat-subagent-group {
   display: flex;
+  container: sub-agent-card / inline-size;
   flex-direction: column;
   overflow: hidden;
   min-width: 0;
@@ -3407,7 +3408,7 @@ button.web-source-pill {
   > .chat-subagent-refs {
   order: 2;
   flex-basis: 100%;
-  margin-left: 33px;
+  margin-left: 26px;
 }
 .chat-quiet-ref {
   display: inline-flex;
@@ -3460,18 +3461,11 @@ button.web-source-pill {
   min-width: 0;
   overflow: hidden;
 }
-.chat-subagent-model,
 .chat-subagent-detail {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-/* At 480px the model drops first while duration, state and › stay. */
-:where(.chat-pane[data-width~="max-480"])
-  .chat-subagent-row
-  .chat-subagent-model {
-  display: none;
 }
 .chat-subagent-nested {
   flex: none;
@@ -3485,6 +3479,20 @@ button.web-source-pill {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.chat-subagent-lines > .chat-subagent-detail {
+  flex: 1 1 0;
+}
+@container sub-agent-card (max-width: 600px) {
+  .chat-subagent-lines {
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .chat-subagent-lines > .chat-subagent-detail {
+    flex: 0 1 auto;
+    max-width: 100%;
+  }
 }
 .chat-subagent .chat-step-suffix {
   flex: none;

@@ -11,6 +11,7 @@ import { afterEach, expect, it } from "vitest";
 import * as contextMenus from "@/components/ui/context-menu.stories";
 import * as menus from "@/components/ui/dropdown-menu.stories";
 import * as confirm from "@/components/ui/confirm-popover.stories";
+import * as compactPopovers from "@/components/ui/compact-popover.stories";
 import * as popovers from "@/components/ui/popover.stories";
 import * as sheets from "@/components/ui/sheet.stories";
 import * as dialogs from "@/components/ui/dialog-shell.stories";
@@ -19,7 +20,8 @@ import * as commands from "@/components/ui/command.stories";
 const { Inspect } = composeStories(sheets);
 const { Confirmation, Form } = composeStories(dialogs);
 const { Search } = composeStories(commands);
-const { CompactActivity, Placement } = composeStories(popovers);
+const { Placement } = composeStories(popovers);
+const { ReportExportsList } = composeStories(compactPopovers);
 const { Remove } = composeStories(confirm);
 afterEach(cleanup);
 
@@ -156,7 +158,7 @@ it("opens the report menu by keyboard and the linked ticket menu by right-click"
 
 it("inspects or stops one report export and folds the finished exports", async () => {
   const user = userEvent.setup();
-  render(<CompactActivity />);
+  render(<ReportExportsList />);
   const opener = screen.getByRole("button", { name: "Report exports" });
   await user.click(opener);
   const list = within(screen.getByRole("dialog", { name: "Report exports" }));

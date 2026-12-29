@@ -5,7 +5,6 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import { cn } from "cn";
 import { PopoverContent } from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
 import "./compact-popover.css";
@@ -35,7 +34,6 @@ function moveBetweenRows(event: KeyboardEvent<HTMLDivElement>) {
 /** A grouped, independently scrolling list beside a compact trigger. */
 export function CompactPopoverContent({
   wide = false,
-  className,
   ...props
 }: Omit<ComponentProps<typeof PopoverContent>, "variant" | "onKeyDown"> & {
   wide?: boolean;
@@ -45,9 +43,8 @@ export function CompactPopoverContent({
       side="top"
       align="start"
       sideOffset={8}
-      variant="compact-list"
+      variant="compact-activity"
       data-compact-rows={wide ? "wide" : ""}
-      className={cn("q-scroll", className)}
       onKeyDown={moveBetweenRows}
       {...props}
     />
@@ -87,7 +84,7 @@ export function CompactPopoverRow({
   ref,
   icon,
   title,
-  titleClassName,
+  titleStyle,
   detail,
   detailTone,
   meta,
@@ -98,7 +95,7 @@ export function CompactPopoverRow({
   ref?: Ref<HTMLLIElement>;
   icon: ReactNode;
   title: string;
-  titleClassName?: string | undefined;
+  titleStyle?: "code" | undefined;
   detail?: string | undefined;
   detailTone?: "error" | undefined;
   meta?: string;
@@ -116,7 +113,7 @@ export function CompactPopoverRow({
         allowPopoverFocus
       >
         <span data-slot="compact-popover-text">
-          <span className={titleClassName}>{title}</span>
+          <span data-title-style={titleStyle}>{title}</span>
           {detail && (
             <span data-slot="compact-popover-detail" data-tone={detailTone}>
               {detail}

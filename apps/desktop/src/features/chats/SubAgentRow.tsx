@@ -229,7 +229,10 @@ export const SubAgentRow = memo(function SubAgentRow({
             <span className="chat-step-words" data-line="">
               <span className="chat-subagent-title">{title}</span>
               {model && (
-                <span id={`${detailId}-model`} className="chat-subagent-model">
+                <span
+                  id={`${detailId}-model`}
+                  className="chat-subagent-model sr-only"
+                >
                   <span aria-hidden> · </span>
                   {model}
                 </span>

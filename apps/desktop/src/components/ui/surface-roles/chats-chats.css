@@ -1570,6 +1570,8 @@ button.chat-steps:hover .chat-step-command {
 }
 .chat-subagent-title {
   color: var(--foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   font-weight: 400;
 }
 .chat-subagent .chat-step-suffix {
@@ -1756,11 +1758,10 @@ button.chat-steps:hover .chat-step-command {
   box-shadow: none;
   opacity: 1;
 }
-.chat-subagent-detail,
-.chat-subagent-model {
+.chat-subagent-detail {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
 }
 .chat-subagent-detail[data-tone="error"] {
   color: var(--error-foreground);
@@ -2267,11 +2268,6 @@ button.chat-steps:hover .chat-step-command {
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
-}
-.chat-task-command {
-  font-family: var(--font-mono);
-  font-size: var(--text-code);
-  line-height: var(--text-code-line);
 }
 .chat-task-name[data-command] {
   font-family: var(--font-mono);

@@ -1370,7 +1370,7 @@ test("sub-agent rows show Starting…, waiting status with an amber dot, first s
   expect(fallbackDetail?.getAttribute("data-tone")).toBe("error");
 });
 
-test("consecutive sub-agents share one white-paper bordered card split by main-agent prose, with linked tickets after model and model hidden at 480px", async () => {
+test("consecutive Sub-agents share a card with linked tickets and readable model metadata", async () => {
   const base = fixtures().inTurn;
   const items = base.items ?? [];
   const saIndex = items.findIndex((item) => item.kind === "sub_agent");
@@ -1403,7 +1403,7 @@ test("consecutive sub-agents share one white-paper bordered card split by main-a
   expect(
     groups[0]?.querySelectorAll(".chat-subagent-row").length,
   ).toBeGreaterThanOrEqual(2);
-  // Linked ticket sits after model and before right-side time/state/chevron.
+  // Linked ticket sits after the title and before the right-side time and state.
   const bypassBtn = screen.getByRole("button", {
     name: /^Sub-agent Find limiter bypasses/,
   });
@@ -1438,7 +1438,7 @@ test("consecutive sub-agents share one white-paper bordered card split by main-a
   await open({ ...base, items: splitItems });
   expect(screen.getAllByRole("group", { name: "Sub-agents" })).toHaveLength(2);
 
-  // Clean workspace paper card tokens (never --well or --sheet) and 480px model drop.
+  // Sub-agent cards use the Paper & Dot card surface.
   expect(chatsRoles).toMatch(
     /\.chat-subagent-group\s*\{[^}]*border:\s*1px solid var\(--border\)[^}]*background:\s*var\(--surface\)/,
   );
@@ -1447,12 +1447,6 @@ test("consecutive sub-agents share one white-paper bordered card split by main-a
   );
   expect(chatsRoles).not.toMatch(
     /\.chat-subagent[^{]*\{[^}]*var\(--(?:well|sheet)/,
-  );
-  expect(chatsCss).toMatch(
-    /:where\(\.chat-pane\[data-width~="max-480"\]\)\s*\.chat-subagent-row\s*\.chat-subagent-model\s*\{[^}]*display:\s*none/,
-  );
-  expect(chatsCss).not.toMatch(
-    /^\.chat-subagent-row \.chat-subagent-model\s*\{[^}]*display:\s*none/m,
   );
 });
 
