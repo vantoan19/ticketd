@@ -331,86 +331,119 @@ pub struct DiscussionThread {
     pub next_offset: Option<u32>,
 }
 
-/// The source's readable text, with and without white space. Matching ignores white space
+/// The source's readable text, with white space stripped. Matching ignores white space
 /// so a selection copied from the rendered Document matches its Markdown.
 struct SourceText {
-    compact: Vec<char>,
+    compact: String,
+    is_ascii: bool,
     revision: String,
 }
 
 impl SourceText {
     fn of_markdown(body: &str) -> Self {
-        let compact: Vec<char> = compact(&visible_text(body));
-        let revision = Sha256::digest(compact.iter().collect::<String>())
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        Self { compact, revision }
+        let mut compact = String::with_capacity(body.len());
+        for event in Parser::new_ext(body, Options::all()) {
+            if let Event::Text(part) | Event::Code(part) = event {
+                push_compact(&mut compact, &part);
+            }
+        }
+        let is_ascii = compact.is_ascii();
+        let revision = sha256_hex(compact.as_bytes());
+        Self {
+            compact,
+            is_ascii,
+            revision,
+        }
     }
 
-    fn occurrences(&self, quote: &[char]) -> Vec<usize> {
+    /// Every occurrence of `quote` in `self.compact` as `(byte_start, char_start)`,
+    /// including overlapping matches, in ascending order.
+    fn occurrences(&self, quote: &str) -> Vec<(usize, usize)> {
         if quote.is_empty() || quote.len() > self.compact.len() {
             return Vec::new();
         }
-        self.compact
-            .windows(quote.len())
-            .enumerate()
-            .filter(|(_, window)| *window == quote)
-            .map(|(start, _)| start)
-            .collect()
+        let mut results = Vec::new();
+        let mut search_from = 0;
+        let mut counted_byte = 0;
+        let mut counted_char = 0;
+        while let Some(rel) = self.compact[search_from..].find(quote) {
+            let byte_start = search_from + rel;
+            let char_start = if self.is_ascii {
+                byte_start
+            } else {
+                counted_char += self.compact[counted_byte..byte_start].chars().count();
+                counted_byte = byte_start;
+                counted_char
+            };
+            results.push((byte_start, char_start));
+            if self.is_ascii {
+                search_from = byte_start + 1;
+            } else {
+                let Some(first) = self.compact[byte_start..].chars().next() else {
+                    break;
+                };
+                search_from = byte_start + first.len_utf8();
+            }
+        }
+        results
     }
 
-    /// How many characters before and after the passage at `start` still match.
+    /// How many characters before and after the passage at `byte_start` still match.
     fn context_match(
         &self,
-        start: usize,
-        length: usize,
-        prefix: &[char],
-        suffix: &[char],
+        byte_start: usize,
+        quote_byte_len: usize,
+        prefix: &str,
+        suffix: &str,
     ) -> (usize, usize) {
-        let before = self.compact[..start]
-            .iter()
+        let before = self.compact[..byte_start]
+            .chars()
             .rev()
-            .zip(prefix.iter().rev())
+            .zip(prefix.chars().rev())
             .take_while(|(a, b)| a == b)
             .count();
-        let after = self.compact[start + length..]
-            .iter()
-            .zip(suffix)
+        let after = self.compact[byte_start + quote_byte_len..]
+            .chars()
+            .zip(suffix.chars())
             .take_while(|(a, b)| a == b)
             .count();
         (before, after)
     }
 
     fn locate(&self, anchor: &DiscussionAnchor) -> AnchorState {
-        let quote = compact(&anchor.quote);
+        let quote = compact_string(&anchor.quote);
         let starts = self.occurrences(&quote);
         if starts.is_empty() {
             return AnchorState::Missing;
         }
-        let attached = |start: usize| AnchorState::Attached {
-            occurrence: starts.iter().position(|s| *s == start).unwrap_or(0) as u32,
-        };
         let position = anchor.position as usize;
-        if anchor.revision == self.revision && starts.contains(&position) {
-            return attached(position);
+        if anchor.revision == self.revision
+            && let Some(occurrence) = starts
+                .iter()
+                .position(|&(_, char_start)| char_start == position)
+        {
+            return AnchorState::Attached {
+                occurrence: occurrence as u32,
+            };
         }
-        let prefix = compact(&anchor.prefix);
-        let suffix = compact(&anchor.suffix);
+        let prefix = compact_string(&anchor.prefix);
+        let suffix = compact_string(&anchor.suffix);
+        let prefix_chars = prefix.chars().count();
+        let suffix_chars = suffix.chars().count();
         let side = |matched: usize, kept: usize| {
             matched >= CONTEXT_MATCH || (matched == kept && matched >= CONTEXT_MATCH_MINIMUM)
         };
-        let supported: Vec<usize> = starts
-            .iter()
-            .copied()
-            .filter(|start| {
-                let (before, after) = self.context_match(*start, quote.len(), &prefix, &suffix);
-                side(before, prefix.len()) || side(after, suffix.len())
-            })
-            .collect();
-        match supported.as_slice() {
-            [start] => attached(*start),
-            [] if starts.len() == 1 && quote.len() >= DISTINCTIVE => attached(starts[0]),
+        let mut supported = starts.iter().enumerate().filter(|&(_, &(byte_start, _))| {
+            let (before, after) = self.context_match(byte_start, quote.len(), &prefix, &suffix);
+            side(before, prefix_chars) || side(after, suffix_chars)
+        });
+        match (supported.next(), supported.next()) {
+            (Some((occurrence, _)), None) => AnchorState::Attached {
+                occurrence: occurrence as u32,
+            },
+            (None, _) if starts.len() == 1 && quote.chars().count() >= DISTINCTIVE => {
+                AnchorState::Attached { occurrence: 0 }
+            }
             _ => AnchorState::Ambiguous,
         }
     }
@@ -425,48 +458,87 @@ impl SourceText {
         if quote_text.chars().count() > MAX_QUOTE_CHARS {
             return Err(Error::SelectionTooLong);
         }
-        let quote = compact(&quote_text);
-        let prefix = compact(&selection.prefix);
-        let suffix = compact(&selection.suffix);
-        let scored: Vec<(usize, usize)> = self
+        let quote = compact_string(&quote_text);
+        let prefix = compact_string(&selection.prefix);
+        let suffix = compact_string(&selection.suffix);
+        let scored: Vec<(usize, usize, usize)> = self
             .occurrences(&quote)
             .into_iter()
-            .map(|start| {
-                let (before, after) = self.context_match(start, quote.len(), &prefix, &suffix);
-                (start, before + after)
+            .map(|(byte_start, char_start)| {
+                let (before, after) = self.context_match(byte_start, quote.len(), &prefix, &suffix);
+                (byte_start, char_start, before + after)
             })
             .collect();
         let best = scored
             .iter()
-            .map(|(_, score)| *score)
+            .map(|&(_, _, score)| score)
             .max()
             .ok_or(Error::SelectionNotFound)?;
-        let mut matches = scored.iter().filter(|(_, score)| *score == best);
-        let (Some(&(start, _)), None) = (matches.next(), matches.next()) else {
+        let mut matches = scored.iter().filter(|&&(_, _, score)| score == best);
+        let (Some(&(byte_start, char_start, _)), None) = (matches.next(), matches.next()) else {
             return Err(Error::SelectionAmbiguous);
         };
-        let text = |range: std::ops::Range<usize>| self.compact[range].iter().collect::<String>();
-        let end = start + quote.len();
+        let prefix_start = self.compact[..byte_start]
+            .char_indices()
+            .rev()
+            .nth(CONTEXT.saturating_sub(1))
+            .map_or(0, |(idx, _)| idx);
+        let byte_end = byte_start + quote.len();
+        let suffix_end = self.compact[byte_end..]
+            .char_indices()
+            .nth(CONTEXT)
+            .map_or(self.compact.len(), |(rel, _)| byte_end + rel);
         Ok(DiscussionAnchor {
             original_quote: quote_text.clone(),
             quote: quote_text,
-            prefix: text(start.saturating_sub(CONTEXT)..start),
-            suffix: text(end..(end + CONTEXT).min(self.compact.len())),
-            position: u32::try_from(start).map_err(|_| Error::SelectionTooLong)?,
+            prefix: self.compact[prefix_start..byte_start].to_owned(),
+            suffix: self.compact[byte_end..suffix_end].to_owned(),
+            position: u32::try_from(char_start).map_err(|_| Error::SelectionTooLong)?,
             revision: self.revision.clone(),
         })
     }
 }
 
-fn compact(text: &str) -> Vec<char> {
-    text.chars().filter(|c| !c.is_whitespace()).collect()
+fn push_compact(out: &mut String, text: &str) {
+    let mut start = None;
+    for (idx, ch) in text.char_indices() {
+        if ch.is_whitespace() {
+            if let Some(s) = start.take() {
+                out.push_str(&text[s..idx]);
+            }
+        } else if start.is_none() {
+            start = Some(idx);
+        }
+    }
+    if let Some(s) = start {
+        out.push_str(&text[s..]);
+    }
+}
+
+fn compact_string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    push_compact(&mut out, text);
+    out
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let digest = Sha256::digest(bytes);
+    let mut buf = [0u8; 64];
+    for (i, byte) in digest.iter().enumerate() {
+        buf[i * 2] = HEX[(byte >> 4) as usize];
+        buf[i * 2 + 1] = HEX[(byte & 0x0f) as usize];
+    }
+    std::str::from_utf8(&buf)
+        .map(str::to_owned)
+        .unwrap_or_default()
 }
 
 /// The readable paragraph of a Document that holds `quote`, matched ignoring white space.
 pub(crate) fn paragraph_around(body: &str, quote: &str) -> Option<String> {
-    let quote: String = compact(quote).into_iter().collect();
+    let quote = compact_string(quote);
     body.split("\n\n").map(visible_text).find_map(|paragraph| {
-        let text: String = compact(&paragraph).into_iter().collect();
+        let text = compact_string(&paragraph);
         text.contains(&quote).then(|| paragraph.trim().to_owned())
     })
 }
@@ -776,8 +848,99 @@ pub(crate) fn asked_place(
     }
 }
 
+/// Verify a text-bearing source exists without reading its body or parsing Markdown.
+fn ensure_text_source_exists(conn: &Connection, source: &DiscussionSource) -> Result<(), Error> {
+    match source.kind {
+        DiscussionSourceKind::Document => {
+            let exists: bool = conn
+                .prepare_cached("SELECT EXISTS(SELECT 1 FROM documents WHERE id = ?1)")?
+                .query_row([&source.id], |row| row.get(0))?;
+            if !exists {
+                return Err(Error::DocumentNotFound(source.id.clone()));
+            }
+            Ok(())
+        }
+        DiscussionSourceKind::Ticket => {
+            let exists: bool = conn
+                .prepare_cached("SELECT EXISTS(SELECT 1 FROM tickets WHERE id = ?1)")?
+                .query_row([&source.id], |row| row.get(0))?;
+            if !exists {
+                return Err(Error::NotFound(source.id.clone()));
+            }
+            Ok(())
+        }
+        DiscussionSourceKind::TicketUpdate => {
+            let (ticket, _) = source
+                .update_ids()
+                .ok_or_else(|| Error::ActivityNotFound(source.id.clone()))?;
+            let exists: bool = conn
+                .prepare_cached("SELECT EXISTS(SELECT 1 FROM tickets WHERE id = ?1)")?
+                .query_row([ticket], |row| row.get(0))?;
+            if !exists {
+                return Err(Error::NotFound(ticket.to_owned()));
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+fn load_text_source(conn: &Connection, source: &DiscussionSource) -> Result<SourceText, Error> {
+    match source.kind {
+        DiscussionSourceKind::Document => {
+            let (body, _) = document_body(conn, &source.id)?;
+            Ok(SourceText::of_markdown(&body))
+        }
+        DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate => {
+            Ok(source_record(conn, source)?.text())
+        }
+        _ => Err(Error::FileLocation("this source has no text")),
+    }
+}
+
+enum LazySourceView {
+    Text(Option<SourceText>),
+    File(files::FileView),
+    Artifact(artifacts::ArtifactView),
+    Plan,
+}
+
+fn lazy_view(conn: &Connection, source: &DiscussionSource) -> Result<LazySourceView, Error> {
+    match source.kind {
+        DiscussionSourceKind::Document
+        | DiscussionSourceKind::Ticket
+        | DiscussionSourceKind::TicketUpdate => {
+            ensure_text_source_exists(conn, source)?;
+            Ok(LazySourceView::Text(None))
+        }
+        DiscussionSourceKind::Attachment => {
+            files::FileView::read(conn, &source.id).map(LazySourceView::File)
+        }
+        DiscussionSourceKind::Plan => {
+            crate::plans::get(conn, &source.id)?;
+            Ok(LazySourceView::Plan)
+        }
+        DiscussionSourceKind::Artifact => {
+            artifacts::ArtifactView::read(conn, &source.id).map(LazySourceView::Artifact)
+        }
+    }
+}
+
 fn get(conn: &Connection, id: &str) -> Result<Discussion, Error> {
     let mut discussion = find(conn, id)?;
+    if discussion.anchor.is_none()
+        && matches!(
+            discussion.source.kind,
+            DiscussionSourceKind::Document
+                | DiscussionSourceKind::Ticket
+                | DiscussionSourceKind::TicketUpdate
+        )
+    {
+        ensure_text_source_exists(conn, &discussion.source)?;
+        discussion.first_entry = entries(conn, &discussion.id, 1, 0)?.pop();
+        discussion.outcomes = outcomes::of_discussion(conn, &discussion.id)?;
+        return Ok(discussion);
+    }
     let view = view(conn, &discussion.source)?;
     complete(conn, &mut discussion, &view)?;
     Ok(discussion)
@@ -1008,37 +1171,52 @@ impl Workspace {
         offset: u32,
     ) -> Result<DiscussionPage, Error> {
         read_scope::run(&self.connection, |conn| {
-            let view = view(conn, source)?;
+            let mut view = lazy_view(conn, source)?;
             let limit = limit.clamp(1, 100);
-            let mut statement = conn.prepare_cached(&format!(
-                "SELECT {COLUMNS} FROM discussions d
-                 WHERE ((d.source_kind = ?1 AND d.source_id = ?2)
-                     OR (?1 = 'ticket' AND d.source_kind = 'ticket_update'
-                         AND d.source_id >= ?2 || '/' AND d.source_id < ?2 || '0'))
-                   AND (?3 OR d.resolved_at IS NULL)
-                 ORDER BY d.created_at, d.id LIMIT ?4 OFFSET ?5"
-            ))?;
-            let mut discussions = statement
-                .query_map(
-                    params![
-                        source.kind.as_str(),
-                        source.id,
-                        include_resolved,
-                        limit + 1,
-                        offset
-                    ],
-                    discussion_row,
-                )?
-                .collect::<Result<Vec<_>, _>>()?;
+            let mut discussions = if source.kind == DiscussionSourceKind::Ticket {
+                let mut statement = conn.prepare_cached(&format!(
+                    "SELECT {COLUMNS} FROM discussions d
+                     WHERE ((d.source_kind = 'ticket' AND d.source_id = ?1)
+                         OR (d.source_kind = 'ticket_update'
+                             AND d.source_id >= ?1 || '/' AND d.source_id < ?1 || '0'))
+                       AND (?2 OR d.resolved_at IS NULL)
+                     ORDER BY d.created_at, d.id LIMIT ?3 OFFSET ?4"
+                ))?;
+                statement
+                    .query_map(
+                        params![source.id, include_resolved, limit + 1, offset],
+                        discussion_row,
+                    )?
+                    .collect::<Result<Vec<_>, _>>()?
+            } else {
+                let mut statement = conn.prepare_cached(&format!(
+                    "SELECT {COLUMNS} FROM discussions d
+                     WHERE d.source_kind = ?1 AND d.source_id = ?2
+                       AND (?3 OR d.resolved_at IS NULL)
+                     ORDER BY d.created_at, d.id LIMIT ?4 OFFSET ?5"
+                ))?;
+                statement
+                    .query_map(
+                        params![
+                            source.kind.as_str(),
+                            source.id,
+                            include_resolved,
+                            limit + 1,
+                            offset
+                        ],
+                        discussion_row,
+                    )?
+                    .collect::<Result<Vec<_>, _>>()?
+            };
             let next_offset = (discussions.len() > limit as usize).then(|| offset + limit);
             discussions.truncate(limit as usize);
-            if let SourceView::File(file) = &view
+            if let LazySourceView::File(file) = &view
                 && !file.exists()
                 && discussions.is_empty()
             {
                 return Err(Error::NotFound(source.id.clone()));
             }
-            if let SourceView::Artifact(artifact) = &view
+            if let LazySourceView::Artifact(artifact) = &view
                 && !artifact.exists()
                 && discussions.is_empty()
             {
@@ -1094,37 +1272,62 @@ impl Workspace {
                 let mut extra_views: std::collections::HashMap<(&'static str, String), SourceView> =
                     std::collections::HashMap::new();
                 for discussion in &mut discussions {
-                    let own = if discussion.source == *source {
-                        &view
+                    if discussion.source == *source {
+                        match &mut view {
+                            LazySourceView::Text(cached) => {
+                                if let Some(anchor) = &discussion.anchor {
+                                    let text = match cached {
+                                        Some(text) => text,
+                                        None => cached.insert(load_text_source(conn, source)?),
+                                    };
+                                    discussion.anchor_state = text.locate(anchor);
+                                }
+                            }
+                            LazySourceView::File(file) => {
+                                let stored = file_anchors.remove(&discussion.id);
+                                file.complete_with_anchor(conn, discussion, stored)?;
+                            }
+                            LazySourceView::Artifact(artifact) => {
+                                let stored = file_anchors.remove(&discussion.id);
+                                artifact.complete_with_anchor(conn, discussion, stored)?;
+                            }
+                            LazySourceView::Plan => {}
+                        }
                     } else {
-                        let key = (
-                            discussion.source.kind.as_str(),
-                            discussion.source.id.clone(),
+                        let is_text = matches!(
+                            discussion.source.kind,
+                            DiscussionSourceKind::Document
+                                | DiscussionSourceKind::Ticket
+                                | DiscussionSourceKind::TicketUpdate
                         );
-                        if !extra_views.contains_key(&key) {
-                            let loaded = self::view(conn, &discussion.source)?;
-                            extra_views.insert(key.clone(), loaded);
-                        }
-                        match extra_views.get(&key) {
-                            Some(loaded) => loaded,
-                            None => continue,
-                        }
-                    };
-                    match own {
-                        SourceView::Document(text) => {
-                            if let Some(anchor) = &discussion.anchor {
-                                discussion.anchor_state = text.locate(anchor);
+                        if !is_text || discussion.anchor.is_some() {
+                            let key = (
+                                discussion.source.kind.as_str(),
+                                discussion.source.id.clone(),
+                            );
+                            if !extra_views.contains_key(&key) {
+                                let loaded = self::view(conn, &discussion.source)?;
+                                extra_views.insert(key.clone(), loaded);
+                            }
+                            if let Some(loaded) = extra_views.get(&key) {
+                                match loaded {
+                                    SourceView::Document(text) => {
+                                        if let Some(anchor) = &discussion.anchor {
+                                            discussion.anchor_state = text.locate(anchor);
+                                        }
+                                    }
+                                    SourceView::File(file) => {
+                                        let stored = file_anchors.remove(&discussion.id);
+                                        file.complete_with_anchor(conn, discussion, stored)?;
+                                    }
+                                    SourceView::Artifact(artifact) => {
+                                        let stored = file_anchors.remove(&discussion.id);
+                                        artifact.complete_with_anchor(conn, discussion, stored)?;
+                                    }
+                                    SourceView::Plan => {}
+                                }
                             }
                         }
-                        SourceView::File(file) => {
-                            let stored = file_anchors.remove(&discussion.id);
-                            file.complete_with_anchor(conn, discussion, stored)?;
-                        }
-                        SourceView::Artifact(artifact) => {
-                            let stored = file_anchors.remove(&discussion.id);
-                            artifact.complete_with_anchor(conn, discussion, stored)?;
-                        }
-                        SourceView::Plan => {}
                     }
                     discussion.first_entry = first_entries.remove(&discussion.id);
                     discussion.outcomes = all_outcomes.remove(&discussion.id).unwrap_or_default();

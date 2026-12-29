@@ -285,6 +285,67 @@ fn valid_handle(handle: &str) -> Result<String, Error> {
     Ok(handle)
 }
 
+pub(crate) fn exists(connection: &Connection, id: &str) -> Result<bool, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM automation_agents WHERE id = ?1 AND trashed = 0)",
+        )?
+        .query_row([id], |row| row.get(0))?)
+}
+
+/// Live Agents' `(id, name, resolved_handle)` in display order, without reading
+/// large Markdown columns (`instructions`, `preferences`) or parsing `advisers`.
+pub(crate) fn summaries(connection: &Connection) -> Result<Vec<(String, String, String)>, Error> {
+    let handles = handles(connection)?;
+    let mut statement = connection.prepare_cached(
+        "SELECT id, name FROM automation_agents WHERE trashed = 0 ORDER BY name COLLATE NOCASE, id",
+    )?;
+    let mut rows = statement.query([])?;
+    let mut items = Vec::with_capacity(handles.len());
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let handle = handles.get(&id).cloned().unwrap_or_default();
+        items.push((id, row.get(1)?, handle));
+    }
+    Ok(items)
+}
+
+fn parse_agent_row(
+    row: &rusqlite::Row<'_>,
+    id: String,
+    handle: String,
+    handle_ambiguous: bool,
+    handles: &BTreeMap<String, String>,
+) -> Result<Agent, Error> {
+    let unattended = RunsWith {
+        harness: harness(row.get(6)?)?,
+        model: row.get(7)?,
+    };
+    let runs_with = match row.get::<_, Option<String>>(8)? {
+        Some(chosen) => RunsWith {
+            harness: harness(chosen)?,
+            model: row.get(9)?,
+        },
+        None => unattended,
+    };
+    Ok(Agent {
+        handle_ambiguous,
+        handle,
+        name: row.get(1)?,
+        avatar: row.get(2)?,
+        description: row.get(3)?,
+        instructions: row.get(4)?,
+        preferences: row.get(5)?,
+        runs_with,
+        // Kept as saved, so an Agent that has not synced yet is not dropped.
+        advisers: serde_json::from_str::<Vec<String>>(&row.get::<_, String>(10)?)?
+            .into_iter()
+            .filter(|adviser| handles.contains_key(adviser))
+            .collect(),
+        id,
+    })
+}
+
 pub(crate) fn read_agents(connection: &Connection) -> Result<Vec<Agent>, Error> {
     let handles = handles(connection)?;
     let mut uses = BTreeMap::<&str, usize>::new();
@@ -300,34 +361,15 @@ pub(crate) fn read_agents(connection: &Connection) -> Result<Vec<Agent>, Error> 
     let mut agents = Vec::new();
     while let Some(row) = rows.next()? {
         let id: String = row.get(0)?;
-        let unattended = RunsWith {
-            harness: harness(row.get(6)?)?,
-            model: row.get(7)?,
-        };
-        let runs_with = match row.get::<_, Option<String>>(8)? {
-            Some(chosen) => RunsWith {
-                harness: harness(chosen)?,
-                model: row.get(9)?,
-            },
-            None => unattended,
-        };
         let handle = handles.get(&id).cloned().unwrap_or_default();
-        agents.push(Agent {
-            handle_ambiguous: uses.get(handle.as_str()).is_some_and(|count| *count > 1),
-            handle,
-            name: row.get(1)?,
-            avatar: row.get(2)?,
-            description: row.get(3)?,
-            instructions: row.get(4)?,
-            preferences: row.get(5)?,
-            runs_with,
-            // Kept as saved, so an Agent that has not synced yet is not dropped.
-            advisers: serde_json::from_str::<Vec<String>>(&row.get::<_, String>(10)?)?
-                .into_iter()
-                .filter(|adviser| handles.contains_key(adviser))
-                .collect(),
+        let handle_ambiguous = uses.get(handle.as_str()).is_some_and(|count| *count > 1);
+        agents.push(parse_agent_row(
+            row,
             id,
-        });
+            handle,
+            handle_ambiguous,
+            &handles,
+        )?);
     }
     Ok(agents)
 }
@@ -337,11 +379,36 @@ fn harness(key: String) -> Result<AgentHarness, Error> {
         .map_err(|error: crate::harnesses::InvalidHarnessKey| invalid(error.to_string()))
 }
 
+fn read_agent_with_handles(
+    connection: &Connection,
+    id: &str,
+    handles: &BTreeMap<String, String>,
+) -> Result<Agent, Error> {
+    let mut statement = connection.prepare_cached(
+        "SELECT id, name, avatar, description, instructions, preferences,
+                harness, model, chat_harness, chat_model, advisers
+         FROM automation_agents WHERE id = ?1 AND trashed = 0",
+    )?;
+    let mut rows = statement.query([id])?;
+    let Some(row) = rows.next()? else {
+        return Err(Error::AutomationAgentNotFound(id.to_owned()));
+    };
+    let id: String = row.get(0)?;
+    let handle = handles.get(&id).cloned().unwrap_or_default();
+    let handle_ambiguous = handles
+        .values()
+        .filter(|candidate| candidate.as_str() == handle.as_str())
+        .count()
+        > 1;
+    parse_agent_row(row, id, handle, handle_ambiguous, handles)
+}
+
 pub(crate) fn read_agent(connection: &Connection, id: &str) -> Result<Agent, Error> {
-    read_agents(connection)?
-        .into_iter()
-        .find(|agent| agent.id == id)
-        .ok_or_else(|| Error::AutomationAgentNotFound(id.to_owned()))
+    if !exists(connection, id)? {
+        return Err(Error::AutomationAgentNotFound(id.to_owned()));
+    }
+    let handles = handles(connection)?;
+    read_agent_with_handles(connection, id, &handles)
 }
 
 /// Writes the fields `changes` carries over the saved Agent `id`.
@@ -482,21 +549,25 @@ impl Workspace {
 
     /// The Agent with this ID, or with this handle (with or without its `@`).
     pub fn find_agent(&self, reference: &str) -> Result<Agent, Error> {
-        let agents = self.agents()?;
-        if let Some(agent) = agents.iter().find(|agent| agent.id == reference) {
-            return Ok(agent.clone());
-        }
-        let handle = reference.trim_start_matches('@').to_lowercase();
-        let mut matches = agents.into_iter().filter(|agent| agent.handle == handle);
-        let agent = matches
-            .next()
-            .ok_or_else(|| Error::AutomationAgentNotFound(reference.to_owned()))?;
-        if matches.next().is_some() {
-            return Err(invalid(format!(
-                "more than one Agent uses @{handle}. Use an Agent ID, or give one of them another handle."
-            )));
-        }
-        Ok(agent)
+        crate::read_scope::run(&self.connection, |connection| {
+            let handles = handles(connection)?;
+            if handles.contains_key(reference) {
+                return read_agent_with_handles(connection, reference, &handles);
+            }
+            let handle = reference.trim_start_matches('@').to_lowercase();
+            let mut matches = handles
+                .iter()
+                .filter(|(_, candidate)| candidate.as_str() == handle.as_str());
+            let (id, _) = matches
+                .next()
+                .ok_or_else(|| Error::AutomationAgentNotFound(reference.to_owned()))?;
+            if matches.next().is_some() {
+                return Err(invalid(format!(
+                    "more than one Agent uses @{handle}. Use an Agent ID, or give one of them another handle."
+                )));
+            }
+            read_agent_with_handles(connection, id, &handles)
+        })
     }
 
     /// A new Agent. It gets the default unattended limits, which allow reading only.

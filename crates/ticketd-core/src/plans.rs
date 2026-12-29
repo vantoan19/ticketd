@@ -196,7 +196,7 @@ impl PlanCounts {
 /// A Plan's live tickets by status, keyed like every other count in the interface.
 fn plan_counts(connection: &Connection, id: &str) -> Result<PlanCounts, Error> {
     let mut counts = PlanCounts::default();
-    let mut stmt = connection.prepare(PLAN_COUNTS)?;
+    let mut stmt = connection.prepare_cached(PLAN_COUNTS)?;
     for row in stmt.query_map([id], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?))
     })? {
@@ -644,13 +644,18 @@ impl Workspace {
             } else {
                 BTreeMap::new()
             };
-            let documents = {
+            let documents = if limit == Some(0) {
+                Vec::new()
+            } else {
                 let sort = if overview {
                     "d.updated_at DESC, d.id"
                 } else {
                     "d.id"
                 };
-                let mut stmt = tx.prepare(&format!("SELECT d.id, {}, d.trashed FROM plan_documents pd JOIN documents d ON d.id = pd.document_id WHERE pd.plan_id = ?1 ORDER BY {sort} LIMIT ?2 OFFSET ?3", crate::documents::HEADING))?;
+                let mut stmt = tx.prepare_cached(&format!(
+                    "SELECT d.id, {}, d.trashed FROM plan_documents pd JOIN documents d ON d.id = pd.document_id WHERE pd.plan_id = ?1 ORDER BY {sort} LIMIT ?2 OFFSET ?3",
+                    crate::documents::HEADING
+                ))?;
                 stmt.query_map(params![id, bound, offset], |row| {
                     Ok(PlanDocument {
                         id: row.get(0)?,

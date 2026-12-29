@@ -1189,8 +1189,9 @@ mod tests {
             sql.contains("WHERE d.role = 'workflow_guide'")
         });
         instructions_plan
-            .assert_target_first_document_tickets_plan("instructions topic row", |sql| {
-                sql.contains("FROM documents d WHERE d.id =") && sql.contains("json_group_array")
+            .assert_target_first_document_tickets_plan("instructions topic rows", |sql| {
+                sql.contains("WHERE d.role IS NOT NULL")
+                    && sql.contains("d.role <> 'workflow_guide'")
             });
 
         let activity = fixture

@@ -1,8 +1,9 @@
 //! Whether a Workspace event starts an Automation. No SQL: the caller reads the
 //! ticket's facts and hands them in.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
+use crate::Status;
 use crate::automations::{Condition, Trigger};
 use crate::events::{WorkspaceActor, WorkspaceEvent, WorkspaceEventType};
 
@@ -27,6 +28,17 @@ pub(crate) fn event_kind(trigger: Option<&Trigger>) -> Option<WorkspaceEventType
         Trigger::ActivityCreated => Some(WorkspaceEventType::ActivityCreated),
         Trigger::AgentAssigned => Some(WorkspaceEventType::TicketAssigned),
         Trigger::Schedule { .. } | Trigger::ByHand => None,
+    }
+}
+
+fn status_str(status: Status) -> &'static str {
+    match status {
+        Status::Todo => "Todo",
+        Status::InProgress => "In progress",
+        Status::InReview => "In review",
+        Status::Done => "Done",
+        Status::Canceled => "Canceled",
+        Status::Duplicate => "Duplicate",
     }
 }
 
@@ -59,24 +71,30 @@ pub(crate) fn matches_trigger(trigger: Option<&Trigger>, event: &WorkspaceEvent)
                 // A change of the status's own kind leaves the ticket in it.
                 Some(id) => {
                     was("project_status") != now("project_status")
-                        && now("project_status") == Some(&json!(id))
+                        && now("project_status").and_then(Value::as_str) == Some(id.as_str())
                 }
                 // A move within a kind does not start what waits for the kind.
                 None => {
                     was("status") != now("status")
-                        && to.is_some_and(|to| now("status") == Some(&json!(to)))
+                        && to.is_some_and(|to| {
+                            now("status").and_then(Value::as_str) == Some(status_str(to))
+                        })
                 }
             };
             reached
                 && match from_project_status {
-                    Some(id) => was("project_status") == Some(&json!(id)),
-                    None => from.is_none_or(|from| was("status") == Some(&json!(from))),
+                    Some(id) => was("project_status").and_then(Value::as_str) == Some(id.as_str()),
+                    None => from.is_none_or(|from| {
+                        was("status").and_then(Value::as_str) == Some(status_str(from))
+                    }),
                 }
         }
         // Clearing the Agent assigns none.
         Some(Trigger::AgentAssigned) => now("assigned_agent").is_some_and(|agent| !agent.is_null()),
-        Some(Trigger::TagAdded { tag }) => now("tag") == Some(&json!(tag)),
-        Some(Trigger::TagRemoved { tag }) => was("tag") == Some(&json!(tag)),
+        Some(Trigger::TagAdded { tag }) => now("tag").and_then(Value::as_str) == Some(tag.as_str()),
+        Some(Trigger::TagRemoved { tag }) => {
+            was("tag").and_then(Value::as_str) == Some(tag.as_str())
+        }
         Some(Trigger::Schedule { .. } | Trigger::ByHand) | None => false,
     }
 }

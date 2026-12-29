@@ -417,9 +417,9 @@ impl Workspace {
         &self,
         reference: &str,
     ) -> Result<Vec<TicketDiscussionOrigin>, Error> {
-        let ticket = self.show_ticket(reference)?;
         read_scope::run(&self.connection, |conn| {
-            outcomes_where(conn, "o.kind = 'ticket' AND o.target_id = ?1", &ticket.id)?
+            let ticket_id = crate::relationships::id(conn, reference)?;
+            outcomes_where(conn, "o.kind = 'ticket' AND o.target_id = ?1", &ticket_id)?
                 .into_iter()
                 .filter_map(|outcome| match get(conn, &outcome.discussion_id) {
                     // Sync can bring the ticket before the record it was discussed on;

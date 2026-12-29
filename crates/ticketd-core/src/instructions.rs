@@ -778,35 +778,69 @@ fn workflow_guide_outline(connection: &Connection) -> Result<String, Error> {
 impl Workspace {
     /// The Settings list and selection, from one snapshot.
     pub fn instructions(&self) -> Result<WorkspaceInstructions, Error> {
+        static WORKSPACE_GUIDES_SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        static WORKSPACE_TOPICS_SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
         self.read(|workspace| {
-            let (active_guide_id, trashed_guide_id): (Option<String>, Option<String>) =
-                workspace.connection.query_row(
+            let (active_guide_id, trashed_guide_id): (Option<String>, Option<String>) = workspace
+                .connection
+                .prepare_cached(
                     "SELECT active_guide_id, trashed_guide_id FROM workspace_instructions WHERE id = ?1",
-                    [SETTINGS_ID],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )?;
-            let columns = summary_columns();
-            let mut statement = workspace.connection.prepare(&format!(
-                "SELECT {columns} FROM documents d WHERE d.role = 'workflow_guide' AND d.trashed = 0 ORDER BY lower(d.title), d.id"
-            ))?;
-            let guides = statement
-                .query_map([], |row| summary_from_row(row, None))?
-                .collect::<Result<_, _>>()?;
+                )?
+                .query_row([SETTINGS_ID], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            let guides_sql = WORKSPACE_GUIDES_SQL.get_or_init(|| {
+                let columns = summary_columns();
+                format!(
+                    "SELECT {columns} FROM documents d WHERE d.role = 'workflow_guide' AND d.trashed = 0 ORDER BY lower(d.title), d.id"
+                )
+            });
+            let guides = {
+                let mut statement = workspace.connection.prepare_cached(guides_sql)?;
+                statement
+                    .query_map([], |row| summary_from_row(row, None))?
+                    .collect::<Result<_, _>>()?
+            };
             let trashed_guide = trashed_guide_id
                 .map(|id| workspace.document_row(&id))
                 .transpose()?;
-            let mut topics = Vec::new();
-            for topic in InstructionTopic::ALL {
-                if let Some(id) = topic_document_id(&workspace.connection, topic)? {
-                    let document = workspace.show_document(&id)?;
-                    topics.push(TopicInstructions {
-                        topic,
-                        document: workspace.document_row(&id)?,
-                        trashed: document.trashed,
-                        first_line: crate::derive_heading(&document.body).unwrap_or_default(),
-                    });
+            let topics_sql = WORKSPACE_TOPICS_SQL.get_or_init(|| {
+                let columns = summary_columns();
+                format!(
+                    "SELECT {columns}, d.trashed AS doc_trashed
+                     FROM documents d
+                     WHERE d.role IS NOT NULL
+                       AND d.role <> 'workflow_guide'
+                       AND d.project_id IS NULL"
+                )
+            });
+            let mut ws_topics: std::collections::HashMap<
+                InstructionTopic,
+                (DocumentSummary, bool, String),
+            > = std::collections::HashMap::new();
+            {
+                let mut statement = workspace.connection.prepare_cached(topics_sql)?;
+                let mut rows = statement.query([])?;
+                while let Some(row) = rows.next()? {
+                    let summary = summary_from_row(row, None)?;
+                    if let Some(DocumentRole::Instructions(topic)) = summary.role {
+                        let body: String = row.get(3)?;
+                        let trashed: bool = row.get("doc_trashed")?;
+                        let first_line = crate::derive_heading(&body).unwrap_or_default();
+                        ws_topics.insert(topic, (summary, trashed, first_line));
+                    }
                 }
             }
+            let topics = InstructionTopic::ALL
+                .into_iter()
+                .filter_map(|topic| {
+                    let (document, trashed, first_line) = ws_topics.remove(&topic)?;
+                    Some(TopicInstructions {
+                        topic,
+                        document,
+                        trashed,
+                        first_line,
+                    })
+                })
+                .collect();
             Ok(WorkspaceInstructions {
                 guides,
                 active_guide_id,
