@@ -1,6 +1,16 @@
 import { createContext, useContext } from "react";
-import { client, type ProjectStatusColumn } from "@/lib/api/client";
+import {
+  client,
+  type FindFilter,
+  type ProjectStatusColumn,
+} from "@/lib/api/client";
 import { read } from "@/lib/workspace-reads";
+
+export const boardStatusLayoutRead = read({
+  key: "board-status-layout",
+  call: (filter: FindFilter) => client.boardStatusLayout(filter),
+  failure: "load statuses for this view",
+});
 
 export const workspaceStatusColumnsRead = read({
   key: "workspace-status-columns",

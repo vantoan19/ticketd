@@ -113,6 +113,7 @@ import {
   columnSpec,
   namedStatus,
   statusChoices,
+  ownsStatusColumn,
   statusColumnsFor,
   type BoardColumnSpec,
 } from "./board-columns";
@@ -369,7 +370,10 @@ export function TicketBoard({
       (workspaceStatuses.length > 0 ||
         workspace.projects.some((item) => item.statuses?.length)));
   // A drop on a kind uses that kind's default for this ticket.
-  const target = ownColumns ? null : drag?.target;
+  const target =
+    drag?.target && columnById(source, drag.target).kind === drag.target
+      ? drag.target
+      : null;
   const targetStatuses =
     target && drag
       ? statusColumnsFor(
@@ -785,7 +789,12 @@ export function TicketBoard({
           // The card's own column is not refused, only not a place to drop.
           const allowed =
             drag && status !== source.columnOf(drag.ticket)
-              ? ticketStatusChoices(drag.ticket).includes(kind)
+              ? ownsStatusColumn(
+                  drag.ticket,
+                  columnSpec(column),
+                  workspace.projects,
+                  workspaceStatuses,
+                ) && ticketStatusChoices(drag.ticket).includes(kind)
               : undefined;
           const isFolded = folded.has(status);
           const foldedPrerequisite =
@@ -870,7 +879,9 @@ export function TicketBoard({
                   }
                   actions={cardActions}
                   menu={menu}
-                  showsOwnStatus={!ownColumns}
+                  showsOwnStatus={
+                    !ownColumns || status !== ticket.project_status?.id
+                  }
                 />
               ));
           for (const { reference, move, at } of slots
@@ -1147,7 +1158,10 @@ export function TicketBoard({
               pending={false}
               failure={undefined}
               actions={previewActions}
-              showsOwnStatus={!ownColumns}
+              showsOwnStatus={
+                !ownColumns ||
+                source.columnOf(drag.ticket) !== drag.ticket.project_status?.id
+              }
               becomes={becomes}
             />
           </Card>
@@ -1186,7 +1200,10 @@ export function TicketBoard({
                   pending={statusAction.pending.has(ticket.reference)}
                   failure={statusAction.failures[ticket.reference]}
                   actions={previewActions}
-                  showsOwnStatus={!ownColumns}
+                  showsOwnStatus={
+                    !ownColumns ||
+                    source.columnOf(ticket) !== ticket.project_status?.id
+                  }
                 />
               </Card>
             </FlightCard>

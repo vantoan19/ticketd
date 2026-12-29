@@ -184,6 +184,8 @@ export function bridgeDefault(
       return { active: [], archived: [] };
     case "workspace_statuses":
       return { own: false, statuses: [] };
+    case "board_status_layout":
+      return { scope: "kinds", columns: [] };
     case "chat_list":
     case "chat_harnesses":
     case "chat_harness_snapshots":

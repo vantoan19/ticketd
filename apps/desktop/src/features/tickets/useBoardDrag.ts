@@ -6,7 +6,12 @@ import {
 } from "react";
 import type { BrowseTicket } from "@/lib/api/client";
 import { ticketStatusChoices } from "./ticket-source";
-import { builtInBoardColumns, columnById } from "./board-columns";
+import {
+  builtInBoardColumns,
+  columnById,
+  ownsStatusColumn,
+} from "./board-columns";
+import { useWorkspaceStatusColumns } from "./workspace-statuses";
 import type { TicketWorkspace } from "./useTicketWorkspace";
 
 type Gesture = {
@@ -39,9 +44,12 @@ function place(preview: HTMLElement | null, active: Gesture) {
 /** Pointer geometry stays in the desktop; every drop uses the shared status action. */
 export function useBoardDrag(workspace: TicketWorkspace) {
   const board = useRef<HTMLDivElement>(null);
+  const columns = useWorkspaceStatusColumns();
   const latest = useRef(workspace);
+  const workspaceColumns = useRef(columns);
   useEffect(() => {
     latest.current = workspace;
+    workspaceColumns.current = columns;
   });
   const gesture = useRef<Gesture | null>(null);
   const suppressedClick = useRef<HTMLButtonElement | null>(null);
@@ -91,9 +99,16 @@ export function useBoardDrag(workspace: TicketWorkspace) {
       )
         return null;
       const source = latest.current.board.source ?? builtInBoardColumns;
+      const target = columnById(source, status);
       if (
         status === source.columnOf(ticket) ||
-        !ticketStatusChoices(ticket).includes(columnById(source, status).kind)
+        !ownsStatusColumn(
+          ticket,
+          target,
+          latest.current.projects,
+          workspaceColumns.current,
+        ) ||
+        !ticketStatusChoices(ticket).includes(target.kind)
       )
         return null;
       return status;

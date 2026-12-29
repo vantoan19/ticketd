@@ -57,6 +57,7 @@ const vault = { id: "vault", name: "Vault", path: "/vault", paths: ["/vault"] };
 let saved: Ticket[];
 let workspaceConfigured: boolean;
 let sharingProject: boolean;
+let sharingAll: boolean;
 let readWorkspaceStatuses: () => typeof statuses | Promise<typeof statuses>;
 function ticket(n: number, kind: string, own?: string): Ticket {
   const named = statuses.find((item) => item.name === own);
@@ -85,9 +86,11 @@ const matching = (filter: FindFilter) =>
     (item) =>
       (!filter.project || item.project_id === filter.project) &&
       (!filter.unlinked || item.project_id === null) &&
-      ((!filter.status && !filter.project_statuses?.length) ||
-        item.status === filter.status ||
-        filter.project_statuses?.includes(item.project_status?.id ?? "")),
+      (!filter.status || item.status === filter.status) &&
+      (!filter.project_statuses?.length ||
+        filter.project_statuses.includes(item.project_status?.id ?? "")) &&
+      (!filter.board_unmapped_status ||
+        !statuses.some(({ id }) => id === item.project_status?.id)),
   );
 function counts(filter: FindFilter) {
   const found = matching(filter);
@@ -101,7 +104,7 @@ function counts(filter: FindFilter) {
     done: of("Done"),
     canceled: 0,
     duplicate: 0,
-    ...((filter.project || filter.unlinked) && {
+    ...((sharingAll || filter.project || filter.unlinked) && {
       project_statuses: Object.fromEntries(
         statuses.map((item) => [
           item.id,
@@ -116,6 +119,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   workspaceConfigured = false;
   sharingProject = false;
+  sharingAll = false;
   readWorkspaceStatuses = () => (workspaceConfigured ? statuses : []);
   saved = [ticket(1, "In progress", "Drafting"), ticket(2, "In review")];
   bridge.invoke.mockReset();
@@ -132,6 +136,8 @@ beforeEach(() => {
       if (command === "workspace_change_token") return 0;
       if (command === "workspace_status_columns")
         return readWorkspaceStatuses();
+      if (command === "board_status_layout" && sharingAll)
+        return { scope: "workspace", columns: statuses };
       if (command === "list_projects")
         return [
           sharingProject
@@ -144,7 +150,7 @@ beforeEach(() => {
             : workspaceConfigured
               ? { ...project, statuses: [] }
               : project,
-          vault,
+          sharingAll ? { ...vault, status_source: "workspace" } : vault,
         ];
       if (command === "list_plans") return [];
       const filter = args?.filter;
@@ -224,13 +230,14 @@ function hold(name: string) {
   };
 }
 
-const scopes = ["Press kit", "No project", "Sharing Project"];
+const scopes = ["Press kit", "No project", "Sharing Project", "All tickets"];
 test.each(scopes)("the %s Board uses named statuses", async (scope) => {
   if (scope !== "Press kit") {
-    sharingProject = scope === "Sharing Project";
+    sharingAll = scope === "All tickets";
+    sharingProject = scope === "Sharing Project" || sharingAll;
     workspaceConfigured = true;
     saved = [ticket(1, "In progress", "Drafting"), ticket(2, "In review")];
-    if (sharingProject)
+    if (scope === "Sharing Project")
       saved.push({ ...ticket(3, "In progress", "Drafting"), project_id: null });
   }
   await openBoard();
@@ -294,7 +301,7 @@ test.each(scopes)("the %s Board uses named statuses", async (scope) => {
     expect.objectContaining({
       status: "In progress",
       projectStatus: "scheduled",
-      projectId: scope === "No project" ? null : "press",
+      projectId: scope === "No project" || sharingAll ? null : "press",
     }),
   );
 });
@@ -401,9 +408,15 @@ test("the card’s status menu offers Workspace statuses for a ticket without a 
 test.each([
   ["several Projects", false],
   ["one Project", true],
+  ["sharing Projects", false],
 ])(
   "S and a number move a card within its kind on the Board of %s",
-  async (_, one) => {
+  async (scope, one) => {
+    if (scope === "sharing Projects") {
+      workspaceConfigured = true;
+      sharingProject = true;
+      sharingAll = true;
+    }
     await import("@/app/CommandPalette"); // loaded before S, as the app's warm-up does
     await openBoard();
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });

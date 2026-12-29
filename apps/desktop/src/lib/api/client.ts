@@ -442,6 +442,13 @@ const projectStatusSchema = lazySchema(() =>
   }),
 );
 export type ProjectStatusColumn = z.infer<typeof projectStatusSchema>;
+const boardStatusLayoutSchema = lazySchema(() =>
+  z.object({
+    scope: z.enum(["workspace", "project", "kinds"]),
+    columns: z.array(projectStatusSchema),
+  }),
+);
+export type BoardStatusLayout = z.infer<typeof boardStatusLayoutSchema>;
 /** One of a Project's fields, without the values tickets hold. */
 export const projectFieldSchema = lazySchema(() =>
   z.object({
@@ -646,6 +653,8 @@ export type FindFilter = {
   unlinked: boolean;
   /** Only tickets that use the Workspace's statuses, including unlinked tickets. */
   workspace_status_scope?: boolean;
+  /** In a Board with named columns, only tickets in the fallback kind column. */
+  board_unmapped_status?: boolean;
   plan: string | null;
   status: string | null;
   /** Project statuses by ID; a ticket passes with `status` or one of these. */
@@ -666,20 +675,27 @@ export type FindFilter = {
   limit: number;
   offset: number;
 };
-export const statusCountsSchema = lazySchema(() =>
+const kindCountsSchema = lazySchema(() =>
   z.object({
-    /** The column each pending card was counted in: its status on kind columns. */
-    counted: z.record(z.string(), z.string().nullable()).optional(),
-    /** The Project status each `counted` ticket shows, on a Board of them. */
-    counted_statuses: z.record(z.string(), z.string()).optional(),
-    /** How many tickets show each status of the one filtered Project. */
-    project_statuses: z.record(z.string(), z.number()).optional(),
     todo: z.number().int().nonnegative(),
     in_progress: z.number().int().nonnegative(),
     in_review: z.number().int().nonnegative(),
     done: z.number().int().nonnegative(),
     canceled: z.number().int().nonnegative(),
     duplicate: z.number().int().nonnegative(),
+  }),
+);
+export const statusCountsSchema = lazySchema(() =>
+  z.object({
+    /** The column each pending card was counted in: its status on kind columns. */
+    counted: z.record(z.string(), z.string().nullable()).optional(),
+    /** The Project status each `counted` ticket shows, on a Board of them. */
+    counted_statuses: z.record(z.string(), z.string()).optional(),
+    /** How many tickets are in each exact named column. */
+    project_statuses: z.record(z.string(), z.number()).optional(),
+    unmapped_statuses: kindCountsSchema.optional(),
+    layout: boardStatusLayoutSchema.optional(),
+    ...kindCountsSchema.shape,
     /** Every ticket of the result, summed by the core. */
     total: z.number().int().nonnegative(),
   }),
@@ -1000,6 +1016,11 @@ export const client = {
           ? invoke("list_plans")
           : invoke("list_plans", { limit, offset })),
       );
+  },
+  async boardStatusLayout(filter: FindFilter) {
+    return boardStatusLayoutSchema.parse(
+      await invoke("board_status_layout", { filter }),
+    );
   },
   async workspaceStatusColumns() {
     return z

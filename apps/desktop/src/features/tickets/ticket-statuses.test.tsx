@@ -13,6 +13,7 @@ import { App } from "@/app/App";
 import type { FindFilter, Ticket } from "@/lib/api/client";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
 import { compactFixture } from "@/test/ticket-row-fixtures";
+import { chooseFilter } from "@/test/filters";
 import { openMenu, openNewTicket } from "@/app/app-test-harness";
 import { ReceiptRow } from "@/features/chats/ReceiptRow";
 import { changeLine } from "@/features/chats/model";
@@ -62,6 +63,8 @@ const vault = { id: "vault", name: "Vault", path: "/vault", paths: ["/vault"] };
 let saved: Ticket[];
 let workspaceStatuses: typeof statuses;
 let sharingProject: boolean;
+let sharedBoard: boolean;
+let vaultArchived: boolean;
 let token = 0;
 function ticket(n: number, kind: string, own?: string): Ticket {
   const named = statuses.find((item) => item.name === own);
@@ -90,23 +93,41 @@ const matching = (filter: FindFilter) =>
     (item) =>
       (!filter.project || item.project_id === filter.project) &&
       (!filter.unlinked || item.project_id === null) &&
-      ((!filter.status && !filter.project_statuses?.length) ||
-        item.status === filter.status ||
-        filter.project_statuses?.includes(item.project_status?.id ?? "")),
+      (!filter.status || item.status === filter.status) &&
+      (!filter.project_statuses?.length ||
+        filter.project_statuses.includes(item.project_status?.id ?? "")) &&
+      (!filter.board_unmapped_status ||
+        !workspaceStatuses.some(({ id }) => id === item.project_status?.id)),
   );
-function counts(filter: FindFilter) {
-  const found = matching(filter);
+function kindCounts(items: Ticket[]) {
   const of = (kind: string) =>
-    found.filter((item) => item.status === kind).length;
+    items.filter((item) => item.status === kind).length;
   return {
-    total: found.length,
+    total: items.length,
     todo: of("Todo"),
     in_progress: of("In progress"),
     in_review: of("In review"),
     done: of("Done"),
     canceled: 0,
     duplicate: 0,
-    ...((filter.project || filter.unlinked) && {
+  };
+}
+function counts(filter: FindFilter) {
+  const found = matching(filter);
+  return {
+    ...kindCounts(found),
+    ...(sharedBoard &&
+      !filter.project &&
+      !filter.unlinked && {
+        layout: { scope: "workspace", columns: workspaceStatuses },
+        unmapped_statuses: kindCounts(
+          found.filter(
+            ({ project_status }) =>
+              !workspaceStatuses.some(({ id }) => id === project_status?.id),
+          ),
+        ),
+      }),
+    ...((filter.project || filter.unlinked || sharedBoard) && {
       project_statuses: Object.fromEntries(
         statuses.map((item) => [
           item.id,
@@ -122,6 +143,8 @@ beforeEach(() => {
   project.statuses = statuses;
   workspaceStatuses = [];
   sharingProject = false;
+  sharedBoard = false;
+  vaultArchived = false;
   saved = [
     ticket(1, "In progress", "Drafting"),
     ticket(2, "In review"),
@@ -144,12 +167,20 @@ beforeEach(() => {
     ) => {
       if (command === "workspace_change_token") return token;
       if (command === "workspace_status_columns") return workspaceStatuses;
+      if (command === "board_status_layout")
+        return sharedBoard
+          ? { scope: "workspace", columns: workspaceStatuses }
+          : { scope: "kinds", columns: [] };
       if (command === "list_projects")
         return [
           sharingProject
             ? { ...project, statuses: [], status_source: "workspace" }
             : project,
-          vault,
+          vaultArchived
+            ? { ...vault, archived: true, status_source: "private" }
+            : sharedBoard
+              ? { ...vault, status_source: "workspace" }
+              : vault,
         ];
       if (command === "list_plans") return [];
       const filter = args?.filter;
@@ -248,6 +279,127 @@ test.each(scopes)("the %s list groups by named status", async (scope) => {
 test("a list of several Projects groups by kind and names a differing status after the title", async () => {
   await open();
   expect(ownWords().sort()).toEqual(["Drafting", "Idea", "Scheduled"]);
+});
+
+test("All tickets shares named groups and exposes its exact status filter", async () => {
+  sharingProject = true;
+  sharedBoard = true;
+  workspaceStatuses = statuses;
+  await open();
+
+  expect(groups()).toEqual(["Drafting", "Scheduled", "In review", "Idea"]);
+  expect(ownWords()).toEqual([]);
+  await chooseFilter("Status", "Scheduled");
+  await settle(20);
+  expect(bridge.invoke).toHaveBeenCalledWith(
+    "find_ticket_rows",
+    expect.objectContaining({
+      filter: expect.objectContaining({ project_statuses: ["scheduled"] }),
+    }),
+  );
+  expect(document.querySelectorAll("[data-ticket-reference]")).toHaveLength(1);
+
+  // A Project keeps the built-ins. The exact filter stays visible but stops
+  // narrowing results until every Project shares the Workspace statuses again.
+  sharedBoard = false;
+  token++;
+  await settle(2100);
+  const chips = screen.getByLabelText("Active filters");
+  expect(chips.textContent).toContain("Scheduled");
+  expect(chips.textContent).toContain("Unavailable in this view");
+  expect(document.querySelectorAll("[data-ticket-reference]")).toHaveLength(4);
+  expect(groups()).toEqual(["In progress", "In review", "Todo"]);
+  sharedBoard = true;
+  token++;
+  await settle(2100);
+  expect(screen.getByLabelText("Active filters").textContent).not.toContain(
+    "Unavailable in this view",
+  );
+  expect(document.querySelectorAll("[data-ticket-reference]")).toHaveLength(1);
+});
+
+test("the sharing All tickets Board moves and creates tickets by exact status", async () => {
+  sharingProject = true;
+  sharedBoard = true;
+  workspaceStatuses = statuses;
+  localStorage.setItem(
+    "ticketd.preferences",
+    JSON.stringify({ ticketLayout: "board" }),
+  );
+  await open();
+  const scheduled = () =>
+    within(screen.getByRole("region", { name: "Scheduled column" }));
+  expect(scheduled().getByRole("button", { name: /^T-KQ3/ })).toBeTruthy();
+  expect(scheduled().queryByRole("button", { name: /^T-KQ1/ })).toBeNull();
+
+  const mover = screen.getByRole("button", { name: /^Change status of T-KQ1/ });
+  fireEvent.keyDown(mover, { key: "Enter" });
+  await settle(20);
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Scheduled" }));
+  await settle(20);
+  expect(changes()[0]).toMatchObject({
+    status: "In progress",
+    project_status: "scheduled",
+    expected_project_status: "drafting",
+  });
+  expect(scheduled().getByRole("button", { name: /^T-KQ1/ })).toBeTruthy();
+
+  fireEvent.click(
+    scheduled().getByRole("button", { name: "Add Scheduled ticket" }),
+  );
+  await settle(20);
+  const dialog = within(screen.getByRole("dialog", { name: "New ticket" }));
+  expect(
+    dialog.getByRole("button", { name: "Status: Scheduled" }),
+  ).toBeTruthy();
+  fireEvent.change(dialog.getByRole("textbox", { name: "Title" }), {
+    target: { value: "Prepare the reel" },
+  });
+  fireEvent.click(dialog.getByRole("button", { name: "Create ticket" }));
+  await settle(20);
+  expect(bridge.invoke).toHaveBeenCalledWith(
+    "create_ticket",
+    expect.objectContaining({
+      title: "Prepare the reel",
+      projectId: null,
+      status: "In progress",
+      projectStatus: "scheduled",
+    }),
+  );
+});
+
+test("a sharing All Board keeps archived private tickets in their fallback column", async () => {
+  sharingProject = true;
+  sharedBoard = true;
+  vaultArchived = true;
+  workspaceStatuses = statuses;
+  saved.push({
+    ...ticket(5, "In progress"),
+    project_id: vault.id,
+    project_status: { id: "private-writing", name: "Writing", color: "teal" },
+  });
+  localStorage.setItem(
+    "ticketd.preferences",
+    JSON.stringify({ ticketLayout: "board" }),
+  );
+  await open();
+  const fallback = within(
+    screen.getByRole("region", { name: "In progress column" }),
+  );
+  expect(fallback.getAllByRole("button", { name: /^T-KQ\d+\D/ })).toHaveLength(
+    1,
+  );
+  expect(
+    within(fallback.getByRole("button", { name: /^T-KQ5\D/ })).getByText(
+      "Writing",
+    ),
+  ).toBeTruthy();
+  expect(
+    within(screen.getByRole("region", { name: "Drafting column" })).getByRole(
+      "button",
+      { name: /^T-KQ1\D/ },
+    ),
+  ).toBeTruthy();
 });
 
 test.each(scopes)(

@@ -1197,7 +1197,10 @@ export function TicketList({
                 selectionDisabled={selectionDisabled}
                 grouped={Boolean(grouping && !singleStatus)}
                 headerSaysWord={Boolean(
-                  grouping?.source?.defaultColumn && !singleStatus,
+                  grouping?.source?.defaultColumn &&
+                  !singleStatus &&
+                  grouping.source.columnOf(ticket) ===
+                    ticket.project_status?.id,
                 )}
                 unreadUpdate={
                   !ticket.trashed && unreadUpdates.has(ticket.reference)

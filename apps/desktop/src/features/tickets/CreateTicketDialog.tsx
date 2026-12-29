@@ -190,7 +190,9 @@ function RecoveredCreateTicketDialog({
   // A named Board column starts the ticket in that status.
   const startingIn = (value: string) => {
     const own = statusColumnsFor(
-      navigation.project === "unlinked" ? null : navigation.project,
+      navigation.project === "unlinked" || navigation.project === "all"
+        ? null
+        : navigation.project,
       projects,
       workspaceStatuses ?? [],
     )?.find((status) => status.id === value);
