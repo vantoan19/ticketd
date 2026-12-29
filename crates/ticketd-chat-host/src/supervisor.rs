@@ -363,7 +363,7 @@ fn is_continue_attempt(attempt: &str) -> bool {
 
 #[derive(Default)]
 struct ContinueState {
-    prompt_pending: bool,
+    prompt_epoch: Option<u64>,
     origin_pending: bool,
     sent: bool,
     count: u32,
@@ -371,7 +371,7 @@ struct ContinueState {
 
 impl ContinueState {
     fn cancel(&mut self) {
-        self.prompt_pending = false;
+        self.prompt_epoch = None;
         self.origin_pending = false;
         self.sent = false;
     }
@@ -1354,15 +1354,22 @@ impl Supervisor {
                 text,
                 reply,
             } => match self.prepare_sub_agent_input(native_id, text).await {
-                Ok(sub_agents::PreparedSubAgentInput::Ready { handle, request }) => {
+                Ok(sub_agents::PreparedSubAgentInput::Ready {
+                    handle,
+                    request,
+                    admission,
+                }) => {
                     let done = self.done.clone();
                     tokio::spawn(async move {
                         let sub_agent = request.sub_agent.clone();
                         let submission = request.submission.clone();
                         let generation = request.generation;
-                        let outcome = timeout(HARNESS_CALL_TIMEOUT, handle.send_sub_agent(request))
-                            .await
-                            .unwrap_or(DispatchOutcome::Written);
+                        let outcome = timeout(
+                            HARNESS_CALL_TIMEOUT,
+                            handle.send_sub_agent_with_admission(request, Some(admission)),
+                        )
+                        .await
+                        .unwrap_or(DispatchOutcome::Written);
                         let _ = done.send(Done::SubAgentDispatched {
                             generation,
                             sub_agent,
@@ -2044,6 +2051,7 @@ impl Supervisor {
         if self.shutting_down || self.unattended.is_some() || self.lifecycle.serving().is_err() {
             return Ok(());
         }
+        let epoch = self.lifecycle.advice_stops().epoch(&self.chat_id);
         self.recover_pending_storage().await?;
         if self.journal.stop_pause_pending() || (self.saving() && self.queue_paused) {
             let _ = self.wait_for_save_bounded().await;
@@ -2081,11 +2089,11 @@ impl Supervisor {
                     return Ok(());
                 }
             }
-            self.continue_state.prompt_pending = false;
+            self.continue_state.prompt_epoch = None;
             self.continue_state.origin_pending = true;
             self.queue_start = Some(QueueStart::Person);
         } else {
-            self.continue_state.prompt_pending = true;
+            self.continue_state.prompt_epoch = Some(epoch);
             self.continue_state.origin_pending = true;
         }
         self.direct_held_after_off = false;
@@ -2095,9 +2103,9 @@ impl Supervisor {
     }
 
     fn continue_prompt_if_due(&mut self, chat: &Chat) -> bool {
-        if !self.continue_state.prompt_pending {
+        let Some(epoch) = self.continue_state.prompt_epoch else {
             return false;
-        }
+        };
         if chat.trashed
             || self.unattended.is_some()
             || self.shutting_down
@@ -2127,7 +2135,19 @@ impl Supervisor {
             return false;
         }
         let (handle, generation) = (runtime.handle.clone(), runtime.generation);
-        self.continue_state.prompt_pending = false;
+        let Some(admission) = crate::advice::ChatPromptAdmission::register(
+            &self.lifecycle,
+            &self.chat_id,
+            None,
+            true,
+            runtime.session.as_ref().map(|session| session.secret),
+            Some(epoch),
+        ) else {
+            self.continue_state.cancel();
+            return true;
+        };
+        self.chat_admission = Some(admission.clone());
+        self.continue_state.prompt_epoch = None;
         self.continue_state.sent = true;
         self.continue_state.count += 1;
         let attempt = format!("continue-{}", self.continue_state.count);
@@ -2152,7 +2172,7 @@ impl Supervisor {
             let attempt_id = submission.submission.0.clone();
             let outcome = timeout(
                 HARNESS_CALL_TIMEOUT,
-                handle.submit_with_admission(submission, None),
+                handle.submit_with_admission(submission, Some(PromptAdmission::Chat(admission))),
             )
             .await
             .ok();
@@ -2930,12 +2950,47 @@ impl Supervisor {
                         && workspace
                             .chat_ran_an_automation_agent(&admission_chat.id)
                             .unwrap_or(true);
-                    Ok((folder, worktree_use, silent_link_seq, taken_over))
+                    let participant = workspace.chat_participant(&admission_chat.id)?;
+                    let saved_agent =
+                        workspace.chat_session_agent(&admission_chat.id, participant.as_deref())?;
+                    // A participant's session is told the records again: the latest
+                    // context record may belong to another session of this Chat.
+                    let previous_context = (origin == ChatSessionOrigin::NativeResume
+                        && participant.is_none())
+                    .then(|| {
+                        workspace
+                            .chat_latest_context_record(&admission_chat.id, CONTEXT_RECORD_NAME)
+                            .ok()
+                            .flatten()
+                    })
+                    .flatten();
+                    let task_runs = workspace
+                        .chat_background_task_runs(&admission_chat.id)
+                        .unwrap_or_default();
+                    Ok((
+                        folder,
+                        worktree_use,
+                        silent_link_seq,
+                        taken_over,
+                        participant,
+                        saved_agent,
+                        previous_context,
+                        task_runs,
+                    ))
                 })
                 .await
                 .map_err(|error| error.to_string())
                 .and_then(|result| result.map_err(|error| error.to_string()));
-                let (folder, worker_use, silent_link_seq, taken_over) = match admission {
+                let (
+                    folder,
+                    worker_use,
+                    silent_link_seq,
+                    taken_over,
+                    participant,
+                    saved_agent,
+                    previous_context,
+                    task_runs,
+                ) = match admission {
                     Ok(admission) => admission,
                     Err(message) => {
                         let (accepted, _) = oneshot::channel();
@@ -2973,36 +3028,6 @@ impl Supervisor {
                     .await
                     .ok()
                     .flatten();
-                let read_chat = request.chat_id.clone();
-                let (previous_context, participant, task_runs, saved_agent) =
-                    tokio::task::spawn_blocking(move || {
-                        let Ok(workspace) = open_workspace() else {
-                            return Default::default();
-                        };
-                        let Ok(participant) = workspace.chat_participant(&read_chat) else {
-                            return Default::default();
-                        };
-                        let saved_agent = workspace
-                            .chat_session_agent(&read_chat, participant.as_deref())
-                            .ok();
-                        // A participant's session is told the records again: the latest
-                        // context record may belong to another session of this Chat.
-                        let previous = (origin == ChatSessionOrigin::NativeResume
-                            && participant.is_none())
-                        .then(|| {
-                            workspace
-                                .chat_latest_context_record(&read_chat, CONTEXT_RECORD_NAME)
-                                .ok()
-                                .flatten()
-                        })
-                        .flatten();
-                        let tasks = workspace
-                            .chat_background_task_runs(&read_chat)
-                            .unwrap_or_default();
-                        (previous, participant, tasks, saved_agent)
-                    })
-                    .await
-                    .unwrap_or_default();
                 // A participant keeps its own saved facts, so its session stays out
                 // of the memory the Harness shares across sessions.
                 request.isolate_memory = participant.is_some();
@@ -3012,23 +3037,22 @@ impl Supervisor {
                     return;
                 }
                 let chat_id = request.chat_id.clone();
-                let session = saved_agent.and_then(|agent_id| {
-                    let unattended = request.unattended.as_ref();
-                    lifecycle.sessions.register(
-                        &lifecycle,
-                        workspace_generation,
-                        crate::CallerIdentity {
-                            chat_id: chat_id.clone(),
-                            participant_id: participant.clone(),
-                            run_id: unattended.map(|run| run.run_id.clone()),
-                            agent_id: unattended.map(|run| run.agent.clone()).or(agent_id),
-                        },
-                    )
-                });
+                let unattended = request.unattended.as_ref();
+                let session = lifecycle.sessions.register(
+                    &lifecycle,
+                    workspace_generation,
+                    crate::CallerIdentity {
+                        chat_id: chat_id.clone(),
+                        participant_id: participant.clone(),
+                        run_id: unattended.map(|run| run.run_id.clone()),
+                        agent_id: unattended.map(|run| run.agent.clone()).or(saved_agent),
+                    },
+                );
                 request.secret = session.as_ref().map(|session| session.secret);
                 let result = crate::stdio::OPENING_WORKTREE
                     .scope(worker_use.clone(), adapter.open(request))
                     .await;
+                let session = if result.is_ok() { session } else { None };
                 let (accepted, received) = oneshot::channel();
                 let runtime = result.as_ref().ok().map(|opened| opened.runtime.clone());
                 let _ = open_done.send(FinishedOpen {
@@ -3555,7 +3579,7 @@ impl Supervisor {
                 if !is_refusal(&error)
                     && (!self.direct.is_empty()
                         || self.queue_start.is_some()
-                        || self.continue_state.prompt_pending
+                        || self.continue_state.prompt_epoch.is_some()
                         || self.resend.is_some()
                         || (idle && self.runtime.is_some() && self.unattended.is_none()))
                 {
@@ -4005,6 +4029,7 @@ impl Supervisor {
                     lead,
                     starts_turn,
                     session,
+                    None,
                 );
                 if chat_admission.is_none() {
                     return Ok(PreparedDispatch::Held("you stopped this request".into()));
@@ -9397,6 +9422,14 @@ mod tests {
                 _ => None,
             })
             .collect();
+        let proof = fake.opens()[0].secret.unwrap();
+        let caller = host
+            .admit_caller(
+                Some(proof),
+                &ticketd_core::app_channel::CallerClaims::default(),
+            )
+            .expect("an explicit Continue admits commands from the newly opened Harness");
+        assert_eq!(caller.identity().chat_id, chat.id);
         assert_eq!(sent.len(), 1);
         assert!(sent[0].submission.0.starts_with("continue-"));
         assert_eq!(sent[0].text, "Continue where you left off.");

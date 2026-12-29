@@ -54,7 +54,7 @@ async fn process_request(
         return AppReply::error(error.code(), error.to_string());
     }
 
-    match action {
+    let response = match action {
         TerminalIpcAction::List => {
             let terminals: Vec<TerminalSummary> = registry
                 .list_for_owners(&allowed_owners)
@@ -105,6 +105,12 @@ async fn process_request(
                 }
             }
         }
+    };
+    // Registry and session locks may have blocked while the person pressed Stop.
+    // Return the output only if the admission for this request still holds.
+    match caller.check() {
+        Ok(()) => response,
+        Err(error) => AppReply::error(error.code(), error.to_string()),
     }
 }
 

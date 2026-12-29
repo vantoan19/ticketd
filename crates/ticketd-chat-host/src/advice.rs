@@ -59,7 +59,7 @@ impl AdviceStops {
         self.chats.get(chat).is_some_and(|state| state.stopped)
     }
 
-    fn epoch(&self, chat: &str) -> u64 {
+    pub(crate) fn epoch(&self, chat: &str) -> u64 {
         self.chats.get(chat).map_or(0, |state| state.epoch)
     }
 
@@ -118,16 +118,20 @@ impl ChatPromptAdmission {
         lead: Option<String>,
         starts_turn: bool,
         session: Option<ticketd_core::app_channel::SessionSecret>,
+        expected_epoch: Option<u64>,
     ) -> Option<Arc<Self>> {
         let mut stops = lifecycle.advice_stops();
-        if lead.as_ref().is_some_and(|lead| stops.stopped(lead)) {
+        let epoch = stops.epoch(chat);
+        if expected_epoch.is_some_and(|expected| expected != epoch)
+            || lead.as_ref().is_some_and(|lead| stops.stopped(lead))
+        {
             return None;
         }
         let input = Arc::new(Self {
             lifecycle: lifecycle.clone(),
             chat: chat.to_owned(),
             marks: DispatchMarks {
-                epoch: stops.epoch(chat),
+                epoch,
                 lead: lead.map(|lead| {
                     let epoch = stops.epoch(&lead);
                     (lead, epoch)
@@ -398,7 +402,7 @@ async fn a_stop_while_the_first_byte_waits_for_capacity_keeps_the_question_unsen
 
     let lifecycle = Arc::new(HostLifecycle::default());
     let admission =
-        ChatPromptAdmission::register(&lifecycle, "helper", Some("lead".into()), true, None)
+        ChatPromptAdmission::register(&lifecycle, "helper", Some("lead".into()), true, None, None)
             .unwrap();
     let (mut peer, mut io) = crate::scripted::pipes_with_input_capacity(2);
     io.stdin.write_all(b"0\n").await.unwrap();

@@ -1898,7 +1898,15 @@ pub trait HarnessRuntime: Send + Sync + std::fmt::Debug {
 
     /// Sends a direct message or steer to a sub-agent whose harness confirms support.
     async fn send_sub_agent(&self, request: SendSubAgentRequest) -> DispatchOutcome {
-        let _ = request;
+        self.send_sub_agent_with_admission(request, None).await
+    }
+
+    async fn send_sub_agent_with_admission(
+        &self,
+        request: SendSubAgentRequest,
+        admission: Option<PromptAdmission>,
+    ) -> DispatchOutcome {
+        let _ = (request, admission);
         DispatchOutcome::NotSent(Refusal::Unsupported)
     }
 

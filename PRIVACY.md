@@ -134,7 +134,9 @@ workspace. It saves one key per connector in the operating system credential
 store. On Linux without Secret Service, ticketd keeps the key in memory until it
 closes and shows that the sign-in is for this session. Agents do not receive the
 key. Keys, references, and sign-in details stay out of logs, sync, exports and
-backups. Restoring a backup keeps this computer's sign-ins. Disconnect removes
+portable backups. Local safety snapshots may retain key references and sign-in
+details. The key itself stays in the credential store. Restoring any backup
+keeps this computer's sign-ins. Disconnect removes
 the local sign-in and queues removal of its key if the keychain is locked. To
 revoke a Linear API key for other apps too, use your Linear account settings.
 
