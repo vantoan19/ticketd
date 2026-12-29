@@ -93,6 +93,90 @@ pub(crate) fn swarm_members_path(root: &Path, root_id: &str) -> Option<PathBuf> 
     )
 }
 
+/// Canonicalized `brain/` root cached for one observer poll so repeated path safety checks
+/// do not re-run `fs::canonicalize` on every file and directory.
+pub(crate) struct CanonicalRoot {
+    raw: PathBuf,
+    canonical: PathBuf,
+}
+
+impl CanonicalRoot {
+    pub(crate) fn resolve(root: &Path) -> Option<Self> {
+        Some(Self {
+            raw: root.to_path_buf(),
+            canonical: fs::canonicalize(root).ok()?,
+        })
+    }
+
+    pub(crate) fn raw(&self) -> &Path {
+        &self.raw
+    }
+}
+
+/// File metadata snapshot used to skip re-reading and re-parsing unchanged small JSON files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FileStat {
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+    len: u64,
+    #[cfg(unix)]
+    mtime: (i64, i64),
+    #[cfg(unix)]
+    ctime: (i64, i64),
+    #[cfg(not(unix))]
+    mtime: std::time::SystemTime,
+}
+
+impl FileStat {
+    fn from_metadata(meta: &fs::Metadata) -> Option<Self> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let mtime = (meta.mtime(), meta.mtime_nsec());
+            let ctime = (meta.ctime(), meta.ctime_nsec());
+            // Coarse-mtime safety guard: filesystems with 1-second timestamp granularity
+            // can observe two distinct writes within the same second with equal mtime/ctime.
+            if mtime.1 == 0 && ctime.1 == 0 {
+                return None;
+            }
+            Some(Self {
+                dev: meta.dev(),
+                ino: meta.ino(),
+                len: meta.len(),
+                mtime,
+                ctime,
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            let mtime = meta.modified().ok()?;
+            let nanos = mtime
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .subsec_nanos();
+            if nanos == 0 {
+                return None;
+            }
+            Some(Self {
+                len: meta.len(),
+                mtime,
+            })
+        }
+    }
+}
+
+/// Result of reading a bounded UTF-8 file relative to a cached [`FileStat`].
+pub(crate) enum ReadIfChanged {
+    Unchanged,
+    Missing,
+    Changed {
+        content: String,
+        stat: Option<FileStat>,
+    },
+}
+
 fn relative_normal_components<'a>(
     root: &Path,
     canonical_root: &Path,
@@ -132,7 +216,7 @@ fn open_verified_dir_chain(canonical_root: &Path, dirs: &[&std::ffi::OsStr]) -> 
 }
 
 #[cfg(unix)]
-fn open_regular_under_root(root: &Path, path: &Path) -> Option<File> {
+fn open_regular_under_root(root: &CanonicalRoot, path: &Path) -> Option<File> {
     use rustix::fs::{Mode, OFlags, openat};
 
     const REGULAR: OFlags = OFlags::RDONLY
@@ -140,10 +224,9 @@ fn open_regular_under_root(root: &Path, path: &Path) -> Option<File> {
         .union(OFlags::NONBLOCK)
         .union(OFlags::CLOEXEC);
 
-    let canonical_root = fs::canonicalize(root).ok()?;
-    let parts = relative_normal_components(root, &canonical_root, path)?;
+    let parts = relative_normal_components(&root.raw, &root.canonical, path)?;
     let (&leaf, parents) = parts.split_last()?;
-    let parent_dir = open_verified_dir_chain(&canonical_root, parents)?;
+    let parent_dir = open_verified_dir_chain(&root.canonical, parents)?;
     let fd = openat(&parent_dir, leaf, REGULAR, Mode::empty()).ok()?;
     let file = File::from(fd);
     let meta = file.metadata().ok()?;
@@ -154,11 +237,10 @@ fn open_regular_under_root(root: &Path, path: &Path) -> Option<File> {
 }
 
 #[cfg(unix)]
-fn verify_safe_dir(root: &Path, dir: &Path) -> Option<PathBuf> {
-    let canonical_root = fs::canonicalize(root).ok()?;
-    let parts = relative_normal_components(root, &canonical_root, dir)?;
-    let _dir_handle = open_verified_dir_chain(&canonical_root, &parts)?;
-    let mut expected = canonical_root;
+fn verify_safe_dir(root: &CanonicalRoot, dir: &Path) -> Option<PathBuf> {
+    let parts = relative_normal_components(&root.raw, &root.canonical, dir)?;
+    let _dir_handle = open_verified_dir_chain(&root.canonical, &parts)?;
+    let mut expected = root.canonical.clone();
     for part in parts {
         expected.push(part);
     }
@@ -194,18 +276,17 @@ fn open_windows_dir_chain(canonical_root: &Path, dirs: &[&std::ffi::OsStr]) -> O
 }
 
 #[cfg(windows)]
-fn open_regular_under_root(root: &Path, path: &Path) -> Option<File> {
+fn open_regular_under_root(root: &CanonicalRoot, path: &Path) -> Option<File> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 
     const REPARSE: u32 = 0x400;
     const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
     const SHARE_ALL: u32 = 7;
 
-    let canonical_root = fs::canonicalize(root).ok()?;
-    let parts = relative_normal_components(root, &canonical_root, path)?;
+    let parts = relative_normal_components(&root.raw, &root.canonical, path)?;
     let (&leaf, parents) = parts.split_last()?;
-    let _dirs = open_windows_dir_chain(&canonical_root, parents)?;
-    let mut full = canonical_root;
+    let _dirs = open_windows_dir_chain(&root.canonical, parents)?;
+    let mut full = root.canonical.clone();
     for part in parents {
         full.push(part);
     }
@@ -224,11 +305,10 @@ fn open_regular_under_root(root: &Path, path: &Path) -> Option<File> {
 }
 
 #[cfg(windows)]
-fn verify_safe_dir(root: &Path, dir: &Path) -> Option<PathBuf> {
-    let canonical_root = fs::canonicalize(root).ok()?;
-    let parts = relative_normal_components(root, &canonical_root, dir)?;
-    let _dirs = open_windows_dir_chain(&canonical_root, &parts)?;
-    let mut expected = canonical_root;
+fn verify_safe_dir(root: &CanonicalRoot, dir: &Path) -> Option<PathBuf> {
+    let parts = relative_normal_components(&root.raw, &root.canonical, dir)?;
+    let _dirs = open_windows_dir_chain(&root.canonical, &parts)?;
+    let mut expected = root.canonical.clone();
     for part in parts {
         expected.push(part);
     }
@@ -239,13 +319,20 @@ fn verify_safe_dir(root: &Path, dir: &Path) -> Option<PathBuf> {
 ///
 /// All callers read metadata and content through the returned `File` handle so concurrent path
 /// swaps cannot redirect reads after validation.
-pub(crate) fn open_safe_regular_file(root: &Path, path: &Path) -> Option<File> {
+pub(crate) fn open_safe_regular_file(root: &CanonicalRoot, path: &Path) -> Option<File> {
     open_regular_under_root(root, path)
 }
 
 /// Checks that `path` exists as a non-symlink regular file confined inside `root`.
-pub(crate) fn is_safe_regular_file(root: &Path, path: &Path) -> bool {
+pub(crate) fn is_safe_regular_file_under_root(root: &CanonicalRoot, path: &Path) -> bool {
     open_safe_regular_file(root, path).is_some()
+}
+
+/// Checks that `path` exists as a non-symlink regular file confined inside `root`.
+#[cfg(test)]
+pub(crate) fn is_safe_regular_file(root: &Path, path: &Path) -> bool {
+    CanonicalRoot::resolve(root)
+        .is_some_and(|canonical| is_safe_regular_file_under_root(&canonical, path))
 }
 
 /// Lists up to `candidate_budget` unseen valid child conversation IDs from
@@ -255,14 +342,14 @@ pub(crate) fn is_safe_regular_file(root: &Path, path: &Path) -> bool {
 /// Returns `(discovered_ids, next_skip_offset)` where `next_skip_offset == 0` means the scan
 /// wrapped back to the start of the directory.
 pub(crate) fn list_subagent_ids_bounded(
-    root: &Path,
+    root: &CanonicalRoot,
     parent_id: &str,
     skip_offset: usize,
     entry_budget: usize,
     candidate_budget: usize,
     skip_id: impl Fn(&str) -> bool,
 ) -> (Vec<String>, usize) {
-    let Some(dir) = subagents_dir(root, parent_id) else {
+    let Some(dir) = subagents_dir(root.raw(), parent_id) else {
         return (Vec::new(), 0);
     };
     let Some(safe_dir) = verify_safe_dir(root, &dir) else {
@@ -343,10 +430,13 @@ fn scan_subagent_dir_slice(
 /// Used in tests; both resume seeding and steady-state polling use [`list_subagent_ids_bounded`].
 #[cfg(all(test, unix))]
 pub(crate) fn list_subagent_ids(root: &Path, parent_id: &str) -> Vec<String> {
+    let Some(canonical) = CanonicalRoot::resolve(root) else {
+        return Vec::new();
+    };
     let Some(dir) = subagents_dir(root, parent_id) else {
         return Vec::new();
     };
-    let Some(safe_dir) = verify_safe_dir(root, &dir) else {
+    let Some(safe_dir) = verify_safe_dir(&canonical, &dir) else {
         return Vec::new();
     };
     let Ok(entries) = fs::read_dir(&safe_dir) else {
@@ -375,11 +465,7 @@ pub(crate) fn list_subagent_ids(root: &Path, parent_id: &str) -> Vec<String> {
     ids
 }
 
-/// Reads a bounded UTF-8 file after opening it through the verified handle beneath `root`.
-///
-/// Returns `None` if the file is missing, unsafe, invalid UTF-8, or exceeds `max_bytes`.
-pub(crate) fn read_bounded_file(root: &Path, path: &Path, max_bytes: usize) -> Option<String> {
-    let file = open_safe_regular_file(root, path)?;
+fn read_bounded_handle(file: File, max_bytes: usize) -> Option<String> {
     let limit = u64::try_from(max_bytes).ok()?.saturating_add(1);
     let mut buf = Vec::new();
     let mut reader = file.take(limit);
@@ -387,4 +473,50 @@ pub(crate) fn read_bounded_file(root: &Path, path: &Path, max_bytes: usize) -> O
         return None;
     }
     String::from_utf8(buf).ok()
+}
+
+/// Reads a bounded UTF-8 file after opening it through the verified handle beneath `root`.
+///
+/// Returns `None` if the file is missing, unsafe, invalid UTF-8, or exceeds `max_bytes`.
+pub(crate) fn read_bounded_file_under_root(
+    root: &CanonicalRoot,
+    path: &Path,
+    max_bytes: usize,
+) -> Option<String> {
+    let file = open_safe_regular_file(root, path)?;
+    read_bounded_handle(file, max_bytes)
+}
+
+/// Reads a bounded UTF-8 file only if its [`FileStat`] differs from `cached` (or cannot be cached).
+pub(crate) fn read_bounded_file_if_changed(
+    root: &CanonicalRoot,
+    path: &Path,
+    max_bytes: usize,
+    cached: Option<FileStat>,
+) -> ReadIfChanged {
+    let Some(file) = open_safe_regular_file(root, path) else {
+        return ReadIfChanged::Missing;
+    };
+    let stat = file
+        .metadata()
+        .ok()
+        .and_then(|meta| FileStat::from_metadata(&meta));
+    if let (Some(prev), Some(curr)) = (cached, stat)
+        && prev == curr
+    {
+        return ReadIfChanged::Unchanged;
+    }
+    match read_bounded_handle(file, max_bytes) {
+        Some(content) => ReadIfChanged::Changed { content, stat },
+        None => ReadIfChanged::Missing,
+    }
+}
+
+/// Reads a bounded UTF-8 file after opening it through the verified handle beneath `root`.
+///
+/// Returns `None` if the file is missing, unsafe, invalid UTF-8, or exceeds `max_bytes`.
+#[cfg(test)]
+pub(crate) fn read_bounded_file(root: &Path, path: &Path, max_bytes: usize) -> Option<String> {
+    let canonical = CanonicalRoot::resolve(root)?;
+    read_bounded_file_under_root(&canonical, path, max_bytes)
 }

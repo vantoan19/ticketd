@@ -836,18 +836,31 @@ pub(super) fn sub_agent_changes(
         }
     }
     let mut statement = connection.prepare_cached(
-        "SELECT 0, h.number, NULL, w.call_id, t.reference, t.title, h.from_value, h.to_value, h.timestamp,
-             (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id),
-             (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id)
-         FROM ticket_history h JOIN tickets t ON t.id = h.ticket_id
-         JOIN chat_record_writes w ON w.history_number = h.number
-         WHERE w.chat_id = ?1 AND h.kind = 'status'
-             AND (h.from_value <> h.to_value OR h.from_status_id IS NOT h.to_status_id)
-         UNION ALL
-         SELECT 1, a.number, a.id, w.call_id, t.reference, t.title, '', a.brief, a.reported_at, NULL, NULL
-         FROM activities a JOIN tickets t ON t.id = a.ticket_id
-         JOIN chat_record_writes w ON w.activity_id = a.id
+        "SELECT
+             CASE WHEN h.number IS NOT NULL THEN 0 ELSE 1 END,
+             COALESCE(h.number, a.number),
+             a.id,
+             w.call_id,
+             t.reference,
+             t.title,
+             COALESCE(h.from_value, ''),
+             COALESCE(h.to_value, a.brief),
+             COALESCE(h.timestamp, a.reported_at),
+             CASE WHEN h.number IS NOT NULL THEN (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id) END,
+             CASE WHEN h.number IS NOT NULL THEN (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id) END
+         FROM chat_record_writes w
+         LEFT JOIN ticket_history h
+           ON typeof(w.history_number) = 'integer'
+          AND h.number = w.history_number
+          AND h.kind = 'status'
+          AND (h.from_value <> h.to_value OR h.from_status_id IS NOT h.to_status_id)
+         LEFT JOIN activities a
+           ON typeof(w.activity_id) = 'text'
+          AND a.id = w.activity_id
+         JOIN tickets t ON t.id = COALESCE(h.ticket_id, a.ticket_id)
          WHERE w.chat_id = ?1
+           AND (typeof(w.activity_id) = 'text' OR typeof(w.history_number) = 'integer')
+           AND (h.number IS NOT NULL OR a.id IS NOT NULL)
          ORDER BY 9, 1, 2",
     )?;
     let mut candidate_rows = Vec::new();

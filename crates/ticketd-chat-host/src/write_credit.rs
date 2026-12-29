@@ -5,8 +5,12 @@
 //! reads the command the harness reported, to tell the core which Steps are shell Steps
 //! and what the plain `ticketd` calls among them could write.
 
+use std::borrow::Cow;
+
+use serde::Deserialize;
 use ticketd_core::{ChatPlannedWrite, ChatPlannedWriteKind, ChatToolState};
 
+use crate::step_kind::{Kind, analyze_shell};
 use crate::tool_steps::{StepAction, ToolEvidence, read_tool_steps};
 
 /// The longest word of a call kept as something that could name a ticket.
@@ -20,27 +24,285 @@ pub(crate) fn shell_step_writes(
     input: &str,
     state: ChatToolState,
 ) -> Option<Vec<ChatPlannedWrite>> {
-    let evidence = ToolEvidence {
-        name,
-        input,
-        output: None,
-        state,
-        working_directory: "",
+    let command = match harness {
+        "claude-code" => extract_claude_shell_command(name, input)?,
+        "codex" => crate::codex::steps::extract_shell_command(name, input)?,
+        "antigravity" => extract_antigravity_shell_command(input)?,
+        _ => {
+            let evidence = ToolEvidence {
+                name,
+                input,
+                output: None,
+                state,
+                working_directory: "",
+            };
+            let command =
+                read_tool_steps(harness, evidence)
+                    .into_iter()
+                    .find_map(|step| match step.action {
+                        StepAction::Run(_) => step.command,
+                        _ => None,
+                    })?;
+            return Some(
+                command
+                    .ticketd_calls
+                    .iter()
+                    .flatten()
+                    .filter_map(|call| planned_write(call))
+                    .collect(),
+            );
+        }
     };
-    let command = read_tool_steps(harness, evidence)
-        .into_iter()
-        .find_map(|step| match step.action {
-            StepAction::Run(_) => step.command,
-            _ => None,
-        })?;
+    let analysis = analyze_shell(&command);
+    if analysis.ticketd_calls.is_none() && analysis.shell.kind != Kind::Run {
+        return None;
+    }
     Some(
-        command
+        analysis
             .ticketd_calls
             .iter()
             .flatten()
             .filter_map(|call| planned_write(call))
             .collect(),
     )
+}
+
+pub(crate) struct OptCowStrSeed;
+
+impl<'de> serde::de::DeserializeSeed<'de> for OptCowStrSeed {
+    type Value = Option<Cow<'de, str>>;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        deserialize_opt_cow_str(deserializer)
+    }
+}
+
+pub(crate) fn deserialize_opt_cow_str<'de, D>(
+    deserializer: D,
+) -> Result<Option<Cow<'de, str>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct OptStrVisitor;
+
+    impl<'de> serde::de::Visitor<'de> for OptStrVisitor {
+        type Value = Option<Cow<'de, str>>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("any JSON value")
+        }
+
+        fn visit_borrowed_str<E>(self, v: &'de str) -> Result<Self::Value, E> {
+            Ok(Some(Cow::Borrowed(v)))
+        }
+
+        fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(Some(Cow::Owned(v.to_owned())))
+        }
+
+        fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+            Ok(Some(Cow::Owned(v)))
+        }
+
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_none<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+        where
+            A: serde::de::SeqAccess<'de>,
+        {
+            while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+
+        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+        where
+            A: serde::de::MapAccess<'de>,
+        {
+            while map
+                .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                .is_some()
+            {}
+            Ok(None)
+        }
+    }
+
+    deserializer.deserialize_any(OptStrVisitor)
+}
+
+#[derive(Deserialize)]
+struct ClaudeShellProbe<'a> {
+    #[serde(default, borrow, deserialize_with = "deserialize_opt_cow_str")]
+    command: Option<Cow<'a, str>>,
+}
+
+fn extract_claude_shell_command<'a>(name: &str, input: &'a str) -> Option<Cow<'a, str>> {
+    if !matches!(name, "Bash" | "PowerShell") {
+        return None;
+    }
+    serde_json::from_str::<ClaudeShellProbe<'a>>(input)
+        .ok()?
+        .command
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum CompactExecuteProbe {
+    Command(String),
+    WithFacts(
+        Option<String>,
+        #[allow(dead_code)] Option<String>,
+        #[allow(dead_code)] Option<i64>,
+    ),
+}
+
+struct RawCommandProbe<'a> {
+    command_line: Option<Cow<'a, str>>,
+    command: Option<Cow<'a, str>>,
+}
+
+fn deserialize_opt_raw_command<'de, D>(
+    deserializer: D,
+) -> Result<Option<RawCommandProbe<'de>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct RawCommandVisitor;
+
+    impl<'de> serde::de::Visitor<'de> for RawCommandVisitor {
+        type Value = Option<RawCommandProbe<'de>>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("any JSON value")
+        }
+
+        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+        where
+            A: serde::de::MapAccess<'de>,
+        {
+            let mut command_line = None;
+            let mut command = None;
+            while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                match key.as_ref() {
+                    "CommandLine" => {
+                        command_line = map.next_value_seed(OptCowStrSeed)?;
+                    }
+                    "command" => {
+                        command = map.next_value_seed(OptCowStrSeed)?;
+                    }
+                    _ => {
+                        let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                    }
+                }
+            }
+            Ok(Some(RawCommandProbe {
+                command_line,
+                command,
+            }))
+        }
+
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_none<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+        where
+            A: serde::de::SeqAccess<'de>,
+        {
+            while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+    }
+
+    deserializer.deserialize_any(RawCommandVisitor)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AntigravityExecuteProbe<'a> {
+    #[serde(borrow)]
+    tool_call_id: Cow<'a, str>,
+    #[allow(dead_code)]
+    title: serde::de::IgnoredAny,
+    #[serde(default, borrow, deserialize_with = "deserialize_opt_cow_str")]
+    name: Option<Cow<'a, str>>,
+    #[serde(default, borrow, deserialize_with = "deserialize_opt_cow_str")]
+    kind: Option<Cow<'a, str>>,
+    #[serde(default, borrow, deserialize_with = "deserialize_opt_raw_command")]
+    raw_input: Option<RawCommandProbe<'a>>,
+}
+
+fn extract_antigravity_shell_command<'a>(input: &'a str) -> Option<Cow<'a, str>> {
+    if input.trim_start().starts_with(['"', '['])
+        && let Ok(compact) = serde_json::from_str::<CompactExecuteProbe>(input)
+    {
+        return match compact {
+            CompactExecuteProbe::Command(cmd) => Some(Cow::Owned(cmd)),
+            CompactExecuteProbe::WithFacts(Some(cmd), _, _) => Some(Cow::Owned(cmd)),
+            CompactExecuteProbe::WithFacts(None, _, _) => None,
+        };
+    }
+    let probe = serde_json::from_str::<AntigravityExecuteProbe<'a>>(input).ok()?;
+    let is_child = probe
+        .tool_call_id
+        .split_once(':')
+        .is_some_and(|(child, call)| !child.is_empty() && !call.is_empty());
+    if !is_child && probe.name.as_deref() == Some("ask_question") {
+        return None;
+    }
+    if probe.kind.as_deref() != Some("execute") {
+        return None;
+    }
+    let raw = probe.raw_input?;
+    raw.command_line.or(raw.command)
 }
 
 /// An `activity add|edit` or `evidence add|edit` aimed at a Plan with `--plan X` or `--plan=X`.

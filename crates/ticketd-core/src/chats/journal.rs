@@ -649,7 +649,7 @@ impl JournaledChatBatch {
 }
 
 /// One on-disk Workspace generation at its canonical local path.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct JournalWorkspace {
     path: PathBuf,
     file: FileIdentity,
@@ -711,12 +711,125 @@ impl Workspace {
         })
     }
 
+    /// Applies or replays multiple contiguous batches in one Workspace transaction, checking
+    /// file identity once and trimming `chat_changes` once per affected Chat.
+    pub fn apply_journaled_chat_batches_with_replies<E: Borrow<JournaledChatBatch>>(
+        &mut self,
+        entries: &[E],
+    ) -> Result<Vec<observation_batch::AppliedChatObservations>, Error> {
+        let Some(first) = entries.first().map(Borrow::borrow) else {
+            return Ok(Vec::new());
+        };
+        if workspace_path(self)? != first.workspace.path || !first.workspace.still_at_path()? {
+            return Err(journal_error(WORKSPACE_REPLACED));
+        }
+        for entry in entries.iter().skip(1) {
+            if entry.borrow().workspace != first.workspace {
+                return Err(journal_error(WORKSPACE_REPLACED));
+            }
+        }
+        self.with_chat_busy_timeout(Duration::from_millis(100), |workspace| {
+            workspace.chat_write(|connection| {
+                if workspace_generation(connection)? != first.workspace.generation {
+                    return Err(journal_error(WORKSPACE_REPLACED));
+                }
+                let mut results = Vec::with_capacity(entries.len());
+                let mut trimmed_chats: Vec<&str> = Vec::new();
+                for entry in entries {
+                    let entry = entry.borrow();
+                    let previous = connection
+                        .prepare_cached(
+                            "SELECT change_position FROM chat_observation_receipts WHERE batch_id = ?1",
+                        )?
+                        .query_row([&entry.id], |row| row.get(0))
+                        .optional()?;
+                    if let Some(previous) = previous {
+                        results.push(observation_batch::applied(
+                            connection,
+                            &entry.batch,
+                            previous,
+                        )?);
+                        continue;
+                    }
+                    let position = apply_batch_without_trim(connection, &entry.batch)?;
+                    connection
+                        .prepare_cached("INSERT INTO chat_observation_receipts VALUES (?1, ?2)")?
+                        .execute(params![entry.id, position])?;
+                    let chat_id = entry.batch.chat_id.as_str();
+                    if !trimmed_chats.contains(&chat_id) {
+                        trimmed_chats.push(chat_id);
+                    }
+                    results.push(observation_batch::applied(
+                        connection,
+                        &entry.batch,
+                        position,
+                    )?);
+                }
+                for chat_id in trimmed_chats {
+                    super::trim(connection, chat_id)?;
+                }
+                Ok(results)
+            })
+        })
+    }
+
     /// Whether an opened Workspace is still the one bound to the Chat journal owner.
     pub fn matches_chat_journal(&self, journal: &ChatJournal) -> Result<bool, Error> {
         Ok(workspace_path(self)? == journal.workspace.path
             && journal.workspace.still_at_path()?
             && workspace_generation(&self.connection)? == journal.workspace.generation)
     }
+}
+
+fn apply_batch_without_trim(
+    connection: &Connection,
+    batch: &ChatObservationBatch,
+) -> Result<i64, Error> {
+    let chat_id = &batch.chat_id;
+    super::ensure_chat_exists(connection, chat_id)?;
+    if batch.pause_queue {
+        super::set_queue_paused(connection, chat_id, true)?;
+        super::log(connection, chat_id, "chat", chat_id)?;
+    }
+    let mut start = batch.turn_start.clone();
+    let mut end = batch.turn_end.clone();
+    for observation in &batch.observations {
+        crate::write_scope::run_savepoint(connection, || {
+            let receipt = match observation {
+                super::ChatObservation::TurnStarted { .. } => start.as_mut(),
+                super::ChatObservation::TurnEnded { .. }
+                | super::ChatObservation::CaptureAgentChanges { .. } => end.as_mut(),
+                _ => None,
+            };
+            if let Err(error) = super::observe(connection, chat_id, observation, receipt) {
+                let Error::Chat(reason) = error else {
+                    return Err(error);
+                };
+                crate::write_scope::rewind_savepoint(connection)?;
+                super::observe(
+                    connection,
+                    chat_id,
+                    &super::ChatObservation::Notice {
+                        notice_id: Uuid::new_v4().to_string(),
+                        text: format!("An observation was not recorded: {reason}"),
+                        from_harness: false,
+                    },
+                    None,
+                )?;
+            }
+            Ok(())
+        })?;
+    }
+    if let Some(loss) = &batch.runtime_loss {
+        super::lose_contact(
+            connection,
+            chat_id,
+            &loss.detail,
+            &loss.ending,
+            end.as_mut(),
+        )?;
+    }
+    super::head(connection)
 }
 
 /// The sole owner of a Workspace path's durable Chat journal.
@@ -1094,8 +1207,89 @@ impl ChatJournal {
         }))
     }
 
+    /// Reads up to `max_entries` oldest pending batches (bounded by `max_bytes`, always
+    /// returning at least the head entry when non-empty), reusing in-memory copies when
+    /// `cached` matches their positions.
+    pub fn peek_batch_cached(
+        &self,
+        max_entries: usize,
+        max_bytes: usize,
+        cached: impl FnMut(u64) -> Option<Arc<ChatObservationBatch>>,
+    ) -> Result<Vec<JournaledChatBatch>, Error> {
+        self.peek_pending_batch_cached(max_entries, max_bytes, cached)
+            .map_err(unavailable)
+    }
+
+    fn peek_pending_batch_cached(
+        &self,
+        max_entries: usize,
+        max_bytes: usize,
+        mut cached: impl FnMut(u64) -> Option<Arc<ChatObservationBatch>>,
+    ) -> Result<Vec<JournaledChatBatch>, Error> {
+        if max_entries == 0 {
+            return Ok(Vec::new());
+        }
+        let rows: Vec<(u64, String, usize)> = {
+            let mut statement = self.connection.prepare_cached(
+                "SELECT position, batch_id, length(payload) FROM chat_pending_observations
+                 WHERE generation = ?1 ORDER BY position LIMIT ?2",
+            )?;
+            statement
+                .query_map(params![&self.key, max_entries as i64], |row| {
+                    Ok((
+                        row.get::<_, u64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, usize>(2)?,
+                    ))
+                })?
+                .collect::<Result<_, _>>()?
+        };
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut entries = Vec::with_capacity(rows.len());
+        let mut total_bytes = 0usize;
+        for (position, id, payload_len) in rows {
+            if !entries.is_empty() && total_bytes.saturating_add(payload_len) > max_bytes {
+                break;
+            }
+            let batch = if let Some(batch) = cached(position) {
+                batch
+            } else {
+                let payload: Vec<u8> = self
+                    .connection
+                    .prepare_cached(
+                        "SELECT payload FROM chat_pending_observations
+                         WHERE generation = ?1 AND position = ?2",
+                    )?
+                    .query_row(params![&self.key, position], |row| row.get(0))?;
+                Arc::new(serde_json::from_slice(&payload)?)
+            };
+            total_bytes = total_bytes.saturating_add(payload_len);
+            entries.push(JournaledChatBatch {
+                position,
+                id,
+                batch,
+                workspace: self.workspace.clone(),
+            });
+        }
+        Ok(entries)
+    }
+
     pub fn confirm(&mut self, position: u64) -> Result<(), Error> {
         self.retire(position).map_err(unavailable)
+    }
+
+    /// Confirms a contiguous prefix `first..=last` (with `expected_count` entries) in one
+    /// `synchronous = EXTRA` sidecar transaction.
+    pub fn confirm_batch(
+        &mut self,
+        first: u64,
+        last: u64,
+        expected_count: usize,
+    ) -> Result<(), Error> {
+        self.retire_batch(first, last, expected_count)
+            .map_err(unavailable)
     }
 
     fn retire(&mut self, position: u64) -> Result<(), Error> {
@@ -1114,6 +1308,37 @@ impl ChatJournal {
         transaction
             .prepare_cached("UPDATE chat_pending_journals SET settled = ?2 WHERE generation = ?1")?
             .execute(params![self.key, position])?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    fn retire_batch(&mut self, first: u64, last: u64, expected_count: usize) -> Result<(), Error> {
+        if expected_count == 0 || first > last {
+            return Err(journal_error("Chat history was confirmed out of order."));
+        }
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let min_pos: Option<u64> = transaction
+            .prepare_cached(
+                "SELECT min(position) FROM chat_pending_observations WHERE generation = ?1",
+            )?
+            .query_row([&self.key], |row| row.get(0))?;
+        if min_pos != Some(first) {
+            return Err(journal_error("Chat history was confirmed out of order."));
+        }
+        let removed = transaction
+            .prepare_cached(
+                "DELETE FROM chat_pending_observations
+                 WHERE generation = ?1 AND position >= ?2 AND position <= ?3",
+            )?
+            .execute(params![self.key, first, last])?;
+        if removed != expected_count {
+            return Err(journal_error("Chat history was confirmed out of order."));
+        }
+        transaction
+            .prepare_cached("UPDATE chat_pending_journals SET settled = ?2 WHERE generation = ?1")?
+            .execute(params![self.key, last])?;
         transaction.commit()?;
         Ok(())
     }

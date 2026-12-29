@@ -1955,6 +1955,44 @@ pub(super) fn ensure_chat_exists(connection: &Connection, id: &str) -> Result<()
     Ok(())
 }
 
+fn hydrate_chat_list(connection: &Connection, chats: &mut [Chat]) -> Result<(), Error> {
+    if chats.is_empty() {
+        return Ok(());
+    }
+    let ids = serde_json::to_string(&chats.iter().map(|chat| &chat.id).collect::<Vec<_>>())?;
+    let mut links: HashMap<String, Vec<ChatLink>> = HashMap::new();
+    let mut statement = connection.prepare_cached(
+        "SELECT chat_id, kind, target_id FROM chat_links WHERE chat_id IN (SELECT value FROM json_each(?1)) ORDER BY rowid",
+    )?;
+    for link in statement.query_map([&ids], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            ChatLink {
+                kind: named(row, 1)?,
+                id: row.get(2)?,
+            },
+        ))
+    })? {
+        let (chat_id, link) = link?;
+        links.entry(chat_id).or_default().push(link);
+    }
+    let mut statement = connection.prepare_cached(
+        "SELECT id, position, native_turn_id, state, detail, started_at, ended_at, problem, problem_resets_at, ending, origin_by, origin_sub_agent, branch_point_id, chat_id
+           FROM chat_turns WHERE chat_id IN (SELECT value FROM json_each(?1)) AND state = 'active'",
+    )?;
+    let mut turns: HashMap<String, ChatTurn> = statement
+        .query_map([&ids], |row| {
+            Ok((row.get::<_, String>(13)?, turn_from_row(row)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    for chat in chats.iter_mut() {
+        chat.links = links.remove(&chat.id).unwrap_or_default();
+        chat.active_turn = turns.remove(&chat.id);
+    }
+    auto_link::resolve_summaries_links_in_memory(connection, chats)?;
+    Ok(())
+}
+
 fn read_chat(connection: &Connection, id: &str) -> Result<Chat, Error> {
     let mut chat = connection
         .prepare_cached(&format!("SELECT {CHAT_COLUMNS} FROM chats WHERE id = ?1"))?
@@ -4740,42 +4778,78 @@ impl Workspace {
             let mut chats = statement
                 .query_map([], chat_from_row)?
                 .collect::<Result<Vec<_>, _>>()?;
-            if chats.is_empty() {
-                return Ok(chats);
-            }
-            let ids =
-                serde_json::to_string(&chats.iter().map(|chat| &chat.id).collect::<Vec<_>>())?;
-            let mut links: HashMap<String, Vec<ChatLink>> = HashMap::new();
-            let mut statement = connection.prepare_cached(
-                "SELECT chat_id, kind, target_id FROM chat_links WHERE chat_id IN (SELECT value FROM json_each(?1)) ORDER BY rowid",
-            )?;
-            for link in statement.query_map([&ids], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    ChatLink {
-                        kind: named(row, 1)?,
-                        id: row.get(2)?,
-                    },
-                ))
-            })? {
-                let (chat_id, link) = link?;
-                links.entry(chat_id).or_default().push(link);
-            }
-            let mut statement = connection.prepare_cached(
-                "SELECT id, position, native_turn_id, state, detail, started_at, ended_at, problem, problem_resets_at, ending, origin_by, origin_sub_agent, branch_point_id, chat_id
-                   FROM chat_turns WHERE chat_id IN (SELECT value FROM json_each(?1)) AND state = 'active'",
-            )?;
-            let mut turns: HashMap<String, ChatTurn> = statement
-                .query_map([&ids], |row| {
-                    Ok((row.get::<_, String>(13)?, turn_from_row(row)?))
-                })?
-                .collect::<Result<_, _>>()?;
-            for chat in &mut chats {
-                chat.links = links.remove(&chat.id).unwrap_or_default();
-                chat.active_turn = turns.remove(&chat.id);
-            }
-            auto_link::resolve_summaries_links_in_memory(connection, &mut chats)?;
+            hydrate_chat_list(connection, &mut chats)?;
             Ok(chats)
+        })
+    }
+
+    /// Non-trashed, non-automation Chats directly linked to `link`, in Active then Archived order.
+    pub fn chats_linked_to(&self, link: &ChatLink) -> Result<Vec<Chat>, Error> {
+        let kind = name(link.kind)?;
+        crate::read_scope::run(&self.connection, |connection| {
+            let mut statement = connection.prepare_cached(&format!(
+                "SELECT {CHAT_COLUMNS} FROM chats
+                 WHERE {FOLDER_PEER_SCOPE}
+                   AND (
+                       id IN (SELECT chat_id FROM chat_links WHERE kind = ?1 AND target_id = ?2)
+                       OR id IN (
+                           SELECT chat_id FROM chat_link_observations
+                           WHERE resolved = 0 AND kind = ?1 AND target_id = ?2
+                       )
+                   )
+                 ORDER BY archived, CASE WHEN archived = 0 THEN pinned END DESC, {LIST_ORDER}"
+            ))?;
+            let mut chats = statement
+                .query_map(params![kind, link.id], chat_from_row)?
+                .collect::<Result<Vec<_>, _>>()?;
+            hydrate_chat_list(connection, &mut chats)?;
+            chats.retain(|chat| {
+                chat.links
+                    .iter()
+                    .any(|existing| existing.kind == link.kind && existing.id == link.id)
+            });
+            Ok(chats)
+        })
+    }
+
+    /// Non-trashed, non-automation Chats matching `ids`, in Active then Archived order.
+    pub fn visible_chats_by_ids(&self, ids: &[String]) -> Result<Vec<Chat>, Error> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        crate::read_scope::run(&self.connection, |connection| {
+            let mut chats = Vec::with_capacity(ids.len());
+            for chunk in ids.chunks(500) {
+                let placeholders = (1..=chunk.len())
+                    .map(|idx| format!("?{idx}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let mut statement = connection.prepare(&format!(
+                    "SELECT {CHAT_COLUMNS} FROM chats
+                     WHERE {FOLDER_PEER_SCOPE} AND id IN ({placeholders})
+                     ORDER BY archived, CASE WHEN archived = 0 THEN pinned END DESC, {LIST_ORDER}"
+                ))?;
+                let params = rusqlite::params_from_iter(chunk.iter().map(String::as_str));
+                let rows = statement
+                    .query_map(params, chat_from_row)?
+                    .collect::<Result<Vec<_>, _>>()?;
+                chats.extend(rows);
+            }
+            hydrate_chat_list(connection, &mut chats)?;
+            Ok(chats)
+        })
+    }
+
+    /// How many non-trashed, non-automation Chats currently use `folder` as their execution folder.
+    pub fn count_chats_using_folder(&self, folder: &str) -> Result<usize, Error> {
+        self.read(|_| {
+            let count: i64 = self
+                .connection
+                .prepare_cached(&format!(
+                    "SELECT COUNT(*) FROM chats WHERE {FOLDER_PEER_SCOPE} AND execution_folder = ?1"
+                ))?
+                .query_row([folder], |row| row.get(0))?;
+            Ok(usize::try_from(count).unwrap_or(0))
         })
     }
 
@@ -6695,27 +6769,38 @@ impl Workspace {
     /// ticket's [`Self::ticket_writing_agents`] says exactly who runs.
     pub fn tickets_with_running_writers(&self) -> Result<Vec<(String, String)>, Error> {
         self.read(|_| {
-            let mut statement = self.connection.prepare_cached(
-                "WITH running AS MATERIALIZED (
-                     SELECT id FROM chats WHERE trashed = 0 AND (
+            let running_ids: Vec<String> = self
+                .connection
+                .prepare_cached(
+                    "SELECT id FROM chats WHERE trashed = 0 AND (
                          EXISTS (SELECT 1 FROM chat_turns WHERE chat_id = chats.id AND state = 'active')
-                      OR EXISTS (SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = chats.id AND state = 'running')))
-                 SELECT DISTINCT t.id, t.reference FROM (
-                     SELECT a.ticket_id FROM running r
-                     CROSS JOIN chat_record_writes w ON w.chat_id = r.id
-                     JOIN activities a ON a.id = w.activity_id
-                     WHERE w.explicit_work = 0 AND w.activity_id IS NOT NULL
-                     UNION
-                     SELECT h.ticket_id FROM running r
-                     CROSS JOIN chat_record_writes w ON w.chat_id = r.id
-                     JOIN ticket_history h ON h.number = w.history_number
-                     WHERE h.kind = 'status' AND w.history_number IS NOT NULL
-                 ) ids
-                 CROSS JOIN tickets t ON t.id = ids.ticket_id
+                      OR EXISTS (SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = chats.id AND state = 'running')
+                     )",
+                )?
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            if running_ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            let ids = serde_json::to_string(&running_ids)?;
+            let mut statement = self.connection.prepare_cached(
+                "SELECT DISTINCT t.id, t.reference
+                 FROM chat_record_writes w
+                 LEFT JOIN activities a
+                   ON w.explicit_work = 0 AND typeof(w.activity_id) = 'text' AND a.id = w.activity_id
+                 LEFT JOIN ticket_history h
+                   ON typeof(w.history_number) = 'integer' AND h.number = w.history_number AND h.kind = 'status'
+                 JOIN tickets t ON t.id = COALESCE(a.ticket_id, h.ticket_id)
+                 WHERE w.chat_id IN (SELECT value FROM json_each(?1))
+                   AND (
+                       (w.explicit_work = 0 AND typeof(w.activity_id) = 'text')
+                       OR typeof(w.history_number) = 'integer'
+                   )
+                   AND COALESCE(a.ticket_id, h.ticket_id) IS NOT NULL
                  ORDER BY t.reference",
             )?;
             let tickets = statement
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .query_map([&ids], |row| Ok((row.get(0)?, row.get(1)?)))?
                 .collect::<Result<_, _>>()?;
             Ok(tickets)
         })

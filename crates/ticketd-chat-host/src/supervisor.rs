@@ -79,7 +79,7 @@ use crate::{
     SubmissionId, SubmissionKind, Subscription, ToolStatus, TurnEvidence, TurnOrigin, TurnOutcome,
     TurnStarter,
 };
-use views::{AttachRequest, AttachSnapshot, HistorySource, JournalProgress, Views};
+use views::{AttachRequest, AttachSnapshot, HistorySource, JournalProgress, LiveRevisions, Views};
 
 /// How long a Chat whose last sub-agent just finished with no turn running stays working,
 /// for the harness to resume the main agent by itself (Claude Code does, a second or
@@ -654,6 +654,7 @@ pub(crate) struct Supervisor {
     journal: journal::Journal,
     turn_start: Option<ChatTurnReceipt>,
     views: Views,
+    live_revisions: LiveRevisions,
     workspace_generation: u64,
     adapter: Option<Arc<dyn HarnessAdapter>>,
     harness_target: Option<crate::HarnessTarget>,
@@ -857,6 +858,7 @@ impl Supervisor {
             persistence,
             turn_start: None,
             views: Views::new(),
+            live_revisions: LiveRevisions::default(),
             workspace_generation: lifecycle.workspace_generation(),
             adapter,
             harness_target,
@@ -1105,10 +1107,15 @@ impl Supervisor {
                 && let Some(value) = self.permissions.take_reopen()
             {
                 self.reopen_for_permission(value).await;
+                self.bump_settings_revision();
             }
             // Before the queue can start another turn, so held changes apply to it.
             if !self.saving() {
+                let was_sending = self.setting_on_its_way();
                 self.send_held_settings();
+                if !was_sending && self.setting_on_its_way() {
+                    self.bump_settings_revision();
+                }
             }
             self.pump().await;
             // Dispatch preparation can fail without sending anything that would wake us.
@@ -1484,9 +1491,14 @@ impl Supervisor {
                 value,
                 reply,
             } => {
-                let _ = reply.send(self.change_requested_setting(setting, value).await);
+                let result = self.change_requested_setting(setting, value).await;
+                self.bump_settings_revision();
+                let _ = reply.send(result);
             }
-            Command::StartWith(settings) => self.permissions.start_with(settings),
+            Command::StartWith(settings) => {
+                self.permissions.start_with(settings);
+                self.bump_settings_revision();
+            }
             Command::PrepareFirstSend { settings, reply } => {
                 self.prepare_first_send(settings, reply).await;
             }
@@ -1664,6 +1676,7 @@ impl Supervisor {
                         preview_tool_ids,
                     },
                     self.journal.accepted_position(),
+                    self.live_revisions,
                 )
             });
             let _ = request.reply.send(result);
@@ -3219,6 +3232,7 @@ impl Supervisor {
         let unconfirmed = self.drive(bounded_close(handle.as_ref())).await;
         self.keep_unanswered_permission();
         self.runtime = None;
+        self.bump_all_live_revisions();
         // Recorded as stopped only when the harness is known to have exited. Otherwise
         // what still ran is left for the loss below to record as lost contact: nothing
         // says whether it runs.
@@ -3353,7 +3367,11 @@ impl Supervisor {
                 && !self.setting_on_its_way());
         self.keep_unanswered_permission();
         self.record(Vec::new());
-        if let Some(runtime) = self.runtime.take()
+        let taken_runtime = self.runtime.take();
+        if taken_runtime.is_some() {
+            self.bump_all_live_revisions();
+        }
+        if let Some(runtime) = taken_runtime
             && !self.closing
             && (self.unattended.is_some() || runtime.worktree_use.is_some())
         {
@@ -4548,6 +4566,7 @@ impl Supervisor {
                 outcome,
             } => {
                 self.on_setting_changed(generation, setting, value, outcome);
+                self.bump_settings_revision();
             }
         }
     }
@@ -4609,6 +4628,7 @@ impl Supervisor {
                     settings: permissions::RuntimeSettings::default(),
                     commands: Vec::new(),
                 });
+                self.bump_all_live_revisions();
                 if opening.preamble.is_some() {
                     self.preamble = opening.preamble;
                 }
@@ -5231,6 +5251,10 @@ impl Supervisor {
                 if matches!(event, EventKind::SubAgentEnded { .. }) {
                     self.queue_probe_needed = true;
                 }
+                if matches!(event, EventKind::SubAgentDirectInput { .. }) {
+                    self.live_revisions.sub_agent_direct_input =
+                        self.live_revisions.sub_agent_direct_input.wrapping_add(1);
+                }
                 return self.on_sub_agent_event(event, &run, observations);
             }
             EventKind::InteractionRequested(request) => {
@@ -5451,6 +5475,7 @@ impl Supervisor {
                         at: now_millis(),
                         compacted_at: runtime.compacted_at,
                     });
+                    self.live_revisions.context = self.live_revisions.context.wrapping_add(1);
                 }
             }
             EventKind::RateLimitsUpdated(update) => {
@@ -5464,17 +5489,20 @@ impl Supervisor {
                     runtime.compacted_at = at;
                     if let Some(context) = &mut runtime.context {
                         context.compacted_at = at;
+                        self.live_revisions.context = self.live_revisions.context.wrapping_add(1);
                     }
                 }
             }
             EventKind::SettingsState(settings) => {
                 if let Some(runtime) = &mut self.runtime {
                     runtime.settings.report(settings);
+                    self.bump_settings_revision();
                 }
             }
             EventKind::CommandsListed(commands) => {
                 if let Some(runtime) = &mut self.runtime {
                     runtime.commands = commands;
+                    self.live_revisions.commands = self.live_revisions.commands.wrapping_add(1);
                 }
             }
             EventKind::Unknown { summary, .. } => self.harness_notice(summary),
@@ -5941,24 +5969,184 @@ impl Supervisor {
         }
     }
 
+    fn bump_settings_revision(&mut self) {
+        self.live_revisions.settings = self.live_revisions.settings.wrapping_add(1);
+    }
+
+    fn bump_all_live_revisions(&mut self) {
+        self.live_revisions.settings = self.live_revisions.settings.wrapping_add(1);
+        self.live_revisions.commands = self.live_revisions.commands.wrapping_add(1);
+        self.live_revisions.context = self.live_revisions.context.wrapping_add(1);
+        self.live_revisions.sub_agent_direct_input =
+            self.live_revisions.sub_agent_direct_input.wrapping_add(1);
+    }
+
+    /// Zero-allocation pre-check against the last published `ChatLive` and cached revisions
+    /// for heavy fields (`settings`, `commands`, `context`, `sub_agent_direct_input`).
+    fn live_matches(&mut self) -> bool {
+        self.retired_cleanup = self.lifecycle.watch_retired_runtime_cleanup(&self.chat_id);
+        let can_retry_stop = self.retired_cleanup.is_some();
+        let Some(runtime) = &self.runtime else {
+            return false;
+        };
+        let Some((prev, prev_revs)) = self.views.last_live_with_revisions() else {
+            return false;
+        };
+        if prev_revs != self.live_revisions || !prev.running {
+            return false;
+        }
+        let sub_agent_starting = self.has_pending_sub_agent_start();
+        if prev.sub_agent_starting != sub_agent_starting {
+            return false;
+        }
+        let waking = self.sub_agents.grace_deadline().is_some()
+            || self.wake_waiting()
+            || self.sub_agents.sending_wake();
+        if prev.waking != waking {
+            return false;
+        }
+        let working = self.active.is_some()
+            || !self.sub_agents.is_empty()
+            || sub_agent_starting
+            || waking
+            || self.dispatching.is_some()
+            || self.opening.is_some()
+            || self.unconfirmed_start.is_some();
+        let activity = if !self.interactions.is_empty() {
+            Activity::WaitingForYou
+        } else if working {
+            Activity::Working
+        } else {
+            Activity::Idle
+        };
+        if prev.activity != activity
+            || prev.sub_agents != self.sub_agents.len()
+            || prev.background_tasks != self.background_tasks.len()
+            || prev.delivery_unconfirmed != self.unconfirmed_start.is_some()
+            || prev.saving != self.saving()
+            || prev.stop != self.stop
+            || prev.can_retry_stop != can_retry_stop
+        {
+            return false;
+        }
+        let opening = match (&self.opening, runtime) {
+            _ if !working => None,
+            (Some(opening), _) => Some(opening.origin),
+            (None, runtime) if runtime.turns.is_empty() => Some(runtime.origin),
+            _ => None,
+        };
+        if prev.opening != opening {
+            return false;
+        }
+        let steering = self.active.as_ref().and_then(|_| self.steering());
+        let steering_interrupts_tools = self.active.is_some()
+            && runtime
+                .capabilities
+                .steering
+                .behavior()
+                .is_some_and(|steering| steering.interrupts_tools);
+        let steering_images_refused = self.active.is_some() && self.images_refused(true);
+        if prev.steering != steering
+            || prev.steering_interrupts_tools != steering_interrupts_tools
+            || prev.steering_images_refused != steering_images_refused
+        {
+            return false;
+        }
+        if prev.sending.len() != self.direct.len()
+            || !prev
+                .sending
+                .iter()
+                .zip(self.direct.iter())
+                .all(|(id, (input, _))| id == &input.id)
+        {
+            return false;
+        }
+        if prev.prepared_queue_edits != self.prepared_queue_edits {
+            return false;
+        }
+        let mut live_interactions = self
+            .interactions
+            .iter()
+            .filter(|(_, live)| live.answering.is_none());
+        for existing in &prev.interactions {
+            let Some((id, live)) = live_interactions.next() else {
+                return false;
+            };
+            if existing.interaction_id != *id || existing.kind != live.kind {
+                return false;
+            }
+        }
+        if live_interactions.next().is_some() {
+            return false;
+        }
+        let report = self.journal.confirmation();
+        let shared_failure = report
+            .admission_failure
+            .as_deref()
+            .or(report.failure.as_deref());
+        let failure = self
+            .journal
+            .failure()
+            .map(String::as_str)
+            .or(shared_failure);
+        match failure {
+            Some(detail) => match (&prev.problem, &self.problem) {
+                (
+                    Some(ChatProblem::StorageFailed {
+                        detail: prev_detail,
+                    }),
+                    Some(ChatProblem::CleanupUnconfirmed { reason }),
+                ) => {
+                    const MIDDLE: &str = " Stopping the harness was not confirmed. Tools it started may still be running. ";
+                    prev_detail.len() == detail.len() + MIDDLE.len() + reason.len()
+                        && prev_detail.starts_with(detail)
+                        && prev_detail[detail.len()..].starts_with(MIDDLE)
+                        && prev_detail.ends_with(reason.as_str())
+                }
+                (
+                    Some(ChatProblem::StorageFailed {
+                        detail: prev_detail,
+                    }),
+                    _,
+                ) => prev_detail == detail,
+                _ => false,
+            },
+            None if self.unattended.is_none() && can_retry_stop => matches!(
+                &prev.problem,
+                Some(ChatProblem::CleanupUnconfirmed { reason })
+                    if *reason == HostError::PermissionRestartCleanupUnconfirmed.to_string()
+            ),
+            None => prev.problem == self.problem,
+        }
+    }
+
     /// Stop must be visible and reach the Harness even when a history read would wait.
     fn publish_takeover_stop(&mut self, state: StopState) {
         self.stop = Some(state);
         let live = self.live();
         self.board
             .report(&self.chat_id, self.number, Some(live.clone()));
-        self.views.publish_live(live);
+        self.views.publish_live(live, self.live_revisions);
     }
 
     /// Publishes history and changes to live state since the last call.
     fn publish(&mut self) {
-        // Reading the changes moves nothing live state is built from: built once.
-        let live = self.live();
-        let live_changed = self.views.last_live() != Some(&live);
-        if live_changed {
-            self.board
-                .report(&self.chat_id, self.number, Some(live.clone()));
-        }
+        // Fast path: when nothing in `ChatLive` changed, skip building and deep-cloning it.
+        let updated_live = if self.live_matches() {
+            None
+        } else {
+            let live = self.live();
+            let revs = self.live_revisions;
+            let live_changed = self.views.last_live() != Some(&live);
+            if live_changed {
+                self.board
+                    .report(&self.chat_id, self.number, Some(live.clone()));
+                Some((live, revs))
+            } else {
+                self.views.sync_live_revisions(revs);
+                None
+            }
+        };
         let progress = JournalProgress::new(
             self.journal.accepted_position(),
             &self.journal.confirmation(),
@@ -5968,14 +6156,10 @@ impl Supervisor {
             open: &self.open_workspace,
             done: &self.done,
         };
-        self.views.publish(
-            live,
-            live_changed,
-            progress,
-            history,
-            self.shutting_down,
-            |id| self.interactions.contains_key(id) || self.journal.resolution_pending(id),
-        );
+        self.views
+            .publish(updated_live, progress, history, self.shutting_down, |id| {
+                self.interactions.contains_key(id) || self.journal.resolution_pending(id)
+            });
     }
 }
 

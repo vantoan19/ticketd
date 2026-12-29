@@ -128,6 +128,8 @@ interface SessionState {
   generation: number;
   /** Unresolved inputs by the uuid sent to Claude Code, in submission order. */
   submissions: Map<string, Submission>;
+  /** Count of entries in `submissions` whose `evidence !== "processing"`. */
+  unprocessedSubmissions: number;
   inputQueue: SDKUserMessage[];
   /** Claude Code advertised `interrupt_cancel_queued_v1` on `system/init`. */
   cancelQueuedOnInterrupt: boolean;
@@ -305,8 +307,22 @@ function usageReport(info: unknown, report: unknown): UsageReport {
   };
 }
 
-const lineCount = (content: string) =>
-  content === "" ? 0 : content.replace(/\n$/, "").split("\n").length;
+function lineCount(content: string): number {
+  if (content.length === 0) return 0;
+  const end =
+    content.charCodeAt(content.length - 1) === 10
+      ? content.length - 1
+      : content.length;
+  let count = 1;
+  let pos = 0;
+  while (pos < end) {
+    const nl = content.indexOf("\n", pos);
+    if (nl === -1 || nl >= end) break;
+    count += 1;
+    pos = nl + 1;
+  }
+  return count;
+}
 
 /** Lines a reported patch adds and removes. */
 function patchCounts(hunks: unknown) {
@@ -808,6 +824,7 @@ export function createBridge(deps: BridgeDeps) {
     const state: SessionState = {
       generation: command.generation,
       submissions: new Map(),
+      unprocessedSubmissions: 0,
       inputQueue: [],
       cancelQueuedOnInterrupt: false,
       queuedWaiters: new Set(),
@@ -998,6 +1015,7 @@ export function createBridge(deps: BridgeDeps) {
         command.abandon_steers?.includes(held.submissionId)
       ) {
         current.submissions.delete(uuid);
+        current.unprocessedSubmissions -= 1;
       }
     }
     const unresolved = [...current.submissions.values()];
@@ -1046,6 +1064,7 @@ export function createBridge(deps: BridgeDeps) {
       steer: command.steer === true,
       queued: false,
     });
+    current.unprocessedSubmissions += 1;
     current.inputQueue.push({
       type: "user",
       uuid,
@@ -1221,6 +1240,7 @@ export function createBridge(deps: BridgeDeps) {
       const submission = current.submissions.get(uuid);
       if (!submission || submission.evidence === "processing") continue;
       current.submissions.delete(uuid);
+      current.unprocessedSubmissions -= 1;
       const unread = current.inputQueue.findIndex((m) => m.uuid === uuid);
       if (unread >= 0) current.inputQueue.splice(unread, 1);
       rejected.push(submission.submissionId);
@@ -2063,12 +2083,13 @@ export function createBridge(deps: BridgeDeps) {
       : strings([message.user_message_uuid]);
 
   function noteProcessing(current: Session, message: Json) {
-    if (current.submissions.size === 0) return;
+    if (current.unprocessedSubmissions === 0) return;
     const seen: string[] = [];
     for (const uuid of consumedUuids(message)) {
       const submission = current.submissions.get(uuid);
       if (!submission || submission.evidence === "processing") continue;
       submission.evidence = "processing";
+      current.unprocessedSubmissions -= 1;
       seen.push(submission.submissionId);
     }
     if (seen.length > 0) {
@@ -2121,6 +2142,9 @@ export function createBridge(deps: BridgeDeps) {
         continue;
       }
       resolved.push(submission.submissionId);
+      if (submission.evidence !== "processing") {
+        current.unprocessedSubmissions -= 1;
+      }
       current.submissions.delete(uuid);
     }
     emit({
@@ -2172,15 +2196,136 @@ export function createBridge(deps: BridgeDeps) {
     reportContextUsage(current);
   }
 
+  function boundedJsonStringify(
+    value: unknown,
+    limit: number,
+  ): { json: string; truncated: boolean } {
+    if (
+      value === undefined ||
+      typeof value === "function" ||
+      typeof value === "symbol"
+    ) {
+      return { json: "null", truncated: false };
+    }
+    let out = "";
+    let truncated = false;
+
+    const append = (chunk: string) => {
+      if (truncated) return;
+      if (out.length + chunk.length > limit) {
+        out += chunk.slice(0, limit - out.length);
+        truncated = true;
+      } else {
+        out += chunk;
+      }
+    };
+
+    const appendString = (str: string) => {
+      if (truncated) return;
+      const remaining = limit - out.length;
+      if (str.length > remaining) {
+        const cut = remaining + 1;
+        const last = str.charCodeAt(cut - 1);
+        const prefix =
+          last >= 0xd800 && last <= 0xdbff
+            ? str.slice(0, cut + 1)
+            : str.slice(0, cut);
+        append(JSON.stringify(prefix));
+        truncated = true;
+      } else {
+        append(JSON.stringify(str));
+      }
+    };
+
+    const write = (current: unknown): void => {
+      if (truncated) return;
+      if (
+        current !== null &&
+        typeof current === "object" &&
+        "toJSON" in current &&
+        typeof (current as { toJSON?: unknown }).toJSON === "function"
+      ) {
+        current = (current as { toJSON: () => unknown }).toJSON();
+      }
+      if (current === null) {
+        append("null");
+        return;
+      }
+      switch (typeof current) {
+        case "string":
+          appendString(current);
+          return;
+        case "number":
+          append(Number.isFinite(current) ? String(current) : "null");
+          return;
+        case "boolean":
+          append(current ? "true" : "false");
+          return;
+        case "object": {
+          if (Array.isArray(current)) {
+            append("[");
+            for (let i = 0; i < current.length && !truncated; i += 1) {
+              if (i > 0) append(",");
+              const item: unknown = current[i];
+              if (
+                item === undefined ||
+                typeof item === "function" ||
+                typeof item === "symbol"
+              ) {
+                append("null");
+              } else {
+                write(item);
+              }
+            }
+            append("]");
+            return;
+          }
+          if (isObject(current)) {
+            append("{");
+            let first = true;
+            for (const key of Object.keys(current)) {
+              if (truncated) break;
+              const entry = current[key];
+              if (
+                entry === undefined ||
+                typeof entry === "function" ||
+                typeof entry === "symbol"
+              ) {
+                continue;
+              }
+              if (!first) append(",");
+              first = false;
+              appendString(key);
+              append(":");
+              write(entry);
+            }
+            append("}");
+            return;
+          }
+          append("null");
+          return;
+        }
+        default:
+          append("null");
+      }
+    };
+
+    write(value);
+    return { json: out, truncated };
+  }
+
   function unmapped(current: Session, message: unknown) {
-    const json = JSON.stringify(message) ?? "null";
+    const { json, truncated } = boundedJsonStringify(
+      message,
+      MAX_UNMAPPED_JSON_CHARS,
+    );
     emit({
       event: "sdk_message_unmapped",
       generation: current.generation,
       sdk_type: isObject(message) ? text(message.type) : null,
       sdk_subtype: isObject(message) ? text(message.subtype) : null,
-      json: json.slice(0, MAX_UNMAPPED_JSON_CHARS),
-      truncated: json.length > MAX_UNMAPPED_JSON_CHARS,
+      json,
+      truncated,
     });
   }
 

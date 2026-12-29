@@ -75,6 +75,39 @@ impl PendingObservation {
         };
         Ok(applied.sub_agent_replies)
     }
+
+    fn apply_batch(
+        entries: &[Self],
+        workspace: &mut Workspace,
+        lifecycle: &HostLifecycle,
+    ) -> Result<Vec<(String, bool)>, Error> {
+        let Some((first, rest)) = entries.split_first() else {
+            return Ok(Vec::new());
+        };
+        if rest.is_empty() {
+            return first.apply(workspace, lifecycle);
+        }
+        let durable: Vec<&JournaledChatBatch> = entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Self::Durable(entry) => Some(entry.as_ref()),
+                #[cfg(any(test, feature = "test-support"))]
+                Self::Memory { .. } => None,
+            })
+            .collect();
+        if durable.len() == entries.len() {
+            let applied = workspace.apply_journaled_chat_batches_with_replies(&durable)?;
+            return Ok(applied
+                .into_iter()
+                .flat_map(|item| item.sub_agent_replies)
+                .collect());
+        }
+        let mut replies = Vec::new();
+        for entry in entries {
+            replies.extend(entry.apply(workspace, lifecycle)?);
+        }
+        Ok(replies)
+    }
 }
 
 pub(crate) trait PendingStore: Send {
@@ -91,7 +124,23 @@ pub(crate) trait PendingStore: Send {
         MAX_PENDING_BYTES
     }
     fn first(&self) -> Result<Option<PendingObservation>, Error>;
+    fn peek_batch(
+        &self,
+        max_entries: usize,
+        _max_bytes: usize,
+    ) -> Result<Vec<PendingObservation>, Error> {
+        if max_entries == 0 {
+            return Ok(Vec::new());
+        }
+        Ok(self.first()?.into_iter().collect())
+    }
     fn committed(&mut self, entry: &PendingObservation) -> Result<(), Error>;
+    fn committed_batch(&mut self, entries: &[PendingObservation]) -> Result<(), Error> {
+        for entry in entries {
+            self.committed(entry)?;
+        }
+        Ok(())
+    }
 
     fn check_writable(&mut self) -> Result<(), Error> {
         Ok(())
@@ -174,6 +223,29 @@ impl PendingStore for DurableStore {
             .map(|pending| pending.map(|entry| PendingObservation::Durable(Arc::new(entry))))
     }
 
+    fn peek_batch(
+        &self,
+        max_entries: usize,
+        max_bytes: usize,
+    ) -> Result<Vec<PendingObservation>, Error> {
+        #[cfg(any(test, feature = "test-support"))]
+        let max_entries = if self.before_cleanup.is_some() {
+            max_entries.min(1)
+        } else {
+            max_entries
+        };
+        self.journal
+            .peek_batch_cached(max_entries, max_bytes, |position| {
+                self.cached.get(&position).map(|(batch, _)| batch.clone())
+            })
+            .map(|entries| {
+                entries
+                    .into_iter()
+                    .map(|entry| PendingObservation::Durable(Arc::new(entry)))
+                    .collect()
+            })
+    }
+
     fn committed(&mut self, entry: &PendingObservation) -> Result<(), Error> {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(before_cleanup) = &self.before_cleanup {
@@ -182,6 +254,33 @@ impl PendingStore for DurableStore {
         self.journal.confirm(entry.position())?;
         if let Some((_, bytes)) = self.cached.remove(&entry.position()) {
             self.cached_bytes -= bytes;
+        }
+        Ok(())
+    }
+
+    fn committed_batch(&mut self, entries: &[PendingObservation]) -> Result<(), Error> {
+        let Some((first, rest)) = entries.split_first() else {
+            return Ok(());
+        };
+        #[cfg(any(test, feature = "test-support"))]
+        if self.before_cleanup.is_some() {
+            for entry in entries {
+                self.committed(entry)?;
+            }
+            return Ok(());
+        }
+        if rest.is_empty() {
+            return self.committed(first);
+        }
+        let last = rest
+            .last()
+            .map_or(first.position(), PendingObservation::position);
+        self.journal
+            .confirm_batch(first.position(), last, entries.len())?;
+        for entry in entries {
+            if let Some((_, bytes)) = self.cached.remove(&entry.position()) {
+                self.cached_bytes -= bytes;
+            }
         }
         Ok(())
     }
@@ -291,6 +390,28 @@ impl PendingStore for MemoryStore {
 
     fn first(&self) -> Result<Option<PendingObservation>, Error> {
         Ok(self.pending.front().map(|(entry, _)| entry.clone()))
+    }
+
+    fn peek_batch(
+        &self,
+        max_entries: usize,
+        max_bytes: usize,
+    ) -> Result<Vec<PendingObservation>, Error> {
+        if max_entries == 0 {
+            return Ok(Vec::new());
+        }
+        let mut entries = Vec::new();
+        let mut total_bytes = 0usize;
+        for (entry, bytes) in &self.pending {
+            if entries.len() >= max_entries
+                || (!entries.is_empty() && total_bytes.saturating_add(*bytes) > max_bytes)
+            {
+                break;
+            }
+            total_bytes = total_bytes.saturating_add(*bytes);
+            entries.push(entry.clone());
+        }
+        Ok(entries)
     }
 
     fn committed(&mut self, entry: &PendingObservation) -> Result<(), Error> {
@@ -735,14 +856,14 @@ impl Persistence {
     }
 
     async fn drain(self: &Arc<Self>, epoch: u64) {
-        let mut next_entry: Option<PendingObservation> = None;
+        let mut next_entries: Vec<PendingObservation> = Vec::new();
         let mut waiting: Option<Instant> = None;
         loop {
             if !self.continue_drain(epoch) {
                 return;
             }
-            let initial = next_entry.take();
-            let span = initial.as_ref().map_or_else(
+            let initial = std::mem::take(&mut next_entries);
+            let span = initial.first().map_or_else(
                 || tracing::debug_span!(parent: None, "apply_chat_observations"),
                 |entry| {
                     tracing::debug_span!(
@@ -790,44 +911,39 @@ impl Persistence {
                             )
                         });
                     }
-                    next_entry = next;
+                    next_entries = next;
                 }
                 DrainStep::PollLocked => {
                     sleep(WORKSPACE_RETRY).await;
                 }
-                DrainStep::ApplyLocked {
-                    entry,
-                    operation,
-                    progressed,
-                } => {
-                    if progressed {
-                        waiting = None;
-                    }
+                DrainStep::ApplyLocked { entries, operation } => {
                     {
                         let state = self.state();
                         if state.epoch != epoch {
                             return;
                         }
-                        self.record_wait(&mut waiting, &state, &span, operation, entry.position());
+                        let position = entries.first().map_or(0, PendingObservation::position);
+                        self.record_wait(&mut waiting, &state, &span, operation, position);
                     }
-                    next_entry = Some(entry);
+                    next_entries = entries;
                     sleep(WORKSPACE_RETRY).await;
                 }
-                DrainStep::ConfirmLocked { entry, progressed } => {
-                    if progressed {
-                        waiting = None;
-                    }
+                DrainStep::ConfirmLocked { entries } => {
                     {
                         let state = self.state();
                         if state.epoch != epoch {
                             return;
                         }
-                        self.record_wait(&mut waiting, &state, &span, "confirm", entry.position());
+                        let position = entries.first().map_or(0, PendingObservation::position);
+                        self.record_wait(&mut waiting, &state, &span, "confirm", position);
                     }
                     sleep(WORKSPACE_RETRY).await;
-                    match self.confirm_pending(entry, &mut waiting, span, epoch).await {
+                    match self
+                        .confirm_pending(entries, &mut waiting, span, epoch)
+                        .await
+                    {
                         ApplyNext::Next(next) => {
-                            next_entry = Some(next);
+                            next_entries = next;
                         }
                         ApplyNext::Poll => {}
                         ApplyNext::Done => return,
@@ -859,31 +975,30 @@ impl Persistence {
         }
     }
 
-    fn drain_batch(self: &Arc<Self>, initial: Option<PendingObservation>, epoch: u64) -> DrainStep {
-        let first_entry = match initial {
-            Some(entry) => entry,
-            None => {
-                let store = self.store();
-                if !self.continue_drain(epoch) {
+    fn drain_batch(self: &Arc<Self>, initial: Vec<PendingObservation>, epoch: u64) -> DrainStep {
+        let entries = if !initial.is_empty() {
+            initial
+        } else {
+            let store = self.store();
+            if !self.continue_drain(epoch) {
+                return DrainStep::Done { confirmed: false };
+            }
+            match store.peek_batch(MAX_DRAIN_BATCH_ENTRIES, MAX_DRAIN_BATCH_BYTES) {
+                Ok(entries) if !entries.is_empty() => entries,
+                Ok(_) => {
+                    // Serialize the idle transition with acceptance, so a newly
+                    // accepted batch always sees a drain running or starts one.
+                    self.state().draining = false;
                     return DrainStep::Done { confirmed: false };
                 }
-                match store.first() {
-                    Ok(Some(entry)) => entry,
-                    Ok(None) => {
-                        // Serialize the idle transition with acceptance, so a newly
-                        // accepted batch always sees a drain running or starts one.
-                        self.state().draining = false;
-                        return DrainStep::Done { confirmed: false };
-                    }
-                    Err(error) if error.kind() == FailureKind::WorkspaceLocked => {
-                        return DrainStep::PollLocked;
-                    }
-                    Err(error) => {
-                        return DrainStep::Failed {
-                            operation: "poll",
-                            error,
-                        };
-                    }
+                Err(error) if error.kind() == FailureKind::WorkspaceLocked => {
+                    return DrainStep::PollLocked;
+                }
+                Err(error) => {
+                    return DrainStep::Failed {
+                        operation: "poll",
+                        error,
+                    };
                 }
             }
         };
@@ -891,9 +1006,8 @@ impl Persistence {
             Ok(workspace) => workspace,
             Err(error) if error.kind() == FailureKind::WorkspaceLocked => {
                 return DrainStep::ApplyLocked {
-                    entry: first_entry,
+                    entries,
                     operation: "checkout",
-                    progressed: false,
                 };
             }
             Err(error) => {
@@ -903,22 +1017,16 @@ impl Persistence {
                 };
             }
         };
-        let mut current = first_entry;
-        let mut batch_count = 0usize;
-        let mut batch_bytes = 0usize;
-        loop {
-            if !self.continue_drain(epoch) {
-                return DrainStep::Done {
-                    confirmed: batch_count > 0,
-                };
-            }
-            let replies = match current.apply(&mut workspace, &self.lifecycle) {
+        if !self.continue_drain(epoch) {
+            return DrainStep::Done { confirmed: false };
+        }
+        let replies =
+            match PendingObservation::apply_batch(&entries, &mut workspace, &self.lifecycle) {
                 Ok(replies) => replies,
                 Err(error) if error.kind() == FailureKind::WorkspaceLocked => {
                     return DrainStep::ApplyLocked {
-                        entry: current,
+                        entries,
                         operation: "apply",
-                        progressed: batch_count > 0,
                     };
                 }
                 Err(error) => {
@@ -928,79 +1036,64 @@ impl Persistence {
                     };
                 }
             };
-            {
+        drop(workspace);
+        {
+            let mut state = self.state();
+            if state.epoch != epoch {
+                return DrainStep::Done { confirmed: false };
+            }
+            for (id, accepted) in replies {
+                if let Some(pending) = state.sub_agent_replies.remove(&id) {
+                    let _ = pending.reply.send(Ok(accepted));
+                }
+            }
+        }
+        let last_position = entries.last().map_or(0, PendingObservation::position);
+        let (more, remaining, next) = {
+            let mut store = self.store();
+            if !self.continue_drain(epoch) {
+                return DrainStep::Done { confirmed: false };
+            }
+            if let Err(error) = store.committed_batch(&entries) {
+                if error.kind() == FailureKind::WorkspaceLocked {
+                    return DrainStep::ConfirmLocked { entries };
+                }
+                return DrainStep::Failed {
+                    operation: "confirm",
+                    error,
+                };
+            }
+            // An append updates accepted and starts the drain under `state`.
+            // Holding `store` serializes the idle transition, and releasing
+            // `state` before peeking keeps SQLite calls off the state lock.
+            let (more, remaining) = {
                 let mut state = self.state();
                 if state.epoch != epoch {
-                    return DrainStep::Done {
-                        confirmed: batch_count > 0,
-                    };
+                    return DrainStep::Done { confirmed: true };
                 }
-                for (id, accepted) in replies {
-                    if let Some(pending) = state.sub_agent_replies.remove(&id) {
-                        let _ = pending.reply.send(Ok(accepted));
-                    }
-                }
-            }
-            let (more, remaining, next) = {
-                let mut store = self.store();
-                if !self.continue_drain(epoch) {
-                    return DrainStep::Done {
-                        confirmed: batch_count > 0,
-                    };
-                }
-                if let Err(error) = store.committed(&current) {
-                    if error.kind() == FailureKind::WorkspaceLocked {
-                        return DrainStep::ConfirmLocked {
-                            entry: current,
-                            progressed: batch_count > 0,
-                        };
-                    }
-                    return DrainStep::Failed {
-                        operation: "confirm",
-                        error,
-                    };
-                }
-                // An append updates accepted and starts the drain under `state`.
-                // Holding `store` serializes the idle transition, and releasing
-                // `state` before peeking keeps SQLite calls off the state lock.
-                let (more, remaining) = {
-                    let mut state = self.state();
-                    if state.epoch != epoch {
-                        return DrainStep::Done { confirmed: true };
-                    }
-                    let more = state.accepted > current.position() && !state.drain_paused;
-                    let remaining = state.accepted.saturating_sub(current.position());
-                    state.draining = more;
-                    self.confirmation.send_modify(|report| {
-                        report.committed = current.position();
-                        report.waiting_for_workspace = false;
-                        report.failure = None;
-                    });
-                    (more, remaining)
-                };
-                let next = if more {
-                    store.first().ok().flatten()
-                } else {
-                    None
-                };
-                (more, remaining, next)
+                let more = state.accepted > last_position && !state.drain_paused;
+                let remaining = state.accepted.saturating_sub(last_position);
+                state.draining = more;
+                self.confirmation.send_modify(|report| {
+                    report.committed = last_position;
+                    report.waiting_for_workspace = false;
+                    report.failure = None;
+                });
+                (more, remaining)
             };
-            if !more {
-                return DrainStep::Done { confirmed: true };
-            }
-            batch_count += 1;
-            batch_bytes = batch_bytes.saturating_add(estimated_batch_bytes(current.batch()));
-            match next {
-                Some(next_entry)
-                    if batch_count < MAX_DRAIN_BATCH_ENTRIES
-                        && batch_bytes < MAX_DRAIN_BATCH_BYTES =>
-                {
-                    current = next_entry;
-                }
-                next => {
-                    return DrainStep::Continue { next, remaining };
-                }
-            }
+            let next = if more {
+                store
+                    .peek_batch(MAX_DRAIN_BATCH_ENTRIES, MAX_DRAIN_BATCH_BYTES)
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            (more, remaining, next)
+        };
+        if !more {
+            DrainStep::Done { confirmed: true }
+        } else {
+            DrainStep::Continue { next, remaining }
         }
     }
 
@@ -1082,22 +1175,24 @@ impl Persistence {
 
     async fn confirm_pending(
         self: &Arc<Self>,
-        entry: PendingObservation,
+        entries: Vec<PendingObservation>,
         waiting: &mut Option<Instant>,
         span: tracing::Span,
         epoch: u64,
     ) -> ApplyNext {
-        // The Workspace receipt has committed. Retry the same journal entry,
+        let first_position = entries.first().map_or(0, PendingObservation::position);
+        let last_position = entries.last().map_or(0, PendingObservation::position);
+        // The Workspace receipt has committed. Retry the same journal entries,
         // allowing a replacement to advance the epoch between attempts.
         loop {
             let persistence = self.clone();
-            let pending = entry.clone();
+            let pending = entries.clone();
             let confirmation = tokio::task::spawn_blocking(move || {
                 let mut store = persistence.store();
                 if !persistence.continue_drain(epoch) {
                     return Ok::<_, Error>(ConfirmOutcome::Stopped);
                 }
-                store.committed(&pending)?;
+                store.committed_batch(&pending)?;
                 // An append updates accepted and starts the drain under `state`.
                 // Holding `store` serializes the idle transition, and releasing
                 // `state` before peeking keeps SQLite calls off the state lock.
@@ -1106,20 +1201,22 @@ impl Persistence {
                     if state.epoch != epoch {
                         return Ok(ConfirmOutcome::Stopped);
                     }
-                    let more = state.accepted > pending.position() && !state.drain_paused;
-                    let remaining = state.accepted.saturating_sub(pending.position());
+                    let more = state.accepted > last_position && !state.drain_paused;
+                    let remaining = state.accepted.saturating_sub(last_position);
                     state.draining = more;
                     persistence.confirmation.send_modify(|report| {
-                        report.committed = pending.position();
+                        report.committed = last_position;
                         report.waiting_for_workspace = false;
                         report.failure = None;
                     });
                     (more, remaining)
                 };
                 let next = if more {
-                    store.first().ok().flatten()
+                    store
+                        .peek_batch(MAX_DRAIN_BATCH_ENTRIES, MAX_DRAIN_BATCH_BYTES)
+                        .unwrap_or_default()
                 } else {
-                    None
+                    Vec::new()
                 };
                 Ok(ConfirmOutcome::Confirmed {
                     more,
@@ -1144,10 +1241,10 @@ impl Persistence {
                             )
                         });
                     }
-                    return match (more, next) {
+                    return match (more, next.is_empty()) {
                         (false, _) => ApplyNext::Done,
-                        (true, Some(entry)) => ApplyNext::Next(entry),
-                        (true, None) => ApplyNext::Poll,
+                        (true, false) => ApplyNext::Next(next),
+                        (true, true) => ApplyNext::Poll,
                     };
                 }
                 Ok(Ok(ConfirmOutcome::Stopped)) => return ApplyNext::Done,
@@ -1156,7 +1253,7 @@ impl Persistence {
                     if state.epoch != epoch {
                         return ApplyNext::Done;
                     }
-                    self.record_wait(waiting, &state, &span, "confirm", entry.position());
+                    self.record_wait(waiting, &state, &span, "confirm", first_position);
                 }
                 Ok(Err(error)) => {
                     let mut state = self.state();
@@ -1184,45 +1281,21 @@ impl Persistence {
     }
 }
 
-fn estimated_batch_bytes(batch: &ChatObservationBatch) -> usize {
-    use ticketd_core::ChatObservation;
-    let mut bytes = batch.chat_id.len() + 64;
-    for observation in &batch.observations {
-        bytes = bytes.saturating_add(match observation {
-            ChatObservation::AssistantText { text, .. }
-            | ChatObservation::AssistantTextAppend { text, .. }
-            | ChatObservation::BackgroundTaskOutput { text, .. }
-            | ChatObservation::Notice { text, .. } => text.len() + 64,
-            ChatObservation::Tool { input, output, .. } => {
-                input.len() + output.as_deref().map_or(0, str::len) + 64
-            }
-            ChatObservation::SubAgentStarted { payload, .. } => payload.len() + 64,
-            ChatObservation::SubAgentUpdated { payload, .. } => {
-                payload.as_deref().map_or(0, str::len) + 64
-            }
-            _ => 128,
-        });
-    }
-    bytes
-}
-
 enum DrainStep {
     Done {
         confirmed: bool,
     },
     Continue {
-        next: Option<PendingObservation>,
+        next: Vec<PendingObservation>,
         remaining: u64,
     },
     PollLocked,
     ApplyLocked {
-        entry: PendingObservation,
+        entries: Vec<PendingObservation>,
         operation: &'static str,
-        progressed: bool,
     },
     ConfirmLocked {
-        entry: PendingObservation,
-        progressed: bool,
+        entries: Vec<PendingObservation>,
     },
     Failed {
         operation: &'static str,
@@ -1231,7 +1304,7 @@ enum DrainStep {
 }
 
 enum ApplyNext {
-    Next(PendingObservation),
+    Next(Vec<PendingObservation>),
     Poll,
     Done,
 }
@@ -1241,7 +1314,7 @@ enum ConfirmOutcome {
     Confirmed {
         more: bool,
         remaining: u64,
-        next: Option<PendingObservation>,
+        next: Vec<PendingObservation>,
     },
 }
 

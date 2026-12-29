@@ -394,19 +394,20 @@ fn note_changes(
                   WHERE a.chat_id = ?1 AND a.turn_id = ?2 AND a.intent <> 'steer'),
                  (SELECT max(rowid) FROM chat_record_writes, turn
                   WHERE chat_id = ?1 AND rowid < upper
-                    AND CAST(activity_id AS TEXT) GLOB 'turn-end*'),
+                    AND activity_id >= CAST('turn-end' AS BLOB)
+                    AND activity_id < CAST('turn-ene' AS BLOB)),
                  0)
          )
          SELECT history_number FROM chat_record_writes, turn, since
          WHERE chat_id = ?1 AND rowid > lower AND rowid <= upper
-           AND typeof(activity_id) = 'blob' AND CAST(activity_id AS TEXT) GLOB ?4 || '*'
+           AND activity_id >= CAST('note-write:' AS BLOB)
+           AND activity_id < CAST('note-write;' AS BLOB)
          ORDER BY rowid",
     )?;
     let writes = statement
-        .query_map(
-            params![chat_id, turn_id, SUBMISSION_KEY, NOTE_WRITE_KEY],
-            |row| row.get::<_, String>(0),
-        )?
+        .query_map(params![chat_id, turn_id, SUBMISSION_KEY], |row| {
+            row.get::<_, String>(0)
+        })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(net_notes(
         writes
@@ -505,18 +506,17 @@ fn net_notes(writes: Vec<NoteWrite>) -> Vec<ChatAgentChange> {
 
 /// The invoking Chat and tool key on this connection, when prepared by the CLI.
 pub(super) fn writer(connection: &Connection) -> Result<Option<(String, Option<String>)>, Error> {
-    let prepared: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'acting_chat')",
-        [],
-        |row| row.get(0),
-    )?;
+    let prepared: bool = connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'acting_chat')",
+        )?
+        .query_row([], |row| row.get(0))?;
     if !prepared {
         return Ok(None);
     }
     Ok(connection
-        .query_row("SELECT id, call_id FROM acting_chat", [], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })
+        .prepare_cached("SELECT id, call_id FROM acting_chat")?
+        .query_row([], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?)
 }
 

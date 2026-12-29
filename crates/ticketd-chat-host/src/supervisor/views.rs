@@ -67,6 +67,17 @@ struct AttachRead {
     worker: JoinHandle<Result<AttachSnapshot, Error>>,
 }
 
+/// Monotonic revision counters for heavy, rarely-changing `ChatLive` fields so
+/// `Supervisor::publish()` can skip constructing and deep-cloning `ChatLive` when
+/// nothing changed.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct LiveRevisions {
+    pub(super) settings: u64,
+    pub(super) commands: u64,
+    pub(super) context: u64,
+    pub(super) sub_agent_direct_input: u64,
+}
+
 #[derive(Default)]
 pub(super) struct Views {
     preview: Preview,
@@ -78,6 +89,7 @@ pub(super) struct Views {
     retry_history_at: Option<Instant>,
     cursor: i64,
     last_live: Option<ChatLive>,
+    last_live_revs: Option<LiveRevisions>,
     unpublished: bool,
 }
 
@@ -100,6 +112,7 @@ impl Views {
 
     pub(super) fn invalidate_live(&mut self) {
         self.last_live = None;
+        self.last_live_revs = None;
     }
 
     pub(super) fn detach_all(&mut self) {
@@ -249,9 +262,14 @@ impl Views {
         self.preview.overlay(snapshot, deferred)
     }
 
-    pub(super) fn attach(&mut self, view: ChatView, accepted: u64) -> (ChatView, Subscription) {
+    pub(super) fn attach(
+        &mut self,
+        view: ChatView,
+        accepted: u64,
+        revs: LiveRevisions,
+    ) -> (ChatView, Subscription) {
         let (publisher, subscription) = subscription::channel();
-        self.publish_live(view.live.clone());
+        self.publish_live(view.live.clone(), revs);
         self.subscribers.push(AttachedView {
             publisher,
             preview_through: accepted,
@@ -297,8 +315,7 @@ impl Views {
     /// Publishes history and changes to live state since the last call.
     pub(super) fn publish(
         &mut self,
-        live: ChatLive,
-        live_changed: bool,
+        live: Option<(ChatLive, LiveRevisions)>,
         progress: JournalProgress,
         history: HistorySource<'_>,
         shutting_down: bool,
@@ -313,19 +330,25 @@ impl Views {
             preview_available,
         } = progress;
         if self.subscribers.is_empty() {
-            if live.activity == Activity::Idle && !live.saving {
+            let idle_and_saved = live
+                .as_ref()
+                .map(|(live, _)| live)
+                .or(self.last_live.as_ref())
+                .is_some_and(|live| live.activity == Activity::Idle && !live.saving);
+            if idle_and_saved {
                 self.attached_history = None;
             }
-            if live_changed {
+            if let Some((live, revs)) = live {
                 self.last_live = Some(live);
+                self.last_live_revs = Some(revs);
             }
             if self.attached_history.is_none() {
                 self.preview
                     .retire_committed(committed, has_interaction, None);
                 return;
             }
-        } else if live_changed {
-            self.set_live(live);
+        } else if let Some((live, revs)) = live {
+            self.set_live(live, revs);
         }
 
         // A later batch can be blocked even when an earlier batch already committed.
@@ -514,13 +537,25 @@ impl Views {
         self.last_live.as_ref()
     }
 
-    pub(super) fn publish_live(&mut self, live: ChatLive) {
-        if self.last_live.as_ref() != Some(&live) {
-            self.set_live(live);
+    pub(super) fn last_live_with_revisions(&self) -> Option<(&ChatLive, LiveRevisions)> {
+        Some((self.last_live.as_ref()?, self.last_live_revs?))
+    }
+
+    pub(super) fn sync_live_revisions(&mut self, revs: LiveRevisions) {
+        if self.last_live.is_some() {
+            self.last_live_revs = Some(revs);
         }
     }
 
-    fn set_live(&mut self, live: ChatLive) {
+    pub(super) fn publish_live(&mut self, live: ChatLive, revs: LiveRevisions) {
+        if self.last_live.as_ref() != Some(&live) {
+            self.set_live(live, revs);
+        } else {
+            self.last_live_revs = Some(revs);
+        }
+    }
+
+    fn set_live(&mut self, live: ChatLive, revs: LiveRevisions) {
         if let Some((last, rest)) = self.subscribers.split_last() {
             let update = ChatUpdate::Live(Box::new(live.clone()));
             let bytes = update.bytes();
@@ -530,6 +565,7 @@ impl Views {
             last.publisher.push_with_bytes(update, bytes);
         }
         self.last_live = Some(live);
+        self.last_live_revs = Some(revs);
     }
 }
 

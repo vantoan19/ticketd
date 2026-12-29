@@ -6,6 +6,8 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
     Moves,
 )]);
 
+use std::collections::HashSet;
+
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 
@@ -462,6 +464,30 @@ impl Workspace {
                     WHERE chat_id = ?1 AND worker_key = 'main' AND turn_id = ?2)",
             )?
             .query_row(params![chat, turn], |row| row.get(0))?)
+    }
+
+    /// Batched [`Self::main_turn_has_ticket_work`] for `(chat_id, turn_id)` pairs.
+    /// Returns the set of `chat_id`s whose supplied main turn has recorded ticket work.
+    pub fn main_turn_has_ticket_work_batch(
+        &self,
+        pairs: &[(&str, &str)],
+    ) -> Result<HashSet<String>, Error> {
+        if pairs.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let encoded = serde_json::to_string(pairs)?;
+        let mut statement = self.connection.prepare_cached(
+            "SELECT DISTINCT w.chat_id
+             FROM json_each(?1) p
+             JOIN ticket_work_attempts w
+               ON w.chat_id = json_extract(p.value, '$[0]')
+              AND w.worker_key = 'main'
+              AND w.turn_id = json_extract(p.value, '$[1]')",
+        )?;
+        let rows = statement
+            .query_map([&encoded], |row| row.get::<_, String>(0))?
+            .collect::<Result<HashSet<_>, _>>()?;
+        Ok(rows)
     }
 
     /// The highest-priority live request whose owner still uses the Chat's
