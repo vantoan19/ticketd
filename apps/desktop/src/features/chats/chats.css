@@ -3393,9 +3393,10 @@ button.web-source-pill {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
-  padding: 10px 12px;
+  min-height: 40px;
+  padding: 8px 14px;
   border-left: none;
 }
 .chat-subagent-row > .chat-subagent {
@@ -3417,8 +3418,8 @@ button.web-source-pill {
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 16px;
+  height: 16px;
 }
 .chat-subagent-refs {
   position: relative;
@@ -3492,10 +3493,11 @@ button.web-source-pill {
   white-space: nowrap;
 }
 .chat-subagent-lines {
-  min-width: 0;
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
+  flex: 1 1 0;
+  gap: 8px;
+  min-width: 0;
+  align-items: baseline;
   text-align: start;
 }
 .chat-subagent .chat-step-words[data-line] {
@@ -3553,8 +3555,11 @@ button.web-source-pill {
   gap: 4px;
 }
 .chat-subagent-brief {
-  padding: 12px 16px;
-  gap: 8px;
+  width: fit-content;
+  max-width: min(82%, 620px);
+  margin-inline-start: auto;
+  padding: 11px 16px;
+  gap: 2px;
 }
 .chat-subagent-brief .chat-brief-source {
   display: flex;
@@ -3721,74 +3726,11 @@ button.web-source-pill {
   gap: 8px;
 }
 
-/* The strip's list: 32px rows, nested ones 16px in; Stop shows on hover or focus. */
-.chat-subagent-list {
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.chat-subagent-list li {
-  --strip-indent: 8px;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 30px;
-  padding: 0 4px;
-  padding-inline-start: var(--strip-indent);
-}
-.chat-subagent-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1 1 0;
-  min-width: 0;
-  height: 30px;
-}
-.chat-subagent-item:has(.chat-subagent-item-lines) {
-  height: auto;
-  min-height: 36px;
-  padding-block: 4px;
-}
-.chat-subagent-item-lines {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-}
-.chat-subagent-item .chat-subagent-title {
-  flex: 0 1 auto;
-}
-.chat-subagent-item .chat-subagent-time {
-  flex: none;
-  margin-left: auto;
-  padding-left: 12px;
-}
-/* A background task's time reads as words, not as code. */
-.chat-subagent-item.chat-task-item .chat-subagent-time {
-  font-family: Geist, sans-serif;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.chat-subagent-list li:has(> .chat-subagent-refs) {
-  flex-wrap: wrap;
-  row-gap: 0;
-  padding-bottom: 4px;
-}
-.chat-subagent-list .chat-subagent-refs {
-  order: 2;
-  flex-basis: 100%;
-  margin-left: 19px;
-}
-.chat-subagent-pill-ref {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-}
-:where(.chat-pane[data-width~="max-460"]) .chat-subagent-pill-ref {
-  display: none;
+[data-slot="compact-popover-row"]
+  [data-size="icon-row-action"]
+  .chat-stop-mark {
+  width: 10px;
+  height: 10px;
 }
 
 /* "Started by ticketd: sub-agent finished · Title": where the person's message would be,
@@ -4732,69 +4674,18 @@ button.web-source-pill {
   }
 }
 
-/* Background tasks (T-UB609): the tray pill's list, grouped by owner, in the
-   sub-agent list's 32px rows. */
-/* The design's popover: 4px inset and the menu shadow, rows 352px wide. */
-.ui-popover[data-variant]:has(> .chat-task-head) {
-  padding: 4px;
-  box-shadow: var(--shadow-menu);
-}
-.chat-task-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 28px;
-  margin: 0;
-  padding: 0 8px;
-}
-.chat-task-total {
-  margin-left: auto;
-}
-.chat-task-groups {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.chat-task-group {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  margin: 4px 0 0;
-  padding: 0 8px;
-}
-.chat-task-owner {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.chat-task-mark {
-  flex: none;
-  width: 12px;
-  height: 12px;
-}
-.chat-task-depth {
-  flex: none;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: var(--radius-segment);
-}
 .chat-task-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.chat-subagent-item .chat-task-name {
-  flex: 1 1 auto;
-}
 .chat-task-note {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  margin: 4px -4px -4px;
-  padding: 10px 12px;
+  margin: 0;
+  padding: 8px;
 }
 .chat-task-note > svg {
   flex: none;

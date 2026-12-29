@@ -11,6 +11,7 @@ import {
 } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChatClientContext, ChatError } from "@/features/chats/client";
 import { ChatProvider } from "@/features/chats/ChatProvider";
@@ -109,7 +110,7 @@ test("the pill opens a list of what runs, showing each row's second line, and Es
   expect(pill.getAttribute("aria-expanded")).toBe("true");
   expect(
     within(list)
-      .getAllByRole("button", { name: /^(?!Stop)/ })
+      .getAllByRole("button", { name: /^(?!Stop|\d+ finished)/ })
       .map((one) => one.textContent),
   ).toEqual([
     expect.stringMatching(
@@ -133,7 +134,9 @@ test("when one of two working sub-agents needs approval, the pill shows an amber
   const list = await screen.findByRole("dialog", {
     name: "Running sub-agents",
   });
-  const items = within(list).getAllByRole("button", { name: /^(?!Stop)/ });
+  const items = within(list).getAllByRole("button", {
+    name: /^(?!Stop|\d+ finished)/,
+  });
   expect(items[0]?.textContent).toMatch(
     /^Check limiter test coverageNeeds your approval/,
   );
@@ -168,7 +171,9 @@ test("in the list, arrows move between rows, Enter opens one, Tab reaches Stop",
   const list = await screen.findByRole("dialog", {
     name: "Running sub-agents",
   });
-  const items = within(list).getAllByRole("button", { name: /^(?!Stop)/ });
+  const items = within(list).getAllByRole("button", {
+    name: /^(?!Stop|\d+ finished)/,
+  });
   items[0]?.focus();
   fireEvent.keyDown(items[0] as HTMLElement, { key: "ArrowDown" });
   expect(document.activeElement).toBe(items[1]);
@@ -183,21 +188,17 @@ test("in the list, arrows move between rows, Enter opens one, Tab reaches Stop",
   ).toBeTruthy();
 });
 
-test("nested sub-agents sit one level in under their parent", async () => {
+test("the compact list keeps a nested Sub-agent next to its parent", async () => {
   await open(fixtures().codexNested);
   fireEvent.click(screen.getByRole("button", { name: "3 sub-agents working" }));
-  const list = await screen.findByRole("dialog", {
-    name: "Running sub-agents",
-  });
-  const nested = within(list)
-    .getByRole("button", { name: /^Run the payment tests/ })
-    .closest("li");
-  expect(nested?.getAttribute("data-depth")).toBe("1");
+  const group = within(screen.getByRole("group", { name: "Working" }));
+  const rows = group.getAllByRole("button", { name: /^(?!Stop)/ });
+  const child = group.getByRole("button", { name: /^Run the payment tests/ });
+  expect(rows[1]).toBe(child);
+  fireEvent.click(child);
   expect(
-    within(list)
-      .getAllByRole("listitem")
-      .map((li) => li.getAttribute("data-depth")),
-  ).toEqual([null, "1", null]);
+    await screen.findByRole("heading", { name: "Run the payment tests" }),
+  ).toBeTruthy();
 });
 
 test("the plan pill and the strip share one line", async () => {
@@ -800,7 +801,9 @@ async function openList(chat: MockChat) {
   const list = await screen.findByRole("dialog", {
     name: "Running sub-agents",
   });
-  const rows = within(list).getAllByRole("button", { name: /^(?!Stop)/ });
+  const rows = within(list).getAllByRole("button", {
+    name: /^(?!Stop|\d+ finished)/,
+  });
   return { client, rows };
 }
 
@@ -812,7 +815,7 @@ test("a row that ends under focus hands focus to the next row in the open list",
   await waitFor(() => {
     const left = within(
       screen.getByRole("dialog", { name: "Running sub-agents" }),
-    ).getAllByRole("button", { name: /^(?!Stop)/ });
+    ).getAllByRole("button", { name: /^(?!Stop|\d+ finished)/ });
     expect(left).toHaveLength(2);
     expect(document.activeElement).toBe(left[1]);
   });
@@ -862,12 +865,36 @@ test("a pill that leaves under focus hands focus to the message box", async () =
   );
 });
 
-test("Stop one in the strip list shows on hover or while anything in its row has focus", () => {
-  // visibility:hidden ignores a focus that arrives in the same instant, so Tab
-  // never reached it (FL-P2-3): the row must show it for :focus-within.
-  expect(chatsRoles).toMatch(
-    /\.chat-subagent-list li:focus-within > \[data-size="icon-row-action"\]/,
+test("arrows work from Stop, Escape returns focus to the strip, and keyboard Stop stays on its own row", async () => {
+  const user = userEvent.setup();
+  const client = await open(fixtures().reply);
+  const stop = vi.spyOn(client, "stopSubAgent");
+  const opener = screen.getByRole("button", { name: "2 sub-agents working" });
+  await user.click(opener);
+  const rows = within(
+    screen.getByRole("dialog", { name: "Running sub-agents" }),
   );
+  const stopBypasses = rows.getByRole("button", {
+    name: "Stop Find limiter bypasses",
+  });
+  stopBypasses.focus();
+  await user.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(
+    rows.getByRole("button", { name: /^Check limiter test coverage/ }),
+  );
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+  expect(stop).not.toHaveBeenCalled();
+  await user.keyboard("{Enter}");
+  const reopened = within(
+    await screen.findByRole("dialog", { name: "Running sub-agents" }),
+  );
+  reopened.getByRole("button", { name: "Stop Find limiter bypasses" }).focus();
+  await user.keyboard("{Enter}");
+  expect(stop).toHaveBeenCalledExactlyOnceWith("c-limiter", "sa-bypass");
+  expect(
+    screen.queryByRole("heading", { name: "Find limiter bypasses" }),
+  ).toBeNull();
 });
 
 test("clocks use tabular figures", () => {
@@ -879,7 +906,7 @@ test("clocks use tabular figures", () => {
     expect(chatsRoles).toMatch(selector);
 });
 
-test("sub-agent page keeps white-paper surfaces, compact notes, and drops the foot second sentence at 480px", () => {
+test("sub-agent page uses a recessed brief and drops the foot second sentence at 480px", () => {
   expect(chatsRoles).toMatch(
     /\.chat-subagent-page \.chat-ai,\s*\.chat-subagent-page \.chat-ai \.markdown-document\s*\{[^}]*font-size:\s*var\(--text-ui\)[^}]*line-height:\s*var\(--text-ui-line\)/,
   );
@@ -887,7 +914,7 @@ test("sub-agent page keeps white-paper surfaces, compact notes, and drops the fo
     /\.chat-subagent-kind\s*\{[^}]*border:\s*1px solid var\(--border\)[^}]*background:\s*var\(--surface\)/,
   );
   expect(chatsRoles).toMatch(
-    /\.chat-subagent-brief\s*\{[^}]*border:\s*1px solid var\(--border\)[^}]*background:\s*var\(--surface\)/,
+    /\.chat-subagent-brief\s*\{[^}]*background:\s*var\(--recessed\)/,
   );
   expect(chatsRoles).toMatch(
     /\.chat-subagent-card\s*\{[^}]*border:\s*1px solid var\(--border\)[^}]*background:\s*var\(--surface\)/,
@@ -1118,7 +1145,7 @@ test("a refused direct draft belongs to its Codex sub-agent through a capability
   ).toBe("Try refunds after a timeout");
 });
 
-test("the multi-agent strip popover shows sibling Ticket anchors that open the Ticket and close the popover", async () => {
+test("the strip folds finished Sub-agents and leaves linked tickets on the transcript", async () => {
   const base = fixtures().reply;
   const chat: MockChat = {
     ...base,
@@ -1136,64 +1163,38 @@ test("the multi-agent strip popover shows sibling Ticket anchors that open the T
                   status: "In progress",
                   trashed: false,
                 },
-                {
-                  id: "t-2",
-                  reference: "T-UB472",
-                  title: "Persist named credentials",
-                  status: "Todo",
-                  trashed: false,
-                },
-                {
-                  id: "t-3",
-                  reference: "T-UB473",
-                  title: "Show account switcher",
-                  status: "Done",
-                  trashed: false,
-                },
               ],
             }
           : agent,
       ),
     },
   };
-  const opened: string[] = [];
-  await open(chat, (reference) => opened.push(reference));
-  fireEvent.click(screen.getByRole("button", { name: "2 sub-agents working" }));
+  await open(chat);
+  const opener = screen.getByRole("button", { name: "2 sub-agents working" });
+  fireEvent.click(opener);
   const list = await screen.findByRole("dialog", {
     name: "Running sub-agents",
   });
-  const firstRowButton = within(list).getByRole("button", {
-    name: /^Find limiter bypasses/,
-  });
-  expect(firstRowButton.querySelector("button")).toBeNull();
-  const rowLi = firstRowButton.closest("li") as HTMLElement;
-  const ticketRef = within(rowLi).getByRole("button", {
-    name: "Open T-UB471 Add OAuth PKCE callback, In progress",
-  });
+  const rows = within(list);
+  const working = rows.getByRole("group", { name: "Working" });
   expect(
-    within(rowLi).getByRole("button", {
-      name: "Show 1 more linked ticket",
-    }).textContent,
-  ).toBe("+1");
-
-  // ArrowDown still moves between the primary .chat-subagent-item buttons.
-  firstRowButton.focus();
-  fireEvent.keyDown(firstRowButton, { key: "ArrowDown" });
-  expect(document.activeElement).toBe(
-    within(list).getByRole("button", { name: /^Check limiter test coverage/ }),
-  );
-
-  // Clicking a sibling Ticket anchor opens the Ticket and closes the strip popover.
-  fireEvent.click(ticketRef);
-  expect(opened).toEqual(["T-UB471"]);
-  await waitFor(() =>
-    expect(
-      screen.queryByRole("dialog", { name: "Running sub-agents" }),
-    ).toBeNull(),
-  );
+    within(working).getByRole("button", { name: /^Find limiter bypasses/ }),
+  ).toBeTruthy();
+  expect(rows.queryByText("T-UB471")).toBeNull();
+  expect(screen.getByRole("button", { name: /Open T-UB471/ })).toBeTruthy();
+  const finished = rows.getByRole("button", { name: /^\d+ finished$/ });
+  expect(finished.getAttribute("aria-expanded")).toBe("false");
+  expect(
+    rows.queryByRole("button", { name: /^Proofread the API docs/ }),
+  ).toBeNull();
+  fireEvent.click(finished);
+  const ended = rows.getByRole("button", { name: /^Proofread the API docs/ });
+  expect(
+    within(ended.closest("li")!).queryByRole("button", { name: /^Stop/ }),
+  ).toBeNull();
 });
 
-test("one running sub-agent pill displays its primary Ticket reference without nested buttons and hides below 460px", async () => {
+test("one running Sub-agent opens directly while its ticket stays on the transcript card", async () => {
   const base = fixtures().one;
   const chat: MockChat = {
     ...base,
@@ -1219,13 +1220,10 @@ test("one running sub-agent pill displays its primary Ticket reference without n
   };
   await open(chat);
   const pill = screen.getByRole("button", {
-    name: /^Find limiter bypasses, working, 2m \d+s, T-UB471 In progress$/,
+    name: /^Find limiter bypasses, working, 2m \d+s$/,
   });
-  expect(pill.querySelector("button")).toBeNull();
-  expect(within(pill).getByText("T-UB471")).toBeTruthy();
-  expect(chatsCss).toMatch(
-    /:where\(\.chat-pane\[data-width~="max-460"\]\)\s*\.chat-subagent-pill-ref\s*\{[^}]*display:\s*none/,
-  );
+  expect(within(pill).queryByText("T-UB471")).toBeNull();
+  expect(screen.getByRole("button", { name: /Open T-UB471/ })).toBeTruthy();
 });
 
 test("sub-agent rows show Starting…, waiting status with an amber dot, first sentence of the answer, red failure reasons, and nested waiting", async () => {
@@ -1469,7 +1467,7 @@ test("UI polish contracts: branch banner corners, F2 wait-card footers, on-grid 
     /\.chat-wait-card > \.chat-request-footer\s*\{[^}]*margin-inline:\s*-16px;[^}]*padding:\s*10px 16px;/,
   );
   expect(chatsCss).toMatch(
-    /\.chat-subagent-brief\s*\{\s*padding:\s*12px 16px;/,
+    /\.chat-subagent-brief\s*\{[^}]*padding:\s*11px 16px;/,
   );
   expect(chatsCss).toMatch(
     /\.chat-subagent-card\s*\{[^}]*padding:\s*12px 16px;/,
@@ -1484,7 +1482,7 @@ test("UI polish contracts: branch banner corners, F2 wait-card footers, on-grid 
     /\[data-chat-rail\] \.rail-kv-value\s*\{[^}]*font-weight:\s*500;/,
   );
   expect(chatsRoles).toMatch(
-    /\.chat-subagent-title\s*\{[^}]*font-weight:\s*500;/,
+    /\.chat-subagent-title\s*\{[^}]*font-weight:\s*400;/,
   );
   expect(chatsRoles).toMatch(
     /\.chat-subagent-detail\[data-tone="attention"\]\s*\{[^}]*color:\s*var\(--icon-caution\);[^}]*font-weight:\s*500;/,

@@ -1,9 +1,4 @@
-import {
-  useState,
-  type CSSProperties,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react";
+import { useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
   Activity,
@@ -19,14 +14,14 @@ import {
 import { CrossfadeText } from "@/components/ui/motion";
 import { IconButton } from "@/components/ui/icon-button";
 import { Spinner } from "@/components/ui/spinner";
+import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+  CompactPopoverContent,
+  CompactPopoverGroup,
+  CompactPopoverRow,
+} from "@/components/ui/compact-popover";
 import { StatusDot } from "@/components/ui/status-dot";
 import {
-  agentDepth,
   isQuiet,
   kindCounts,
   kindWord,
@@ -35,7 +30,6 @@ import {
   taskTitle,
 } from "@/features/chats/background-tasks";
 import type { BackgroundTask, ChatState } from "@/features/chats/client";
-import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useNow } from "@/features/chats/use-now";
 
 const KIND_ICON: Record<BackgroundTask["kind"], LucideIcon> = {
@@ -72,6 +66,7 @@ export function BackgroundTaskPill({
   onStop: (task: BackgroundTask) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   const live = liveTasks(chat);
   const now = useNow(live.length > 0);
   const [first] = live;
@@ -124,107 +119,28 @@ export function BackgroundTaskPill({
       </button>
     );
   }
-  /** ↑ and ↓ move between the list's rows; Enter opens one natively. */
-  const move = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const rows = [
-      ...event.currentTarget.querySelectorAll<HTMLElement>(".chat-task-item"),
-    ];
-    const at = rows.indexOf(document.activeElement as HTMLElement);
-    const target =
-      at < 0 ? undefined : rows[at + (event.key === "ArrowDown" ? 1 : -1)];
-    if (!target) return;
-    event.preventDefault();
-    target.focus();
-  };
-  const owners: (string | null)[] = [
-    null,
-    ...chat.sub_agents.map((agent) => agent.id),
-  ].filter((owner) => live.some((task) => (task.owner ?? null) === owner));
+  const titles = new Map(
+    chat.sub_agents.map((agent) => [agent.id, agent.title]),
+  );
+  const owners = [
+    ...new Set([
+      null,
+      ...titles.keys(),
+      ...live.map((task) => task.owner ?? null),
+    ]),
+  ];
+  const groups = owners
+    .map((owner) => ({
+      owner,
+      tasks: live.filter((task) => (task.owner ?? null) === owner),
+    }))
+    .filter(({ tasks }) => tasks.length > 0);
   const cannotStop = !live.some((task) => task.stoppable);
-  const groups: ReactNode[] = owners.map((owner) => {
-    const agent = chat.sub_agents.find((one) => one.id === owner);
-    return (
-      <li key={owner ?? "main"} className="chat-task-group-item">
-        <p className="chat-task-group">
-          {agent ? (
-            <>
-              <span className="chat-task-owner">{agent.title}</span>
-              <span className="chat-task-depth">
-                {`L${agentDepth(chat.sub_agents, agent.id) + 1}`}
-              </span>
-            </>
-          ) : (
-            <>
-              <HarnessMark
-                harness={chat.harness.id}
-                {...(chat.harness.mark_id && { markId: chat.harness.mark_id })}
-                name={chat.harness.name}
-                className="chat-task-mark"
-                decorative
-              />
-              <span className="chat-task-owner">Main Chat</span>
-            </>
-          )}
-        </p>
-        <ul className="chat-subagent-list">
-          {live
-            .filter((task) => (task.owner ?? null) === owner)
-            .map((task) => {
-              const Icon = KIND_ICON[task.kind];
-              const quietTask = isQuiet(task);
-              return (
-                <li
-                  key={task.id}
-                  style={{ "--strip-indent": "8px" } as CSSProperties}
-                >
-                  <button
-                    type="button"
-                    className="chat-subagent-item chat-task-item"
-                    aria-label={`Open ${kindWord(task.kind)} ${taskTitle(task)}, ${quietTask ? "monitoring" : "running"}`}
-                    onClick={(event) => {
-                      setOpen(false);
-                      onOpen(task, event.currentTarget);
-                    }}
-                  >
-                    <span className="chat-row-icon" aria-hidden="true">
-                      {quietTask ? <Icon size={12} /> : <Spinner size={12} />}
-                    </span>
-                    <span
-                      className="chat-subagent-title chat-task-name"
-                      data-command={readsAsCommand(task) ? "" : undefined}
-                    >
-                      {taskTitle(task)}
-                    </span>
-                    <span
-                      className="chat-subagent-time chat-task-clock"
-                      data-clock={quietTask ? undefined : ""}
-                    >
-                      {quietTask ? "Monitoring" : taskClock(task, now)}
-                    </span>
-                  </button>
-                  {task.stoppable && (
-                    <IconButton
-                      label={`Stop ${taskTitle(task)}`}
-                      variant="ghost"
-                      size="icon-row-action"
-                      tooltipSide="top"
-                      onClick={() => onStop(task)}
-                    >
-                      <Square className="chat-stop-mark" fill="currentColor" />
-                    </IconButton>
-                  )}
-                </li>
-              );
-            })}
-        </ul>
-      </li>
-    );
-  });
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
+          ref={trigger}
           type="button"
           className="chat-plan-pill chat-subagent-pill chat-task-pill"
           data-sub-agent={TASK_PILL}
@@ -244,27 +160,72 @@ export function BackgroundTaskPill({
           </span>
         </button>
       </PopoverTrigger>
-      <PopoverContent
-        side="top"
-        align="start"
-        sideOffset={8}
-        aria-label="Running background tasks"
-        variant="compact-form"
-        className="w-90"
-        onKeyDown={move}
-      >
-        <p className="chat-task-head">
-          <span>Running background tasks</span>
-          <span className="chat-task-total">{live.length}</span>
-        </p>
-        <ul className="chat-task-groups">{groups}</ul>
+      <CompactPopoverContent aria-label="Running background tasks">
+        {groups.map(({ owner, tasks }) => {
+          return (
+            <CompactPopoverGroup
+              key={owner ?? "main"}
+              label={
+                groups.length > 1
+                  ? owner
+                    ? (titles.get(owner) ?? "Sub-agent")
+                    : "Main Chat"
+                  : undefined
+              }
+            >
+              {tasks.map((task) => {
+                const Icon = KIND_ICON[task.kind];
+                const quietTask = isQuiet(task);
+                const title = taskTitle(task);
+                return (
+                  <CompactPopoverRow
+                    key={task.id}
+                    icon={
+                      quietTask ? (
+                        <Icon size={12} aria-hidden />
+                      ) : (
+                        <Spinner size={12} />
+                      )
+                    }
+                    title={title}
+                    titleClassName={
+                      readsAsCommand(task) ? "chat-task-command" : undefined
+                    }
+                    meta={quietTask ? "Monitoring" : taskClock(task, now)}
+                    label={`Open ${kindWord(task.kind)} ${title}, ${quietTask ? "monitoring" : "running"}`}
+                    onOpen={() => {
+                      setOpen(false);
+                      onOpen(task, trigger.current ?? undefined);
+                    }}
+                    trailing={
+                      task.stoppable && (
+                        <IconButton
+                          label={`Stop ${title}`}
+                          variant="ghost"
+                          size="icon-row-action"
+                          tooltipSide="top"
+                          onClick={() => onStop(task)}
+                        >
+                          <Square
+                            className="chat-stop-mark"
+                            fill="currentColor"
+                          />
+                        </IconButton>
+                      )
+                    }
+                  />
+                );
+              })}
+            </CompactPopoverGroup>
+          );
+        })}
         {cannotStop && (
           <p className="chat-task-note">
             <Info size={12} aria-hidden />
             <span>{`${chat.harness.name} can't stop one background task. Stop in the composer ends the turn and every task.`}</span>
           </p>
         )}
-      </PopoverContent>
+      </CompactPopoverContent>
     </Popover>
   );
 }

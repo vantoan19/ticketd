@@ -1,5 +1,11 @@
 import { composeStories } from "@storybook/react-vite";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { userEvent } from "storybook/test";
 import { afterEach, expect, it } from "vitest";
 import * as contextMenus from "@/components/ui/context-menu.stories";
@@ -13,7 +19,7 @@ import * as commands from "@/components/ui/command.stories";
 const { Inspect } = composeStories(sheets);
 const { Confirmation, Form } = composeStories(dialogs);
 const { Search } = composeStories(commands);
-const { Placement } = composeStories(popovers);
+const { CompactActivity, Placement } = composeStories(popovers);
 const { Remove } = composeStories(confirm);
 afterEach(cleanup);
 
@@ -146,4 +152,29 @@ it("opens the report menu by keyboard and the linked ticket menu by right-click"
   expect(
     await screen.findByText("Opened T-DS12 beside Weekly review"),
   ).toBeDefined();
+});
+
+it("inspects or stops one report export and folds the finished exports", async () => {
+  const user = userEvent.setup();
+  render(<CompactActivity />);
+  const opener = screen.getByRole("button", { name: "Report exports" });
+  await user.click(opener);
+  const list = within(screen.getByRole("dialog", { name: "Report exports" }));
+  const finished = list.getByRole("button", { name: "15 finished" });
+  expect(list.queryByRole("button", { name: "Report 15" })).toBeNull();
+  const stop = list.getByRole("button", { name: "Stop Quarterly review" });
+  stop.focus();
+  await user.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(finished);
+  await user.keyboard("{Enter}");
+  expect(list.getByRole("button", { name: "Report 15" })).toBeTruthy();
+  stop.focus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("status").textContent).toBe(
+    "Stopped Quarterly review",
+  );
+  await user.click(list.getByRole("button", { name: "Report 15" }));
+  expect(screen.getByRole("status").textContent).toBe("Opened Report 15");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(opener));
 });

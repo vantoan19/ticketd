@@ -1,6 +1,6 @@
 import { Fragment, memo, useContext, useId, useState } from "react";
 import { statusWord } from "@/lib/statuses";
-import { Bot, Check, ChevronRight, X } from "@/lib/icons";
+import { Bot, Check, X } from "@/lib/icons";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Popover,
@@ -38,6 +38,7 @@ function tooltipOf(row: ItemOf<"sub_agent">, record: SubAgent | undefined) {
   const parts = [
     "Sub-agent",
     record?.type,
+    record?.capabilities.model && record.model,
     row.status === "stopped" && row.stopped_by && STOPPERS[row.stopped_by],
   ].filter(Boolean);
   return parts.length > 1 ? parts.join(" · ") : undefined;
@@ -49,17 +50,14 @@ function ticketAnchorLabel(ticket: SubAgentLinkedTicket) {
 
 /**
  * Up to 2 quiet sibling Ticket anchors (`StatusIcon` + `Reference`), plus a `+N`
- * overflow popover listing any remaining linked Tickets. Shared by `SubAgentRow`
- * and `SubAgentStrip`.
+ * overflow popover listing any remaining linked Tickets.
  */
-export function SubAgentTicketAnchors({
+function SubAgentTicketAnchors({
   tickets,
   agentTitle,
-  onNavigate,
 }: {
   tickets: readonly SubAgentLinkedTicket[];
   agentTitle: string;
-  onNavigate?: () => void;
 }) {
   const openTicket = useContext(TicketNavigation);
   const [overflowOpen, setOverflowOpen] = useState(false);
@@ -69,7 +67,6 @@ export function SubAgentTicketAnchors({
   const open = (ticket: SubAgentLinkedTicket) => {
     setOverflowOpen(false);
     openTicket?.(ticket.reference);
-    onNavigate?.();
   };
   return (
     <div
@@ -298,7 +295,6 @@ export const SubAgentRow = memo(function SubAgentRow({
             className="chat-subagent-state-icon chat-subagent-state-error"
           />
         ) : null}
-        <ChevronRight size={14} className="chat-chevron" aria-hidden />
       </span>
     </div>
   );
