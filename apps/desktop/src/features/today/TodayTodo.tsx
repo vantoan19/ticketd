@@ -14,7 +14,13 @@ import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { browserClient } from "@/lib/api/browser";
 import { TodayTicketDetails } from "./TodayTicketDetails";
-import type { TodayRow } from "@/lib/api/today";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { formatDate, nextDate } from "./today-date";
+import type { TodayBucket, TodayRow } from "@/lib/api/today";
 
 type Edit = { words?: string; note?: string };
 
@@ -33,8 +39,9 @@ export function TodayTodo({
   onRestore,
   onEdit,
   onRemove,
-  onTomorrow,
-  onLater,
+  planned,
+  onSchedule,
+  onDeleteReminder,
   onOpenRecord,
   onDragStart,
   onDragEnd,
@@ -55,15 +62,22 @@ export function TodayTodo({
   onRestore: (() => void) | undefined;
   onEdit: (fields: Edit) => Promise<boolean>;
   onRemove: () => void;
-  onTomorrow: () => void;
-  onLater: () => void;
+  planned: boolean;
+  onSchedule: (day: TodayBucket) => void;
+  onDeleteReminder: (() => void) | undefined;
   onOpenRecord: (() => void) | undefined;
   onDragStart: DragEventHandler;
   onDragEnd: DragEventHandler;
   onDragOver: DragEventHandler<HTMLLIElement>;
   onDrop: DragEventHandler<HTMLLIElement>;
 }) {
-  const { todo, source, tick } = row;
+  const { todo, source, tick, reminder } = row;
+  const reminderTime =
+    reminder &&
+    new Intl.DateTimeFormat(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(new Date(reminder.due_at));
   const title = source.title;
   const recordLabel =
     todo.target.type === "record"
@@ -89,7 +103,11 @@ export function TodayTodo({
             ? source.reference
             : recordLabel;
   const finished = Boolean(tick?.done);
-  const externalDone = source.externally_owned && source.status === "Done";
+  const primaryDay = planned ? day : nextDate(day);
+  const primaryLabel = planned ? "Do today" : "Do tomorrow";
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const externalDone =
+    !reminder && source.externally_owned && source.status === "Done";
   const date = typeof todo.bucket === "object" ? todo.bucket.date : null;
   const carry =
     date && date < day && !finished
@@ -135,7 +153,7 @@ export function TodayTodo({
               Open {recordLabel}
             </ContextMenuItem>
           )}
-          {!externalDone && (
+          {!externalDone && todo.bucket !== "later" && (
             <ContextMenuItem disabled={disabled || busy} onSelect={onTick}>
               {finished ? "Untick" : "Tick"}
             </ContextMenuItem>
@@ -143,6 +161,14 @@ export function TodayTodo({
           {onRestore && (
             <ContextMenuItem disabled={disabled || busy} onSelect={onRestore}>
               Restore
+            </ContextMenuItem>
+          )}
+          {onDeleteReminder && (
+            <ContextMenuItem
+              disabled={disabled || busy}
+              onSelect={onDeleteReminder}
+            >
+              Delete reminder
             </ContextMenuItem>
           )}
           {!finished && (
@@ -163,16 +189,24 @@ export function TodayTodo({
               )}
               <ContextMenuItem
                 disabled={disabled || busy}
-                onSelect={onTomorrow}
+                onSelect={() => onSchedule({ date: primaryDay })}
               >
-                Do tomorrow
+                {primaryLabel}
               </ContextMenuItem>
-              <ContextMenuItem disabled={disabled || busy} onSelect={onLater}>
+              <ContextMenuItem
+                disabled={disabled || busy}
+                onSelect={() => onSchedule("later")}
+              >
                 Later
               </ContextMenuItem>
-              <ContextMenuItem disabled={disabled || busy} onSelect={onRemove}>
-                {remove}
-              </ContextMenuItem>
+              {!reminder?.standalone && (
+                <ContextMenuItem
+                  disabled={disabled || busy}
+                  onSelect={onRemove}
+                >
+                  {remove}
+                </ContextMenuItem>
+              )}
             </>
           )}
         </>
@@ -186,7 +220,7 @@ export function TodayTodo({
         onDrop={finished ? undefined : onDrop}
       >
         <div className="today-row-main">
-          {externalDone ? (
+          {externalDone || todo.bucket === "later" ? (
             <span />
           ) : (
             <Button
@@ -214,7 +248,13 @@ export function TodayTodo({
             aria-keyshortcuts="ArrowUp ArrowDown Space Alt+ArrowUp Alt+ArrowDown Escape"
             onClick={onToggle}
             onKeyDown={onKeyDown}
-            draggable={!finished && !disabled && !busy && !expanded}
+            draggable={
+              !reminder?.standalone &&
+              !finished &&
+              !disabled &&
+              !busy &&
+              !expanded
+            }
             onDragStart={onDragStart}
             onDragEnd={onDragEnd}
           >
@@ -237,16 +277,34 @@ export function TodayTodo({
             )}
             {(sourceLabel ||
               carry ||
+              reminderTime ||
               attribution ||
               (todo.note && !expanded)) && (
               <span className="block truncate text-xs text-muted-foreground">
-                {[sourceLabel, carry, attribution, expanded ? null : todo.note]
+                {[
+                  sourceLabel,
+                  carry,
+                  reminderTime ? `Reminder at ${reminderTime}` : null,
+                  attribution,
+                  expanded ? null : todo.note,
+                ]
                   .filter(Boolean)
                   .join(" · ")}
               </span>
             )}
           </button>
           <div className="flex items-center gap-2">
+            {planned && !finished && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="shrink-0"
+                disabled={disabled || busy}
+                onClick={() => onSchedule({ date: day })}
+              >
+                Do today
+              </Button>
+            )}
             {link && (
               <Button
                 type="button"
@@ -263,7 +321,7 @@ export function TodayTodo({
                 Open link
               </Button>
             )}
-            {!finished && !disabled && !expanded && (
+            {!reminder?.standalone && !finished && !disabled && !expanded && (
               <span
                 className="today-row-handle text-muted-foreground"
                 draggable={!busy}
@@ -292,13 +350,15 @@ export function TodayTodo({
             {source.reference && !source.trashed && !source.missing && (
               <TodayTicketDetails reference={source.reference} />
             )}
-            <TodayEdit
-              row={row}
-              disabled={disabled || finished}
-              busy={busy}
-              onEdit={onEdit}
-              onClose={onClose}
-            />
+            {!reminder?.standalone && (
+              <TodayEdit
+                row={row}
+                disabled={disabled || finished}
+                busy={busy}
+                onEdit={onEdit}
+                onClose={onClose}
+              />
+            )}
             <div className="mt-2 flex flex-wrap items-center gap-2">
               {onRestore && (
                 <Button
@@ -321,39 +381,116 @@ export function TodayTodo({
                   Open {recordLabel === "Ticket" ? "ticket" : recordLabel}
                 </Button>
               )}
+              {onDeleteReminder && (
+                <ContextMenuItem
+                  disabled={disabled || busy}
+                  onSelect={onDeleteReminder}
+                >
+                  Delete reminder
+                </ContextMenuItem>
+              )}
               {!finished && (
                 <>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={disabled || busy}
-                    onClick={onTomorrow}
-                    aria-label={`Do ${title} tomorrow`}
-                  >
-                    Do tomorrow
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={disabled || busy}
-                    onClick={onLater}
-                    aria-label={`Move ${title} to Later`}
-                  >
-                    Later
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="ml-auto"
-                    disabled={disabled || busy}
-                    onClick={onRemove}
-                    aria-label={`${remove} ${title}`}
-                  >
-                    {remove}
-                  </Button>
+                  {!planned && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={disabled || busy}
+                      onClick={() => onSchedule({ date: primaryDay })}
+                      aria-label={`Do ${title} tomorrow`}
+                    >
+                      Do tomorrow
+                    </Button>
+                  )}
+                  <Popover open={scheduleOpen} onOpenChange={setScheduleOpen}>
+                    <PopoverTrigger asChild>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={disabled || busy}
+                      >
+                        Another day
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent className="w-auto" align="start">
+                      <div className="grid gap-1">
+                        {Array.from({ length: 7 }, (_, offset) =>
+                          nextDate(day, offset + 1),
+                        ).map((date) => (
+                          <Button
+                            key={date}
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="justify-start"
+                            onClick={() => {
+                              setScheduleOpen(false);
+                              onSchedule({ date });
+                            }}
+                          >
+                            {formatDate(date, {
+                              weekday: "long",
+                              month: "short",
+                              day: "numeric",
+                            })}
+                          </Button>
+                        ))}
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="justify-start"
+                          onClick={() => {
+                            setScheduleOpen(false);
+                            onSchedule("later");
+                          }}
+                        >
+                          Later
+                        </Button>
+                        <label className="grid gap-1 text-sm">
+                          Pick a date
+                          <input
+                            type="date"
+                            min={day}
+                            className="rounded-sm border border-border px-2 py-1"
+                            onChange={(event) => {
+                              const { value, validity } = event.currentTarget;
+                              if (!value || !validity.valid || value < day)
+                                return;
+                              setScheduleOpen(false);
+                              onSchedule({ date: value });
+                            }}
+                          />
+                        </label>
+                      </div>
+                    </PopoverContent>
+                  </Popover>
+                  {onDeleteReminder && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={disabled || busy}
+                      onClick={onDeleteReminder}
+                    >
+                      Delete reminder
+                    </Button>
+                  )}
+                  {!reminder?.standalone && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="ml-auto"
+                      disabled={disabled || busy}
+                      onClick={onRemove}
+                      aria-label={`${remove} ${title}`}
+                    >
+                      {remove}
+                    </Button>
+                  )}
                 </>
               )}
             </div>

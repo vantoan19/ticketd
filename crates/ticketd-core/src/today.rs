@@ -158,6 +158,8 @@ pub struct TodayRow {
     pub todo: TodayTodo,
     pub tick: Option<TodayTick>,
     pub source: TodaySource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminder: Option<TodayReminder>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -278,7 +280,12 @@ impl Workspace {
         {
             source.title.clone_from(title);
         }
-        Ok(TodayRow { todo, tick, source })
+        Ok(TodayRow {
+            todo,
+            tick,
+            source,
+            reminder: None,
+        })
     }
 
     /// Outcomes actually written by this planning Turn, in write order.
@@ -718,10 +725,12 @@ impl Workspace {
         let Some((_, saved)) = write_scope::request_outcome(connection, request_id)? else {
             return Err(Error::NotFound(request_id.into()));
         };
-        let WriteResult::Today(change) = serde_json::from_str(&saved)? else {
-            return Err(invalid("the request did not change Today"));
-        };
-        self.restore_today_change(change)
+        match serde_json::from_str(&saved)? {
+            WriteResult::Today(change) | WriteResult::TodayReminder(Some(change)) => {
+                self.restore_today_change(change)
+            }
+            _ => Err(invalid("the request did not change Today")),
+        }
     }
 
     fn restore_today_change(&self, change: TodayChange) -> Result<TodayChange, Error> {
@@ -884,11 +893,7 @@ fn current_day(
     connection: &Connection,
     local: DateTime<impl TimeZone>,
 ) -> Result<NaiveDate, Error> {
-    let wall_time = local.naive_local();
-    let day = wall_time
-        .checked_sub_signed(chrono::TimeDelta::hours(4))
-        .ok_or_else(|| invalid("the local date is out of range"))?
-        .date();
+    let day = today_date(local.naive_local())?;
     let saved: Option<String> = connection
         .query_row("SELECT day FROM today_clock WHERE id = 1", [], |row| {
             row.get(0)
@@ -1008,6 +1013,326 @@ fn note_value(note: &str) -> Result<Option<String>, Error> {
         return Err(invalid("the note contains a null character"));
     }
     Ok((!note.is_empty()).then(|| note.into()))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TodayReminderChange {
+    pub reference: String,
+    pub expected: Option<String>,
+    pub due_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TodayReminder {
+    pub due_at: String,
+    pub standalone: bool,
+    pub due: bool,
+}
+
+impl Workspace {
+    pub fn today_desktop_rows(
+        &self,
+        bucket: TodayBucket,
+        carry: bool,
+        now: DateTime<impl TimeZone>,
+    ) -> Result<Vec<TodayRow>, Error> {
+        self.read(|_| {
+            let mut rows = self.read_today(bucket, carry)?;
+            if let TodayBucket::Date(day) = bucket {
+                for (date, reminder) in self.today_reminder_rows(now)? {
+                    if date == day || (carry && date < day) {
+                        join_reminder(&mut rows, reminder);
+                    }
+                }
+                rows.sort_by_key(|row| !row.reminder.as_ref().is_some_and(|reminder| reminder.due));
+            }
+            Ok(rows)
+        })
+    }
+
+    fn today_reminder_rows(
+        &self,
+        now: DateTime<impl TimeZone>,
+    ) -> Result<Vec<(NaiveDate, TodayRow)>, Error> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT t.id, r.due_at FROM ticket_reminders r JOIN tickets t ON t.id = r.ticket_id
+             WHERE r.person = ?1 AND t.trashed = 0 ORDER BY julianday(r.due_at), t.id",
+        )?;
+        let reminders = statement
+            .query_map([crate::inbox::LOCAL_PERSON], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        reminders
+            .into_iter()
+            .map(|(id, due_at)| {
+                let parsed = DateTime::parse_from_rfc3339(&due_at)
+                    .map_err(|_| invalid("the reminder time is invalid"))?;
+                let date = today_date(parsed.with_timezone(&now.timezone()).naive_local())?;
+                let target = TodayTarget::ticket(id.clone());
+                let source = self.today_source(&target)?;
+                let id = format!("reminder:{id}");
+                Ok((
+                    date,
+                    TodayRow {
+                        todo: TodayTodo {
+                            id: id.clone(),
+                            target,
+                            source_title: Some(source.title.clone()),
+                            note: None,
+                            bucket: TodayBucket::Date(date),
+                            rank: 0,
+                            origin: RecordOrigin {
+                                id,
+                                created_at: due_at.clone(),
+                                actor: None,
+                                device_label: None,
+                                checkout_label: None,
+                                channel: None,
+                                source_label: None,
+                                work_action: None,
+                            },
+                            delegation: None,
+                            updated_at: due_at.clone(),
+                            revision: due_at.clone(),
+                            deleted_at: None,
+                        },
+                        tick: None,
+                        source,
+                        reminder: Some(TodayReminder {
+                            due: parsed.with_timezone(&now.timezone()) <= now,
+                            due_at,
+                            standalone: true,
+                        }),
+                    },
+                ))
+            })
+            .collect()
+    }
+
+    /// When the desktop changes an existing reminder's date, a joined to-do
+    /// follows it. Removing the reminder leaves the to-do in place.
+    pub(crate) fn set_desktop_reminder(
+        &mut self,
+        reference: &str,
+        due_at: Option<&str>,
+        zone: impl TimeZone,
+    ) -> Result<(), Error> {
+        let previous = self.reminder(reference)?;
+        self.set_reminder(reference, due_at)?;
+        let (Some(previous), Some(next)) = (previous, self.reminder(reference)?) else {
+            return Ok(());
+        };
+        let reminder_day = |instant: &str| {
+            let instant = DateTime::parse_from_rfc3339(instant)
+                .map_err(|_| invalid("the reminder time is invalid"))?;
+            today_date(instant.with_timezone(&zone).naive_local())
+        };
+        let before = reminder_day(&previous)?;
+        let after = reminder_day(&next)?;
+        if before == after {
+            return Ok(());
+        }
+        let id = TodayTarget::ticket(self.today_ticket_id(reference)?).todo_id()?;
+        let joined = load_todo(&self.connection, &id)?.is_some_and(|todo| {
+            todo.bucket == TodayBucket::Date(before) && todo.deleted_at.is_none()
+        }) && !load_tick(&self.connection, &id, before)?.is_some_and(|tick| tick.done);
+        if joined {
+            self.apply_today(TodayAction::Change {
+                row: id,
+                words: None,
+                note: None,
+                day: Some(TodayBucket::Date(after)),
+                tomorrow: false,
+                before: None,
+                after: None,
+            })?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn change_today_reminder(
+        &mut self,
+        change: TodayReminderChange,
+        action: Option<TodayAction>,
+    ) -> Result<Option<TodayChange>, Error> {
+        if self.reminder(&change.reference)? != change.expected {
+            return Err(invalid("the reminder changed before this action"));
+        }
+        self.set_reminder(&change.reference, change.due_at.as_deref())?;
+        action.map(|action| self.apply_today(action)).transpose()
+    }
+}
+
+fn join_reminder(rows: &mut Vec<TodayRow>, reminder: TodayRow) {
+    if let Some(row) = rows.iter_mut().find(|row| {
+        row.todo.target == reminder.todo.target
+            && row.todo.bucket == reminder.todo.bucket
+            && !row.tick.as_ref().is_some_and(|tick| tick.done)
+    }) {
+        row.reminder = reminder.reminder.map(|reminder| TodayReminder {
+            standalone: false,
+            ..reminder
+        });
+    } else {
+        rows.push(reminder);
+    }
+}
+
+fn today_date(local: chrono::NaiveDateTime) -> Result<NaiveDate, Error> {
+    local
+        .checked_sub_signed(chrono::TimeDelta::hours(4))
+        .map(|day| day.date())
+        .ok_or_else(|| invalid("the local date is out of range"))
+}
+
+#[derive(Debug, Serialize)]
+pub struct TodayPastDay {
+    pub day: NaiveDate,
+    pub rows: Vec<TodayRow>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TodayUpcomingDay {
+    pub bucket: TodayBucket,
+    pub rows: Vec<TodayRow>,
+    pub runs: Vec<TodayScheduledRun>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TodayScheduledRun {
+    pub id: String,
+    pub name: String,
+    pub time: chrono::NaiveTime,
+}
+
+impl Workspace {
+    /// Completed items retain the snapshot from the day they were ticked.
+    pub fn today_past(
+        &self,
+        before: NaiveDate,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<TodayPastDay>, Error> {
+        self.read(|_| {
+            let mut statement = self.connection.prepare_cached(
+                "SELECT payload FROM today_ticks WHERE day IN (
+                    SELECT DISTINCT day FROM today_ticks WHERE day < ?1
+                    AND json_extract(payload, '$.done') = 1
+                    ORDER BY day DESC LIMIT ?2 OFFSET ?3
+                ) AND json_extract(payload, '$.done') = 1
+                ORDER BY day DESC, json_extract(payload, '$.snapshot.rank'), todo_id",
+            )?;
+            let ticks: Vec<TodayTick> =
+                decode_rows(&mut statement, params![before.to_string(), limit, offset])?;
+            let mut days: Vec<TodayPastDay> = Vec::new();
+            for tick in ticks {
+                let day = tick.day;
+                if days.last().is_none_or(|group| group.day != day) {
+                    days.push(TodayPastDay {
+                        day,
+                        rows: Vec::new(),
+                    });
+                }
+                if let Some(group) = days.last_mut() {
+                    group
+                        .rows
+                        .push(self.today_row(tick.snapshot.clone(), Some(tick))?);
+                }
+            }
+            Ok(days)
+        })
+    }
+
+    /// The next five days, the further dates with work, and Later.
+    pub fn today_upcoming(
+        &self,
+        after: NaiveDate,
+        now: DateTime<impl TimeZone>,
+    ) -> Result<Vec<TodayUpcomingDay>, Error> {
+        self.read(|_| {
+            let mut days: std::collections::BTreeMap<NaiveDate, Vec<TodayRow>> = (1..=5)
+                .filter_map(|offset| after.checked_add_days(chrono::Days::new(offset)))
+                .map(|day| (day, Vec::new()))
+                .collect();
+            let mut statement = self.connection.prepare_cached(
+                "SELECT payload FROM today_todos WHERE json_extract(payload, '$.deleted_at') IS NULL
+                 AND (json_extract(payload, '$.bucket.date') > ?1 OR
+                 json_extract(payload, '$.bucket.date') IS NULL)
+                 ORDER BY json_extract(payload, '$.rank'), id",
+            )?;
+            let todos: Vec<TodayTodo> = decode_rows(&mut statement, [after.to_string()])?;
+            let mut later = Vec::new();
+            for todo in todos {
+                match todo.bucket {
+                    TodayBucket::Date(day) => {
+                        let tick = load_tick(&self.connection, &todo.id, day)?;
+                        days.entry(day)
+                            .or_default()
+                            .push(self.today_row(todo, tick)?);
+                    }
+                    TodayBucket::Later => later.push(self.today_row(todo, None)?),
+                }
+            }
+            for (date, reminder) in self.today_reminder_rows(now)? {
+                if date > after {
+                    join_reminder(days.entry(date).or_default(), reminder);
+                }
+            }
+            let automations = self.automations()?;
+            let mut upcoming = days
+                .into_iter()
+                .map(|(day, rows)| {
+                    use crate::automations::{Schedule, Trigger};
+                    use chrono::Datelike;
+                    let mut runs: Vec<_> = automations
+                        .iter()
+                        .filter(|automation| automation.enabled)
+                        .filter_map(|automation| {
+                            let Some(Trigger::Schedule {
+                                schedule: Schedule::Weekly { time, weekdays },
+                            }) = &automation.definition.trigger
+                            else {
+                                return None;
+                            };
+                            let time = crate::automation_schedule::time_of_day(time)?;
+                            // A schedule before 04:00 belongs to the preceding Today.
+                            let scheduled_date = if time < today_boundary() {
+                                day.succ_opt()?
+                            } else {
+                                day
+                            };
+                            weekdays
+                                .contains(&crate::automation_schedule::weekday(
+                                    scheduled_date.weekday(),
+                                ))
+                                .then(|| TodayScheduledRun {
+                                    id: automation.id.clone(),
+                                    name: automation.definition.name.clone(),
+                                    time,
+                                })
+                        })
+                        .collect();
+                    runs.sort_by(|a, b| (a.time, &a.name, &a.id).cmp(&(b.time, &b.name, &b.id)));
+                    TodayUpcomingDay {
+                        bucket: TodayBucket::Date(day),
+                        rows,
+                        runs,
+                    }
+                })
+                .collect::<Vec<_>>();
+            upcoming.push(TodayUpcomingDay {
+                bucket: TodayBucket::Later,
+                rows: later,
+                runs: Vec::new(),
+            });
+            Ok(upcoming)
+        })
+    }
+}
+
+fn today_boundary() -> chrono::NaiveTime {
+    chrono::NaiveTime::MIN + chrono::TimeDelta::hours(4)
 }
 
 fn decode_rows<T: DeserializeOwned>(

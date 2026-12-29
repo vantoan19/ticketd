@@ -206,6 +206,8 @@ ticketd organizes workable outcomes and their supporting context.
 
 A **to-do** is a dated or Later item on that list. It can contain the person's own words or point to an existing record.
 
+**Past** shows days with completed work. **Upcoming** shows work scheduled for future Today days. **Later** holds to-dos without a day.
+
 A **tick** records completion of a to-do on a particular day.
 
 **Not today** defers a request on Today until the next Today day. The same request remains in the Inbox. A new request has its own identity and can appear on Today immediately.
