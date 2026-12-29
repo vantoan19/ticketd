@@ -198,6 +198,12 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Ticket source extension / Source connection / Conformance suite**: Out-of-process program implementing ticketd's versioned source contract (`extension`), its device-local account/site config (`Source connection`), and shared contract verification tests (`Conformance suite`).
 
+### Plugins
+
+**Connector** (Plugins): A connection that gives Agents tools for a service.
+
+**Plugin**: An Agent Plugins folder that declares connectors, a ticket source, or both.
+
 ### Native Chats, Automations, and navigation
 
 **Chat** is a standalone conversation with optional links to Projects, tickets, Documents and Plans. A Chat can span separate Harness sessions for different participants or a fresh session for the same participant.

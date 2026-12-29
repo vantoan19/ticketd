@@ -144,6 +144,14 @@ jq -n --arg ref "$ticket_ref" '{
 
 See [Ticket sources](/docs/concepts/ticket-sources) or run `ticketd skills get sources`.
 
+## Plugins
+
+Run `ticketd plugin check FOLDER` to inspect a folder's root `plugin.json` and `mcp.json` files. Both use Agent Plugins 1.1.0. A server can use just the standard fields. To declare ticketd sign-in fields, hosts, tools or a ticket source, use `signIn`, `hosts`, `tools` or `tickets` in that server's `extensions["dev.ticketd"]` object.
+
+The check prints a JSON summary with the plugin name, its usable servers and any warnings. Sign-in fields are reported by name. Invalid server entries are named in the warnings and usable siblings are still reported. An invalid plugin manifest, a name conflict or a folder with no usable servers produces an error on stderr and a nonzero exit status.
+
+This is a static check of local files. You can run it with the desktop closed, without installing the folder, starting a program, contacting an MCP server or opening the Workspace database.
+
 ## Duplicates [#duplicates]
 
 `ticketd mark-duplicate SOURCE CANONICAL` refuses while `SOURCE` has blocking dependencies in either direction. Preview the edges first, choose `replace` (move to canonical), `remove`, or `retain` (leaves dependent waiting), and commit atomically with `ticketd write`. Choose a distinct `--request-id` for each reviewed decision and reuse it only when retrying that exact same request (reusing an ID with different content fails):

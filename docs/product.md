@@ -87,6 +87,11 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
 - **Extension approval** belongs to the person in the desktop window. Commands to add or link a folder can only request that approval. The dialog identifies the program and any saved keys it can use. A development link runs subsequent edits without another approval.
 - **Source credentials** stay bound to the connection's address. An address change requires fresh credentials before the extension receives even an unsaved account check, preview or request for choices. Saving the new address gives the connection fresh environment and password-command override names, even when returning to a previous address. Other edits keep the saved credentials and override names. `ticketd source CONNECTION show` lists the current names without their values.
 
+### Plugin folders
+
+- **Static check.** `ticketd plugin check FOLDER` reads an Agent Plugins 1.1.0 folder with the desktop closed or open. It reports usable servers and their declared hosts, sign-in fields, tools and ticket source. It reads local name registrations to catch conflicts with built-in connectors, ticket sources and other plugins. It runs without opening or migrating the Workspace, installing the folder, starting programs or contacting services.
+- **Partial results.** The check names unusable entries and keeps usable siblings. It names skipped skills, hooks and links that lead out of the folder. The `dev.ticketd` declarations are optional. A folder with a compatible server can pass using only the standard fields.
+
 ### Workspace sync
 
 - **User-owned file sync:** Keeps one person's desktops aligned via one chosen storage at a time — either a Google Drive folder or a versioned S3 bucket accessed through the user's AWS CLI profile (ticketd stores no AWS secrets). Sync never publishes to external trackers.
