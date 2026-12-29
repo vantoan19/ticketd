@@ -80,23 +80,19 @@ fn board_scope(connection: &Connection, filter: &TicketFilter) -> Result<BoardSt
         });
     }
     let owner = owner_sql("p.project_id");
-    let mixed: bool =
-        if let Some(plan) = &filter.plan {
-            crate::plans::get(connection, plan)?;
-            connection
-                .prepare_cached(&format!(
-                    "SELECT EXISTS (SELECT 1 FROM (
+    let mixed: bool = if let Some(plan) = &filter.plan {
+        crate::plans::get(connection, plan)?;
+        connection
+            .prepare_cached(&format!(
+                "SELECT EXISTS (SELECT 1 FROM (
                 SELECT DISTINCT project_id FROM tickets
                    WHERE plan_id = ?1 AND trashed = 0 AND project_id IS NOT NULL
             ) p WHERE {owner} IS NOT NULL)"
-                ))?
-                .query_row([plan], |row| row.get(0))?
-        } else {
-            connection.prepare_cached(&format!(
-            "SELECT EXISTS (SELECT 1 FROM projects p WHERE p.archived = 0 AND {} IS NOT NULL)",
-            owner_sql("p.id")
-        ))?.query_row([], |row| row.get(0))?
-        };
+            ))?
+            .query_row([plan], |row| row.get(0))?
+    } else {
+        has_outside_workspace_projects(connection, false)?
+    };
     Ok(if mixed {
         BoardStatusScope::Kinds
     } else {
@@ -125,13 +121,41 @@ fn board_layout(
     Ok(BoardStatusLayout { scope, columns })
 }
 
+fn outside_workspace_projects_sql() -> String {
+    format!(
+        "SELECT p.id FROM projects p WHERE {} IS NOT NULL",
+        owner_sql("p.id")
+    )
+}
+
+fn has_outside_workspace_projects(
+    connection: &Connection,
+    include_archived: bool,
+) -> Result<bool, Error> {
+    Ok(connection
+        .prepare_cached(&format!(
+            "SELECT EXISTS ({} AND (?1 OR p.archived = 0))",
+            outside_workspace_projects_sql()
+        ))?
+        .query_row([include_archived], |row| row.get(0))?)
+}
+
 // Evaluate non-Workspace owners once per query. All tickets can still show
 // archived Project tickets outside the workflow given to the view's active Projects.
 fn outside_workspace_sql() -> String {
     format!(
-        "COALESCE(t.project_id IN (SELECT p.id FROM projects p WHERE {} IS NOT NULL), 0)",
-        owner_sql("p.id")
+        "COALESCE(t.project_id IN ({}), 0)",
+        outside_workspace_projects_sql()
     )
+}
+
+pub(crate) fn workspace_scope_condition(connection: &Connection) -> Result<String, Error> {
+    // With no Project to exclude, counts can stay on the covering status index.
+    // Only omit the predicate when the check and the result query share a snapshot.
+    if !connection.is_autocommit() && !has_outside_workspace_projects(connection, true)? {
+        return Ok(String::new());
+    }
+    Ok(format!(" AND NOT {}", outside_workspace_sql()))
 }
 
 fn unmapped_condition(
