@@ -115,7 +115,7 @@ fn hosted_browser_sign_in_fences_replacements_and_preserves_compatible_updates()
         .set_automation_connector(&agent.id, id.as_str(), true)
         .unwrap();
 
-    let replacement = |workspace| {
+    let replacement = |workspace: &Workspace| {
         pending(workspace)
             .check_browser(grant(REPLACEMENT), tools())
             .unwrap()
