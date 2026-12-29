@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Circle,
   CircleCheck,
   Copy,
@@ -21,11 +22,12 @@ import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
 import { ChangedFileRows } from "./chat-menus";
 import { useChatMenuActions } from "./chat-menu-actions";
+import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+  CompactPopoverContent,
+  CompactPopoverGroup,
+  CompactPopoverRow,
+} from "@/components/ui/compact-popover";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useCopy } from "@/components/ui/use-copy";
 import { TranscriptMarkdown } from "./ChatMarkdown";
@@ -269,7 +271,7 @@ export function PlanPill({ item }: { item: ItemOf<"plan"> }) {
         >
           <span className="chat-plan-pill-icon" aria-hidden="true">
             <ListTodo className="chat-plan-pill-mark" />
-            <Chevron open={open} />
+            <ChevronUp size={14} aria-hidden className="chat-chevron" />
           </span>
           <span className="chat-plan-pill-count" aria-live="polite">
             Plan {count.text}
@@ -284,18 +286,36 @@ export function PlanPill({ item }: { item: ItemOf<"plan"> }) {
           )}
         </button>
       </PopoverTrigger>
-      <PopoverContent
-        side="top"
-        sideOffset={8}
-        align="start"
+      <CompactPopoverContent
         aria-label={`Plan, ${count.text}`}
-        onOpenAutoFocus={(event) => event.preventDefault()}
+        onOpenAutoFocus={(event) => {
+          // Pointer toggles leave a composer draft's focus alone.
+          if (document.activeElement?.matches("textarea"))
+            event.preventDefault();
+        }}
       >
         {item.explanation && (
           <p className="chat-plan-note">{item.explanation}</p>
         )}
-        <PlanSteps steps={item.steps} />
-      </PopoverContent>
+        <CompactPopoverGroup>
+          {item.steps.map((step, index) => (
+            <CompactPopoverRow
+              key={index}
+              icon={
+                <StepGlyph
+                  step={step}
+                  open={
+                    step.status === "in_progress"
+                      ? "In progress"
+                      : "Not finished"
+                  }
+                />
+              }
+              title={step.text}
+            />
+          ))}
+        </CompactPopoverGroup>
+      </CompactPopoverContent>
     </Popover>
   );
 }

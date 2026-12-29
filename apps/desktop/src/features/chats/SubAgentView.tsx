@@ -100,7 +100,7 @@ function Brief({ view }: { view: SubAgentViewData }) {
 }
 
 /**
- * A sub-agent's white-paper page, in the Chat's pane: its bordered brief,
+ * A sub-agent's white-paper page, in the Chat's pane: its attributed request,
  * compact notes, folded steps with Result or Failure card when ended, and
  * pinned status foot.
  */
