@@ -11,6 +11,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "@/app/App";
 import type { FindFilter, Ticket } from "@/lib/api/client";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
 import { compactFixture } from "@/test/ticket-row-fixtures";
 import { chooseFilter } from "@/test/filters";
@@ -67,6 +68,7 @@ let sharedBoard: boolean;
 let vaultArchived: boolean;
 let token = 0;
 let failStatusCatalog: boolean;
+let pendingCatalog: Promise<void> | undefined;
 let failLayout: boolean;
 function ticket(n: number, kind: string, own?: string): Ticket {
   const named = statuses.find((item) => item.name === own);
@@ -148,6 +150,7 @@ beforeEach(() => {
   sharedBoard = false;
   vaultArchived = false;
   failStatusCatalog = false;
+  pendingCatalog = undefined;
   failLayout = false;
   saved = [
     ticket(1, "In progress", "Drafting"),
@@ -172,6 +175,7 @@ beforeEach(() => {
       if (command === "workspace_change_token") return token;
       if (command === "workspace_status_columns") {
         if (failStatusCatalog) throw new Error("Catalog unavailable");
+        if (pendingCatalog) await pendingCatalog;
         return workspaceStatuses;
       }
       if (command === "board_status_layout") {
@@ -767,6 +771,24 @@ test("a failed layout refresh keeps the last ticket groups and Retry refreshes t
   await settle(20);
   expect(groups()).toContain("Editing");
   expect(screen.queryByText(/Showing the last list/)).toBeNull();
+});
+
+test("All tickets fetches rows and counts while the status catalog loads", async () => {
+  const catalog = deferred<void>();
+  pendingCatalog = catalog.promise;
+  await open();
+  const calls = bridge.invoke.mock.calls.slice();
+  catalog.resolve();
+  await settle();
+  expect(calls).toContainEqual(["workspace_status_columns"]);
+  for (const read of ["find_ticket_rows", "count_tickets"]) {
+    expect(calls).toContainEqual([
+      read,
+      expect.objectContaining({
+        filter: expect.objectContaining({ availability: null }),
+      }),
+    ]);
+  }
 });
 
 test("Retry loads the Workspace catalog when the initial All tickets read fails", async () => {

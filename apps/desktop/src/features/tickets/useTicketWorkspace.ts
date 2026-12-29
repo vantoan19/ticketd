@@ -1093,14 +1093,16 @@ export function useTicketWorkspace(
       JSON.stringify({ ...filterArgs, order: 0 }),
     [unfiltered, filterArgs],
   );
-  const listActive = layout !== "board" || trash;
+  // Only a saved named status needs its scope resolved before querying the list.
+  const listActive =
+    (layout !== "board" || trash) && (!statusNeedsScope || layoutReady);
   const ticketListState = usePagedRead(ticketListRead, listArgs, {
-    active: listActive && layoutReady,
+    active: listActive,
     keepPreviousData: true,
   });
   const statusCountsState = useRead(
     statusCountsRead,
-    trash || layout === "board" || !layoutReady ? skip : filterArgs,
+    trash || !listActive ? skip : filterArgs,
     { keepPreviousData: true },
   );
   const showAvailabilityCounts =
