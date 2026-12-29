@@ -1507,3 +1507,72 @@ fn no_credential_or_signature_is_in_anything_that_prints() {
     let credentials = bench.credentials.credentials().unwrap();
     assert!(!format!("{credentials:?}").contains("secret-key-of-the-simulator"));
 }
+
+#[test]
+fn list_records_skips_attachments_and_still_verifies_the_folder_marker() {
+    let bench = Bench::new();
+    bench.sim.page_size(50);
+    let spy = Spy::over(&bench.sim);
+    let remote = S3Remote::new(target(), "ticketd/", &bench.credentials, &spy).unwrap();
+    let folder = bench.folder();
+    let attachments_prefix = format!("ticketd/{folder}/attachments/");
+    for i in 0..260 {
+        let key = RemoteKey::new(RemoteKind::Attachment, format!("att-{i:04}"));
+        let object = format!("{attachments_prefix}{}.bin", key.id);
+        bench.sim.put_foreign(&object, b"payload");
+    }
+    let ticket_keys: Vec<_> = (0..12)
+        .map(|i| RemoteKey::new(RemoteKind::Ticket, format!("ticket-{i:02}")))
+        .collect();
+    for key in &ticket_keys {
+        put(&remote, &folder, key, None, b"{}").unwrap();
+    }
+    let device_key = RemoteKey::new(RemoteKind::Devices, "dev-1");
+    put(&remote, &folder, &device_key, None, b"{}").unwrap();
+
+    spy.seen.lock().unwrap().clear();
+    let all: Vec<_> = remote
+        .list(&folder)
+        .unwrap()
+        .into_iter()
+        .filter(|file| file.key.kind != RemoteKind::Attachment)
+        .collect();
+    let full_requests = spy.seen.lock().unwrap().len();
+
+    spy.seen.lock().unwrap().clear();
+    let records = remote.list_records(&folder).unwrap();
+    let seen = spy.seen.lock().unwrap();
+    let record_requests = seen.len();
+    let listed_attachments = seen
+        .iter()
+        .filter(|req| {
+            req.method == "GET" && req.url.contains("versions") && req.url.contains("attachments")
+        })
+        .count();
+    drop(seen);
+
+    assert_eq!(records, all);
+    assert_eq!(listed_attachments, 0);
+    assert!(
+        record_requests < full_requests,
+        "expected fewer requests ({record_requests}) than full list ({full_requests})"
+    );
+
+    bench
+        .sim
+        .delete(&format!("ticketd/{folder}/.ticketd-folder"));
+    assert_eq!(
+        remote.list_records(&folder).unwrap_err(),
+        RemoteError::FolderMissing
+    );
+    assert_eq!(
+        remote.write(
+            &folder,
+            &device_key,
+            "dev-1.json",
+            None,
+            &mut std::io::Cursor::new(b"{}"),
+        ),
+        Err(RemoteError::FolderMissing)
+    );
+}

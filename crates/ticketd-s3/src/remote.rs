@@ -582,6 +582,100 @@ impl<'a> S3Remote<'a> {
             .fetch(object, version, &mut std::io::sink())?
             .is_some_and(|fetched| fetched.computed == hash))
     }
+
+    fn list_versions_prefix(
+        &self,
+        folder: &str,
+        base: &str,
+        prefix: &str,
+        marker_key: Option<&str>,
+        seen: &mut BTreeMap<RemoteKey, Seen>,
+    ) -> Result<Option<bool>, RemoteError> {
+        let mut marker_live = None;
+        let mut cursor: Option<(String, Option<String>)> = None;
+        loop {
+            let mut query = vec![("versions", ""), ("prefix", prefix)];
+            if let Some((key, version)) = &cursor {
+                query.push(("key-marker", key));
+                if let Some(version) = version {
+                    query.push(("version-id-marker", version));
+                }
+            }
+            let response = self.client.send(&S3Call::get("", &query))?;
+            if response.status != 200 {
+                let error = refusal(&response);
+                return Err(if error == RemoteError::FolderMissing {
+                    self.forget(folder)
+                } else {
+                    error
+                });
+            }
+            let page = versions_page(&response.body).ok_or_else(unreadable)?;
+            for entry in page.entries {
+                if marker_key.is_some_and(|marker| entry.key == marker) {
+                    // The first entry of a key is its newest.
+                    marker_live.get_or_insert(!entry.is_delete_marker());
+                    continue;
+                }
+                let Some(key) = entry.key.strip_prefix(base).and_then(parse_file) else {
+                    continue;
+                };
+                match seen.get_mut(&key) {
+                    None => {
+                        let marker = entry.is_delete_marker().then(|| entry.clone());
+                        seen.insert(
+                            key,
+                            Seen {
+                                newest: entry,
+                                marker,
+                            },
+                        );
+                    }
+                    Some(known) => {
+                        if known.marker.is_none() && entry.is_delete_marker() {
+                            known.marker = Some(entry);
+                        }
+                    }
+                }
+            }
+            if !page.truncated {
+                break;
+            }
+            advance(
+                &mut cursor,
+                (
+                    page.next_key_marker.ok_or_else(unreadable)?,
+                    page.next_version_marker,
+                ),
+            )?;
+        }
+        Ok(marker_live)
+    }
+}
+
+struct Seen {
+    newest: Listed,
+    marker: Option<Listed>,
+}
+
+fn finalize_seen(seen: BTreeMap<RemoteKey, Seen>) -> Vec<RemoteFile> {
+    seen.into_iter()
+        .filter_map(|(key, seen)| {
+            let content = seen.newest.content.as_ref()?;
+            let (file_id, created) = seen.marker.map_or_else(
+                || (FIRST_FILE.to_owned(), FIRST_FILE_TIME.to_owned()),
+                |marker| (marker.version_id, marker.modified),
+            );
+            Some(RemoteFile {
+                name: file_name(&key),
+                version: seen.newest.version_id.clone(),
+                size: content.size,
+                file_id,
+                created,
+                key,
+            })
+        })
+        .collect()
 }
 
 fn incomplete() -> RemoteError {
@@ -692,22 +786,45 @@ impl RemoteStorage for S3Remote<'_> {
 
     fn list(&self, folder: &str) -> Result<Vec<RemoteFile>, RemoteError> {
         check(folder, None)?;
-        struct Seen {
-            newest: Listed,
-            marker: Option<Listed>,
-        }
         let base = self.folder_prefix(folder);
         let marker_key = self.marker_key(folder);
-        let mut marker_live = None;
         let mut seen: BTreeMap<RemoteKey, Seen> = BTreeMap::new();
-        let mut cursor: Option<(String, Option<String>)> = None;
+        let marker_live =
+            self.list_versions_prefix(folder, &base, &base, Some(&marker_key), &mut seen)?;
+        if marker_live != Some(true) {
+            return Err(self.forget(folder));
+        }
+        lock(&self.known).insert(folder.to_owned());
+        Ok(finalize_seen(seen))
+    }
+
+    fn list_records(&self, folder: &str) -> Result<Vec<RemoteFile>, RemoteError> {
+        check(folder, None)?;
+        let marker_key = self.marker_key(folder);
+        let marker = self.versions(&marker_key).map_err(|error| {
+            if error == RemoteError::FolderMissing {
+                self.forget(folder)
+            } else {
+                error
+            }
+        })?;
+        if !marker
+            .first()
+            .is_some_and(|entry| !entry.is_delete_marker())
+        {
+            return Err(self.forget(folder));
+        }
+        let base = self.folder_prefix(folder);
+        let mut subfolders = Vec::new();
+        let mut token: Option<String> = None;
         loop {
-            let mut query = vec![("versions", ""), ("prefix", base.as_str())];
-            if let Some((key, version)) = &cursor {
-                query.push(("key-marker", key));
-                if let Some(version) = version {
-                    query.push(("version-id-marker", version));
-                }
+            let mut query = vec![
+                ("list-type", "2"),
+                ("prefix", base.as_str()),
+                ("delimiter", "/"),
+            ];
+            if let Some(token) = &token {
+                query.push(("continuation-token", token));
             }
             let response = self.client.send(&S3Call::get("", &query))?;
             if response.status != 200 {
@@ -718,67 +835,25 @@ impl RemoteStorage for S3Remote<'_> {
                     error
                 });
             }
-            let page = versions_page(&response.body).ok_or_else(unreadable)?;
-            for entry in page.entries {
-                if entry.key == marker_key {
-                    // The first entry of a key is its newest.
-                    marker_live.get_or_insert(!entry.is_delete_marker());
-                    continue;
-                }
-                let Some(key) = entry.key.strip_prefix(base.as_str()).and_then(parse_file) else {
-                    continue;
-                };
-                match seen.get_mut(&key) {
-                    None => {
-                        let marker = entry.is_delete_marker().then(|| entry.clone());
-                        seen.insert(
-                            key,
-                            Seen {
-                                newest: entry,
-                                marker,
-                            },
-                        );
-                    }
-                    Some(known) => {
-                        if known.marker.is_none() && entry.is_delete_marker() {
-                            known.marker = Some(entry);
-                        }
-                    }
-                }
-            }
-            if !page.truncated {
+            let page = prefixes_page(&response.body).ok_or_else(unreadable)?;
+            subfolders.extend(page.prefixes.into_iter().filter_map(|prefix| {
+                let name = prefix.strip_prefix(base.as_str())?.strip_suffix('/')?;
+                RemoteKind::ALL
+                    .into_iter()
+                    .any(|kind| kind != RemoteKind::Attachment && subfolder(kind) == name)
+                    .then_some(prefix)
+            }));
+            let Some(next) = page.next_token else {
                 break;
-            }
-            advance(
-                &mut cursor,
-                (
-                    page.next_key_marker.ok_or_else(unreadable)?,
-                    page.next_version_marker,
-                ),
-            )?;
+            };
+            advance(&mut token, next)?;
         }
-        if marker_live != Some(true) {
-            return Err(self.forget(folder));
+        let mut seen: BTreeMap<RemoteKey, Seen> = BTreeMap::new();
+        for prefix in subfolders {
+            self.list_versions_prefix(folder, &base, &prefix, None, &mut seen)?;
         }
         lock(&self.known).insert(folder.to_owned());
-        Ok(seen
-            .into_iter()
-            .filter_map(|(key, seen)| {
-                let content = seen.newest.content.as_ref()?;
-                let (file_id, created) = seen.marker.map_or_else(
-                    || (FIRST_FILE.to_owned(), FIRST_FILE_TIME.to_owned()),
-                    |marker| (marker.version_id, marker.modified),
-                );
-                Some(RemoteFile {
-                    name: file_name(&key),
-                    version: seen.newest.version_id.clone(),
-                    size: content.size,
-                    file_id,
-                    created,
-                    key,
-                })
-            })
-            .collect())
+        Ok(finalize_seen(seen))
     }
 
     fn download(
