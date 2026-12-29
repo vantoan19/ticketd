@@ -4199,6 +4199,71 @@ impl Chats {
         Ok(())
     }
 
+    /// Send a fresh copy of the failed turn's input using the original attachment bytes.
+    pub async fn retry_message(
+        &self,
+        chat_id: &str,
+        turn_id: &str,
+        message_id: &str,
+        attachment_ids: &[String],
+    ) -> Outcome<()> {
+        let host = self.host()?;
+        let (text, attachments) = {
+            let workspace = self.workspace()?;
+            let chat = workspace.chat(chat_id)?;
+            if chat.archived
+                || chat.trashed
+                || workspace
+                    .chat_latest_turn(chat_id)?
+                    .is_none_or(|turn| turn.id != turn_id || turn.state != ChatTurnState::Failed)
+            {
+                return Err(stale(
+                    "The Chat moved on. Open the Chat to see its latest turn.",
+                ));
+            }
+            let Some(ChatItem::Message(message)) =
+                workspace.chat_history_item(chat_id, message_id)?
+            else {
+                return Err(stale(
+                    "Open the Chat to find the message you want to send again.",
+                ));
+            };
+            if message.role != ChatRole::User || message.owner != ChatOwner::Main || message.queued
+            {
+                return Err(stale(
+                    "Open the Chat to find the message you want to send again.",
+                ));
+            }
+            let unavailable = || {
+                ChatFailure {
+                code: "gone",
+                message: "An original attachment is unavailable. Open Chat and attach the file before sending again.".into(),
+                prepared_worktree: None,
+            }
+            };
+            if message
+                .attachments
+                .iter()
+                .map(|file| &file.id)
+                .ne(attachment_ids.iter())
+            {
+                return Err(unavailable());
+            }
+            let attachments = attachment_ids
+                .iter()
+                .map(|id| {
+                    workspace
+                        .chat_attachment_content(chat_id, id)
+                        .map_err(|_| unavailable())
+                })
+                .collect::<Outcome<Vec<_>>>()?;
+            (message.text, attachments)
+        };
+        host.send_linking(chat_id, &text, SendMode::Auto, attachments, Vec::new())
+            .await?;
+        Ok(())
+    }
+
     fn decode_message_attachments(
         text: &str,
         files: Vec<AttachmentInput>,
