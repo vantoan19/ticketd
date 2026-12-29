@@ -91,7 +91,8 @@ export function PluginProgramWarning({
     <Alert presentation="callout" tone="attention" role="note">
       <AlertDescription>
         This plugin runs a program on this computer as you, with access to your
-        files and the network. An agent that runs commands could read its key.
+        files and the network. If this program uses a key, an agent that runs
+        commands could read it.
         {programs.some((program) => program.downloads_code) &&
           " A command downloads code when it starts, so ticketd can’t show you what will run."}
       </AlertDescription>
