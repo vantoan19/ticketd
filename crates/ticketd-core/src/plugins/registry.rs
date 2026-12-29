@@ -375,28 +375,6 @@ impl PluginRegistry {
         )
     }
 
-    pub fn list(&self) -> Result<Vec<ApprovedPlugin>, FolderError> {
-        let files = self.approved.record_files()?;
-        if files.is_empty() {
-            return Ok(Vec::new());
-        }
-        let _approval = self.approved.lock_approvals(false)?;
-        let registry = self.approved.registry_dir()?;
-        Ok(files
-            .into_iter()
-            .filter_map(|(path, _)| {
-                let id = path.file_stem()?.to_str()?;
-                match self.read(&registry, id) {
-                    Ok(plugin) => Some(plugin),
-                    Err(_) => {
-                        tracing::warn!("could not load a plugin approval");
-                        None
-                    }
-                }
-            })
-            .collect())
-    }
-
     fn populate_program_paths(folder: &mut Folder, origin: &Path) {
         for server in &mut folder.servers {
             let Some(program) = &mut server.program else {
@@ -416,93 +394,6 @@ impl PluginRegistry {
                 program.cwd = Some(cwd.display().to_string());
             }
         }
-    }
-
-    pub(super) fn program_entry(
-        &self,
-        plugin: &str,
-        server: &str,
-        revision: &str,
-    ) -> Result<ServerEntry, StartError> {
-        let id = plugin.replace('.', "-");
-        if !super::store::valid_id(&id) {
-            return Err(StartError::NotApproved);
-        }
-        let registry = self
-            .approved
-            .registry_dir()
-            .map_err(|_| StartError::NotApproved)?;
-        let _approval = self
-            .approved
-            .lock_approvals(false)
-            .map_err(|_| StartError::NotApproved)?;
-        self.read_program_record(&registry, &id, plugin, revision)?
-            .folder
-            .servers
-            .into_iter()
-            .find(|entry| entry.name == server && entry.program().is_some())
-            .ok_or(StartError::MissingServer)
-    }
-
-    pub(super) fn approved_program(
-        &self,
-        plugin: &str,
-        server: &str,
-        revision: &str,
-    ) -> Result<(ApprovedPlugin, ProgramDescriptor, File, PathBuf), StartError> {
-        let id = plugin.replace('.', "-");
-        if !super::store::valid_id(&id) {
-            return Err(StartError::NotApproved);
-        }
-        let registry = self
-            .approved
-            .registry_dir()
-            .map_err(|_| StartError::NotApproved)?;
-        let approval = self
-            .approved
-            .lock_approvals(false)
-            .map_err(|_| StartError::NotApproved)?;
-        let approved = self.read_program_record(&registry, &id, plugin, revision)?;
-        let descriptor = approved
-            .folder
-            .servers
-            .iter()
-            .find(|entry| entry.name == server)
-            .and_then(ServerEntry::program)
-            .cloned()
-            .ok_or(StartError::MissingServer)?;
-        let data = super::program_launch::data_folder(&registry, &id)
-            .map_err(|_| StartError::NotStarted("The plugin data folder is unavailable.".into()))?;
-        Ok((approved, descriptor, approval, data))
-    }
-
-    fn read_program_record(
-        &self,
-        registry: &Path,
-        id: &str,
-        plugin: &str,
-        revision: &str,
-    ) -> Result<ApprovedPlugin, StartError> {
-        let approval = self
-            .read(registry, id)
-            .map_err(|_| StartError::NotApproved)?;
-        if approval.folder.name != plugin || approval.revision != revision {
-            return Err(StartError::NotApproved);
-        }
-        Ok(approval)
-    }
-
-    pub(super) fn program_approval_current(&self, plugin: &str, revision: &str) -> bool {
-        let id = plugin.replace('.', "-");
-        super::store::valid_id(&id)
-            && self.approved.read_record(&id).is_ok_and(|bytes| {
-                serde_json::from_slice::<Record>(&bytes)
-                    .is_ok_and(|record| record.revision == revision)
-            })
-    }
-
-    fn registration_exists(&self, id: &str) -> io::Result<bool> {
-        Ok(self.extensions.registration_exists(id)? || self.approved.registration_exists(id)?)
     }
 
     fn read_copy(
