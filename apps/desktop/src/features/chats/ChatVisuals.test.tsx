@@ -738,7 +738,7 @@ test("an opened bounded patch shows its full failure output with the named paths
 });
 
 test.each([
-  { folder: "/work/web-app", detail: "Exit 1" },
+  { folder: "~/code/web-app", detail: "Exit 1" },
   { folder: "/work/docs", detail: "Exit 1 · in /work/docs" },
 ])(
   "a command's detail strips terminal colour and reports $detail",
