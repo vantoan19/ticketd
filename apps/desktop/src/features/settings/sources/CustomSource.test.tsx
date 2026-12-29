@@ -29,6 +29,7 @@ vi.mock("@/lib/api/sources", async (importOriginal) => ({
     list: vi.fn(),
     checkConnection: vi.fn(),
     configurationSummary: vi.fn(),
+    pluginSignIn: vi.fn(),
     repositoryRoutes: vi.fn(),
     options: vi.fn(),
     preview: vi.fn(),
@@ -348,6 +349,30 @@ test("Add a connection opens the program's own form, and a saved connection open
   expect(onOpen).not.toHaveBeenCalled();
 });
 
+test("the saved plugin sign-in lookup can be retried without losing a manual draft", async () => {
+  vi.mocked(sourcesClient.pluginSignIn)
+    .mockRejectedValueOnce({ code: "failed", message: "Fixture read failed" })
+    .mockResolvedValueOnce({
+      id: "plugin:fixtures:jira",
+      name: "Jira plugin",
+      account: "Sam",
+      settings: {},
+      secret_fields: ["token"],
+      revision: "c51bc34e-646a-4e83-a4cd-58832b1f2d07",
+      approval: "jira-approval-a",
+    });
+  showSource({ ...jira, plugin_approval_revision: "jira-approval-a" });
+  fireEvent.click(screen.getByRole("button", { name: "Add a connection" }));
+  const token = screen.getByLabelText<HTMLInputElement>(/^API token/);
+  fireEvent.change(token, { target: { value: "fixture-token" } });
+  const failure = within(await screen.findByRole("alert"));
+  fireEvent.click(failure.getByRole("button", { name: "Retry" }));
+  expect(
+    await screen.findByRole("button", { name: "Use this sign-in" }),
+  ).toBeTruthy();
+  expect(token.value).toBe("fixture-token");
+});
+
 test("a retired first save explains how to retry and preserves the connection draft", async () => {
   const preview = {
     provider: "jira",
@@ -396,6 +421,7 @@ test("a retired first save explains how to retry and preserves the connection dr
     { token: "fixture-token" },
     "jira",
     "jira-approval-a",
+    undefined,
   );
   expect(sourcesClient.add).toHaveBeenNthCalledWith(
     1,
@@ -404,6 +430,7 @@ test("a retired first save explains how to retry and preserves the connection dr
     "Jira",
     { token: "fixture-token" },
     "jira-approval-a",
+    undefined,
   );
   expect(readCatalog).toHaveBeenCalled();
   expect(bar.getByRole("button", { name: "Add connection" })).toHaveProperty(
@@ -427,6 +454,7 @@ test("a retired first save explains how to retry and preserves the connection dr
     { token: "fixture-token" },
     "jira",
     "jira-approval-b",
+    undefined,
   );
   fireEvent.click(bar.getByRole("button", { name: "Add connection" }));
   await waitFor(() => expect(onOpen).toHaveBeenCalledWith("source-jira"));
@@ -439,6 +467,7 @@ test("a retired first save explains how to retry and preserves the connection dr
       token: "fixture-token",
     },
     "jira-approval-b",
+    undefined,
   );
 });
 
@@ -463,7 +492,7 @@ test("a source whose files changed shows it stopped and adds again with the cons
   await waitFor(() =>
     expect(sourcesClient.addExtension).toHaveBeenCalledWith("token-2"),
   );
-  expect(readCatalog).toHaveBeenCalled();
+  await waitFor(() => expect(readCatalog).toHaveBeenCalled());
 });
 
 test("an unconfirmed shutdown after replacement refreshes the catalog without offering to submit the consumed approval again", async () => {
