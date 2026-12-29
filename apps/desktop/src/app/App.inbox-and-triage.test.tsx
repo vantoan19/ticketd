@@ -1777,7 +1777,7 @@ test("Inbox can send back the original review, cancel without a decision, and re
   expect(
     card.getByRole("textbox", { name: "What needs to change?" }),
   ).toHaveProperty("value", reason);
-  const failure = screen.getByText(/Couldn't send T-KQ1 back/);
+  const failure = screen.getByText(/Couldn't ask for a change on T-KQ1/);
   fireEvent.click(
     within(failure.closest('[role="alert"]') as HTMLElement).getByRole(
       "button",
