@@ -127,8 +127,8 @@ test("reasoning reads how long it took and opens its text; one without text leav
       reply,
     ],
   });
-  // Reasoning folds with the turn's steps at one level under Worked.
-  fireEvent.click(screen.getByRole("button", { name: /Worked/ }));
+  // Reasoning folds with the turn's steps at one level.
+  fireEvent.click(screen.getByRole("button", { name: "Thought" }));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
   const row = screen.getByRole("button", {
     name: "Show reasoning, thought for 12 seconds",
@@ -206,7 +206,7 @@ test("a finished plan is one row in its turn", async () => {
       reply,
     ],
   });
-  fireEvent.click(screen.getByRole("button", { name: /Worked/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Planned" }));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
   expect(screen.getByText("Plan · 2 of 2 done")).toBeTruthy();
   expect(screen.queryByRole("region", { name: /^Plan/ })).toBeNull();
@@ -740,7 +740,7 @@ test("expands edit inline diff sub-cards with typographic minus and single-row w
   fireEvent.click(await screen.findByRole("button", { name: /^SubCards/ }));
   await screen.findByRole("heading", { name: "SubCards" });
 
-  fireEvent.click(screen.getByRole("button", { name: /Worked/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Edited/ }));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
 
   const previewEditStep = screen.getByRole("button", {
@@ -1700,13 +1700,15 @@ test("finished turn summary line uses harness name, counts failed sub-agents in 
     });
 
     const foldBtn = screen.getByRole("button", {
-      name: "Antigravity · Worked for 4m 12s · 4 steps · 4 sub-agents · 1 failed",
+      name: "Read 1 file, ran 2 commands and changed T-UB956 · 2 failed",
     });
     expect(foldBtn.getAttribute("aria-expanded")).toBe("false");
-    expect(foldBtn.textContent).not.toContain("Claude Code");
-    expect(foldBtn.querySelector(".chat-turn-failed")?.textContent).toBe(
-      "1 failed",
+    expect(foldBtn.getAttribute("aria-description")).toBe(
+      "Antigravity · Worked for 4m 12s · 4 steps · 4 sub-agents",
     );
+    expect(
+      foldBtn.querySelector(".chat-turn-failed")?.textContent?.trim(),
+    ).toBe("· 2 failed");
     expect(chatsRoles).toMatch(
       /\.chat-turn-failed\s*\{[^}]*color:\s*var\(--error-foreground\)/,
     );
