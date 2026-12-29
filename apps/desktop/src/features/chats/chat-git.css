@@ -99,6 +99,7 @@
 }
 
 .git-commit-cards {
+  container: chat-commit-results / inline-size;
   display: flex;
   flex-direction: column;
 }
@@ -178,6 +179,35 @@
   gap: 6px;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+@container chat-commit-results (max-width: 480px) {
+  .git-commit-toggle {
+    display: grid;
+    grid-template-columns: 16px auto auto minmax(0, 1fr);
+    gap: 0 10px;
+    padding-block: 8px;
+  }
+
+  .git-commit-toggle > svg {
+    grid-area: 1 / 1;
+  }
+
+  .git-commit-title {
+    grid-area: 1 / 2 / 2 / 5;
+  }
+
+  .git-sha-pill {
+    grid-area: 2 / 2;
+  }
+
+  .git-commit-meta {
+    grid-area: 2 / 3;
+  }
+
+  .git-commit-failed {
+    grid-area: 2 / 4;
+  }
 }
 
 .git-commit-card-actions {

@@ -12,11 +12,9 @@
   border-radius: 0;
 }
 
-[data-chat-results] > * + *,
-[data-chat-results] .chat-records-group > * + *,
-[data-chat-results] .chat-result-ticket + .chat-result-ticket,
-[data-chat-results] > .chat-artifact-card + .chat-artifact-card {
-  border-block-start: 1px solid var(--hairline);
+/* Interim results precede the fold and the current step. */
+.chat-turn-rows > [data-chat-results] {
+  margin-block: 16px;
 }
 
 [data-chat-results] .chat-artifact-cover {
@@ -42,10 +40,6 @@
 [data-chat-results] .chat-records-group,
 [data-chat-results] .rich-entity-list {
   gap: 0;
-}
-
-.chat-turn-unit[data-agent] > [data-chat-results] {
-  padding-inline-start: 0;
 }
 
 [data-chat-results] .chat-records {
@@ -115,7 +109,6 @@
 [data-chat-results] .chat-files-summary .chat-chevron {
   margin-inline: -4px 0;
 }
-
 
 /* Give the ticket its own title line when inline metadata would crowd it. */
 [data-chat-results] .rich-entity-list {

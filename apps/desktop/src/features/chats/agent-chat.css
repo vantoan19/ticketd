@@ -772,13 +772,6 @@
   > .agent-exchange:not([data-many], [open]):has(+ .chat-turnpart) {
   margin-block-end: -4px;
 }
-.chat-turn-unit[data-agent]
-  > .chat-turnpart:not([data-fold])
-  > .chat-turn-rows
-  > .chat-stretch:first-child {
-  margin-block-start: -4px;
-}
-
 /* Who the next message can be for: the name over what the Agent does. */
 .agent-recipient-text {
   display: flex;
@@ -816,4 +809,3 @@
 .chat-dock > .chat-note:has(> .agent-home-suggestion) {
   padding: 0 16px 6px;
 }
-

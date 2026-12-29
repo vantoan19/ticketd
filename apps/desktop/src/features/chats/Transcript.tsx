@@ -1836,7 +1836,7 @@ function StretchView({
       ))}
     </ReadingContext>
   );
-  return (
+  const view = (
     <div ref={part} className="chat-stretch">
       {!bare && (
         <button
@@ -1851,7 +1851,9 @@ function StretchView({
           onClick={toggle}
         >
           <span>{summary}</span>
-          {failures && <span className="chat-turn-failed"> · {failures}</span>}
+          {failures && (
+            <span className="chat-turn-failed"> · {failures}</span>
+          )}
           {open ? (
             <ChevronDown size={14} aria-hidden />
           ) : (
@@ -1888,11 +1890,18 @@ function StretchView({
         ))}
       {foldingLive && (
         <div className="chat-turn-rows chat-current-steps">
-          {beforeCurrent}
           {stretch.rows.slice(current).map(renderRow)}
         </div>
       )}
     </div>
+  );
+  return foldingLive && beforeCurrent ? (
+    <>
+      {beforeCurrent}
+      {view}
+    </>
+  ) : (
+    view
   );
 }
 
