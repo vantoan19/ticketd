@@ -5411,6 +5411,71 @@ button.web-source-pill {
   padding-inline: 12px;
 }
 
+.chat-request-title-clamp {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+[data-connector-request] .chat-approval-content {
+  min-block-size: min(200px, 40vh);
+  /* Show the lower edge of the scrollable area when input continues below it.
+     The surface cover scrolls away with the input, and returns at the end. */
+  background:
+    linear-gradient(var(--surface), var(--surface)) center bottom / 100% 12px
+      no-repeat local,
+    linear-gradient(transparent, var(--group-hairline)) center bottom / 100% 8px
+      no-repeat scroll;
+}
+
+@media (520px < height <= 720px) {
+  .chat-dock .chat-activity:has(> [data-connector-request]) {
+    /* Keep room for the Chat header and composer as the window shortens. */
+    --connector-request-height: min(74vh, calc(100vh - 164px));
+    max-height: var(--connector-request-height);
+  }
+
+  .chat-dock .chat-activity > [data-connector-request] {
+    max-height: calc(var(--connector-request-height) - 8px);
+  }
+}
+
+@media (max-width: 480px) and (max-height: 520px) {
+  .chat-dock [data-connector-request] .chat-approval-content {
+    max-height: 40vh;
+  }
+}
+
+@container (max-width: 480px) {
+  [data-connector-request] .chat-request-head {
+    display: grid;
+    grid-template-columns: 8px minmax(0, 1fr) auto;
+    column-gap: 8px;
+    row-gap: 4px;
+  }
+
+  [data-connector-request] .chat-request-title-clamp {
+    grid-column: 2 / -1;
+  }
+
+  [data-connector-request] .chat-request-age {
+    grid-column: 2;
+    margin-inline-start: 0;
+  }
+
+  [data-connector-request] .chat-request-pager {
+    grid-column: 3;
+  }
+
+  [data-connector-request] .chat-connector-approval {
+    gap: 6px;
+  }
+}
+
+.chat-connector-input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
 .chat-connector-approval {
   display: grid;
   gap: 12px;

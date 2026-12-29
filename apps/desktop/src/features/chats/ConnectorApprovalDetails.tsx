@@ -125,7 +125,13 @@ function ApprovalPreview({
   }
 }
 
-export function ConnectorApprovalDetails({ approval }: { approval: Approval }) {
+export function ConnectorApprovalDetails({
+  approval,
+  focusable = false,
+}: {
+  approval: Approval;
+  focusable?: boolean;
+}) {
   const [view, setView] = useState<ApprovalView>("preview");
   const preview = approval.preview;
   return (
@@ -146,13 +152,20 @@ export function ConnectorApprovalDetails({ approval }: { approval: Approval }) {
           ]}
         />
       )}
-      {preview && preview.kind !== "delete" && view === "preview" ? (
-        <ApprovalPreview preview={preview} before={approval.before} />
-      ) : (
-        <pre className="chat-connector-exact" aria-label="Exact text">
-          {showHiddenCharacters(approval.exact)}
-        </pre>
-      )}
+      <div
+        className="chat-connector-input"
+        role={focusable ? "region" : undefined}
+        aria-label={focusable ? "Proposed input" : undefined}
+        tabIndex={focusable ? 0 : undefined}
+      >
+        {preview && preview.kind !== "delete" && view === "preview" ? (
+          <ApprovalPreview preview={preview} before={approval.before} />
+        ) : (
+          <pre className="chat-connector-exact" aria-label="Exact text">
+            {showHiddenCharacters(approval.exact)}
+          </pre>
+        )}
+      </div>
     </div>
   );
 }

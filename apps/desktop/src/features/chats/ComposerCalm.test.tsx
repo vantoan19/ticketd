@@ -969,6 +969,13 @@ test("connector approval shows the exact input and a quick second choice cannot 
   expect(
     document.querySelector(".chat-connector-approval pre")?.textContent,
   ).toBe(change.connector_approval?.exact);
+  const user = userEvent.setup();
+  screen.getByRole("radio", { name: "Exact text" }).focus();
+  await user.tab();
+  expect(document.activeElement).toBe(
+    screen.getByRole("region", { name: "Proposed input" }),
+  );
+
   const grant = screen.getByRole("button", {
     name: "Always allow “Change a page” in Chats",
   });
