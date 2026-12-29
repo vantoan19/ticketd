@@ -121,7 +121,7 @@ impl RemoteConnector for Notion {
             SEARCH => {
                 only(&input, &["query"])?;
                 Ok(PreparedRead {
-                    tool: SEARCH,
+                    tool: SEARCH.into(),
                     target: "Notion pages".into(),
                     input: object(json!({
                         "query": required(&input, "query")?,
@@ -138,7 +138,7 @@ impl RemoteConnector for Notion {
                 only(&input, &[field])?;
                 let id = required_page(&input, field)?;
                 Ok(PreparedRead {
-                    tool,
+                    tool: tool.into(),
                     target: page_link(id),
                     input: object(json!({(field): id})),
                 })
@@ -255,7 +255,7 @@ impl RemoteConnector for Notion {
             return Err(error);
         }
         let body = payload(&result).ok_or_else(unexpected_read)?;
-        match call.tool {
+        match call.tool.as_ref() {
             SEARCH => project_search(&body),
             FETCH => project_page(call, &body),
             DATABASE => project_rows(&body),
@@ -356,8 +356,8 @@ fn tool((name, input): (&str, Value)) -> Option<ReadTool> {
     let info = notion_tool(name)?;
     Some(ReadTool {
         connector: PluginConnectorId::Notion.as_str().into(),
-        tool: info.name,
-        description: info.description,
+        tool: info.name.into(),
+        description: info.description.into(),
         input,
     })
 }
@@ -468,7 +468,7 @@ fn database(input: Input) -> Result<PreparedRead, ReadError> {
         };
     let id = scoped_id(raw.trim(), scheme).ok_or_else(invalid)?;
     Ok(PreparedRead {
-        tool: DATABASE,
+        tool: DATABASE.into(),
         target: format!("Notion database ({mode})"),
         input: object(json!({"mode":mode, (field):format!("{scheme}://{id}")})),
     })
@@ -590,7 +590,7 @@ fn update(input: Input) -> Result<PreparedChange, ReadError> {
     Ok(PreparedChange {
         action: UPDATE_ACTION.into(),
         comparison: Some(ComparisonSource {
-            tool: FETCH,
+            tool: FETCH.into(),
             input: object(json!({"id":id})),
         }),
         preview: None,

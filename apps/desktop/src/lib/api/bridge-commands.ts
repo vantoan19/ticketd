@@ -375,7 +375,6 @@ export type BridgeCommand =
   | "list_boards"
   | "list_connector_tool_settings"
   | "list_evidence"
-  | "list_linear_source_sign_ins"
   | "list_note_tags"
   | "list_plans"
   | "list_plugin_connectors"

@@ -64,9 +64,6 @@ export function PluginsPage({
   const [detailId, setDetailId] = useState<PluginConnector["id"] | null>(
     initialLinear ? "linear" : null,
   );
-  const [linearSources, setLinearSources] = useState<
-    Awaited<ReturnType<typeof pluginsClient.linearSourceSignIns>>
-  >([]);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const dialogOpener = useRef<HTMLButtonElement>(null);
   const directoryOpener = useRef<RowAction | null>(null);
@@ -82,12 +79,6 @@ export function PluginsPage({
           setDirectory({ failure: describeFailure(reason, "load connectors") });
       },
     );
-    void pluginsClient.linearSourceSignIns().then(
-      (sources) => {
-        if (current) setLinearSources(sources);
-      },
-      () => undefined,
-    );
     return () => {
       current = false;
     };
@@ -96,6 +87,9 @@ export function PluginsPage({
   const connectors =
     directory && "connectors" in directory ? directory.connectors : null;
   const detail = connectors?.find((connector) => connector.id === detailId);
+  const linearSources =
+    connectors?.find((connector) => connector.id === "linear")
+      ?.linear_sources ?? [];
 
   function openDialog(
     connector: PluginConnector,

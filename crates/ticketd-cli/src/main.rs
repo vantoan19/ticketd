@@ -77,6 +77,12 @@ enum CliCommand {
 
 #[derive(Subcommand)]
 enum PluginCommand {
+    /// Open the Add plugin dialog in ticketd
+    Add {
+        /// Folder containing plugin.json and mcp.json
+        #[arg(value_name = "FOLDER")]
+        folder: PathBuf,
+    },
     /// Report what an Agent Plugins folder declares without running it
     Check {
         /// Folder containing plugin.json and mcp.json
@@ -2910,6 +2916,23 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         .unwrap_or_else(|error| error.exit());
     let command = match args.command {
         CliCommand::Skills { command } => return skills::run(command, output),
+        CliCommand::Plugin {
+            command: PluginCommand::Add { folder },
+        } => {
+            if origin.automation_run_id.is_some() {
+                return Err(
+                    "An Automation cannot open Add plugin. Add the folder yourself in ticketd."
+                        .into(),
+                );
+            }
+            let workspace = ticketd_core::default_workspace_path()?;
+            ticketd_core::terminal_ipc::request_plugin_folder(
+                &workspace,
+                std::path::absolute(folder)?,
+            )?;
+            writeln!(output, "Opened Add plugin in ticketd.")?;
+            return Ok(());
+        }
         CliCommand::Plugin {
             command: PluginCommand::Check { folder },
         } => {

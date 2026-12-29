@@ -108,6 +108,7 @@ async fn advice_commands_belong_to_the_authenticated_chat() {
                 directory.path().join("extensions"),
             )),
             pending: Arc::default(),
+            open_plugin: Arc::new(|_| Err("No plugin dialog.".into())),
             notify: Arc::new(|_| false),
         },
         Arc::new(move |proof, claims| callers.admit_caller(proof, claims)),

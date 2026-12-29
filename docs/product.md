@@ -93,7 +93,15 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
   how Agents can use its tools. GitHub displays its existing `gh` sign-in.
   ticketd checks a pasted Linear key with the service before saving it. A
   refused check leaves the current sign-in intact.
-- **Browser sign-in:** Notion and Jira with Confluence connect through the system browser. Linear
+- **Linear tickets and tools:** In Settings › Plugins, choose a saved Linear
+  ticket source and select **Let agents use it** to share its API key. ticketd
+  verifies the account, workspace, and available tools first. Each connection
+  can be removed independently. Linear browser sign-in serves agent tools.
+  Agents start with permission to read issues, comments, projects and teams.
+  Creating an issue, changing its title, description or state, and adding an
+  issue comment ask by default.
+- **Browser sign-in:** Notion and Jira with Confluence connect through the system
+  browser. Linear
   also offers browser sign-in. ticketd discovers and displays the sign-in
   host before opening the page. You can open it again or cancel while
   ticketd waits. It saves the browser sign-in after checking the tools
@@ -184,6 +192,8 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
 
 ### Plugin folders
 
+- **Folder approval.** Drop or choose an Agent Plugins folder in Settings → Plugins, or run `ticketd plugin add FOLDER` to open the same review. Review the publisher, server address, declared tools and skipped entries before adding the folder. Adding keeps an approved copy on this computer. Nothing contacts an online server until you select **Connect**. Online servers run no code from the folder on this computer.
+- **Tools from a folder.** The connector names the plugin it came from and uses the same permissions and history as built-in connectors. After you connect, ticketd checks the server’s tool list. A folder declaration describes what a tool does, or ticketd uses the server’s hints. A server can rule out reading, an unclassified tool counts as a change and an explicit delete always asks.
 - **Static check.** `ticketd plugin check FOLDER` reads an Agent Plugins 1.1.0 folder with the desktop closed or open. It reports usable servers and their declared hosts, sign-in fields, tools and ticket source. It reads local name registrations to catch conflicts with built-in connectors, ticket sources and other plugins. It runs without opening or migrating the Workspace, installing the folder, starting programs or contacting services.
 - **Partial results.** The check names unusable entries and keeps usable siblings. It names skipped skills, hooks and links that lead out of the folder. The `dev.ticketd` declarations are optional. A folder with a compatible server can pass using only the standard fields.
 

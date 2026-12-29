@@ -52,6 +52,7 @@ mod perf_agent;
 mod plan_commands;
 mod plan_record_commands;
 mod plugin_connector_commands;
+mod plugin_folder_commands;
 mod project_commands;
 mod project_field_commands;
 mod project_status_commands;
@@ -692,6 +693,7 @@ pub fn run() -> Result<(), tauri::Error> {
         .manage(pull_request_refresh::ForegroundTicket::default())
         .manage(github_commands::GithubSignIns::default())
         .manage(plugin_connector_commands::BrowserConnectorOperations::default())
+        .manage(plugin_folder_commands::PluginFolderOperations::default())
         .manage(github_commands::GithubReadinessChecks::default())
         .manage(sync_commands::SyncHost {
             scheduler: std::sync::Arc::clone(&sync),
@@ -798,6 +800,19 @@ pub fn run() -> Result<(), tauri::Error> {
                 terminal_registry.open_workspace_fn(),
                 connector_recovery.is_ok(),
             );
+            tauri::Manager::manage(
+                app,
+                plugin_folder_commands::FolderChanges(connector_recovery.is_ok()),
+            );
+            if plugin_folder_commands::register_approved(
+                &connectors,
+                &sources.plugins(),
+                connector_recovery.is_ok(),
+            )
+            .is_err()
+            {
+                tracing::warn!("could not register approved plugin connectors");
+            }
             if let Err(error) = connector_recovery {
                 tracing::warn!(
                     error_kind = error.kind().code(),

@@ -30,8 +30,8 @@ impl ReadServer for SlowService {
     fn tools(&self) -> Vec<ReadTool> {
         vec![ReadTool {
             connector: "fixture".into(),
-            tool: "read_note",
-            description: "Read one synthetic note",
+            tool: "read_note".into(),
+            description: "Read one synthetic note".into(),
             input: json!({"type": "object", "properties": {"id": {"type": "string"}}}),
         }]
     }
@@ -39,7 +39,7 @@ impl ReadServer for SlowService {
     fn prepare(&self, _: &str, input: Map<String, Value>) -> Result<PreparedRead, ReadError> {
         assert_eq!(input["id"], "/notes/42");
         Ok(PreparedRead {
-            tool: "read_note",
+            tool: "read_note".into(),
             target: "Release note".into(),
             input,
         })

@@ -572,7 +572,7 @@ async fn start_cached(
         && running.binding.values == program_launch::values(&running.fields, given)
         && !running.program.0.wire.crashed.load(Ordering::Acquire)
         && running.program.0.wire.alive()
-        && registry.program_approval_current(&key.plugin, &revision, running.program.0.generation)
+        && registry.program_generation_current(&key.plugin, &revision, running.program.0.generation)
     {
         drop(Activity::begin(&running.program.0));
         return Ok(running.program.clone());
@@ -805,7 +805,7 @@ async fn connect(
     let wire = Arc::new(Wire::new(
         child,
         Box::new(move || {
-            approval_registry.program_approval_current(
+            approval_registry.program_generation_current(
                 &approved_plugin,
                 &approved_revision,
                 generation,
@@ -846,7 +846,7 @@ struct ApprovedRun {
 impl ApprovedRun {
     fn current(&self) -> bool {
         self.registry
-            .program_approval_current(&self.plugin, &self.revision, self.generation)
+            .program_generation_current(&self.plugin, &self.revision, self.generation)
     }
 
     fn cache_tools(&self, tools: &[Tool]) {

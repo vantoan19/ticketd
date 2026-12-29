@@ -25,8 +25,17 @@ pub struct ServerEntry {
     pub tools: std::collections::BTreeMap<String, Tool>,
     pub tickets: Option<Tickets>,
     pub address: Option<String>,
+    pub program: Option<ProgramPreview>,
     #[serde(skip)]
     pub(super) descriptor: super::ServerDescriptor,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ProgramPreview {
+    pub command: String,
+    pub args: Vec<String>,
+    pub cwd: Option<String>,
+    pub downloads_code: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -299,6 +308,7 @@ fn builtin(name: &str) -> bool {
         name.trim().to_ascii_lowercase().as_str(),
         "ticketd"
             | "github"
+            | "development"
             | "notion"
             | "linear"
             | "atlassian"

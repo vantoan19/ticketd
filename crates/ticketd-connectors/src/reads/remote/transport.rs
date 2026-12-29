@@ -34,6 +34,7 @@ pub(in crate::reads) struct GuardedClient {
     pub credentials: Arc<ConnectorCredentials>,
     pub inventory_changed: Arc<AtomicBool>,
     pub write: Option<Arc<WriteDispatch>>,
+    pub adapter: Arc<dyn super::RemoteConnector>,
 }
 
 impl GuardedClient {
@@ -81,8 +82,12 @@ impl GuardedClient {
                 && let Some(write) = &self.write
             {
                 if call.name == write.tool {
-                    return write
-                        .start(call, &self.inventory_changed, || request.as_mut().poll(cx));
+                    return write.start(call, &self.inventory_changed, || {
+                        let mut result = None;
+                        self.adapter
+                            .while_approved(&mut || result = Some(request.as_mut().poll(cx)));
+                        result
+                    });
                 }
                 if !write.consume_status(call) {
                     return Poll::Ready(Err(std::io::Error::other(changed_tool()).into()));
@@ -95,7 +100,10 @@ impl GuardedClient {
                     return Err(changed_tool());
                 }
                 self.credentials.check_current().map_err(credential_error)?;
-                Ok(request.as_mut().poll(cx))
+                let mut result = None;
+                self.adapter
+                    .while_approved(&mut || result = Some(request.as_mut().poll(cx)));
+                result.ok_or_else(changed_tool)
             }) {
                 Ok(Ok(result)) => result,
                 Ok(Err(error)) | Err(error) => {
@@ -257,7 +265,7 @@ pub(in crate::reads) type FirstEffect =
     Box<dyn FnOnce(&mut dyn FnMut()) -> Result<(), ReadError> + Send>;
 
 pub(in crate::reads) struct WriteDispatch {
-    tool: &'static str,
+    tool: String,
     input: Input,
     first_effect: Mutex<DispatchState>,
     status: Mutex<Option<(&'static str, Input)>>,
@@ -270,9 +278,9 @@ enum DispatchState {
 }
 
 impl WriteDispatch {
-    pub fn new(tool: &'static str, input: Input, effect: FirstEffect) -> Self {
+    pub fn new(tool: &str, input: Input, effect: FirstEffect) -> Self {
         Self {
-            tool,
+            tool: tool.to_owned(),
             input,
             first_effect: Mutex::new(DispatchState::Waiting(effect)),
             status: Mutex::new(None),
@@ -283,7 +291,7 @@ impl WriteDispatch {
         &self,
         call: &rmcp::model::CallToolRequestParams,
         inventory_changed: &AtomicBool,
-        poll: impl FnOnce() -> Poll<Result<T, HttpError>>,
+        poll: impl FnOnce() -> Option<Poll<Result<T, HttpError>>>,
     ) -> Poll<Result<T, HttpError>> {
         let mut state = self
             .first_effect
@@ -314,7 +322,7 @@ impl WriteDispatch {
             if !inventory_changed.load(Ordering::Acquire)
                 && let Some(poll) = poll.take()
             {
-                result = Some(poll());
+                result = poll();
             }
         });
         if let Some(result) = result {
