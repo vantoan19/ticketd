@@ -988,3 +988,39 @@ fn a_backup_from_before_a_project_had_statuses_and_fields_takes_the_shared_ones(
     let desk = devices.workspaces[0].show_ticket(&reference).unwrap();
     assert_eq!(desk.fields[0].value, 10);
 }
+
+#[test]
+fn a_custom_review_status_keeps_the_same_cycle_on_both_desktops() {
+    let mut two = two();
+    two.add(0, "Proofing", Status::InReview);
+    let ticket = two.ticket(0, "Review the reel");
+    two.devices.workspaces[0].act_from_command_line().unwrap();
+    two.change(
+        0,
+        &ticket,
+        TicketPatch {
+            status: Some(Status::InReview),
+            ..Default::default()
+        },
+    );
+    two.settle(FIRST);
+    let cycle_id = |desk: &Workspace| {
+        desk.inbox_attention()
+            .unwrap()
+            .entries
+            .into_iter()
+            .find(|entry| entry.reference == ticket && entry.review_cycle.is_some())
+            .unwrap()
+            .review_cycle
+            .unwrap()
+            .id
+    };
+    let before = cycle_id(&two.devices.workspaces[0]);
+    assert_eq!(cycle_id(&two.devices.workspaces[1]), before);
+    two.change(0, &ticket, named("Proofing"));
+    two.settle(FIRST);
+    two.assert_same(&[(&ticket, is(Status::InReview, "Proofing"))]);
+    for desk in &two.devices.workspaces {
+        assert_eq!(cycle_id(desk), before);
+    }
+}

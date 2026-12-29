@@ -273,10 +273,30 @@ pub(super) fn set_read(connection: &Connection, id: i64, read: bool) -> Result<(
     Ok(())
 }
 
+enum ReviewDecision {
+    Open,
+    Dismissed,
+    Deferred(NaiveDate),
+}
+
+impl ReviewDecision {
+    fn fields(self) -> (bool, Option<String>) {
+        match self {
+            Self::Open => (false, None),
+            Self::Dismissed => (true, None),
+            Self::Deferred(day) => (false, Some(day.to_string())),
+        }
+    }
+}
+
 impl Workspace {
     /// Dismiss or restore the named review cycles. A changed cycle is never affected.
     pub fn set_reviews_dismissed(&mut self, ids: &[String], dismissed: bool) -> Result<(), Error> {
-        self.set_review_decisions(ids, dismissed, None, None)
+        if dismissed {
+            self.set_review_decisions(ids, ReviewDecision::Dismissed, None)
+        } else {
+            self.set_review_decisions(ids, ReviewDecision::Open, Some(ReviewDecision::Dismissed))
+        }
     }
 
     /// Hide a review from Today until the supplied date. It stays in the Inbox.
@@ -285,7 +305,11 @@ impl Workspace {
         ids: &[String],
         until: Option<NaiveDate>,
     ) -> Result<(), Error> {
-        self.set_review_decisions(ids, false, until, None)
+        self.set_review_decisions(
+            ids,
+            until.map_or(ReviewDecision::Open, ReviewDecision::Deferred),
+            None,
+        )
     }
 
     /// Take back a deferral only if the same cycle is still deferred to that date.
@@ -294,15 +318,18 @@ impl Workspace {
         ids: &[String],
         expected: NaiveDate,
     ) -> Result<(), Error> {
-        self.set_review_decisions(ids, false, None, Some(expected))
+        self.set_review_decisions(
+            ids,
+            ReviewDecision::Open,
+            Some(ReviewDecision::Deferred(expected)),
+        )
     }
 
     fn set_review_decisions(
         &mut self,
         ids: &[String],
-        dismissed: bool,
-        until: Option<NaiveDate>,
-        expected: Option<NaiveDate>,
+        decision: ReviewDecision,
+        expected: Option<ReviewDecision>,
     ) -> Result<(), Error> {
         if ids.is_empty() || ids.len() > 100 || ids.iter().any(|id| id.len() > 100) {
             return Err(Error::InvalidBatch(
@@ -314,17 +341,26 @@ impl Workspace {
                 "INSERT INTO inbox_review_decisions(id, dismissed, changed_at, deferred_until)
                  SELECT {ID}, ?2, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?3 {CURRENT} AND {ID} = ?1
                    AND (?4 IS NULL OR EXISTS (SELECT 1 FROM inbox_review_decisions
-                       WHERE id = ?1 AND dismissed = 0 AND deferred_until = ?4))
+                       WHERE id = ?1 AND dismissed = ?4 AND deferred_until IS ?5))
                  ON CONFLICT(id) DO UPDATE SET dismissed = excluded.dismissed,
                    changed_at = excluded.changed_at, deferred_until = excluded.deferred_until
                  WHERE inbox_review_decisions.dismissed IS NOT excluded.dismissed
                     OR inbox_review_decisions.deferred_until IS NOT excluded.deferred_until"
             ))?;
-            let until = until.map(|day| day.to_string());
-            let expected = expected.map(|day| day.to_string());
+            let (dismissed, until) = decision.fields();
+            let (expected_dismissed, expected_until) = expected.map_or((None, None), |decision| {
+                let (dismissed, until) = decision.fields();
+                (Some(dismissed), until)
+            });
             for id in ids.iter().collect::<std::collections::BTreeSet<_>>() {
-                let changed = stmt.execute(params![id, dismissed, until, expected])?;
-                if expected.is_some() && changed == 0 {
+                let changed = stmt.execute(params![
+                    id,
+                    dismissed,
+                    until,
+                    expected_dismissed,
+                    expected_until
+                ])?;
+                if expected_dismissed.is_some() && changed == 0 {
                     return Err(Error::TodayUndoChanged);
                 }
             }
