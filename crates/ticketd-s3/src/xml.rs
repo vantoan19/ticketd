@@ -9,60 +9,79 @@ pub(crate) struct ErrorBody {
     pub message: String,
 }
 
-/// What the elements of an answer say, in document order.
-enum Item {
-    Open(String),
-    Close(String),
-    /// `(parent, name, text)` of an element that holds text.
-    Text(String, String, String),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::enum_variant_names)]
+enum Tag {
+    None,
+    Error,
+    Code,
+    Message,
+    VersioningConfiguration,
+    Status,
+    ListVersionsResult,
+    Version,
+    DeleteMarker,
+    Key,
+    VersionId,
+    LastModified,
+    ETag,
+    Size,
+    IsTruncated,
+    NextKeyMarker,
+    NextVersionIdMarker,
+    ListBucketResult,
+    CommonPrefixes,
+    Prefix,
+    NextContinuationToken,
+    InitiateMultipartUploadResult,
+    UploadId,
+    ListMultipartUploadsResult,
+    Upload,
+    NextUploadIdMarker,
+    ListPartsResult,
+    Part,
+    PartNumber,
+    ChecksumSHA256,
+    NextPartNumberMarker,
+    Other,
 }
 
-fn items(xml: &[u8]) -> Option<Vec<Item>> {
-    let text = std::str::from_utf8(xml).ok()?;
-    let mut reader = Reader::from_str(text);
-    let mut path: Vec<String> = Vec::new();
-    let mut out = Vec::new();
-    let mut content = String::new();
-    loop {
-        match reader.read_event().ok()? {
-            Event::Start(start) => {
-                let name = start.local_name().as_ref().to_owned();
-                out.push(Item::Open(name.clone()));
-                path.push(name);
-                content.clear();
-            }
-            Event::Text(text) => content.push_str(&text.xml10_content()),
-            Event::GeneralRef(reference) => match reference.resolve_char_ref().ok()? {
-                Some(character) => content.push(character),
-                None => content.push_str(entity(&reference)?),
-            },
-            Event::End(_) => {
-                let name = path.pop()?;
-                // Whitespace between child elements is layout, not a value.
-                if !content.trim().is_empty() {
-                    let parent = path.last().cloned().unwrap_or_default();
-                    out.push(Item::Text(parent, name.clone(), content.clone()));
-                }
-                content.clear();
-                out.push(Item::Close(name));
-            }
-            Event::Empty(empty) => {
-                let name = empty.local_name().as_ref().to_owned();
-                out.push(Item::Open(name.clone()));
-                out.push(Item::Close(name));
-            }
-            Event::Eof => break,
-            _ => {}
+impl Tag {
+    fn from_bytes(bytes: &[u8]) -> Self {
+        match bytes {
+            b"Error" => Self::Error,
+            b"Code" => Self::Code,
+            b"Message" => Self::Message,
+            b"VersioningConfiguration" => Self::VersioningConfiguration,
+            b"Status" => Self::Status,
+            b"ListVersionsResult" => Self::ListVersionsResult,
+            b"Version" => Self::Version,
+            b"DeleteMarker" => Self::DeleteMarker,
+            b"Key" => Self::Key,
+            b"VersionId" => Self::VersionId,
+            b"LastModified" => Self::LastModified,
+            b"ETag" => Self::ETag,
+            b"Size" => Self::Size,
+            b"IsTruncated" => Self::IsTruncated,
+            b"NextKeyMarker" => Self::NextKeyMarker,
+            b"NextVersionIdMarker" => Self::NextVersionIdMarker,
+            b"ListBucketResult" => Self::ListBucketResult,
+            b"CommonPrefixes" => Self::CommonPrefixes,
+            b"Prefix" => Self::Prefix,
+            b"NextContinuationToken" => Self::NextContinuationToken,
+            b"InitiateMultipartUploadResult" => Self::InitiateMultipartUploadResult,
+            b"UploadId" => Self::UploadId,
+            b"ListMultipartUploadsResult" => Self::ListMultipartUploadsResult,
+            b"Upload" => Self::Upload,
+            b"NextUploadIdMarker" => Self::NextUploadIdMarker,
+            b"ListPartsResult" => Self::ListPartsResult,
+            b"Part" => Self::Part,
+            b"PartNumber" => Self::PartNumber,
+            b"ChecksumSHA256" => Self::ChecksumSHA256,
+            b"NextPartNumberMarker" => Self::NextPartNumberMarker,
+            _ => Self::Other,
         }
     }
-    path.is_empty().then_some(out)
-}
-
-/// [`items`] of an answer whose root element is `root`. An HTTP 200 from a proxy or a captive
-/// page is well-formed too, and must not read as an empty listing.
-fn rooted(xml: &[u8], root: &str) -> Option<Vec<Item>> {
-    let found = items(xml)?;
-    matches!(found.first(), Some(Item::Open(name)) if name == root).then_some(found)
 }
 
 /// The five entities XML predefines; character references are resolved by the reader.
@@ -77,41 +96,109 @@ fn entity(name: &str) -> Option<&'static str> {
     })
 }
 
+enum WalkEvent<'a> {
+    Open(Tag),
+    Text(Tag, Tag, &'a mut String),
+    Close(Tag),
+}
+
+/// Single-pass XML walk reusing one text buffer and matching `&[u8]` tag names without
+/// allocating an intermediate event vector.
+fn walk(
+    xml: &[u8],
+    expected_root: Option<Tag>,
+    mut on_event: impl FnMut(WalkEvent<'_>) -> Option<()>,
+) -> Option<()> {
+    let text = std::str::from_utf8(xml).ok()?;
+    let mut reader = Reader::from_str(text);
+    let mut path: Vec<Tag> = Vec::with_capacity(8);
+    let mut content = String::new();
+    let mut saw_root = false;
+    loop {
+        match reader.read_event().ok()? {
+            Event::Start(start) => {
+                let tag = Tag::from_bytes(start.local_name().as_ref().as_bytes());
+                if !saw_root {
+                    if expected_root.is_some_and(|expected| expected != tag) {
+                        return None;
+                    }
+                    saw_root = true;
+                }
+                on_event(WalkEvent::Open(tag))?;
+                path.push(tag);
+                content.clear();
+            }
+            Event::Text(text) => content.push_str(&text.xml10_content()),
+            Event::GeneralRef(reference) => match reference.resolve_char_ref().ok()? {
+                Some(character) => content.push(character),
+                None => content.push_str(entity(&reference)?),
+            },
+            Event::End(_) => {
+                let tag = path.pop()?;
+                let parent = path.last().copied().unwrap_or(Tag::None);
+                // Whitespace between child elements is layout, not a value.
+                if !content.trim().is_empty() {
+                    on_event(WalkEvent::Text(parent, tag, &mut content))?;
+                }
+                content.clear();
+                on_event(WalkEvent::Close(tag))?;
+            }
+            Event::Empty(empty) => {
+                let tag = Tag::from_bytes(empty.local_name().as_ref().as_bytes());
+                if !saw_root {
+                    if expected_root.is_some_and(|expected| expected != tag) {
+                        return None;
+                    }
+                    saw_root = true;
+                }
+                on_event(WalkEvent::Open(tag))?;
+                on_event(WalkEvent::Close(tag))?;
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    if expected_root.is_some() && !saw_root {
+        return None;
+    }
+    path.is_empty().then_some(())
+}
+
 pub(crate) fn error_body(xml: &[u8]) -> Option<ErrorBody> {
     let mut error = ErrorBody::default();
     let mut seen = false;
-    for item in items(xml)? {
-        if let Item::Text(parent, name, text) = item
-            && parent == "Error"
-        {
+    walk(xml, None, |event| {
+        if let WalkEvent::Text(Tag::Error, tag, text) = event {
             seen = true;
-            match name.as_str() {
-                "Code" => error.code = text,
-                "Message" => error.message = text,
+            match tag {
+                Tag::Code => error.code = std::mem::take(text),
+                Tag::Message => error.message = std::mem::take(text),
                 _ => {}
             }
         }
-    }
+        Some(())
+    })?;
     seen.then_some(error)
 }
 
 /// GetBucketVersioning: `Some("Enabled")` or `Some("Suspended")`, or `None` for a bucket that
 /// never had Versioning. The outer `None` is an answer that is not a versioning configuration.
 pub(crate) fn versioning_status(xml: &[u8]) -> Option<Option<String>> {
-    let items = items(xml)?;
-    items
-        .iter()
-        .any(|item| matches!(item, Item::Open(name) if name == "VersioningConfiguration"))
-        .then(|| {
-            items.into_iter().find_map(|item| match item {
-                Item::Text(parent, name, text)
-                    if parent == "VersioningConfiguration" && name == "Status" =>
-                {
-                    Some(text)
-                }
-                _ => None,
-            })
-        })
+    let mut saw_config = false;
+    let mut status = None;
+    walk(xml, None, |event| {
+        match event {
+            WalkEvent::Open(Tag::VersioningConfiguration) => saw_config = true,
+            WalkEvent::Text(Tag::VersioningConfiguration, Tag::Status, text)
+                if status.is_none() =>
+            {
+                status = Some(std::mem::take(text));
+            }
+            _ => {}
+        }
+        Some(())
+    })?;
+    saw_config.then_some(status)
 }
 
 /// One entry of ListObjectVersions, in the order S3 listed it.
@@ -157,17 +244,36 @@ pub(crate) fn versions_page(xml: &[u8]) -> Option<VersionsPage> {
     }
     let mut page = VersionsPage::default();
     let mut open: Option<Draft> = None;
-    for item in rooted(xml, "ListVersionsResult")? {
-        match item {
-            Item::Open(name) if name == "Version" || name == "DeleteMarker" => {
-                open = Some(Draft::default());
+    walk(xml, Some(Tag::ListVersionsResult), |event| {
+        match event {
+            WalkEvent::Open(Tag::Version | Tag::DeleteMarker) => open = Some(Draft::default()),
+            WalkEvent::Text(Tag::Version | Tag::DeleteMarker, field, text) => {
+                if let Some(draft) = open.as_mut() {
+                    match field {
+                        Tag::Key => draft.key = std::mem::take(text),
+                        Tag::VersionId => draft.version_id = std::mem::take(text),
+                        Tag::LastModified => draft.modified = std::mem::take(text),
+                        Tag::ETag => draft.etag = std::mem::take(text),
+                        Tag::Size => draft.size = Some(text.parse().ok()?),
+                        _ => {}
+                    }
+                }
             }
-            Item::Close(name) if name == "Version" || name == "DeleteMarker" => {
+            WalkEvent::Text(Tag::ListVersionsResult, Tag::IsTruncated, text) => {
+                page.truncated = text == "true";
+            }
+            WalkEvent::Text(Tag::ListVersionsResult, Tag::NextKeyMarker, text) => {
+                page.next_key_marker = Some(std::mem::take(text));
+            }
+            WalkEvent::Text(Tag::ListVersionsResult, Tag::NextVersionIdMarker, text) => {
+                page.next_version_marker = Some(std::mem::take(text));
+            }
+            WalkEvent::Close(tag @ (Tag::Version | Tag::DeleteMarker)) => {
                 let draft = open.take()?;
                 if draft.key.is_empty() || draft.version_id.is_empty() {
                     return None;
                 }
-                let content = if name == "Version" {
+                let content = if tag == Tag::Version {
                     Some(Content {
                         etag: draft.etag,
                         size: draft.size?,
@@ -182,29 +288,10 @@ pub(crate) fn versions_page(xml: &[u8]) -> Option<VersionsPage> {
                     content,
                 });
             }
-            Item::Text(parent, name, text) => match (parent.as_str(), name.as_str()) {
-                ("Version" | "DeleteMarker", field) => {
-                    if let Some(draft) = open.as_mut() {
-                        match field {
-                            "Key" => draft.key = text,
-                            "VersionId" => draft.version_id = text,
-                            "LastModified" => draft.modified = text,
-                            "ETag" => draft.etag = text,
-                            "Size" => draft.size = Some(text.parse().ok()?),
-                            _ => {}
-                        }
-                    }
-                }
-                ("ListVersionsResult", "IsTruncated") => page.truncated = text == "true",
-                ("ListVersionsResult", "NextKeyMarker") => page.next_key_marker = Some(text),
-                ("ListVersionsResult", "NextVersionIdMarker") => {
-                    page.next_version_marker = Some(text);
-                }
-                _ => {}
-            },
             _ => {}
         }
-    }
+        Some(())
+    })?;
     if page.truncated && page.next_key_marker.is_none() {
         return None;
     }
@@ -221,16 +308,19 @@ pub(crate) struct PrefixesPage {
 pub(crate) fn prefixes_page(xml: &[u8]) -> Option<PrefixesPage> {
     let mut page = PrefixesPage::default();
     let mut truncated = false;
-    for item in rooted(xml, "ListBucketResult")? {
-        if let Item::Text(parent, name, text) = item {
-            match (parent.as_str(), name.as_str()) {
-                ("CommonPrefixes", "Prefix") => page.prefixes.push(text),
-                ("ListBucketResult", "IsTruncated") => truncated = text == "true",
-                ("ListBucketResult", "NextContinuationToken") => page.next_token = Some(text),
+    walk(xml, Some(Tag::ListBucketResult), |event| {
+        if let WalkEvent::Text(parent, tag, text) = event {
+            match (parent, tag) {
+                (Tag::CommonPrefixes, Tag::Prefix) => page.prefixes.push(std::mem::take(text)),
+                (Tag::ListBucketResult, Tag::IsTruncated) => truncated = text == "true",
+                (Tag::ListBucketResult, Tag::NextContinuationToken) => {
+                    page.next_token = Some(std::mem::take(text));
+                }
                 _ => {}
             }
         }
-    }
+        Some(())
+    })?;
     if truncated && page.next_token.is_none() {
         return None;
     }
@@ -242,14 +332,16 @@ pub(crate) fn prefixes_page(xml: &[u8]) -> Option<PrefixesPage> {
 
 /// The id InitiateMultipartUpload answers with.
 pub(crate) fn created_upload(xml: &[u8]) -> Option<String> {
-    items(xml)?.into_iter().find_map(|item| match item {
-        Item::Text(parent, name, text)
-            if parent == "InitiateMultipartUploadResult" && name == "UploadId" =>
+    let mut upload_id = None;
+    walk(xml, None, |event| {
+        if let WalkEvent::Text(Tag::InitiateMultipartUploadResult, Tag::UploadId, text) = event
+            && upload_id.is_none()
         {
-            Some(text)
+            upload_id = Some(std::mem::take(text));
         }
-        _ => None,
-    })
+        Some(())
+    })?;
+    upload_id
 }
 
 /// One page of ListMultipartUploads: the uploads begun and not yet completed or aborted.
@@ -265,31 +357,33 @@ pub(crate) struct UploadsPage {
 pub(crate) fn uploads_page(xml: &[u8]) -> Option<UploadsPage> {
     let mut page = UploadsPage::default();
     let mut open: Option<(String, String)> = None;
-    for item in rooted(xml, "ListMultipartUploadsResult")? {
-        match item {
-            Item::Open(name) if name == "Upload" => open = Some(Default::default()),
-            Item::Close(name) if name == "Upload" => {
+    walk(xml, Some(Tag::ListMultipartUploadsResult), |event| {
+        match event {
+            WalkEvent::Open(Tag::Upload) => open = Some(Default::default()),
+            WalkEvent::Text(Tag::Upload, Tag::Key, text) => open.as_mut()?.0 = std::mem::take(text),
+            WalkEvent::Text(Tag::Upload, Tag::UploadId, text) => {
+                open.as_mut()?.1 = std::mem::take(text);
+            }
+            WalkEvent::Text(Tag::ListMultipartUploadsResult, Tag::IsTruncated, text) => {
+                page.truncated = text == "true";
+            }
+            WalkEvent::Text(Tag::ListMultipartUploadsResult, Tag::NextKeyMarker, text) => {
+                page.next_key_marker = Some(std::mem::take(text));
+            }
+            WalkEvent::Text(Tag::ListMultipartUploadsResult, Tag::NextUploadIdMarker, text) => {
+                page.next_upload_marker = Some(std::mem::take(text));
+            }
+            WalkEvent::Close(Tag::Upload) => {
                 let (key, id) = open.take()?;
                 if key.is_empty() || id.is_empty() {
                     return None;
                 }
                 page.uploads.push((key, id));
             }
-            Item::Text(parent, name, text) => match (parent.as_str(), name.as_str()) {
-                ("Upload", "Key") => open.as_mut()?.0 = text,
-                ("Upload", "UploadId") => open.as_mut()?.1 = text,
-                ("ListMultipartUploadsResult", "IsTruncated") => page.truncated = text == "true",
-                ("ListMultipartUploadsResult", "NextKeyMarker") => {
-                    page.next_key_marker = Some(text);
-                }
-                ("ListMultipartUploadsResult", "NextUploadIdMarker") => {
-                    page.next_upload_marker = Some(text);
-                }
-                _ => {}
-            },
             _ => {}
         }
-    }
+        Some(())
+    })?;
     if page.truncated && page.next_key_marker.is_none() {
         return None;
     }
@@ -323,10 +417,27 @@ pub(crate) fn parts_page(xml: &[u8]) -> Option<PartsPage> {
     }
     let mut page = PartsPage::default();
     let mut open: Option<Draft> = None;
-    for item in rooted(xml, "ListPartsResult")? {
-        match item {
-            Item::Open(name) if name == "Part" => open = Some(Draft::default()),
-            Item::Close(name) if name == "Part" => {
+    walk(xml, Some(Tag::ListPartsResult), |event| {
+        match event {
+            WalkEvent::Open(Tag::Part) => open = Some(Draft::default()),
+            WalkEvent::Text(Tag::Part, field, text) => {
+                if let Some(draft) = open.as_mut() {
+                    match field {
+                        Tag::PartNumber => draft.number = Some(text.parse().ok()?),
+                        Tag::Size => draft.size = Some(text.parse().ok()?),
+                        Tag::ETag => draft.etag = std::mem::take(text),
+                        Tag::ChecksumSHA256 => draft.checksum = Some(std::mem::take(text)),
+                        _ => {}
+                    }
+                }
+            }
+            WalkEvent::Text(Tag::ListPartsResult, Tag::IsTruncated, text) => {
+                page.truncated = text == "true";
+            }
+            WalkEvent::Text(Tag::ListPartsResult, Tag::NextPartNumberMarker, text) => {
+                page.next_marker = Some(std::mem::take(text));
+            }
+            WalkEvent::Close(Tag::Part) => {
                 let draft = open.take()?;
                 page.parts.push(ListedPart {
                     number: draft.number?,
@@ -335,25 +446,10 @@ pub(crate) fn parts_page(xml: &[u8]) -> Option<PartsPage> {
                     checksum: draft.checksum,
                 });
             }
-            Item::Text(parent, name, text) => match (parent.as_str(), name.as_str()) {
-                ("Part", field) => {
-                    if let Some(draft) = open.as_mut() {
-                        match field {
-                            "PartNumber" => draft.number = Some(text.parse().ok()?),
-                            "Size" => draft.size = Some(text.parse().ok()?),
-                            "ETag" => draft.etag = text,
-                            "ChecksumSHA256" => draft.checksum = Some(text),
-                            _ => {}
-                        }
-                    }
-                }
-                ("ListPartsResult", "IsTruncated") => page.truncated = text == "true",
-                ("ListPartsResult", "NextPartNumberMarker") => page.next_marker = Some(text),
-                _ => {}
-            },
             _ => {}
         }
-    }
+        Some(())
+    })?;
     if page.truncated && page.next_marker.is_none() {
         return None;
     }

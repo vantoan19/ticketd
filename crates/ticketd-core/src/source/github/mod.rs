@@ -822,23 +822,96 @@ impl Connector for GithubConnector {
                 }
             }
             "labels" => {
-                for repository in Self::repositories(config)
+                let repositories: Vec<String> = Self::repositories(config)
                     .into_iter()
                     .filter(|r| ValueFormat::OwnerName.is_valid(r))
                     .take(LABEL_REPOSITORIES)
-                {
-                    let url = format!(
-                        "{}/repos/{}/labels?per_page=100",
-                        self.api_url,
-                        encode_path(&repository)
-                    );
-                    let (page, _) = self.json(&url, &format!("repository {repository}"))?;
+                    .collect();
+                let pages: Vec<Value> = if repositories.len() <= 1 {
+                    repositories
+                        .iter()
+                        .map(|repository| {
+                            let url = format!(
+                                "{}/repos/{}/labels?per_page=100",
+                                self.api_url,
+                                encode_path(repository)
+                            );
+                            self.json(&url, &format!("repository {repository}"))
+                                .map(|(page, _)| page)
+                        })
+                        .collect::<Result<Vec<_>, _>>()?
+                } else {
+                    type LabelPageSlot = std::sync::Mutex<Option<Result<Value, SourceError>>>;
+                    let workers = repositories.len().min(4);
+                    let next = std::sync::atomic::AtomicUsize::new(0);
+                    let failed = std::sync::atomic::AtomicBool::new(false);
+                    let results: Vec<LabelPageSlot> = (0..repositories.len())
+                        .map(|_| std::sync::Mutex::new(None))
+                        .collect();
+                    let run_worker = || {
+                        loop {
+                            if failed.load(std::sync::atomic::Ordering::Acquire) {
+                                break;
+                            }
+                            let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(repository) = repositories.get(index) else {
+                                break;
+                            };
+                            let url = format!(
+                                "{}/repos/{}/labels?per_page=100",
+                                self.api_url,
+                                encode_path(repository)
+                            );
+                            let outcome = self
+                                .json(&url, &format!("repository {repository}"))
+                                .map(|(page, _)| page);
+                            if outcome.is_err() {
+                                failed.store(true, std::sync::atomic::Ordering::Release);
+                            }
+                            if let Ok(mut slot) = results[index].lock() {
+                                *slot = Some(outcome);
+                            }
+                        }
+                    };
+                    std::thread::scope(|scope| {
+                        let mut handles = Vec::with_capacity(workers.saturating_sub(1));
+                        for _ in 1..workers {
+                            handles.push(scope.spawn(run_worker));
+                        }
+                        run_worker();
+                        for handle in handles {
+                            if handle.join().is_err() {
+                                return Err(SourceError::Protocol(
+                                    "a GitHub label lookup worker stopped".into(),
+                                ));
+                            }
+                        }
+                        Ok::<_, SourceError>(())
+                    })?;
+                    let mut pages = Vec::with_capacity(repositories.len());
+                    for slot in results {
+                        let entry = slot
+                            .into_inner()
+                            .map_err(|_| {
+                                SourceError::Protocol("a GitHub label lookup worker stopped".into())
+                            })?
+                            .ok_or_else(|| {
+                                SourceError::Protocol(
+                                    "a GitHub label lookup did not complete".into(),
+                                )
+                            })?;
+                        pages.push(entry?);
+                    }
+                    pages
+                };
+                let mut seen_labels = std::collections::HashSet::new();
+                for page in pages {
                     for label in page.as_array().into_iter().flatten() {
                         let Some(name) = label.get("name").and_then(Value::as_str) else {
                             continue;
                         };
                         if name.to_lowercase().contains(&needle)
-                            && !options.iter().any(|o: &ChoiceOption| o.value == name)
+                            && seen_labels.insert(name.to_owned())
                         {
                             options.push(ChoiceOption {
                                 value: name.to_owned(),
@@ -987,11 +1060,13 @@ impl Connector for GithubConnector {
             self.api_url,
             encode_path(repository)
         );
+        let comments_url = format!("{base}/comments?per_page=100");
+        let events_url = format!("{base}/events?per_page=100");
         let mut conversation = Conversation::default();
-        for item in self.all_pages(&format!("{base}/comments?per_page=100"), &subject)? {
+        for item in self.all_pages(&comments_url, &subject)? {
             conversation.comments.push(translate_comment(&item)?);
         }
-        for item in self.all_pages(&format!("{base}/events?per_page=100"), &subject)? {
+        for item in self.all_pages(&events_url, &subject)? {
             if let Some(event) = translate_event(&item)? {
                 conversation.events.push(event);
             }

@@ -550,7 +550,21 @@ pub(super) fn selected_connection(
     provider: &str,
     part: &str,
 ) -> Result<Option<String>, Error> {
-    RefreshRoutes::new(connection).selected(ticket_id, provider, part)
+    if connection_removed_at(connection, ticket_id)?.is_some() {
+        return Ok(None);
+    }
+    let affinity: Option<String> = connection
+        .prepare_cached("SELECT connection_id FROM source_connection_tickets WHERE ticket_id = ?1")?
+        .query_row([ticket_id], |row| row.get(0))
+        .optional()?;
+    if uses_repository_routing(provider, affinity.as_deref())
+        && let Some(job) = github_integration::selected_job(connection, ticket_id, part)?
+    {
+        return Ok(Some(job));
+    }
+    let sources = configured_sources(connection)?;
+    let selected = select_connection(&sources, affinity.as_deref(), provider, part);
+    Ok(selected.map(|source| source.saved.id.clone()))
 }
 
 /// Saved settings are stable within a read snapshot or one batch after its
@@ -558,6 +572,8 @@ pub(super) fn selected_connection(
 pub(super) struct RefreshRoutes<'a> {
     pub(super) connection: &'a Connection,
     sources: Option<Vec<ConfiguredSource>>,
+    active_github_rules: Option<std::collections::HashSet<String>>,
+    removed_tickets: Option<std::collections::HashSet<String>>,
 }
 
 impl<'a> RefreshRoutes<'a> {
@@ -565,7 +581,42 @@ impl<'a> RefreshRoutes<'a> {
         Self {
             connection,
             sources: None,
+            active_github_rules: None,
+            removed_tickets: None,
         }
+    }
+
+    pub(super) fn is_removed(&mut self, ticket_id: &str) -> Result<bool, Error> {
+        let removed = match &self.removed_tickets {
+            Some(removed) => removed,
+            None => {
+                let mut statement = self
+                    .connection
+                    .prepare_cached("SELECT ticket_id FROM source_connection_removals")?;
+                let set = statement
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<Result<std::collections::HashSet<_>, _>>()?;
+                self.removed_tickets.insert(set)
+            }
+        };
+        Ok(removed.contains(ticket_id))
+    }
+
+    pub(super) fn clear_removed(&mut self, ticket_id: &str) {
+        if let Some(removed) = &mut self.removed_tickets {
+            removed.remove(ticket_id);
+        }
+    }
+
+    fn has_active_github_rule(&mut self, repository: &str) -> Result<bool, Error> {
+        let rules =
+            match &self.active_github_rules {
+                Some(rules) => rules,
+                None => self.active_github_rules.insert(
+                    github_integration::all_active_repository_rules(self.connection)?,
+                ),
+            };
+        Ok(rules.contains(repository))
     }
 
     pub(super) fn selected(
@@ -574,7 +625,7 @@ impl<'a> RefreshRoutes<'a> {
         provider: &str,
         part: &str,
     ) -> Result<Option<String>, Error> {
-        if connection_removed_at(self.connection, ticket_id)?.is_some() {
+        if self.is_removed(ticket_id)? {
             return Ok(None);
         }
         let affinity: Option<String> = self
@@ -584,16 +635,43 @@ impl<'a> RefreshRoutes<'a> {
             )?
             .query_row([ticket_id], |row| row.get(0))
             .optional()?;
-        if uses_repository_routing(provider, affinity.as_deref())
-            && let Some(job) = github_integration::selected_job(self.connection, ticket_id, part)?
-        {
-            return Ok(Some(job));
+        self.selected_for_known_affinity(ticket_id, affinity.as_deref(), provider, part)
+    }
+
+    pub(super) fn selected_with_affinity(
+        &mut self,
+        ticket_id: &str,
+        affinity: Option<&str>,
+        provider: &str,
+        part: &str,
+    ) -> Result<Option<String>, Error> {
+        if self.is_removed(ticket_id)? {
+            return Ok(None);
+        }
+        self.selected_for_known_affinity(ticket_id, affinity, provider, part)
+    }
+
+    fn selected_for_known_affinity(
+        &mut self,
+        ticket_id: &str,
+        affinity: Option<&str>,
+        provider: &str,
+        part: &str,
+    ) -> Result<Option<String>, Error> {
+        if uses_repository_routing(provider, affinity) {
+            let repository = repository_for_partition(part);
+            if self.has_active_github_rule(&repository)? {
+                return Ok(Some(GithubRefreshJob::Rule(&repository).id()));
+            }
+            if let Some(job) = github_integration::selected_bound_job(self.connection, ticket_id)? {
+                return Ok(Some(job));
+            }
         }
         let sources = match &mut self.sources {
             Some(sources) => sources,
             None => self.sources.insert(configured_sources(self.connection)?),
         };
-        let selected = select_connection(sources, affinity.as_deref(), provider, part);
+        let selected = select_connection(sources, affinity, provider, part);
         Ok(selected.map(|source| source.saved.id.clone()))
     }
 }

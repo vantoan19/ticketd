@@ -171,15 +171,14 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
          CREATE TABLE IF NOT EXISTS sync_capture (id INTEGER PRIMARY KEY CHECK (id = 1), applying INTEGER NOT NULL, marks INTEGER NOT NULL, origin TEXT);
          INSERT OR IGNORE INTO sync_capture (id, applying, marks) VALUES (1, 0, 0);",
     )?;
+    let existing: std::collections::HashSet<String> = connection
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
     for (table, kind, owner) in CAPTURED {
         // A table of a later format version gets its triggers when that version
         // runs this again.
-        let exists: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
-            [table],
-            |row| row.get(0),
-        )?;
-        if !exists {
+        if !existing.contains(table) {
             continue;
         }
         capture_table(connection, table, kind, owner)?;
@@ -198,23 +197,21 @@ pub(crate) fn capture_table(
     let kind = kind.as_str();
     // An upsert, not INSERT OR REPLACE: a conflict clause on the statement that
     // fired the trigger (INSERT OR IGNORE INTO ticket_tags) would override it.
-    let mark = |row: &str| mark(kind, row, owner);
+    let (old, new) = (mark(kind, "OLD", owner), mark(kind, "NEW", owner));
     // Delivering a due reminder is this device's inbox state, not a change to the reminder.
     let update = if table == "ticket_reminders" {
         "UPDATE OF due_at"
     } else {
         "UPDATE"
     };
-    for (name, event, marks) in [
-        ("insert", "INSERT", mark("NEW")),
-        ("update", update, mark("OLD") + &mark("NEW")),
-        ("delete", "DELETE", mark("OLD")),
-    ] {
-        connection.execute_batch(&format!(
-            "CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_{name} AFTER {event} ON \"{table}\"
-                 WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {marks} END;"
-        ))?;
-    }
+    connection.execute_batch(&format!(
+        "CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_insert AFTER INSERT ON \"{table}\"
+             WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {new} END;
+         CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_update AFTER {update} ON \"{table}\"
+             WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {old}{new} END;
+         CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_delete AFTER DELETE ON \"{table}\"
+             WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {old} END;"
+    ))?;
     Ok(())
 }
 

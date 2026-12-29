@@ -1228,26 +1228,45 @@ pub(super) fn active_repository_rules(
         .collect::<Result<_, _>>()?)
 }
 
+pub(super) fn all_active_repository_rules(
+    connection: &Connection,
+) -> Result<std::collections::HashSet<String>, Error> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT lower(r.repository) FROM github_repository_rules r WHERE {ACTIVE_RULE}"
+    ))?;
+    Ok(statement
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?)
+}
+
 pub(super) fn selected_job(
     connection: &Connection,
     ticket_id: &str,
     partition: &str,
 ) -> Result<Option<String>, Error> {
     let repository = repository_for_partition(partition);
-    let has_rule: bool = connection.query_row(
-        &format!("SELECT EXISTS(SELECT 1 FROM github_repository_rules r WHERE r.repository = ?1 AND {ACTIVE_RULE})"),
-        [&repository], |row| row.get(0),
-    )?;
+    let has_rule: bool = connection
+        .prepare_cached(&format!(
+            "SELECT EXISTS(SELECT 1 FROM github_repository_rules r WHERE r.repository = ?1 AND {ACTIVE_RULE})"
+        ))?
+        .query_row([&repository], |row| row.get(0))?;
     if has_rule {
         return Ok(Some(GithubRefreshJob::Rule(&repository).id()));
     }
-    let bindings: (Option<String>, Option<String>) = connection.query_row(
-        "SELECT b.repository, l.connection_id FROM external_identities i
-         LEFT JOIN github_ticket_bindings b USING(ticket_id)
-         LEFT JOIN github_legacy_ticket_bindings l USING(ticket_id) WHERE i.ticket_id = ?1",
-        [ticket_id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
+    selected_bound_job(connection, ticket_id)
+}
+
+pub(super) fn selected_bound_job(
+    connection: &Connection,
+    ticket_id: &str,
+) -> Result<Option<String>, Error> {
+    let bindings: (Option<String>, Option<String>) = connection
+        .prepare_cached(
+            "SELECT b.repository, l.connection_id FROM external_identities i
+             LEFT JOIN github_ticket_bindings b USING(ticket_id)
+             LEFT JOIN github_legacy_ticket_bindings l USING(ticket_id) WHERE i.ticket_id = ?1",
+        )?
+        .query_row([ticket_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
     Ok(tracked_job(bindings.0.as_deref(), bindings.1.as_deref()).map(GithubRefreshJob::id))
 }
 

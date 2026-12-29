@@ -802,15 +802,24 @@ pub(crate) fn upload_payloads(
     let removed = grouping::sync::removed_members(&workspace.connection, artifact_id)?;
     let held = removed.is_empty();
     wanted.extend(removed);
+    let mut seen = HashSet::new();
+    let mut missing = Vec::new();
     for member in wanted {
         // Another desktop lists an Artifact's members by the Files the manifest names.
         if !stored.published_files.contains(&member.file_id) {
             complete = false;
             continue;
         }
-        if stored.ids.contains(&member.payload_id) {
+        if stored.ids.contains(&member.payload_id) || !seen.insert(member.payload_id.clone()) {
             continue;
         }
+        missing.push(member);
+    }
+    enum UploadOutcome {
+        Uploaded,
+        MissingLocal,
+    }
+    let upload_one = |member: &ArtifactMember| -> Result<UploadOutcome, Error> {
         let path = root.join(artifacts::locator(
             &member.file_id,
             &member.payload_id,
@@ -820,32 +829,100 @@ pub(crate) fn upload_payloads(
             (digest(&mut file).ok()? == (member.sha256.clone(), member.size_bytes)).then_some(file)
         });
         let Some(mut source) = source else {
-            // Before it counts as missing, every raw file is listed, once a run.
-            if !stored.complete {
-                stored.add(&remote.list(folder)?);
-                stored.complete = true;
-            }
-            if stored.ids.contains(&member.payload_id) {
-                continue;
-            }
-            notify(
-                &workspace.connection,
-                &format!("artifact-payload:{artifact_id}:{}", member.payload_id),
-                &SyncNoticeKind::UnreadableFile {
-                    path: format!("artifacts/{}", member.filename),
-                    reason: "its stored bytes are missing or changed on this desktop".into(),
-                },
-            )?;
-            complete = false;
-            continue;
+            return Ok(UploadOutcome::MissingLocal);
         };
         let key = RemoteKey::new(RemoteKind::Attachment, &member.payload_id);
         match remote.write(folder, &key, &member.filename, None, &mut source) {
             // Already there, from an interrupted run or another desktop.
-            Ok(_) | Err(RemoteError::PreconditionFailed { current: Some(_) }) => {}
-            Err(error) => return Err(error.into()),
+            Ok(_) | Err(RemoteError::PreconditionFailed { current: Some(_) }) => {
+                Ok(UploadOutcome::Uploaded)
+            }
+            Err(error) => Err(error.into()),
         }
-        stored.ids.insert(member.payload_id);
+    };
+    let outcomes: Vec<Option<Result<UploadOutcome, Error>>> = if missing.len() <= 1 {
+        missing
+            .iter()
+            .map(|member| Some(upload_one(member)))
+            .collect()
+    } else {
+        const MAX_WORKERS: usize = 4;
+        type PayloadUploadSlot = std::sync::Mutex<Option<Result<UploadOutcome, Error>>>;
+        let workers = missing.len().min(MAX_WORKERS);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let failed = std::sync::atomic::AtomicBool::new(false);
+        let results: Vec<PayloadUploadSlot> = (0..missing.len())
+            .map(|_| std::sync::Mutex::new(None))
+            .collect();
+        let run_worker = || {
+            loop {
+                if failed.load(std::sync::atomic::Ordering::Acquire) {
+                    break;
+                }
+                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(member) = missing.get(index) else {
+                    break;
+                };
+                let outcome = upload_one(member);
+                if outcome.is_err() {
+                    failed.store(true, std::sync::atomic::Ordering::Release);
+                }
+                *results[index]
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(outcome);
+            }
+        };
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(workers.saturating_sub(1));
+            for _ in 1..workers {
+                handles.push(scope.spawn(run_worker));
+            }
+            run_worker();
+            for handle in handles {
+                if handle.join().is_err() {
+                    return Err(Error::Sync(
+                        "An artifact payload upload worker stopped unexpectedly.".into(),
+                    ));
+                }
+            }
+            Ok::<_, Error>(())
+        })?;
+        results
+            .into_iter()
+            .map(|slot| {
+                slot.into_inner()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            })
+            .collect()
+    };
+    for (member, outcome) in missing.into_iter().zip(outcomes) {
+        let Some(outcome) = outcome else {
+            break;
+        };
+        match outcome? {
+            UploadOutcome::Uploaded => {
+                stored.ids.insert(member.payload_id);
+            }
+            UploadOutcome::MissingLocal => {
+                // Before it counts as missing, every raw file is listed, once a run.
+                if !stored.complete {
+                    stored.add(&remote.list(folder)?);
+                    stored.complete = true;
+                }
+                if stored.ids.contains(&member.payload_id) {
+                    continue;
+                }
+                notify(
+                    &workspace.connection,
+                    &format!("artifact-payload:{artifact_id}:{}", member.payload_id),
+                    &SyncNoticeKind::UnreadableFile {
+                        path: format!("artifacts/{}", member.filename),
+                        reason: "its stored bytes are missing or changed on this desktop".into(),
+                    },
+                )?;
+                complete = false;
+            }
+        }
     }
     Ok(complete || !held)
 }

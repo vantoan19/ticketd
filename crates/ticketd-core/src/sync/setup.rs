@@ -50,7 +50,7 @@ const REGISTRY: &str = "devices";
 const PENDING_PAGE: usize = 50;
 /// The format of the shared JSON files this version writes. A file that says
 /// a higher number is not rewritten from here.
-const SHARED_FORMAT: u64 = 1;
+pub(super) const SHARED_FORMAT: u64 = 1;
 /// The `sync_files.kind` values of records, as opposed to the shared files.
 const RECORDS: &str = "('ticket', 'document', 'board', 'note', 'plan', 'project', 'project_status', 'ticket_field', 'ticket_field_option', 'project_field', 'automation_agent', 'automation', 'agent_memory', 'ticket_tag_layout', 'ticket_tag_appearance', 'attachment_tags', 'artifact', 'record_origin', 'discussion')";
 
@@ -581,11 +581,23 @@ fn fits(id: &str, file: &RemoteFile) -> Result<String, Error> {
 
 pub(super) trait SharedFormat {
     fn format(&self) -> Option<u64>;
+    fn prepare_format(&mut self) -> u64;
+    fn set_format(&mut self, format: u64);
 }
 
 impl SharedFormat for Registry {
     fn format(&self) -> Option<u64> {
         self.other.get("format").and_then(serde_json::Value::as_u64)
+    }
+
+    fn prepare_format(&mut self) -> u64 {
+        self.set_format(SHARED_FORMAT);
+        SHARED_FORMAT
+    }
+
+    fn set_format(&mut self, format: u64) {
+        self.other
+            .insert("format".into(), serde_json::Value::from(format));
     }
 }
 
@@ -623,51 +635,16 @@ pub(super) fn read_shared<T: DeserializeOwned + Default + SharedFormat>(
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
-fn write_shared<T: Serialize>(id: &str, value: &T) -> Result<(u64, String), Error> {
-    let mut json = serde_json::to_value(value)?;
-    let mut format = SHARED_FORMAT;
-    if let Some(object) = json.as_object_mut() {
-        format = if id == MANIFEST {
-            let histories = object
-                .get("histories")
-                .and_then(serde_json::Value::as_object);
-            let has_retention = histories
-                .into_iter()
-                .flat_map(|histories| histories.values())
-                .filter_map(|history| history.get("entries")?.as_object())
-                .flat_map(|entries| entries.values())
-                .filter_map(|stored| stored.get("revision"))
-                .any(|revision| {
-                    revision.get("replaced_at").is_some() || revision.get("expired_at").is_some()
-                });
-            let previous_format = object.get("format").and_then(serde_json::Value::as_u64);
-            if previous_format == Some(manifest_pages::FORMAT) {
-                manifest_pages::FORMAT
-            } else if object
-                .get("merges")
-                .and_then(serde_json::Value::as_object)
-                .is_some_and(|merges| !merges.is_empty())
-                || previous_format == Some(super::attachments::MERGE_FORMAT)
-            {
-                super::attachments::MERGE_FORMAT
-            } else if has_retention || previous_format == Some(super::attachments::RETENTION_FORMAT)
-            {
-                super::attachments::RETENTION_FORMAT
-            } else if histories.is_some_and(|histories| !histories.is_empty()) {
-                super::attachments::HISTORY_FORMAT
-            } else {
-                SHARED_FORMAT
-            }
-        } else {
-            SHARED_FORMAT
-        };
-        object.insert("format".into(), format.into());
-    }
+fn write_shared<T: Serialize + SharedFormat>(
+    id: &str,
+    value: &mut T,
+) -> Result<(u64, String), Error> {
+    let format = value.prepare_format();
     // Every change to the manifest uploads all of it, and a quarter of it was indentation.
     let text = if id == MANIFEST {
-        serde_json::to_string(&json)
+        serde_json::to_string(value)
     } else {
-        serde_json::to_string_pretty(&json)
+        serde_json::to_string_pretty(value)
     };
     Ok((format, text?))
 }
@@ -1583,12 +1560,11 @@ impl Workspace {
         };
         let folders = remote.folders()?;
         let reconnect = remembered(&state(connection)?, &folders);
-        let mut existing = Vec::new();
-        for folder in folders {
+        let inspect = |folder: &RemoteFolder| -> Result<Option<ExistingWorkspace>, Error> {
             let listing = match remote.list(&folder.id) {
                 Ok(listing) => listing,
                 // Removed since it was listed.
-                Err(RemoteError::FolderMissing) => continue,
+                Err(RemoteError::FolderMissing) => return Ok(None),
                 Err(error) => return Err(error.into()),
             };
             let of = |kind| listing.iter().filter(|file| file.key.kind == kind).count() as u64;
@@ -1609,7 +1585,7 @@ impl Workspace {
                 .values()
                 .filter(|device| device.last_synced_at.is_some())
                 .max_by(|a, b| a.last_synced_at.cmp(&b.last_synced_at));
-            existing.push(ExistingWorkspace {
+            Ok(Some(ExistingWorkspace {
                 devices: registry.devices.len() as u64,
                 last_synced_by: last.map(|device| device.name.clone()),
                 last_synced_at: last.and_then(|device| device.last_synced_at.clone()),
@@ -1618,9 +1594,69 @@ impl Workspace {
                     documents: of(RemoteKind::Document),
                     attachments: of(RemoteKind::Attachment),
                 },
-                folder_id: folder.id,
-                folder_name: folder.name,
-            });
+                folder_id: folder.id.clone(),
+                folder_name: folder.name.clone(),
+            }))
+        };
+        let mut existing = Vec::with_capacity(folders.len());
+        if folders.len() <= 1 {
+            for folder in &folders {
+                if let Some(workspace) = inspect(folder)? {
+                    existing.push(workspace);
+                }
+            }
+        } else {
+            const MAX_WORKERS: usize = 4;
+            type FolderInspectSlot = Mutex<Option<Result<Option<ExistingWorkspace>, Error>>>;
+            let workers = folders.len().min(MAX_WORKERS);
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let failed = std::sync::atomic::AtomicBool::new(false);
+            let results: Vec<FolderInspectSlot> =
+                (0..folders.len()).map(|_| Mutex::new(None)).collect();
+            let run_worker = || {
+                loop {
+                    if failed.load(std::sync::atomic::Ordering::Acquire) {
+                        break;
+                    }
+                    let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(folder) = folders.get(index) else {
+                        break;
+                    };
+                    let outcome = inspect(folder);
+                    if outcome.is_err() {
+                        failed.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                    *results[index]
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner) = Some(outcome);
+                }
+            };
+            std::thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(workers.saturating_sub(1));
+                for _ in 1..workers {
+                    handles.push(scope.spawn(run_worker));
+                }
+                run_worker();
+                for handle in handles {
+                    if handle.join().is_err() {
+                        return Err(Error::Sync(
+                            "A sync setup inspection worker stopped unexpectedly.".into(),
+                        ));
+                    }
+                }
+                Ok::<_, Error>(())
+            })?;
+            for slot in results {
+                let entry = slot
+                    .into_inner()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .ok_or_else(|| {
+                        Error::Sync("A sync setup inspection worker did not finish.".into())
+                    })?;
+                if let Some(workspace) = entry? {
+                    existing.push(workspace);
+                }
+            }
         }
         Ok(SetupOptions {
             local,
@@ -2329,8 +2365,15 @@ impl Workspace {
         // attempts are plenty for a handful of desktops.
         for _ in 0..5 {
             let text = if change(&mut value) {
-                let (format, text) = write_shared(id, &value)?;
+                let (format, text) = write_shared(id, &mut value)?;
                 let (root, text) = if id == MANIFEST {
+                    let (format, text) =
+                        if format != manifest_pages::FORMAT && text.len() as u64 > MAX_FILE_BYTES {
+                            value.set_format(manifest_pages::FORMAT);
+                            (manifest_pages::FORMAT, serde_json::to_string(&value)?)
+                        } else {
+                            (format, text)
+                        };
                     manifest_pages::prepare_root(remote, folder, format, text)?
                 } else {
                     (None, text)
@@ -2361,7 +2404,7 @@ impl Workspace {
                 // The Attachment manifest is megabytes, and most runs change nothing in it.
                 return Ok(value);
             } else {
-                write_shared(id, &value)?.1
+                write_shared(id, &mut value)?.1
             };
             self.connection.execute(
                 "INSERT INTO sync_files (kind, id, version, content) VALUES ('devices', ?1, ?2, ?3)

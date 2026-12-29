@@ -491,27 +491,12 @@ pub(crate) fn store_ticket_presentation(
 ) -> Result<(), Error> {
     let name = ticket_provider_name(name);
     let icon = ticket_provider_icon(icon);
-    connection.execute(
-        "UPDATE external_identities SET provider_name = ?2, provider_icon_svg = ?3
-         WHERE ticket_id = ?1 AND (provider_name IS NOT ?2 OR provider_icon_svg IS NOT ?3)",
-        params![ticket_id, name, icon],
-    )?;
-    Ok(())
-}
-
-fn cache_ticket_presentation(
-    connection: &Connection,
-    ticket_id: &str,
-    provider: &str,
-) -> Result<(), Error> {
-    if let Some(description) = cached_description(connection, provider)? {
-        store_ticket_presentation(
-            connection,
-            ticket_id,
-            Some(&description.descriptor.name),
-            description.presentation.icon_svg.as_deref(),
-        )?;
-    }
+    connection
+        .prepare_cached(
+            "UPDATE external_identities SET provider_name = ?2, provider_icon_svg = ?3
+             WHERE ticket_id = ?1 AND (provider_name IS NOT ?2 OR provider_icon_svg IS NOT ?3)",
+        )?
+        .execute(params![ticket_id, name, icon])?;
     Ok(())
 }
 

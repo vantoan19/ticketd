@@ -2,7 +2,8 @@
 //! contain credentials or issue content, so only status and error codes cross it.
 use std::{
     cell::Cell,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
+    sync::OnceLock,
     time::{Duration, SystemTime},
 };
 
@@ -106,7 +107,91 @@ pub(crate) struct Graphql<'a> {
     response_time: Cell<Option<SystemTime>>,
 }
 
-impl Graphql<'_> {
+/// Thread-safe handle for executing independent read-only GraphQL requests concurrently
+/// without crossing `RequestContext` across threads.
+#[derive(Clone)]
+pub(crate) struct ConcurrentGraphql<'a> {
+    client: &'a Client,
+    authorization: HeaderValue,
+}
+
+impl ConcurrentGraphql<'_> {
+    pub(crate) fn request<T: DeserializeOwned>(
+        &self,
+        operation: &str,
+        variables: Value,
+        path: &[&str],
+    ) -> Result<(T, Option<SystemTime>), ExtensionError> {
+        self.client
+            .send_raw(&self.authorization, operation, variables, path, false)
+    }
+
+    pub(crate) fn all<T: DeserializeOwned>(
+        &self,
+        operation: &str,
+        mut variables: Value,
+        path: &[&str],
+    ) -> Result<(Vec<T>, u32), ExtensionError> {
+        variables["first"] = json!(PAGE_SIZE);
+        let (mut page, _) = self.request::<Page<T>>(operation, variables.clone(), path)?;
+        let mut count = 1_u32;
+        let mut items = Vec::new();
+        let mut seen = HashSet::new();
+        loop {
+            let cursor = page.next_cursor()?;
+            items.append(&mut page.nodes);
+            let Some(cursor) = cursor else {
+                return Ok((items, count));
+            };
+            if !seen.insert(cursor.clone()) {
+                return Err(ExtensionError::new(
+                    ErrorCode::Protocol,
+                    "Linear repeated a continuation cursor",
+                ));
+            }
+            variables["after"] = json!(cursor);
+            let (next_page, _) = self.request::<Page<T>>(operation, variables.clone(), path)?;
+            count = count.saturating_add(1);
+            page = next_page;
+        }
+    }
+}
+
+impl<'a> Graphql<'a> {
+    pub(crate) fn concurrent(&self) -> Result<ConcurrentGraphql<'a>, ExtensionError> {
+        self.check_canceled()?;
+        Ok(ConcurrentGraphql {
+            client: self.client,
+            authorization: self.authorization.clone(),
+        })
+    }
+
+    pub(crate) fn check_canceled(&self) -> Result<(), ExtensionError> {
+        if self.context.is_canceled() {
+            return Err(ExtensionError::new(
+                ErrorCode::NotSent,
+                "the Linear request was canceled",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn record_completed(
+        &self,
+        pages: u32,
+        response_time: Option<SystemTime>,
+    ) -> Result<(), ExtensionError> {
+        if let Some(time) = response_time {
+            self.response_time.set(Some(time));
+        }
+        if pages > 0 {
+            let completed = self.completed.get().saturating_add(pages);
+            self.completed.set(completed);
+            self.context.progress(completed, None)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn response_time(&self) -> Option<SystemTime> {
         self.response_time.get()
     }
@@ -139,98 +224,11 @@ impl Graphql<'_> {
         path: &[&str],
         publishing: bool,
     ) -> Result<T, ExtensionError> {
-        if self.context.is_canceled() {
-            return Err(ExtensionError::new(
-                ErrorCode::NotSent,
-                "the Linear request was canceled",
-            ));
-        }
-        let payload = json!({"operationName": operation, "query": QUERIES, "variables": variables});
-        let mut response = self
-            .client
-            .agent
-            .post(&self.client.endpoint)
-            .header("Authorization", self.authorization.clone())
-            .header("Content-Type", "application/json")
-            .send(payload.to_string())
-            .map_err(|error| {
-                let code = match error {
-                    ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => ErrorCode::NotSent,
-                    _ => ErrorCode::Unavailable,
-                };
-                ExtensionError::new(code, "could not reach the Linear API")
-            })?;
-        let time = response
-            .headers()
-            .get("date")
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| httpdate::parse_http_date(value).ok());
+        self.check_canceled()?;
+        let (value, time) =
+            self.client
+                .send_raw(&self.authorization, operation, variables, path, publishing)?;
         self.response_time.set(time);
-        let status = response.status().as_u16();
-        let retry_after = response
-            .headers()
-            .get("retry-after")
-            .and_then(|value| value.to_str().ok())
-            .and_then(retry_after);
-        // These statuses refuse the mutation's only POST. Execution errors
-        // inside a GraphQL response can arrive after the issue was created.
-        if publishing {
-            let refusal = match status {
-                401 => Some("Linear rejected the API key"),
-                403 => Some("Linear denied access to create the issue"),
-                429 => Some("Linear rate limited the create request"),
-                _ => None,
-            };
-            if let Some(message) = refusal {
-                return Err(ExtensionError::new(ErrorCode::Rejected, message));
-            }
-            if !(200..300).contains(&status) {
-                return Err(unconfirmed_creation());
-            }
-        }
-        match status {
-            401 => return Err(failure(ErrorCode::Unauthenticated)),
-            403 => return Err(failure(ErrorCode::Forbidden)),
-            429 => return Err(ExtensionError::rate_limited(retry_after)),
-            500..=599 => return Err(failure(ErrorCode::Unavailable)),
-            200..=299 | 400 => {}
-            _ => return Err(failure(ErrorCode::Protocol)),
-        }
-        let bytes = response
-            .body_mut()
-            .with_config()
-            .limit(8 * 1024 * 1024)
-            .read_to_vec()
-            .map_err(|_| failure(ErrorCode::Unavailable))?;
-        let envelope: Envelope =
-            serde_json::from_slice(&bytes).map_err(|_| failure(ErrorCode::Protocol))?;
-        if !envelope.errors.is_empty() {
-            if publishing {
-                return Err(unconfirmed_creation());
-            }
-            let code = envelope
-                .errors
-                .iter()
-                .find_map(GraphqlError::classify)
-                .unwrap_or(ErrorCode::Protocol);
-            return Err(if code == ErrorCode::RateLimited {
-                ExtensionError::rate_limited(retry_after)
-            } else {
-                failure(code)
-            });
-        }
-        if status >= 400 {
-            return Err(failure(ErrorCode::Protocol));
-        }
-        let mut data = envelope.data.ok_or_else(|| failure(ErrorCode::Protocol))?;
-        for part in path {
-            data = data
-                .as_object_mut()
-                .and_then(|object| object.remove(*part))
-                .filter(|value| !value.is_null())
-                .ok_or_else(|| failure(ErrorCode::Protocol))?;
-        }
-        let value = serde_json::from_value(data).map_err(|_| failure(ErrorCode::Protocol))?;
         let completed = self.completed.get().saturating_add(1);
         self.completed.set(completed);
         self.context.progress(completed, None)?;
@@ -357,9 +355,236 @@ impl<T> Page<T> {
     }
 }
 
+impl Client {
+    fn send_raw<T: DeserializeOwned>(
+        &self,
+        authorization: &HeaderValue,
+        operation: &str,
+        variables: Value,
+        path: &[&str],
+        publishing: bool,
+    ) -> Result<(T, Option<SystemTime>), ExtensionError> {
+        let query = operation_query(operation);
+        let payload = json!({"operationName": operation, "query": query, "variables": variables});
+        let mut response = self
+            .agent
+            .post(&self.endpoint)
+            .header("Authorization", authorization.clone())
+            .header("Content-Type", "application/json")
+            .send(payload.to_string())
+            .map_err(|error| {
+                let code = match error {
+                    ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => ErrorCode::NotSent,
+                    _ => ErrorCode::Unavailable,
+                };
+                ExtensionError::new(code, "could not reach the Linear API")
+            })?;
+        let time = response
+            .headers()
+            .get("date")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| httpdate::parse_http_date(value).ok());
+        let status = response.status().as_u16();
+        let retry_after = response
+            .headers()
+            .get("retry-after")
+            .and_then(|value| value.to_str().ok())
+            .and_then(retry_after);
+        // These statuses refuse the mutation's only POST. Execution errors
+        // inside a GraphQL response can arrive after the issue was created.
+        if publishing {
+            let refusal = match status {
+                401 => Some("Linear rejected the API key"),
+                403 => Some("Linear denied access to create the issue"),
+                429 => Some("Linear rate limited the create request"),
+                _ => None,
+            };
+            if let Some(message) = refusal {
+                return Err(ExtensionError::new(ErrorCode::Rejected, message));
+            }
+            if !(200..300).contains(&status) {
+                return Err(unconfirmed_creation());
+            }
+        }
+        match status {
+            401 => return Err(failure(ErrorCode::Unauthenticated)),
+            403 => return Err(failure(ErrorCode::Forbidden)),
+            429 => return Err(ExtensionError::rate_limited(retry_after)),
+            500..=599 => return Err(failure(ErrorCode::Unavailable)),
+            200..=299 | 400 => {}
+            _ => return Err(failure(ErrorCode::Protocol)),
+        }
+        let bytes = response
+            .body_mut()
+            .with_config()
+            .limit(8 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(|_| failure(ErrorCode::Unavailable))?;
+        let envelope: Envelope =
+            serde_json::from_slice(&bytes).map_err(|_| failure(ErrorCode::Protocol))?;
+        if !envelope.errors.is_empty() {
+            if publishing {
+                return Err(unconfirmed_creation());
+            }
+            let code = envelope
+                .errors
+                .iter()
+                .find_map(GraphqlError::classify)
+                .unwrap_or(ErrorCode::Protocol);
+            return Err(if code == ErrorCode::RateLimited {
+                ExtensionError::rate_limited(retry_after)
+            } else {
+                failure(code)
+            });
+        }
+        if status >= 400 {
+            return Err(failure(ErrorCode::Protocol));
+        }
+        let mut data = envelope.data.ok_or_else(|| failure(ErrorCode::Protocol))?;
+        for part in path {
+            data = data
+                .as_object_mut()
+                .and_then(|object| object.remove(*part))
+                .filter(|value| !value.is_null())
+                .ok_or_else(|| failure(ErrorCode::Protocol))?;
+        }
+        let value = serde_json::from_value(data).map_err(|_| failure(ErrorCode::Protocol))?;
+        Ok((value, time))
+    }
+}
+
+/// Slice `QUERIES` once into minimal per-operation documents containing only the
+/// requested operation and the fragments it references.
+fn operation_query(operation: &str) -> &'static str {
+    static SLICED: OnceLock<HashMap<&'static str, String>> = OnceLock::new();
+    SLICED
+        .get_or_init(build_operation_queries)
+        .get(operation)
+        .map_or(QUERIES, String::as_str)
+}
+
+fn build_operation_queries() -> HashMap<&'static str, String> {
+    let mut operations: Vec<(&'static str, &'static str)> = Vec::new();
+    let mut fragments: HashMap<&'static str, &'static str> = HashMap::new();
+    let bytes = QUERIES.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+            index += 1;
+        }
+        if index >= bytes.len() {
+            break;
+        }
+        let start = index;
+        let rest = &QUERIES[index..];
+        let (is_fragment, keyword_len) = if rest.starts_with("query ") {
+            (false, "query ".len())
+        } else if rest.starts_with("mutation ") {
+            (false, "mutation ".len())
+        } else if rest.starts_with("fragment ") {
+            (true, "fragment ".len())
+        } else {
+            // Skip unexpected line/comment.
+            match rest.find('\n') {
+                Some(offset) => index += offset + 1,
+                None => break,
+            }
+            continue;
+        };
+        let name_start = start + keyword_len;
+        let mut name_end = name_start;
+        while name_end < bytes.len()
+            && (bytes[name_end].is_ascii_alphanumeric() || bytes[name_end] == b'_')
+        {
+            name_end += 1;
+        }
+        let name = &QUERIES[name_start..name_end];
+        let mut depth = 0_usize;
+        let mut saw_brace = false;
+        let mut cursor = name_end;
+        while cursor < bytes.len() {
+            match bytes[cursor] {
+                b'{' => {
+                    depth += 1;
+                    saw_brace = true;
+                }
+                b'}' => {
+                    depth = depth.saturating_sub(1);
+                    if saw_brace && depth == 0 {
+                        cursor += 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            cursor += 1;
+        }
+        let block = &QUERIES[start..cursor];
+        if is_fragment {
+            fragments.insert(name, block);
+        } else if !name.is_empty() {
+            operations.push((name, block));
+        }
+        index = cursor;
+    }
+    let mut sliced = HashMap::with_capacity(operations.len());
+    for (name, body) in operations {
+        let mut document = String::from(body);
+        let mut included: HashSet<&'static str> = HashSet::new();
+        let mut queue: Vec<&'static str> = vec![body];
+        while let Some(source) = queue.pop() {
+            for (&frag_name, &frag_body) in &fragments {
+                let spread = format!("...{frag_name}");
+                if source.contains(&spread) && included.insert(frag_name) {
+                    document.push_str("\n\n");
+                    document.push_str(frag_body);
+                    queue.push(frag_body);
+                }
+            }
+        }
+        sliced.insert(name, document);
+    }
+    sliced
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PageInfo {
     has_next_page: bool,
     end_cursor: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slices_every_linear_operation_with_only_its_required_fragments() {
+        let all = build_operation_queries();
+        for (op, needs_issue, needs_page) in [
+            ("LinearConnection", false, false),
+            ("LinearConfiguredTeams", false, true),
+            ("LinearMe", false, false),
+            ("LinearTeams", false, true),
+            ("LinearAssignees", false, true),
+            ("LinearLabels", false, true),
+            ("LinearProjects", false, true),
+            ("LinearDiscover", true, true),
+            ("LinearFetch", true, true),
+            ("LinearIssueLabels", false, true),
+            ("LinearRelations", false, true),
+            ("LinearComments", false, true),
+            ("LinearHistory", false, true),
+            ("LinearPublish", true, true),
+            ("LinearLocate", true, true),
+            ("LinearDestinationTeam", false, false),
+            ("LinearPublicationSearch", true, true),
+        ] {
+            let query = all.get(op).map(String::as_str).unwrap_or("");
+            assert!(query.contains(op), "missing {op}");
+            assert!(query.len() < QUERIES.len(), "{op} was not sliced");
+            assert_eq!(query.contains("fragment LinearIssue"), needs_issue, "{op}");
+            assert_eq!(query.contains("fragment LinearPage"), needs_page, "{op}");
+        }
+    }
 }

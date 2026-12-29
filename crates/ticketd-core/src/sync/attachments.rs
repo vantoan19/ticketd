@@ -82,6 +82,32 @@ impl super::setup::SharedFormat for Manifest {
     fn format(&self) -> Option<u64> {
         self.other.get("format").and_then(serde_json::Value::as_u64)
     }
+
+    fn prepare_format(&mut self) -> u64 {
+        let previous_format = self.format();
+        let has_retention = self
+            .histories
+            .values()
+            .any(revisions::ManifestHistory::has_retention);
+        let format = if previous_format == Some(manifest_pages::FORMAT) {
+            manifest_pages::FORMAT
+        } else if !self.merges.is_empty() || previous_format == Some(MERGE_FORMAT) {
+            MERGE_FORMAT
+        } else if has_retention || previous_format == Some(RETENTION_FORMAT) {
+            RETENTION_FORMAT
+        } else if !self.histories.is_empty() {
+            HISTORY_FORMAT
+        } else {
+            super::setup::SHARED_FORMAT
+        };
+        self.set_format(format);
+        format
+    }
+
+    fn set_format(&mut self, format: u64) {
+        self.other
+            .insert("format".into(), serde_json::Value::from(format));
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -600,19 +626,7 @@ impl Workspace {
         }
         let needs_manifest_write = histories.iter().any(|(id, history)| {
             (history.index_entry(id).is_some() && !initial_manifest.attachments.contains_key(id))
-                || {
-                    let mut probe = Manifest {
-                        attachments: BTreeMap::new(),
-                        histories: initial_manifest
-                            .histories
-                            .get(id)
-                            .map(|h| BTreeMap::from([(id.clone(), h.clone())]))
-                            .unwrap_or_default(),
-                        merges: BTreeMap::new(),
-                        other: BTreeMap::new(),
-                    };
-                    history.publish(id, &mut probe)
-                }
+                || !history.matches_manifest(id, &initial_manifest)
         }) || held.iter().any(|(id, entry)| {
             match initial_manifest.attachments.get(id) {
                 None => true,
@@ -700,21 +714,45 @@ impl Workspace {
         };
 
         // Read-only diff against local rows so idle sync runs never acquire a SQLite write lock.
-        let mut local_rows: std::collections::HashMap<
-            String,
-            (String, Option<String>, Option<String>),
-        > = std::collections::HashMap::new();
+        struct LocalAttachmentRow {
+            name: String,
+            local_snapshot: bool,
+            quarantined: bool,
+            retained: bool,
+            locator: String,
+            state: Option<String>,
+            version: Option<String>,
+            sha256: Option<String>,
+        }
+        let mut local_rows: std::collections::HashMap<String, LocalAttachmentRow> =
+            std::collections::HashMap::new();
         {
             let mut statement = self.connection.prepare_cached(
-                "SELECT a.id, a.display_name, s.state, s.version
+                "SELECT a.id, a.display_name, a.kind, a.quarantined, a.purge_state, a.locator,
+                        s.state, s.version, s.sha256
                  FROM attachments a LEFT JOIN sync_attachments s ON s.id = a.id",
             )?;
             let mut rows = statement.query([])?;
             while let Some(row) = rows.next()? {
-                local_rows.insert(row.get(0)?, (row.get(1)?, row.get(2)?, row.get(3)?));
+                let kind: String = row.get(2)?;
+                let purge_state: String = row.get(4)?;
+                local_rows.insert(
+                    row.get(0)?,
+                    LocalAttachmentRow {
+                        name: row.get(1)?,
+                        local_snapshot: kind == "local_snapshot",
+                        quarantined: row.get(3)?,
+                        retained: purge_state == "retained",
+                        locator: row.get(5)?,
+                        state: row.get(6)?,
+                        version: row.get(7)?,
+                        sha256: row.get(8)?,
+                    },
+                );
             }
         }
         let mut to_insert: Vec<(&str, &Entry)> = Vec::new();
+        let mut inserted_ids: BTreeSet<&str> = BTreeSet::new();
         let mut to_rename: Vec<(&str, &str)> = Vec::new();
         let mut to_update_version: Vec<(&str, &Entry)> = Vec::new();
         for (id, entry) in &manifest.attachments {
@@ -727,25 +765,144 @@ impl Workspace {
                 .and_then(revisions::ManifestHistory::readable)
                 .is_some();
             match local_rows.get(id.as_str()) {
-                None => to_insert.push((id.as_str(), entry)),
-                Some((name, state, version)) => {
-                    if *name != entry.name && !changed.contains(id.as_str()) {
+                None => {
+                    inserted_ids.insert(id.as_str());
+                    to_insert.push((id.as_str(), entry));
+                }
+                Some(local) => {
+                    if local.name != entry.name && !changed.contains(id.as_str()) {
                         to_rename.push((id.as_str(), entry.name.as_str()));
                     }
                     if !has_history
-                        && state.as_deref() != Some("downloaded")
-                        && version.as_deref() != Some(entry.version.as_str())
+                        && local.state.as_deref() != Some("downloaded")
+                        && local.version.as_deref() != Some(entry.version.as_str())
                     {
                         to_update_version.push((id.as_str(), entry));
                     }
                 }
             }
         }
+        let mut merges_to_apply: Vec<merge::Merge> = Vec::new();
+        let mut merge_changed_sources: BTreeSet<String> = BTreeSet::new();
+        if !manifest.merges.is_empty() {
+            let mut local_merges_map: std::collections::HashMap<
+                (String, String),
+                (String, String, Option<String>),
+            > = std::collections::HashMap::new();
+            let mut statement = self.connection.prepare_cached(
+                "SELECT target_id, revision_id, source_id, request_id, undone_at FROM attachment_merges",
+            )?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                local_merges_map.insert(
+                    (row.get(0)?, row.get(1)?),
+                    (row.get(2)?, row.get(3)?, row.get(4)?),
+                );
+            }
+            let is_local_snapshot = |id: &str| {
+                inserted_ids.contains(id)
+                    || local_rows.get(id).is_some_and(|local| local.local_snapshot)
+            };
+            for merge in manifest
+                .merges
+                .values()
+                .filter_map(|value| readable_merge(&manifest, value))
+            {
+                if !is_local_snapshot(&merge.source.id) || !is_local_snapshot(&merge.target_id) {
+                    continue;
+                }
+                let needs_store = match local_merges_map
+                    .get(&(merge.target_id.clone(), merge.revision_id.clone()))
+                {
+                    None => true,
+                    Some((source_id, request_id, undone_at)) => {
+                        source_id == &merge.source.id
+                            && request_id == &merge.request_id
+                            && undone_at.is_none()
+                            && merge.undone_at.is_some()
+                    }
+                };
+                if needs_store {
+                    merge_changed_sources.insert(merge.source.id.clone());
+                    merges_to_apply.push(merge);
+                }
+            }
+        }
+        let mut histories_to_apply: Vec<(&str, &revisions::History)> = Vec::new();
+        if !manifest.histories.is_empty() {
+            let mut local_revisions: std::collections::HashMap<
+                String,
+                Vec<revisions::LocalRevisionSummary>,
+            > = std::collections::HashMap::new();
+            {
+                let mut statement = self.connection.prepare_cached(
+                    "SELECT attachment_id, id, payload_id, saved_at, label, replaced_at, expired_at
+                     FROM attachment_revisions",
+                )?;
+                let mut rows = statement.query([])?;
+                while let Some(row) = rows.next()? {
+                    local_revisions.entry(row.get(0)?).or_default().push(
+                        revisions::LocalRevisionSummary {
+                            id: row.get(1)?,
+                            payload_id: row.get(2)?,
+                            saved_at: row.get(3)?,
+                            label: row.get(4)?,
+                            replaced_at: row.get(5)?,
+                            expired_at: row.get(6)?,
+                        },
+                    );
+                }
+            }
+            let mut active_merges: std::collections::HashMap<String, String> =
+                std::collections::HashMap::new();
+            {
+                let mut statement = self.connection.prepare_cached(
+                    "SELECT source_id, frozen_revision FROM active_attachment_merges",
+                )?;
+                let mut rows = statement.query([])?;
+                while let Some(row) = rows.next()? {
+                    active_merges.insert(row.get(0)?, row.get(1)?);
+                }
+            }
+            for (id, listed) in &manifest.histories {
+                let Some(history) = listed.readable() else {
+                    continue;
+                };
+                if !manifest
+                    .attachments
+                    .get(id)
+                    .is_some_and(|entry| usable(id, entry))
+                {
+                    continue;
+                }
+                if inserted_ids.contains(id.as_str()) || merge_changed_sources.contains(id.as_str())
+                {
+                    histories_to_apply.push((id.as_str(), history));
+                    continue;
+                }
+                let Some(local) = local_rows.get(id.as_str()) else {
+                    continue;
+                };
+                if !local.local_snapshot || local.quarantined || !local.retained {
+                    continue;
+                }
+                if history.needs_apply(
+                    id,
+                    &local.locator,
+                    local.version.as_deref(),
+                    local.sha256.as_deref(),
+                    local_revisions.get(id.as_str()).map(Vec::as_slice),
+                    active_merges.get(id.as_str()).map(String::as_str),
+                ) {
+                    histories_to_apply.push((id.as_str(), history));
+                }
+            }
+        }
         if !to_insert.is_empty()
             || !to_rename.is_empty()
             || !to_update_version.is_empty()
-            || !manifest.merges.is_empty()
-            || !manifest.histories.is_empty()
+            || !merges_to_apply.is_empty()
+            || !histories_to_apply.is_empty()
         {
             self.applying_incoming(None, |workspace| {
                 let connection = &workspace.connection;
@@ -784,11 +941,7 @@ impl Workspace {
                 }
                 let mut changed_merges = BTreeSet::new();
                 let mut undone = Vec::new();
-                for merge in manifest
-                    .merges
-                    .values()
-                    .filter_map(|value| readable_merge(&manifest, value))
-                {
+                for merge in merges_to_apply {
                     if !attachment_exists(connection, &merge.source.id)?
                         || !attachment_exists(connection, &merge.target_id)?
                     {
@@ -812,15 +965,8 @@ impl Workspace {
                         merge::restore_tags(connection, last)?;
                     }
                 }
-                for (id, history) in &manifest.histories {
-                    if manifest
-                        .attachments
-                        .get(id)
-                        .is_some_and(|entry| usable(id, entry))
-                        && let Some(history) = history.readable()
-                    {
-                        history.apply(connection, id)?;
-                    }
+                for (id, history) in &histories_to_apply {
+                    history.apply(connection, id)?;
                 }
                 Ok(())
             })?;

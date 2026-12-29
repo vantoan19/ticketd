@@ -496,25 +496,53 @@ struct Stored {
 }
 
 fn stored(connection: &Connection, kind: SyncKind, id: &str) -> Result<Stored, Error> {
-    let row: Option<([Option<String>; 6], bool, bool)> = connection
-        .prepare_cached(
-            "SELECT version, content, wanted, applied, file, file_created, newer, displaced_tag_assignments IS NOT NULL FROM sync_files WHERE kind = ?1 AND id = ?2",
-        )?
-        .query_row(params![name(kind), id], |row| {
-            Ok((
-                [
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                ],
-                row.get(6)?,
-                row.get(7)?,
-            ))
-        })
-        .optional()?;
+    let row: Option<([Option<String>; 6], bool, bool)> = match connection.prepare_cached(
+        "SELECT version, content, wanted, applied, file, file_created, newer, displaced_tag_assignments IS NOT NULL FROM sync_files WHERE kind = ?1 AND id = ?2",
+    ) {
+        Ok(mut statement) => statement
+            .query_row(params![name(kind), id], |row| {
+                Ok((
+                    [
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ],
+                    row.get(6)?,
+                    row.get(7)?,
+                ))
+            })
+            .optional()?,
+        Err(
+            rusqlite::Error::SqlInputError {
+                msg: ref message, ..
+            }
+            | rusqlite::Error::SqliteFailure(_, Some(ref message)),
+        ) if message.contains("displaced_tag_assignments") => {
+            connection
+                .prepare_cached(
+                    "SELECT version, content, wanted, applied, file, file_created, newer FROM sync_files WHERE kind = ?1 AND id = ?2",
+                )?
+                .query_row(params![name(kind), id], |row| {
+                    Ok((
+                        [
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                            row.get(5)?,
+                        ],
+                        row.get(6)?,
+                        false,
+                    ))
+                })
+                .optional()?
+        }
+        Err(error) => return Err(error.into()),
+    };
     let Some(([version, base, wanted, applied, file, file_created], newer, has_displaced_tags)) =
         row
     else {

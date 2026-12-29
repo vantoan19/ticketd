@@ -500,65 +500,130 @@ impl<'a> S3Remote<'a> {
         version: &str,
         output: &mut dyn Write,
     ) -> Result<Option<Fetched>, RemoteError> {
+        const FETCH_WINDOW: usize = 4;
+        let query = [("versionId", version)];
+        let first_range = [("range", format!("bytes=0-{}", CHUNK - 1))];
+        let mut call = S3Call::get(object, &query);
+        call.headers = &first_range;
+        let mut response = self.client.send(&call)?;
+        if response.status == 416 {
+            // S3 refuses a range of an empty object.
+            response = self.client.send(&S3Call::get(object, &query))?;
+        }
+        let size = match response.status {
+            206 => {
+                let (first, last, size) =
+                    content_range(response.header("content-range")).ok_or_else(unreadable)?;
+                if first != 0 || last + 1 != response.body.len() as u64 {
+                    return Err(incomplete());
+                }
+                size
+            }
+            200 => response.body.len() as u64,
+            404 | 405 => return Ok(None),
+            400 if super::client::error_of(&response)
+                .is_some_and(|e| e.code == "InvalidArgument") =>
+            {
+                return Ok(None);
+            }
+            _ => return Err(refusal(&response)),
+        };
+        let recorded = response
+            .header(HASH_METADATA)
+            .map(str::to_ascii_lowercase)
+            .filter(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()));
+        let etag = response.header("etag").map(str::to_owned);
         let mut hasher = Sha256::new();
-        let mut recorded = None;
-        let mut offset = 0_u64;
-        let mut total: Option<u64> = None;
-        loop {
-            let range = format!("bytes={offset}-{}", offset + CHUNK - 1);
-            let ranged = [("range", range)];
-            let query = [("versionId", version)];
+        hasher.update(&response.body);
+        output
+            .write_all(&response.body)
+            .map_err(|_| RemoteError::Other("cannot write the downloaded bytes".into()))?;
+        let mut offset = response.body.len() as u64;
+        if offset > size || (response.body.is_empty() && offset < size) {
+            return Err(incomplete());
+        }
+        type FetchedChunk = Result<Option<(u64, Vec<u8>)>, RemoteError>;
+        let fetch_chunk = |start: u64, end: u64| -> FetchedChunk {
+            let ranged = [("range", format!("bytes={start}-{end}"))];
             let mut call = S3Call::get(object, &query);
             call.headers = &ranged;
-            let mut response = self.client.send(&call)?;
-            if response.status == 416 && offset == 0 {
-                // S3 refuses a range of an empty object.
-                response = self.client.send(&S3Call::get(object, &query))?;
-            }
-            let from = offset;
+            let response = self.client.send(&call)?;
             match response.status {
                 206 => {
-                    let (first, last, size) =
+                    let (first, last, resp_size) =
                         content_range(response.header("content-range")).ok_or_else(unreadable)?;
-                    let consistent = first == from
+                    let etag_ok = match (&etag, response.header("etag")) {
+                        (Some(expected), Some(actual)) => expected == actual,
+                        _ => true,
+                    };
+                    let consistent = etag_ok
+                        && first == start
                         && last - first + 1 == response.body.len() as u64
-                        && total.is_none_or(|known| known == size);
-                    if !consistent {
+                        && resp_size == size;
+                    if !consistent || response.body.is_empty() {
                         return Err(incomplete());
                     }
-                    total = Some(size);
+                    Ok(Some((last, response.body)))
                 }
-                200 if offset == 0 => total = Some(response.body.len() as u64),
-                404 | 405 => return Ok(None),
+                404 | 405 => Ok(None),
                 400 if super::client::error_of(&response)
                     .is_some_and(|e| e.code == "InvalidArgument") =>
                 {
-                    return Ok(None);
+                    Ok(None)
                 }
-                _ => return Err(refusal(&response)),
+                _ => Err(refusal(&response)),
             }
-            if offset == 0 {
-                recorded = response
-                    .header(HASH_METADATA)
-                    .map(str::to_ascii_lowercase)
-                    .filter(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()));
+        };
+        while offset < size {
+            let mut ranges: Vec<(u64, u64)> = Vec::with_capacity(FETCH_WINDOW);
+            let mut cursor = offset;
+            while cursor < size && ranges.len() < FETCH_WINDOW {
+                let end = (cursor + CHUNK - 1).min(size - 1);
+                ranges.push((cursor, end));
+                cursor = end + 1;
             }
-            hasher.update(&response.body);
-            output
-                .write_all(&response.body)
-                .map_err(|_| RemoteError::Other("cannot write the downloaded bytes".into()))?;
-            offset += response.body.len() as u64;
-            let size = total.ok_or_else(unreadable)?;
-            if offset > size || (response.body.is_empty() && offset < size) {
-                return Err(incomplete());
-            }
-            if offset == size {
-                return Ok(Some(Fetched {
-                    recorded,
-                    computed: hex(&hasher.finalize()),
-                }));
+            let chunks: Vec<FetchedChunk> = if ranges.len() == 1 {
+                let (start, end) = ranges[0];
+                vec![fetch_chunk(start, end)]
+            } else {
+                std::thread::scope(|scope| {
+                    let handles: Vec<_> = ranges
+                        .iter()
+                        .copied()
+                        .map(|(start, end)| scope.spawn(move || fetch_chunk(start, end)))
+                        .collect();
+                    handles
+                        .into_iter()
+                        .map(|handle| {
+                            handle.join().unwrap_or_else(|_| {
+                                Err(RemoteError::Other("S3 range download panicked".into()))
+                            })
+                        })
+                        .collect()
+                })
+            };
+            for ((_, expected_end), chunk) in ranges.into_iter().zip(chunks) {
+                let Some((last, body)) = chunk? else {
+                    return Ok(None);
+                };
+                hasher.update(&body);
+                output
+                    .write_all(&body)
+                    .map_err(|_| RemoteError::Other("cannot write the downloaded bytes".into()))?;
+                offset += body.len() as u64;
+                if offset > size {
+                    return Err(incomplete());
+                }
+                if last < expected_end {
+                    // Server returned a shorter partial range than requested; continue from `offset`.
+                    break;
+                }
             }
         }
+        Ok(Some(Fetched {
+            recorded,
+            computed: hex(&hasher.finalize()),
+        }))
     }
 
     /// Whether the stored version already holds these bytes. Its SHA-256 is in its metadata
@@ -595,15 +660,102 @@ impl<'a> S3Remote<'a> {
             .is_some_and(|fetched| fetched.computed == hash))
     }
 
+    fn list_subfolders(
+        &self,
+        base: &str,
+        include_attachments: bool,
+    ) -> Result<Vec<String>, RemoteError> {
+        let mut subfolders = Vec::new();
+        let mut token: Option<String> = None;
+        loop {
+            let mut query = vec![("list-type", "2"), ("prefix", base), ("delimiter", "/")];
+            if let Some(token) = &token {
+                query.push(("continuation-token", token));
+            }
+            let response = self.client.send(&S3Call::get("", &query))?;
+            if response.status != 200 {
+                return Err(refusal(&response));
+            }
+            let page = prefixes_page(&response.body).ok_or_else(unreadable)?;
+            subfolders.extend(page.prefixes.into_iter().filter_map(|prefix| {
+                let name = prefix.strip_prefix(base)?.strip_suffix('/')?;
+                RemoteKind::ALL
+                    .into_iter()
+                    .any(|kind| {
+                        (include_attachments || kind != RemoteKind::Attachment)
+                            && subfolder(kind) == name
+                    })
+                    .then_some(prefix)
+            }));
+            let Some(next) = page.next_token else {
+                break;
+            };
+            advance(&mut token, next)?;
+        }
+        Ok(subfolders)
+    }
+
+    fn list_versions_subfolders(
+        &self,
+        folder: &str,
+        base: &str,
+        subfolders: Vec<String>,
+    ) -> Result<BTreeMap<RemoteKey, Seen>, RemoteError> {
+        let mut seen: BTreeMap<RemoteKey, Seen> = BTreeMap::new();
+        if subfolders.len() <= 1 {
+            for prefix in subfolders {
+                self.list_versions_prefix(folder, base, &prefix, &mut seen)?;
+            }
+            return Ok(seen);
+        }
+        let workers = subfolders.len().min(8);
+        let queue = Mutex::new(subfolders.into_iter());
+        let failed: Mutex<Option<RemoteError>> = Mutex::new(None);
+        let results: Result<Vec<BTreeMap<RemoteKey, Seen>>, RemoteError> =
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = (0..workers)
+                    .map(|_| {
+                        scope.spawn(|| -> Result<BTreeMap<RemoteKey, Seen>, RemoteError> {
+                            let mut local = BTreeMap::new();
+                            loop {
+                                if lock(&failed).is_some() {
+                                    break;
+                                }
+                                let Some(prefix) = lock(&queue).next() else {
+                                    break;
+                                };
+                                if let Err(error) =
+                                    self.list_versions_prefix(folder, base, &prefix, &mut local)
+                                {
+                                    lock(&failed).get_or_insert(error.clone());
+                                    return Err(error);
+                                }
+                            }
+                            Ok(local)
+                        })
+                    })
+                    .collect();
+                let mut maps = Vec::with_capacity(handles.len());
+                for handle in handles {
+                    maps.push(handle.join().unwrap_or_else(|_| {
+                        Err(RemoteError::Other("record listing panicked".into()))
+                    })?);
+                }
+                Ok(maps)
+            });
+        for local in results? {
+            seen.extend(local);
+        }
+        Ok(seen)
+    }
+
     fn list_versions_prefix(
         &self,
         folder: &str,
         base: &str,
         prefix: &str,
-        marker_key: Option<&str>,
         seen: &mut BTreeMap<RemoteKey, Seen>,
-    ) -> Result<Option<bool>, RemoteError> {
-        let mut marker_live = None;
+    ) -> Result<(), RemoteError> {
         let mut cursor: Option<(String, Option<String>)> = None;
         loop {
             let mut query = vec![("versions", ""), ("prefix", prefix)];
@@ -624,11 +776,6 @@ impl<'a> S3Remote<'a> {
             }
             let page = versions_page(&response.body).ok_or_else(unreadable)?;
             for entry in page.entries {
-                if marker_key.is_some_and(|marker| entry.key == marker) {
-                    // The first entry of a key is its newest.
-                    marker_live.get_or_insert(!entry.is_delete_marker());
-                    continue;
-                }
                 let Some(key) = entry.key.strip_prefix(base).and_then(parse_file) else {
                     continue;
                 };
@@ -661,7 +808,7 @@ impl<'a> S3Remote<'a> {
                 ),
             )?;
         }
-        Ok(marker_live)
+        Ok(())
     }
 }
 
@@ -756,10 +903,60 @@ impl RemoteStorage for S3Remote<'_> {
             advance(&mut token, next)?;
         }
         ids.sort();
-        let mut folders = Vec::new();
-        for id in ids {
+        if ids.len() <= 1 {
+            let mut folders = Vec::new();
+            for id in ids {
+                // A prefix without a marker is somebody else's data.
+                if let Some(name) = self.read_marker(&id)? {
+                    folders.push(RemoteFolder { id, name });
+                }
+            }
+            return Ok(folders);
+        }
+        type MarkerSlot = Mutex<Option<Result<Option<String>, RemoteError>>>;
+        let workers = ids.len().min(8);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let failed = std::sync::atomic::AtomicBool::new(false);
+        let results: Vec<MarkerSlot> = (0..ids.len()).map(|_| Mutex::new(None)).collect();
+        let run_worker = || {
+            loop {
+                if failed.load(std::sync::atomic::Ordering::Acquire) {
+                    break;
+                }
+                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(id) = ids.get(index) else {
+                    break;
+                };
+                let outcome = self.read_marker(id);
+                if outcome.is_err() {
+                    failed.store(true, std::sync::atomic::Ordering::Release);
+                }
+                *lock(&results[index]) = Some(outcome);
+            }
+        };
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(workers.saturating_sub(1));
+            for _ in 1..workers {
+                handles.push(scope.spawn(run_worker));
+            }
+            run_worker();
+            for handle in handles {
+                if handle.join().is_err() {
+                    return Err(RemoteError::Other("folder marker lookup panicked".into()));
+                }
+            }
+            Ok(())
+        })?;
+        let mut folders = Vec::with_capacity(ids.len());
+        for (id, slot) in ids.into_iter().zip(results) {
+            let marker = slot
+                .into_inner()
+                .unwrap_or_else(PoisonError::into_inner)
+                .ok_or_else(|| {
+                    RemoteError::Other("folder marker lookup did not finish".into())
+                })??;
             // A prefix without a marker is somebody else's data.
-            if let Some(name) = self.read_marker(&id)? {
+            if let Some(name) = marker {
                 folders.push(RemoteFolder { id, name });
             }
         }
@@ -800,12 +997,29 @@ impl RemoteStorage for S3Remote<'_> {
         check(folder, None)?;
         let base = self.folder_prefix(folder);
         let marker_key = self.marker_key(folder);
-        let mut seen: BTreeMap<RemoteKey, Seen> = BTreeMap::new();
-        let marker_live =
-            self.list_versions_prefix(folder, &base, &base, Some(&marker_key), &mut seen)?;
-        if marker_live != Some(true) {
+        // Probe the folder marker via `versions` first so auth/version faults fail once on
+        // the marker call before fanning out across subfolders.
+        let marker = self.versions(&marker_key).map_err(|error| {
+            if error == RemoteError::FolderMissing {
+                self.forget(folder)
+            } else {
+                error
+            }
+        })?;
+        if !marker
+            .first()
+            .is_some_and(|entry| !entry.is_delete_marker())
+        {
             return Err(self.forget(folder));
         }
+        let subfolders = self.list_subfolders(&base, true).map_err(|error| {
+            if error == RemoteError::FolderMissing {
+                self.forget(folder)
+            } else {
+                error
+            }
+        })?;
+        let seen = self.list_versions_subfolders(folder, &base, subfolders)?;
         lock(&self.known).insert(folder.to_owned());
         Ok(finalize_seen(seen))
     }
@@ -816,37 +1030,7 @@ impl RemoteStorage for S3Remote<'_> {
         let base = self.folder_prefix(folder);
         let (marker_result, subfolders_result) = std::thread::scope(|scope| {
             let marker_handle = scope.spawn(|| self.versions(&marker_key));
-            let prefixes_handle = scope.spawn(|| -> Result<Vec<String>, RemoteError> {
-                let mut subfolders = Vec::new();
-                let mut token: Option<String> = None;
-                loop {
-                    let mut query = vec![
-                        ("list-type", "2"),
-                        ("prefix", base.as_str()),
-                        ("delimiter", "/"),
-                    ];
-                    if let Some(token) = &token {
-                        query.push(("continuation-token", token));
-                    }
-                    let response = self.client.send(&S3Call::get("", &query))?;
-                    if response.status != 200 {
-                        return Err(refusal(&response));
-                    }
-                    let page = prefixes_page(&response.body).ok_or_else(unreadable)?;
-                    subfolders.extend(page.prefixes.into_iter().filter_map(|prefix| {
-                        let name = prefix.strip_prefix(base.as_str())?.strip_suffix('/')?;
-                        RemoteKind::ALL
-                            .into_iter()
-                            .any(|kind| kind != RemoteKind::Attachment && subfolder(kind) == name)
-                            .then_some(prefix)
-                    }));
-                    let Some(next) = page.next_token else {
-                        break;
-                    };
-                    advance(&mut token, next)?;
-                }
-                Ok(subfolders)
-            });
+            let prefixes_handle = scope.spawn(|| self.list_subfolders(&base, false));
             (
                 marker_handle
                     .join()
@@ -876,51 +1060,7 @@ impl RemoteStorage for S3Remote<'_> {
                 error
             }
         })?;
-        let mut seen: BTreeMap<RemoteKey, Seen> = BTreeMap::new();
-        if subfolders.len() <= 1 {
-            for prefix in subfolders {
-                self.list_versions_prefix(folder, &base, &prefix, None, &mut seen)?;
-            }
-        } else {
-            let workers = subfolders.len().min(8);
-            let queue = Mutex::new(subfolders.into_iter());
-            let failed: Mutex<Option<RemoteError>> = Mutex::new(None);
-            let results: Result<Vec<BTreeMap<RemoteKey, Seen>>, RemoteError> =
-                std::thread::scope(|scope| {
-                    let handles: Vec<_> = (0..workers)
-                        .map(|_| {
-                            scope.spawn(|| -> Result<BTreeMap<RemoteKey, Seen>, RemoteError> {
-                                let mut local = BTreeMap::new();
-                                loop {
-                                    if lock(&failed).is_some() {
-                                        break;
-                                    }
-                                    let Some(prefix) = lock(&queue).next() else {
-                                        break;
-                                    };
-                                    if let Err(error) = self.list_versions_prefix(
-                                        folder, &base, &prefix, None, &mut local,
-                                    ) {
-                                        lock(&failed).get_or_insert(error.clone());
-                                        return Err(error);
-                                    }
-                                }
-                                Ok(local)
-                            })
-                        })
-                        .collect();
-                    let mut maps = Vec::with_capacity(handles.len());
-                    for handle in handles {
-                        maps.push(handle.join().unwrap_or_else(|_| {
-                            Err(RemoteError::Other("record listing panicked".into()))
-                        })?);
-                    }
-                    Ok(maps)
-                });
-            for local in results? {
-                seen.extend(local);
-            }
-        }
+        let seen = self.list_versions_subfolders(folder, &base, subfolders)?;
         lock(&self.known).insert(folder.to_owned());
         Ok(finalize_seen(seen))
     }

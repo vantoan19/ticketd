@@ -30,30 +30,129 @@ fn hash(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(bytes))
 }
 
+const PAGE_WORKERS: usize = 4;
+
+fn write_one_page(remote: &dyn RemoteStorage, folder: &str, chunk: &[u8]) -> Result<Page, Error> {
+    let sha256 = hash(chunk);
+    let key = file_key(&sha256);
+    let json = serde_json::to_vec(&STANDARD.encode(chunk))?;
+    let file = remote.write(
+        folder,
+        &key,
+        &format!("{}.json", key.id),
+        None,
+        &mut Cursor::new(json),
+    )?;
+    Ok(Page {
+        sha256,
+        version: file.version,
+    })
+}
+
 pub(super) fn write_pages(
     remote: &dyn RemoteStorage,
     folder: &str,
     bytes: &[u8],
 ) -> Result<Vec<Page>, Error> {
-    bytes
-        .chunks(DATA_BYTES)
-        .map(|chunk| {
-            let sha256 = hash(chunk);
-            let key = file_key(&sha256);
-            let json = serde_json::to_vec(&STANDARD.encode(chunk))?;
-            let file = remote.write(
-                folder,
-                &key,
-                &format!("{}.json", key.id),
-                None,
-                &mut Cursor::new(json),
-            )?;
-            Ok(Page {
-                sha256,
-                version: file.version,
-            })
-        })
-        .collect()
+    let chunks: Vec<&[u8]> = bytes.chunks(DATA_BYTES).collect();
+    if chunks.len() <= 1 {
+        return chunks
+            .into_iter()
+            .map(|chunk| write_one_page(remote, folder, chunk))
+            .collect();
+    }
+    type PageWriteSlot = std::sync::Mutex<Option<Result<Page, Error>>>;
+    let workers = chunks.len().min(PAGE_WORKERS);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let failed = std::sync::atomic::AtomicBool::new(false);
+    let results: Vec<PageWriteSlot> = (0..chunks.len())
+        .map(|_| std::sync::Mutex::new(None))
+        .collect();
+    let run_worker = || {
+        loop {
+            if failed.load(std::sync::atomic::Ordering::Acquire) {
+                break;
+            }
+            let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(chunk) = chunks.get(index) else {
+                break;
+            };
+            let outcome = write_one_page(remote, folder, chunk);
+            if outcome.is_err() {
+                failed.store(true, std::sync::atomic::Ordering::Release);
+            }
+            *results[index]
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(outcome);
+        }
+    };
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers.saturating_sub(1));
+        for _ in 1..workers {
+            handles.push(scope.spawn(run_worker));
+        }
+        run_worker();
+        for handle in handles {
+            if handle.join().is_err() {
+                return Err(page_error("a page upload worker stopped unexpectedly"));
+            }
+        }
+        Ok(())
+    })?;
+    let mut pages = Vec::with_capacity(chunks.len());
+    for slot in results {
+        let entry = slot
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .ok_or_else(|| page_error("a page upload did not complete"))?;
+        pages.push(entry?);
+    }
+    Ok(pages)
+}
+
+fn read_one_page(
+    remote: &dyn RemoteStorage,
+    folder: &str,
+    page: &Page,
+    is_last: bool,
+) -> Result<Vec<u8>, Error> {
+    if !URL_SAFE_NO_PAD
+        .decode(&page.sha256)
+        .is_ok_and(|digest| digest.len() == 32)
+        || page.version.is_empty()
+    {
+        return Err(page_error("the index has an invalid page receipt"));
+    }
+    let key = file_key(&page.sha256);
+    let mut response = BoundedPage(Vec::new());
+    match remote.download(folder, &key, &page.version, &mut response) {
+        Ok(()) => {}
+        Err(RemoteError::NotFound) if !remote.capabilities().conditional_writes => {
+            // Concurrent creates can give the same immutable page different
+            // receipts. The provider's listing selects the canonical file.
+            let canonical = remote
+                .list_records(folder)?
+                .into_iter()
+                .find(|file| file.key == key)
+                .ok_or(RemoteError::NotFound)?;
+            response = BoundedPage(Vec::new());
+            remote.download(folder, &key, &canonical.version, &mut response)?;
+        }
+        Err(error) => return Err(error.into()),
+    }
+    let encoded: &str = serde_json::from_slice(&response.0)
+        .map_err(|_| page_error("a stored page is not valid JSON"))?;
+    let chunk = STANDARD
+        .decode(encoded)
+        .map_err(|_| page_error("a stored page has invalid encoding"))?;
+    if chunk.is_empty()
+        || chunk.len() > DATA_BYTES
+        || (!is_last && chunk.len() != DATA_BYTES)
+        || hash(&chunk) != page.sha256
+    {
+        return Err(page_error("a stored page failed its integrity check"));
+    }
+    Ok(chunk)
 }
 
 pub(super) fn read_pages(
@@ -64,44 +163,53 @@ pub(super) fn read_pages(
     if pages.is_empty() {
         return Err(page_error("the index has no content pages"));
     }
-    let mut content = Vec::new();
-    for (index, page) in pages.iter().enumerate() {
-        if !URL_SAFE_NO_PAD
-            .decode(&page.sha256)
-            .is_ok_and(|digest| digest.len() == 32)
-            || page.version.is_empty()
-        {
-            return Err(page_error("the index has an invalid page receipt"));
-        }
-        let key = file_key(&page.sha256);
-        let mut response = BoundedPage(Vec::new());
-        match remote.download(folder, &key, &page.version, &mut response) {
-            Ok(()) => {}
-            Err(RemoteError::NotFound) if !remote.capabilities().conditional_writes => {
-                // Concurrent creates can give the same immutable page different
-                // receipts. The provider's listing selects the canonical file.
-                let canonical = remote
-                    .list_records(folder)?
-                    .into_iter()
-                    .find(|file| file.key == key)
-                    .ok_or(RemoteError::NotFound)?;
-                response = BoundedPage(Vec::new());
-                remote.download(folder, &key, &canonical.version, &mut response)?;
+    if pages.len() == 1 {
+        return read_one_page(remote, folder, &pages[0], true);
+    }
+    type PageReadSlot = std::sync::Mutex<Option<Result<Vec<u8>, Error>>>;
+    let workers = pages.len().min(PAGE_WORKERS);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let failed = std::sync::atomic::AtomicBool::new(false);
+    let results: Vec<PageReadSlot> = (0..pages.len())
+        .map(|_| std::sync::Mutex::new(None))
+        .collect();
+    let run_worker = || {
+        loop {
+            if failed.load(std::sync::atomic::Ordering::Acquire) {
+                break;
             }
-            Err(error) => return Err(error.into()),
+            let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(page) = pages.get(index) else {
+                break;
+            };
+            let outcome = read_one_page(remote, folder, page, index + 1 == pages.len());
+            if outcome.is_err() {
+                failed.store(true, std::sync::atomic::Ordering::Release);
+            }
+            *results[index]
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(outcome);
         }
-        let encoded: &str = serde_json::from_slice(&response.0)
-            .map_err(|_| page_error("a stored page is not valid JSON"))?;
-        let chunk = STANDARD
-            .decode(encoded)
-            .map_err(|_| page_error("a stored page has invalid encoding"))?;
-        if chunk.is_empty()
-            || chunk.len() > DATA_BYTES
-            || (index + 1 < pages.len() && chunk.len() != DATA_BYTES)
-            || hash(&chunk) != page.sha256
-        {
-            return Err(page_error("a stored page failed its integrity check"));
+    };
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers.saturating_sub(1));
+        for _ in 1..workers {
+            handles.push(scope.spawn(run_worker));
         }
+        run_worker();
+        for handle in handles {
+            if handle.join().is_err() {
+                return Err(page_error("a page download worker stopped unexpectedly"));
+            }
+        }
+        Ok(())
+    })?;
+    let mut content = Vec::new();
+    for slot in results {
+        let chunk = slot
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .ok_or_else(|| page_error("a page download did not complete"))??;
         content
             .try_reserve(chunk.len())
             .map_err(|_| page_error("there is insufficient memory to read all pages"))?;

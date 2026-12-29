@@ -660,14 +660,13 @@ pub(crate) fn held_sql(id_expr: &str) -> String {
 /// transaction that depends on the answer.
 pub(crate) fn authority(connection: &Connection, id: &str) -> Result<Authority, Error> {
     let row: Option<(String, String)> = connection
-        .query_row(
+        .prepare_cached(
             "SELECT i.provider, s.state_category FROM external_ownership o \
              JOIN external_identities i ON i.ticket_id = o.ticket_id \
              JOIN source_sync s ON s.ticket_id = o.ticket_id \
              WHERE o.ticket_id = ?1 AND o.authority = 'external'",
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
+        )?
+        .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?;
     Ok(match row {
         None => Authority::Local,
@@ -1277,7 +1276,8 @@ impl Workspace {
                 )
             })
             .collect();
-        let mut discovered = gather_pairs(jobs.iter().copied(), |source| {
+        let check_cache = CheckCache::default();
+        let mut discovered = gather_jobs(jobs.clone(), |source| {
             let observed = active.as_ref().map(|active| {
                 engine.observe_connection(active.progress_for(source.saved.id.clone()))
             });
@@ -1288,6 +1288,7 @@ impl Workspace {
                 &sources,
                 &source.saved.provider,
                 Some(source),
+                Some(&check_cache),
                 received_at,
             )?;
             Ok((Some(source), source.saved.provider.as_str(), batch))
@@ -1306,6 +1307,7 @@ impl Workspace {
                     &sources,
                     provider,
                     None,
+                    None,
                     received_at,
                 )?;
                 discovered.push((None, provider, batch));
@@ -1314,7 +1316,7 @@ impl Workspace {
 
         let rechecks =
             provider_refresh::transfer_rechecks(&self.connection, &discovered, &tracked)?;
-        let mut gathered = gather_pairs(discovered.into_iter(), |(source, provider, batch)| {
+        let mut gathered = gather_jobs(discovered, |(source, provider, batch)| {
             let batch = gather_tracked(
                 batch,
                 &tracked,
@@ -1390,32 +1392,193 @@ impl Workspace {
     }
 }
 
+type CheckKey = (String, String, Option<String>, String);
+type CheckSlot = std::sync::Arc<std::sync::OnceLock<CachedCheck>>;
+
+enum CachedCheck {
+    Ok(Engine, super::ConnectionInfo),
+    Err {
+        failure: SourceFailure,
+        rate_limited: bool,
+        retry_after_secs: Option<u64>,
+    },
+}
+
+#[derive(Default)]
+struct CheckCache {
+    entries: std::sync::Mutex<HashMap<CheckKey, CheckSlot>>,
+}
+
+impl CheckCache {
+    fn check(
+        &self,
+        source: &super::ConfiguredSource,
+        engine: &Engine,
+        retry_limit: &mut Option<freshness::RateLimitHold>,
+        received_at: &dyn Fn() -> Option<String>,
+    ) -> Result<(Engine, ConnectionCheck), SourceFailure> {
+        if !(source.github_integration && source.saved.provider == super::github::PROVIDER) {
+            return source
+                .check(engine)
+                .map_err(|error| refresh_failure(&error, retry_limit, received_at));
+        }
+        let account = source
+            .saved
+            .config
+            .get("account")
+            .and_then(serde_json::Value::as_str)
+            .map(|value| value.trim().to_ascii_lowercase())
+            .filter(|value| !value.is_empty());
+        let key = (
+            source.saved.provider.clone(),
+            source.site.clone(),
+            account,
+            source.account_key.clone(),
+        );
+        let slot = match self.entries.lock() {
+            Ok(mut entries) => entries
+                .entry(key)
+                .or_insert_with(|| std::sync::Arc::new(std::sync::OnceLock::new()))
+                .clone(),
+            Err(_) => {
+                return source
+                    .check(engine)
+                    .map_err(|error| refresh_failure(&error, retry_limit, received_at));
+            }
+        };
+        let cached = slot.get_or_init(|| match source.check(engine) {
+            Ok((scoped, checked)) => CachedCheck::Ok(scoped, checked.connection),
+            Err(error) => {
+                let (rate_limited, retry_after_secs) = match error {
+                    SourceError::RateLimited { retry_after_secs } => (true, retry_after_secs),
+                    _ => (false, None),
+                };
+                CachedCheck::Err {
+                    failure: failure_of(&error),
+                    rate_limited,
+                    retry_after_secs,
+                }
+            }
+        });
+        match cached {
+            CachedCheck::Ok(scoped, connection) => {
+                let scoped = match engine.refresh_control() {
+                    Some(control) => scoped.clone().with_refresh_control(control.clone()),
+                    None => scoped.clone(),
+                };
+                let derived = super::github::legacy_derived_configuration(
+                    &source.saved.provider,
+                    &source.site,
+                    &configured_storage::discovery_configuration(
+                        &source.saved.provider,
+                        &source.saved.config,
+                        &connection.account,
+                    ),
+                )
+                .unwrap_or_default();
+                Ok((
+                    scoped,
+                    ConnectionCheck {
+                        connection: connection.clone(),
+                        derived,
+                    },
+                ))
+            }
+            CachedCheck::Err {
+                failure,
+                rate_limited,
+                retry_after_secs,
+            } => {
+                if *rate_limited {
+                    Err(refresh_failure(
+                        &SourceError::RateLimited {
+                            retry_after_secs: *retry_after_secs,
+                        },
+                        retry_limit,
+                        received_at,
+                    ))
+                } else {
+                    Err(failure.clone())
+                }
+            }
+        }
+    }
+}
+
 // Limit simultaneous connector work while preserving the saved connection order.
-fn gather_pairs<T: Send, R: Send>(
-    mut jobs: impl Iterator<Item = T>,
+fn gather_jobs<T: Send, R: Send>(
+    jobs: Vec<T>,
     gather: impl Fn(T) -> Result<R, Error> + Sync,
 ) -> Result<Vec<R>, Error> {
-    let mut gathered = Vec::new();
-    while let Some(first) = jobs.next() {
-        if let Some(second) = jobs.next() {
-            let (first, second) = std::thread::scope(|scope| {
-                let first = scope.spawn(|| gather(first));
-                let second = gather(second);
-                let first = first.join().map_err(|_| {
-                    Error::Source(SourceError::Protocol(
-                        "a source refresh worker stopped".into(),
-                    ))
-                })?;
-                Ok::<_, Error>((first?, second?))
-            })?;
-            gathered.extend([first, second]);
-        } else {
-            gathered.push(gather(first)?);
+    const MAX_WORKERS: usize = 4;
+    if jobs.len() <= 1 {
+        return jobs.into_iter().map(gather).collect();
+    }
+    type JobSlot<T> = std::sync::Mutex<Option<Result<T, Error>>>;
+    let total = jobs.len();
+    let workers = total.min(MAX_WORKERS);
+    let queue = std::sync::Mutex::new(jobs.into_iter().enumerate());
+    let failed = std::sync::atomic::AtomicBool::new(false);
+    let results: Vec<JobSlot<R>> = (0..total).map(|_| std::sync::Mutex::new(None)).collect();
+    let run_worker = || {
+        loop {
+            if failed.load(std::sync::atomic::Ordering::Acquire) {
+                break;
+            }
+            let next = match queue.lock() {
+                Ok(mut guard) => guard.next(),
+                Err(_) => {
+                    failed.store(true, std::sync::atomic::Ordering::Release);
+                    break;
+                }
+            };
+            let Some((index, job)) = next else {
+                break;
+            };
+            let outcome = gather(job);
+            if outcome.is_err() {
+                failed.store(true, std::sync::atomic::Ordering::Release);
+            }
+            if let Ok(mut slot) = results[index].lock() {
+                *slot = Some(outcome);
+            }
         }
+    };
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers.saturating_sub(1));
+        for _ in 1..workers {
+            handles.push(scope.spawn(run_worker));
+        }
+        run_worker();
+        for handle in handles {
+            if handle.join().is_err() {
+                return Err(Error::Source(SourceError::Protocol(
+                    "a source refresh worker stopped".into(),
+                )));
+            }
+        }
+        Ok(())
+    })?;
+    let mut gathered = Vec::with_capacity(total);
+    for slot in results {
+        let entry = slot
+            .into_inner()
+            .map_err(|_| {
+                Error::Source(SourceError::Protocol(
+                    "a source refresh worker stopped".into(),
+                ))
+            })?
+            .ok_or_else(|| {
+                Error::Source(SourceError::Protocol(
+                    "a source refresh worker stopped".into(),
+                ))
+            })?;
+        gathered.push(entry?);
     }
     Ok(gathered)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn gather_discovery(
     engine: &Engine,
     options: &RefreshOptions,
@@ -1423,6 +1586,7 @@ fn gather_discovery(
     sources: &[super::ConfiguredSource],
     provider: &str,
     configured: Option<&super::ConfiguredSource>,
+    check_cache: Option<&CheckCache>,
     received_at: &dyn Fn() -> Option<String>,
 ) -> Result<DiscoveryRead, Error> {
     engine.check_refresh_canceled()?;
@@ -1449,13 +1613,18 @@ fn gather_discovery(
     let mut skipped_partitions: Vec<String> = Vec::new();
     let mut scoped = None;
     let checked = configured.map(|source| {
-        let verified = match source.check(engine) {
+        let result = match check_cache {
+            Some(cache) => cache.check(source, engine, &mut gathered.retry_limit, received_at),
+            None => source
+                .check(engine)
+                .map_err(|error| refresh_failure(&error, &mut gathered.retry_limit, received_at)),
+        };
+        let verified = match result {
             Ok((prepared, checked)) => {
                 scoped = Some(prepared);
                 Some(checked)
             }
-            Err(error) => {
-                let failure = refresh_failure(&error, &mut gathered.retry_limit, received_at);
+            Err(failure) => {
                 gathered.failures.push(Found {
                     scope: FailureScope::Source,
                     reference: None,
@@ -1620,19 +1789,108 @@ fn gather_tracked(
         .collect();
     let mut retired = HashSet::new();
     let listed = seen.clone();
-    for ticket in tracked.iter().filter(|ticket| {
-        ticket.provider == provider
-            && !ticket.removed
-            && ticket
-                .connection(sources)
-                .map(|source| source.saved.id.as_str())
-                == source_id
-    }) {
+    let candidates: Vec<&Tracked> = tracked
+        .iter()
+        .filter(|ticket| {
+            ticket.provider == provider
+                && !ticket.removed
+                && ticket
+                    .connection(sources)
+                    .map(|source| source.saved.id.as_str())
+                    == source_id
+        })
+        .filter(|ticket| {
+            let possible_transfers =
+                provider_refresh::transfer_candidates(rechecks, &provider, &ticket.external_id);
+            !(listed.contains(&ticket.external_id) && possible_transfers.is_none())
+        })
+        .collect();
+    type TrackedReadResult = Result<super::FetchedIssue, SourceError>;
+    type TrackedReadSlot = std::sync::Mutex<Option<TrackedReadResult>>;
+    let mut fetched_slots: Option<Vec<Option<TrackedReadResult>>> = None;
+    if blocked.is_none()
+        && let (Some(config), Some(engine)) = (config, engine)
+        && candidates.len() > 1
+    {
+        const MAX_WORKERS: usize = 4;
+        let total = candidates.len();
+        let workers = total.min(MAX_WORKERS);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let canceled = std::sync::atomic::AtomicBool::new(false);
+        let results: Vec<TrackedReadSlot> =
+            (0..total).map(|_| std::sync::Mutex::new(None)).collect();
+        let run_worker = || {
+            loop {
+                if stop.load(std::sync::atomic::Ordering::Acquire) {
+                    break;
+                }
+                if engine.check_refresh_canceled().is_err() {
+                    canceled.store(true, std::sync::atomic::Ordering::Release);
+                    stop.store(true, std::sync::atomic::Ordering::Release);
+                    break;
+                }
+                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(ticket) = candidates.get(index) else {
+                    break;
+                };
+                let external = ExternalRef {
+                    identity: ExternalIdentity {
+                        provider: provider.clone(),
+                        id: ticket.external_id.clone(),
+                    },
+                    locator: ticket.locator.clone(),
+                    partition: ticket.partition.clone(),
+                };
+                let read = provider_refresh::fetch_tracked_issue(engine, config, ticket, &external);
+                if let Err(ref error) = read {
+                    if matches!(error, SourceError::RefreshCanceled) {
+                        canceled.store(true, std::sync::atomic::Ordering::Release);
+                        stop.store(true, std::sync::atomic::Ordering::Release);
+                    } else if error.failure_code().interrupts_source() {
+                        stop.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                }
+                if let Ok(mut slot) = results[index].lock() {
+                    *slot = Some(read);
+                }
+            }
+        };
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(workers.saturating_sub(1));
+            for _ in 1..workers {
+                handles.push(scope.spawn(run_worker));
+            }
+            run_worker();
+            for handle in handles {
+                if handle.join().is_err() {
+                    return Err(Error::Source(SourceError::Protocol(
+                        "a source refresh worker stopped".into(),
+                    )));
+                }
+            }
+            Ok::<_, Error>(())
+        })?;
+        if canceled.load(std::sync::atomic::Ordering::Acquire) {
+            engine.check_refresh_canceled()?;
+            return Err(SourceError::RefreshCanceled.into());
+        }
+        let mut slots = Vec::with_capacity(total);
+        for slot in results {
+            let entry = slot.into_inner().map_err(|_| {
+                Error::Source(SourceError::Protocol(
+                    "a source refresh worker stopped".into(),
+                ))
+            })?;
+            slots.push(entry);
+        }
+        fetched_slots = Some(slots);
+    }
+    let mut slot_iter = fetched_slots.into_iter().flatten();
+    for ticket in candidates {
         let possible_transfers =
             provider_refresh::transfer_candidates(rechecks, &provider, &ticket.external_id);
-        if listed.contains(&ticket.external_id) && possible_transfers.is_none() {
-            continue;
-        }
+        let prefetched = slot_iter.next();
         let reference = Some(ticket.reference.clone());
         if let Some(cause) = &blocked {
             if let Some(possible_transfers) = possible_transfers {
@@ -1679,19 +1937,27 @@ fn gather_tracked(
             });
             continue;
         };
-        let external = ExternalRef {
-            identity: ExternalIdentity {
-                provider: provider.clone(),
-                id: ticket.external_id.clone(),
-            },
-            locator: ticket.locator.clone(),
-            partition: ticket.partition.clone(),
+        let read = match prefetched.flatten() {
+            Some(read) => {
+                seen.insert(ticket.external_id.clone());
+                read
+            }
+            None => {
+                let external = ExternalRef {
+                    identity: ExternalIdentity {
+                        provider: provider.clone(),
+                        id: ticket.external_id.clone(),
+                    },
+                    locator: ticket.locator.clone(),
+                    partition: ticket.partition.clone(),
+                };
+                engine.check_refresh_canceled()?;
+                // Count an issue once whether it was discovered or fetched, and
+                // include attempted reads that returned a ticket-level failure.
+                seen.insert(ticket.external_id.clone());
+                provider_refresh::fetch_tracked_issue(engine, config, ticket, &external)
+            }
         };
-        engine.check_refresh_canceled()?;
-        // Count an issue once whether it was discovered or fetched, and
-        // include attempted reads that returned a ticket-level failure.
-        seen.insert(ticket.external_id.clone());
-        let read = provider_refresh::fetch_tracked_issue(engine, config, ticket, &external);
         match read {
             Ok(fetched) => {
                 let index = *issue_indexes
@@ -1772,6 +2038,145 @@ fn gather_tracked(
     Ok(gathered)
 }
 
+struct PreloadedIdentity {
+    ticket_id: String,
+    url: String,
+    partition: Option<String>,
+    affinity: Option<String>,
+    authority: Option<String>,
+    conversation_updated_at: Option<String>,
+}
+
+fn preload_identities(
+    connection: &Connection,
+    issues: &[ExternalIssue],
+) -> Result<HashMap<(String, String), PreloadedIdentity>, Error> {
+    let mut by_provider: HashMap<&str, Vec<&str>> = HashMap::new();
+    for issue in issues {
+        by_provider
+            .entry(issue.reference.identity.provider.as_str())
+            .or_default()
+            .push(issue.reference.identity.id.as_str());
+    }
+    let mut preloaded = HashMap::new();
+    let mut statement = connection.prepare_cached(
+        "SELECT i.external_id, i.ticket_id, i.url, i.partition, c.connection_id, o.authority, s.conversation_updated_at \
+         FROM json_each(?2) ids \
+         JOIN external_identities i ON i.provider = ?1 AND i.external_id = ids.value \
+         LEFT JOIN source_connection_tickets c ON c.ticket_id = i.ticket_id \
+         LEFT JOIN external_ownership o ON o.ticket_id = i.ticket_id \
+         LEFT JOIN source_sync s ON s.ticket_id = i.ticket_id",
+    )?;
+    for (provider, ids) in by_provider {
+        let rows = statement.query_map(params![provider, serde_json::to_string(&ids)?], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                PreloadedIdentity {
+                    ticket_id: row.get(1)?,
+                    url: row.get(2)?,
+                    partition: row.get(3)?,
+                    affinity: row.get(4)?,
+                    authority: row.get(5)?,
+                    conversation_updated_at: row.get(6)?,
+                },
+            ))
+        })?;
+        for row in rows {
+            let (external_id, entry) = row?;
+            preloaded.insert((provider.to_owned(), external_id), entry);
+        }
+    }
+    Ok(preloaded)
+}
+
+fn apply_conversation_read(
+    issue: &ExternalIssue,
+    read: Result<Option<Conversation>, SourceError>,
+    tracked: &[Tracked],
+    gathered: &mut Gathered,
+    received_at: &dyn Fn() -> Option<String>,
+) -> ControlFlow<()> {
+    let identity = &issue.reference.identity;
+    let key = (identity.provider.clone(), identity.id.clone());
+    match read {
+        Ok(Some(mut read)) => {
+            // REST timeline closes may omit a reason. Only the latest
+            // state event can borrow the issue's currently observed closure.
+            // An unreadable time makes the latest event unknown, and
+            // offsets must be compared as instants, not text.
+            let latest = read
+                .events
+                .iter()
+                .enumerate()
+                .filter(|(_, event)| {
+                    matches!(
+                        event.kind,
+                        super::ExternalEventKind::Closed(_) | super::ExternalEventKind::Reopened
+                    )
+                })
+                .map(|(index, event)| {
+                    chrono::DateTime::parse_from_rfc3339(&event.created_at)
+                        .map(|time| (index, time))
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .ok()
+                .and_then(|events| events.into_iter().max_by(|a, b| a.1.cmp(&b.1)))
+                .map(|(index, _)| index);
+            if issue.state.category != StateCategory::Open
+                && let Some(index) = latest
+                && let Some(event) = read.events.get_mut(index)
+                && matches!(event.kind, super::ExternalEventKind::Closed(_))
+            {
+                if event.kind == super::ExternalEventKind::Closed(StateCategory::Unknown) {
+                    event.kind = super::ExternalEventKind::Closed(issue.state.category);
+                }
+                if event.kind == super::ExternalEventKind::Closed(StateCategory::Duplicate)
+                    && event.subject.is_none()
+                {
+                    event.subject = issue
+                        .duplicate_of
+                        .as_ref()
+                        .map(|target| target.locator.clone());
+                }
+            }
+            gathered.conversations.insert(key, read);
+            ControlFlow::Continue(())
+        }
+        Ok(None) => ControlFlow::Break(()),
+        Err(error) => {
+            let failure = refresh_failure(&error, &mut gathered.retry_limit, received_at);
+            let known = tracked
+                .iter()
+                .find(|t| t.provider == identity.provider && t.external_id == identity.id)
+                .or_else(|| {
+                    let transfer = gathered.transfers.get(&key)?;
+                    match transfer.origins.as_slice() {
+                        [origin] => Some(origin),
+                        _ => None,
+                    }
+                });
+            gathered.failures.push(Found {
+                scope: FailureScope::Conversation,
+                reference: known.map(|t| t.reference.clone()),
+                conversation_of: Some(identity.clone()),
+                provider: identity.provider.clone(),
+                failure: SourceFailure {
+                    code: failure.code,
+                    message: format!(
+                        "comments of {} could not be read: {}",
+                        issue.display, failure.message
+                    ),
+                },
+            });
+            if error.failure_code().interrupts_source() {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        }
+    }
+}
+
 /// Reads the conversation of each gathered issue whose
 /// stored conversation is older than the issue itself. A failure keeps what
 /// was stored and leaves the issue due again next time. It is recorded as a
@@ -1796,23 +2201,28 @@ fn gather_conversations(
     // Another connection's batch may be discarded before apply. Each eligible
     // batch needs a conversation from its own account.
     let mut seen = HashSet::new();
-    let mut eligible = Vec::new();
+    let mut eligible: Vec<usize> = Vec::new();
     // Bound each read lock and release it before any connector call.
-    for issues in gathered.issues.chunks(100) {
+    for (chunk_idx, issues) in gathered.issues.chunks(100).enumerate() {
+        let base = chunk_idx * 100;
         let mut collect = |connection: &Connection| {
             let mut routes = RefreshRoutes::new(connection);
-            for issue in issues {
+            let preloaded = preload_identities(connection, issues)?;
+            for (offset, issue) in issues.iter().enumerate() {
                 engine.check_refresh_canceled()?;
                 let identity = &issue.reference.identity;
                 let key = (identity.provider.clone(), identity.id.clone());
+                let entry = preloaded.get(&key);
                 if transfers.retired.contains(&key)
                     || (transfers.origins_by_destination.contains_key(&key)
                         && !gathered.transfers.contains_key(&key)
-                        && ticket_for_identity(connection, identity)?.is_none())
-                    || unverified_identity_match(connection, identity)?.is_some()
-                    || !issue_can_refresh(
+                        && entry.is_none())
+                    || (entry.is_none()
+                        && unverified_identity_match(connection, identity)?.is_some())
+                    || !issue_can_refresh_preloaded(
                         &mut routes,
                         issue,
+                        entry,
                         &gathered.partitions,
                         Some(&source.saved.id),
                         false,
@@ -1822,15 +2232,18 @@ fn gather_conversations(
                 {
                     continue;
                 }
-                if !conversation::needs_reading(
-                    connection,
-                    &identity.provider,
-                    &identity.id,
-                    &issue.updated_at,
-                )? {
+                let needs = match entry {
+                    None => true,
+                    Some(entry) => conversation::needs_reading_for(
+                        entry.authority.as_deref(),
+                        entry.conversation_updated_at.as_deref(),
+                        &issue.updated_at,
+                    ),
+                };
+                if !needs {
                     continue;
                 }
-                eligible.push(issue);
+                eligible.push(base + offset);
             }
             Ok(())
         };
@@ -1846,92 +2259,128 @@ fn gather_conversations(
         &source.saved.provider,
         &eligible
             .iter()
-            .map(|issue| &issue.reference)
+            .map(|&idx| &gathered.issues[idx].reference)
             .collect::<Vec<_>>(),
     )?;
-    for issue in eligible {
+    let Some((&first_idx, rest)) = eligible.split_first() else {
+        return Ok(());
+    };
+    engine.check_refresh_canceled()?;
+    let first = gathered.issues[first_idx].clone();
+    let first_read = if empty.contains(&first.reference.identity) {
+        Ok(Some(super::Conversation::default()))
+    } else {
+        engine.conversation(
+            &first.reference.identity.provider,
+            &source.saved.config,
+            &first.reference,
+        )
+    };
+    if apply_conversation_read(&first, first_read, tracked, gathered, received_at).is_break() {
+        return Ok(());
+    }
+    if rest.is_empty() {
+        return Ok(());
+    }
+    if rest.len() == 1 {
+        let issue = gathered.issues[rest[0]].clone();
         engine.check_refresh_canceled()?;
-        let identity = &issue.reference.identity;
-        let key = (identity.provider.clone(), identity.id.clone());
-        let read = if empty.contains(identity) {
+        let read = if empty.contains(&issue.reference.identity) {
             Ok(Some(super::Conversation::default()))
         } else {
-            engine.conversation(&identity.provider, &source.saved.config, &issue.reference)
+            engine.conversation(
+                &issue.reference.identity.provider,
+                &source.saved.config,
+                &issue.reference,
+            )
         };
-        match read {
-            Ok(Some(mut read)) => {
-                // REST timeline closes may omit a reason. Only the latest
-                // state event can borrow the issue's currently observed closure.
-                // An unreadable time makes the latest event unknown, and
-                // offsets must be compared as instants, not text.
-                let latest = read
-                    .events
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, event)| {
-                        matches!(
-                            event.kind,
-                            super::ExternalEventKind::Closed(_)
-                                | super::ExternalEventKind::Reopened
-                        )
-                    })
-                    .map(|(index, event)| {
-                        chrono::DateTime::parse_from_rfc3339(&event.created_at)
-                            .map(|time| (index, time))
-                    })
-                    .collect::<Result<Vec<_>, _>>()
-                    .ok()
-                    .and_then(|events| events.into_iter().max_by(|a, b| a.1.cmp(&b.1)))
-                    .map(|(index, _)| index);
-                if issue.state.category != StateCategory::Open
-                    && let Some(index) = latest
-                    && let Some(event) = read.events.get_mut(index)
-                    && matches!(event.kind, super::ExternalEventKind::Closed(_))
-                {
-                    if event.kind == super::ExternalEventKind::Closed(StateCategory::Unknown) {
-                        event.kind = super::ExternalEventKind::Closed(issue.state.category);
-                    }
-                    if event.kind == super::ExternalEventKind::Closed(StateCategory::Duplicate)
-                        && event.subject.is_none()
-                    {
-                        event.subject = issue
-                            .duplicate_of
-                            .as_ref()
-                            .map(|target| target.locator.clone());
-                    }
-                }
-                gathered.conversations.insert(key, read);
+        let _ = apply_conversation_read(&issue, read, tracked, gathered, received_at);
+        return Ok(());
+    }
+    const MAX_WORKERS: usize = 4;
+    type ConversationSlot = std::sync::Mutex<Option<Result<Option<Conversation>, SourceError>>>;
+    let total = rest.len();
+    let workers = total.min(MAX_WORKERS);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let canceled = std::sync::atomic::AtomicBool::new(false);
+    let results: Vec<ConversationSlot> = (0..total).map(|_| std::sync::Mutex::new(None)).collect();
+    let all_issues = &gathered.issues;
+    let run_worker = || {
+        loop {
+            if stop.load(std::sync::atomic::Ordering::Acquire) {
+                break;
             }
-            Ok(None) => break,
-            Err(error) => {
-                let failure = refresh_failure(&error, &mut gathered.retry_limit, received_at);
-                let known = tracked
-                    .iter()
-                    .find(|t| t.provider == identity.provider && t.external_id == identity.id)
-                    .or_else(|| {
-                        let transfer = gathered.transfers.get(&key)?;
-                        match transfer.origins.as_slice() {
-                            [origin] => Some(origin),
-                            _ => None,
-                        }
-                    });
-                gathered.failures.push(Found {
-                    scope: FailureScope::Conversation,
-                    reference: known.map(|t| t.reference.clone()),
-                    conversation_of: Some(identity.clone()),
-                    provider: identity.provider.clone(),
-                    failure: SourceFailure {
-                        code: failure.code,
-                        message: format!(
-                            "comments of {} could not be read: {}",
-                            issue.display, failure.message
-                        ),
-                    },
-                });
-                if error.failure_code().interrupts_source() {
-                    break;
-                }
+            if engine.check_refresh_canceled().is_err() {
+                canceled.store(true, std::sync::atomic::Ordering::Release);
+                stop.store(true, std::sync::atomic::Ordering::Release);
+                break;
             }
+            let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(&issue_idx) = rest.get(index) else {
+                break;
+            };
+            let issue = &all_issues[issue_idx];
+            let read = if empty.contains(&issue.reference.identity) {
+                Ok(Some(super::Conversation::default()))
+            } else {
+                engine.conversation(
+                    &issue.reference.identity.provider,
+                    &source.saved.config,
+                    &issue.reference,
+                )
+            };
+            match &read {
+                Ok(None) => stop.store(true, std::sync::atomic::Ordering::Release),
+                Err(SourceError::RefreshCanceled) => {
+                    canceled.store(true, std::sync::atomic::Ordering::Release);
+                    stop.store(true, std::sync::atomic::Ordering::Release);
+                }
+                Err(error) if error.failure_code().interrupts_source() => {
+                    stop.store(true, std::sync::atomic::Ordering::Release);
+                }
+                _ => {}
+            }
+            if let Ok(mut slot) = results[index].lock() {
+                *slot = Some(read);
+            }
+        }
+    };
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers.saturating_sub(1));
+        for _ in 1..workers {
+            handles.push(scope.spawn(run_worker));
+        }
+        run_worker();
+        for handle in handles {
+            if handle.join().is_err() {
+                return Err(Error::Source(SourceError::Protocol(
+                    "a conversation refresh worker stopped".into(),
+                )));
+            }
+        }
+        Ok::<_, Error>(())
+    })?;
+    if canceled.load(std::sync::atomic::Ordering::Acquire) {
+        engine.check_refresh_canceled()?;
+        return Err(SourceError::RefreshCanceled.into());
+    }
+    let mut completed = Vec::with_capacity(total);
+    for slot in results {
+        let entry = slot.into_inner().map_err(|_| {
+            Error::Source(SourceError::Protocol(
+                "a conversation refresh worker stopped".into(),
+            ))
+        })?;
+        completed.push(entry);
+    }
+    for (&issue_idx, read) in rest.iter().zip(completed) {
+        let Some(read) = read else {
+            break;
+        };
+        let issue = gathered.issues[issue_idx].clone();
+        if apply_conversation_read(&issue, read, tracked, gathered, received_at).is_break() {
+            break;
         }
     }
     Ok(())
@@ -1940,9 +2389,10 @@ fn gather_conversations(
 /// The route is checked again inside the write, after a possible removal or
 /// another connection's discovery. A removed ticket can only be claimed by
 /// actual discovery under the connection's current covering rules.
-fn issue_can_refresh(
+fn issue_can_refresh_preloaded(
     routes: &mut RefreshRoutes<'_>,
     issue: &ExternalIssue,
+    preloaded: Option<&PreloadedIdentity>,
     discovery: &HashMap<(String, String), String>,
     source_id: Option<&str>,
     replaced_config: bool,
@@ -1951,17 +2401,10 @@ fn issue_can_refresh(
     let connection = routes.connection;
     let reference = &issue.reference;
     let identity = &reference.identity;
-    let Some(id) = ticket_for_identity(connection, identity)? else {
+    let Some(entry) = preloaded else {
         return Ok(!replaced_config);
     };
-    let mut route = connection.prepare_cached(
-        "SELECT i.url, i.partition, c.connection_id IS NOT NULL
-         FROM external_identities i LEFT JOIN source_connection_tickets c ON c.ticket_id = i.ticket_id
-         WHERE i.ticket_id = ?1",
-    )?;
-    let (url, partition, bound): (String, Option<String>, bool) =
-        route.query_row([&id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
-    if !super::legacy_issue_origin_matches(&identity.provider, &url, &issue.url) {
+    if !super::legacy_issue_origin_matches(&identity.provider, &entry.url, &issue.url) {
         tracing::warn!(
             source_id = source_id.unwrap_or_default(),
             error_kind = "identity_conflict",
@@ -1969,9 +2412,9 @@ fn issue_can_refresh(
         );
         return Ok(false);
     }
-    let removed = super::connection_removed_at(connection, &id)?.is_some();
+    let removed = routes.is_removed(&entry.ticket_id)?;
     let discovered = discovery.contains_key(&(identity.provider.clone(), identity.id.clone()));
-    if !replaced_config && discovered && (removed || !bound) {
+    if !replaced_config && discovered && (removed || entry.affinity.is_none()) {
         if let Some(partitions) = checked_partitions {
             return Ok(partitions.contains(&reference.partition));
         }
@@ -1988,10 +2431,11 @@ fn issue_can_refresh(
         return Ok(false);
     }
     Ok(routes
-        .selected(
-            &id,
+        .selected_with_affinity(
+            &entry.ticket_id,
+            entry.affinity.as_deref(),
             &identity.provider,
-            partition.as_deref().unwrap_or(&reference.partition),
+            entry.partition.as_deref().unwrap_or(&reference.partition),
         )?
         .as_deref()
         == source_id)
@@ -2092,6 +2536,14 @@ impl Workspace {
                 }
             }
             let mut routes = RefreshRoutes::new(transaction);
+            let mut preloaded = preload_identities(transaction, &gathered.issues)?;
+            let descriptions = super::cached_descriptions(
+                transaction,
+                gathered
+                    .issues
+                    .iter()
+                    .map(|issue| issue.reference.identity.provider.as_str()),
+            )?;
             let mut applied = Applied::default();
             // Workspace events: what a source brings in is logged with actor `sync`, and a
             // first import logs nothing. That is every issue new to this Workspace that
@@ -2136,19 +2588,24 @@ impl Workspace {
                 let (issue, followed_transfer) = if let Some(transfer) =
                     gathered.transfers.get(&key)
                 {
+                    let claimed = transfers
+                        .origins_by_destination
+                        .get(&key)
+                        .map_or(&[][..], Vec::as_slice);
                     if !replaced_config
                         && apply_transfer(
                             transaction,
-                            transfers
-                                .origins_by_destination
-                                .get(&key)
-                                .map_or(&[], Vec::as_slice),
+                            claimed,
                             issue,
                             now,
                             source_id,
                             &mut gathered.failures,
                         )?
                     {
+                        for origin in claimed {
+                            routes.clear_removed(&origin.ticket_id);
+                        }
+                        preloaded.remove(&key);
                         (issue, true)
                     } else if let Some(independent) = &transfer.independent
                         && let Some(owner) =
@@ -2169,7 +2626,7 @@ impl Workspace {
                     if (already_tracked
                         || replaced_config
                         || transfers.origins_by_destination.contains_key(&key))
-                        && ticket_for_identity(transaction, &issue.reference.identity)?.is_none()
+                        && !preloaded.contains_key(&key)
                     {
                         if already_tracked || transfers.origins_by_destination.contains_key(&key) {
                             stale_membership.insert(key.0.clone());
@@ -2178,12 +2635,18 @@ impl Workspace {
                     }
                     (issue, false)
                 };
+                let preloaded_entry = if followed_transfer {
+                    None
+                } else {
+                    preloaded.get(&key)
+                };
                 // The transfer write has already verified the old route. Its
                 // new identity and its new location must be applied together.
                 if !followed_transfer
-                    && !issue_can_refresh(
+                    && !issue_can_refresh_preloaded(
                         &mut routes,
                         issue,
+                        preloaded_entry,
                         &gathered.partitions,
                         source_id,
                         replaced_config,
@@ -2192,22 +2655,26 @@ impl Workspace {
                 {
                     continue;
                 }
-                if provider_refresh::hold_unverified_identity(
-                    transaction,
-                    issue,
-                    gathered.partitions.get(&key),
-                    &mut gathered.runs,
-                    &mut gathered.failures,
-                )? {
+                if !followed_transfer
+                    && preloaded_entry.is_none()
+                    && provider_refresh::hold_unverified_identity(
+                        transaction,
+                        issue,
+                        gathered.partitions.get(&key),
+                        &mut gathered.runs,
+                        &mut gathered.failures,
+                    )?
+                {
                     continue;
                 }
                 // Only discovery brings in an issue that is not here yet.
-                let first_import =
-                    gathered.partitions.get(&key).is_some_and(|part| {
+                let first_import = !followed_transfer
+                    && preloaded_entry.is_none()
+                    && gathered.partitions.get(&key).is_some_and(|part| {
                         !read_before
                             .get(key.0.as_str())
                             .is_some_and(|read| read.contains(part))
-                    }) && ticket_for_identity(transaction, &issue.reference.identity)?.is_none();
+                    });
                 crate::events::set_actor(
                     transaction,
                     Some(if first_import {
@@ -2216,20 +2683,45 @@ impl Workspace {
                         crate::events::Acting::Sync
                     }),
                 )?;
+                let presentation = descriptions.get(key.0.as_str()).map(|description| {
+                    (
+                        description.descriptor.name.as_str(),
+                        description.presentation.icon_svg.as_deref(),
+                    )
+                });
                 let accepted = apply_issue(
                     transaction,
                     engine,
                     issue,
                     gathered.conversations.get(&key),
+                    presentation,
                     attempt,
                     &mut applied,
                 )?;
                 if let Some(source_id) = source_id
                     && !replaced_config
                     && gathered.partitions.contains_key(&key)
-                    && let Some(ticket_id) = accepted
+                    && let Some(ticket_id) = &accepted
                 {
-                    super::bind_ticket(transaction, &ticket_id, source_id)?;
+                    super::bind_ticket(transaction, ticket_id, source_id)?;
+                    routes.clear_removed(ticket_id);
+                }
+                if let Some(ticket_id) = accepted
+                    && !preloaded.contains_key(&key)
+                {
+                    preloaded.insert(
+                        key,
+                        PreloadedIdentity {
+                            ticket_id,
+                            url: issue.url.clone(),
+                            partition: Some(issue.reference.partition.clone()),
+                            affinity: source_id
+                                .filter(|id| !configured_storage::is_internal_job(id))
+                                .map(str::to_owned),
+                            authority: Some("external".into()),
+                            conversation_updated_at: None,
+                        },
+                    );
                 }
             }
             crate::events::set_actor(transaction, own_actor)?;
@@ -2242,7 +2734,13 @@ impl Workspace {
                 if replaced.contains(provider) || stale_membership.contains(provider) {
                     continue;
                 }
-                let mut statement = transaction.prepare("SELECT i.ticket_id, i.external_id, i.locator, i.partition FROM external_identities i JOIN external_ownership o ON o.ticket_id = i.ticket_id WHERE i.provider = ?1 AND o.authority = 'external'")?;
+                let mut statement = transaction.prepare_cached(
+                    "SELECT i.ticket_id, i.external_id, i.locator, i.partition, s.discovery_matches \
+                     FROM external_identities i \
+                     JOIN external_ownership o ON o.ticket_id = i.ticket_id \
+                     JOIN source_sync s ON s.ticket_id = i.ticket_id \
+                     WHERE i.provider = ?1 AND o.authority = 'external'",
+                )?;
                 let identities = statement
                     .query_map([provider], |row| {
                         Ok((
@@ -2250,10 +2748,15 @@ impl Workspace {
                             row.get::<_, String>(1)?,
                             row.get::<_, String>(2)?,
                             row.get::<_, Option<String>>(3)?,
+                            row.get::<_, Option<bool>>(4)?,
                         ))
                     })?
                     .collect::<Result<Vec<_>, _>>()?;
-                for (id, external_id, locator, part) in identities {
+                for (id, external_id, locator, part, current_matches) in identities {
+                    let matches = seen.contains(&external_id);
+                    if current_matches == Some(matches) {
+                        continue;
+                    }
                     if !provider_refresh::discovery_can_update(
                         provider,
                         site.as_deref(),
@@ -2272,10 +2775,12 @@ impl Workspace {
                     if !attempt_permitted(transaction, &id, attempt)? {
                         continue;
                     }
-                    transaction.execute(
-                        "UPDATE source_sync SET discovery_matches = ?2 WHERE ticket_id = ?1",
-                        params![id, seen.contains(&external_id)],
-                    )?;
+                    transaction
+                        .prepare_cached(
+                            "UPDATE source_sync SET discovery_matches = ?2 \
+                             WHERE ticket_id = ?1 AND discovery_matches IS NOT ?2",
+                        )?
+                        .execute(params![id, matches])?;
                 }
             }
             let by_reference: HashMap<&str, &Tracked> =
@@ -2505,6 +3010,8 @@ struct Existing {
     display: String,
     url: String,
     repository: Option<String>,
+    provider_name: Option<String>,
+    provider_icon_svg: Option<String>,
     state_category: Option<String>,
     state_name: Option<String>,
     /// The source's own update time of the issue last applied.
@@ -2517,48 +3024,51 @@ fn apply_issue(
     engine: &Engine,
     issue: &ExternalIssue,
     read: Option<&Conversation>,
+    presentation: Option<(&str, Option<&str>)>,
     attempt: RefreshAttempt<'_>,
     applied: &mut Applied,
 ) -> Result<Option<String>, Error> {
     let now = attempt.started_at;
     let identity = &issue.reference.identity;
     let existing: Option<Existing> = connection
-        .query_row(
+        .prepare_cached(
             "SELECT t.id, t.reference, t.title, t.body, t.status, o.authority, i.locator, i.display, i.url, \
                     s.state_category, s.state_name, \
-                    COALESCE(s.external_updated_at, ''), i.partition, i.repository \
+                    COALESCE(s.external_updated_at, ''), i.partition, i.repository, \
+                    i.provider_name, i.provider_icon_svg \
              FROM external_identities i \
              JOIN tickets t ON t.id = i.ticket_id \
              LEFT JOIN external_ownership o ON o.ticket_id = i.ticket_id \
              LEFT JOIN source_sync s ON s.ticket_id = i.ticket_id \
              WHERE i.provider = ?1 AND i.external_id = ?2",
-            params![identity.provider, identity.id],
-            |row| {
-                let status: String = row.get(4)?;
-                Ok(Existing {
-                    id: row.get(0)?,
-                    reference: row.get(1)?,
-                    title: row.get(2)?,
-                    body: row.get(3)?,
-                    status: status.parse().map_err(|e| {
-                        rusqlite::Error::FromSqlConversionFailure(
-                            4,
-                            rusqlite::types::Type::Text,
-                            Box::new(e),
-                        )
-                    })?,
-                    authority: row.get(5)?,
-                    locator: row.get(6)?,
-                    display: row.get(7)?,
-                    url: row.get(8)?,
-                    state_category: row.get(9)?,
-                    state_name: row.get(10)?,
-                    updated_at: row.get(11)?,
-                    partition: row.get(12)?,
-                    repository: row.get(13)?,
-                })
-            },
-        )
+        )?
+        .query_row(params![identity.provider, identity.id], |row| {
+            let status: String = row.get(4)?;
+            Ok(Existing {
+                id: row.get(0)?,
+                reference: row.get(1)?,
+                title: row.get(2)?,
+                body: row.get(3)?,
+                status: status.parse().map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        4,
+                        rusqlite::types::Type::Text,
+                        Box::new(e),
+                    )
+                })?,
+                authority: row.get(5)?,
+                locator: row.get(6)?,
+                display: row.get(7)?,
+                url: row.get(8)?,
+                state_category: row.get(9)?,
+                state_name: row.get(10)?,
+                updated_at: row.get(11)?,
+                partition: row.get(12)?,
+                repository: row.get(13)?,
+                provider_name: row.get(14)?,
+                provider_icon_svg: row.get(15)?,
+            })
+        })
         .optional()?;
     // A provider's title may hold line breaks or run very long; the ticket keeps the
     // same one-line, bounded title a person could write (see `imported_title`).
@@ -2585,12 +3095,21 @@ fn apply_issue(
                 .filter(|project| !project.archived)
                 .map(|project| project.id.as_str());
             let project_status = statuses::default_of(connection, project_id, status)?;
-            connection.execute(
-                "INSERT INTO tickets (id, reference, title, status, body, project_id, project_status_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![id, reference, title, status.to_string(), issue.body, project_id, project_status],
-            )?;
+            connection
+                .prepare_cached(
+                    "INSERT INTO tickets (id, reference, title, status, body, project_id, project_status_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                )?
+                .execute(params![
+                    id,
+                    reference,
+                    title,
+                    status.to_string(),
+                    issue.body,
+                    project_id,
+                    project_status
+                ])?;
             crate::document_links::index_external_body(connection, &id, &issue.body)?;
-            link(connection, &id, issue, Origin::Imported, now)?;
+            link_with_presentation(connection, &id, issue, Origin::Imported, now, presentation)?;
             applied.recorded.insert(id.clone());
             history::record(
                 connection,
@@ -2633,6 +3152,8 @@ fn apply_issue(
             display,
             url,
             repository,
+            provider_name,
+            provider_icon_svg,
             state_category,
             state_name,
             updated_at,
@@ -2650,10 +3171,9 @@ fn apply_issue(
             let next = status_for(previous, category, status);
             let mut changed = false;
             if old_title != title || old_body != issue.body {
-                connection.execute(
-                    "UPDATE tickets SET title = ?2, body = ?3 WHERE id = ?1",
-                    params![id, title, issue.body],
-                )?;
+                connection
+                    .prepare_cached("UPDATE tickets SET title = ?2, body = ?3 WHERE id = ?1")?
+                    .execute(params![id, title, issue.body])?;
                 crate::document_links::index_external_body(connection, &id, &issue.body)?;
                 changed = true;
             }
@@ -2682,30 +3202,56 @@ fn apply_issue(
                 || display != issue.display
                 || repository.as_deref() != observed_repository;
             if identity_changed || partition.as_deref() != Some(&issue.reference.partition) {
-                connection.execute(
-                    "UPDATE external_identities SET locator = ?2, display = ?3, url = ?4, partition = ?5, repository = ?6 WHERE ticket_id = ?1",
-                    params![id, issue.reference.locator, issue.display, issue.url, issue.reference.partition, observed_repository],
-                )?;
+                connection
+                    .prepare_cached(
+                        "UPDATE external_identities SET locator = ?2, display = ?3, url = ?4, partition = ?5, repository = ?6 WHERE ticket_id = ?1",
+                    )?
+                    .execute(params![
+                        id,
+                        issue.reference.locator,
+                        issue.display,
+                        issue.url,
+                        issue.reference.partition,
+                        observed_repository
+                    ])?;
                 changed |= identity_changed;
             }
             // Who opened the issue and when is provenance, not a change to the
             // ticket; it also fills tickets tracked before it was stored.
             let (author, created_at) = opening(issue);
-            connection.execute(
-                "UPDATE source_sync SET state_category = ?2, state_name = ?3, external_updated_at = ?4, \
-                 last_refreshed_at = ?5, last_attempt_at = ?5, last_error_code = NULL, last_error_message = NULL, failing_since = NULL, \
-                 external_author = COALESCE(?6, external_author), external_created_at = COALESCE(?7, external_created_at) \
-                 WHERE ticket_id = ?1",
-                params![id, category.as_str(), issue.state.name, issue.updated_at, now, author, created_at],
-            )?;
+            connection
+                .prepare_cached(
+                    "UPDATE source_sync SET state_category = ?2, state_name = ?3, external_updated_at = ?4, \
+                     last_refreshed_at = ?5, last_attempt_at = ?5, last_error_code = NULL, last_error_message = NULL, failing_since = NULL, \
+                     external_author = COALESCE(?6, external_author), external_created_at = COALESCE(?7, external_created_at) \
+                     WHERE ticket_id = ?1",
+                )?
+                .execute(params![
+                    id,
+                    category.as_str(),
+                    issue.state.name,
+                    issue.updated_at,
+                    now,
+                    author,
+                    created_at
+                ])?;
             applied.recorded.insert(id.clone());
-            super::cache_ticket_presentation(connection, &id, &identity.provider)?;
+            if let Some((name, icon)) = presentation {
+                let wanted_name = super::ticket_provider_name(Some(name));
+                let wanted_icon = super::ticket_provider_icon(icon);
+                if provider_name.as_deref() != wanted_name
+                    || provider_icon_svg.as_deref() != wanted_icon
+                {
+                    super::store_ticket_presentation(connection, &id, Some(name), icon)?;
+                }
+            }
             if let Some(read) = read {
                 changed |= conversation::store(connection, &id, read, &issue.updated_at)?;
-                connection.execute(
-                    "UPDATE source_sync SET conversation_error_code = NULL, conversation_error_message = NULL WHERE ticket_id = ?1",
-                    [&id],
-                )?;
+                connection
+                    .prepare_cached(
+                        "UPDATE source_sync SET conversation_error_code = NULL, conversation_error_message = NULL WHERE ticket_id = ?1",
+                    )?
+                    .execute([&id])?;
             }
             if changed {
                 applied.updated.push(reference);
@@ -2744,19 +3290,18 @@ fn set_duplicate_target(
         .as_ref()
         .filter(|target| target.identity != issue.reference.identity);
     let stored: Option<Stored> = connection
-        .query_row(
+        .prepare_cached(
             "SELECT provider, external_id, locator, url, last_known FROM external_duplicate_targets WHERE ticket_id = ?1",
-            [id],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            },
-        )
+        )?
+        .query_row([id], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })
         .optional()?;
     let stored_display = stored
         .as_ref()
@@ -2784,12 +3329,19 @@ fn set_duplicate_target(
             if stored.as_ref() == Some(&wanted) {
                 return Ok(false);
             }
-            connection.execute(
-                "INSERT INTO external_duplicate_targets (ticket_id, provider, external_id, locator, display, url, last_known) \
-                 VALUES (?1, ?2, ?3, ?4, ?4, ?5, 0) \
-                 ON CONFLICT(ticket_id) DO UPDATE SET provider = excluded.provider, external_id = excluded.external_id, locator = excluded.locator, display = excluded.display, url = excluded.url, last_known = 0",
-                params![id, target.identity.provider, target.identity.id, target.locator, issue.duplicate_of_url],
-            )?;
+            connection
+                .prepare_cached(
+                    "INSERT INTO external_duplicate_targets (ticket_id, provider, external_id, locator, display, url, last_known) \
+                     VALUES (?1, ?2, ?3, ?4, ?4, ?5, 0) \
+                     ON CONFLICT(ticket_id) DO UPDATE SET provider = excluded.provider, external_id = excluded.external_id, locator = excluded.locator, display = excluded.display, url = excluded.url, last_known = 0",
+                )?
+                .execute(params![
+                    id,
+                    target.identity.provider,
+                    target.identity.id,
+                    target.locator,
+                    issue.duplicate_of_url
+                ])?;
             if stored_display != target.locator {
                 record(&target.locator)?;
             }
@@ -2799,11 +3351,12 @@ fn set_duplicate_target(
             if matches!(&stored, Some((None, None, ..))) {
                 return Ok(false);
             }
-            connection.execute(
-                "INSERT INTO external_duplicate_targets (ticket_id) VALUES (?1) \
-                 ON CONFLICT(ticket_id) DO UPDATE SET provider = NULL, external_id = NULL, locator = NULL, display = NULL, url = NULL, last_known = 0",
-                [id],
-            )?;
+            connection
+                .prepare_cached(
+                    "INSERT INTO external_duplicate_targets (ticket_id) VALUES (?1) \
+                     ON CONFLICT(ticket_id) DO UPDATE SET provider = NULL, external_id = NULL, locator = NULL, display = NULL, url = NULL, last_known = 0",
+                )?
+                .execute([id])?;
             if !stored_display.is_empty() {
                 record("")?;
             }
@@ -2811,18 +3364,20 @@ fn set_duplicate_target(
         }
         (None, false) => match stored {
             None => {
-                connection.execute(
-                    "INSERT INTO external_duplicate_targets (ticket_id) VALUES (?1)",
-                    [id],
-                )?;
+                connection
+                    .prepare_cached(
+                        "INSERT INTO external_duplicate_targets (ticket_id) VALUES (?1)",
+                    )?
+                    .execute([id])?;
                 Ok(true)
             }
             // A named target we hold stays, now flagged as not re-confirmed.
             Some((Some(_), Some(_), _, _, false)) => {
-                connection.execute(
-                    "UPDATE external_duplicate_targets SET last_known = 1 WHERE ticket_id = ?1",
-                    [id],
-                )?;
+                connection
+                    .prepare_cached(
+                        "UPDATE external_duplicate_targets SET last_known = 1 WHERE ticket_id = ?1",
+                    )?
+                    .execute([id])?;
                 Ok(true)
             }
             Some(_) => Ok(false),
@@ -2898,12 +3453,39 @@ pub(crate) fn link(
     origin: Origin,
     now: &str,
 ) -> Result<(), Error> {
+    let description = super::cached_description(connection, &issue.reference.identity.provider)?;
+    let presentation = description.as_deref().map(|description| {
+        (
+            description.descriptor.name.as_str(),
+            description.presentation.icon_svg.as_deref(),
+        )
+    });
+    link_with_presentation(connection, ticket_id, issue, origin, now, presentation)
+}
+
+fn link_with_presentation(
+    connection: &Connection,
+    ticket_id: &str,
+    issue: &ExternalIssue,
+    origin: Origin,
+    now: &str,
+    presentation: Option<(&str, Option<&str>)>,
+) -> Result<(), Error> {
     let identity = &issue.reference.identity;
     let category = issue.state.category;
-    connection.execute(
-        "INSERT INTO external_identities (ticket_id, provider, external_id, locator, display, url, origin, linked_at, partition, repository) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        params![
+    let (provider_name, provider_icon_svg) = match presentation {
+        Some((name, icon)) => (
+            super::ticket_provider_name(Some(name)),
+            super::ticket_provider_icon(icon),
+        ),
+        None => (None, None),
+    };
+    connection
+        .prepare_cached(
+            "INSERT INTO external_identities (ticket_id, provider, external_id, locator, display, url, origin, linked_at, partition, repository, provider_name, provider_icon_svg) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        )?
+        .execute(params![
             ticket_id,
             identity.provider,
             identity.id,
@@ -2917,19 +3499,29 @@ pub(crate) fn link(
             now,
             issue.reference.partition,
             issue.repository,
-        ],
-    )?;
-    super::cache_ticket_presentation(connection, ticket_id, &identity.provider)?;
-    connection.execute(
-        "INSERT INTO external_ownership (ticket_id, authority, changed_at) VALUES (?1, 'external', ?2)",
-        params![ticket_id, now],
-    )?;
+            provider_name,
+            provider_icon_svg,
+        ])?;
+    connection
+        .prepare_cached(
+            "INSERT INTO external_ownership (ticket_id, authority, changed_at) VALUES (?1, 'external', ?2)",
+        )?
+        .execute(params![ticket_id, now])?;
     let (author, created_at) = opening(issue);
-    connection.execute(
-        "INSERT INTO source_sync (ticket_id, state_category, state_name, external_updated_at, last_refreshed_at, last_attempt_at, external_author, external_created_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)",
-        params![ticket_id, category.as_str(), issue.state.name, issue.updated_at, now, author, created_at],
-    )?;
+    connection
+        .prepare_cached(
+            "INSERT INTO source_sync (ticket_id, state_category, state_name, external_updated_at, last_refreshed_at, last_attempt_at, external_author, external_created_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)",
+        )?
+        .execute(params![
+            ticket_id,
+            category.as_str(),
+            issue.state.name,
+            issue.updated_at,
+            now,
+            author,
+            created_at
+        ])?;
     Ok(())
 }
 
