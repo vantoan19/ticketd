@@ -123,7 +123,6 @@ export function RecordChip({
   const open = () => {
     switch (record.kind) {
       case "ticket":
-        if (headerTicket?.active) return headerTicket.onDismiss();
         if (openTicket) {
           onNavigate?.();
           beforeOpenTicket?.(record.reference);
@@ -230,7 +229,7 @@ export function RecordChip({
                   onRemove();
                 }
               }}
-              onClick={open}
+              onClick={headerTicket?.active ? headerTicket.onDismiss : open}
             >
               <RecordLabel
                 record={record}
