@@ -216,15 +216,15 @@ pub(crate) fn retain_local(restored: &mut Connection, current: &Connection) -> R
     let mut rows = select.query([])?;
     while let Some(row) = rows.next()? {
         insert.execute(params![
-            row.get_ref(0)?,
-            row.get_ref(1)?,
-            row.get_ref(2)?,
-            row.get_ref(3)?,
-            row.get_ref(4)?,
-            row.get_ref(5)?,
-            row.get_ref(6)?,
-            row.get_ref(7)?,
-            row.get_ref(8)?,
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, Option<String>>(5)?,
+            row.get::<_, Option<String>>(6)?,
+            row.get::<_, Option<String>>(7)?,
+            row.get::<_, bool>(8)?,
         ])?;
     }
     Ok(())

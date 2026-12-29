@@ -5,7 +5,9 @@ use std::borrow::Cow;
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
-use super::{CHANGE_STEP_RECORD, CallState, CallStep, ConnectorToolKey, ToolChoice, policy};
+use super::{
+    CHANGE_STEP_RECORD, CallState, CallStep, ConnectorToolKey, ToolChoice, automation, policy,
+};
 use crate::{
     ChatObservation, ChatOwner, ChatToolState, Error, Workspace,
     chats::journal::workspace_generation,
@@ -204,7 +206,9 @@ pub enum ChangeStart {
         choice: ToolChoice,
     },
     Reused,
-    Blocked,
+    Blocked {
+        why: &'static str,
+    },
     Unavailable,
 }
 
@@ -301,22 +305,28 @@ impl Workspace {
                         call.target, call.owner.generation, call.fingerprint, call.place, call.review.kind.name()],
             )?;
             let choice = policy::current_choice(db, &call.review)?;
-            if shape_changed || choice == ToolChoice::Block {
-                finish(db, &id, &Terminal::from(ChangeEnd::Blocked {
-                    why: if shape_changed {
-                        "This tool is new or its reviewed shape changed."
-                    } else {
-                        "This tool is blocked in Settings → Plugins."
-                    }.into(),
-                    next: "The person can review its tool settings.",
-                }))?;
-                return Ok(ChangeStart::Blocked);
-            }
             let prior_uncertain = latest_uncertain(db, call)?;
-            if prior_uncertain.is_some() && call.owner.run_id.is_some() {
-                finish(db, &id, &Terminal::blocked())?;
-                return Ok(ChangeStart::Blocked);
+            let automation = call.owner.run_id.is_some();
+            let why = if shape_changed {
+                Some("This tool is new or its reviewed shape changed.")
+            } else if choice == ToolChoice::Block {
+                Some("This tool is blocked in Settings → Plugins.")
+            } else if automation && !automation_allowed(db, call, &call.review)? {
+                Some("This tool is not allowed for this Automation agent.")
+            } else if automation && prior_uncertain.is_some() {
+                Some(AUTOMATION_UNCERTAIN)
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                finish(db, &id, &Terminal::from(ChangeEnd::Blocked {
+                    why: why.into(),
+                    next: if automation { "Review the earlier call or the Automation agent’s connector choices." }
+                          else { "The person can review its tool settings." },
+                }))?;
+                return Ok(ChangeStart::Blocked { why });
             }
+            let choice = if automation { ToolChoice::Allow } else { choice };
             Ok(ChangeStart::Opened { prior_uncertain, choice })
         })
     }
@@ -345,27 +355,39 @@ impl Workspace {
             }
             let sending: bool = db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM connector_calls
-                 WHERE connector = ?1 AND tool = ?2 AND place = ?3 AND id <> ?4
-                   AND state = 'sending')",
-                params![call.connector, call.tool, call.place, id],
+                 WHERE connector = ?1 AND place = ?2 AND id <> ?3 AND state = 'sending')",
+                params![call.connector, call.place, id],
                 |row| row.get(0),
             )?;
-            if sending {
-                finish(db, &id, &Terminal::blocked())?;
-                return Ok(false);
-            }
             let prior = latest_uncertain(db, call)?;
-            if prior != approval.prior_uncertain_call {
-                finish(db, &id, &Terminal::blocked())?;
-                return Ok(false);
-            }
             if approval.call_id != call.id || approval.tool_review.as_ref() != Some(&call.review) {
                 return Ok(false);
             }
-            let approved = if asked_person {
-                approval_is_current(db, &call.owner.chat_id, approval, selected)?
+            let approved = if call.owner.run_id.is_some() {
+                let why = if !automation_allowed(db, call, &call.review)? {
+                    Some("This tool is no longer allowed for this Automation agent.")
+                } else if prior.is_some() || sending {
+                    Some(AUTOMATION_UNCERTAIN)
+                } else {
+                    None
+                };
+                if let Some(why) = why {
+                    finish(db, &id, &Terminal::from(ChangeEnd::Blocked {
+                        why: why.into(),
+                        next: "Review the earlier call or the Automation agent’s connector choices.",
+                    }))?;
+                }
+                !asked_person && why.is_none()
             } else {
-                selected == ToolChoice::Allow && prior.is_none()
+                if sending || prior != approval.prior_uncertain_call {
+                    finish(db, &id, &Terminal::blocked())?;
+                    return Ok(false);
+                }
+                if asked_person {
+                    approval_is_current(db, &call.owner.chat_id, approval, selected)?
+                } else {
+                    selected == ToolChoice::Allow && prior.is_none()
+                }
             };
             if !approved {
                 return Ok(false);
@@ -396,13 +418,20 @@ impl Workspace {
         let checked = self.chat_write(|db| {
             ensure_generation(db, &call.owner)?;
             let selected = policy::current_choice(db, &call.review)?;
-            let allowed = match (selected, approval) {
-                (ToolChoice::Block, _) => false,
-                (_, Some(approval)) => {
-                    approval_is_current(db, &call.owner.chat_id, approval, selected)?
+            let automation = call.owner.run_id.is_some();
+            let allowed = if automation {
+                approval.is_none()
+                    && automation_allowed(db, call, &call.review)?
+                    && latest_uncertain(db, call)?.is_none()
+            } else {
+                match (selected, approval) {
+                    (ToolChoice::Block, _) => false,
+                    (_, Some(approval)) => {
+                        approval_is_current(db, &call.owner.chat_id, approval, selected)?
+                    }
+                    (ToolChoice::Allow, None) => true,
+                    (ToolChoice::Ask, None) => false,
                 }
-                (ToolChoice::Allow, None) => true,
-                (ToolChoice::Ask, None) => false,
             };
             let sending: bool = db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM connector_calls WHERE id = ?1
@@ -411,6 +440,7 @@ impl Workspace {
                 |row| row.get(0),
             )?;
             let comparison_allowed = match comparison {
+                Some(key) if automation => automation_allowed(db, call, key)?,
                 Some(key) => policy::current_choice(db, key)? == ToolChoice::Allow,
                 None => true,
             };
@@ -609,14 +639,28 @@ fn ensure_generation(db: &Connection, owner: &ChangeOwner) -> Result<(), Error> 
     Ok(())
 }
 
+const AUTOMATION_UNCERTAIN: &str =
+    "An earlier change at this place was not confirmed. This Automation cannot change it again.";
+
+fn automation_allowed(
+    db: &Connection,
+    call: &NewChange,
+    key: &ConnectorToolKey,
+) -> Result<bool, Error> {
+    let Some((run, agent)) = call.owner.run_id.as_deref().zip(call.agent_id.as_deref()) else {
+        return Ok(false);
+    };
+    automation::allowed(db, &call.owner.chat_id, run, agent, key)
+}
+
 fn latest_uncertain(db: &Connection, call: &NewChange) -> Result<Option<Uuid>, Error> {
     let prior = db
         .query_row(
             "SELECT id FROM connector_calls
-         WHERE connector = ?1 AND tool = ?2 AND place = ?3 AND id <> ?4
+         WHERE connector = ?1 AND place = ?2 AND id <> ?3
            AND state = 'not_confirmed'
          ORDER BY ended_at DESC, rowid DESC LIMIT 1",
-            params![call.connector, call.tool, call.place, call.id.to_string()],
+            params![call.connector, call.place, call.id.to_string()],
             |row| row.get::<_, String>(0),
         )
         .optional()?;
@@ -738,9 +782,7 @@ impl From<ChangeEnd> for Terminal {
             },
             ChangeEnd::Blocked { why, next } => Self {
                 state: CallState::Blocked,
-                answer: None,
                 link: None,
-                truncated: false,
                 why: Some(why),
                 next: Some(next),
             },

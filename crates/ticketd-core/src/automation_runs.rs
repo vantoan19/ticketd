@@ -32,6 +32,17 @@ use crate::{Error, Workspace};
 const RETENTION_DAYS: i64 = 90;
 /// Events read from the log per query while matching.
 const EVENT_BATCH: u32 = 500;
+use crate::connector_calls::{AutomationConnectorEffect, automation::effects};
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum AutomationRunAgain {
+    Queued(Box<AutomationRun>),
+    Review {
+        connector_effects: Vec<AutomationConnectorEffect>,
+    },
+}
+
 pub(crate) const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 /// A run needs the person from when it ends as Needs attention until they run it
 /// again, take it over or dismiss it. Opening it changes nothing.
@@ -899,6 +910,19 @@ impl Workspace {
     /// Refused while anything in the Automation is unfinished, and while the ticket
     /// has an active run of it.
     pub fn run_automation_again(&mut self, run_id: &str) -> Result<AutomationRun, Error> {
+        match self.run_automation_again_after_review(run_id, &[])? {
+            AutomationRunAgain::Queued(run) => Ok(*run),
+            AutomationRunAgain::Review { .. } => Err(Error::AutomationRun(
+                "Review the earlier run's connector changes before running it again".into(),
+            )),
+        }
+    }
+
+    pub fn run_automation_again_after_review(
+        &mut self,
+        run_id: &str,
+        reviewed: &[AutomationConnectorEffect],
+    ) -> Result<AutomationRunAgain, Error> {
         crate::write_scope::run(&self.connection, |transaction| {
             let run = one(transaction, run_id)?;
             if matches!(
@@ -909,6 +933,10 @@ impl Workspace {
             }
             if run.automation_deleted {
                 return Err(Error::AutomationRunAutomationDeleted);
+            }
+            let connector_effects = effects(transaction, run_id)?;
+            if connector_effects != reviewed {
+                return Ok(AutomationRunAgain::Review { connector_effects });
             }
             let automation = crate::automations::one(transaction, &run.automation_id)?;
             // As for Run now and switching on: one that is unfinished cannot run.
@@ -938,7 +966,7 @@ impl Workspace {
             };
             answer(transaction, run_id, RAN_AGAIN)?;
             let again = one(transaction, &id)?;
-            Ok(again)
+            Ok(AutomationRunAgain::Queued(Box::new(again)))
         })
     }
 
