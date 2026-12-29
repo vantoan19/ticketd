@@ -2276,7 +2276,7 @@ struct FieldMove {
     after: Option<String>,
 }
 
-/// Configure the Project's workflow. Its first local edit copies the Workspace statuses.
+/// Configure the Project's workflow. Its first local edit copies the statuses it uses.
 #[derive(Subcommand)]
 enum StatusCommand {
     /// Choose the Workflow used by this Project
