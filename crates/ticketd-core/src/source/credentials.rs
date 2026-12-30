@@ -21,7 +21,7 @@ pub(crate) const STORAGE: Storage = Storage {
 
 use std::{cell::Cell, collections::HashSet, env, path::PathBuf, time::Duration};
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::{OpenFlags, OptionalExtension};
 
 use serde_json::Value;
 use uuid::Uuid;

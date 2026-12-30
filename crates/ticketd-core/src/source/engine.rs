@@ -249,16 +249,13 @@ impl Engine {
         progress: impl Fn(Option<super::RefreshProgress>) + Send + Sync + 'static,
     ) -> Self {
         Self {
-            sources: self.sources.clone(),
-            key_replacement_revision: self.key_replacement_revision.clone(),
-            extension_approvals: self.extension_approvals.clone(),
-            keys: self.keys.clone(),
             refresh: Some(
                 self.refresh
                     .clone()
                     .unwrap_or_default()
                     .observe_connection(progress),
             ),
+            ..self.clone()
         }
     }
 
@@ -293,10 +290,7 @@ impl Engine {
                 .into_iter()
                 .map(Registered::new)
                 .collect(),
-            refresh: None,
-            key_replacement_revision: None,
-            extension_approvals: None,
-            keys: crate::keys::Keys::default(),
+            ..Self::default()
         }
     }
 
