@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffectEvent,
   useLayoutEffect,
@@ -19,7 +20,11 @@ import {
 import { useTranscriptDetail } from "./transcript-detail";
 import "./chat-transcript-tools.css";
 
-export type ChatSearch = { query: string; active: ChatSearchMatch | undefined };
+export type ChatSearch = {
+  query: string;
+  active: ChatSearchMatch | undefined;
+  indexTicketResult(anchor: string, text: string): () => void;
+};
 export const ChatSearchContext = createContext<ChatSearch | null>(null);
 
 export function useChatSearch(
@@ -31,6 +36,20 @@ export function useChatSearch(
   const density = useTranscriptDetail();
   const [query, setQuery] = useState<string | null>(null);
   const [chosen, setChosen] = useState<ChatSearchMatch>();
+  const [ticketResultText, setTicketResultText] = useState(
+    () => new Map<string, string>(),
+  );
+  const indexTicketResult = useCallback((anchor: string, text: string) => {
+    setTicketResultText((current) => new Map(current).set(anchor, text));
+    return () => {
+      setTicketResultText((current) => {
+        if (current.get(anchor) !== text) return current;
+        const remaining = new Map(current);
+        remaining.delete(anchor);
+        return remaining;
+      });
+    };
+  }, []);
   const input = useRef<HTMLInputElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   // Returning from a file preview leaves focus to that layer's opener.
@@ -41,9 +60,10 @@ export function useChatSearch(
         ? findChatMatches(parts, query, chat.links, chat.harness.name, {
             density,
             inSubAgent,
+            ticketResultText,
           })
         : [],
-    [parts, query, chat, density, inSubAgent],
+    [parts, query, chat, density, inSubAgent, ticketResultText],
   );
   const index = Math.max(
     0,
@@ -60,8 +80,9 @@ export function useChatSearch(
         : {
             query,
             active: matches[index],
+            indexTicketResult,
           },
-    [index, matches, query],
+    [index, indexTicketResult, matches, query],
   );
   const open = () => {
     if (query === null) {

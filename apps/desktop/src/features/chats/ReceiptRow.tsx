@@ -182,6 +182,7 @@ export function ReceiptRow({
             >
               <WorkspaceEntityCard
                 row
+                searchAnchor={card.search}
                 reference={card.reference}
                 title={card.title}
                 status={card.status}

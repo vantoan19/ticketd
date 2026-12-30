@@ -9166,6 +9166,58 @@ test("Find opens and marks the actual ticket title and update excerpt in mixed r
   }
 });
 
+test("Find includes a ticket result title as soon as its Workspace read appears", async () => {
+  const ticket = deferred<unknown>();
+  vi.mocked(invoke).mockImplementation((command) =>
+    command === "show_ticket" ? ticket.promise : Promise.resolve(null),
+  );
+  await open(
+    one({ id: "enriched-receipt-find", title: "Review the queue" }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:00:30Z"),
+      inTurn({
+        id: "update-receipt",
+        at,
+        kind: "records",
+        changes: [
+          {
+            kind: "update",
+            reference: "T-QA409",
+            excerpt: "Queue settings verified",
+          },
+        ],
+      }),
+    ]),
+  );
+  openMenu("Chat actions");
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: /Find in Chat/ }),
+  );
+  const search = await screen.findByRole("searchbox", { name: "Find in Chat" });
+  const title = "Review the actual backlog";
+  fireEvent.change(search, { target: { value: title } });
+  expect(screen.getByText("No matches")).toBeTruthy();
+
+  ticket.resolve({
+    id: "ticket-409",
+    reference: "T-QA409",
+    title,
+    status: "Todo",
+    trashed: false,
+    body: "",
+    tags: [],
+    project_id: null,
+    plan_id: null,
+    availability: null,
+    parent: null,
+    children: [],
+    prerequisites: [],
+  });
+  const result = await conversation().findByText(title);
+  expect(screen.getByText("1 of 1")).toBeTruthy();
+  expect(result.closest("[data-chat-active-match]")).toBeTruthy();
+});
+
 test("finds folded Steps and messages, wraps with Enter and restores focus on Escape", async () => {
   await open(
     one({ id: "c1", title: "Searchable Chat", activity: "working" }, [
