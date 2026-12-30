@@ -1939,6 +1939,107 @@ async fn disconnect_revokes_only_local_grants_for_the_disconnected_connector() {
 }
 
 #[tokio::test]
+async fn a_damaged_connector_can_be_disconnected_without_using_its_saved_reference() {
+    let root = tempfile::tempdir().unwrap();
+    let keychain = Arc::new(MemoryKeychain::default());
+    let mut workspace = open(&root.path().join("workspace.sqlite3"), &keychain);
+    let linear = workspace
+        .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Riley").await)
+        .unwrap();
+    let unverified = Uuid::new_v4();
+    keychain.put(unverified, b"").unwrap();
+    workspace
+        .connection
+        .execute(
+            "INSERT INTO connector_sign_ins VALUES
+             ('notion', 'https://mcp.notion.com/mcp', 'binding', NULL, 'broken-json'),
+             ('notion', 'https://mcp.notion.com/mcp', 'browser_grant', ?1, NULL)",
+            [unverified.to_string()],
+        )
+        .unwrap();
+
+    *keychain.on_read.lock().unwrap() = Some(Box::new(|| panic!("used a damaged sign-in")));
+    let notion = workspace
+        .plugin_connector(PluginConnectorId::Notion)
+        .unwrap();
+    assert_eq!(notion.status, PluginConnectorStatus::SignInAgain);
+    assert!(notion.account.is_none());
+    assert!(keychain.on_read.lock().unwrap().take().is_some());
+
+    let listings = PluginConnectorId::hosted()
+        .map(|id| workspace.plugin_connector(id))
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert!(listings.contains(&linear));
+    assert!(listings.contains(&notion));
+
+    *keychain.on_read.lock().unwrap() = Some(Box::new(|| panic!("used a damaged sign-in")));
+    let (notion, revocation) = workspace
+        .disconnect_plugin_connector_with_grant(PluginConnectorId::Notion)
+        .unwrap();
+    assert_eq!(notion.status, PluginConnectorStatus::Disconnected);
+    assert!(revocation.is_none());
+    assert!(keychain.on_read.lock().unwrap().take().is_some());
+    assert!(keychain.entries.lock().unwrap().contains_key(&unverified));
+    assert_eq!(workspace.linear_connector().unwrap(), linear);
+}
+
+#[tokio::test]
+async fn a_damaged_sign_in_can_be_replaced_only_if_its_rows_have_not_changed() {
+    let root = tempfile::tempdir().unwrap();
+    let keychain = Arc::new(MemoryKeychain::default());
+    let mut workspace = open(&root.path().join("workspace.sqlite3"), &keychain);
+    workspace
+        .connection
+        .execute(
+            "INSERT INTO connector_sign_ins VALUES
+             ('linear', 'https://mcp.linear.app/mcp', 'binding', NULL, 'broken-json')",
+            [],
+        )
+        .unwrap();
+
+    let stale = checked(begin(&workspace, PLANTED), "Riley").await;
+    workspace
+        .connection
+        .execute(
+            "UPDATE connector_sign_ins SET plain = 'different-broken-json' WHERE connector = 'linear'",
+            [],
+        )
+        .unwrap();
+    assert!(matches!(
+        workspace.complete_plugin_connector_sign_in(stale),
+        Err(Error::ConnectorSignIn(ConnectorFailure::Changed))
+    ));
+    assert!(keychain.entries.lock().unwrap().is_empty());
+
+    let checked = checked(begin(&workspace, PLANTED), "Riley").await;
+    let linear = workspace
+        .complete_plugin_connector_sign_in(checked)
+        .unwrap();
+    assert_eq!(linear.status, PluginConnectorStatus::Connected);
+    assert_eq!(linear.account.unwrap().name, "Riley");
+}
+
+#[test]
+fn connector_storage_failure_is_not_reported_as_a_damaged_sign_in() {
+    let root = tempfile::tempdir().unwrap();
+    let mut workspace = open(&root.path().join("workspace.sqlite3"), &Arc::default());
+    workspace
+        .connection
+        .execute_batch("ALTER TABLE connector_sign_ins RENAME TO sign_ins_unavailable")
+        .unwrap();
+
+    assert!(matches!(
+        workspace.plugin_connector(PluginConnectorId::Linear),
+        Err(Error::Database(_))
+    ));
+    assert!(matches!(
+        workspace.disconnect_plugin_connector(PluginConnectorId::Linear),
+        Err(Error::Database(_))
+    ));
+}
+
+#[tokio::test]
 async fn restore_keeps_the_current_workspace_when_a_saved_sign_in_is_unreadable() {
     let root = tempfile::tempdir().unwrap();
     let source_path = root.path().join("source.sqlite3");
@@ -1968,7 +2069,11 @@ async fn restore_keeps_the_current_workspace_when_a_saved_sign_in_is_unreadable(
         let error = Workspace::restore(&target_path, &backup_path).unwrap_err();
         assert!(error.to_string().contains("Could not read the saved keys"));
         let target = open(&target_path, &keychain);
-        assert!(target.linear_connector().is_err());
+        assert!(storage::read(&target.connection, &PluginConnectorId::Linear.into()).is_err());
+        assert_eq!(
+            target.linear_connector().unwrap().status,
+            PluginConnectorStatus::SignInAgain
+        );
     }
 }
 

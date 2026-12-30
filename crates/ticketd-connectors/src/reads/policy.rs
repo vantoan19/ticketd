@@ -1,10 +1,10 @@
 use ticketd_core::{
-    Workspace,
+    Error, Workspace,
     connector_calls::{
         ConnectorApproval, ConnectorToolKey, ConnectorToolSetting, ReviewedConnectorTool,
         ToolChoice,
     },
-    connector_setup::ToolKind,
+    connector_setup::{ConnectorFailure, PluginConnectorId, ToolKind},
 };
 
 use super::*;
@@ -12,10 +12,8 @@ use super::*;
 pub(super) fn approval_tool_label(setting: &ConnectorToolSetting) -> Option<String> {
     // Built-in tool descriptions come from ticketd's inventory. A folder
     // connector can supply arbitrary descriptions, so show its tool ID instead.
-    ticketd_core::connector_setup::PluginConnectorId::from_hosted_name(
-        setting.key.connector.as_str(),
-    )
-    .map(|_| setting.description.clone())
+    PluginConnectorId::from_hosted_name(setting.key.connector.as_str())
+        .map(|_| setting.description.clone())
 }
 
 impl ReadBroker {
@@ -42,8 +40,16 @@ impl ReadBroker {
         server: Option<&dyn ReadServer>,
     ) -> Result<Vec<(ConnectorToolSetting, ReviewedConnectorTool)>, ticketd_core::Error> {
         workspace.read(|workspace| {
+            let inventory = match self.reviewed_inventory(workspace, connector, server) {
+                Err(Error::ConnectorSignIn(ConnectorFailure::Damaged))
+                    if PluginConnectorId::from_hosted_name(connector).is_some() =>
+                {
+                    return Ok(Vec::new());
+                }
+                result => result?,
+            };
             let mut reviews = Vec::new();
-            for shape in self.reviewed_inventory(workspace, connector, server)? {
+            for shape in inventory {
                 if let Some(setting) = workspace.connector_tool_setting(&shape)? {
                     reviews.push((setting, shape));
                 }

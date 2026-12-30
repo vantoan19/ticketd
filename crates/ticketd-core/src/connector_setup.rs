@@ -459,7 +459,7 @@ pub struct PendingBrowserSignIn(SignInContext);
 struct SignInContext {
     connector: PluginConnectorId,
     workspace: PathBuf,
-    before: Snapshot,
+    before: storage::SavedSignIn,
 }
 
 pub struct CheckedConnectorSignIn {
@@ -611,24 +611,35 @@ impl Workspace {
         let metadata = || {
             self.read(|workspace| {
                 Ok((
-                    storage::read(&workspace.connection, &id)?,
+                    storage::read_for_recovery(&workspace.connection, &id)?,
                     workspace.connector_last_used_at(connector.as_str())?,
                 ))
             })
         };
+        let status_for = |saved: &storage::SavedSignIn| {
+            saved
+                .verified()
+                .map_or(PluginConnectorStatus::SignInAgain, |saved| {
+                    self.connector_status(saved)
+                })
+        };
         let (mut saved, mut last_used_at) = metadata()?;
-        let mut status = self.connector_status(&saved);
+        let mut status = status_for(&saved);
         if status == PluginConnectorStatus::SignInAgain {
             // A concurrent sign-in can displace this reference while the
             // keychain is open. Read the new binding once before asking again.
             let (current, current_last_used_at) = metadata()?;
             if current != saved {
-                status = self.connector_status(&current);
+                status = status_for(&current);
                 saved = current;
                 last_used_at = current_last_used_at;
             }
         }
-        let mut setup = PluginConnector::saved(connector, status, &saved)?;
+        let mut setup = PluginConnector::saved(
+            connector,
+            status,
+            saved.verified().unwrap_or(&Snapshot::default()),
+        )?;
         setup.last_used_at = last_used_at;
         Ok(setup)
     }
@@ -710,7 +721,7 @@ impl Workspace {
         Ok(SignInContext {
             connector,
             workspace: connector_workspace_path(&self.connection)?,
-            before: storage::read(&self.connection, &connector.into())?,
+            before: storage::read_for_recovery(&self.connection, &connector.into())?,
         })
     }
 
@@ -748,7 +759,7 @@ impl Workspace {
             BTreeMap::from([(field.into(), key)]),
             |_, error| program::key_error(error),
             |tx, added| {
-                let current = storage::read(tx, &id)?;
+                let current = storage::read_for_recovery(tx, &id)?;
                 if current != context.before {
                     return Err(ConnectorFailure::Changed.into());
                 }
@@ -756,9 +767,14 @@ impl Workspace {
                 if !allow_commit() {
                     return Err(BrowserSignInError::Cancelled.into());
                 }
-                storage::replace(tx, &id, &address, &binding, Some((field, reference)))?;
-                seed_connector_tools(tx, context.connector, &binding, true)?;
-                Ok(current.reference.into_iter().collect())
+                commit_builtin_sign_in(
+                    tx,
+                    context.connector,
+                    &address,
+                    &binding,
+                    (field, reference),
+                    &current,
+                )
             },
         )?;
         self.plugin_connector(context.connector)
@@ -778,13 +794,14 @@ impl Workspace {
     ) -> Result<(PluginConnector, Option<BrowserRevocation>), Error> {
         connector.require_hosted()?;
         let id = connector.into();
-        let before = storage::read(&self.connection, &id)?;
+        let before = storage::read_for_recovery(&self.connection, &id)?;
         let _writer = keys::lock_writer(&self.connection)?;
-        if storage::read(&self.connection, &id)? != before {
+        if storage::read_for_recovery(&self.connection, &id)? != before {
             return Err(ConnectorFailure::Changed.into());
         }
+        let previous = before.verified();
         let connector = self.keys.unlink_with(&self.connection, |tx| {
-            let current = storage::read(tx, &id)?;
+            let current = storage::read_for_recovery(tx, &id)?;
             if current != before {
                 return Err(ConnectorFailure::Changed.into());
             }
@@ -793,7 +810,9 @@ impl Workspace {
             storage::replace(
                 tx,
                 &id,
-                before.address.as_deref().unwrap_or_default(),
+                previous
+                    .and_then(|saved| saved.address.as_deref())
+                    .unwrap_or_default(),
                 &Binding {
                     revision: Uuid::new_v4(),
                     sign_in: None,
@@ -812,21 +831,44 @@ impl Workspace {
                     PluginConnectorStatus::Disconnected,
                     &Snapshot::default(),
                 )?,
-                current.reference.into_iter().collect(),
+                previous
+                    .and_then(|saved| saved.reference)
+                    .into_iter()
+                    .collect(),
             ))
         })?;
-        let revoke = self
-            .keys
-            .clean_pending_for_disconnect(
+        let revoke = previous.and_then(|saved| {
+            let value = self.keys.clean_pending_for_disconnect(
                 &self.connection,
-                before.reference.filter(|_| before.browser),
-            )
-            .and_then(|value| {
-                let grant = StoredBrowserGrant::parse(value.expose()).ok()?.grant;
-                BrowserRevocation::new(before.address?, grant)
-            });
+                saved.reference.filter(|_| saved.browser),
+            )?;
+            let grant = StoredBrowserGrant::parse(value.expose()).ok()?.grant;
+            BrowserRevocation::new(saved.address.clone()?, grant)
+        });
         Ok((connector, revoke))
     }
+}
+
+fn commit_builtin_sign_in(
+    db: &rusqlite::Connection,
+    connector: PluginConnectorId,
+    address: &str,
+    binding: &Binding,
+    reference: (&str, Uuid),
+    current: &storage::SavedSignIn,
+) -> Result<Vec<Uuid>, Error> {
+    let id: ConnectorId = connector.into();
+    if current.verified().is_none() {
+        // With no verified account, neither tool choices nor Automation grants can carry over.
+        crate::connector_calls::policy::forget(db, id.as_str())?;
+    }
+    storage::replace(db, &id, address, binding, Some(reference))?;
+    seed_connector_tools(db, connector, binding, true)?;
+    Ok(current
+        .verified()
+        .and_then(|saved| saved.reference)
+        .into_iter()
+        .collect())
 }
 
 fn seed_connector_tools(

@@ -10,7 +10,7 @@ use crate::{
     Error, Workspace,
     connector_setup::{
         API_KEY, CheckedConnectorSignIn, ConnectorFailure, PendingConnectorSignIn, PluginConnector,
-        PluginConnectorId, SignIn, SignInError, connector_workspace_path, seed_connector_tools,
+        PluginConnectorId, SignIn, SignInError, commit_builtin_sign_in, connector_workspace_path,
         storage, validate_pasted_api_key,
     },
     keys::{Key, KeychainError},
@@ -236,7 +236,7 @@ impl Workspace {
             BTreeMap::new(),
             |_, error| ConnectorFailure::KeychainUnavailable(error.guidance()).into(),
             |tx, _| {
-                let current = storage::read(tx, &connector_id)?;
+                let current = storage::read_for_recovery(tx, &connector_id)?;
                 if current != context.before {
                     return Err(ConnectorFailure::Changed.into());
                 }
@@ -244,15 +244,14 @@ impl Workspace {
                 if source.as_ref() != Some(&origin.source) {
                     return Err(ConnectorFailure::LinearSourceChanged.into());
                 }
-                storage::replace(
+                commit_builtin_sign_in(
                     tx,
-                    &connector_id,
+                    connector,
                     &address,
                     &binding,
-                    Some((API_KEY, origin.source.reference)),
-                )?;
-                seed_connector_tools(tx, connector, &binding, true)?;
-                Ok(current.reference.into_iter().collect())
+                    (API_KEY, origin.source.reference),
+                    &current,
+                )
             },
         )?;
         self.keys.clean_pending(&self.connection);

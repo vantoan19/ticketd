@@ -20,50 +20,102 @@ pub(crate) fn validate_saved(db: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+#[derive(PartialEq, Eq)]
+pub(super) struct SavedSignIn {
+    verified: Option<Snapshot>,
+    // Compare damaged rows during recovery without treating their contents as credentials.
+    damaged: Vec<SignInRow>,
+}
+
+impl SavedSignIn {
+    pub(super) fn verified(&self) -> Option<&Snapshot> {
+        self.verified.as_ref()
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct SignInRow {
+    address: String,
+    field: String,
+    reference: Option<String>,
+    plain: Option<String>,
+}
+
+pub(super) fn read_for_recovery(db: &Connection, id: &ConnectorId) -> Result<SavedSignIn, Error> {
+    let rows = saved_rows(db, id.as_str())?;
+    match decode(id.as_str(), &rows) {
+        Ok(snapshot) => Ok(SavedSignIn {
+            verified: Some(snapshot),
+            damaged: Vec::new(),
+        }),
+        Err(ConnectorFailure::Damaged) => Ok(SavedSignIn {
+            verified: None,
+            damaged: rows,
+        }),
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn read_saved(db: &Connection, connector: &str) -> Result<Snapshot, Error> {
-    // Read the revision, account, tool inventory, destination and reference in
-    // a single SQLite snapshot without opening a transaction across service I/O.
+    Ok(decode(connector, &saved_rows(db, connector)?)?)
+}
+
+fn saved_rows(db: &Connection, connector: &str) -> Result<Vec<SignInRow>, Error> {
+    // Read metadata and references in one SQLite snapshot, in a stable order for comparisons.
     let mut query = db.prepare_cached(
-        "SELECT address, field, reference, plain FROM connector_sign_ins WHERE connector = ?1",
+        "SELECT address, field, reference, plain FROM connector_sign_ins WHERE connector = ?1 ORDER BY field",
     )?;
-    let mut rows = query.query([connector])?;
+    let rows = query.query_map([connector], |row| {
+        Ok(SignInRow {
+            address: row.get(0)?,
+            field: row.get(1)?,
+            reference: row.get(2)?,
+            plain: row.get(3)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn decode(connector: &str, rows: &[SignInRow]) -> Result<Snapshot, ConnectorFailure> {
     let mut snapshot = Snapshot::default();
-    while let Some(row) = rows.next()? {
-        let address: String = row.get(0)?;
-        let field: String = row.get(1)?;
-        let reference: Option<String> = row.get(2)?;
-        let plain: Option<String> = row.get(3)?;
+    for SignInRow {
+        address,
+        field,
+        reference,
+        plain,
+    } in rows
+    {
         if snapshot
             .address
             .as_ref()
-            .is_some_and(|saved| saved != &address)
+            .is_some_and(|saved| saved != address)
         {
-            return Err(ConnectorFailure::Damaged.into());
+            return Err(ConnectorFailure::Damaged);
         }
-        snapshot.address = Some(address);
-        match (field.as_str(), reference, plain) {
+        snapshot.address.get_or_insert_with(|| address.clone());
+        match (field.as_str(), reference.as_deref(), plain.as_deref()) {
             (field @ (API_KEY | BROWSER_GRANT), Some(reference), None)
                 if snapshot.reference.is_none() =>
             {
                 snapshot.browser = field == BROWSER_GRANT;
                 snapshot.reference =
-                    Some(Uuid::parse_str(&reference).map_err(|_| ConnectorFailure::Damaged)?);
+                    Some(Uuid::parse_str(reference).map_err(|_| ConnectorFailure::Damaged)?);
             }
             ("binding", None, Some(binding)) => {
                 snapshot.binding =
-                    Some(serde_json::from_str(&binding).map_err(|_| ConnectorFailure::Damaged)?);
+                    Some(serde_json::from_str(binding).map_err(|_| ConnectorFailure::Damaged)?);
             }
             ("program", None, Some(program)) => {
                 snapshot.program =
-                    Some(serde_json::from_str(&program).map_err(|_| ConnectorFailure::Damaged)?);
+                    Some(serde_json::from_str(program).map_err(|_| ConnectorFailure::Damaged)?);
             }
             (field, Some(reference), None) if field.starts_with(PROGRAM_KEY) => {
                 snapshot.program_keys.insert(
                     field[PROGRAM_KEY.len()..].to_owned(),
-                    Uuid::parse_str(&reference).map_err(|_| ConnectorFailure::Damaged)?,
+                    Uuid::parse_str(reference).map_err(|_| ConnectorFailure::Damaged)?,
                 );
             }
-            _ => return Err(ConnectorFailure::Damaged.into()),
+            _ => return Err(ConnectorFailure::Damaged),
         }
     }
     if let Some(binding) = &snapshot.binding {
@@ -83,10 +135,10 @@ fn read_saved(db: &Connection, connector: &str) -> Result<Snapshot, Error> {
         if !(folder_consistent && (consistent || binding.folder.is_some()))
             || binding.browser_account.is_some() && !snapshot.browser
         {
-            return Err(ConnectorFailure::Damaged.into());
+            return Err(ConnectorFailure::Damaged);
         }
     } else if snapshot.address.is_some() {
-        return Err(ConnectorFailure::Damaged.into());
+        return Err(ConnectorFailure::Damaged);
     }
     if snapshot.program.is_some() {
         if snapshot.reference.is_some()
@@ -95,10 +147,10 @@ fn read_saved(db: &Connection, connector: &str) -> Result<Snapshot, Error> {
                 .as_ref()
                 .is_none_or(|binding| binding.folder.is_none())
         {
-            return Err(ConnectorFailure::Damaged.into());
+            return Err(ConnectorFailure::Damaged);
         }
     } else if !snapshot.program_keys.is_empty() {
-        return Err(ConnectorFailure::Damaged.into());
+        return Err(ConnectorFailure::Damaged);
     }
     Ok(snapshot)
 }
