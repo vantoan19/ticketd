@@ -41,8 +41,6 @@ mod windows_stdin;
 use tokio::process::ChildStdin as ExtensionStdin;
 #[cfg(windows)]
 use windows_stdin::WindowsStdin as ExtensionStdin;
-#[cfg(all(test, windows))]
-pub(super) use windows_stdin::WindowsStdin;
 
 pub(super) use super::wire::LINE_LIMIT;
 const STDERR_LIMIT: usize = 16 * 1024;
@@ -164,9 +162,9 @@ enum Inbound {
     Reply(Response<Value>),
 }
 
-pub(super) struct Process {
+pub(super) struct Process<Stdin = ExtensionStdin> {
     pub child: OwnedChild,
-    stdin: Option<ExtensionStdin>,
+    stdin: Option<Stdin>,
     pub stdout: Lines,
     redactions: Redactions,
     stderr_bytes: Arc<AtomicUsize>,
@@ -262,6 +260,21 @@ impl Process {
         })
     }
 
+    #[cfg(test)]
+    pub(super) fn with_stdin<Stdin: AsyncWrite + Unpin>(self, stdin: Stdin) -> Process<Stdin> {
+        Process {
+            child: self.child,
+            stdin: Some(stdin),
+            stdout: self.stdout,
+            redactions: self.redactions,
+            stderr_bytes: self.stderr_bytes,
+            drain: self.drain,
+            log_writer: self.log_writer,
+        }
+    }
+}
+
+impl<Stdin: AsyncWrite + Unpin> Process<Stdin> {
     /// Both deadlines cover writing the request and reading its response.
     pub(super) async fn exchange(
         &mut self,

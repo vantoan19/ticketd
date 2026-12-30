@@ -2082,20 +2082,21 @@ fn retire_extension_process(folder: &Path, package: Option<&Path>) {
 }
 
 #[tokio::test]
-async fn a_partial_request_cannot_resume_after_its_extension_approval_is_retired() {
+async fn a_pending_publication_cannot_write_after_its_extension_approval_is_retired() {
     use std::{
         io,
         pin::Pin,
+        sync::atomic::{AtomicUsize, Ordering},
         task::{Context, Poll},
     };
+
+    use process::{CallBudget, CallControl, Fault, Process};
     use tokio::{
-        io::{AsyncWrite, AsyncWriteExt},
-        sync::oneshot,
-        time::{Instant as AsyncInstant, timeout},
+        io::{AsyncReadExt, AsyncWrite, AsyncWriteExt},
+        sync::{oneshot, watch},
+        time::timeout,
     };
 
-    // Fill the pipe with a prefix and signal the next Pending write. Testing
-    // at the writer boundary rules out the monitor masking a stale send.
     struct ObservedPipe<W>(W, Option<oneshot::Sender<()>>);
 
     impl<W: AsyncWrite + Unpin> AsyncWrite for ObservedPipe<W> {
@@ -2122,92 +2123,83 @@ async fn a_partial_request_cannot_resume_after_its_extension_approval_is_retired
         }
     }
 
-    let scratch = tempfile::tempdir().unwrap();
-    let folder = scratch.path().join("extensions");
-    let registry = ExtensionRegistry::new(folder.clone());
-    let replacement = scratch.path().join("replacement");
-    package_for(&replacement, "scripted");
-    install_fixture(&registry, &fixture_folder());
-    let approval = registry.test_approval("scripted").unwrap();
-    #[cfg(unix)]
-    let (writer, mut reader, filled) = {
-        let (mut writer, reader) = tokio::io::duplex(1);
-        writer.write_all(b"x").await.unwrap();
-        (writer, reader, 1)
-    };
-    #[cfg(windows)]
-    let (writer, filled, drain, reader) = {
-        let (mut reader, mut writer) = process::WindowsStdin::pipe().unwrap();
-        let (drain, release) = std::sync::mpsc::channel();
-        let reader = thread::spawn(move || {
-            // Release capacity even if a regression blocks the test runtime.
-            let released = release.recv_timeout(Duration::from_secs(20)).is_ok();
-            let mut bytes = Vec::new();
-            reader.read_to_end(&mut bytes).unwrap();
-            (released, bytes)
-        });
-        let filler = [b'x'; 4096];
-        let mut filled = 0;
-        loop {
-            let length = tokio::select! {
-                biased;
-                written = writer.write(&filler) => written.unwrap(),
-                () = std::future::ready(()) => break,
-            };
-            assert!(length > 0);
-            filled += length;
-            assert!(filled < 1024 * 1024, "the reader did not withhold capacity");
-        }
-        assert!(filled > 0);
-        (writer, filled, drain, reader)
-    };
-    let (blocked, waiting) = oneshot::channel();
-    let request = tokio::spawn(async move {
-        let first_write: super::super::publication::PublicationFence =
-            Arc::new(|_, _| panic!("the first-write fence ran again"));
-        process::write_request(
-            &mut ObservedPipe(writer, Some(blocked)),
-            b"\n",
-            Some(&approval),
-            AsyncInstant::now() + Duration::from_secs(15),
-            Some(&first_write),
-            filled,
-        )
-        .await
-    });
-    timeout(Duration::from_secs(5), waiting)
-        .await
-        .unwrap()
-        .unwrap();
-    tokio::task::spawn_blocking(move || replace_extension_process(&folder, &replacement))
-        .await
-        .unwrap();
+    for prefix_sent in [false, true] {
+        let scratch = tempfile::tempdir().unwrap();
+        let folder = scratch.path().join("extensions");
+        let registry = ExtensionRegistry::new(folder.clone());
+        let replacement = scratch.path().join("replacement");
+        package_for(&replacement, "scripted");
+        install_fixture(&registry, &fixture_folder());
+        let approval = registry.test_approval("scripted").unwrap();
 
-    #[cfg(unix)]
-    {
-        use tokio::io::AsyncReadExt;
-        assert_eq!(reader.read_u8().await.unwrap(), b'x');
-    }
-    #[cfg(windows)]
-    drain.send(()).unwrap();
-    let result = timeout(Duration::from_secs(5), request)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(matches!(result, Err(process::Fault::Retired)));
-    #[cfg(unix)]
-    {
-        use tokio::io::AsyncReadExt;
-        assert_eq!(reader.read(&mut [0]).await.unwrap(), 0);
-    }
-    #[cfg(windows)]
-    {
-        let (released, bytes) = reader.join().unwrap();
-        assert!(
-            released,
-            "the reader began draining before approval retirement"
+        // A one-byte pipe either blocks the first byte, or forces exactly one
+        // short write before the rest of this publication waits for capacity.
+        let (mut writer, mut reader) = tokio::io::duplex(1);
+        if !prefix_sent {
+            writer.write_all(b"x").await.unwrap();
+        }
+        let (blocked, waiting) = oneshot::channel();
+        let mut command = tokio::process::Command::new("node");
+        command.args(["--eval", "setInterval(() => {}, 1000)"]);
+        let mut child = Process::spawn(command, Default::default(), None)
+            .unwrap()
+            .with_stdin(ObservedPipe(writer, Some(blocked)));
+        let effects = Arc::new(AtomicUsize::new(0));
+        let accepted = effects.clone();
+        let request = tokio::spawn(async move {
+            let (_closing, mut closed) = watch::channel(Close::Open);
+            let fence: super::super::publication::PublicationFence = Arc::new(move |_, write| {
+                if write() {
+                    accepted.fetch_add(1, Ordering::SeqCst);
+                }
+                Ok(())
+            });
+            let mut control = CallControl {
+                refresh: None,
+                closing: &mut closed,
+                deadline: None,
+                source_id: None,
+                approval: Some(&approval),
+                fence: Some(&fence),
+                sent: false,
+            };
+            let result = child
+                .exchange(
+                    1,
+                    b"publish issue\n",
+                    CallBudget {
+                        soft: Duration::from_secs(15),
+                        hard: Duration::from_secs(15),
+                        grace: Duration::from_millis(100),
+                    },
+                    &mut control,
+                    true,
+                )
+                .await;
+            let sent = control.sent;
+            child.shutdown().await.unwrap();
+            (result, sent)
+        });
+
+        timeout(Duration::from_secs(5), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::task::spawn_blocking(move || replace_extension_process(&folder, &replacement))
+            .await
+            .unwrap();
+        assert_eq!(
+            reader.read_u8().await.unwrap(),
+            if prefix_sent { b'p' } else { b'x' }
         );
-        assert_eq!(bytes, vec![b'x'; filled]);
+        let (result, sent) = timeout(Duration::from_secs(5), request)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(result, Err(Fault::Retired)));
+        assert_eq!(sent, prefix_sent);
+        assert_eq!(effects.load(Ordering::SeqCst), usize::from(prefix_sent));
+        assert_eq!(reader.read(&mut [0]).await.unwrap(), 0);
     }
 }
 
