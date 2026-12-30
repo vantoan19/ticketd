@@ -16,6 +16,22 @@ const view = (result: Hook) => result.current.place.view;
 const READY = "ready:all:";
 const TRASH = "trash:all:";
 
+test("a direct Ticket link wins over a late Today launch without a duplicate step", () => {
+  const { result } = setup();
+  act(() =>
+    result.current.openRecord("tickets", { key: ALL_TICKETS, record: "T-1" }),
+  );
+  act(() => result.current.startToday());
+  expect(result.current.place).toMatchObject({
+    view: "tickets",
+    record: "T-1",
+  });
+  act(() => result.current.back());
+  expect(result.current.place).toMatchObject({ view: "tickets", record: null });
+  act(() => result.current.forward());
+  expect(result.current.place.record).toBe("T-1");
+});
+
 test("a sidebar move adds a step that Back and Forward retrace", () => {
   const { result } = setup();
   act(() => result.current.goTo("chats"));

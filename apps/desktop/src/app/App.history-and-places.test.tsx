@@ -90,7 +90,7 @@ import {
   bulkTicket,
   counted,
   findChatContextTrigger,
-  graphAvailability,
+  setupWorkspaceGraph,
   openChatContext,
   openLinkedTicketFromHeader,
   projectForRemote,
@@ -355,6 +355,7 @@ test("Chats keeps the open Chat, its unsent draft and the ticket beside it acros
           links: [link],
         }),
       },
+      { chat: chatState({ id: "other-chat", title: "Other Chat" }) },
     ],
   });
   bridge.invoke.mockImplementation(async (command, args) => {
@@ -367,18 +368,41 @@ test("Chats keeps the open Chat, its unsent draft and the ticket beside it acros
       <App />
     </ChatClientContext>,
   );
-  await user.click(await screen.findByRole("button", { name: "Chats" }));
+  const chats = await screen.findByRole("button", { name: "Chats" });
+  const sidebar = chats.closest<HTMLElement>(".sidebar-body")!;
+  sidebar.scrollTop = 80;
+  fireEvent.scroll(sidebar);
+  expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeTruthy();
+  await user.click(chats);
+  await user.click(
+    await screen.findByRole("button", { name: "Expand sidebar" }),
+  );
+  sidebar.scrollTop = 20;
+  fireEvent.scroll(sidebar);
   await user.click(await screen.findByRole("button", { name: /^Kept Chat/ }));
+  expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeTruthy();
   fireEvent.change(await screen.findByLabelText(/^Message /), {
     target: { value: "Unsent words" },
   });
+  await user.click(await screen.findByRole("button", { name: /^Other Chat/ }));
+  expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeTruthy();
+  await user.click(await screen.findByRole("button", { name: /^Kept Chat/ }));
+  expect(
+    screen.queryByRole("button", { name: "Open T-KQ1 as main view" }),
+  ).toBeNull();
   await openLinkedTicketFromHeader("T-KQ1", "First");
   expect(
     await screen.findByRole("button", { name: "Open T-KQ1 as main view" }),
   ).toBeTruthy();
 
+  await user.click(screen.getByRole("button", { name: "Collapse sidebar" }));
   await openFiles();
+  expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeTruthy();
+  expect(sidebar.scrollTop).toBe(80);
   await user.click(screen.getByRole("button", { name: "Chats" }));
+  expect(
+    await screen.findByRole("button", { name: "Expand sidebar" }),
+  ).toBeTruthy();
 
   // Leaving a main object for Files closes the Tabs panel without losing its
   // saved tabs; reopening Tabs brings T-KQ1 straight back alongside the draft.
@@ -389,6 +413,27 @@ test("Chats keeps the open Chat, its unsent draft and the ticket beside it acros
   expect(
     (await screen.findByLabelText(/^Message /)) as HTMLTextAreaElement,
   ).toHaveProperty("value", "Unsent words");
+});
+
+test("leaving Chats restores the rail when the visit started in the rail", async () => {
+  bridge.invoke.mockImplementation(bridgeDefault);
+  render(<App />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Collapse sidebar" }),
+  );
+  const workspaceViews = within(
+    screen.getByRole("navigation", { name: "Workspace views" }),
+  );
+  const chats = workspaceViews.getByRole("button", { name: "Chats" });
+  fireEvent.click(chats);
+  expect(chats.getAttribute("aria-current")).toBe("page");
+  fireEvent.click(screen.getByRole("button", { name: "Expand sidebar" }));
+  expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeTruthy();
+
+  fireEvent.click(workspaceViews.getByRole("button", { name: "All tickets" }));
+  expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeTruthy();
+  fireEvent.click(chats);
+  expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeTruthy();
 });
 
 test("the Inbox keeps its selected entry across a visit to Files", async () => {
@@ -743,7 +788,7 @@ test("Alt+Left and Alt+Right retrace sidebar moves, and the mouse buttons do the
 });
 
 test("Back onto a step with the Workspace graph open shows the graph and keeps Forward", async () => {
-  graphAvailability.workspaceGraphEnabled = true;
+  const openWorkspaceGraph = setupWorkspaceGraph();
   bridge.invoke.mockImplementation((command: string, args?: object) => {
     if (command === "workspace_graph")
       return {
@@ -758,9 +803,7 @@ test("Back onto a step with the Workspace graph open shows the graph and keeps F
     return bridgeDefault(command, args);
   });
   render(<App />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Workspace graph" }),
-  );
+  await openWorkspaceGraph();
   expect(
     await screen.findByRole("region", { name: "Workspace graph" }),
   ).toBeTruthy();
@@ -1519,7 +1562,7 @@ test("a link to a ticket that no longer exists shows its error with the way back
 });
 
 test("a Chat notification closes an open graph to show the Chat, and Back returns to the graph", async () => {
-  graphAvailability.workspaceGraphEnabled = true;
+  const openWorkspaceGraph = setupWorkspaceGraph();
   await import("@/features/chats/ChatsView");
   const { ChatClientContext } = await import("@/features/chats/client");
   const { createMockChatClient, chatState } =
@@ -1552,9 +1595,7 @@ test("a Chat notification closes an open graph to show the Chat, and Back return
       <App />
     </ChatClientContext>,
   );
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Workspace graph" }),
-  );
+  await openWorkspaceGraph();
   expect(
     await screen.findByRole("region", { name: "Workspace graph" }),
   ).toBeTruthy();
@@ -2098,12 +2139,15 @@ test("Back and Forward step through a ticket opened from an Inbox Chat", async (
       <App />
     </ChatClientContext>,
   );
-  fireEvent.click(await screen.findByRole("button", { name: /^Inbox/ }));
+  const inbox = await screen.findByRole("button", { name: /^Inbox/ });
+  fireEvent.click(inbox);
   fireEvent.click(
     await screen.findByRole("button", { name: /^Inbox history chat/ }),
   );
   await openLinkedTicketFromHeader("T-KQ1", "First");
   expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  expect(inbox.getAttribute("aria-current")).toBe("page");
+  expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeTruthy();
 
   // Back closes the ticket beside the Inbox Chat.
   fireEvent.keyDown(document.body, altBack);

@@ -43,6 +43,7 @@ import {
   bulkTicket,
   counted,
   graphAvailability,
+  setupWorkspaceGraph,
   paletteTickets,
   setupAppTestLifecycle,
   sidebarNewTicket,
@@ -1598,7 +1599,7 @@ test("Workspace graph bounds many Plan reads and exposes omitted islands for exp
   // The read budget is for opening and expanding the graph on an unchanged Workspace.
   const workspaceToken = vi.spyOn(bridge.token, "next").mockReturnValue(0);
   onTestFinished(() => workspaceToken.mockRestore());
-  graphAvailability.workspaceGraphEnabled = true;
+  const openWorkspaceGraph = setupWorkspaceGraph();
   const plans = Array.from({ length: 12 }, (_, index) => ({
     id: `budget-plan-${index}`,
     name: `Budget Plan ${index}`,
@@ -1634,9 +1635,9 @@ test("Workspace graph bounds many Plan reads and exposes omitted islands for exp
     },
   );
   render(<App />);
-  await screen.findByRole("button", { name: "Workspace graph" });
+  await screen.findByRole("button", { name: "All tickets" });
   reads.length = 0;
-  fireEvent.click(screen.getByRole("button", { name: "Workspace graph" }));
+  await openWorkspaceGraph();
   const graph = screen.getByRole("region", { name: "Workspace graph" });
   await within(graph).findByText(/Some Plan islands are not loaded/);
   expect(reads.length).toBeLessThanOrEqual(8);
@@ -1646,7 +1647,7 @@ test("Workspace graph bounds many Plan reads and exposes omitted islands for exp
 });
 
 test("Workspace graph opens Graph, groups Plan members and keeps identical items in List", async () => {
-  graphAvailability.workspaceGraphEnabled = true;
+  const openWorkspaceGraph = setupWorkspaceGraph();
   const plan = { id: "P-island", name: "Island example", archived: false };
   const tickets = [
     bulkTicket(1, { title: "Island member", plan_id: plan.id }),
@@ -1698,9 +1699,7 @@ test("Workspace graph opens Graph, groups Plan members and keeps identical items
     },
   );
   render(<App />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Workspace graph" }),
-  );
+  await openWorkspaceGraph();
   const graph = screen.getByRole("region", { name: "Workspace graph" });
   expect(
     within(graph)
@@ -1762,7 +1761,7 @@ test("Workspace graph opens Graph, groups Plan members and keeps identical items
 test("Workspace graph pages a large Plan without losing membership when connections expand", async ({
   onTestFinished,
 }) => {
-  graphAvailability.workspaceGraphEnabled = true;
+  const openWorkspaceGraph = setupWorkspaceGraph();
   const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
   onTestFinished(() => token.mockRestore());
   const user = userEvent.setup();
@@ -1832,9 +1831,7 @@ test("Workspace graph pages a large Plan without losing membership when connecti
     },
   );
   render(<App />);
-  await user.click(
-    await screen.findByRole("button", { name: "Workspace graph" }),
-  );
+  await openWorkspaceGraph();
   const graph = await screen.findByRole("region", { name: "Workspace graph" });
   await within(graph).findByText("119 tickets, 0 Documents");
   expect(
@@ -1867,7 +1864,7 @@ test("Workspace graph pages a large Plan without losing membership when connecti
 });
 
 test("Workspace graph retries an incomplete island and preserves members and mandatory links across hydration batches", async () => {
-  graphAvailability.workspaceGraphEnabled = true;
+  const openWorkspaceGraph = setupWorkspaceGraph();
   const plan = {
     id: "P-complete-island",
     name: "Complete island",
@@ -1978,9 +1975,7 @@ test("Workspace graph retries an incomplete island and preserves members and man
     },
   );
   render(<App />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Workspace graph" }),
-  );
+  await openWorkspaceGraph();
   fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
   incomplete = false;
   const graph = screen.getByRole("region", { name: "Workspace graph" });

@@ -17,6 +17,7 @@ type MobileSidebarSheetProps = React.ComponentProps<"div"> & {
   closeOnAction: boolean;
   mobileSheetTitle?: string | undefined;
   mobileSheetDescription?: string | undefined;
+  resolveReturnFocus?: (() => HTMLElement | null) | undefined;
 };
 
 /** Lazy mobile-only Sheet wrapper used internally by `Sidebar` at narrow widths. */
@@ -27,6 +28,7 @@ export function renderMobileSidebarSheet({
   closeOnAction,
   mobileSheetTitle = "Navigation",
   mobileSheetDescription = "Navigation",
+  resolveReturnFocus,
   className,
   children,
   ...props
@@ -38,6 +40,7 @@ export function renderMobileSidebarSheet({
         data-slot="sidebar"
         data-mobile="true"
         showCloseButton={false}
+        {...(resolveReturnFocus && { resolveReturnFocus })}
         onClick={(event) => {
           if (!closeOnAction || !(event.target instanceof Element)) return;
           const button = event.target.closest("button");

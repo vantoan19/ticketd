@@ -65,6 +65,7 @@ import {
   openNewTicket,
   projectForRemote,
   renderBulk,
+  resizeViewport,
   setupAppTestLifecycle,
   sidebarNewTicket,
   viewportState,
@@ -770,7 +771,7 @@ test('a new Workspace shows neither placeholders nor "No tickets yet" while it i
   expect(onShow("No tickets yet")).toBe(false);
 });
 
-test("Settings' way back names the view it returns to", async () => {
+test("Files opens from Context and retains the selected preview through Workspace navigation", async () => {
   const user = userEvent.setup();
   const file = {
     id: "login-file",
@@ -799,7 +800,16 @@ test("Settings' way back names the view it returns to", async () => {
     return bridgeDefault(command, args);
   }, bridge.invoke);
   render(<App />);
-  await openFiles();
+  // Settings replaces the sidebar. Resolve its current controls on every visit.
+  const openFromContext = async () => {
+    const context = within(
+      await screen.findByRole("navigation", { name: "Context" }),
+    );
+    const row = context.getByRole("button", { name: "Files" });
+    await user.click(row);
+    expect(row.getAttribute("aria-current")).toBe("page");
+  };
+  await openFromContext();
   // Shell SH-21: it said "Back to tickets" whatever the origin.
   await user.click(screen.getByRole("button", { name: "Settings" }));
   await user.click(
@@ -810,6 +820,24 @@ test("Settings' way back names the view it returns to", async () => {
     await screen.findByRole("button", { name: "login-form.html" }),
   );
   await screen.findByText("Login preview");
+  const fileMenu = await screen.findByRole("button", {
+    name: "More actions for login-form.html",
+  });
+  fireEvent.keyDown(fileMenu, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
+  expect(
+    await screen.findByRole("textbox", { name: "Display name" }),
+  ).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  await screen.findByRole("region", { name: "login-form.html" });
+
+  await user.click(screen.getByRole("button", { name: /^All tickets/ }));
+  expect(screen.queryByRole("region", { name: "login-form.html" })).toBeNull();
+  await openFromContext();
+  const previewPane = await screen.findByRole("region", {
+    name: "login-form.html",
+  });
+  expect(within(previewPane).getByText("Login preview")).toBeTruthy();
   fireEvent.scroll(document.querySelector(".attachment-list-scroll")!, {
     target: { scrollTop: 120 },
   });
@@ -2328,6 +2356,38 @@ test("the narrow navigation trigger sits in the view's header and gets focus bac
   });
   expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
   expect(document.activeElement).toBe(trigger);
+});
+
+test("choosing Chats in the navigation sheet focuses the new destination's navigation opener", async () => {
+  viewportState.narrowViewport = true;
+  bridge.invoke.mockImplementation(bridgeDefault);
+  localStorage.setItem(
+    "ticketd.preferences",
+    JSON.stringify({ sidebar: "open" }),
+  );
+  const user = userEvent.setup();
+  render(<App />);
+
+  const opener = await screen.findByRole("button", { name: "Open navigation" });
+  await user.click(opener);
+  const sheet = await screen.findByRole("dialog", { name: "Navigation" });
+  await user.keyboard("{Shift>}{Tab}{/Shift}");
+  expect(sheet.contains(document.activeElement)).toBe(true);
+  await user.click(within(sheet).getByRole("button", { name: "Chats" }));
+
+  await screen.findByRole("list", { name: "Chats" });
+  expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
+  const nextOpener = screen.getByRole("button", { name: "Open navigation" });
+  expect(nextOpener).not.toBe(opener);
+  await waitFor(() => expect(document.activeElement).toBe(nextOpener));
+
+  act(() => resizeViewport(false));
+  fireEvent.click(
+    within(
+      screen.getByRole("navigation", { name: "Workspace views" }),
+    ).getByRole("button", { name: "All tickets" }),
+  );
+  expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeTruthy();
 });
 
 test("narrow navigation keeps Sync status open for a backup and closes overlays in order", async () => {

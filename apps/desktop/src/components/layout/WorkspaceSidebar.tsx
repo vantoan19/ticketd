@@ -37,7 +37,14 @@ import { IconButton } from "@/components/ui/icon-button";
 import { StatusDot } from "@/components/ui/status-dot";
 import type { Project } from "@/lib/api/client";
 import type { SidebarCounts } from "@/lib/api/counts";
-import { memo, useId, useMemo, type ReactElement, type RefObject } from "react";
+import {
+  memo,
+  useCallback,
+  useId,
+  useMemo,
+  type ReactElement,
+  type RefObject,
+} from "react";
 import { setPreference, useSidebarFolded } from "@/lib/preferences";
 import { SidebarSettingsButton } from "@/components/layout/SidebarSettingsButton";
 import { SidebarSyncStatus } from "@/features/sync-status/SidebarSyncStatus";
@@ -281,7 +288,17 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   workflowProject = null,
   onOpenAgents,
   onPreloadView,
+  chatSidebarFolded,
+  onToggleChatSidebar,
+  restoreScroll,
+  rememberScroll,
+  resolveReturnFocus,
 }: {
+  chatSidebarFolded?: boolean | undefined;
+  onToggleChatSidebar?: () => void;
+  restoreScroll?: (body: HTMLDivElement | null) => void;
+  rememberScroll?: (position: number) => void;
+  resolveReturnFocus?: (() => HTMLElement | null) | undefined;
   /** Preloads a sidebar destination's lazy view chunk on hover/focus. */
   onPreloadView?: ((view: View) => void) | undefined;
   /** The Agents page on screen, if Agents is. */
@@ -326,7 +343,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   const { isMobile, setOpenMobile } = useSidebar();
   const sidebarFolded = useSidebarFolded();
   // The sheet below 768px is never collapsed to icons.
-  const collapsed = !isMobile && sidebarFolded;
+  const collapsed = !isMobile && (chatSidebarFolded ?? sidebarFolded);
   const activePlanId =
     view === "tickets" && navigation.kind !== "trash" ? navigation.plan : "";
   const activeProjectId =
@@ -481,6 +498,13 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   const planVisible = planRows.visible.map(planEntry);
   const planHidden = planRows.hidden.map(planEntry);
   const { setBody, more: moreBelow } = useMoreBelow();
+  const attachBody = useCallback(
+    (body: HTMLDivElement | null) => {
+      setBody(body);
+      restoreScroll?.(body);
+    },
+    [setBody, restoreScroll],
+  );
   // Ended as Needs attention, and not yet run again, taken over or dismissed.
   const runsWaiting = counts?.runs_needing_you ?? 0;
   const automationsLabel =
@@ -505,6 +529,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         data-collapsed={collapsed || undefined}
         data-more-below={moreBelow || undefined}
         closeOnAction
+        resolveReturnFocus={resolveReturnFocus}
         mobileSheetDescription="Workspace views, projects, and Plans."
       >
         <SidebarHeader
@@ -521,13 +546,17 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             {!isMobile && (
               <IconButton
                 label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-                onClick={() =>
+                onClick={() => {
+                  if (chatSidebarFolded !== undefined) {
+                    onToggleChatSidebar?.();
+                    return;
+                  }
                   onError(
                     setPreference("sidebar", collapsed ? "open" : "folded")
                       ? ""
                       : "Couldn't save the sidebar state. This window can't store preferences right now.",
-                  )
-                }
+                  );
+                }}
               >
                 {collapsed ? (
                   <DesktopIcon name="PanelLeftOpen" />
@@ -588,7 +617,10 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
           </div>
         </SidebarHeader>
         <SidebarContent
-          ref={setBody}
+          ref={attachBody}
+          onScroll={(event) => {
+            rememberScroll?.(event.currentTarget.scrollTop);
+          }}
           className="sidebar-body"
           data-responsive-navigation="navigation"
         >

@@ -23,10 +23,17 @@ function findAvailable(selector: string) {
   return [...document.querySelectorAll<HTMLElement>(selector)].find(available);
 }
 
+function resolveNavigationFocus() {
+  return (
+    findAvailable('button[data-responsive-navigation="navigation"]') ?? null
+  );
+}
+
 /** Navigation is replaced, rather than hidden, when the narrow layout takes over. */
 export function useResponsiveNavigationFocus(
   narrow: boolean,
   paletteReturnRef: RefObject<HTMLElement | null>,
+  destination: string,
 ) {
   const lastFocused = useRef<HTMLElement | null>(null);
   const navigationActions = useRef(new WeakMap<HTMLElement, string>());
@@ -95,9 +102,10 @@ export function useResponsiveNavigationFocus(
     if (!origin || available(origin)) return;
     if (document.activeElement !== document.body) return;
     replacement(origin)?.focus({ preventScroll: true });
-  }, [narrow, replacement]);
+  }, [narrow, destination, replacement]);
 
   return {
+    resolveNavigationFocus,
     resolvePaletteFocus: () => replacement(paletteReturnRef.current),
     resolveSettingsFocus: () => settingsFocus(),
   };
