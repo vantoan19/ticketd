@@ -548,7 +548,7 @@ fn approvals_that_predate_a_reserved_name_stay_visible_and_removable_but_cannot_
         "remote":{"type":"streamable-http","url":"https://plugin.example/mcp"}"#;
     for bundle in [false, true] {
         let device = tempfile::tempdir().unwrap();
-        let workspace = approval_workspace(device.path());
+        let mut workspace = approval_workspace(device.path());
         let extensions_path = device.path().join("extensions");
         let extensions = ExtensionRegistry::new(extensions_path.clone());
         let registry = extensions.plugins();
@@ -659,23 +659,104 @@ fn approvals_that_predate_a_reserved_name_stay_visible_and_removable_but_cannot_
         assert!(reopened.prepare_update("linear").is_err());
         assert!(reopened.develop("linear", true).is_err());
 
-        if !bundle {
+        let saved_sources = if bundle {
+            Vec::new()
+        } else {
             // An older approval without a saved review still provides its name
             // for removal after its MCP declaration stops being readable.
             fs::remove_file(installed.join("mcp.json")).unwrap();
             let listed = reopened.list().unwrap();
             assert_eq!(listed[0].folder.name, "linear");
             assert!(listed[0].folder.servers.is_empty());
-        }
+            [
+                ("owned-source", Some("linear")),
+                ("foreign-source", Some("other-plugin")),
+                ("builtin-source", None),
+            ]
+            .into_iter()
+            .map(|(id, owner)| {
+                (
+                    id,
+                    seed_linear_source_with_ticket(&mut workspace, id, owner),
+                )
+            })
+            .collect()
+        };
         let removal = workspace
             .preview_plugin_removal(&reopened, "linear")
             .unwrap();
         assert_eq!(removal.approval, plugin.approval_id());
+        assert_eq!(removal.tickets, if bundle { 0 } else { 1 });
         workspace.remove_plugin(&reopened, &removal).unwrap();
+        for (id, key) in saved_sources {
+            if id == "owned-source" {
+                assert!(workspace.saved_source(id).unwrap().is_none());
+                assert!(matches!(
+                    workspace.keys.read(key),
+                    Err(crate::keys::KeychainError::Missing)
+                ));
+            } else {
+                assert!(workspace.saved_source(id).unwrap().is_some());
+                assert_eq!(workspace.keys.read(key).unwrap(), "fixture key");
+            }
+        }
+        assert_eq!(
+            workspace.list_tickets().unwrap().len(),
+            if bundle { 0 } else { 3 }
+        );
         assert!(reopened.list().unwrap().is_empty());
         assert!(!installed.exists());
         assert!(origin.exists());
     }
+}
+
+fn seed_linear_source_with_ticket(
+    workspace: &mut crate::Workspace,
+    id: &str,
+    owner: Option<&str>,
+) -> uuid::Uuid {
+    use crate::keys::{Key, Keys};
+    use rusqlite::params;
+
+    let ticket = workspace.create_ticket(id).unwrap();
+    let db = &workspace.connection;
+    let mut derived = serde_json::to_value(crate::source::DerivedConfiguration::default()).unwrap();
+    if let Some(owner) = owner {
+        derived["ticketd_plugin_owner"] = owner.into();
+    }
+    workspace
+        .keys
+        .save(
+            db,
+            id,
+            [("API_KEY".into(), Key::new("fixture key".into()))].into(),
+            |_, error| crate::Error::Chat(format!("could not save fixture key: {error:?}")),
+            |db| {
+                db.execute(
+                "INSERT INTO source_connections (id, name, provider, site, configuration, account,
+                    account_key, contract_version, saved_at, revision, derived_configuration)
+                 VALUES (?1, ?1, 'linear', 'fixture-site', '{}', ?1, ?1, 2, 'saved', ?1, ?2)",
+                params![id, derived.to_string()],
+            )?;
+                db.execute(
+                    "INSERT INTO external_identities
+                    (ticket_id, provider, external_id, locator, display, url, origin)
+                 VALUES (?1, 'linear', ?2, ?2, ?2, '', 'imported')",
+                    params![ticket.id, id],
+                )?;
+                db.execute(
+                    "INSERT INTO external_ownership (ticket_id, authority) VALUES (?1, 'external')",
+                    [&ticket.id],
+                )?;
+                db.execute(
+                "INSERT INTO source_connection_tickets (ticket_id, connection_id) VALUES (?1, ?2)",
+                params![ticket.id, id],
+            )?;
+                Ok(())
+            },
+        )
+        .unwrap();
+    Keys::source_references(db, id).unwrap()["API_KEY"]
 }
 
 #[test]

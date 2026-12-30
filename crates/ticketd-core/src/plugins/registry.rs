@@ -754,6 +754,17 @@ impl PluginRegistry {
             return Err(Error::Chat("The plugin is unavailable.".into()));
         }
         add_ticket_providers(&mut record.ticket_providers, &plugin.folder);
+        // A legacy reserved approval can have no review or readable MCP
+        // declaration. Its ticket provider still uses the normalized plugin
+        // ID, and cleanup checks the connection's saved owner separately.
+        if plugin.name_reserved
+            && !record
+                .ticket_providers
+                .iter()
+                .any(|provider| provider == id)
+        {
+            record.ticket_providers.push(id.to_owned());
+        }
         Ok((plugin, record))
     }
 
