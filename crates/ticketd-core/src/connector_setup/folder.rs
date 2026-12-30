@@ -558,7 +558,10 @@ impl Workspace {
     ) -> Result<Option<Uuid>, Error> {
         let id =
             ConnectorId::from_plugin(&plugin.folder, server).ok_or(ConnectorFailure::Damaged)?;
-        let saved = storage::read(&self.connection, &id)?;
+        let candidate = storage::read_for_recovery(&self.connection, &id)?;
+        let Some(saved) = candidate.verified() else {
+            return Ok(None);
+        };
         let current = saved.binding.as_ref().and_then(|binding| {
             (!binding.key_refused
                 && saved.matches_folder(plugin)

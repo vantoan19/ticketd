@@ -924,7 +924,14 @@ fn a_program_preview_recognizes_launcher_options_before_the_subcommand() {
     for (command, args, expected) in [
         ("npm", vec!["--yes", "exec", "server"], true),
         ("pnpm", vec!["--silent", "dlx", "server"], true),
+        (
+            "npm",
+            vec!["--loglevel", "warn", "exec", "--yes", "server"],
+            true,
+        ),
+        ("pnpm", vec!["--dir", "./client", "dlx", "server"], true),
         ("npm", vec!["run", "exec"], false),
+        ("npm", vec!["--silent", "run", "exec"], false),
         ("npx", vec!["server"], true),
     ] {
         let server = serde_json::json!({"type":"stdio","command":command,"args":args});

@@ -437,6 +437,31 @@ fn a_damaged_plugin_sign_in_keeps_its_neighbor_available_and_can_be_recovered() 
             .execute_batch("ALTER TABLE sign_ins_unavailable RENAME TO connector_sign_ins")
             .unwrap();
 
+        // A changed installation must still be approvable when the damaged
+        // program cannot contribute a rebind candidate.
+        std::fs::write(origin.join("run"), "updated synthetic program").unwrap();
+        let prepared = if bundled {
+            let update = root.path().join("update.ticketd-plugin");
+            crate::plugins::bundle::pack(&origin, &update).unwrap();
+            registry.prepare_import(&update).unwrap().0
+        } else {
+            assert!(registry.look().unwrap()[0].changes_pending);
+            registry.prepare_update("harbor").unwrap().0
+        };
+        let updated = registry.add(prepared, &workspace).unwrap();
+        for server in &updated.folder.servers {
+            let resumed = workspace
+                .resume_plugin_connector(&registry, &updated, server)
+                .unwrap();
+            assert_eq!(
+                resumed.is_some(),
+                server.name != "program",
+                "{}",
+                server.name
+            );
+        }
+        assert!(keychain.entries.lock().unwrap().contains_key(&unverified));
+
         let removal = workspace
             .preview_plugin_removal(&registry, &plugin.folder.name)
             .unwrap();

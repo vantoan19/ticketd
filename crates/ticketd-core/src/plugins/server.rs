@@ -63,13 +63,29 @@ impl ProgramDescriptor {
             .or_else(|| file.strip_suffix(".exe"))
             .or_else(|| file.strip_suffix(".bat"))
             .unwrap_or(&file);
-        matches!(command, "npx" | "uvx" | "bunx")
-            || (matches!(command, "npm" | "pnpm" | "yarn")
-                && self
-                    .args
-                    .iter()
-                    .find(|arg| !arg.starts_with('-'))
-                    .is_some_and(|arg| matches!(arg.as_str(), "exec" | "dlx")))
+        match command {
+            "npx" | "uvx" | "bunx" => true,
+            "npm" | "pnpm" | "yarn" => {
+                // A leading option can take its value in the following word.
+                // Warn if exec/dlx can be the subcommand. Once a script name
+                // or unrelated command is certain, its arguments don't count.
+                let mut possible_value = false;
+                for arg in &self.args {
+                    match arg.as_str() {
+                        "exec" | "dlx" => return true,
+                        "--" => possible_value = false,
+                        option if option.starts_with('-') => {
+                            possible_value = !option.contains('=');
+                        }
+                        "run" | "run-script" => return false,
+                        _ if possible_value => possible_value = false,
+                        _ => return false,
+                    }
+                }
+                false
+            }
+            _ => false,
+        }
     }
 }
 
