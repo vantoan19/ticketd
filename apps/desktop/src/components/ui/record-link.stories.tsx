@@ -47,7 +47,10 @@ const meta = {
   },
   args: { gone: false, variant: "prose" },
   argTypes: {
-    variant: { control: "radio", options: ["prose", "row", "result", "context"] },
+    variant: {
+      control: "radio",
+      options: ["prose", "row", "result", "context"],
+    },
   },
 } satisfies Meta<typeof TicketMention>;
 export default meta;
