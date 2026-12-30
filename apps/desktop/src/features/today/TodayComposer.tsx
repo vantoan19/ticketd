@@ -35,12 +35,19 @@ const choiceRead = pagedRead({
     // Eligibility can change with time, even without a Workspace write. Overlap
     // by one row to detect when the next page no longer follows the previous one.
     const items: TodayChoice[] = [];
+    const seen = new Set<string>();
     for (const page of pages) {
       const last = items.at(-1)?.target;
       const first = page.items[0]?.target;
       if (last && (first?.id !== last.id || first.kind !== last.kind))
         return { items, shifted: true };
-      items.push(...(last ? page.items.slice(1) : page.items));
+      // Two tickets can trade places across an unchanged boundary.
+      for (const choice of last ? page.items.slice(1) : page.items) {
+        const key = `${choice.target.kind}:${choice.target.id}`;
+        if (seen.has(key)) return { items, shifted: true };
+        seen.add(key);
+        items.push(choice);
+      }
     }
     return { items, shifted: false };
   },

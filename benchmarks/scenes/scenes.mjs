@@ -966,66 +966,71 @@ export async function runLaunchScene({
       });
       try {
         const { page } = app;
-        let ready = null;
+        // The ticket list can appear before the saved landing preference resolves.
+        // Older comparison builds have no Today command and open on All tickets.
         const until = Date.now() + 20000;
+        let ready = null;
+        let destination;
         while (!ready && Date.now() < until) {
-          ready = await page
+          const visible = await page
             .evaluate(() => {
-              const visible = (selector) =>
+              const shown = (selector) =>
                 [...document.querySelectorAll(selector)].some(
                   (el) => el.getBoundingClientRect().height > 0,
                 );
-              const today = visible('.today-list [aria-label="Add a to-do"]');
-              if (!today && !visible("button.ticket-row")) return null;
-              return { today, at: performance.timeOrigin + performance.now() };
+              return {
+                today: shown('.today-list [aria-label="Add a to-do"]'),
+                tickets: shown("button.ticket-row"),
+                at: performance.timeOrigin + performance.now(),
+              };
             })
             .catch(() => null);
+          if (visible?.today || visible?.tickets) {
+            if (!destination) {
+              const { value, error } = await invoke(
+                page,
+                "today_planning_settings",
+              );
+              if (error && !/not found|unknown command/i.test(error))
+                throw new Error(error);
+              destination =
+                value && value.start_on_today !== false
+                  ? "Today"
+                  : "All tickets";
+            }
+            if (destination === "Today" ? visible.today : visible.tickets)
+              ready = visible;
+          }
           if (!ready) await sleep(10);
         }
-        // The ticket list can briefly appear before the saved landing preference
-        // resolves. Observe the final destination during the usual settling time.
-        const { todayAt, choiceAt } = await page.evaluate(
-          () =>
-            new Promise((resolve) => {
-              let todayAt = null;
-              let choiceAt = null;
-              const observe = () => {
-                if (
-                  !document
-                    .querySelector('.today-list [aria-label="Add a to-do"]')
-                    ?.getBoundingClientRect().height
-                )
-                  return;
-                todayAt ??= performance.timeOrigin + performance.now();
-                if (
-                  document
-                    .querySelector(
-                      '[aria-label="Available tickets"] [data-today-choice]',
-                    )
-                    ?.getBoundingClientRect().height
-                ) {
-                  choiceAt = performance.timeOrigin + performance.now();
-                  observer.disconnect();
-                }
-              };
-              const observer = new MutationObserver(observe);
-              observer.observe(document.body, {
-                childList: true,
-                subtree: true,
-              });
-              observe();
-              setTimeout(() => {
-                observer.disconnect();
-                resolve({ todayAt, choiceAt });
-              }, 2500);
-            }),
-        );
-        if (todayAt && !ready?.today) ready = { today: true, at: todayAt };
+        if (!ready)
+          throw new Error(
+            `Launch timed out waiting for ${destination ?? "the first view"} after 20s`,
+          );
+        const settleUntil = Date.now() + 2500;
+        let choiceAt = null;
+        while (
+          destination === "Today" &&
+          !choiceAt &&
+          Date.now() < settleUntil
+        ) {
+          choiceAt = await page.evaluate(() =>
+            document
+              .querySelector(
+                '[aria-label="Available tickets"] [data-today-choice]',
+              )
+              ?.getBoundingClientRect().height
+              ? performance.timeOrigin + performance.now()
+              : null,
+          );
+          if (!choiceAt) await sleep(50);
+        }
+        await sleep(Math.max(0, settleUntil - Date.now()));
         const usage = sampleProcessUsage(app);
         const cpuSeconds = usage.processes.reduce((sum, p) => sum + p.cpu, 0);
         runs.push({
-          rowsMs: ready ? ready.at - app.launched : NaN,
-          destination: ready?.today ? "Today" : ready ? "All tickets" : null,
+          rowsMs: ready.at - app.launched,
+          destination,
           choiceMs: choiceAt ? choiceAt - app.launched : null,
           cpuSeconds,
         });

@@ -561,40 +561,46 @@ test("shows five choices and then ten more and leaves Choose tickets open after 
   expect(screen.getByRole("list", { name: "Available tickets" })).toBeTruthy();
 });
 
-test("reconciles the chooser if a ticket becomes eligible ahead of the next page", async () => {
-  const choices = Array.from({ length: 16 }, (_, number) => ({
-    target: {
-      type: "record" as const,
-      kind: "ticket" as const,
-      id: String(number),
-    },
-    title: `Candidate ${number}`,
-    reference: `T-${number}`,
-    reason: "Ready",
-  }));
-  let eligible = choices.slice(1);
-  bridge.list.mockResolvedValue({ day: "2026-12-29", rows: [] });
-  bridge.choices.mockImplementation(
-    async (_query, _ticketsOnly, offset, limit) => ({
-      items: eligible.slice(offset, offset + limit),
-      has_more: offset + limit < eligible.length,
-    }),
-  );
-  renderTodayGiving(vi.fn());
-  const list = await screen.findByRole("list", { name: "Available tickets" });
-  expect(list.children).toHaveLength(5);
-  eligible = choices;
-  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
-  await within(list).findByRole("button", { name: "Candidate 0" });
-  expect(
-    Array.from(
-      list.querySelectorAll("[data-today-choice]"),
-      (row) => row.textContent,
-    ),
-  ).toEqual(
-    choices.slice(0, 15).map(({ title }) => expect.stringContaining(title)),
-  );
-});
+test.each(["new leader", "same boundary"] as const)(
+  "reconciles the chooser when ticket eligibility changes (%s)",
+  async (scenario) => {
+    const choices = Array.from({ length: 16 }, (_, number) => ({
+      target: {
+        type: "record" as const,
+        kind: "ticket" as const,
+        id: String(number),
+      },
+      title: `Candidate ${number}`,
+      reference: `T-${number}`,
+      reason: "Ready",
+    }));
+    let eligible =
+      scenario === "new leader"
+        ? choices.slice(1)
+        : [choices[5]!, ...choices.slice(1, 5), ...choices.slice(6)];
+    bridge.list.mockResolvedValue({ day: "2026-12-29", rows: [] });
+    bridge.choices.mockImplementation(
+      async (_query, _ticketsOnly, offset, limit) => ({
+        items: eligible.slice(offset, offset + limit),
+        has_more: offset + limit < eligible.length,
+      }),
+    );
+    renderTodayGiving(vi.fn());
+    const list = await screen.findByRole("list", { name: "Available tickets" });
+    expect(list.children).toHaveLength(5);
+    eligible = choices;
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await within(list).findByRole("button", { name: "Candidate 0" });
+    expect(
+      Array.from(
+        list.querySelectorAll("[data-today-choice]"),
+        (row) => row.textContent,
+      ),
+    ).toEqual(
+      choices.slice(0, 15).map(({ title }) => expect.stringContaining(title)),
+    );
+  },
+);
 
 async function giveMenuForPrinter() {
   bridge.list.mockResolvedValue({
