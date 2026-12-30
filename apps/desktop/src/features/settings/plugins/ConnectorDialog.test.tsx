@@ -127,7 +127,7 @@ function deferred<T>() {
   return { resolve, promise };
 }
 
-function renderHosted(connector: PluginConnector = hostedConnector) {
+function renderConnectorDialog(connector: PluginConnector = hostedConnector) {
   const onSaved = vi.fn();
   const onClose = vi.fn();
   const result = render(
@@ -145,6 +145,85 @@ function renderHosted(connector: PluginConnector = hostedConnector) {
   return { ...result, onSaved, onClose };
 }
 
+test("a local program announces a pending connection and can retry after a failure", async () => {
+  const connector = {
+    ...hostedConnector,
+    id: "plugin:acme:local",
+    server_name: "local",
+    host: null,
+    program: {
+      command: "node",
+      args: ["server.mjs"],
+      cwd: null,
+      downloads_code: false,
+    },
+  } satisfies PluginConnector;
+  const connected = {
+    ...connector,
+    status: "connected",
+  } satisfies PluginConnector;
+  const startup = deferred<void>();
+  const connect = vi
+    .fn<() => Promise<PluginConnector>>()
+    .mockImplementationOnce(async () => {
+      await startup.promise;
+      throw { code: "program_unavailable", message: "Could not start" };
+    })
+    .mockResolvedValueOnce(connected);
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "list_program_source_sign_ins":
+        return [];
+      case "connect_folder_connector":
+        return connect();
+      default:
+        throw new Error(`Unexpected command: ${command}`);
+    }
+  });
+
+  const { onClose, onSaved } = renderConnectorDialog(connector);
+  const dialog = within(screen.getByRole("dialog"));
+  const submit = dialog.getByRole<HTMLButtonElement>("button", {
+    name: "Connect",
+  });
+  const cancel = dialog.getByRole<HTMLButtonElement>("button", {
+    name: "Cancel",
+  });
+  const close = dialog.getByRole<HTMLButtonElement>("button", {
+    name: "Close",
+  });
+  submit.focus();
+  fireEvent.click(submit);
+
+  expect(dialog.getByRole("status").textContent).toBe(
+    "Waiting for the local program to respond.",
+  );
+  expect(dialog.getByRole("button", { name: "Connecting…" })).toBe(submit);
+  expect(document.activeElement).toBe(submit);
+  expect(submit.getAttribute("aria-disabled")).toBe("true");
+  expect(cancel.disabled).toBe(true);
+  expect(close.disabled).toBe(true);
+  fireEvent.click(submit);
+  fireEvent.keyDown(submit, { key: "Escape" });
+  expect(connect).toHaveBeenCalledTimes(1);
+  expect(onClose).not.toHaveBeenCalled();
+
+  await act(async () => startup.resolve());
+  expect(dialog.getByRole("alert").textContent).toContain(
+    "Check the program’s command and working folder, then try again.",
+  );
+  expect(dialog.getByRole("status").textContent).toBe("");
+  expect(dialog.getByRole("button", { name: "Connect" })).toBe(submit);
+  expect(submit.getAttribute("aria-disabled")).toBeNull();
+  expect(cancel.disabled).toBe(false);
+  expect(close.disabled).toBe(false);
+  expect(onSaved).not.toHaveBeenCalled();
+
+  fireEvent.click(submit);
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith(connected));
+  expect(connect).toHaveBeenCalledTimes(2);
+});
+
 test("hosted sign-in opens and reopens the same attempt only after consent", async () => {
   const exchange = deferred<PluginConnector>();
   vi.mocked(invoke).mockImplementation((command) => {
@@ -161,7 +240,7 @@ test("hosted sign-in opens and reopens the same attempt only after consent", asy
   });
   const calls = (operation: string) =>
     vi.mocked(invoke).mock.calls.filter(([command]) => command === operation);
-  const { onSaved } = renderHosted();
+  const { onSaved } = renderConnectorDialog();
   expect(screen.getByText("Comes with Acme Tools")).toBeTruthy();
   expect(screen.queryByText("No sign-in is required.")).toBeNull();
   expect(calls("connect_folder_connector")).toHaveLength(0);
@@ -217,7 +296,7 @@ test("a denied hosted reconnect retries through the folder and can be cancelled"
     })
     .mockResolvedValueOnce(renewedPrompt)
     .mockResolvedValueOnce(true);
-  const { onClose, onSaved } = renderHosted({
+  const { onClose, onSaved } = renderConnectorDialog({
     ...hostedConnected,
     sign_in: "browser",
     status: "sign_in_again",
@@ -251,7 +330,7 @@ test("unmounting during hosted Connect cancels a prompt that arrives later", asy
   vi.mocked(invoke)
     .mockReturnValueOnce(probe.promise)
     .mockResolvedValueOnce(true);
-  const { onSaved, unmount } = renderHosted();
+  const { onSaved, unmount } = renderConnectorDialog();
   fireEvent.click(screen.getByRole("button", { name: "Connect" }));
   unmount();
 
@@ -266,7 +345,7 @@ test("unmounting during hosted Connect cancels a prompt that arrives later", asy
 test("a hosted server that connects anonymously saves immediately", async () => {
   const anonymous = { ...hostedConnected, uses_browser: false };
   vi.mocked(invoke).mockResolvedValueOnce(anonymous);
-  const { onSaved } = renderHosted();
+  const { onSaved } = renderConnectorDialog();
 
   fireEvent.click(screen.getByRole("button", { name: "Connect" }));
 

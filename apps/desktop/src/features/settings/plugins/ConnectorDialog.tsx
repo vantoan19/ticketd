@@ -81,6 +81,9 @@ export function ConnectorDialog({
   const browserRun = useRef<BrowserRun | null>(null);
   const connecting = action === "connect";
   const folderConnector = Boolean(connector.plugin_name);
+  const connectsLocalProgram =
+    connecting && folderConnector && Boolean(connector.program);
+  const localProgramPending = connectsLocalProgram && busy;
   const canShareSource = Boolean(connector.program) && connecting && open;
   const {
     value: sourceChoices = [],
@@ -454,15 +457,17 @@ export function ConnectorDialog({
       }
       size={connecting ? "md" : "sm"}
       primaryLabel={
-        browserStage === "checking"
-          ? connectLabel
-          : browserStep
-            ? browserPrimary
-            : browserOnly
-              ? "Use your browser"
-              : connecting
-                ? connectLabel
-                : "Disconnect"
+        localProgramPending
+          ? "Connecting…"
+          : browserStage === "checking"
+            ? connectLabel
+            : browserStep
+              ? browserPrimary
+              : browserOnly
+                ? "Use your browser"
+                : connecting
+                  ? connectLabel
+                  : "Disconnect"
       }
       primaryIcon={
         browserStage === "ready" ? (
@@ -471,7 +476,12 @@ export function ConnectorDialog({
       }
       primaryVariant={connecting ? "default" : "destructive"}
       blockedReason={
-        connecting && showsKey && needsValues && !hasKey && !sharedSource
+        connecting &&
+        !localProgramPending &&
+        showsKey &&
+        needsValues &&
+        !hasKey &&
+        !sharedSource
           ? folderConnector
             ? "Fill in the connection fields to connect."
             : "Paste an API key to connect."
@@ -485,6 +495,15 @@ export function ConnectorDialog({
         } else if (!browserStep) void submit();
       }}
       busy={busy}
+      footerNote={
+        connectsLocalProgram && (
+          <span role="status">
+            {localProgramPending
+              ? "Waiting for the local program to respond."
+              : ""}
+          </span>
+        )
+      }
       cancelLabel={browserConnected ? "Close" : "Cancel"}
       showClose={!browserConnected}
       footerLeading={
