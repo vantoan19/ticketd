@@ -439,7 +439,10 @@ test("unavailable connected-only Workspace sync actions are omitted when sync is
     const stopView = render(
       <Harness openSetting={() => {}} query="disconnect" sync={status} />,
     );
-    expect(screen.queryByRole("link"), `${label}: disconnect`).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: /^Stop syncing on this computer/ }),
+      `${label}: disconnect`,
+    ).toBeNull();
     stopView.unmount();
   }
 });

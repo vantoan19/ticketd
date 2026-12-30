@@ -977,6 +977,27 @@ test("Enter adds the step after its neighbor; a refused name says why and keeps 
   );
 });
 
+test("the status name keeps its caret when typing starts before automatic focus", async () => {
+  open();
+  await card("Drafting");
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(plusBetween("Idea", "Drafting"));
+    const name = screen.getByRole<HTMLInputElement>("textbox", {
+      name: "Status name",
+    });
+    name.focus();
+    fireEvent.change(name, { target: { value: "E" } });
+
+    act(() => vi.runOnlyPendingTimers());
+
+    expect(name.selectionStart).toBe(1);
+    expect(name.selectionEnd).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("Esc and an empty name take a new step away without saving", async () => {
   open();
   await card("Drafting");
