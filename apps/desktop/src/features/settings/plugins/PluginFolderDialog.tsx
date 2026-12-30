@@ -202,8 +202,8 @@ export function PluginFolderDialog({
       ) {
         await pluginFoldersClient.cancel(prepared.id);
         setFailure({
-          ...describeFailure(null, "update the plugin"),
-          title: `Choose a bundle for ${replacing.folder.display_name}.`,
+          ...describeFailure("", "update the plugin"),
+          title: `Choose a bundle for ${replacing.folder.display_name}`,
           sentence: "The selected plugin doesn’t match the installed one.",
         });
         return;
@@ -255,11 +255,9 @@ export function PluginFolderDialog({
   const chooseAnother = () =>
     void prepare({ choice: preview?.bundle ? "bundle" : "folder" });
   const update = preview?.update;
-  const requested =
-    external && request && "folder" in request && request.folder === preview?.origin
-      ? "This request came from outside ticketd. "
-      : "";
-  const trust = "ticketd can’t verify the publisher. Only approve plugins you trust.";
+  const requested = external ? "This request came from outside ticketd. " : "";
+  const trust =
+    "ticketd can’t verify the publisher. Only approve plugins you trust.";
   const outcome = update
     ? "Saved connections may restart. New and changed tools start blocked."
     : "Nothing starts before you connect it.";

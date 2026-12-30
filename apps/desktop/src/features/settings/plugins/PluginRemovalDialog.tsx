@@ -83,7 +83,9 @@ export function PluginRemovalDialog({
       cancelRef={cancelReview}
       size="sm"
       title={`Remove ${plugin.folder.display_name}?`}
-      description={plugin.bundle ? removed : `${removed} Its folder stays where it is.`}
+      description={
+        plugin.bundle ? removed : `${removed} Its folder stays where it is.`
+      }
       blockedReason={null}
       busy={busy}
       primaryLabel={preview ? "Remove plugin" : "Review again"}

@@ -455,72 +455,128 @@ test("choosing a bundle shows what will be installed before explicit approval", 
   });
 });
 
-test("an installed bundle takes updates from a new file and shows the changes before approval", async () => {
-  let approved = false;
-  const replacement = {
-    ...bundle,
-    origin: "/downloads/harbor-v2.zip",
-    folder: { ...directory.folder, version: "2.0" },
-    revision: "revision-two",
-  };
-  vi.mocked(open).mockResolvedValue(replacement.origin);
+test.each(["Add plugin", "Open Harbor"])(
+  "a bundle selected via %s shows the changes before approval",
+  async (entry) => {
+    let approved = false;
+    const replacement = {
+      ...bundle,
+      origin: "/downloads/harbor-v2.zip",
+      folder: { ...directory.folder, version: "2.0" },
+      revision: "revision-two",
+    };
+    vi.mocked(open).mockResolvedValue(replacement.origin);
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      switch (command) {
+        case "list_plugin_connectors":
+          return [];
+        case "list_plugin_folders":
+          return [approved ? replacement : bundle];
+        case "plugin_folder_prepare":
+          return {
+            ...replacement,
+            id: "bundle-update",
+            update: {
+              changed_files: 3,
+              servers: [
+                {
+                  name: "crm",
+                  new_tools: [],
+                  changed_tools: ["read_customer"],
+                  removed_tools: [],
+                  added_hosts: ["new.harbor.test"],
+                  removed_hosts: [],
+                  command: null,
+                },
+              ],
+            },
+          };
+        case "plugin_folder_approve":
+          approved = true;
+          return replacement;
+        default:
+          throw new Error(command);
+      }
+    });
+
+    render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: entry }));
+    if (entry === "Open Harbor") {
+      expect(
+        screen.queryByRole("switch", { name: "Development mode" }),
+      ).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: /Show folder|Look for updates/ }),
+      ).toBeNull();
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Choose bundle…" }));
+    const review = within(
+      await screen.findByRole("dialog", { name: "Approve changes to Harbor?" }),
+    );
+    expect(invoke).toHaveBeenCalledWith("plugin_folder_prepare", {
+      folder: replacement.origin,
+    });
+    expect(review.getByText("3 files changed")).toBeTruthy();
+    expect(review.getByText("Changed tools · Blocked")).toBeTruthy();
+    expect(review.getByText("new.harbor.test")).toBeTruthy();
+    expect(review.queryByText(/Nothing starts before/)).toBeNull();
+    expect(approved).toBe(false);
+    fireEvent.click(review.getByRole("button", { name: "Approve changes" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(invoke).toHaveBeenCalledWith("plugin_folder_approve", {
+      id: "bundle-update",
+    });
+    if (entry === "Add plugin") {
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Open Harbor" }),
+      );
+    }
+    expect(await screen.findByText(/Version 2.0/)).toBeTruthy();
+  },
+);
+
+test("restoring a stopped bundle rejects another plugin and never reads the old download", async () => {
+  const wrongFile = "/downloads/postbox.zip";
+  vi.mocked(open).mockResolvedValue(wrongFile);
   vi.mocked(invoke).mockImplementation(async (command) => {
     switch (command) {
       case "list_plugin_connectors":
         return [];
       case "list_plugin_folders":
-        return [approved ? replacement : bundle];
+        return [{ ...bundle, changes_pending: true }];
       case "plugin_folder_prepare":
         return {
-          ...replacement,
-          id: "bundle-update",
-          update: {
-            changed_files: 3,
-            servers: [
-              {
-                name: "crm",
-                new_tools: [],
-                changed_tools: ["read_customer"],
-                removed_tools: [],
-                added_hosts: ["new.harbor.test"],
-                removed_hosts: [],
-                command: null,
-              },
-            ],
+          ...bundle,
+          id: "wrong-plugin",
+          origin: wrongFile,
+          folder: {
+            ...bundle.folder,
+            name: "postbox",
+            display_name: "Postbox",
           },
+          update: { changed_files: 1, servers: [] },
         };
-      case "plugin_folder_approve":
-        approved = true;
-        return replacement;
+      case "plugin_folder_cancel":
+        return null;
       default:
         throw new Error(command);
     }
   });
-
   render(<PluginsPage onOpenSourceControl={vi.fn()} />);
   fireEvent.click(await screen.findByRole("button", { name: "Open Harbor" }));
-  expect(screen.queryByRole("switch", { name: "Development mode" })).toBeNull();
-  expect(
-    screen.queryByRole("button", { name: /Show folder|Look for updates/ }),
-  ).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Choose bundle…" }));
-  const review = within(
-    await screen.findByRole("dialog", { name: "Approve changes to Harbor?" }),
-  );
-  expect(invoke).toHaveBeenCalledWith("plugin_folder_prepare", {
-    folder: replacement.origin,
+  const choose = screen.getByRole("button", { name: "Choose bundle…" });
+  fireEvent.click(choose);
+  const dialog = within(await screen.findByRole("dialog"));
+  await dialog.findByText("Choose a bundle for Harbor.");
+  expect(invoke).toHaveBeenCalledWith("plugin_folder_cancel", {
+    id: "wrong-plugin",
   });
-  expect(review.getByText("3 files changed")).toBeTruthy();
-  expect(review.getByText("Changed tools · Blocked")).toBeTruthy();
-  expect(review.getByText("new.harbor.test")).toBeTruthy();
-  expect(review.queryByText(/Nothing starts before/)).toBeNull();
-  expect(approved).toBe(false);
-  fireEvent.click(review.getByRole("button", { name: "Approve changes" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(invoke).toHaveBeenCalledWith("plugin_folder_approve", {
-    id: "bundle-update",
+  expect(invoke).not.toHaveBeenCalledWith("plugin_folder_prepare", {
+    folder: bundle.origin,
   });
-  expect(await screen.findByText(/Version 2.0/)).toBeTruthy();
+  expect(dialog.queryByRole("button", { name: "Approve changes" })).toBeNull();
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(document.activeElement).toBe(choose));
 });
 
 test("choosing a folder discloses its publisher, address and tools before approval, then requires explicit Connect", async () => {
@@ -1328,17 +1384,24 @@ test("an update that changes only the working folder shows both folders", async 
   );
 });
 
-test.each(["add", "update"])(
+test.each(["add", "update", "bundle"])(
   "a failed %s approval requires a fresh review",
   async (mode) => {
     const user = userEvent.setup();
-    const adding = mode === "add";
+    const adding = mode !== "update";
+    const fromBundle = mode === "bundle";
+    const moved = "/downloads/moved/harbor.zip";
     let reviewCount = 0;
     let available: string | null = null;
     let installed = !adding;
     let changed = !adding;
-    const result = { ...directory, revision: "new-revision" };
-    vi.mocked(open).mockResolvedValue(origin);
+    const result = {
+      ...(fromBundle ? bundle : directory),
+      revision: "new-revision",
+    };
+    vi.mocked(open)
+      .mockResolvedValueOnce(result.origin)
+      .mockResolvedValue(moved);
     vi.mocked(invoke).mockImplementation(async (command, args) => {
       switch (command) {
         case "list_plugin_connectors":
@@ -1372,7 +1435,9 @@ test.each(["add", "update"])(
     render(<PluginsPage onOpenSourceControl={vi.fn()} />);
     if (adding) {
       fireEvent.click(
-        await screen.findByRole("button", { name: "Choose folder…" }),
+        await screen.findByRole("button", {
+          name: fromBundle ? "Choose bundle…" : "Choose folder…",
+        }),
       );
     } else {
       fireEvent.click(
@@ -1388,6 +1453,10 @@ test.each(["add", "update"])(
       await screen.findByRole("button", { name: "Review again" }),
     );
     const fresh = await screen.findByRole("button", { name: label });
+    if (fromBundle)
+      expect(invoke).toHaveBeenCalledWith("plugin_folder_prepare", {
+        folder: moved,
+      });
     if (!adding)
       expect(document.activeElement).toBe(
         within(dialog).getByRole("button", { name: "Cancel" }),

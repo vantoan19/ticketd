@@ -288,7 +288,11 @@ export function PluginsPage({
 
   function addFolder(button: HTMLButtonElement | null, request: FolderRequest) {
     setFolderFailure(null);
-    setFolderDialog({ request, opener: { current: button }, replacing: pluginDetail });
+    setFolderDialog({
+      request,
+      opener: { current: button },
+      replacing: pluginDetail,
+    });
   }
 
   function dropFolders(paths: string[]) {
