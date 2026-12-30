@@ -227,6 +227,30 @@ impl PluginFolderOperations {
             .and_then(|refresh| refresh.failure.clone()))
     }
 
+    fn finish_refresh(
+        &self,
+        connector_id: &str,
+        attempt: Uuid,
+        binding: Uuid,
+        result: &Result<(), BridgeFailure>,
+    ) -> Result<(), BridgeFailure> {
+        let mut refreshes = self.refreshes.lock()?;
+        if let Some(refresh) = refreshes.get_mut(connector_id)
+            && refresh.attempt == attempt
+        {
+            match result {
+                Ok(()) => {
+                    refreshes.remove(connector_id);
+                }
+                Err(error) => {
+                    refresh.binding = binding;
+                    refresh.failure = Some(error.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn queue_request(&self, folder: PathBuf) -> Result<(), String> {
         if !folder.is_absolute() {
             return Err("Choose an absolute folder path.".into());
@@ -508,20 +532,7 @@ pub(crate) async fn refresh_resumed_connector(
         blocking(move || register(&broker, &registry, plugin, entry, changes_recovered)).await?
     }
     .await;
-    let mut refreshes = operations.refreshes.lock()?;
-    if let Some(refresh) = refreshes.get_mut(id.as_str())
-        && refresh.attempt == attempt
-    {
-        match &result {
-            Ok(()) => {
-                refreshes.remove(id.as_str());
-            }
-            Err(error) => {
-                refresh.binding = binding;
-                refresh.failure = Some(error.clone());
-            }
-        }
-    }
+    operations.finish_refresh(id.as_str(), attempt, binding, &result)?;
     result
 }
 
@@ -655,23 +666,42 @@ mod tests {
     fn a_late_refresh_failure_does_not_follow_a_disconnected_or_replaced_binding() {
         let operations = PluginFolderOperations::default();
         let connector_id = "plugin:acme:issues";
-        let binding = Uuid::new_v4();
+        let before_refresh = Uuid::new_v4();
+        let after_refresh = Uuid::new_v4();
+        let attempt = Uuid::new_v4();
         operations.refreshes.lock().unwrap().insert(
             connector_id.into(),
             ConnectorRefresh {
-                attempt: Uuid::new_v4(),
+                attempt,
                 approval: "approved".into(),
-                binding,
-                failure: Some(BridgeFailure::coded("sign_in_timeout", "Slow check".into())),
+                binding: before_refresh,
+                failure: None,
             },
         );
+        operations
+            .finish_refresh(
+                connector_id,
+                attempt,
+                after_refresh,
+                &Err(BridgeFailure::coded(
+                    "unavailable",
+                    "Registration failed".into(),
+                )),
+            )
+            .unwrap();
         assert_eq!(
             operations
-                .refresh_failure(connector_id, "approved", Some(binding))
+                .refresh_failure(connector_id, "approved", Some(after_refresh))
                 .unwrap()
                 .unwrap()
                 .code,
-            "sign_in_timeout"
+            "unavailable"
+        );
+        assert!(
+            operations
+                .refresh_failure(connector_id, "approved", Some(before_refresh))
+                .unwrap()
+                .is_none()
         );
         assert!(
             operations
