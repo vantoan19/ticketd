@@ -189,6 +189,64 @@ test("keeps an opened Step at its reading position when earlier work settles", (
   expect(box.scrollTop).toBe(570);
 });
 
+test("keeps the focused output anchored as its Step changes above it", async () => {
+  const { box, column, view } = setup();
+  size(box, 400, 1000);
+  resized(column);
+  let triggerTop = 700;
+  let outputTop = 760;
+  const rect = (top: number, height: number) =>
+    ({ top, height, bottom: top + height }) as DOMRect;
+  const trigger = view.getByRole("button", { name: "Expand Step" });
+  trigger.getBoundingClientRect = () => rect(triggerTop - box.scrollTop, 20);
+  const body = document.getElementById("step-body")!;
+  body.getBoundingClientRect = () => rect(outputTop - box.scrollTop, 260);
+  const output = document.createElement("div");
+  output.tabIndex = 0;
+  output.getBoundingClientRect = body.getBoundingClientRect;
+  body.append(output);
+
+  fireEvent.click(trigger);
+  size(box, 400, 1180);
+  resized(column);
+  fireEvent.keyDown(trigger, { key: "Tab" });
+  act(() => output.focus());
+  // The browser scrolls after dispatching focusin and before the next frame.
+  box.scrollTop += 40;
+  fireEvent.scroll(box);
+  await act(async () => {
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => resolve()),
+    );
+  });
+  const readingPosition = output.getBoundingClientRect().top;
+  expect(readingPosition).toBe(120);
+
+  // The finished Step can have a shorter header than the running Step.
+  outputTop -= 1;
+  size(box, 400, 1200);
+  resized(column);
+  expect(output.getBoundingClientRect().top).toBe(readingPosition);
+  expect(document.activeElement).toBe(output);
+
+  // Both a finished Turn line and another Step can arrive above the output.
+  triggerTop += 36;
+  outputTop += 36;
+  size(box, 400, 1300);
+  resized(column);
+  expect(output.getBoundingClientRect().top).toBe(readingPosition);
+  outputTop += 28;
+  size(box, 400, 1400);
+  resized(column);
+  expect(output.getBoundingClientRect().top).toBe(readingPosition);
+
+  wheelUp(box, 580);
+  outputTop += 36;
+  size(box, 400, 1500);
+  resized(column);
+  expect(box.scrollTop).toBe(580);
+});
+
 test("opening a short result reveals its body through every frame of the Jump strip", () => {
   const { box, column, view } = setup();
   size(box, 400, 1000);

@@ -27,6 +27,7 @@ import {
   documentResultWords,
   linkedReceiptTicket,
   receiptLayout,
+  ticketResultMetadata,
   ticketResultWords,
 } from "./receipt-results";
 import type { TranscriptDetail } from "./transcript-detail";
@@ -218,11 +219,7 @@ export function findChatMatches(
         const linked = linkedReceiptTicket(links, card.reference);
         const { reference, searchText } = ticketResultWords({
           ...card,
-          title: card.title ?? linked?.title,
-          status: card.status ?? linked?.status,
-          projectStatus: card.status
-            ? card.projectStatus
-            : linked?.project_status,
+          ...ticketResultMetadata(card, linked),
         });
         return {
           reference,

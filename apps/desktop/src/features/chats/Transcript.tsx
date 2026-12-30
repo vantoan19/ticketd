@@ -1744,6 +1744,7 @@ function StretchView({
   found,
   beforeCurrent,
   pinResults,
+  resultsOnly,
   onInspect,
 }: {
   stretch: Stretch;
@@ -1761,6 +1762,7 @@ function StretchView({
   found?: boolean | undefined;
   beforeCurrent?: ReactNode;
   pinResults: boolean;
+  resultsOnly: boolean;
   onInspect: (key: string) => void;
 }) {
   const prefix = `${chatId}:stretch:`;
@@ -1872,14 +1874,14 @@ function StretchView({
       {previous.map((row, index) => (
         <Fragment key={row.key}>
           {!partitioned && index === current && results}
-          {renderRow(row)}
+          {!resultsOnly && renderRow(row)}
         </Fragment>
       ))}
     </ReadingContext>
   );
   const view = (
     <div ref={part} className="chat-stretch">
-      {!bare && (
+      {!bare && !resultsOnly && (
         <button
           ref={rowButton}
           id={rowId}
@@ -1913,8 +1915,8 @@ function StretchView({
             id={bodyId}
             className="chat-turn-rows chat-stretch-steps"
             data-step-group=""
-            role="group"
-            aria-labelledby={rowId}
+            role={resultsOnly ? undefined : "group"}
+            aria-labelledby={resultsOnly ? undefined : rowId}
           >
             {explored && !found ? (
               <StepDetail
@@ -1927,7 +1929,7 @@ function StretchView({
             )}
           </div>
         ))}
-      {partitioned && (
+      {partitioned && !resultsOnly && (
         <div className="chat-turn-rows chat-current-steps">
           <ReadingContext value={currentReading}>
             {stretch.rows.slice(current).map(renderRow)}
@@ -1940,7 +1942,7 @@ function StretchView({
   return (
     <>
       {partitioned && results}
-      {view}
+      {(!resultsOnly || !partitioned) && view}
     </>
   );
 }
@@ -2195,13 +2197,13 @@ const TurnView = memo(function TurnView({
   );
   const [inspectedStretch, setInspectedStretch] = useState<string>();
   const inspectedResultsStretch =
-    !summaryOnly && open && commitInspection
+    open && commitInspection
       ? turn.blocks.find(
           (block) =>
             block.kind === "stretch" && block.key === commitInspection.stretch,
         )
       : undefined;
-  const activeStretch =
+  const resultsStretch =
     inspectedResultsStretch ??
     (turn.live
       ? (turn.blocks.find(
@@ -2219,7 +2221,8 @@ const TurnView = memo(function TurnView({
           (block) => block.kind === "stretch" && block.key === inspectedStretch,
         ))
       : undefined);
-  const liveResultsBeforeWork = activeStretch !== undefined;
+  const resultsBeforeWork = resultsStretch !== undefined;
+  const showWorkRows = !summaryOnly && open;
   const commitCards = (
     <ChatGitCommitCards
       chat={chat}
@@ -2227,13 +2230,13 @@ const TurnView = memo(function TurnView({
       {...(actions.openPreview !== undefined && {
         onOpenDiff: openCommitDiff,
       })}
-      {...(activeStretch !== undefined && {
+      {...(resultsStretch !== undefined && {
         onDisclosureChange: (key, expanded) => {
           setCommitInspection((inspection) => {
             if (!expanded && !inspection) return undefined;
             const openCards = inspection?.openCards ?? [];
             return {
-              stretch: inspection?.stretch ?? activeStretch.key,
+              stretch: inspection?.stretch ?? resultsStretch.key,
               openCards: expanded
                 ? [...openCards, key]
                 : openCards.filter((card) => card !== key),
@@ -2243,9 +2246,46 @@ const TurnView = memo(function TurnView({
       })}
     />
   );
-  // The card and focused action stay in the Stretch where inspection began.
-  // Once closed, wait for focus to leave the card group before relocating it.
-  const liveResults = liveResultsBeforeWork ? (
+  const settledChanges = (
+    <>
+      {!turn.live &&
+        turn.files &&
+        turn.files.state !== "running" &&
+        turn.files.files.length > 0 && (
+          <div className="chat-changed" data-anchor={turn.files.id}>
+            <FilesSummary
+              item={turn.files}
+              commandEdits={turn.commandEdits ?? false}
+              onOpen={actions.openFile}
+              onPreview={actions.openPreview}
+            />
+          </div>
+        )}
+      {!turn.live && turn.changes.length > 0 && (
+        <div className="chat-changed" {...anchorGroup("changes", turn.ids)}>
+          {/* Never folded; "N more" opens the fold, where each is a step row. */}
+          <ReceiptRow
+            changes={turn.changes}
+            turnKey={turn.key}
+            onMore={() => {
+              // Each change is a step row, inside the stretch that holds it: open those too.
+              for (const block of turn.blocks)
+                if (
+                  block.kind === "stretch" &&
+                  block.rows.some((each) => each.kind === "record")
+                )
+                  toggles.set(`${chatId}:stretch:${block.key}`, true);
+              setRevealed((count) => count + 1);
+              if (!open) toggle();
+            }}
+          />
+        </div>
+      )}
+    </>
+  );
+  // While a commit is inspected, append the rest of the settled results to the
+  // same card. After the commit closes and focus leaves, it moves below the reply.
+  const resultCard = (
     <Card
       data-chat-results=""
       role="group"
@@ -2260,9 +2300,11 @@ const TurnView = memo(function TurnView({
       }}
     >
       {artifactCards}
-      {commitCards}
+      {resultsBeforeWork && commitCards}
+      {settledChanges}
+      {!resultsBeforeWork && commitCards}
     </Card>
-  ) : null;
+  );
   const blockView = (block: (typeof turn.blocks)[number]) =>
     block.kind === "stretch" ? (
       block.rows.some(rowVisible) ? (
@@ -2281,8 +2323,9 @@ const TurnView = memo(function TurnView({
           hideAuthor={summaryLineShowsAuthor}
           revealed={revealed}
           found={searched?.stretch === block.key}
-          beforeCurrent={block === activeStretch ? liveResults : undefined}
+          beforeCurrent={block === resultsStretch ? resultCard : undefined}
           pinResults={block === inspectedResultsStretch}
+          resultsOnly={!showWorkRows}
           onInspect={setInspectedStretch}
         />
       ) : null
@@ -2307,6 +2350,11 @@ const TurnView = memo(function TurnView({
     else runs.push({ kind, blocks: [block] });
   }
   const blocks = runs.map((run) => {
+    if (!showWorkRows) {
+      return run.blocks.map((block) =>
+        block === inspectedResultsStretch ? blockView(block) : null,
+      );
+    }
     const rows = run.blocks.flatMap((block) =>
       block.kind === "stretch" ? block.rows : [block],
     );
@@ -2509,7 +2557,7 @@ const TurnView = memo(function TurnView({
               <TurnTime turn={turn} />
             </div>
           )}
-          {!summaryOnly && open ? (
+          {(showWorkRows || inspectedResultsStretch) && (
             <div
               id={showFoldButton ? bodyId : undefined}
               className="chat-turn-rows"
@@ -2519,17 +2567,15 @@ const TurnView = memo(function TurnView({
             >
               {blocks}
             </div>
-          ) : (
-            // Collapsed (or in Summary mode), answered questions, notes, and running work stay visible beneath the line.
-            hasKeptWork && (
-              <KeptRows
-                rows={keptRows}
-                chatId={chatId}
-                searched={Boolean(searched)}
-              >
-                {row}
-              </KeptRows>
-            )
+          )}
+          {!showWorkRows && hasKeptWork && (
+            <KeptRows
+              rows={keptRows}
+              chatId={chatId}
+              searched={Boolean(searched)}
+            >
+              {row}
+            </KeptRows>
           )}
         </div>
       )}
@@ -2573,11 +2619,6 @@ const TurnView = memo(function TurnView({
       {discussion && turn.final && turn.marker?.reason === "failed" && (
         <p className="agent-cut-line">The answer stops here.</p>
       )}
-      {turn.marker && !liveResultsBeforeWork && (
-        <Card data-chat-results="" role="group" aria-label="Turn artifacts">
-          {artifactCards}
-        </Card>
-      )}
       {turn.marker && (
         <div data-anchor={turn.marker.id}>
           <StopMarker
@@ -2587,43 +2628,7 @@ const TurnView = memo(function TurnView({
           />
         </div>
       )}
-      <Card data-chat-results="" role="group" aria-label="Turn results">
-        {!turn.marker && !liveResultsBeforeWork && artifactCards}
-        {!turn.live &&
-          turn.files &&
-          turn.files.state !== "running" &&
-          turn.files.files.length > 0 && (
-            <div className="chat-changed" data-anchor={turn.files.id}>
-              <FilesSummary
-                item={turn.files}
-                commandEdits={turn.commandEdits ?? false}
-                onOpen={actions.openFile}
-                onPreview={actions.openPreview}
-              />
-            </div>
-          )}
-        {!turn.live && turn.changes.length > 0 && (
-          <div className="chat-changed" {...anchorGroup("changes", turn.ids)}>
-            {/* Never folded; "N more" opens the fold, where each is a step row. */}
-            <ReceiptRow
-              changes={turn.changes}
-              turnKey={turn.key}
-              onMore={() => {
-                // Each change is a step row, inside the stretch that holds it: open those too.
-                for (const block of turn.blocks)
-                  if (
-                    block.kind === "stretch" &&
-                    block.rows.some((each) => each.kind === "record")
-                  )
-                    toggles.set(`${chatId}:stretch:${block.key}`, true);
-                setRevealed((count) => count + 1);
-                if (!open) toggle();
-              }}
-            />
-          </div>
-        )}
-        {!liveResultsBeforeWork && commitCards}
-      </Card>
+      {!resultsBeforeWork && resultCard}
       {replyTime && !answering ? (
         <div className="chat-turn-end">
           {turn.final && (
