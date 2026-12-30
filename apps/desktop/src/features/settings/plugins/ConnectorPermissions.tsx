@@ -158,9 +158,7 @@ function ChoiceIcon({ choice }: { choice: Choice }) {
     <DesktopIcon
       name={permissionHelp[choice].icon}
       size={14}
-      className={
-        choice === "allow" ? "text-status-ready" : "text-muted-foreground"
-      }
+      tone={choice === "allow" ? "ready" : "muted"}
     />
   );
 }

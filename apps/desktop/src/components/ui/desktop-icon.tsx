@@ -1,4 +1,10 @@
+import { cn } from "cn";
 import names from "@/assets/icons/icons.json";
+
+const tones = {
+  ready: "text-status-ready",
+  muted: "text-muted-foreground",
+} as const;
 
 const drawings = import.meta.glob<string>("../../assets/icons/svg/*.svg", {
   eager: true,
@@ -11,6 +17,7 @@ export type DesktopIconName = keyof typeof names;
 export function DesktopIcon({
   name,
   size = 16,
+  tone,
   label,
   className,
   "data-icon": dataIcon,
@@ -18,6 +25,7 @@ export function DesktopIcon({
   name: DesktopIconName;
   /** "inherit" leaves the size to the surrounding stylesheet. */
   size?: 12 | 13 | 14 | 15 | 16 | 18 | 20 | 24 | "inherit";
+  tone?: keyof typeof tones;
   label?: string;
   className?: string;
   "data-icon"?: "inline-start" | "inline-end";
@@ -29,7 +37,7 @@ export function DesktopIcon({
   const artwork = svg.slice(svg.indexOf(">") + 1, svg.lastIndexOf("</svg>"));
   return (
     <svg
-      className={className}
+      className={tone ? cn(tones[tone], className) : className}
       data-icon={dataIcon}
       data-glyph={name}
       width={size === "inherit" ? 16 : undefined}
