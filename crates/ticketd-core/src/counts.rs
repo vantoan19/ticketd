@@ -12,6 +12,7 @@ pub struct SidebarCounts {
     /// Automation runs that ended as Needs attention and the person has not yet run
     /// again, taken over or dismissed.
     pub runs_needing_you: u32,
+    pub has_projectless_tickets: bool,
 }
 
 fn sidebar_counts_sql(has_ext: bool, has_deps: bool) -> &'static str {
@@ -38,7 +39,8 @@ fn sidebar_counts_sql(has_ext: bool, has_deps: bool) -> &'static str {
              ))), \
            (SELECT COUNT(*) FROM tickets t WHERE {ready}), \
            (SELECT COUNT(*) FROM tickets WHERE trashed = 0 AND status = 'In progress'), (SELECT COUNT(*) FROM tickets WHERE trashed = 0), \
-           (SELECT COUNT(*) FROM automation_runs WHERE {needs_you})"
+           (SELECT COUNT(*) FROM automation_runs WHERE {needs_you}), \
+           EXISTS(SELECT 1 FROM tickets WHERE project_id IS NULL AND trashed = 0)"
         )
     })
 }
@@ -65,6 +67,7 @@ impl Workspace {
                         in_progress: row.get(2)?,
                         total: row.get(3)?,
                         runs_needing_you: row.get(4)?,
+                        has_projectless_tickets: row.get(5)?,
                     })
                 })?;
             Ok(counts)
