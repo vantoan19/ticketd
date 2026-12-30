@@ -92,6 +92,8 @@ const rules = [
       (/^[^/]+\.md$/.test(p) && p !== "AGENTS.md" && p !== "CLAUDE.md") ||
       startsWith(".github/ISSUE_TEMPLATE/")(p) ||
       startsWith("benchmarks/")(p) ||
+      // The fast checks run the practice site tests (scripts/check, "script tests").
+      startsWith("tests/browser/")(p) ||
       startsWith("tests/native/")(p) ||
       startsWith("tests/live/")(p) ||
       oneOf(

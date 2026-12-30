@@ -54,6 +54,8 @@ const table = [
   [".markdownlint-cli2.jsonc", NONE],
   [".gitignore", NONE],
   ["benchmarks/cli.py", NONE],
+  ["tests/browser/practice-site.mjs", NONE],
+  ["tests/browser/practice-site.test.mjs", NONE],
   ["tests/native/install.mjs", NONE],
   ["tests/live/README.md", NONE],
   // Frontend and desktop visual checks.
