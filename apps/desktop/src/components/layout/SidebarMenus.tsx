@@ -26,8 +26,8 @@ export type SidebarNavAction = {
 };
 
 export type CollapsedGroupEntry = {
-  key: string;
-  label: string;
+  id: string;
+  name: string;
   icon: ReactNode;
   active: boolean;
   onSelect: () => void;
@@ -82,7 +82,7 @@ export function CollapsedGroupMenu({
   manage: { label: string; current: boolean; onSelect: () => void };
 }) {
   const current = entries.find((entry) => entry.active);
-  const name = current ? `${label}, ${current.label}` : label;
+  const name = current ? `${label}, ${current.name}` : label;
   return (
     <SidebarMenuItem>
       <DropdownMenu>
@@ -102,11 +102,11 @@ export function CollapsedGroupMenu({
           data-menu="sidebar-group"
         >
           <DropdownMenuLabel>{label}</DropdownMenuLabel>
-          <DropdownMenuRadioGroup value={current?.key ?? ""}>
+          <DropdownMenuRadioGroup value={current?.id ?? ""}>
             {entries.map((entry) => (
               <DropdownMenuRadioItem
-                key={entry.key}
-                value={entry.key}
+                key={entry.id}
+                value={entry.id}
                 onSelect={entry.onSelect}
               >
                 {/* A menu row draws its icon at 14px; the row's is 16px. */}
@@ -114,7 +114,7 @@ export function CollapsedGroupMenu({
                 entry.icon.type === DesktopIcon
                   ? cloneElement(entry.icon, { size: 14 })
                   : entry.icon}
-                {entry.label}
+                {entry.name}
               </DropdownMenuRadioItem>
             ))}
           </DropdownMenuRadioGroup>

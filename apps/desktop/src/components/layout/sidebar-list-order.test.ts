@@ -25,7 +25,14 @@ test("pins keep their order, recency ties keep source order and the extra select
     "r9",
   );
   expect(list.visible.map(({ id }) => id)).toEqual([
-    "r12", "r11", "r3", "r4", "r2", "r1", "r5", "r9",
+    "r12",
+    "r11",
+    "r3",
+    "r4",
+    "r2",
+    "r1",
+    "r5",
+    "r9",
   ]);
   expect(list.hidden.map(({ id }) => id)).toEqual(["r6", "r7", "r8", "r10"]);
 });

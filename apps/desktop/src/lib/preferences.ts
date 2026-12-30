@@ -7,7 +7,11 @@ import { g, type Infer } from "@/lib/wire-guard";
 export const SIDEBAR_FOLD_QUERY = "(min-width: 768px) and (max-width: 1179px)";
 
 const pinIds = g.array(g.string()).optional();
-const sidebarPinGroups = g.object({ agents: pinIds, projects: pinIds, plans: pinIds });
+const sidebarPinGroups = g.object({
+  agents: pinIds,
+  projects: pinIds,
+  plans: pinIds,
+});
 export type SidebarListKind = keyof Infer<typeof sidebarPinGroups>;
 
 /** Personal, per-computer interface choices. They never leave this machine. */

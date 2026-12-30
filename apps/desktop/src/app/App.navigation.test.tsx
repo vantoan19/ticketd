@@ -514,10 +514,18 @@ test("an idle workspace costs one token poll per tick and refetches only when th
 test("lists No project after the named projects and shows a quiet hint with nothing selected", async () => {
   vi.useFakeTimers();
   bridge.invoke.mockImplementation(
-    async (command: string, args?: { id?: string }) =>
-      command === "list_projects"
-        ? [{ id: "p1", name: "Billing API", path: "/b", paths: ["/b"] }]
-        : bridgeDefault(command, args),
+    async (command: string, args?: { id?: string }) => {
+      if (command === "list_projects")
+        return [{ id: "p1", name: "Billing API", path: "/b", paths: ["/b"] }];
+      if (command === "sidebar_counts")
+        return {
+          unread_inbox: 0,
+          ready: 0,
+          in_progress: 0,
+          has_projectless_tickets: true,
+        };
+      return bridgeDefault(command, args);
+    },
   );
   render(<App />);
   await act(async () => {
@@ -526,10 +534,11 @@ test("lists No project after the named projects and shows a quiet hint with noth
   const scopes = within(
     screen.getByRole("navigation", { name: "Project scopes" }),
   ).getAllByRole("button");
-  expect(scopes.map((item) => item.textContent?.trim())).toEqual([
-    "Billing API",
-    "No project",
-  ]);
+  expect(
+    scopes
+      .filter((item) => item.dataset.slot === "sidebar-menu-button")
+      .map((item) => item.textContent?.trim()),
+  ).toEqual(["Billing API", "No project"]);
   expect(screen.queryByText("Unlinked")).toBeNull();
   expect(screen.getByText("Select a ticket to read it here")).toBeTruthy();
 });
@@ -549,7 +558,9 @@ test("the project names are sidebar labels, so the rail's fade and the unfold's 
   const names = within(
     screen.getByRole("navigation", { name: "Project scopes" }),
   ).getAllByRole("button");
-  for (const row of names)
+  for (const row of names.filter(
+    (item) => item.dataset.slot === "sidebar-menu-button",
+  ))
     expect(row.querySelector(".sidebar-label")?.textContent).toBe(
       row.textContent?.trim(),
     );
@@ -894,6 +905,13 @@ test("Workspace Workflow shortcuts open their named tab and go back to All ticke
       return [{ ...projectForRemote, id: "project-a", name: "Place A" }];
     if (command === "find_tickets")
       return [bulkTicket(1, { project_id: null })];
+    if (command === "sidebar_counts")
+      return {
+        unread_inbox: 0,
+        ready: 0,
+        in_progress: 0,
+        has_projectless_tickets: true,
+      };
     if (command === "workspace_statuses") return { own: false, statuses: [] };
     return bridgeDefault(command, args);
   });

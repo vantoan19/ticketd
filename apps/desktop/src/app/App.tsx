@@ -110,6 +110,8 @@ import {
 } from "@/lib/preferences";
 import { useInputModality } from "@/lib/input-modality";
 import { SidebarProvider } from "@/components/ui/sidebar";
+import { useSidebarLists } from "@/components/layout/use-sidebar-lists";
+import { useWorkspaceScope } from "@/lib/workspace-change";
 import { ReturnCrumb, ShellSlotProvider } from "@/components/ui/list-header";
 import { NarrowNav } from "@/components/layout/NarrowNav";
 import { pageCommands } from "./page-commands";
@@ -562,6 +564,8 @@ function AppContent() {
   const inboxAttention = useInboxAttention();
   const [todayWork, setTodayWork] = useState<{ reference: string }>();
   const workspaceReplaced = useReplaced();
+  const workspaceScope = useWorkspaceScope();
+  const sidebarLists = useSidebarLists();
   const [chatWorkspace, setChatWorkspace] = useState(0);
   const pageZoom = usePageZoom();
   useEffect(keepWebviewInStep, []);
@@ -849,7 +853,12 @@ function AppContent() {
     () => setColdStartPending(false),
     [],
   );
-  const [counts, setCounts] = useState<SidebarCounts | null>(null);
+  const [countsAnswer, setCounts] = useState<{
+    scope: symbol;
+    value: SidebarCounts;
+  }>();
+  const counts =
+    countsAnswer?.scope === workspaceScope ? countsAnswer.value : null;
   const loadCounts = useRef(() => {});
   useEffect(() => {
     let active = true;
@@ -857,14 +866,16 @@ function AppContent() {
       void countsClient
         .sidebar()
         .then((value) => {
-          if (active) setCounts((previous) => keepUnchanged(previous, value));
+          if (active)
+            setCounts((previous) =>
+              keepUnchanged(previous, { scope: workspaceScope, value }),
+            );
         })
         .catch(() => {});
-    loadCounts.current();
     return () => {
       active = false;
     };
-  }, []);
+  }, [workspaceScope]);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteReference, setPaletteReference] = useState<string | null>(null);
   const [paletteScope, setPaletteScope] = useState<TicketCommandScope | null>(
@@ -1370,7 +1381,7 @@ function AppContent() {
     },
   );
   useNativeTabsShortcut("command-palette", () => openPalette());
-  useEffect(() => loadCounts.current(), [revision]);
+  useEffect(() => loadCounts.current(), [revision, workspaceScope]);
   const openGraphItem = (node: GraphData["nodes"][number]) =>
     nav.keepGraph(() => openGraphTarget(node));
   const openGraphTarget = (node: GraphData["nodes"][number]) => {
@@ -1444,6 +1455,31 @@ function AppContent() {
   const scopeFromSidebar = useSteady((...args: Parameters<typeof scope>) => {
     scope(...args);
   });
+  const projectRead = useMemo(
+    () => ({
+      known: workspace.projectsKnown,
+      failure: workspace.projectsFailure,
+      retry: workspace.retryProjects,
+    }),
+    [
+      workspace.projectsKnown,
+      workspace.projectsFailure,
+      workspace.retryProjects,
+    ],
+  );
+  const planRead = useMemo(
+    () => ({
+      known: workspace.plansKnown,
+      failure: workspace.plansFailure,
+      retry: workspace.refreshPlans,
+    }),
+    [workspace.plansKnown, workspace.plansFailure, workspace.refreshPlans],
+  );
+  const selectedScopeMissing =
+    view === "tickets" && !shownWorkspaceGraphOpen && workspace.scopeMissing;
+  useEffect(() => {
+    if (selectedScopeMissing) scopeFromSidebar("all");
+  }, [selectedScopeMissing, scopeFromSidebar]);
   const createFromSidebar = useCallback((value: boolean) => {
     if (value) setCreateStatus(undefined);
     setCreating(value);
@@ -1602,7 +1638,7 @@ function AppContent() {
     const attempt = (async () => {
       await recovery.flush();
       // sidebar_counts delivers due reminders in a write transaction: reads alone cannot prove recovery.
-      setCounts(await countsClient.sidebar());
+      setCounts({ scope: workspaceScope, value: await countsClient.sidebar() });
       clearWorkspaceFailure(failed);
       await refresh({ reportFailure: true });
     })();
@@ -2314,6 +2350,9 @@ function AppContent() {
                                         createDisabledReason
                                       }
                                       counts={counts}
+                                      lists={sidebarLists}
+                                      projectRead={projectRead}
+                                      planRead={planRead}
                                       view={view}
                                       workflowProject={
                                         view === "workflow"

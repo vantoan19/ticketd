@@ -379,7 +379,12 @@ export function bridgeDefault(
     case "count_by_source":
       return { all: 0, local: 0, providers: {} };
     case "sidebar_counts":
-      return { unread_inbox: 0, ready: 0, in_progress: 0 };
+      return {
+        unread_inbox: 0,
+        ready: 0,
+        in_progress: 0,
+        has_projectless_tickets: false,
+      };
     case "is_following":
       return false;
     case "detect_project_remote":

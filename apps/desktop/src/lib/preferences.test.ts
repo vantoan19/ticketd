@@ -41,12 +41,17 @@ test("sidebar pins start empty and persist in order for each Workspace and recor
   expect(setSidebarPin("one", "projects", "shared", true)).toBe(true);
   expect(setSidebarPin("two", "projects", "other", true)).toBe(true);
   expect(sidebarPinsFor(loadPreferences(), "one", "projects")).toEqual([
-    "shared", "other",
+    "shared",
+    "other",
   ]);
   expect(sidebarPinsFor(loadPreferences(), "one", "agents")).toEqual([]);
-  expect(sidebarPinsFor(loadPreferences(), "two", "projects")).toEqual(["other"]);
+  expect(sidebarPinsFor(loadPreferences(), "two", "projects")).toEqual([
+    "other",
+  ]);
   expect(setSidebarPin("one", "projects", "shared", false)).toBe(true);
-  expect(sidebarPinsFor(loadPreferences(), "one", "projects")).toEqual(["other"]);
+  expect(sidebarPinsFor(loadPreferences(), "one", "projects")).toEqual([
+    "other",
+  ]);
   expect(loadPreferences().sidebar).toBe("open");
 });
 

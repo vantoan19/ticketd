@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { EmptyState } from "@/components/ui/empty-state";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureState } from "@/components/ui/failure-alert";
@@ -40,7 +40,17 @@ export function AgentsView({
   const [own, setOwn] = useState<AgentRoute>({ page: "directory" });
   const route = given ?? own;
   const go = onRoute ?? setOwn;
-  const { value: agents, failure, retry, status } = useRead(agentsRead, null);
+  const read = useRead(agentsRead, null);
+  const { value: agents, failure, retry, status } = read;
+  const agentId = "agentId" in route ? route.agentId : null;
+  const missing =
+    !!agentId &&
+    !!agents &&
+    !agents.some((agent) => agent.id === agentId) &&
+    read.current;
+  useEffect(() => {
+    if (missing) go({ page: "directory" });
+  }, [missing, go]);
 
   // The page keeps its head while the list is read, or when it can't be.
   if (!agents)

@@ -308,6 +308,17 @@ export function useTicketWorkspace(
     project: string;
     plan: string;
   }>({ kind: "all", project: "all", plan: "" });
+  const scopeMissing = navigation.plan
+    ? plansKnown &&
+      !plans.some((plan) => plan.id === navigation.plan && !plan.archived) &&
+      plansState.current
+    : navigation.project !== "all" &&
+      navigation.project !== "unlinked" &&
+      projectsKnown &&
+      !projects.some(
+        (project) => project.id === navigation.project && !project.archived,
+      ) &&
+      projectsState.current;
   const [query, setSearchQuery] = useState("");
   // How many pages of PAGE_SIZE the list shows: "Show 50 more" adds one
   // (P17); every change of scope, search or filter starts again at one.
@@ -2015,6 +2026,7 @@ export function useTicketWorkspace(
     plansKnown,
     plansFailure,
     refreshPlans,
+    scopeMissing,
     listKnown,
     filter,
     setFilter,

@@ -249,6 +249,33 @@ test("folded Plans keep the last good progress until a Workspace change succeeds
   expect(last("3/3 completed")).toBeTruthy();
 });
 
+test("when the current Plan is archived, the sidebar clears its selection and opens All tickets", async () => {
+  vi.useFakeTimers();
+  let archived = false;
+  bridge.invoke.mockImplementation((command: string, args) => {
+    if (command === "list_plans")
+      return [{ id: "p1", name: "Launch", archived }];
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await act(async () => vi.advanceTimersByTimeAsync(10));
+  const scopes = within(
+    screen.getByRole("navigation", { name: "Plan scopes" }),
+  );
+  fireEvent.click(scopes.getByRole("button", { name: "Launch" }));
+  await act(async () => vi.advanceTimersByTimeAsync(10));
+  expect(
+    scopes.getByRole("button", { name: "Launch", current: "page" }),
+  ).toBeTruthy();
+
+  archived = true;
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  expect(scopes.queryByRole("button", { name: "Launch" })).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "All tickets", current: "page" }),
+  ).toBeTruthy();
+});
+
 test("New Plan is reachable from the palette and its registered page key", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
