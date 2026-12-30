@@ -4,6 +4,8 @@
 //! A filter or order on a field that is deleted, or that the filter's one Project doesn't
 //! use, is left out: it must not hide every ticket. So is a deleted option.
 
+use std::collections::HashSet;
+
 use chrono::{Datelike, Days, Local, Months, NaiveDate};
 use icu_normalizer::DecomposingNormalizer;
 use rusqlite::functions::FunctionFlags;
@@ -159,113 +161,61 @@ fn period(test: FieldTest, today: NaiveDate, first_day: u32) -> Option<(NaiveDat
     }
 }
 
-/// One condition as SQL over `tickets t`, or `None` when it says nothing about this field.
-fn condition(
+/// Which of `option_ids` are non-trashed options of `field_id`.
+fn live_options(
     connection: &Connection,
-    target: &Target,
-    condition: &TicketFieldCondition,
-) -> Result<Option<(String, Vec<Value>)>, Error> {
-    use FieldTest as Is;
-    let given = condition.value.as_str();
-    let (id, kind) = match target {
-        Target::Agent => {
-            return Ok(match condition.is {
-                Is::Empty => Some(("t.assigned_agent_id IS NULL".into(), Vec::new())),
-                Is::Equals => Some((
-                    "t.assigned_agent_id = ?".into(),
-                    vec![given.to_owned().into()],
-                )),
-                _ => None,
-            });
-        }
-        Target::Field { id, kind } => (Value::from(id.clone()), *kind),
-    };
-    let choice = matches!(kind, FieldType::Single | FieldType::Multiple);
-    let row = |test: &str, more: Vec<Value>| {
-        let mut values = vec![id.clone()];
-        values.extend(more);
-        (format!("EXISTS (SELECT 1 {ROW}{test})"), values)
-    };
-    let no_row = || (format!("NOT EXISTS (SELECT 1 {ROW})"), vec![id.clone()]);
-    let operator = match condition.is {
-        Is::Equals => "=",
-        Is::AtLeast => ">=",
-        Is::AtMost => "<=",
-        Is::Before => "<",
-        Is::After => ">",
-        _ => "",
-    };
-    Ok(match (kind, condition.is) {
-        (_, Is::Empty) if choice => {
-            Some((format!("NOT EXISTS (SELECT 1 {CHOSEN})"), vec![id.clone()]))
-        }
-        (_, Is::Empty) => Some(no_row()),
-        (FieldType::Single | FieldType::Multiple, Is::Equals) => {
+    field_id: &str,
+    option_ids: &[&str],
+) -> Result<HashSet<String>, Error> {
+    match option_ids {
+        [] => Ok(HashSet::new()),
+        [only] => {
             let live: bool = connection
                 .prepare_cached(
                     "SELECT EXISTS (SELECT 1 FROM ticket_field_options
                       WHERE id = ?1 AND field_id = ?2 AND trashed = 0)",
                 )?
-                .query_row(params![given, id], |row| row.get(0))?;
-            live.then(|| {
-                if kind == FieldType::Single {
-                    (
-                        "EXISTS (SELECT 1 FROM ticket_field_values fv
-                          WHERE fv.ticket_id = t.id AND fv.field_id = ?
-                            AND json_type(fv.value, '$.text') = 'text'
-                            AND fv.value ->> '$.text' = ?)"
-                            .into(),
-                        vec![id.clone(), given.to_owned().into()],
-                    )
-                } else {
-                    (
-                        "EXISTS (SELECT 1 FROM ticket_field_values fv
-                          WHERE fv.ticket_id = t.id AND fv.field_id = ?
-                            AND instr(fv.value, ?) > 0
-                            AND EXISTS (SELECT 1 FROM json_tree(fv.value) j WHERE j.value = ?))"
-                            .into(),
-                        vec![id.clone(), given.to_owned().into(), given.to_owned().into()],
-                    )
-                }
-            })
+                .query_row(params![only, field_id], |row| row.get(0))?;
+            let mut set = HashSet::new();
+            if live {
+                set.insert((*only).to_owned());
+            }
+            Ok(set)
         }
-        // Only ticked boxes are stored.
-        (FieldType::Checkbox, Is::Equals) => match given {
-            "true" => Some(row("", Vec::new())),
-            "false" => Some(no_row()),
-            _ => None,
-        },
-        (FieldType::Text | FieldType::Link, Is::Equals) => Some(row(
-            " AND ticketd_fold(fv.value ->> '$.text') = ?",
-            vec![fold(given).into()],
-        )),
-        (FieldType::Text | FieldType::Link, Is::Contains) => Some(row(
-            " AND instr(ticketd_fold(fv.value ->> '$.text'), ?) > 0",
-            vec![fold(given).into()],
-        )),
-        (FieldType::Number, _) if !operator.is_empty() => given.parse::<f64>().ok().map(|number| {
-            row(
-                &format!(" AND CAST(fv.value ->> '$.number' AS REAL) {operator} ?"),
-                vec![number.into()],
-            )
-        }),
-        (FieldType::Date, _) if !operator.is_empty() => fields::is_day(given).then(|| {
-            row(
-                &format!(" AND fv.value ->> '$.text' {operator} ?"),
-                vec![given.to_owned().into()],
-            )
-        }),
-        (FieldType::Date, test) => {
-            let first_day = given.parse().unwrap_or(0);
-            period(test, Local::now().date_naive(), first_day).map(|(from, to)| {
-                row(
-                    " AND fv.value ->> '$.text' BETWEEN ? AND ?",
-                    vec![from.to_string().into(), to.to_string().into()],
-                )
-            })
+        many => {
+            let ids_json = serde_json::to_string(many)?;
+            let mut stmt = connection.prepare_cached(
+                "SELECT id FROM ticket_field_options
+                  WHERE field_id = ?1 AND trashed = 0
+                    AND id IN (SELECT value FROM json_each(?2))",
+            )?;
+            let found = stmt
+                .query_map(params![field_id, ids_json], |row| row.get(0))?
+                .collect::<Result<HashSet<String>, _>>()?;
+            Ok(found)
         }
+    }
+}
+
+fn push_in_placeholders(sql: &mut String, count: usize) {
+    sql.push_str("IN (");
+    for index in 0..count {
+        if index > 0 {
+            sql.push_str(", ");
+        }
+        sql.push('?');
+    }
+    sql.push(')');
+}
+
+fn bound_operator(test: FieldTest) -> Option<&'static str> {
+    match test {
+        FieldTest::AtLeast => Some(">="),
+        FieldTest::AtMost => Some("<="),
+        FieldTest::Before => Some("<"),
+        FieldTest::After => Some(">"),
         _ => None,
-    })
+    }
 }
 
 /// The field conditions of a filter, as `" AND ..."` clauses.
@@ -273,36 +223,279 @@ pub(crate) fn conditions(
     connection: &Connection,
     filter: &TicketFilter,
 ) -> Result<(String, Vec<Value>), Error> {
+    use FieldTest as Is;
     let mut sql = String::new();
     let mut values = Vec::new();
+    let mut today: Option<NaiveDate> = None;
     for field in &filter.fields {
         let Some(target) = target(connection, filter.project.as_deref(), &field.field)? else {
             continue;
         };
-        let (mut any, mut bounds) = (Vec::new(), Vec::new());
-        let (mut any_values, mut bound_values) = (Vec::new(), Vec::new());
-        for wanted in &field.conditions {
-            let Some((test, more)) = condition(connection, &target, wanted)? else {
-                continue;
-            };
-            if matches!(
-                wanted.is,
-                FieldTest::AtLeast | FieldTest::AtMost | FieldTest::Before | FieldTest::After
-            ) {
-                bounds.push(test);
-                bound_values.extend(more);
-            } else {
-                any.push(test);
-                any_values.extend(more);
+        match target {
+            Target::Agent => {
+                let mut has_empty = false;
+                let mut equals: Vec<&str> = Vec::new();
+                for wanted in &field.conditions {
+                    match wanted.is {
+                        Is::Empty => has_empty = true,
+                        Is::Equals => {
+                            let given = wanted.value.as_str();
+                            if !equals.contains(&given) {
+                                equals.push(given);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let mut parts: Vec<String> = Vec::new();
+                let mut part_values: Vec<Value> = Vec::new();
+                if has_empty {
+                    parts.push("t.assigned_agent_id IS NULL".into());
+                }
+                match equals.as_slice() {
+                    [] => {}
+                    [only] => {
+                        parts.push("t.assigned_agent_id = ?".into());
+                        part_values.push((*only).to_owned().into());
+                    }
+                    many => {
+                        let mut clause = String::from("t.assigned_agent_id ");
+                        push_in_placeholders(&mut clause, many.len());
+                        parts.push(clause);
+                        part_values.extend(many.iter().map(|v| Value::from((*v).to_owned())));
+                    }
+                }
+                if !parts.is_empty() {
+                    sql.push_str(&format!(" AND ({})", parts.join(" OR ")));
+                    values.extend(part_values);
+                }
             }
-        }
-        if !bounds.is_empty() {
-            any.push(format!("({})", bounds.join(" AND ")));
-            any_values.extend(bound_values);
-        }
-        if !any.is_empty() {
-            sql.push_str(&format!(" AND ({})", any.join(" OR ")));
-            values.extend(any_values);
+            Target::Field { id, kind } => {
+                let mut has_empty = false;
+                let mut has_any_row = false;
+                let mut row_any: Vec<String> = Vec::new();
+                let mut row_any_values: Vec<Value> = Vec::new();
+                let mut row_bounds: Vec<String> = Vec::new();
+                let mut row_bound_values: Vec<Value> = Vec::new();
+
+                match kind {
+                    FieldType::Single | FieldType::Multiple => {
+                        let mut candidates: Vec<&str> = Vec::new();
+                        for wanted in &field.conditions {
+                            match wanted.is {
+                                Is::Empty => has_empty = true,
+                                Is::Equals => {
+                                    let given = wanted.value.as_str();
+                                    if !candidates.contains(&given) {
+                                        candidates.push(given);
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        if !candidates.is_empty() {
+                            let live = live_options(connection, &id, &candidates)?;
+                            let matched: Vec<&str> = candidates
+                                .into_iter()
+                                .filter(|candidate| live.contains(*candidate))
+                                .collect();
+                            match (kind, matched.as_slice()) {
+                                (_, []) => {}
+                                (FieldType::Single, [only]) => {
+                                    row_any.push(
+                                        "json_type(fv.value, '$.text') = 'text' AND fv.value ->> '$.text' = ?"
+                                            .into(),
+                                    );
+                                    row_any_values.push((*only).to_owned().into());
+                                }
+                                (FieldType::Single, many) => {
+                                    let mut clause = String::from(
+                                        "json_type(fv.value, '$.text') = 'text' AND fv.value ->> '$.text' ",
+                                    );
+                                    push_in_placeholders(&mut clause, many.len());
+                                    row_any.push(clause);
+                                    row_any_values
+                                        .extend(many.iter().map(|v| Value::from((*v).to_owned())));
+                                }
+                                (FieldType::Multiple, [only]) => {
+                                    row_any.push(
+                                        "instr(fv.value, ?) > 0 AND EXISTS (SELECT 1 FROM json_tree(fv.value) j WHERE j.value = ?)"
+                                            .into(),
+                                    );
+                                    row_any_values.push((*only).to_owned().into());
+                                    row_any_values.push((*only).to_owned().into());
+                                }
+                                (FieldType::Multiple, many) => {
+                                    let mut clause = String::from(
+                                        "EXISTS (SELECT 1 FROM json_tree(fv.value) j WHERE j.value ",
+                                    );
+                                    push_in_placeholders(&mut clause, many.len());
+                                    clause.push(')');
+                                    row_any.push(clause);
+                                    row_any_values
+                                        .extend(many.iter().map(|v| Value::from((*v).to_owned())));
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    FieldType::Checkbox => {
+                        // Only ticked boxes are stored.
+                        for wanted in &field.conditions {
+                            match (wanted.is, wanted.value.as_str()) {
+                                (Is::Empty, _) | (Is::Equals, "false") => has_empty = true,
+                                (Is::Equals, "true") => has_any_row = true,
+                                _ => {}
+                            }
+                        }
+                    }
+                    FieldType::Text | FieldType::Link => {
+                        let mut equals: Vec<String> = Vec::new();
+                        for wanted in &field.conditions {
+                            match wanted.is {
+                                Is::Empty => has_empty = true,
+                                Is::Equals => {
+                                    let folded = fold(&wanted.value);
+                                    if !equals.contains(&folded) {
+                                        equals.push(folded);
+                                    }
+                                }
+                                Is::Contains => {
+                                    row_any.push(
+                                        "instr(ticketd_fold(fv.value ->> '$.text'), ?) > 0".into(),
+                                    );
+                                    row_any_values.push(fold(&wanted.value).into());
+                                }
+                                _ => {}
+                            }
+                        }
+                        match equals.as_slice() {
+                            [] => {}
+                            [only] => {
+                                row_any.push("ticketd_fold(fv.value ->> '$.text') = ?".into());
+                                row_any_values.push(only.clone().into());
+                            }
+                            many => {
+                                let mut clause =
+                                    String::from("ticketd_fold(fv.value ->> '$.text') ");
+                                push_in_placeholders(&mut clause, many.len());
+                                row_any.push(clause);
+                                row_any_values.extend(many.iter().cloned().map(Value::from));
+                            }
+                        }
+                    }
+                    FieldType::Number => {
+                        let mut equals: Vec<f64> = Vec::new();
+                        for wanted in &field.conditions {
+                            if wanted.is == Is::Empty {
+                                has_empty = true;
+                            } else if wanted.is == Is::Equals {
+                                if let Ok(number) = wanted.value.parse::<f64>()
+                                    && !equals.contains(&number)
+                                {
+                                    equals.push(number);
+                                }
+                            } else if let Some(operator) = bound_operator(wanted.is)
+                                && let Ok(number) = wanted.value.parse::<f64>()
+                            {
+                                row_bounds.push(format!(
+                                    "CAST(fv.value ->> '$.number' AS REAL) {operator} ?"
+                                ));
+                                row_bound_values.push(number.into());
+                            }
+                        }
+                        match equals.as_slice() {
+                            [] => {}
+                            [only] => {
+                                row_any.push("CAST(fv.value ->> '$.number' AS REAL) = ?".into());
+                                row_any_values.push((*only).into());
+                            }
+                            many => {
+                                let mut clause =
+                                    String::from("CAST(fv.value ->> '$.number' AS REAL) ");
+                                push_in_placeholders(&mut clause, many.len());
+                                row_any.push(clause);
+                                row_any_values.extend(many.iter().copied().map(Value::from));
+                            }
+                        }
+                    }
+                    FieldType::Date => {
+                        let mut equals: Vec<&str> = Vec::new();
+                        for wanted in &field.conditions {
+                            let given = wanted.value.as_str();
+                            if wanted.is == Is::Empty {
+                                has_empty = true;
+                            } else if wanted.is == Is::Equals {
+                                if fields::is_day(given) && !equals.contains(&given) {
+                                    equals.push(given);
+                                }
+                            } else if let Some(operator) = bound_operator(wanted.is) {
+                                if fields::is_day(given) {
+                                    row_bounds.push(format!("fv.value ->> '$.text' {operator} ?"));
+                                    row_bound_values.push(given.to_owned().into());
+                                }
+                            } else {
+                                let first_day = given.parse().unwrap_or(0);
+                                let now = *today.get_or_insert_with(|| Local::now().date_naive());
+                                if let Some((from, to)) = period(wanted.is, now, first_day) {
+                                    row_any.push("fv.value ->> '$.text' BETWEEN ? AND ?".into());
+                                    row_any_values.push(from.to_string().into());
+                                    row_any_values.push(to.to_string().into());
+                                }
+                            }
+                        }
+                        match equals.as_slice() {
+                            [] => {}
+                            [only] => {
+                                row_any.push("fv.value ->> '$.text' = ?".into());
+                                row_any_values.push((*only).to_owned().into());
+                            }
+                            many => {
+                                let mut clause = String::from("fv.value ->> '$.text' ");
+                                push_in_placeholders(&mut clause, many.len());
+                                row_any.push(clause);
+                                row_any_values
+                                    .extend(many.iter().map(|v| Value::from((*v).to_owned())));
+                            }
+                        }
+                    }
+                    FieldType::Agent => {}
+                }
+
+                let mut outer_parts: Vec<String> = Vec::new();
+                let mut outer_values: Vec<Value> = Vec::new();
+                if has_any_row {
+                    outer_parts.push(format!("EXISTS (SELECT 1 {ROW})"));
+                    outer_values.push(Value::from(id.clone()));
+                } else {
+                    if !row_bounds.is_empty() {
+                        if row_bounds.len() == 1 {
+                            row_any.extend(row_bounds);
+                        } else {
+                            row_any.push(format!("({})", row_bounds.join(" AND ")));
+                        }
+                        row_any_values.extend(row_bound_values);
+                    }
+                    if !row_any.is_empty() {
+                        let combined = row_any.join(" OR ");
+                        outer_parts.push(format!("EXISTS (SELECT 1 {ROW} AND ({combined}))"));
+                        outer_values.push(Value::from(id.clone()));
+                        outer_values.extend(row_any_values);
+                    }
+                }
+                if has_empty {
+                    if matches!(kind, FieldType::Single | FieldType::Multiple) {
+                        outer_parts.push(format!("NOT EXISTS (SELECT 1 {CHOSEN})"));
+                    } else {
+                        outer_parts.push(format!("NOT EXISTS (SELECT 1 {ROW})"));
+                    }
+                    outer_values.push(Value::from(id));
+                }
+                if !outer_parts.is_empty() {
+                    sql.push_str(&format!(" AND ({})", outer_parts.join(" OR ")));
+                    values.extend(outer_values);
+                }
+            }
         }
     }
     Ok((sql, values))
@@ -348,11 +541,18 @@ pub(crate) fn sorted(connection: &Connection, filter: &TicketFilter) -> Result<S
             outer_order: format!("t.number {direction}"),
             ..Sorted::default()
         }),
-        "updated" => Ok(Sorted {
-            order: format!("t.updated_at {direction} NULLS LAST, t.number DESC"),
-            outer_order: format!("t.updated_at {direction} NULLS LAST, t.number DESC"),
-            ..Sorted::default()
-        }),
+        "updated" => {
+            let clause = if sort.descending {
+                "t.updated_at DESC, t.number DESC".to_owned()
+            } else {
+                "t.updated_at ASC NULLS LAST, t.number DESC".to_owned()
+            };
+            Ok(Sorted {
+                order: clause.clone(),
+                outer_order: clause,
+                ..Sorted::default()
+            })
+        }
         by => match target(connection, filter.project.as_deref(), by)? {
             None => Ok(Sorted::default()),
             Some(Target::Agent) => {

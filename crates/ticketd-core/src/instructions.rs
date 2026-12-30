@@ -962,24 +962,30 @@ impl Workspace {
         include_archived: bool,
     ) -> Result<Vec<ProjectInstructionsSummary>, Error> {
         self.read(|workspace| {
-            let mut statement = workspace.connection.prepare(
+            let mut statement = workspace.connection.prepare_cached(
                 "SELECT p.id,
                         p.name,
                         p.archived,
                         p.workflow_guide_mode,
                         p.workflow_guide_id,
-                        (SELECT coalesce(nullif(trim(d.title), ''), 'Untitled guide')
-                         FROM documents d WHERE d.id = p.workflow_guide_id),
+                        CASE WHEN g.id IS NOT NULL
+                             THEN coalesce(nullif(trim(g.title), ''), 'Untitled guide')
+                        END,
                         p.trashed_workflow_guide_id IS NOT NULL,
-                        (SELECT count(*) FROM documents d
-                         WHERE d.project_id = p.id
-                           AND d.role IS NOT NULL AND d.role <> 'workflow_guide'
-                           AND d.trashed = 0),
-                        (SELECT count(*) FROM documents d
-                         WHERE d.project_id = p.id
-                           AND d.role IS NOT NULL AND d.role <> 'workflow_guide'
-                           AND d.trashed = 1)
+                        COALESCE(t.topic_count, 0),
+                        COALESCE(t.trashed_topic_count, 0)
                  FROM projects p
+                 LEFT JOIN documents g ON g.id = p.workflow_guide_id
+                 LEFT JOIN (
+                     SELECT project_id,
+                            SUM(CASE WHEN trashed = 0 THEN 1 ELSE 0 END) AS topic_count,
+                            SUM(CASE WHEN trashed = 1 THEN 1 ELSE 0 END) AS trashed_topic_count
+                     FROM documents
+                     WHERE project_id IS NOT NULL
+                       AND role IS NOT NULL
+                       AND role <> 'workflow_guide'
+                     GROUP BY project_id
+                 ) t ON t.project_id = p.id
                  WHERE (?1 OR p.archived = 0)
                  ORDER BY p.name, p.id",
             )?;

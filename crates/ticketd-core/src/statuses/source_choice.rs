@@ -513,6 +513,8 @@ fn record_move(
     stored: Option<&str>,
     shown: Option<&str>,
     targets: &RowIndex<'_>,
+    before_loop_max: i64,
+    record_inbox: bool,
 ) -> Result<Option<i64>, Error> {
     if ticket.stored.as_deref() == stored {
         let same_implicit_name = stored.is_none()
@@ -532,11 +534,6 @@ fn record_move(
     }
     let original = ticket.shown.as_deref();
     // The trigger may see the new default already. Keep the Version's prior displayed value.
-    let version: i64 = connection
-        .prepare_cached(
-            "SELECT COALESCE(MAX(id), 0) FROM record_versions WHERE kind = 'ticket' AND record_id = ?1",
-        )?
-        .query_row([&ticket.id], |row| row.get(0))?;
     write(connection, &ticket.id, ticket.kind, stored, None, None)?;
     if original != shown {
         let changed = connection
@@ -544,7 +541,7 @@ fn record_move(
                 "UPDATE record_versions SET project_status_id = ?1
                   WHERE kind = 'ticket' AND record_id = ?2 AND id > ?3",
             )?
-            .execute(params![original, ticket.id, version])?;
+            .execute(params![original, ticket.id, before_loop_max])?;
         if changed == 0 {
             connection
                 .prepare_cached(
@@ -556,14 +553,14 @@ fn record_move(
         }
     }
     let kind = ticket.kind.to_string();
-    let history_number = history::record_status_at(
+    let history_number = history::record_status_with_context(
         connection,
         &ticket.id,
-        &kind,
-        &kind,
-        None,
-        None,
+        (&kind, &kind),
+        (None, None),
         (original, shown),
+        false,
+        record_inbox,
     )?;
     Ok(Some(history_number))
 }
@@ -638,6 +635,10 @@ fn apply(
     events::set_actor(connection, Some(Acting::StatusSetup))?;
     let mut moved = BTreeMap::new();
     {
+        let before_loop_max: i64 = connection
+            .prepare_cached("SELECT COALESCE(MAX(id), 0) FROM record_versions")?
+            .query_row([], |row| row.get(0))?;
+        let has_follows = has_ticket_follows(connection)?;
         let _origin_cache = crate::provenance::OriginContextGuard::enter(connection);
         let target_index = RowIndex::new(&transition.target_rows);
         for (ticket, stored, shown) in &transition.tickets {
@@ -647,6 +648,8 @@ fn apply(
                 stored.as_deref(),
                 shown.as_deref(),
                 &target_index,
+                before_loop_max,
+                has_follows,
             )? && keep_receipt
             {
                 moved.insert(
@@ -792,6 +795,10 @@ impl Workspace {
             let previous_actor = events::actor(scope)?;
             events::set_actor(scope, Some(Acting::StatusSetup))?;
             {
+                let before_loop_max: i64 = scope
+                    .prepare_cached("SELECT COALESCE(MAX(id), 0) FROM record_versions")?
+                    .query_row([], |row| row.get(0))?;
+                let has_follows = has_ticket_follows(scope)?;
                 let _origin_cache = crate::provenance::OriginContextGuard::enter(scope);
                 for ticket in tickets {
                     let (stored, shown) = match receipt.tickets.get(&ticket.id) {
@@ -821,6 +828,8 @@ impl Workspace {
                         stored.as_deref(),
                         shown.as_deref(),
                         &restored_index,
+                        before_loop_max,
+                        has_follows,
                     )?;
                 }
             }

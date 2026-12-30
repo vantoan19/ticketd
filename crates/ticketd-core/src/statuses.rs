@@ -588,13 +588,40 @@ pub struct ProjectStatusEdit {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Row {
+pub(crate) struct Row {
     id: String,
     name: String,
     kind: Status,
     color: TicketTagColor,
     position: i64,
     default: bool,
+}
+
+/// The statuses effective for `project_id` (resolving Workspace / Private / BuiltIn ownership).
+pub(crate) fn rows_for_project(
+    connection: &Connection,
+    project_id: Option<&str>,
+) -> Result<Vec<Row>, Error> {
+    let owner = owner_of(connection, project_id)?;
+    rows(connection, owner.as_deref())
+}
+
+fn default_row_for(rows: &[Row], kind: Status) -> Option<&Row> {
+    rows.iter()
+        .filter(|row| row.kind == kind)
+        .min_by_key(|row| (!row.default, row.position, row.id.as_str()))
+}
+
+pub(crate) fn default_id_in(rows: &[Row], kind: Status) -> Option<String> {
+    default_row_for(rows, kind).map(|row| row.id.clone())
+}
+
+pub(crate) fn default_ref_in(rows: &[Row], kind: Status) -> Option<ProjectStatusRef> {
+    default_row_for(rows, kind).map(Row::reference)
+}
+
+pub(crate) fn belongs_in(rows: &[Row], id: &str, kind: Status) -> bool {
+    rows.iter().any(|row| row.id == id && row.kind == kind)
 }
 
 /// The Project's own statuses, in order.
@@ -848,9 +875,12 @@ pub(crate) fn resolve(
     project_id: Option<&str>,
     text: &str,
 ) -> Result<Named, Error> {
-    let owner = owner_of(connection, project_id)?;
-    let own = rows(connection, owner.as_deref())?;
-    if let Some(row) = find(&own, text)? {
+    let own = rows_for_project(connection, project_id)?;
+    resolve_in(&own, text)
+}
+
+pub(crate) fn resolve_in(own: &[Row], text: &str) -> Result<Named, Error> {
+    if let Some(row) = find(own, text)? {
         return Ok(Named::Status {
             id: row.id.clone(),
             kind: row.kind,
@@ -859,7 +889,7 @@ pub(crate) fn resolve(
     if let Some(kind) = Status::parse_loose(text) {
         return Ok(Named::Kind(kind));
     }
-    let mut choices: Vec<String> = own.into_iter().map(|row| row.name).collect();
+    let mut choices: Vec<String> = own.iter().map(|row| row.name.clone()).collect();
     for kind in Status::ALL.map(|kind| kind.to_string()) {
         if !choices
             .iter()
@@ -880,8 +910,12 @@ pub(crate) fn named(
     project_id: Option<&str>,
     name: &str,
 ) -> Result<Option<String>, Error> {
-    let owner = owner_of(connection, project_id)?;
-    Ok(find(&rows(connection, owner.as_deref())?, name)?.map(|row| row.id.clone()))
+    let own = rows_for_project(connection, project_id)?;
+    named_in(&own, name)
+}
+
+pub(crate) fn named_in(own: &[Row], name: &str) -> Result<Option<String>, Error> {
+    Ok(find(own, name)?.map(|row| row.id.clone()))
 }
 
 impl Row {
@@ -1200,6 +1234,12 @@ fn has_external_tickets(connection: &Connection) -> Result<bool, Error> {
         .query_row([], |row| row.get(0))?)
 }
 
+fn has_ticket_follows(connection: &Connection) -> Result<bool, Error> {
+    Ok(connection
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM ticket_follows)")?
+        .query_row([], |row| row.get(0))?)
+}
+
 /// Move one pre-loaded ticket between two statuses of its Project, with all that a status
 /// change brings. A ticket in Trash moves too. Avoids re-reading the ticket row (and body)
 /// unless external status guarding applies, and returns the newly written status history number.
@@ -1210,6 +1250,7 @@ fn move_loaded_ticket(
     (to, to_kind): (Option<&str>, Status),
     agent: Option<&str>,
     has_external: bool,
+    has_follows: bool,
 ) -> Result<i64, Error> {
     if has_external && to_kind != current_kind {
         let ticket = scope.ticket_even_if_trashed(reference)?;
@@ -1222,14 +1263,14 @@ fn move_loaded_ticket(
     let (from_value, to_value) = (from_kind.to_string(), to_kind.to_string());
     match review {
         Some(review) => review.record(scope, ticket_id, &from_value, agent, (from, to)),
-        None => history::record_status_at(
+        None => history::record_status_with_context(
             scope,
             ticket_id,
-            &from_value,
-            &to_value,
-            agent,
-            None,
+            (&from_value, &to_value),
+            (agent, None),
             (from, to),
+            false,
+            has_follows,
         ),
     }
 }
@@ -1418,6 +1459,7 @@ fn change_kind(
         .collect::<Result<Vec<_>, _>>()?;
     if !tickets.is_empty() {
         let has_external = has_external_tickets(scope)?;
+        let has_follows = has_ticket_follows(scope)?;
         let _origin_cache = crate::provenance::OriginContextGuard::enter(scope);
         let own_actor = events::actor(scope)?;
         events::set_actor(scope, Some(Acting::StatusSetup))?;
@@ -1429,6 +1471,7 @@ fn change_kind(
                 (Some(&row.id), kind),
                 None,
                 has_external,
+                has_follows,
             )?;
         }
         events::set_actor(scope, own_actor)?;
@@ -1872,6 +1915,7 @@ impl Workspace {
             let mut tickets = Vec::with_capacity(moving.len());
             if !moving.is_empty() {
                 let has_external = has_external_tickets(scope)?;
+                let has_follows = has_ticket_follows(scope)?;
                 let _origin_cache = crate::provenance::OriginContextGuard::enter(scope);
                 let own_actor = events::actor(scope)?;
                 events::set_actor(scope, Some(Acting::StatusSetup))?;
@@ -1884,6 +1928,7 @@ impl Workspace {
                         to,
                         agent,
                         has_external,
+                        has_follows,
                     )?;
                     tickets.push(RemovedStatusTicket {
                         reference,
@@ -2030,6 +2075,7 @@ impl Workspace {
                     })?
                     .collect::<Result<_, _>>()?;
                 let has_external = has_external_tickets(scope)?;
+                let has_follows = has_ticket_follows(scope)?;
                 let _origin_cache = crate::provenance::OriginContextGuard::enter(scope);
                 let own_actor = events::actor(scope)?;
                 events::set_actor(scope, Some(Acting::StatusSetup))?;
@@ -2056,6 +2102,7 @@ impl Workspace {
                         (Some(id), kind),
                         None,
                         has_external,
+                        has_follows,
                     ) {
                         Ok(_) => {}
                         // Its source decides the status now.

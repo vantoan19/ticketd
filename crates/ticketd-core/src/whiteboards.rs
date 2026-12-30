@@ -1573,6 +1573,33 @@ impl Workspace {
         Ok((count, changed.unwrap_or_else(|| board.created_at.clone())))
     }
 
+    /// Note counts and latest change timestamps for each board in `ids` with active notes.
+    pub fn board_activities(
+        &self,
+        ids: &[&str],
+    ) -> Result<HashMap<String, (usize, Option<String>)>, Error> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let ids_json = serde_json::to_string(ids)?;
+        let mut statement = self.connection.prepare_cached(
+            "SELECT board_id, COUNT(*), MAX(COALESCE(changed_at, created_at))
+               FROM notes
+              WHERE board_id IN (SELECT value FROM json_each(?1))
+                AND NOT withdrawn AND trashed_at IS NULL
+              GROUP BY board_id",
+        )?;
+        let mut activities = HashMap::with_capacity(ids.len());
+        let mut rows = statement.query([ids_json])?;
+        while let Some(row) = rows.next()? {
+            let board_id: String = row.get(0)?;
+            let count: i64 = row.get(1)?;
+            let changed_at: Option<String> = row.get(2)?;
+            activities.insert(board_id, (usize::try_from(count).unwrap_or(0), changed_at));
+        }
+        Ok(activities)
+    }
+
     /// Start a named board.
     pub fn create_board(&mut self, name: &str) -> Result<Board, Error> {
         let name = name.trim();

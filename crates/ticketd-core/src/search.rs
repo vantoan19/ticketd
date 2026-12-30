@@ -416,12 +416,18 @@ fn has_non_status_filters(filter: &TicketFilter) -> bool {
         || filter.sort.is_some()
 }
 
+fn is_updated_desc(filter: &TicketFilter) -> bool {
+    filter
+        .sort
+        .as_ref()
+        .is_some_and(|s| s.by == "updated" && s.descending)
+}
+
 fn effective_order(filter: &TicketFilter, has_project_statuses: bool) -> TicketOrder {
     if !has_project_statuses
         && filter.status.is_some()
         && filter.project_statuses.is_empty()
-        && filter.sort.is_none()
-        && filter.fields.is_empty()
+        && ((filter.sort.is_none() && filter.fields.is_empty()) || is_updated_desc(filter))
     {
         TicketOrder::Newest
     } else {
@@ -430,7 +436,7 @@ fn effective_order(filter: &TicketFilter, has_project_statuses: bool) -> TicketO
 }
 
 fn trashed_column_for(filter: &TicketFilter, order: TicketOrder) -> &'static str {
-    if filter.plan.is_some() {
+    if filter.plan.is_some() || (is_updated_desc(filter) && filter.project.is_none()) {
         "t.trashed"
     } else {
         trashed_column(order)
@@ -526,56 +532,133 @@ fn resolve_workflow_layout(
     }
 }
 
-fn workflow_bucketed_inlined_sql(outer_columns: &str, activity_join: &str) -> String {
-    let arms: Vec<String> = Status::WORKFLOW_ORDER
-        .iter()
-        .enumerate()
-        .map(|(index, status)| {
-            let prior_sum = if index == 0 {
-                "0".to_owned()
-            } else {
-                let prior: Vec<String> = Status::WORKFLOW_ORDER[..index]
-                    .iter()
-                    .map(|prev| format!("'{prev}'"))
-                    .collect();
-                format!(
-                    "COALESCE((SELECT SUM(n) FROM c WHERE status IN ({})), 0)",
-                    prior.join(", ")
-                )
-            };
-            let cur_cnt = format!("COALESCE((SELECT n FROM c WHERE status = '{status}'), 0)");
-            format!(
-                "SELECT * FROM (
-                    SELECT t.rowid AS _rowid, {index} AS _bucket, t.number FROM tickets t
-                    WHERE +t.trashed = 0 AND t.status = '{status}'
-                    ORDER BY t.number DESC
-                    LIMIT CASE WHEN {cur_cnt} > 0 AND {prior_sum} < (?1 + ?2) AND ({prior_sum} + {cur_cnt}) > ?2
-                               THEN (?1 + ?2 - MAX(?2, {prior_sum})) ELSE 0 END
-                    OFFSET MAX(0, ?2 - {prior_sum})
-                )"
-            )
-        })
-        .collect();
-    format!(
-        "WITH c(status, n) AS MATERIALIZED (SELECT status, COUNT(*) FROM tickets WHERE trashed = 0 GROUP BY status), \
-         page AS MATERIALIZED ({}) \
+const SPARSE_STATUS_PROBE_LIMIT: i64 = 512;
+const SPARSE_TAG_PROBE_LIMIT: i64 = 512;
+
+struct WorkflowBucket {
+    status: Status,
+    take: i64,
+    skip: i64,
+    use_index: bool,
+}
+
+fn probe_status_count(connection: &Connection, status: &str) -> Result<i64, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT COUNT(*) FROM (SELECT 1 FROM tickets WHERE trashed = 0 AND status = ?1 LIMIT 512)",
+        )?
+        .query_row([status], |row| row.get(0))?)
+}
+
+fn workflow_status_counts(connection: &Connection) -> Result<[i64; 6], Error> {
+    let mut counts = [0_i64; 6];
+    let mut statement = connection
+        .prepare_cached("SELECT status, COUNT(*) FROM tickets WHERE trashed = 0 GROUP BY status")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let status: String = row.get(0)?;
+        let count: i64 = row.get(1)?;
+        if let Ok(status) = status.parse::<Status>() {
+            counts[status.workflow_rank() as usize] = count;
+        }
+    }
+    Ok(counts)
+}
+
+fn plan_workflow_buckets(counts: &[i64; 6], limit: i64, offset: i64) -> Vec<WorkflowBucket> {
+    let total: i64 = counts.iter().copied().sum();
+    if total == 0 || limit <= 0 || offset >= total {
+        return Vec::new();
+    }
+    let mut buckets = Vec::new();
+    let mut prior: i64 = 0;
+    let mut remaining = limit;
+    for (index, &status) in Status::WORKFLOW_ORDER.iter().enumerate() {
+        let cur_cnt = counts[index];
+        if cur_cnt <= 0 {
+            continue;
+        }
+        let bucket_end = prior.saturating_add(cur_cnt);
+        if bucket_end > offset && remaining > 0 {
+            let skip = (offset - prior).max(0);
+            let available = cur_cnt - skip;
+            let take = remaining.min(available);
+            if take > 0 {
+                let use_index = cur_cnt <= SPARSE_STATUS_PROBE_LIMIT
+                    || i128::from(skip + take) * i128::from(total)
+                        > i128::from(cur_cnt) * i128::from(cur_cnt) / 4;
+                buckets.push(WorkflowBucket {
+                    status,
+                    take,
+                    skip,
+                    use_index,
+                });
+                remaining -= take;
+                if remaining == 0 {
+                    break;
+                }
+            }
+        }
+        prior = bucket_end;
+    }
+    buckets
+}
+
+fn workflow_bucketed_inlined_sql(
+    outer_columns: &str,
+    activity_join: &str,
+    buckets: &[WorkflowBucket],
+) -> (String, Vec<Value>) {
+    if let [only] = buckets {
+        return (
+            fixed_status_inlined_sql(outer_columns, activity_join, only.use_index),
+            vec![
+                only.status.to_string().into(),
+                only.take.into(),
+                only.skip.into(),
+            ],
+        );
+    }
+    let mut arms = Vec::with_capacity(buckets.len());
+    let mut values = Vec::with_capacity(buckets.len() * 3);
+    for (pos, bucket) in buckets.iter().enumerate() {
+        let trashed = if bucket.use_index {
+            "t.trashed"
+        } else {
+            "+t.trashed"
+        };
+        arms.push(format!(
+            "SELECT * FROM ( \
+                 SELECT t.rowid AS _rowid, {pos} AS _bucket, t.number FROM tickets t \
+                  WHERE {trashed} = 0 AND t.status = ? \
+                  ORDER BY t.number DESC \
+                  LIMIT ? OFFSET ? \
+             )"
+        ));
+        values.push(bucket.status.to_string().into());
+        values.push(bucket.take.into());
+        values.push(bucket.skip.into());
+    }
+    let sql = format!(
+        "WITH page AS MATERIALIZED ({}) \
          SELECT {outer_columns} \
            FROM page p \
            JOIN tickets t ON t.rowid = p._rowid \
            {activity_join} \
           ORDER BY p._bucket, p.number DESC",
         arms.join(" UNION ALL ")
-    )
+    );
+    (sql, values)
 }
 
-fn fixed_status_inlined_sql(outer_columns: &str, activity_join: &str) -> String {
+fn fixed_status_inlined_sql(outer_columns: &str, activity_join: &str, use_index: bool) -> String {
+    let trashed = if use_index { "t.trashed" } else { "+t.trashed" };
     format!(
         "WITH page AS MATERIALIZED ( \
              SELECT t.rowid AS _rowid, t.number FROM tickets t \
-              WHERE +t.trashed = 0 AND t.status = ?1 \
+              WHERE {trashed} = 0 AND t.status = ?1 \
               ORDER BY t.number DESC \
-              LIMIT CASE WHEN EXISTS (SELECT 1 FROM tickets e WHERE e.trashed = 0 AND e.status = ?1) THEN ?2 ELSE 0 END \
-              OFFSET ?3 \
+              LIMIT ?2 OFFSET ?3 \
          ) \
          SELECT {outer_columns} \
            FROM page p \
@@ -591,7 +674,7 @@ fn rewrite_outer_order(outer_order: &str) -> String {
         .replace("t._sk1", "p._sk1")
 }
 
-/// Five-table presence snapshot for filter conditions so empty auxiliary tables skip
+/// Four-table presence snapshot for filter conditions so empty auxiliary tables skip
 /// correlated subqueries in listing and counting queries alike.
 #[derive(Debug, Clone, Copy)]
 struct FilterPresence {
@@ -599,7 +682,6 @@ struct FilterPresence {
     external_ownership: bool,
     dependencies: bool,
     ticket_tags: bool,
-    ticket_parents: bool,
 }
 
 impl From<crate::hydrate::TablePresence> for FilterPresence {
@@ -609,7 +691,6 @@ impl From<crate::hydrate::TablePresence> for FilterPresence {
             external_ownership: presence.external_ownership,
             dependencies: presence.dependencies,
             ticket_tags: presence.ticket_tags,
-            ticket_parents: presence.ticket_parents,
         }
     }
 }
@@ -621,8 +702,7 @@ impl FilterPresence {
                 "SELECT EXISTS(SELECT 1 FROM activities),
                         EXISTS(SELECT 1 FROM external_ownership),
                         EXISTS(SELECT 1 FROM dependencies),
-                        EXISTS(SELECT 1 FROM ticket_tags),
-                        EXISTS(SELECT 1 FROM ticket_parents)",
+                        EXISTS(SELECT 1 FROM ticket_tags)",
             )?
             .query_row([], |row| {
                 Ok(Self {
@@ -630,7 +710,6 @@ impl FilterPresence {
                     external_ownership: row.get(1)?,
                     dependencies: row.get(2)?,
                     ticket_tags: row.get(3)?,
-                    ticket_parents: row.get(4)?,
                 })
             })?)
     }
@@ -643,7 +722,6 @@ fn needs_filter_presence(filter: &TicketFilter) -> bool {
         || !filter.tags.is_empty()
         || !filter.tag_ids.is_empty()
         || !filter.tag_groups.is_empty()
-        || filter.family.is_some()
 }
 
 /// What a search for some text reads. A trigram index can only narrow a search for three
@@ -908,13 +986,14 @@ impl Workspace {
         } else {
             None
         };
-        self.filter_conditions_with(filter, presence)
+        self.filter_conditions_with(filter, presence, true)
     }
 
     fn filter_conditions_with(
         &self,
         filter: &TicketFilter,
         presence: Option<FilterPresence>,
+        drive_tags_always: bool,
     ) -> Result<(String, Vec<Value>), Error> {
         if let Some(project) = &filter.project {
             crate::projects::exists(&self.connection, project)?;
@@ -981,6 +1060,9 @@ impl Workspace {
             values.extend(more);
         }
         let has_ticket_tags = presence.is_none_or(|p| p.ticket_tags);
+        let mut required_tags: Vec<String> = Vec::new();
+        let mut positive_groups: Vec<Vec<String>> = Vec::new();
+        let mut tags_impossible = false;
         if !filter.tags.is_empty() {
             let mut normalized = Vec::with_capacity(filter.tags.len());
             for tag in &filter.tags {
@@ -992,15 +1074,16 @@ impl Workspace {
             }
             if has_ticket_tags {
                 for tag in normalized {
-                    sql.push_str(" AND EXISTS (SELECT 1 FROM ticket_tags tt WHERE tt.ticket_id = t.id AND tt.tag_name = ?)");
-                    values.push(tag.into());
+                    if !required_tags.contains(&tag) {
+                        required_tags.push(tag);
+                    }
                 }
             } else {
-                sql.push_str(" AND 0");
+                tags_impossible = true;
             }
         }
         if !filter.tag_ids.is_empty() {
-            if has_ticket_tags {
+            if has_ticket_tags && !tags_impossible {
                 let mut lookup = self
                     .connection
                     .prepare_cached("SELECT tag_name FROM ticket_tag_definitions WHERE id = ?1")?;
@@ -1009,14 +1092,18 @@ impl Workspace {
                         lookup.query_row([tag_id], |row| row.get(0)).optional()?;
                     match tag_name {
                         Some(tag_name) => {
-                            sql.push_str(" AND EXISTS (SELECT 1 FROM ticket_tags tt WHERE tt.ticket_id = t.id AND tt.tag_name = ?)");
-                            values.push(tag_name.into());
+                            if !required_tags.contains(&tag_name) {
+                                required_tags.push(tag_name);
+                            }
                         }
-                        None => sql.push_str(" AND 0"),
+                        None => {
+                            tags_impossible = true;
+                            break;
+                        }
                     }
                 }
             } else {
-                sql.push_str(" AND 0");
+                tags_impossible = true;
             }
         }
         if !filter.tag_groups.is_empty() {
@@ -1034,12 +1121,12 @@ impl Workspace {
                     group_exists_stmt.query_row([&group.group_id], |row| row.get(0))?;
                 if !active {
                     // A removed or out-of-scope group cannot match even an empty choice.
-                    sql.push_str(" AND 0");
+                    tags_impossible = true;
                     continue;
                 }
                 if !has_ticket_tags {
                     if !group.include_empty {
-                        sql.push_str(" AND 0");
+                        tags_impossible = true;
                     }
                     continue;
                 }
@@ -1071,16 +1158,122 @@ impl Workspace {
                     }
                 } else {
                     match wanted.as_slice() {
-                        [] => sql.push_str(" AND 0"),
+                        [] => tags_impossible = true,
                         [only] => {
-                            sql.push_str(" AND EXISTS (SELECT 1 FROM ticket_tags tt WHERE tt.ticket_id = t.id AND tt.tag_name = ?)");
-                            values.push(only.clone().into());
+                            if !required_tags.contains(only) {
+                                required_tags.push(only.clone());
+                            }
                         }
-                        _ => {
-                            sql.push_str(" AND EXISTS (SELECT 1 FROM ticket_tags tt WHERE tt.ticket_id = t.id AND tt.tag_name IN (SELECT value FROM json_each(?)))");
-                            values.push(serde_json::to_string(&wanted)?.into());
+                        _ => positive_groups.push(wanted),
+                    }
+                }
+            }
+        }
+        if tags_impossible {
+            sql.push_str(" AND 0");
+        } else if !required_tags.is_empty() || !positive_groups.is_empty() {
+            let mut tag_counts: std::collections::HashMap<String, i64> =
+                std::collections::HashMap::new();
+            let mut empty_match = false;
+            let mut live_groups: Vec<(Vec<String>, i64)> = Vec::new();
+            {
+                let mut probe_stmt = self.connection.prepare_cached(
+                    "SELECT COUNT(*) FROM (SELECT 1 FROM ticket_tags WHERE tag_name = ?1 LIMIT 512)",
+                )?;
+                let mut probe_tag = |tag: &str| -> Result<i64, Error> {
+                    if let Some(&count) = tag_counts.get(tag) {
+                        return Ok(count);
+                    }
+                    let count: i64 = probe_stmt.query_row([tag], |row| row.get(0))?;
+                    tag_counts.insert(tag.to_owned(), count);
+                    Ok(count)
+                };
+                for tag in &required_tags {
+                    if probe_tag(tag)? == 0 {
+                        empty_match = true;
+                        break;
+                    }
+                }
+                if !empty_match {
+                    for wanted in positive_groups {
+                        let mut live = Vec::with_capacity(wanted.len());
+                        let mut sum_count: i64 = 0;
+                        for tag in wanted {
+                            let count = probe_tag(&tag)?;
+                            if count > 0 {
+                                sum_count = sum_count.saturating_add(count);
+                                live.push(tag);
+                            }
+                        }
+                        match live.len() {
+                            0 => {
+                                empty_match = true;
+                                break;
+                            }
+                            1 => {
+                                if let Some(only) = live.into_iter().next()
+                                    && !required_tags.contains(&only)
+                                {
+                                    required_tags.push(only);
+                                }
+                            }
+                            _ => live_groups.push((live, sum_count)),
                         }
                     }
+                }
+            }
+            if empty_match {
+                sql.push_str(" AND 0");
+            } else {
+                let best_req = required_tags
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, tag)| tag_counts.get(tag).copied().map(|cnt| (idx, cnt)))
+                    .min_by_key(|&(_, cnt)| cnt);
+                let best_grp = live_groups
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, (_, cnt))| (idx, *cnt))
+                    .min_by_key(|&(_, cnt)| cnt);
+                let mut drive_req: Option<usize> = None;
+                let mut drive_grp: Option<usize> = None;
+                match (best_req, best_grp) {
+                    (Some((req_idx, req_cnt)), Some((grp_idx, grp_cnt))) => {
+                        if req_cnt <= grp_cnt {
+                            if drive_tags_always || req_cnt < SPARSE_TAG_PROBE_LIMIT {
+                                drive_req = Some(req_idx);
+                            }
+                        } else if drive_tags_always || grp_cnt < SPARSE_TAG_PROBE_LIMIT {
+                            drive_grp = Some(grp_idx);
+                        }
+                    }
+                    (Some((req_idx, req_cnt)), None) => {
+                        if drive_tags_always || req_cnt < SPARSE_TAG_PROBE_LIMIT {
+                            drive_req = Some(req_idx);
+                        }
+                    }
+                    (None, Some((grp_idx, grp_cnt))) => {
+                        if drive_tags_always || grp_cnt < SPARSE_TAG_PROBE_LIMIT {
+                            drive_grp = Some(grp_idx);
+                        }
+                    }
+                    (None, None) => {}
+                }
+                for (idx, tag) in required_tags.into_iter().enumerate() {
+                    if drive_req == Some(idx) {
+                        sql.push_str(" AND t.id IN (SELECT tt.ticket_id FROM ticket_tags tt WHERE tt.tag_name = ?)");
+                    } else {
+                        sql.push_str(" AND EXISTS (SELECT 1 FROM ticket_tags tt WHERE tt.ticket_id = t.id AND tt.tag_name = ?)");
+                    }
+                    values.push(tag.into());
+                }
+                for (idx, (wanted, _)) in live_groups.into_iter().enumerate() {
+                    if drive_grp == Some(idx) {
+                        sql.push_str(" AND t.id IN (SELECT tt.ticket_id FROM ticket_tags tt WHERE tt.tag_name IN (SELECT value FROM json_each(?)))");
+                    } else {
+                        sql.push_str(" AND EXISTS (SELECT 1 FROM ticket_tags tt WHERE tt.ticket_id = t.id AND tt.tag_name IN (SELECT value FROM json_each(?)))");
+                    }
+                    values.push(serde_json::to_string(&wanted)?.into());
                 }
             }
         }
@@ -1100,14 +1293,11 @@ impl Workspace {
             });
         }
         if let Some(family) = family {
-            if presence.is_none_or(|p| p.ticket_parents) {
-                sql.push_str(" AND (t.id = ? OR EXISTS (SELECT 1 FROM ticket_parents p WHERE p.parent_id = ? AND p.child_id = t.id))");
-                values.push(family.clone().into());
-                values.push(family.into());
-            } else {
-                sql.push_str(" AND t.id = ?");
-                values.push(family.into());
-            }
+            sql.push_str(
+                " AND t.id IN (SELECT ? UNION SELECT p.child_id FROM ticket_parents p WHERE p.parent_id = ?)",
+            );
+            values.push(family.clone().into());
+            values.push(family.into());
         }
         let has_external_ownership = presence.is_none_or(|p| p.external_ownership);
         match &filter.source {
@@ -1168,21 +1358,30 @@ impl Workspace {
             && !has_non_status_filters(filter)
             && !has_workflow_columns
         {
-            (
-                workflow_bucketed_inlined_sql(&outer_columns, &activity_join),
-                vec![limit.into(), offset.into()],
-            )
+            let counts = workflow_status_counts(connection)?;
+            let buckets = plan_workflow_buckets(&counts, limit, offset);
+            if buckets.is_empty() {
+                return Ok(Vec::new());
+            }
+            workflow_bucketed_inlined_sql(&outer_columns, &activity_join, &buckets)
         } else if let Some(status) = filter.status
             && !has_non_status_filters(filter)
             && (filter.order == TicketOrder::Newest || !has_workflow_columns)
         {
+            let status_name = status.to_string();
+            let probe = probe_status_count(connection, &status_name)?;
+            if probe == 0 || (probe < SPARSE_STATUS_PROBE_LIMIT && probe <= offset) {
+                return Ok(Vec::new());
+            }
+            let use_index =
+                probe < SPARSE_STATUS_PROBE_LIMIT || offset >= SPARSE_STATUS_PROBE_LIMIT;
             (
-                fixed_status_inlined_sql(&outer_columns, &activity_join),
-                vec![status.to_string().into(), limit.into(), offset.into()],
+                fixed_status_inlined_sql(&outer_columns, &activity_join, use_index),
+                vec![status_name.into(), limit.into(), offset.into()],
             )
         } else {
             let (conditions, mut values) =
-                self.filter_conditions_with(filter, Some(presence.into()))?;
+                self.filter_conditions_with(filter, Some(presence.into()), false)?;
             let sorted = crate::field_views::sorted(connection, filter)?;
             let (page_cte, outer_order) = page_cte_sql(
                 connection,
@@ -1277,23 +1476,38 @@ impl Workspace {
                 && !has_non_status_filters(filter)
                 && !has_workflow_columns
             {
+                let counts = workflow_status_counts(connection)?;
+                let buckets = plan_workflow_buckets(&counts, fetch_limit, offset);
+                if buckets.is_empty() {
+                    return Ok(TicketRowPage {
+                        rows: Vec::new(),
+                        next_offset: None,
+                    });
+                }
                 let columns = format!("{base_columns}, NULL");
-                (
-                    workflow_bucketed_inlined_sql(&columns, ""),
-                    vec![fetch_limit.into(), offset.into()],
-                )
+                workflow_bucketed_inlined_sql(&columns, "", &buckets)
             } else if let Some(status) = filter.status
                 && !has_non_status_filters(filter)
                 && (filter.order == TicketOrder::Newest || !has_workflow_columns)
             {
+                let status_name = status.to_string();
+                let probe = probe_status_count(connection, &status_name)?;
+                if probe == 0 || (probe < SPARSE_STATUS_PROBE_LIMIT && probe <= offset) {
+                    return Ok(TicketRowPage {
+                        rows: Vec::new(),
+                        next_offset: None,
+                    });
+                }
+                let use_index =
+                    probe < SPARSE_STATUS_PROBE_LIMIT || offset >= SPARSE_STATUS_PROBE_LIMIT;
                 let columns = format!("{base_columns}, NULL");
                 (
-                    fixed_status_inlined_sql(&columns, ""),
-                    vec![status.to_string().into(), fetch_limit.into(), offset.into()],
+                    fixed_status_inlined_sql(&columns, "", use_index),
+                    vec![status_name.into(), fetch_limit.into(), offset.into()],
                 )
             } else {
                 let (conditions, mut values) =
-                    self.filter_conditions_with(filter, Some(presence.into()))?;
+                    self.filter_conditions_with(filter, Some(presence.into()), false)?;
                 let sorted = crate::field_views::sorted(connection, filter)?;
                 let (page_cte, outer_order) = page_cte_sql(
                     connection,
@@ -1422,22 +1636,37 @@ impl Workspace {
                 && !has_non_status_filters(filter)
                 && !has_workflow_columns
             {
-                (
-                    workflow_bucketed_inlined_sql(&columns, ""),
-                    vec![limit.into(), offset.into()],
-                )
+                let counts = workflow_status_counts(tx)?;
+                let buckets = plan_workflow_buckets(&counts, limit, offset);
+                if buckets.is_empty() {
+                    return Ok(TicketMetadataPage {
+                        items: Vec::new(),
+                        omitted: false,
+                    });
+                }
+                workflow_bucketed_inlined_sql(&columns, "", &buckets)
             } else if selection.is_none()
                 && let Some(status) = filter.status
                 && !has_non_status_filters(filter)
                 && (filter.order == TicketOrder::Newest || !has_workflow_columns)
             {
+                let status_name = status.to_string();
+                let probe = probe_status_count(tx, &status_name)?;
+                if probe == 0 || (probe < SPARSE_STATUS_PROBE_LIMIT && probe <= offset) {
+                    return Ok(TicketMetadataPage {
+                        items: Vec::new(),
+                        omitted: false,
+                    });
+                }
+                let use_index =
+                    probe < SPARSE_STATUS_PROBE_LIMIT || offset >= SPARSE_STATUS_PROBE_LIMIT;
                 (
-                    fixed_status_inlined_sql(&columns, ""),
-                    vec![status.to_string().into(), limit.into(), offset.into()],
+                    fixed_status_inlined_sql(&columns, "", use_index),
+                    vec![status_name.into(), limit.into(), offset.into()],
                 )
             } else {
                 let (mut conditions, mut values) =
-                    self.filter_conditions_with(filter, Some(presence.into()))?;
+                    self.filter_conditions_with(filter, Some(presence.into()), false)?;
                 if let Some(selection) = selection {
                     let (column, named) = match selection {
                         MetadataSelection::Ids(ids) => ("id", ids),
@@ -1525,8 +1754,17 @@ impl Workspace {
                 return Ok(Vec::new());
             }
             let mut updates = if presence.activities {
-                let ids = crate::hydrate::Ids::of(tickets.iter().map(|ticket| ticket.id.as_str()))?;
-                crate::hydrate::latest_eligible_updates(tx, &ids)?
+                let with_activity: Vec<&str> = tickets
+                    .iter()
+                    .filter(|ticket| ticket.latest_update.is_some())
+                    .map(|ticket| ticket.id.as_str())
+                    .collect();
+                if with_activity.is_empty() {
+                    std::collections::HashMap::new()
+                } else {
+                    let ids = crate::hydrate::Ids::of(with_activity)?;
+                    crate::hydrate::latest_eligible_updates(tx, &ids)?
+                }
             } else {
                 std::collections::HashMap::new()
             };
@@ -1587,18 +1825,24 @@ impl Workspace {
             if let Some(id) = project {
                 crate::projects::exists(connection, id)?;
             }
+            let (project_clause, phrase_param) = match (project, unlinked) {
+                (Some(_), true) => return Ok(Vec::new()),
+                (Some(_), false) => (" AND t.project_id = ?4", "?5"),
+                (None, true) => (" AND t.project_id IS NULL", "?4"),
+                (None, false) => ("", "?4"),
+            };
             let presence = crate::hydrate::TablePresence::probe(connection)?;
             let matched = if phrase.is_none() {
                 "(instr(lower(t.reference), ?1) > 0 OR instr(lower(t.title), ?1) > 0)".to_owned()
             } else if presence.activities {
                 format!(
                     "t.number IN ({}) AND (instr(lower(t.reference), ?1) > 0 OR instr(lower(t.title), ?1) > 0 OR instr(lower(t.body), ?1) > 0 OR EXISTS (SELECT 1 FROM activities n WHERE n.ticket_id = t.id AND instr(lower(n.brief), ?1) > 0))",
-                    trigram_hits("?6", true)
+                    trigram_hits(phrase_param, true)
                 )
             } else {
                 format!(
                     "t.number IN ({}) AND (instr(lower(t.reference), ?1) > 0 OR instr(lower(t.title), ?1) > 0 OR instr(lower(t.body), ?1) > 0)",
-                    trigram_hits("?6", false)
+                    trigram_hits(phrase_param, false)
                 )
             };
             let (meta_cols, activity_join) = crate::hydrate::inlined_meta_sql("t", presence);
@@ -1609,9 +1853,9 @@ impl Workspace {
                                  WHEN instr(lower(t.reference), ?1) > 0 THEN 1 \
                                  ELSE 2 END AS _rank \
                        FROM tickets t \
-                      WHERE t.trashed = 0 AND (?2 IS NULL OR t.project_id = ?2) AND (?3 = 0 OR t.project_id IS NULL) AND {matched} \
+                      WHERE t.trashed = 0{project_clause} AND {matched} \
                       ORDER BY _rank, t.number DESC \
-                      LIMIT ?4 OFFSET ?5 \
+                      LIMIT ?2 OFFSET ?3 \
                  ) \
                  SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, {}, t.number AS local_number, {meta_cols} \
                    FROM page p \
@@ -1624,18 +1868,21 @@ impl Workspace {
                     presence.dependencies,
                 )
             ))?;
-            let limit = limit.clamp(1, 100);
-            let rows = match &phrase {
-                Some(phrase) => statement.query_map(
-                    params![lower_query, project, unlinked, limit, offset, phrase],
+            let limit = i64::from(limit.clamp(1, 100));
+            let offset = i64::from(offset);
+            let mut values: Vec<Value> = vec![lower_query.into(), limit.into(), offset.into()];
+            if let Some(id) = project {
+                values.push(id.to_owned().into());
+            }
+            if let Some(phrase) = phrase {
+                values.push(phrase.into());
+            }
+            let pairs = statement
+                .query_map(
+                    params_from_iter(values),
                     crate::hydrate::listed_ticket_with_meta_from_row,
-                )?,
-                None => statement.query_map(
-                    params![lower_query, project, unlinked, limit, offset],
-                    crate::hydrate::listed_ticket_with_meta_from_row,
-                )?,
-            };
-            let pairs = rows.collect::<Result<Vec<_>, _>>()?;
+                )?
+                .collect::<Result<Vec<_>, _>>()?;
             drop(statement);
             let mut tickets = Vec::with_capacity(pairs.len());
             let mut flags = Vec::with_capacity(pairs.len());

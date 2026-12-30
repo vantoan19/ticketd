@@ -284,15 +284,38 @@ pub(crate) fn record_status_at(
     timestamp: Option<&str>,
     status_ids: (Option<&str>, Option<&str>),
 ) -> Result<i64, Error> {
+    let is_sync_or_silent = matches!(
+        crate::events::actor(transaction)?,
+        Some(crate::events::Acting::Sync | crate::events::Acting::Silent)
+    );
+    record_status_with_context(
+        transaction,
+        ticket_id,
+        (from, to),
+        (agent, timestamp),
+        status_ids,
+        is_sync_or_silent,
+        true,
+    )
+}
+
+/// Like [`record_status_at`], reusing pre-probed actor and inbox-follower flags for bulk
+/// status transitions.
+pub(crate) fn record_status_with_context(
+    transaction: &Connection,
+    ticket_id: &str,
+    (from, to): (&str, &str),
+    (agent, timestamp): (Option<&str>, Option<&str>),
+    status_ids: (Option<&str>, Option<&str>),
+    is_sync_or_silent: bool,
+    record_inbox: bool,
+) -> Result<i64, Error> {
     let agent = clean_agent(agent);
     let (from_status_id, to_status_id) = status_ids;
     // A move within a kind keeps the two kinds equal. It is history, and syncs like
     // any status change, but the Inbox is not told.
     let moved_within = from == to;
-    let number = if !matches!(
-        crate::events::actor(transaction)?,
-        Some(crate::events::Acting::Sync | crate::events::Acting::Silent)
-    ) {
+    let number = if !is_sync_or_silent {
         let time = match timestamp {
             Some(timestamp) => timestamp.to_owned(),
             None => crate::provenance::now(transaction)?,
@@ -359,7 +382,7 @@ pub(crate) fn record_status_at(
             ])?;
         transaction.last_insert_rowid()
     };
-    if !moved_within {
+    if record_inbox && !moved_within {
         crate::inbox::record(transaction, ticket_id, "status", from, to, agent)?;
     }
     Ok(number)

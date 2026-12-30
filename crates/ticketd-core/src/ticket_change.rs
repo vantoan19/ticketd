@@ -20,7 +20,8 @@
 //! One thing still depends on the entry point, and is named by [`Mode`]: what leaving
 //! Duplicate means.
 
-use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -76,15 +77,22 @@ impl WriteScope<'_> {
         .ok_or_else(|| Error::NotFound(reference.to_owned()))
     }
 
-    /// Like [`Self::ticket_even_if_trashed`], skipping the potentially large `body` column
-    /// when the caller will neither compare nor check it.
-    fn ticket_even_if_trashed_without_body(&self, reference: &str) -> Result<Ticket, Error> {
-        self.prepare_cached(
-            "SELECT id, reference, title, status, '' AS body, project_id, plan_id, trashed, number AS local_number FROM tickets WHERE reference = ?1",
-        )?
-        .query_row([reference], ticket_from_row)
-        .optional()?
-        .ok_or_else(|| Error::NotFound(reference.to_owned()))
+    /// Like [`Self::ticket_even_if_trashed`], selecting `project_status_id` and skipping
+    /// the potentially large `body` column when the caller will neither compare nor check it.
+    fn ticket_for_edit(
+        &self,
+        reference: &str,
+        needs_body: bool,
+    ) -> Result<(Ticket, Option<String>), Error> {
+        let sql = if needs_body {
+            "SELECT id, reference, title, status, body, project_id, plan_id, trashed, number AS local_number, project_status_id FROM tickets WHERE reference = ?1"
+        } else {
+            "SELECT id, reference, title, status, '' AS body, project_id, plan_id, trashed, number AS local_number, project_status_id FROM tickets WHERE reference = ?1"
+        };
+        self.prepare_cached(sql)?
+            .query_row([reference], |row| Ok((ticket_from_row(row)?, row.get(9)?)))
+            .optional()?
+            .ok_or_else(|| Error::NotFound(reference.to_owned()))
     }
 
     /// Refuse a ticket in Trash, for an id already resolved.
@@ -312,13 +320,18 @@ pub(crate) fn create(
 }
 
 /// Per-batch memoization for facts that stay constant while one batch transaction runs:
-/// verified active projects and their default Todo status, whether any externally owned
-/// tickets exist, whether this connection is a command-line connection, whether all
+/// verified active projects and plans, effective status rows and field definitions by
+/// project, tickets created in this batch with no field values yet, whether any externally
+/// owned tickets exist, whether this connection is a command-line connection, whether all
 /// body-link derived tables are empty, ensured tag-name group memberships, and whether
 /// any `ticket_follows` rows exist.
 #[derive(Default)]
 pub(crate) struct BatchContext {
-    active_projects: HashMap<Option<String>, Option<crate::ProjectStatusRef>>,
+    active_projects: HashSet<String>,
+    active_plans: HashSet<String>,
+    status_rows: HashMap<Option<String>, Vec<statuses::Row>>,
+    field_defs: HashMap<Option<String>, Vec<fields::Def>>,
+    known_empty_fields: HashSet<String>,
     has_external_tickets: Option<bool>,
     from_command_line: Option<bool>,
     body_links_empty: Option<bool>,
@@ -331,21 +344,56 @@ fn body_has_link_triggers(body: &str) -> bool {
 }
 
 impl BatchContext {
+    fn ensure_active_project(
+        &mut self,
+        scope: &WriteScope<'_>,
+        project_id: &str,
+    ) -> Result<(), Error> {
+        if !self.active_projects.contains(project_id) {
+            projects::ensure_active_id(scope, project_id)?;
+            self.active_projects.insert(project_id.to_owned());
+        }
+        Ok(())
+    }
+
+    fn status_rows(
+        &mut self,
+        scope: &WriteScope<'_>,
+        project_id: Option<&str>,
+    ) -> Result<&[statuses::Row], Error> {
+        let key = project_id.map(str::to_owned);
+        let rows = match self.status_rows.entry(key) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(statuses::rows_for_project(scope, project_id)?),
+        };
+        Ok(rows.as_slice())
+    }
+
+    fn field_defs(
+        &mut self,
+        scope: &WriteScope<'_>,
+        project_id: Option<&str>,
+    ) -> Result<&[fields::Def], Error> {
+        let key = project_id.map(str::to_owned);
+        let defs = match self.field_defs.entry(key) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(fields::available_defs(scope, project_id)?),
+        };
+        Ok(defs.as_slice())
+    }
+
     fn project_todo_status(
         &mut self,
         scope: &WriteScope<'_>,
         project_id: Option<&str>,
     ) -> Result<Option<crate::ProjectStatusRef>, Error> {
-        let key = project_id.map(str::to_owned);
-        if let Some(status) = self.active_projects.get(&key) {
-            return Ok(status.clone());
-        }
         if let Some(id) = project_id {
-            projects::ensure_active_id(scope, id)?;
+            self.ensure_active_project(scope, id)?;
         }
-        let status = statuses::default_ref_of(scope, project_id, Status::Todo)?;
-        self.active_projects.insert(key, status.clone());
-        Ok(status)
+        Ok(statuses::default_ref_in(
+            self.status_rows(scope, project_id)?,
+            Status::Todo,
+        ))
     }
 
     fn has_external_tickets(&mut self, scope: &WriteScope<'_>) -> Result<bool, Error> {
@@ -418,6 +466,7 @@ pub(crate) fn create_in_batch(
             "INSERT INTO tickets (id, reference, title, status, project_id, plan_id, project_status_id) VALUES (?1, ?2, ?3, 'Todo', ?4, NULL, ?5)",
         )?
         .execute(params![id, reference, title, project_id, status_id])?;
+    ctx.known_empty_fields.insert(id.clone());
     if let Some(project_id) = project_id {
         history::record(scope, &id, "project", "", project_id, None)?;
     }
@@ -485,11 +534,7 @@ fn edit_returning_id(
 ) -> Result<(String, PatchAutoLinkDelta), Error> {
     let title = patch.title.as_deref().map(non_empty_title).transpose()?;
     let needs_body = patch.body.is_some() || patch.expected_body.is_some();
-    let found = if needs_body {
-        scope.ticket_even_if_trashed(reference)?
-    } else {
-        scope.ticket_even_if_trashed_without_body(reference)?
-    };
+    let (found, stored_status_id) = scope.ticket_for_edit(reference, needs_body)?;
     let asked = asked_status(scope, &found, patch, ctx.as_deref_mut())?;
     if mode == Mode::Bulk {
         refuse_leaving_duplicate(scope, &found, asked.as_ref().map(|asked| asked.kind))?;
@@ -503,7 +548,17 @@ fn edit_returning_id(
     let initial_status = if asked.is_some()
         && (patch.project_id.is_none() || patch.expected_project_status.is_some())
     {
-        Some(statuses::of_ticket(scope, &ticket.id)?)
+        let shown = match &stored_status_id {
+            Some(id) => Some(id.clone()),
+            None => match ctx.as_deref_mut() {
+                Some(ctx) => statuses::default_id_in(
+                    ctx.status_rows(scope, ticket.project_id.as_deref())?,
+                    ticket.status,
+                ),
+                None => statuses::default_of(scope, ticket.project_id.as_deref(), ticket.status)?,
+            },
+        };
+        Some((stored_status_id, shown))
     } else {
         None
     };
@@ -556,15 +611,17 @@ fn edit_returning_id(
             &ticket,
             plan_id.as_deref(),
             patch.editing_agent.as_deref(),
+            ctx.as_deref_mut(),
         )?;
     }
     if let Some(ref project_id) = patch.project_id {
-        set_project(
+        set_project_with_ctx(
             scope,
             &ticket.id,
             ticket.project_id.as_deref(),
             project_id.as_deref(),
             patch.editing_agent.as_deref(),
+            ctx.as_deref_mut(),
         )?;
     }
     // Re-read only after a Project move, which can give the ticket a status of its own.
@@ -589,7 +646,13 @@ fn edit_returning_id(
         if asked.id.is_some() || asked.kind != ticket.status {
             stored = match asked.id {
                 Some(id) => Some(id),
-                None => statuses::default_of(scope, project.as_deref(), asked.kind)?,
+                None => match ctx.as_deref_mut() {
+                    Some(ctx) => statuses::default_id_in(
+                        ctx.status_rows(scope, project.as_deref())?,
+                        asked.kind,
+                    ),
+                    None => statuses::default_of(scope, project.as_deref(), asked.kind)?,
+                },
             };
             after = stored.clone();
             status = asked.kind;
@@ -605,15 +668,35 @@ fn edit_returning_id(
         false
     };
     // In the Project the ticket is in after this change.
-    let values_changed = fields::change(
-        scope,
-        &ticket.id,
-        reference,
-        project.as_deref(),
-        &patch.fields,
-        &patch.expected_fields,
-        patch.editing_agent.as_deref(),
-    )?;
+    let values_changed = if patch.fields.is_empty() && patch.expected_fields.is_empty() {
+        false
+    } else if let Some(ctx) = ctx.as_deref_mut() {
+        let known_empty = ctx.known_empty_fields.contains(&ticket.id);
+        let of_project = ctx.field_defs(scope, project.as_deref())?;
+        let changed = fields::change_with_defs(
+            scope,
+            (&ticket.id, reference, project.as_deref()),
+            of_project,
+            known_empty,
+            &patch.fields,
+            &patch.expected_fields,
+            patch.editing_agent.as_deref(),
+        )?;
+        if changed {
+            ctx.known_empty_fields.remove(&ticket.id);
+        }
+        changed
+    } else {
+        fields::change(
+            scope,
+            &ticket.id,
+            reference,
+            project.as_deref(),
+            &patch.fields,
+            &patch.expected_fields,
+            patch.editing_agent.as_deref(),
+        )?
+    };
     let delta = PatchAutoLinkDelta {
         status_changed: moved,
         other_ticket_field_changed: values_changed
@@ -714,7 +797,7 @@ fn asked_status(
     scope: &WriteScope<'_>,
     ticket: &Ticket,
     patch: &TicketPatch,
-    ctx: Option<&mut BatchContext>,
+    mut ctx: Option<&mut BatchContext>,
 ) -> Result<Option<Asked>, Error> {
     let project = patch
         .project_id
@@ -722,17 +805,23 @@ fn asked_status(
         .unwrap_or(&ticket.project_id)
         .as_deref();
     let kind = match patch.project_status.as_deref() {
-        Some(text) => match statuses::resolve(scope, project, text)? {
-            statuses::Named::Status { id, kind } => {
-                if patch.status.is_some_and(|other| other != kind) {
-                    return Err(Error::ProjectStatus(format!(
-                        "'{text}' is not a status of the kind also given"
-                    )));
+        Some(text) => {
+            let resolved = match ctx.as_deref_mut() {
+                Some(ctx) => statuses::resolve_in(ctx.status_rows(scope, project)?, text)?,
+                None => statuses::resolve(scope, project, text)?,
+            };
+            match resolved {
+                statuses::Named::Status { id, kind } => {
+                    if patch.status.is_some_and(|other| other != kind) {
+                        return Err(Error::ProjectStatus(format!(
+                            "'{text}' is not a status of the kind also given"
+                        )));
+                    }
+                    return Ok(Some(Asked { kind, id: Some(id) }));
                 }
-                return Ok(Some(Asked { kind, id: Some(id) }));
+                statuses::Named::Kind(kind) => kind,
             }
-            statuses::Named::Kind(kind) => kind,
-        },
+        }
         None => match patch.status {
             Some(kind) => kind,
             None => return Ok(None),
@@ -752,20 +841,29 @@ fn asked_status(
             .query_row(params![number, ticket.id], |row| row.get(0))
             .optional()?
             .flatten();
-        if let Some(left) = left
-            && statuses::belongs(scope, &left, project, kind)?
-        {
-            id = Some(left);
+        if let Some(left) = left {
+            let valid = match ctx.as_deref_mut() {
+                Some(ctx) => statuses::belongs_in(ctx.status_rows(scope, project)?, &left, kind),
+                None => statuses::belongs(scope, &left, project, kind)?,
+            };
+            if valid {
+                id = Some(left);
+            }
         }
     }
     // A command looks a name up first, so `Done` means the Project's status of that name.
     if id.is_none() {
-        let from_cli = match ctx {
+        let from_cli = match ctx.as_deref_mut() {
             Some(ctx) => ctx.is_from_command_line(scope)?,
             None => provenance::from_command_line(scope)?,
         };
         if from_cli {
-            id = statuses::named(scope, project, &kind.to_string())?;
+            id = match ctx {
+                Some(ctx) => {
+                    statuses::named_in(ctx.status_rows(scope, project)?, &kind.to_string())?
+                }
+                None => statuses::named(scope, project, &kind.to_string())?,
+            };
         }
     }
     Ok(Some(Asked { kind, id }))
@@ -776,14 +874,35 @@ fn set_plan(
     ticket: &Ticket,
     plan_id: Option<&str>,
     editing_agent: Option<&str>,
+    ctx: Option<&mut BatchContext>,
 ) -> Result<(), Error> {
     let previous = ticket.plan_id.as_deref();
     if let Some(id) = plan_id {
         if plan_id == previous {
-            plans::get(scope, id)?;
+            if !ctx
+                .as_deref()
+                .is_some_and(|ctx| ctx.active_plans.contains(id))
+            {
+                let plan = plans::get(scope, id)?;
+                if !plan.archived
+                    && let Some(ctx) = ctx
+                {
+                    ctx.active_plans.insert(id.to_owned());
+                }
+            }
         } else {
             // Moving a ticket out of an archived Plan stays allowed; moving in is not.
-            plans::ensure_active(scope, id)?;
+            match ctx {
+                Some(ctx) => {
+                    if !ctx.active_plans.contains(id) {
+                        plans::ensure_active(scope, id)?;
+                        ctx.active_plans.insert(id.to_owned());
+                    }
+                }
+                None => {
+                    plans::ensure_active(scope, id)?;
+                }
+            }
         }
     }
     if plan_id != previous {
@@ -926,9 +1045,23 @@ pub(crate) fn set_project(
     project_id: Option<&str>,
     agent: Option<&str>,
 ) -> Result<(), Error> {
+    set_project_with_ctx(scope, ticket_id, current, project_id, agent, None)
+}
+
+fn set_project_with_ctx(
+    scope: &WriteScope<'_>,
+    ticket_id: &str,
+    current: Option<&str>,
+    project_id: Option<&str>,
+    agent: Option<&str>,
+    ctx: Option<&mut BatchContext>,
+) -> Result<(), Error> {
     if project_id != current {
         if let Some(id) = project_id {
-            projects::ensure_active(scope, id)?;
+            match ctx {
+                Some(ctx) => ctx.ensure_active_project(scope, id)?,
+                None => projects::ensure_active_id(scope, id)?,
+            }
         }
         statuses::set_project(scope, ticket_id, project_id)?;
         history::record(

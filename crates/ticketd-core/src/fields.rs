@@ -963,7 +963,10 @@ fn not_a_field(of_project: &[Def], key: &str) -> Error {
     })
 }
 
-fn available_defs(connection: &Connection, project_id: Option<&str>) -> Result<Vec<Def>, Error> {
+pub(crate) fn available_defs(
+    connection: &Connection,
+    project_id: Option<&str>,
+) -> Result<Vec<Def>, Error> {
     defs(
         connection,
         &format!(
@@ -1064,13 +1067,38 @@ pub(crate) fn change(
         return Ok(false);
     }
     let of_project = available_defs(scope, project_id)?;
+    change_with_defs(
+        scope,
+        (ticket_id, reference, project_id),
+        &of_project,
+        false,
+        fields,
+        expected,
+        agent,
+    )
+}
+
+/// Like [`change`], reusing pre-loaded field definitions for `project_id` and skipping
+/// the existing-values query when `known_empty` guarantees the ticket has no stored values.
+pub(crate) fn change_with_defs(
+    scope: &WriteScope<'_>,
+    (ticket_id, reference, project_id): (&str, &str, Option<&str>),
+    of_project: &[Def],
+    known_empty: bool,
+    fields: &BTreeMap<String, Value>,
+    expected: &BTreeMap<String, Value>,
+    agent: Option<&str>,
+) -> Result<bool, Error> {
+    if fields.is_empty() && expected.is_empty() {
+        return Ok(false);
+    }
     let removed_here = "EXISTS (SELECT 1 FROM project_fields r
         WHERE r.project_id = ?2 AND r.field_id = f.id AND r.trashed = 1)";
     let used = used_sql("f.id");
     let options = options_sql("f.id");
     let mut stored_raw: HashMap<String, String> = HashMap::new();
     let mut held: Vec<Def> = Vec::new();
-    {
+    if !known_empty {
         let mut stmt = scope.prepare_cached(&format!(
             "SELECT v.field_id, v.value,
                     CASE WHEN f.id IS NOT NULL AND {used} AND NOT {removed_here} THEN 1 ELSE 0 END,
@@ -1148,13 +1176,13 @@ pub(crate) fn change(
             return Ok(def);
         }
         let lower = key.trim().to_lowercase();
-        if let Some(def) = pick_by_name(&of_project, key, &lower)? {
+        if let Some(def) = pick_by_name(of_project, key, &lower)? {
             return Ok(def);
         }
         if let Some(def) = pick_by_name(&held, key, &lower)? {
             return Ok(def);
         }
-        Err(not_a_field(&of_project, key))
+        Err(not_a_field(of_project, key))
     };
     let mut expectations = HashMap::new();
     for (key, value) in expected {
