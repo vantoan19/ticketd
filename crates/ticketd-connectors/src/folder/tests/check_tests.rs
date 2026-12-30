@@ -396,6 +396,13 @@ async fn installed_check_runs_only_safe_reads_with_the_saved_binding() {
             "read_now\n",
         ),
         (
+            "read-error",
+            "write_change",
+            json!({"id":"read-error","status":"Open"}),
+            CallState::NotMade,
+            "read_now\n",
+        ),
+        (
             "failed",
             "write_change",
             json!({"id":"failed","status":"Open"}),
@@ -463,8 +470,8 @@ while IFS= read -r request; do
                 read_check) reply="{\"value\":\"$CHECK_KEY\"}";;
                 read_now)
                     mode=$(/bin/cat "$PLUGIN_DATA/comparison-mode")
-                    status=Open
-                    if [ -f "$PLUGIN_DATA/comparison-read" ]; then status=Closed; fi
+                    status=canceled
+                    if [ -f "$PLUGIN_DATA/comparison-read" ]; then status=Open; fi
                     : > "$PLUGIN_DATA/comparison-read"
                     content='{"type":"text","text":"DOC-7"}'
                     if [ "$mode" = "binary" ]; then
@@ -474,9 +481,11 @@ while IFS= read -r request; do
                         empty) item='{}';;
                         title-only) item='{"title":"DOC-7"}';;
                         failed|canceled) item="{\"title\":\"DOC-7\",\"status\":\"$mode\"}";;
-                        *) item="{\"status\":\"$status\"}";;
+                        *) item="{\"title\":\"DOC-7\",\"status\":\"$status\"}";;
                     esac
-                    result="{\"content\":[$content],\"structuredContent\":$item}"
+                    is_error=false
+                    if [ "$mode" = "read-error" ]; then is_error=true; fi
+                    result="{\"content\":[$content],\"structuredContent\":$item,\"isError\":$is_error}"
                     printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$result"
                     continue;;
                 write_change|write_add) reply='{"id":"DOC-7"}';;
