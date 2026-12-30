@@ -233,6 +233,7 @@ pub(super) struct RemoteRead {
     pub(super) workspace: Arc<OpenWorkspace>,
     pub(super) changes_recovered: bool,
     pub(super) sessions: Arc<sessions::HostedSessions>,
+    pub(super) approval_retirement: Option<tokio::sync::watch::Receiver<()>>,
 }
 
 #[derive(Clone)]
@@ -1110,6 +1111,10 @@ impl ReadServer for RemoteRead {
         self.adapter
             .folder()
             .map(|folder| folder.approved_plugin().approval_id())
+    }
+
+    fn approval_retirement(&self) -> Option<tokio::sync::watch::Receiver<()>> {
+        self.approval_retirement.clone()
     }
 
     fn display_name(&self) -> Option<&str> {

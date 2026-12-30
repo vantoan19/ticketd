@@ -232,6 +232,10 @@ pub trait ReadServer: Send + Sync {
         None
     }
 
+    fn approval_retirement(&self) -> Option<watch::Receiver<()>> {
+        None
+    }
+
     fn display_name(&self) -> Option<&str> {
         None
     }
@@ -538,6 +542,8 @@ struct Directory {
     lanes: HashMap<String, Arc<Semaphore>>,
     aliases: HashMap<String, String>,
     hosted: HashMap<String, Arc<remote::sessions::HostedSessions>>,
+    // Only the directory owns a sender. Dropping it retires that approval's questions.
+    plugin_approvals: HashMap<String, (String, watch::Sender<()>)>,
 }
 
 impl ReadBroker {
@@ -608,6 +614,7 @@ impl ReadBroker {
                 lanes,
                 aliases: HashMap::new(),
                 hosted: HashMap::new(),
+                plugin_approvals: HashMap::new(),
             }),
             calls: Mutex::default(),
             shutdown: watch::channel(false).0,
@@ -729,8 +736,8 @@ impl ReadBroker {
                     {
                         continue;
                     }
-                    let mut reviewed = server.policy_tools(workspace)?;
-                    reviewed.extend(mutations.reviewed_tools(workspace, &id)?);
+                    let reviewed =
+                        mutations.listed_inventory(workspace, &id, Some(server.as_ref()))?;
                     for shape in &reviewed {
                         let Some(tool) = workspace.connector_tool_setting(shape)? else {
                             continue;
@@ -1241,7 +1248,9 @@ impl ReadBroker {
                     tool_review: Some(setting.key.clone()),
                     always_allow: true,
                 };
-                let decision = self.decide(admission, &approval).await;
+                let decision = self
+                    .decide(admission, &approval, server.approval_retirement())
+                    .await;
                 if !matches!(decision, Ok(Some(true))) {
                     return Err(unanswered(decision));
                 }

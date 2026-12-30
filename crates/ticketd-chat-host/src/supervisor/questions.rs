@@ -27,6 +27,22 @@ impl RequestSource {
     }
 }
 
+/// Register for closure of each pending broker receiver without a timer.
+pub(super) async fn wait_for_withdrawn_question(interactions: &mut BTreeMap<String, LiveRequest>) {
+    std::future::poll_fn(|cx| {
+        for live in interactions.values_mut() {
+            if let RequestSource::Part { reply, .. } = &mut live.from
+                && live.answering.is_none()
+                && reply.poll_closed(cx).is_ready()
+            {
+                return std::task::Poll::Ready(());
+            }
+        }
+        std::task::Poll::Pending
+    })
+    .await
+}
+
 fn permanent_connector_option(approval: &ConnectorApproval) -> String {
     let tool = approval
         .tool_label
@@ -53,7 +69,8 @@ impl Supervisor {
         reply: Reply<ApprovalDecision>,
     ) {
         self.expire_stopped_questions();
-        if self.unattended.is_some()
+        if reply.is_closed()
+            || self.unattended.is_some()
             || admission.identity().run_id.is_some()
             || admission.identity().chat_id != self.chat_id
             || admission.with_original_stops(|| ()).is_err()
@@ -235,19 +252,24 @@ impl Supervisor {
     }
 
     pub(super) fn expire_stopped_questions(&mut self) {
-        self.expire_questions_where(|admission| admission.with_original_stops(|| ()).is_err());
+        self.expire_questions_where(|admission, reply| {
+            reply.is_closed() || admission.with_original_stops(|| ()).is_err()
+        });
     }
 
     pub(super) fn expire_part_questions(&mut self) {
-        self.expire_questions_where(|_| true);
+        self.expire_questions_where(|_, _| true);
     }
 
-    fn expire_questions_where(&mut self, should_expire: impl Fn(&crate::CallerAdmission) -> bool) {
+    fn expire_questions_where(
+        &mut self,
+        should_expire: impl Fn(&crate::CallerAdmission, &Reply<ApprovalDecision>) -> bool,
+    ) {
         let mut expired = Vec::new();
         self.interactions.retain(|id, live| {
-            if let RequestSource::Part { admission, .. } = &live.from
+            if let RequestSource::Part { admission, reply } = &live.from
                 && live.answering.is_none()
-                && should_expire(admission)
+                && should_expire(admission, reply)
             {
                 expired.push(ChatObservation::InteractionResolved {
                     interaction_id: id.clone(),
@@ -810,6 +832,107 @@ mod shared_limit_tests {
             .unwrap();
         assert!(!persisted);
         let _ = host.quit().await;
+    }
+
+    #[tokio::test]
+    async fn withdrawing_one_connector_question_leaves_the_other_answerable() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
+        let chat = workspace
+            .create_chat(
+                None,
+                ticketd_core::NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: folder.path().display().to_string(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        drop(workspace);
+        let fake = FakeAdapter::codex();
+        let host = crate::ChatHost::new(
+            crate::test_hooks::warm_opener(&path),
+            vec![Arc::new(fake.clone())],
+        )
+        .unwrap();
+        host.continue_after_limit(&chat.id).await.unwrap();
+        timeout(Duration::from_secs(5), fake.wait_for_submissions(1))
+            .await
+            .unwrap();
+        let admission = host
+            .admit_caller(
+                fake.opens()[0].secret,
+                &ticketd_core::app_channel::CallerClaims::default(),
+            )
+            .unwrap();
+        let ask = |question: ConnectorApproval| {
+            let host = host.clone();
+            let admission = admission.clone();
+            tokio::spawn(async move { host.ask_connector_approval(admission, question).await })
+        };
+        let first = approval();
+        let second = approval();
+        let first_id = first.interaction_id();
+        let second_id = second.interaction_id();
+        let mut changed = host.changed();
+        let first = ask(first);
+        let second = ask(second);
+        let interaction_ids = || {
+            host.live_for(&chat.id)
+                .interactions
+                .into_iter()
+                .map(|item| item.interaction_id)
+                .collect::<HashSet<_>>()
+        };
+        timeout(Duration::from_secs(5), async {
+            while interaction_ids() != HashSet::from([first_id.clone(), second_id.clone()]) {
+                changed.changed().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+
+        first.abort();
+        assert!(first.await.unwrap_err().is_cancelled());
+        timeout(Duration::from_secs(5), async {
+            while interaction_ids() != HashSet::from([second_id.clone()]) {
+                changed.changed().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+        assert!(matches!(
+            host.respond(
+                &chat.id,
+                &first_id,
+                InteractionAnswer::Approval(ApprovalDecision::Allow),
+            )
+            .await,
+            Err(HostError::InteractionExpired)
+        ));
+        host.respond(
+            &chat.id,
+            &second_id,
+            InteractionAnswer::Approval(ApprovalDecision::Allow),
+        )
+        .await
+        .unwrap();
+        assert_eq!(second.await.unwrap().unwrap(), ApprovalDecision::Allow);
+        assert!(host.quit().await.is_empty());
+
+        let workspace = Workspace::open(&path).unwrap();
+        let snapshot = workspace.chat_snapshot(&chat.id, 30).unwrap();
+        for (id, state) in [
+            (first_id, ChatInteractionState::Expired),
+            (second_id, ChatInteractionState::Answered),
+        ] {
+            assert!(snapshot.items.iter().any(|item| matches!(
+                item, ChatItem::Interaction(item) if item.id == id && item.state == state
+            )));
+        }
     }
 
     #[tokio::test]

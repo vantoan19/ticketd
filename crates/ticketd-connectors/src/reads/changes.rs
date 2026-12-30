@@ -374,11 +374,24 @@ impl ReadBroker {
             .unwrap_or_else(PoisonError::into_inner);
         let sessions = directory.hosted.entry(id.clone()).or_default().clone();
         let _retiring = sessions.begin_disconnect();
+        let approval_retirement = adapter.folder().map(|folder| {
+            let approval = folder.approved_plugin().approval_id();
+            let (current, lifetime) = directory
+                .plugin_approvals
+                .entry(id.clone())
+                .or_insert_with(|| (approval.clone(), watch::channel(()).0));
+            if *current != approval {
+                *current = approval;
+                *lifetime = watch::channel(()).0;
+            }
+            lifetime.subscribe()
+        });
         let server = Arc::new(RemoteRead {
             adapter,
             workspace: self.open_workspace.clone(),
             changes_recovered,
             sessions,
+            approval_retirement,
         });
         if changes_recovered {
             self.changes
@@ -431,6 +444,7 @@ impl ReadBroker {
             .unwrap_or_else(PoisonError::into_inner);
         for id in removed {
             directory.servers.remove(&id);
+            directory.plugin_approvals.remove(&id);
             if let Some(sessions) = directory.hosted.remove(&id) {
                 drop(sessions.begin_disconnect());
             }
@@ -705,7 +719,11 @@ impl ReadBroker {
                     });
                 }
                 if asked_person {
-                    self.decide(&admission, &approval).await
+                    let retirement = match &lane.server {
+                        ChangeServer::Development(_) => None,
+                        ChangeServer::Remote(server) => server.approval_retirement(),
+                    };
+                    self.decide(&admission, &approval, retirement).await
                 } else {
                     Ok(Some(true))
                 }

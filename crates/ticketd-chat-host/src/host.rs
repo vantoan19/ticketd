@@ -1650,8 +1650,8 @@ impl ChatHost {
         .await
     }
 
-    /// Ask the person in the caller's Chat. Dropping the command's wait does not
-    /// close the question. Only the desktop's existing answer path can answer it.
+    /// Ask the person in the caller's Chat. The owning desktop operation waits
+    /// for the answer and can withdraw its own question by dropping this future.
     pub async fn ask_connector_approval(
         &self,
         admission: crate::CallerAdmission,

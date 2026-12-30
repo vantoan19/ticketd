@@ -1117,6 +1117,9 @@ impl Supervisor {
                     }
                 }
                 () = stopped, if self.interactions.values().any(|request| !request.from.is_harness()) => {},
+                () = questions::wait_for_withdrawn_question(&mut self.interactions) => {
+                    self.expire_stopped_questions();
+                }
                 () = wait_for_retired_cleanup(&mut self.retired_cleanup) => {}
                 () = sleep_until_some(timer), if !self.shutting_down => {
                     if !self.turn_span().in_scope(|| self.on_timer()) {

@@ -16,7 +16,7 @@ pub(super) fn approval_tool_label(setting: &ConnectorToolSetting) -> Option<Stri
         .map(|_| setting.description.clone())
 }
 
-impl ReadBroker {
+impl changes::Changes {
     fn reviewed_inventory(
         &self,
         workspace: &Workspace,
@@ -27,10 +27,26 @@ impl ReadBroker {
             Some(server) => server.policy_tools(workspace)?,
             None => Vec::new(),
         };
-        inventory.extend(self.changes.reviewed_tools(workspace, connector)?);
+        inventory.extend(self.reviewed_tools(workspace, connector)?);
         Ok(inventory)
     }
 
+    /// Directory and Automation listings can omit one unreadable inventory.
+    /// Dispatch still needs a current, valid binding for every call.
+    pub(super) fn listed_inventory(
+        &self,
+        workspace: &Workspace,
+        connector: &str,
+        server: Option<&dyn ReadServer>,
+    ) -> Result<Vec<ReviewedConnectorTool>, Error> {
+        match self.reviewed_inventory(workspace, connector, server) {
+            Err(Error::ConnectorSignIn(ConnectorFailure::Damaged)) => Ok(Vec::new()),
+            result => result,
+        }
+    }
+}
+
+impl ReadBroker {
     /// Remote sign-in and refresh commit reviews together with the inventory.
     /// An observer can only use the review that matches its binding snapshot.
     fn saved_reviews(
@@ -40,14 +56,9 @@ impl ReadBroker {
         server: Option<&dyn ReadServer>,
     ) -> Result<Vec<(ConnectorToolSetting, ReviewedConnectorTool)>, ticketd_core::Error> {
         workspace.read(|workspace| {
-            let inventory = match self.reviewed_inventory(workspace, connector, server) {
-                Err(Error::ConnectorSignIn(ConnectorFailure::Damaged))
-                    if PluginConnectorId::from_hosted_name(connector).is_some() =>
-                {
-                    return Ok(Vec::new());
-                }
-                result => result?,
-            };
+            let inventory = self
+                .changes
+                .listed_inventory(workspace, connector, server)?;
             let mut reviews = Vec::new();
             for shape in inventory {
                 if let Some(setting) = workspace.connector_tool_setting(&shape)? {
@@ -92,7 +103,9 @@ impl ReadBroker {
             return Ok(Vec::new());
         }
         // Development and injected adapters have no persisted sign-in.
-        let inventory = self.reviewed_inventory(workspace, connector, server.as_deref())?;
+        let inventory = self
+            .changes
+            .reviewed_inventory(workspace, connector, server.as_deref())?;
         let settings = workspace.review_connector_tools(connector, &inventory)?;
         Ok(settings.into_iter().zip(inventory).collect())
     }
@@ -152,6 +165,7 @@ impl ReadBroker {
         &self,
         admission: &ReadAdmission,
         approval: &ConnectorApproval,
+        retirement: Option<watch::Receiver<()>>,
     ) -> Result<Option<bool>, ReadError> {
         let Some(capability) = admission.change_approval.as_ref() else {
             return Ok(None);
@@ -163,6 +177,14 @@ impl ReadBroker {
         tokio::select! {
             biased;
             _ = quitting.wait_for(|ended| *ended) => Ok(None),
+            _ = async {
+                match retirement {
+                    Some(mut lifetime) => {
+                        let _ = lifetime.changed().await;
+                    }
+                    None => std::future::pending().await,
+                }
+            } => Ok(None),
             answer = (capability.ask)(approval.clone()) => answer,
         }
     }
