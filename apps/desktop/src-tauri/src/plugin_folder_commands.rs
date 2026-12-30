@@ -539,7 +539,7 @@ pub(crate) async fn refresh_resumed_connector(
 fn program_restart_failure(error: StartError) -> BridgeFailure {
     let code = match &error {
         StartError::Crashed => "extension_crash_limit",
-        StartError::Timeout => "sign_in_timeout",
+        StartError::Timeout => "program_unavailable",
         StartError::NotStarted(_) => {
             return BridgeFailure::coded(
                 "program_unavailable",
@@ -678,6 +678,17 @@ mod tests {
 
         assert_eq!(reported["code"], "program_unavailable");
         assert_eq!(reported["message"], "The plugin program could not start.");
+    }
+
+    #[test]
+    fn program_restart_timeout_reports_local_startup_at_the_bridge() {
+        let reported = serde_json::to_value(program_restart_failure(StartError::Timeout)).unwrap();
+
+        assert_eq!(reported["code"], "program_unavailable");
+        assert_eq!(
+            reported["message"],
+            "The program did not finish starting before the deadline."
+        );
     }
 
     #[test]
