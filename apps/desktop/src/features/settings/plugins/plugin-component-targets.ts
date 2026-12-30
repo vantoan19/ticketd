@@ -33,9 +33,7 @@ export function savedPluginSource(
     (entry) =>
       entry.source.provider === provider &&
       entry.plugin_name === plugin.folder.display_name &&
-      // Source approvals include the folder revision followed by the install generation.
-      entry.plugin_approval_revision?.startsWith(`${plugin.revision}@`) ===
-        true,
+      entry.plugin_approval_revision === plugin.approval_id,
   );
 }
 

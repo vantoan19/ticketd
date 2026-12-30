@@ -200,7 +200,7 @@ const pairedSource: SourceEntry = {
   },
   saved: savedSource,
   plugin_name: directory.folder.display_name,
-  plugin_approval_revision: `${directory.revision}@installation`,
+  plugin_approval_revision: directory.approval_id,
 };
 
 function mockPairedFolder(
@@ -292,6 +292,15 @@ test.each([
       {
         ...pairedSource,
         plugin_approval_revision: "other-revision@installation",
+      },
+    ],
+  ],
+  [
+    "the previous installation of the same revision",
+    [
+      {
+        ...pairedSource,
+        plugin_approval_revision: `${directory.revision}@previous-generation`,
       },
     ],
   ],

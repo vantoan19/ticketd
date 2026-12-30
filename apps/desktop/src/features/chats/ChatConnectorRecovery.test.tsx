@@ -352,6 +352,7 @@ test.each([
           connectors: { "harbor-crm": { id: connectorId, name } },
           origin: "/fixtures/harbor",
           revision: "approved",
+          approval_id: "approved@harbor",
         },
       ]);
     }
