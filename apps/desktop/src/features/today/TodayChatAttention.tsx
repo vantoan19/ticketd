@@ -74,25 +74,36 @@ export function TodayChatAttention({
             {answered + 1} of {requests.length + answered}
           </p>
         )}
-        <TodayRequest
-          request={first}
-          key={first.id}
-          disabled={disabled}
-          shortcutsAfter={shortcutsAfter}
-          onAnswer={(answer, label) =>
-            perform({
-              message: label
-                ? `${chat.title} goes on with “${label}”`
-                : `${chat.title} goes on`,
-              delayed: true,
-              send: async () => {
-                await chats.answer(chat.id, first.id, answer);
-                setAnswered((count) => count + 1);
-              },
-            })
-          }
-        />
-        {open}
+        {first.connector_approval ? (
+          <>
+            <p className="text-sm">{first.title}</p>
+            <Button type="button" size="sm" variant="ghost" onClick={openChat}>
+              Review in Chat
+            </Button>
+          </>
+        ) : (
+          <>
+            <TodayRequest
+              request={first}
+              key={first.id}
+              disabled={disabled}
+              shortcutsAfter={shortcutsAfter}
+              onAnswer={(answer, label) =>
+                perform({
+                  message: label
+                    ? `${chat.title} goes on with “${label}”`
+                    : `${chat.title} goes on`,
+                  delayed: true,
+                  send: async () => {
+                    await chats.answer(chat.id, first.id, answer);
+                    setAnswered((count) => count + 1);
+                  },
+                })
+              }
+            />
+            {open}
+          </>
+        )}
       </>
     );
 

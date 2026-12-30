@@ -4167,6 +4167,89 @@ fn cancellation_during_the_conversation_probe_stops_the_rest_fallback() {
 }
 
 #[test]
+fn github_conversation_reads_overlap_and_keep_input_order() {
+    let gate = Arc::new((Mutex::new(0), std::sync::Condvar::new()));
+    let entered = gate.clone();
+    let api = test_api(move |request| {
+        let endpoint = api_endpoint(request);
+        if endpoint == "graphql" {
+            return ok(json!({"data": {}}));
+        }
+        let (number, list) = endpoint
+            .strip_prefix("repos/o/r/issues/")
+            .unwrap()
+            .split_once('/')
+            .unwrap();
+        let number = number.parse::<usize>().unwrap();
+        assert_ne!(number, 6, "the next window should wait for the caller");
+        let (lock, changed) = &*entered;
+        if list == "comments?per_page=100" {
+            match number {
+                1 => assert_eq!(*lock.lock().unwrap(), 0),
+                2..=5 => {
+                    let mut arrived = lock.lock().unwrap();
+                    *arrived += 1;
+                    changed.notify_all();
+                    let (arrived, _) = changed
+                        .wait_timeout_while(arrived, std::time::Duration::from_secs(5), |count| {
+                            *count < 4
+                        })
+                        .unwrap();
+                    assert_eq!(*arrived, 4, "all four issues should be read together");
+                }
+                _ => unreachable!(),
+            }
+            return ok(json!([]));
+        }
+        assert_eq!(list, "events?per_page=100");
+        if number == 1 {
+            assert_eq!(*lock.lock().unwrap(), 0);
+        }
+        ok(json!([{
+            "id": number,
+            "event": "assigned",
+            "assignee": {"login": "octo"},
+            "created_at": "2026-01-01T00:00:00Z"
+        }]))
+    });
+    let mut engine = Engine::new();
+    engine
+        .register_source(Box::new(GithubSource::using_api(
+            DEFAULT_API_URL.into(),
+            api,
+        )))
+        .unwrap();
+    let references: Vec<_> = (1..=6)
+        .map(|number| ExternalRef {
+            identity: ExternalIdentity {
+                provider: PROVIDER.into(),
+                id: number.to_string(),
+            },
+            locator: format!("o/r#{number}"),
+            partition: "o/r".into(),
+        })
+        .collect();
+    let references: Vec<_> = references.iter().collect();
+    let mut events = Vec::new();
+    engine
+        .conversations(
+            PROVIDER,
+            &config(json!({"repositories": ["o/r"]})),
+            &references,
+            |index, read| {
+                events.push(read.unwrap().events[0].id.clone());
+                if index == 4 {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
+            },
+        )
+        .unwrap();
+    assert_eq!(events, ["1", "2", "3", "4", "5"]);
+}
+
+#[test]
 fn refresh_batches_empty_conversations_and_reads_existing_events_with_their_rest_ids() {
     let api = test_api(|request: &HttpRequest| {
         let body = match api_endpoint(request) {

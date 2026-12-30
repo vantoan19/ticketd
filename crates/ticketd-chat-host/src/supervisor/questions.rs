@@ -117,12 +117,25 @@ impl Supervisor {
                         description: approval.action.clone(),
                         reason: None,
                         options: [
-                            ("allow", "Allow once".into()),
-                            ("always_allow", permanent_connector_option(&approval)),
-                            ("deny", "Decline".into()),
+                            (
+                                "allow",
+                                "Allow once".into(),
+                                crate::ApprovalOptionKind::AllowOnce,
+                            ),
+                            (
+                                "always_allow",
+                                permanent_connector_option(&approval),
+                                crate::ApprovalOptionKind::AllowAlways,
+                            ),
+                            (
+                                "deny",
+                                "Decline".into(),
+                                crate::ApprovalOptionKind::RejectOnce,
+                            ),
                         ]
                         .into_iter()
-                        .map(|(id, label)| crate::ApprovalOption {
+                        .map(|(id, label, kind)| crate::ApprovalOption {
+                            kind: Some(kind),
                             id: id.into(),
                             label,
                             warning: None,

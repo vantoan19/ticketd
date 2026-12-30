@@ -23,8 +23,8 @@ use serde_json::Value;
 
 use super::{
     Asking, Conversations, Facts, FieldPresentation, IssueName, New, PullRequestLink,
-    SignInGuidance, SourceDescription, SourcePresentation, SummaryPart, TargetPresentation,
-    TicketSource, Which,
+    RefreshControl, SignInGuidance, SourceDescription, SourcePresentation, SummaryPart,
+    TargetPresentation, TicketSource, Which,
     contract::{
         CONTRACT_VERSION, Capability, ConnectionCheck, ConnectionInfo, Conversation,
         DerivedConfiguration, DestinationRules, DestinationValidation, DiscoveryPage,
@@ -53,6 +53,8 @@ const OPTION_PAGES: usize = 5;
 const LABEL_REPOSITORIES: usize = 5;
 /// Pages (of 100) read for one issue's comments or events before giving up.
 const CONVERSATION_PAGES: usize = 50;
+const CONVERSATION_BATCH_SIZE: usize = 25;
+const CONVERSATION_WORKERS: usize = 4;
 /// Pages (of 100) read when looking for a publication's issue before giving up.
 const SEARCH_PAGES: usize = 5;
 
@@ -944,7 +946,59 @@ impl GithubSource {
         })
     }
 
-    fn read_conversation(&self, reference: &ExternalRef) -> Result<Conversation, SourceError> {
+    fn conversation_batch<'a>(
+        &'a self,
+        by: Asking<'a>,
+        mut batch: &'a [&'a ExternalRef],
+        empty: Vec<ExternalIdentity>,
+    ) -> Conversations<'a> {
+        let mut pending = Vec::new().into_iter();
+        let mut first_read = true;
+        let check_canceled = move || by.refresh.map_or(Ok(()), RefreshControl::check);
+        Box::new(std::iter::from_fn(move || {
+            if let Some(read) = pending.next() {
+                return Some(check_canceled().and(read));
+            }
+            let (issue, rest) = batch.split_first()?;
+            if let Err(error) = check_canceled() {
+                batch = rest;
+                return Some(Err(error));
+            }
+            if empty.contains(&issue.identity) {
+                batch = rest;
+                return Some(Ok(Conversation::default()));
+            }
+
+            // Stop on source-wide failures from the first real read before
+            // starting additional calls. Successes return in input order.
+            let workers = if first_read || self.api.is_none() {
+                1
+            } else {
+                CONVERSATION_WORKERS
+            };
+            first_read = false;
+            let (window, rest) = batch.split_at(workers.min(batch.len()));
+            batch = rest;
+            let read = |issue: &ExternalRef| {
+                check_canceled()?;
+                if empty.contains(&issue.identity) {
+                    Ok(Conversation::default())
+                } else {
+                    self.workflow(by)?
+                        .read_conversation(issue, by.refresh, window.len() == 1)
+                }
+            };
+            pending = conversation_window(window, read).into_iter();
+            pending.next().map(|read| check_canceled().and(read))
+        }))
+    }
+
+    fn read_conversation(
+        &self,
+        reference: &ExternalRef,
+        refresh: Option<&RefreshControl>,
+        parallel_lists: bool,
+    ) -> Result<Conversation, SourceError> {
         self.check_issue_host(reference)?;
         let (repository, number) = split_locator(&reference.locator)?;
         let subject = format!("issue {}", reference.locator);
@@ -955,10 +1009,10 @@ impl GithubSource {
         );
         let comments_url = format!("{base}/comments?per_page=100");
         let events_url = format!("{base}/events?per_page=100");
-        let (comments_items, events_items) = if self.api.is_some() {
+        let (comments_items, events_items) = if parallel_lists && self.api.is_some() {
             let (comments_result, events_result) = std::thread::scope(|scope| {
-                let events = scope.spawn(|| self.all_pages(&events_url, &subject));
-                let comments = self.all_pages(&comments_url, &subject);
+                let events = scope.spawn(|| self.all_pages(&events_url, &subject, refresh));
+                let comments = self.all_pages(&comments_url, &subject, refresh);
                 let events = events.join().unwrap_or_else(|_| {
                     Err(SourceError::Unavailable(
                         "GitHub events request panicked".into(),
@@ -969,8 +1023,8 @@ impl GithubSource {
             (comments_result?, events_result?)
         } else {
             (
-                self.all_pages(&comments_url, &subject)?,
-                self.all_pages(&events_url, &subject)?,
+                self.all_pages(&comments_url, &subject, refresh)?,
+                self.all_pages(&events_url, &subject, refresh)?,
             )
         };
         let mut conversation = Conversation::default();
@@ -1264,13 +1318,21 @@ impl GithubSource {
     }
 
     /// Every item of a paginated list, following `Link` headers that stay under the API.
-    fn all_pages(&self, first: &str, subject: &str) -> Result<Vec<Value>, SourceError> {
+    fn all_pages(
+        &self,
+        first: &str,
+        subject: &str,
+        refresh: Option<&RefreshControl>,
+    ) -> Result<Vec<Value>, SourceError> {
         let mut items = Vec::new();
         let mut url = Some(first.to_owned());
         for _ in 0..CONVERSATION_PAGES {
             let Some(current) = url.take() else {
                 return Ok(items);
             };
+            if let Some(refresh) = refresh {
+                refresh.check()?;
+            }
             let (page, next) = self.json(&current, subject)?;
             let Value::Array(array) = page else {
                 return Err(SourceError::Protocol("expected a list".into()));
@@ -1539,24 +1601,39 @@ impl TicketSource for GithubSource {
     }
 
     fn conversations<'a>(&'a self, by: Asking<'a>, of: &'a [&'a ExternalRef]) -> Conversations<'a> {
-        const BATCH_SIZE: usize = 25;
-        Box::new(of.chunks(BATCH_SIZE).flat_map(move |batch| {
-            let empty = self
-                .workflow(by)
-                .ok()
-                .and_then(|source| source.probe_empty_conversations(batch))
-                .unwrap_or_default();
-            batch.iter().map(move |issue| {
-                if let Some(refresh) = by.refresh {
-                    refresh.check()?;
-                }
-                if empty.contains(&issue.identity) {
-                    Ok(Conversation::default())
+        let mut batches = of.chunks(CONVERSATION_BATCH_SIZE);
+        let mut first_batch = true;
+        Box::new(
+            std::iter::from_fn(move || {
+                // Let the caller see the first batch before probing ahead.
+                let workers = if first_batch || self.api.is_none() {
+                    1
                 } else {
-                    self.workflow(by)?.read_conversation(issue)
+                    CONVERSATION_WORKERS
+                };
+                first_batch = false;
+                let window: Vec<_> = batches.by_ref().take(workers).collect();
+                if window.is_empty() {
+                    return None;
                 }
+                let read = |batch: &[&ExternalRef]| {
+                    if let Some(refresh) = by.refresh {
+                        refresh.check()?;
+                    }
+                    Ok(self
+                        .workflow(by)
+                        .ok()
+                        .and_then(|source| source.probe_empty_conversations(batch))
+                        .unwrap_or_default())
+                };
+                let probes = conversation_window(&window, read);
+                Some(window.into_iter().zip(probes))
             })
-        }))
+            .flatten()
+            .flat_map(move |(batch, probe)| {
+                self.conversation_batch(by, batch, probe.unwrap_or_default())
+            }),
+        )
     }
 
     fn create(&self, by: Asking<'_>, new: New<'_>) -> Result<ExternalIssue, SourceError> {
@@ -1572,6 +1649,35 @@ impl TicketSource for GithubSource {
     ) -> Result<PublicationCandidates, SourceError> {
         self.workflow(by)?.publication_candidates(lost)
     }
+}
+
+fn conversation_window<T: ?Sized + Sync, R: Send>(
+    window: &[&T],
+    read: impl Fn(&T) -> Result<R, SourceError> + Sync,
+) -> Vec<Result<R, SourceError>> {
+    let [first, rest @ ..] = window else {
+        return Vec::new();
+    };
+    if rest.is_empty() {
+        return vec![read(first)];
+    }
+    std::thread::scope(|scope| {
+        let read = &read;
+        let workers: Vec<_> = rest
+            .iter()
+            .map(|item| scope.spawn(move || read(item)))
+            .collect();
+        let initial = read(first);
+        std::iter::once(initial)
+            .chain(workers.into_iter().map(|worker| {
+                worker.join().unwrap_or_else(|_| {
+                    Err(SourceError::Unavailable(
+                        "GitHub conversation worker stopped".into(),
+                    ))
+                })
+            }))
+            .collect()
+    })
 }
 
 fn configured_account(config: &ConfigValues) -> Option<&str> {

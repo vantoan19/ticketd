@@ -1295,6 +1295,8 @@ impl Supervisor {
             Command::Attach { .. }
             | Command::Stop(_)
             | Command::StopOrdinary(_)
+            | Command::StopInput { .. }
+            | Command::AskConnectorApproval { .. }
             | Command::StopSubAgent { .. }
             | Command::StopBackgroundTask { .. }
             | Command::SendSubAgent { .. }
@@ -5607,7 +5609,7 @@ impl Supervisor {
                 // answer being written is what was chosen.
                 let Some(live) = self.interactions.remove(&interaction_id) else {
                     // The harness can confirm a refusal for a request never admitted.
-                    return;
+                    return true;
                 };
                 let (state, response) = match resolution {
                     InteractionResolution::Answered => {
