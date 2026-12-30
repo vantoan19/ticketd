@@ -178,6 +178,7 @@ struct ProgramAuthorization {
     source_revision: String,
     provider: String,
     approval: Uuid,
+    plugin: crate::plugins::ApprovedPlugin,
 }
 
 impl Authorization {
@@ -282,6 +283,7 @@ impl Workspace {
             provider: provider.into(),
             source_revision: source.revision,
             approval: program.generation,
+            plugin,
         })))
     }
 }
@@ -718,6 +720,14 @@ impl CommandPublication {
                 ));
             }
             std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The exact plugin approval verified when preparing this publication.
+    pub fn plugin_approval(&self) -> Option<&crate::plugins::ApprovedPlugin> {
+        match &self.authority.tool {
+            Authorization::Linear(_) => None,
+            Authorization::Program(tool) => Some(&tool.plugin),
         }
     }
 

@@ -62,6 +62,7 @@ async fn answer(
     let caller = admission.caller();
     let preparation = tokio::task::spawn_blocking({
         let store = store.clone();
+        let broker = broker.clone();
         move || {
             crate::ensure_bundled_sources_installed();
             let engine = registry.engine()?;
@@ -78,11 +79,16 @@ async fn answer(
                     .connector_asker(&caller, step_hint.as_deref())
                     .unwrap_or_else(|_| "An agent in this Chat".into());
             }
-            Ok::<_, Error>((engine, start))
+            let retirement = start
+                .approval
+                .as_ref()
+                .and(start.publication.plugin_approval())
+                .map(|plugin| broker.watch_plugin_approval(&registry.plugins(), plugin));
+            Ok::<_, Error>((engine, start, retirement))
         }
     })
     .await;
-    let (engine, start) = match preparation {
+    let (engine, start, retirement) = match preparation {
         Ok(Ok(prepared)) => prepared,
         Ok(Err(error)) => {
             refuse_automation(&chats, &admission, &error);
@@ -93,14 +99,16 @@ async fn answer(
         }
     };
     if let Some(approval) = start.approval {
-        let answer = match chats.started_host() {
-            Some(host) => Some(
-                host.ask_connector_approval(admission.clone(), approval)
-                    .await,
-            ),
-            None => None,
+        let ask = async {
+            match chats.started_host() {
+                Some(host) => Some(
+                    host.ask_connector_approval(admission.clone(), approval)
+                        .await,
+                ),
+                None => None,
+            }
         };
-        if let Some(failure) = approval_failure(answer) {
+        if let Some(failure) = wait_for_approval(retirement, ask).await {
             if !matches!(
                 tokio::task::spawn_blocking(move || {
                     broker.finish_publication_without_approval(start.publication, failure)
@@ -147,6 +155,25 @@ async fn answer(
             ),
         ),
     }
+}
+
+async fn wait_for_approval(
+    retirement: Option<
+        Result<Option<tokio::sync::watch::Receiver<()>>, ticketd_core::plugins::FolderError>,
+    >,
+    ask: impl std::future::Future<Output = Option<Result<ApprovalDecision, HostError>>>,
+) -> Option<PublicationApprovalFailure> {
+    let answer = match retirement {
+        None => ask.await,
+        Some(Ok(Some(mut retirement))) => tokio::select! {
+            biased;
+            _ = retirement.changed() => return Some(PublicationApprovalFailure::DeclinedOrExpired),
+            answer = ask => answer,
+        },
+        Some(Ok(None)) => return Some(PublicationApprovalFailure::DeclinedOrExpired),
+        Some(Err(_)) => return Some(PublicationApprovalFailure::HostUnavailable),
+    };
+    approval_failure(answer)
 }
 
 fn approval_failure(
@@ -202,6 +229,74 @@ fn failed(reference: &str, error: Error) -> AppReply {
 mod tests {
     #![allow(clippy::unwrap_used)] // Assertions fail the test when the result is missing.
     use super::*;
+
+    #[tokio::test]
+    async fn removing_a_plugin_with_no_registered_tools_expires_its_publication_question() {
+        use std::{fs, time::Duration};
+        use ticketd_core::{Workspace, source::ExtensionRegistry};
+
+        let fixture = tempfile::tempdir().unwrap();
+        let folder = fixture.path().join("source");
+        fs::create_dir(&folder).unwrap();
+        fs::write(
+            folder.join("plugin.json"),
+            r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json","name":"publication-fixture"}"#,
+        )
+        .unwrap();
+        fs::write(
+            folder.join("mcp.json"),
+            r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json","mcpServers":{"fixture":{"type":"streamable-http","url":"https://fixture.example/mcp"}}}"#,
+        )
+        .unwrap();
+        let registry = ExtensionRegistry::new(fixture.path().join("extensions")).plugins();
+        let workspace = Workspace::open(fixture.path().join("workspace.sqlite3")).unwrap();
+        let plugin = registry
+            .add(registry.prepare(&folder).unwrap(), &workspace)
+            .unwrap();
+        let broker = ReadBroker::new(
+            Arc::new(|| unreachable!("no connector registered")),
+            Default::default(),
+        );
+        let mut paused = broker
+            .watch_plugin_approval(&registry, &plugin)
+            .unwrap()
+            .unwrap();
+        broker.pause_plugin_approval(&plugin.folder.name, &plugin.approval_id());
+        assert!(paused.has_changed().unwrap());
+        paused.borrow_and_update();
+
+        // The same approval can accept new questions after a development
+        // pause. The new subscriber must not inherit the old notification.
+        let retirement = broker.watch_plugin_approval(&registry, &plugin);
+        let (shown, waiting) = tokio::sync::oneshot::channel::<()>();
+        let (answer, unanswered) = tokio::sync::oneshot::channel();
+        let question = tokio::spawn(wait_for_approval(Some(retirement), async {
+            let _ = shown.send(());
+            unanswered.await.ok()
+        }));
+        tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+
+        let reviewed = workspace
+            .preview_plugin_removal(&registry, &plugin.folder.name)
+            .unwrap();
+        workspace.remove_plugin(&registry, &reviewed).unwrap();
+        broker.unregister_plugin_connectors(&reviewed.name, &reviewed.approval);
+        let outcome = tokio::time::timeout(Duration::from_secs(5), question)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(outcome.unwrap().code(), "publication_declined");
+        assert!(answer.is_closed());
+        assert!(
+            broker
+                .watch_plugin_approval(&registry, &plugin)
+                .unwrap()
+                .is_none()
+        );
+    }
 
     #[test]
     fn unavailable_approvals_keep_their_reason_without_exposing_storage_details() {

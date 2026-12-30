@@ -1119,7 +1119,11 @@ impl ReadServer for RemoteRead {
     }
 
     fn approval_retirement(&self) -> Option<tokio::sync::watch::Receiver<()>> {
-        self.approval_retirement.clone()
+        let mut retirement = self.approval_retirement.clone()?;
+        // A previous development pause does not cancel a new question after
+        // the approved contents return. A closed lifetime still expires it.
+        retirement.mark_unchanged();
+        Some(retirement)
     }
 
     fn display_name(&self) -> Option<&str> {

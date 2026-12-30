@@ -304,6 +304,15 @@ fn owner(caller: &ReadCaller, generation: String) -> ChangeOwner {
     }
 }
 
+impl Directory {
+    fn approval_lifetime(&mut self, name: &str, approval: &str) -> watch::Receiver<()> {
+        self.plugin_approvals
+            .entry((name.to_owned(), approval.to_owned()))
+            .or_insert_with(|| watch::channel(()).0)
+            .subscribe()
+    }
+}
+
 impl ReadBroker {
     /// Keep publication inside the same shutdown grace period as tool calls.
     pub fn publish_admitted_command(
@@ -375,16 +384,13 @@ impl ReadBroker {
         let sessions = directory.hosted.entry(id.clone()).or_default().clone();
         let _retiring = sessions.begin_disconnect();
         let approval_retirement = adapter.folder().map(|folder| {
-            let approval = folder.approved_plugin().approval_id();
-            let (current, lifetime) = directory
+            let plugin = folder.approved_plugin();
+            let name = &plugin.folder.name;
+            let approval = plugin.approval_id();
+            directory
                 .plugin_approvals
-                .entry(id.clone())
-                .or_insert_with(|| (approval.clone(), watch::channel(()).0));
-            if *current != approval {
-                *current = approval;
-                *lifetime = watch::channel(()).0;
-            }
-            lifetime.subscribe()
+                .retain(|(owner, approved), _| owner != name || approved == &approval);
+            directory.approval_lifetime(name, &approval)
         });
         let server = Arc::new(RemoteRead {
             adapter,
@@ -421,6 +427,38 @@ impl ReadBroker {
             .begin_disconnect()
     }
 
+    /// Subscribe to an exact current approval, even when no tool adapter is registered.
+    pub fn watch_plugin_approval(
+        &self,
+        registry: &ticketd_core::plugins::PluginRegistry,
+        plugin: &ticketd_core::plugins::ApprovedPlugin,
+    ) -> Result<Option<watch::Receiver<()>>, ticketd_core::plugins::FolderError> {
+        let Some(_approval) = registry.approval_lease(plugin)? else {
+            return Ok(None);
+        };
+        Ok(Some(
+            self.directory
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .approval_lifetime(&plugin.folder.name, &plugin.approval_id()),
+        ))
+    }
+
+    /// A development folder can become usable again under the same approval.
+    /// Withdraw existing questions without unregistering the restored adapter.
+    pub fn pause_plugin_approval(&self, plugin: &str, approval: &str) {
+        let directory = self
+            .directory
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(lifetime) = directory
+            .plugin_approvals
+            .get(&(plugin.into(), approval.into()))
+        {
+            lifetime.send_replace(());
+        }
+    }
+
     /// Forget the removed installation without affecting a newer approval of
     /// the same plugin or the lanes of other connectors.
     pub fn unregister_plugin_connectors(&self, plugin: &str, approval: &str) {
@@ -429,6 +467,9 @@ impl ReadBroker {
             .directory
             .write()
             .unwrap_or_else(PoisonError::into_inner);
+        directory
+            .plugin_approvals
+            .remove(&(plugin.into(), approval.into()));
         let removed: Vec<_> = directory
             .servers
             .iter()
@@ -444,7 +485,6 @@ impl ReadBroker {
             .unwrap_or_else(PoisonError::into_inner);
         for id in removed {
             directory.servers.remove(&id);
-            directory.plugin_approvals.remove(&id);
             if let Some(sessions) = directory.hosted.remove(&id) {
                 drop(sessions.begin_disconnect());
             }

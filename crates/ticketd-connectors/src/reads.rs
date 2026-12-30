@@ -543,7 +543,7 @@ struct Directory {
     aliases: HashMap<String, String>,
     hosted: HashMap<String, Arc<remote::sessions::HostedSessions>>,
     // Only the directory owns a sender. Dropping it retires that approval's questions.
-    plugin_approvals: HashMap<String, (String, watch::Sender<()>)>,
+    plugin_approvals: HashMap<(String, String), watch::Sender<()>>,
 }
 
 impl ReadBroker {

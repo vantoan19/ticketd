@@ -505,9 +505,27 @@ impl From<ApprovedPlugin> for InstalledPluginView {
 #[tauri::command]
 fn list_plugin_folders(
     sources: State<'_, SourceRegistry>,
+    broker: State<'_, Arc<ReadBroker>>,
 ) -> Result<Vec<InstalledPluginView>, BridgeFailure> {
-    let plugins = sources.plugins().look().map_err(failure)?;
-    Ok(plugins.into_iter().map(Into::into).collect())
+    Ok(look_at_installed_folders(&sources.plugins(), &broker)?
+        .into_iter()
+        .map(Into::into)
+        .collect())
+}
+
+fn look_at_installed_folders(
+    registry: &PluginRegistry,
+    broker: &ReadBroker,
+) -> Result<Vec<ApprovedPlugin>, BridgeFailure> {
+    let plugins = registry.look().map_err(failure)?;
+    for plugin in &plugins {
+        if plugin.changes_pending && plugin.development && !plugin.removal_pending {
+            broker.pause_plugin_approval(&plugin.folder.name, &plugin.approval_id());
+        } else if plugin.changes_pending || plugin.removal_pending {
+            broker.unregister_plugin_connectors(&plugin.folder.name, &plugin.approval_id());
+        }
+    }
+    Ok(plugins)
 }
 
 #[tauri::command]
@@ -601,11 +619,11 @@ async fn plugin_folder_approve(
         Ok::<_, BridgeFailure>((previous, approved))
     })
     .await??;
-    if approved.changes_pending {
-        return Ok(approved.into());
-    }
     if let Some(previous) = &previous {
         broker.unregister_plugin_connectors(&previous.folder.name, &previous.approval_id());
+    }
+    if approved.changes_pending {
+        return Ok(approved.into());
     }
     let mut pending = Vec::new();
     for entry in &approved.folder.servers {
@@ -861,8 +879,20 @@ fn plugin_folder_remove(
     operations: State<'_, PluginFolderOperations>,
     broker: State<'_, Arc<ReadBroker>>,
 ) -> Result<(), BridgeFailure> {
-    crate::open_workspace()?.remove_plugin(&sources.plugins(), &confirmation)?;
-    broker.unregister_plugin_connectors(&confirmation.name, &confirmation.approval);
+    let registry = sources.plugins();
+    let removal = crate::open_workspace()?.remove_plugin(&registry, &confirmation);
+    let revoked = removal.is_ok()
+        || registry.list().is_ok_and(|plugins| {
+            plugins.iter().any(|plugin| {
+                plugin.removal_pending
+                    && plugin.folder.name == confirmation.name
+                    && plugin.approval_id() == confirmation.approval
+            })
+        });
+    if revoked {
+        broker.unregister_plugin_connectors(&confirmation.name, &confirmation.approval);
+    }
+    removal?;
     let prefix = ConnectorId::plugin_prefix(&confirmation.name);
     operations
         .refreshes
@@ -896,6 +926,54 @@ mod tests {
 
         assert_eq!(reported["code"], "program_unavailable");
         assert_eq!(reported["message"], "The plugin program could not start.");
+    }
+
+    #[tokio::test]
+    async fn listing_an_edited_plugin_retires_its_questions() {
+        use ticketd_core::{Workspace, WorkspaceSession, source::ExtensionRegistry};
+
+        let fixture = tempfile::tempdir().unwrap();
+        let folder = fixture.path().join("source");
+        std::fs::create_dir(&folder).unwrap();
+        let manifest = folder.join("plugin.json");
+        std::fs::write(
+            &manifest,
+            r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json","name":"linked-fixture"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            folder.join("mcp.json"),
+            r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json","mcpServers":{"fixture":{"type":"streamable-http","url":"https://fixture.example/mcp"}}}"#,
+        )
+        .unwrap();
+        let registry = ExtensionRegistry::new(fixture.path().join("extensions")).plugins();
+        let path = fixture.path().join("workspace.sqlite3");
+        let workspace = Workspace::open(&path).unwrap();
+        let plugin = registry
+            .add(registry.prepare(&folder).unwrap(), &workspace)
+            .unwrap();
+        drop(workspace);
+        let session = WorkspaceSession::for_file_with_memory_keys(path).unwrap();
+        let broker = ReadBroker::new(Arc::new(move || session.workspace()), Default::default());
+        let mut question = broker
+            .watch_plugin_approval(&registry, &plugin)
+            .unwrap()
+            .unwrap();
+
+        std::fs::write(
+            manifest,
+            r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json","name":"linked-fixture","displayName":"Edited"}"#,
+        )
+        .unwrap();
+        let shown = look_at_installed_folders(&registry, &broker).unwrap();
+        assert_eq!(shown[0].approval_id(), plugin.approval_id());
+        assert!(shown[0].changes_pending);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_secs(5), question.changed())
+                .await
+                .unwrap()
+                .is_err()
+        );
     }
 
     #[test]
