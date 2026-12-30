@@ -50,6 +50,12 @@ export function anchorGroup(kind: string, ids: readonly string[]) {
 const atBottom = (box: HTMLElement) =>
   box.scrollHeight - box.scrollTop - box.clientHeight <= BOTTOM;
 
+const readingAnchor = (box: HTMLElement, element: Element) => ({
+  element,
+  offset: element.getBoundingClientRect().top - box.getBoundingClientRect().top,
+  key: element.getAttribute("data-anchor") ?? "",
+});
+
 /**
  * Notes the innermost first visible `[data-anchor]`, and returns the last
  * `[data-seen]` item in view when the window has focus. An anchor with a value
@@ -190,7 +196,11 @@ export function useTranscriptScroll(
   const [following, setFollowing] = useState(true);
   const follows = useRef(true);
   const anchor = useRef<Anchor>(null);
-  const holdAnchor = useRef(false);
+  const heldDisclosure = useRef<{
+    trigger: Element;
+    bodyId: string;
+    focusing: boolean;
+  } | null>(null);
   const disclosure = useRef<{
     id: string;
     trigger: Element;
@@ -222,14 +232,14 @@ export function useTranscriptScroll(
     onReadRef.current = onRead;
   });
   const read = (box: HTMLElement, revealed = false) => {
-    const held = holdAnchor.current ? anchor.current : null;
-    const element = held?.element;
-    holdAnchor.current = Boolean(element?.isConnected);
-    if (revealed && held && element?.isConnected) {
-      held.offset =
-        element.getBoundingClientRect().top - box.getBoundingClientRect().top;
+    const element = heldDisclosure.current
+      ? anchor.current?.element
+      : undefined;
+    if (!element?.isConnected) heldDisclosure.current = null;
+    if (revealed && element?.isConnected) {
+      anchor.current = readingAnchor(box, element);
     }
-    const last = note(box, anchor, holdAnchor.current);
+    const last = note(box, anchor, heldDisclosure.current !== null);
     if (last && last !== told.current) {
       told.current = last;
       onReadRef.current(last);
@@ -247,7 +257,7 @@ export function useTranscriptScroll(
     const saved = positions.get(chatId);
     const line = marker.current;
     anchor.current = null;
-    holdAnchor.current = false;
+    heldDisclosure.current = null;
     if (line) {
       const lineTop =
         line.getBoundingClientRect().top -
@@ -316,6 +326,29 @@ export function useTranscriptScroll(
       pressed.current = false;
       mark();
     };
+    let focusFrame: number | undefined;
+    const focusInspected = ({ target }: FocusEvent) => {
+      const held = heldDisclosure.current;
+      if (!held || !(target instanceof Element)) return;
+      const body = document.getElementById(held.bodyId);
+      if (target !== held.trigger && !body?.contains(target)) return;
+      const capture = () => {
+        anchor.current = readingAnchor(box, target);
+        lastTop.current = box.scrollTop;
+        remember(chatId, false, box, anchor.current);
+      };
+      // Native focus can scroll the body into view after focusin has fired.
+      capture();
+      held.focusing = true;
+      if (focusFrame !== undefined) cancelAnimationFrame(focusFrame);
+      focusFrame = requestAnimationFrame(() => {
+        focusFrame = undefined;
+        if (heldDisclosure.current !== held) return;
+        held.focusing = false;
+        if (document.activeElement === target) capture();
+      });
+    };
+    box.addEventListener("focusin", focusInspected);
     box.addEventListener("wheel", wheel, { passive: true });
     box.addEventListener("touchmove", mark, { passive: true });
     box.addEventListener("keydown", mark);
@@ -324,6 +357,8 @@ export function useTranscriptScroll(
     window.addEventListener("pointercancel", release);
     return () => {
       detachQuietScroll();
+      if (focusFrame !== undefined) cancelAnimationFrame(focusFrame);
+      box.removeEventListener("focusin", focusInspected);
       box.removeEventListener("wheel", wheel);
       box.removeEventListener("touchmove", mark);
       box.removeEventListener("keydown", mark);
@@ -419,11 +454,12 @@ export function useTranscriptScroll(
     const up = top < lastTop.current - 1 && !grew;
     const down = top > lastTop.current + 1;
     lastTop.current = top;
-    if ((up || down) && theirs()) holdAnchor.current = false;
+    const deliberate = !heldDisclosure.current?.focusing && theirs();
+    if ((up || down) && deliberate) heldDisclosure.current = null;
     // Following stops only when the reader moves up; it resumes at the bottom.
     if (follows.current) {
-      if (up && theirs()) setFollows(false);
-    } else if (down && theirs() && atBottom(box)) setFollows(true);
+      if (up && deliberate) setFollows(false);
+    } else if (down && deliberate && atBottom(box)) setFollows(true);
     if (follows.current && !atBottom(box)) {
       box.scrollTop = box.scrollHeight;
       lastTop.current = box.scrollTop;
@@ -434,7 +470,7 @@ export function useTranscriptScroll(
 
   const follow = () => {
     const box = root.current;
-    holdAnchor.current = false;
+    heldDisclosure.current = null;
     awaitingHistoryLayout.current = false;
     disclosure.current = null;
     setFollows(true);
@@ -449,7 +485,7 @@ export function useTranscriptScroll(
   const jump = useSteady((element: HTMLElement, rect?: DOMRect) => {
     const box = root.current;
     if (!box?.contains(element)) return;
-    holdAnchor.current = false;
+    heldDisclosure.current = null;
     awaitingHistoryLayout.current = false;
     disclosure.current = null;
     const target = rect?.height ? rect : element.getBoundingClientRect();
@@ -481,14 +517,10 @@ export function useTranscriptScroll(
     if (follows.current) return;
     // A settled summary can enter above the disclosure without moving the first visible row.
     // Keep the inspected row until the reader moves the transcript or jumps to another place.
-    holdAnchor.current = openedId !== undefined;
-    const offset =
-      element.getBoundingClientRect().top - box.getBoundingClientRect().top;
-    anchor.current = {
-      element,
-      offset,
-      key: element.getAttribute("data-anchor") ?? "",
-    };
+    heldDisclosure.current = openedId
+      ? { trigger: element, bodyId: openedId, focusing: false }
+      : null;
+    anchor.current = readingAnchor(box, element);
     remember(chatId, false, box, anchor.current);
   });
   // Every row reads this: one value for good, so a change to the Chat redraws only its own rows.
