@@ -1,6 +1,7 @@
 import {
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
   type RefObject,
@@ -85,6 +86,8 @@ export function PluginFolderDialog({
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [busy, setBusy] = useState(false);
   const [reviewAgain, setReviewAgain] = useState(false);
+  const chooser = useRef<HTMLButtonElement>(null);
+  const canceledChooser = useRef<HTMLButtonElement | null>(null);
   const busyRef = useRef(false);
   const mounted = useRef(false);
   const staged = useRef<PluginFolderPreview | null>(null);
@@ -106,6 +109,23 @@ export function PluginFolderDialog({
     };
   }, [request]);
 
+  useLayoutEffect(() => {
+    if (busy) return;
+    const button = canceledChooser.current;
+    canceledChooser.current = null;
+    if (!open || !button?.isConnected || chooser.current !== button) return;
+
+    // Wait until the chooser is enabled. A newer focus target takes precedence.
+    const active = document.activeElement;
+    if (
+      active === document.body ||
+      active === document.documentElement ||
+      active === button.closest('[role="dialog"]')
+    ) {
+      button.focus({ preventScroll: true });
+    }
+  }, [busy, open]);
+
   async function run(action: string, perform: () => Promise<void>) {
     if (busyRef.current) return;
     busyRef.current = true;
@@ -123,9 +143,14 @@ export function PluginFolderDialog({
 
   async function prepare(next: Request) {
     await run("read the plugin folder", async () => {
+      const button = chooser.current;
       const path =
         "folder" in next ? next.folder : await pluginFoldersClient.choose();
-      if (!path || !mounted.current) return;
+      if (!mounted.current) return;
+      if (!path) {
+        if ("choice" in next) canceledChooser.current = button;
+        return;
+      }
       const previous = staged.current;
       if (previous) {
         await pluginFoldersClient.cancel(previous.id);
@@ -206,6 +231,7 @@ export function PluginFolderDialog({
       footerLeading={
         folder && (
           <Button
+            ref={chooser}
             type="button"
             variant="ghost"
             size="sm"
@@ -234,6 +260,7 @@ export function PluginFolderDialog({
           <PluginFolderDrop
             enabled={open}
             busy={busy}
+            opener={chooser}
             onChoose={chooseAnother}
             onDrop={(paths) => {
               const path = paths[0];

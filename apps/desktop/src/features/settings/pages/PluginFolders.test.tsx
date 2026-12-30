@@ -22,6 +22,7 @@ import { PluginsPage } from "./PluginsPage";
 import type { ReactElement } from "react";
 import type { SourceEntry } from "@/lib/api/sources";
 import { WorkspaceReads } from "@/lib/workspace-reads";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { TestReads } from "@/lib/workspace-reads/testing";
 
 function render(view: ReactElement) {
@@ -316,6 +317,65 @@ test.each([
         .mocked(invoke)
         .mock.calls.every(([command]) => command.startsWith("list_")),
     ).toBe(true);
+  },
+);
+
+test.each([false, true])(
+  "canceling a folder picker restores focus with an existing review: %s",
+  async (withReview) => {
+    const user = userEvent.setup();
+    const picker = deferred<string | null>();
+    if (withReview) vi.mocked(open).mockResolvedValueOnce(origin);
+    vi.mocked(open).mockReturnValueOnce(picker.promise);
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      switch (command) {
+        case "list_plugin_connectors":
+        case "list_plugin_folders":
+          return [];
+        case "plugin_folder_prepare":
+          return { ...directory, id: "preview-one" };
+        case "plugin_folder_cancel":
+          return undefined;
+        default:
+          throw new Error(command);
+      }
+    });
+
+    render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+    const opener = await screen.findByRole("button", {
+      name: "Choose folder…",
+    });
+    opener.focus();
+    await user.keyboard("{Enter}");
+
+    const dialog = await screen.findByRole("dialog", {
+      name: withReview ? "Add Harbor?" : "Add a plugin",
+    });
+    const chooser = within(dialog).getByRole("button", {
+      name: withReview ? "Choose another…" : "Choose folder…",
+    });
+    if (withReview) {
+      chooser.focus();
+      await user.keyboard("{Enter}");
+    }
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(withReview ? 2 : 1));
+
+    // The native picker can leave the web view on a non-actionable target.
+    dialog.focus();
+    await act(async () => picker.resolve(null));
+
+    expect(document.activeElement).toBe(chooser);
+    if (withReview) {
+      expect(within(dialog).getByText(/Harbor Software/)).toBeTruthy();
+    }
+    expect(invoke).not.toHaveBeenCalledWith(
+      "plugin_folder_cancel",
+      expect.anything(),
+    );
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(opener));
   },
 );
 
