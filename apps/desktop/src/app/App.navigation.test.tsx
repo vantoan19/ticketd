@@ -2197,12 +2197,17 @@ test("narrow windows: a linked ticket opens in the Chat inspector and closing it
   expect(toChats.textContent).toBe("Chats");
   const composer = screen.getByRole("textbox", { name: /^Message/ });
   fireEvent.change(composer, { target: { value: "Keep this draft" } });
-  const linked = await screen.findByRole("group", { name: "Linked records" });
-  const opener = within(linked).getByRole("button", {
+  const chat = within(
+    await screen.findByRole("region", {
+      name: "Alert on-call when logins spike",
+    }),
+  );
+  const opener = chat.getByRole("button", {
     name: "Open T-KQ1 First",
+    pressed: false,
   });
   act(() => opener.focus());
-  fireEvent.click(opener);
+  await userEvent.setup().keyboard("{Enter}");
 
   const tabs = await screen.findByRole("tablist", {
     name: "Tabs",
@@ -2231,6 +2236,7 @@ test("narrow windows: a linked ticket opens in the Chat inspector and closing it
   expect(screen.getByRole("button", { name: "Back to Chats" })).toBe(toChats);
   expect(screen.getByRole("textbox", { name: /^Message/ })).toBe(composer);
   expect(composer).toHaveProperty("value", "Keep this draft");
+  await waitFor(() => expect(document.activeElement).toBe(opener));
 });
 
 test("narrow windows: a Chat opened from the Inbox names the Inbox, and the navigation button counts what needs you there", async () => {

@@ -175,7 +175,7 @@ export function ChatMoreMenu({
           ref={triggerRef}
           label={label}
           data-chat-actions={!rowAction ? "" : undefined}
-          size={rowAction ? "icon-row-action" : "icon-sm"}
+          size={rowAction ? "icon-row-action" : "icon-compact"}
         >
           <DesktopIcon name="Ellipsis" />
         </IconButton>
@@ -296,7 +296,7 @@ export function ChatPaneMenu({
           ref={triggerRef}
           label={label}
           data-chat-actions=""
-          size="icon-sm"
+          size="icon-compact"
         >
           <DesktopIcon name="Ellipsis" />
         </IconButton>

@@ -23,7 +23,7 @@ export function AgentAuthor({
   const profile = useAgentProfile(agent);
   return (
     <div className="agent-author">
-      <AgentFace agent={profile} />
+      <AgentFace agent={profile} size={20} />
       <Tooltip content={profile.name} overflowOnly>
         <strong>{profile.name}</strong>
       </Tooltip>

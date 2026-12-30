@@ -400,40 +400,64 @@ function splitCommandSegments(command: string): string[] {
   return segments;
 }
 
-function findGitCommitSegment(command: string): string[] | null {
-  for (const raw of splitCommandSegments(command)) {
-    const tokens = tokenizeShellArgs(raw);
-    let idx = 0;
-    while (idx < tokens.length) {
-      const tok = tokens[idx];
-      if (!tok || !/^[A-Za-z_][A-Za-z0-9_]*=/.test(tok)) break;
-      idx += 1;
-    }
-    if (tokens[idx] === "sudo") idx += 1;
-    const bin = tokens[idx];
-    if (
-      !bin ||
-      (bin !== "git" && !bin.endsWith("/git") && !bin.endsWith("\\git"))
-    ) {
+function parseGitCommand(segment: string) {
+  const tokens = tokenizeShellArgs(segment);
+  let index = 0;
+  while (
+    /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[index] ?? "") ||
+    tokens[index] === "sudo" ||
+    tokens[index] === "env" ||
+    tokens[index] === "command"
+  ) {
+    index += 1;
+  }
+  const binary = tokens[index];
+  if (
+    !binary ||
+    (binary !== "git" && !binary.endsWith("/git") && !binary.endsWith("\\git"))
+  ) {
+    return null;
+  }
+
+  const args = tokens.slice(index + 1);
+  for (let actionIndex = 0; actionIndex < args.length; actionIndex += 1) {
+    const action = args[actionIndex];
+    if (!action) continue;
+    if (VALUE_GIT_FLAGS.has(action)) {
+      actionIndex += 1;
       continue;
     }
-    const rest = tokens.slice(idx + 1);
-    if (rest.includes("--dry-run")) continue;
-
-    for (let i = 0; i < rest.length; i += 1) {
-      const tok = rest[i];
-      if (!tok) continue;
-      if (VALUE_GIT_FLAGS.has(tok)) {
-        i += 1;
-        continue;
-      }
-      if (tok.startsWith("-")) continue;
-      if (tok === "commit") return rest.slice(i + 1);
-      break;
-    }
+    if (action.startsWith("-")) continue;
+    return {
+      action,
+      args: args.slice(actionIndex + 1),
+      direct: index === 0 && actionIndex === 0,
+    };
   }
   return null;
 }
+
+function findGitCommitSegment(command: string) {
+  const segments = splitCommandSegments(command);
+  for (const [segmentIndex, raw] of segments.entries()) {
+    const git = parseGitCommand(raw);
+    if (git?.action !== "commit" || git.args.includes("--dry-run")) continue;
+    // These are the only prefixes whose working tree we can tie to the Step folder.
+    const inStepFolder =
+      git.direct &&
+      segmentIndex === segments.length - 1 &&
+      segments
+        .slice(0, segmentIndex)
+        .every((part) => /^\s*git (?:add|diff|status)\b/.test(part));
+    return { args: git.args, inStepFolder };
+  }
+  return null;
+}
+
+// Keep attribution through common, direct read-only queries. Even a Git
+// command that leaves HEAD alone can replace the files used by the next check.
+const READ_ONLY_GIT_QUERY =
+  /^git\s+(?:status(?:\s+(?:-sb?|-bs|--short|--branch|--porcelain(?:=v[12])?))*|diff\s+--(?:stat|name-only)|rev-parse\s+HEAD)$/;
 
 function extractBodyFromCommitArgs(args: string[]): string | null {
   const messages: string[] = [];
@@ -466,28 +490,140 @@ function extractBodyFromCommitArgs(args: string[]): string | null {
   return body || null;
 }
 
-function summarizeCheckCommand(raw: string): string {
-  const firstLine = raw.trim().split(/\r?\n/, 1)[0] ?? "";
-  const tokens = tokenizeShellArgs(firstLine);
-  const first = tokens[0] ?? "";
-  if (first === "./scripts/check" || first.endsWith("/scripts/check")) {
-    const sub = tokens[1];
-    return sub ? `check ${sub}` : "check";
-  }
+const CHECK_NAME = /^(?:test|lint|typecheck|type-check|build)(?:[:-][\w:-]+)?$/;
+const CHECK_TOOLS = new Set(["eslint", "jest", "pytest", "tsc"]);
+const REPOSITORY_CHECK_MODES = new Set([
+  "all",
+  "fast",
+  "slow",
+  "clippy",
+  "rust",
+  "ui",
+]);
+const NON_CHECK_ARGUMENTS = new Set([
+  "-h",
+  "--help",
+  "-v",
+  "--version",
+  "--if-present",
+  "--dry-run",
+  "--dry",
+  "--fix",
+  "--write",
+  "--updateSnapshot",
+  "--update-snapshots",
+  "-u",
+  "--clean",
+  "--showConfig",
+  "--show-config",
+  "--print-config",
+  "--init",
+  "--env-info",
+  "--listFilesOnly",
+  "--fixtures",
+  "--funcargs",
+  "--fixtures-per-test",
+  "--markers",
+  "--listTests",
+  "--list-tests",
+  "--list",
+  "--collect-only",
+  "--co",
+  "--no-run",
+  "--passWithNoTests",
+  "--pass-with-no-tests",
+]);
+const DIRECTORY_ARGUMENTS = new Set([
+  "-C",
+  "--cwd",
+  "--dir",
+  "--prefix",
+  "--root",
+  "--rootdir",
+  "--root-dir",
+  "--rootDir",
+  "--manifest-path",
+  "--project",
+  "-p",
+]);
+
+/** Attribute direct checks whose status and working folder are known. */
+function checkCommandLabel(command: string): string | null {
+  if (/[|;&\r\n`$<>]/.test(command)) return null;
+  const args = tokenizeShellArgs(command);
   if (
-    tokens.length >= 2 &&
-    (first === "cargo" || first === "npm" || first === "pnpm")
-  ) {
-    return `${first} ${tokens[1]}`;
+    args.some((arg) => {
+      const flag = arg.split("=", 1)[0] ?? "";
+      return (
+        NON_CHECK_ARGUMENTS.has(flag) ||
+        (DIRECTORY_ARGUMENTS.has(flag) &&
+          !(flag === "-p" && args[0] === "cargo")) ||
+        /^-C.+/.test(flag)
+      );
+    })
+  )
+    return null;
+  const [program, action, script] = args;
+  const tool = program?.replace(/^\.\/node_modules\/\.bin\//, "");
+  if (!tool) return null;
+  if (tool === "./scripts/check" || tool === "scripts/check") {
+    if (args.includes("plan")) return null;
+    const mode = args.find(
+      (arg, index) => index > 0 && REPOSITORY_CHECK_MODES.has(arg),
+    );
+    return mode ? `check ${mode}` : "check";
   }
-  return tokens.slice(0, 2).join(" ") || "Check";
+  if (CHECK_TOOLS.has(tool)) return tool;
+  if (tool === "vitest" && action === "run") return "vitest";
+  if (tool === "nextest" && action === "run") return "nextest run";
+  if (tool === "cargo" && action === "nextest" && script === "run")
+    return "cargo nextest run";
+  if (tool === "cargo" && action === "check") return "cargo check";
+  if (!["cargo", "npm", "pnpm", "yarn", "bun"].includes(tool)) return null;
+  if (action === "run" && script && CHECK_NAME.test(script))
+    return `${tool} run ${script}`;
+  return action && CHECK_NAME.test(action) ? `${tool} ${action}` : null;
 }
 
-function isCheckCandidateCommand(command: string): boolean {
-  const trimmed = command.trim();
-  if (!trimmed) return false;
-  if (findGitCommitSegment(trimmed)) return false;
-  return !/^\s*git\s+(?:status|add|diff|log|show|branch)\b/.test(trimmed);
+function checkForCommit(rows: Turn["rows"], folder: string | null | undefined) {
+  const checks = new Map<string, TurnGitCommitCheck>();
+  for (const row of rows) {
+    if (row.kind !== "step") continue;
+    const { step } = row;
+    if (step.state === "declined") continue;
+    if (step.kind === "read" || step.kind === "search" || step.kind === "web")
+      continue;
+    if (step.kind !== "run") break;
+    const command = (step.command ?? step.target).trim();
+    if (READ_ONLY_GIT_QUERY.test(command)) continue;
+    const label = checkCommandLabel(command);
+    // An unrecognized action leaves us with no evidence that the next check
+    // would still run against the committed files. Keep checks seen before it.
+    if (!label) break;
+    if ((step.folder ?? null) !== (folder ?? null)) continue;
+    const { state, exit_code: exitCode } = step;
+    const status =
+      state === "running"
+        ? "running"
+        : state === "failed" || (exitCode != null && exitCode !== 0)
+          ? "failed"
+          : state === "done" || exitCode === 0
+            ? "passed"
+            : null;
+    if (!status) continue;
+    checks.delete(command);
+    checks.set(command, {
+      status,
+      label: `${label} · ${step.result?.trim() || status}`,
+    });
+  }
+  const newestFirst = [...checks.values()].reverse();
+  return (
+    newestFirst.find((check) => check.status === "failed") ??
+    newestFirst.find((check) => check.status === "running") ??
+    newestFirst[0] ??
+    null
+  );
 }
 
 function findTurnDiffTarget(turn: Turn) {
@@ -540,38 +676,17 @@ export function extractTurnGitCommits(turn: Turn): TurnGitCommit[] {
     }
 
     const command = step.command ?? step.target;
-    const commitArgs = findGitCommitSegment(command);
-    if (!commitArgs) continue;
+    const commit = findGitCommitSegment(command);
+    if (!commit) continue;
 
     const output = step.output ?? "";
     const headers = [...output.matchAll(COMMIT_HEADER_RE)];
     if (headers.length === 0) continue;
 
-    let check: TurnGitCommitCheck | null = null;
-    for (let nextIdx = turn.rows.length - 1; nextIdx > rowIndex; nextIdx -= 1) {
-      const later = turn.rows[nextIdx];
-      if (!later || later.kind !== "step" || later.step.kind !== "run")
-        continue;
-      const laterCmd = later.step.command ?? later.step.target;
-      if (!isCheckCandidateCommand(laterCmd)) continue;
-      const cmdLabel = summarizeCheckCommand(laterCmd);
-      const laterState = later.step.state ?? "done";
-      if (laterState === "running") {
-        check = { status: "running", label: `${cmdLabel} · running` };
-      } else if (
-        laterState === "failed" ||
-        (later.step.exit_code != null && later.step.exit_code !== 0)
-      ) {
-        const resultText = later.step.result?.trim() || "failed";
-        check = { status: "failed", label: `${cmdLabel} · ${resultText}` };
-      } else if (laterState === "done") {
-        const resultText = later.step.result?.trim() || "passed";
-        check = { status: "passed", label: `${cmdLabel} · ${resultText}` };
-      }
-      break;
-    }
-
-    const body = extractBodyFromCommitArgs(commitArgs);
+    const check = commit.inStepFolder
+      ? checkForCommit(turn.rows.slice(rowIndex + 1), step.folder)
+      : null;
+    const body = extractBodyFromCommitArgs(commit.args);
 
     for (let h = 0; h < headers.length; h += 1) {
       const match = headers[h];
@@ -596,17 +711,6 @@ export function extractTurnGitCommits(turn: Turn): TurnGitCommit[] {
         filesChanged = Number(numMatch[1]);
         added = Number(numMatch[2] ?? 0);
         removed = Number(numMatch[3] ?? 0);
-      } else if (turn.files?.files.length) {
-        const confirmed = turn.files.files.filter((file) => file.confirmed);
-        filesChanged = turn.files.files.length;
-        added = confirmed.reduce(
-          (sum, file) => sum + (file.added_lines ?? 0),
-          0,
-        );
-        removed = confirmed.reduce(
-          (sum, file) => sum + (file.removed_lines ?? 0),
-          0,
-        );
       }
 
       commits.push({

@@ -234,9 +234,13 @@ const chats: MockChat[] = [
         ],
         reason: "May I read the linked Project so I can follow its notes?",
         options: [
-          { id: "once", label: "Allow once" },
-          { id: "session", label: "Allow for this session" },
-          { id: "deny", label: "Deny" },
+          { id: "once", label: "Allow once", approval_scope: "allow_once" },
+          {
+            id: "session",
+            label: "Allow for this session",
+            approval_scope: "allow_for_session",
+          },
+          { id: "deny", label: "Deny", approval_scope: "deny_once" },
         ],
         free_text: false,
         state: "pending",

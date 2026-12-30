@@ -12,6 +12,7 @@ export function FullAccessConfirm({
   to,
   harness,
   before,
+  remember,
   onBack,
   onClose,
   onAllow,
@@ -20,14 +21,16 @@ export function FullAccessConfirm({
   /** Who gets it: the Chat's Agent, or its harness. */
   to: string;
   harness: string;
-  /** New Chat, which also keeps the choice for the next one. */
+  /** Applies from the first message of a new Chat. */
   before: boolean;
+  /** New Chat also keeps the choice for the next one. */
+  remember: boolean;
   onBack: () => void;
   onClose: () => void;
   onAllow: () => void;
 } & Pick<
   ComponentProps<typeof PopoverContent>,
-  "sideOffset" | "onCloseAutoFocus"
+  "side" | "sideOffset" | "onCloseAutoFocus"
 >) {
   const title = useId();
   const words = useId();
@@ -66,7 +69,7 @@ export function FullAccessConfirm({
             </p>
             <p className="chat-full-access-scope">
               {before
-                ? `This applies to ${to} from the first message. New Chat keeps this choice until you change it.`
+                ? `This applies to ${to} in this Chat from the first message.${remember ? " New Chat keeps this choice until you change it." : ""}`
                 : `This applies to ${to} in this Chat from the next message.`}
             </p>
           </div>

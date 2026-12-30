@@ -7,11 +7,11 @@ import { useLayoutEffect, useRef, useState } from "react";
 export function RowTitle({
   title,
   query,
-  harness,
+  identityName,
 }: {
   title: string;
   query: string;
-  harness: string;
+  identityName: string;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
   const mark = useRef<HTMLElement>(null);
@@ -53,7 +53,7 @@ export function RowTitle({
           {title.slice(at + query.length)}
         </span>
       )}
-      <span className="sr-only">, {harness},</span>
+      <span className="sr-only">, {identityName},</span>
     </span>
   );
 }

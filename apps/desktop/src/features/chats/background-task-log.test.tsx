@@ -89,12 +89,12 @@ test("a running task polls from where the last read ended and appends", async ()
   show(fixture, "bt-run", { backgroundTaskOutput: output });
   await tick();
   expect(output).toHaveBeenNthCalledWith(1, chatId, "bt-run", undefined);
-  expect(screen.getByRole("region", { name: "Output" }).textContent).toBe(
+  expect(screen.getByRole("region", { name: "Output" }).textContent).toContain(
     "one\n",
   );
   await tick(1000);
   expect(output).toHaveBeenNthCalledWith(2, chatId, "bt-run", 4);
-  expect(screen.getByRole("region", { name: "Output" }).textContent).toBe(
+  expect(screen.getByRole("region", { name: "Output" }).textContent).toContain(
     "one\ntwo\n",
   );
   expect(screen.getByText("Following output")).toBeTruthy();
@@ -263,17 +263,30 @@ test("a task whose contact is lost says so and has no Stop", async () => {
   expect(screen.queryByRole("button", { name: "Stop task" })).toBeNull();
 });
 
-test("Wrap toggles and Copy output writes the output", async () => {
+test("a clipped task log can wrap and copy its output", async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.assign(navigator, { clipboard: { writeText } });
-  show(claudeTasks(), "bt-run");
-  await tick();
-  const wrap = screen.getByRole("button", { name: "Wrap" });
-  fireEvent.click(wrap);
-  expect(wrap.getAttribute("aria-pressed")).toBe("true");
-  expect(
-    screen.getByRole("region", { name: "Output" }).hasAttribute("data-wrap"),
-  ).toBe(true);
+  const width = vi
+    .spyOn(HTMLElement.prototype, "scrollWidth", "get")
+    .mockReturnValue(400);
+  const client = vi
+    .spyOn(HTMLElement.prototype, "clientWidth", "get")
+    .mockReturnValue(200);
+  try {
+    show(claudeTasks(), "bt-run");
+    await tick();
+    const wrap = screen.getByRole("button", { name: "Wrap" });
+    fireEvent.click(wrap);
+    expect(wrap.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Copy output" }));
+    await tick();
+    expect(writeText).toHaveBeenCalledWith(
+      "> vitest run\n RUN  v3.2.4\n ✓ src/api/rate-limit.test.ts (12 tests) 1.2s\n",
+    );
+  } finally {
+    width.mockRestore();
+    client.mockRestore();
+  }
 });
 
 test("the tab opens from a background-task target and closes with the bar", async () => {

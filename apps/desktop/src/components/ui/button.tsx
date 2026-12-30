@@ -29,6 +29,7 @@ const buttonVariants = cva(
         compact: "h-7 gap-1.5 px-2.5 [&_svg]:size-3.5",
         // The Agent and discussion screens' controls: 28px with a 16px icon.
         control: "h-7 gap-2 px-2",
+        suggestion: "ui-button-suggestion",
         "compact-caption":
           "ui-button-compact-caption h-7 gap-1.5 px-2.5 [&_svg]:size-3.5",
         quiet: "ui-button-quiet px-2 [&_svg]:size-3.5",

@@ -127,9 +127,6 @@ div.chat-file-main .chat-file-path {
 .chat-pane .chat-col {
   background: var(--surface);
 }
-.chat-pane .chat-you {
-  border-radius: var(--radius-panel);
-}
 .chat-pane .chat-you :not(pre) > code.inline-code,
 .chat-pane .chat-you code.inline-code {
   font-family: var(--font-mono);
@@ -151,12 +148,15 @@ div.chat-file-main .chat-file-path {
   font-size: var(--text-body);
   line-height: var(--text-body-line);
 }
-.chat-pane .chat-steps,
-.chat-pane .chat-fold {
+.chat-pane .chat-steps {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   font-weight: 400;
   color: var(--muted-foreground);
+}
+.chat-pane .chat-steps[data-running] {
+  font-size: var(--text-conversation);
+  line-height: var(--text-conversation-line);
 }
 .chat-pane .chat-warnings {
   font-size: var(--text-caption);
@@ -177,7 +177,7 @@ button.chat-files-summary.chat-steps:hover {
   color: var(--foreground);
 }
 .step-detail-box {
-  border-radius: var(--radius-card);
+  border-radius: var(--radius);
   background: var(--surface);
   box-shadow: var(--shadow-border-base);
 }
@@ -195,13 +195,11 @@ button.chat-files-summary.chat-steps:hover {
   outline-offset: 2px;
 }
 .step-detail-head {
-  border-bottom: 1px solid var(--group-hairline);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   color: var(--muted-foreground);
 }
 .step-detail-path {
-  font-family: var(--font-mono);
   color: var(--foreground);
 }
 .web-source-pill {

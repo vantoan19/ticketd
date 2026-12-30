@@ -76,3 +76,88 @@ it(
     );
   },
 );
+
+it(
+  "shows wider grants behind the arrow and preserves the retry choice",
+  { timeout: 30000 },
+  async () => {
+    const user = userEvent.setup();
+    const { WaitingForInput } = composeStories(chats);
+    render(
+      <MotionProvider>
+        <TooltipProvider>
+          <WaitingForInput example="split approval" answerMode="fail once" />
+        </TooltipProvider>
+      </MotionProvider>,
+    );
+    const scope = screen.getByRole("group", {
+      name: /Codex requests approval/,
+    });
+    expect(within(scope).queryByText("Allow for this session")).toBeNull();
+    await user.keyboard("2");
+    expect(await screen.findByText("Pick again to retry.")).toBeDefined();
+
+    within(scope).getByRole("button", { name: "More ways to allow" }).focus();
+    await user.keyboard("{Enter}");
+    await user.click(
+      screen.getByRole("menuitem", { name: "Allow for this session" }),
+    );
+    expect(
+      await screen.findByText("You chose Allow for this session."),
+    ).toBeDefined();
+  },
+);
+
+it(
+  "keeps edited answers between questions and through a failed submission",
+  { timeout: 30000 },
+  async () => {
+    const user = userEvent.setup();
+    const { WaitingForInput } = composeStories(chats);
+    render(
+      <MotionProvider>
+        <TooltipProvider>
+          <WaitingForInput
+            example="multiple questions"
+            answerMode="fail once"
+          />
+        </TooltipProvider>
+      </MotionProvider>,
+    );
+    await user.keyboard("1{Enter}");
+    expect(
+      screen.getByRole("heading", {
+        name: "Which changes should the notes cover?",
+      }),
+    ).toBeDefined();
+    expect(screen.getByText("Choose any that apply.")).toBeDefined();
+    await user.keyboard("1{ArrowDown} ");
+    const field = screen.getByRole("textbox", { name: "Something else" });
+    await user.type(field, "Version 2");
+    expect(screen.getByText("3 chosen")).toBeDefined();
+
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(
+      screen.getByRole("button", { name: "Customers", pressed: true }),
+    ).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Next question" }));
+    expect(
+      screen.getByRole("textbox", { name: "Something else" }),
+    ).toHaveProperty("value", "Version 2");
+
+    await user.click(screen.getByRole("button", { name: "Send answers" }));
+    expect(await screen.findByText(/Couldn.t send your answer/)).toBeDefined();
+    expect(
+      screen.getByRole("button", { name: "Keyboard shortcuts", pressed: true }),
+    ).toBeDefined();
+    expect(
+      screen.getByRole("textbox", { name: "Something else" }),
+    ).toHaveProperty("value", "Version 2");
+    await user.click(screen.getByRole("button", { name: "Send answers" }));
+    expect(
+      await screen.findByText(
+        "You chose Customers, Keyboard shortcuts, Search, Version 2.",
+      ),
+    ).toBeDefined();
+  },
+);

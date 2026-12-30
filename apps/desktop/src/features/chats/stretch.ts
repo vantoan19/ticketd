@@ -39,8 +39,8 @@ const endsStretch = (row: TurnRow) =>
   row.kind === "progress" || row.kind === "sub_agent" || row.kept === true;
 
 /**
- * Groups a turn's rows into stretches between its notes. `running` says the turn
- * is still going, so the stretch at its end is the one in progress.
+ * Groups a Turn's rows between notes. In a live Turn, the last stretch and any
+ * stretch with an active Step are in progress.
  */
 export function stretchesOf(rows: TurnRow[], running: boolean): TurnBlock[] {
   const blocks: (TurnBlock | { work: TurnRow[] })[] = [];
@@ -63,7 +63,12 @@ export function stretchesOf(rows: TurnRow[], running: boolean): TurnBlock[] {
       key: first?.key ?? "",
       rows: block.work,
       label: stretchWords(block.work),
-      ongoing: running && index === blocks.length - 1,
+      ongoing:
+        running &&
+        (index === blocks.length - 1 ||
+          block.work.some(
+            (row) => row.kind === "step" && row.step.state === "running",
+          )),
     };
   });
 }

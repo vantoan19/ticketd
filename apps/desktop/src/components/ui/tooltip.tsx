@@ -3,6 +3,7 @@ import { cn } from "cn";
 import { Tooltip as TooltipPrimitive } from "radix-ui";
 import { Kbd } from "@/components/ui/kbd";
 import { useVisited } from "@/hooks/use-visited";
+import { tooltipAutoFocusIntent } from "./tooltip-focus-intent";
 
 type Side = "top" | "right" | "bottom" | "left";
 
@@ -165,6 +166,7 @@ function Tooltip({
   openOnPress = false,
   deferKeyboardFocus = false,
   focusTarget,
+  allowPopoverFocus = false,
   fallbackSide = "top",
 }: {
   content: React.ReactNode;
@@ -172,6 +174,8 @@ function Tooltip({
   side?: Side;
   /** The side outside any TooltipSide region: top for inline items. */
   fallbackSide?: Side;
+  /** Lets a compact list row reveal overflow on keyboard focus within its popover. */
+  allowPopoverFocus?: boolean;
   align?: "start" | "center" | "end";
   children: React.ReactElement;
   /** Keeps the label closed (for example while the control is being dragged). */
@@ -226,9 +230,13 @@ function Tooltip({
     const target = focusTarget(anchor);
     if (!target) return;
     const openFromFocus = () => {
+      const popover = allowPopoverFocus
+        ? target.closest<HTMLElement>('[data-slot="popover-content"]')
+        : null;
+      const fromAutoFocus = tooltipAutoFocusIntent(popover);
       if (
-        focusFromNavigation(true) &&
-        !inDialog(target) &&
+        (fromAutoFocus ?? focusFromNavigation(true)) &&
+        (!inDialog(target) || popover) &&
         !coveredByOverlay(target)
       ) {
         measure(anchor);
@@ -244,7 +252,7 @@ function Tooltip({
       target.removeEventListener("blur", close);
       target.removeEventListener("click", close);
     };
-  }, [disabled, empty, focusTarget, measure]);
+  }, [allowPopoverFocus, disabled, empty, focusTarget, measure]);
   React.useEffect(() => {
     if (!open) return;
     const observer = new MutationObserver(() => {

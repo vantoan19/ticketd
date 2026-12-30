@@ -1150,7 +1150,10 @@ async fn a_view_follows_numbered_changes_in_ticketd_terms_and_answers_only_live_
     assert_eq!(request["subject"], "Run cargo test");
     assert_eq!(
         request["options"],
-        json!([{ "id": "allow", "label": "Allow once" }, { "id": "deny", "label": "Deny" }])
+        json!([
+            { "id": "allow", "label": "Allow once", "approval_scope": "allow_once" },
+            { "id": "deny", "label": "Deny", "approval_scope": "deny_once" }
+        ])
     );
     let waiting = changes.iter().rev().find(|c| c["kind"] == "chat").unwrap();
     assert_eq!(waiting["chat"]["activity"], "waiting");

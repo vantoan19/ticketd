@@ -6,7 +6,6 @@ import {
   useCanSendQueued,
   useAskedAgent,
 } from "@/features/chats/recipient-context";
-import { cn } from "cn";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import {
   Fragment,
@@ -22,7 +21,6 @@ import {
 import {
   ArrowDown,
   ArrowUp,
-  Check,
   ChevronLeft,
   ChevronRight,
   CornerDownRight,
@@ -46,6 +44,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { WaitingCardHead } from "@/features/chats/WaitingCard";
+import { ApprovalActions } from "@/features/chats/ApprovalActions";
 import type {
   ChatState,
   RequestAnswer,
@@ -56,16 +55,22 @@ import type {
   AnswerDraft,
   QuestionDrafts,
 } from "@/features/chats/question-drafts";
-import { requestChoices as choices } from "@/features/chats/dock-focus";
+import {
+  moveRequestChoice,
+  requestChoiceIndex,
+  requestChoices as choices,
+  requestModifierHeld,
+} from "@/features/chats/dock-focus";
 import { QuestionParts } from "@/features/chats/QuestionParts";
-import { answeredCount } from "@/features/chats/question-parts";
+import { openPart } from "@/features/chats/question-parts";
 import {
   approvalTitleParts,
   askerOf,
-  isDenyOption,
+  cutTitle,
   recordNamer,
   requestAskerTitle,
   requestTargetKey,
+  splitApprovalOptions,
   shownRequestIndex,
   type RequestSelection,
   requestLabel,
@@ -83,11 +88,6 @@ export type RequestFocusTarget = {
   n?: number | undefined;
 } | null;
 
-type IndexedOption = {
-  option: PendingRequest["options"][number];
-  index: number;
-};
-
 /**
  * How a request names the sub-agent that asks. `open` makes the name a link to
  * its view (in the Chat); without it the name is plain text (in its own view).
@@ -97,7 +97,30 @@ export type RequestAsker = {
   open?: (agent: SubAgent, opener: string) => void;
 };
 
-/** The sub-agent can open its view directly from a request heading. */
+/** The sub-agent can open its view directly from the request. */
+function RequestAskerName({
+  request,
+  asker,
+  name,
+}: {
+  request: PendingRequest;
+  asker: RequestAsker | undefined;
+  name: string;
+}) {
+  const agent = asker && askerOf(request, asker.agents);
+  return agent && asker?.open ? (
+    <RecordLink
+      data-sub-agent={`request:${request.id}`}
+      title={name === agent.title ? undefined : agent.title}
+      onClick={() => asker.open?.(agent, `request:${request.id}`)}
+    >
+      {name}
+    </RecordLink>
+  ) : (
+    <span>{name}</span>
+  );
+}
+
 function ApprovalTitle({
   request,
   asker,
@@ -105,30 +128,14 @@ function ApprovalTitle({
   request: PendingRequest;
   asker: RequestAsker | undefined;
 }) {
-  const agent = asker && askerOf(request, asker.agents);
-  const label =
-    request.request === "question" ? requestLabel(request) : request.title;
   const [name, title] = approvalTitleParts(
-    label,
+    request.title,
     requestAskerTitle(request, asker?.agents ?? []),
   );
-  const separator =
-    request.request === "question" && name && title ? " · " : " ";
   return (
     <>
-      {name &&
-        (agent && asker?.open ? (
-          <RecordLink
-            data-sub-agent={`request:${request.id}`}
-            title={name === agent.title ? undefined : agent.title}
-            onClick={() => asker.open?.(agent, `request:${request.id}`)}
-          >
-            {name}
-          </RecordLink>
-        ) : (
-          <span>{name}</span>
-        ))}
-      {name && title && separator}
+      {name && <RequestAskerName request={request} asker={asker} name={name} />}
+      {name && title && " "}
       {title}
     </>
   );
@@ -144,6 +151,7 @@ function CommandWell({
   copy?: boolean;
 }) {
   const box = useRef<HTMLPreElement>(null);
+  const regionId = useId();
   const [open, setOpen] = useState(false);
   // Only a command that its box cuts off offers the rest.
   const [cut, setCut] = useState(false);
@@ -160,9 +168,14 @@ function CommandWell({
   const lines = text.split("\n").length;
   return (
     <>
-      <div className="chat-approval-command" data-open={open ? "" : undefined}>
+      <div
+        className="chat-approval-command"
+        data-open={open ? "" : undefined}
+        data-cut={cut ? "" : undefined}
+      >
         <pre
           ref={box}
+          id={regionId}
           className="chat-out"
           role="region"
           aria-label="Command text"
@@ -177,10 +190,13 @@ function CommandWell({
         )}
       </div>
       {(cut || open) && (
-        <button
+        <Button
           type="button"
-          className="chat-command-more"
+          variant="ghost"
+          size="quiet"
+          data-command-more=""
           aria-expanded={open}
+          aria-controls={regionId}
           onClick={() => setOpen(!open)}
         >
           {open
@@ -188,7 +204,7 @@ function CommandWell({
             : lines > 1
               ? `Show all ${lines} lines`
               : "Show the whole command"}
-        </button>
+        </Button>
       )}
     </>
   );
@@ -235,6 +251,7 @@ function Request({
   const reasonId = useId();
   const commandId = useId();
   const subjectId = useId();
+  const askerId = useId();
   const title = useRef<HTMLHeadingElement>(null);
   const prevButton = useRef<HTMLButtonElement>(null);
   const nextButton = useRef<HTMLButtonElement>(null);
@@ -271,8 +288,9 @@ function Request({
     ? undefined
     : (request.command ?? (structured ? request.subject : undefined));
   const parts = question ? request.parts : undefined;
-  const answeredParts = parts
-    ? answeredCount(parts, answerDraft?.parts)
+  const currentQuestion = parts && openPart(parts, answerDraft?.parts);
+  const questionAsker = question
+    ? requestAskerTitle(request, asker?.agents ?? [])
     : undefined;
   const {
     submit,
@@ -304,7 +322,8 @@ function Request({
           sentence: `${refused.failure.sentence} Pick again to retry.`,
         }
       : (refused?.failure ?? null);
-  const pick = (option_id: string) => submit({ option_id });
+  const pick = (option_id: string, origin?: Element | null) =>
+    submit({ option_id }, origin);
   const selected = sending && "option_id" in sending ? sending.option_id : null;
   const commandDisclosure = exact ? (
     <div className="chat-request-command">
@@ -318,62 +337,11 @@ function Request({
       </Disclosure>
     </div>
   ) : null;
-  const indexedOptions: IndexedOption[] = request.options.map(
-    (option, index) => ({ option, index }),
-  );
-  const leading = {
-    slot: "leading",
-    options: indexedOptions.filter(({ option }) => isDenyOption(option)),
-  };
-  const trailing = {
-    slot: "trailing",
-    options: indexedOptions.filter(({ option }) => !isDenyOption(option)),
-  };
-  const footerGroups =
-    leading.options[0]?.index === 0 ? [leading, trailing] : [trailing, leading];
-  const useChoiceRows =
-    question ||
-    indexedOptions.length > 3 ||
-    indexedOptions.some(({ option }) => option.warning || option.description) ||
-    // Interleaved choices use rows so the reading order follows the request.
-    footerGroups
-      .flatMap(({ options }) => options)
-      .some(({ index }, position) => index !== position);
-  const renderApprovalChoice = (
-    { option, index }: IndexedOption,
-    role: "deny" | "secondary" | "primary",
-  ) => (
-    <Button
-      key={option.id}
-      type="button"
-      variant={
-        role === "deny"
-          ? "ghost-destructive"
-          : role === "primary"
-            ? "default"
-            : "outline"
-      }
-      size="compact"
-      data-choice={index}
-      data-approval-primary={role === "primary" ? "" : undefined}
-      busy={sending !== null}
-      aria-keyshortcuts={String(index + 1)}
-      onClick={() => pick(option.id)}
-    >
-      {role === "deny" ? (
-        <X aria-hidden />
-      ) : (
-        <Check
-          className={cn(role === "secondary" && "text-icon-positive")}
-          aria-hidden
-        />
-      )}
-      {option.label}
-      <ButtonKeyHint>
-        {selected === option.id ? <Spinner size={12} /> : index + 1}
-      </ButtonKeyHint>
-    </Button>
-  );
+  const indexedOptions = request.options.map((option, index) => ({
+    option,
+    index,
+  }));
+  const split = question ? null : splitApprovalOptions(indexedOptions);
   const choiceRows = (
     <div className="chat-request-options">
       {indexedOptions.map(({ option, index }) => {
@@ -392,9 +360,6 @@ function Request({
             aria-keyshortcuts={index < 9 ? String(index + 1) : undefined}
             onClick={() => pick(option.id)}
           >
-            {!question && isDenyOption(option) && (
-              <X className="chat-option-deny" aria-hidden />
-            )}
             <span>{option.label}</span>
             {selected === option.id ? (
               <Spinner size={12} aria-hidden />
@@ -419,11 +384,7 @@ function Request({
     </div>
   );
   const titleContent = question ? (
-    request.owner && asker?.open ? (
-      <ApprovalTitle request={request} asker={asker} />
-    ) : (
-      requestLabel(request)
-    )
+    currentQuestion?.prompt || requestLabel(request)
   ) : (
     <>
       <ApprovalTitle request={request} asker={asker} />
@@ -485,15 +446,20 @@ function Request({
       titleTabIndex={-1}
       titleDescribedBy={command ? commandId : undefined}
       meta={
-        parts && parts.length > 1 ? (
-          <span className="chat-request-age shrink-0">
-            {answeredParts} of {parts.length} answered
+        questionAsker ? (
+          <span className="chat-question-asker" id={askerId}>
+            <RequestAskerName
+              request={request}
+              asker={asker}
+              name={cutTitle(questionAsker)}
+            />
           </span>
         ) : undefined
       }
       time={
         <>
-          Asked <Time value={request.at} format="sentence" />
+          <span className="sr-only">Asked </span>
+          <Time value={request.at} format="compact" />
         </>
       }
       aside={pager}
@@ -509,13 +475,18 @@ function Request({
       aria-labelledby={
         command && request.subject
           ? `${titleId} ${subject ? subjectId : commandId}`
-          : titleId
+          : questionAsker
+            ? `${askerId} ${titleId}`
+            : titleId
       }
-      {...(request.reason &&
-        (question || !error) && { "aria-describedby": reasonId })}
+      aria-describedby={request.reason ? reasonId : undefined}
       onKeyDown={(event) => {
         // Portaled Details owns its keys and returns focus to its own trigger.
-        if (!event.currentTarget.contains(event.target as Node)) return;
+        if (
+          event.defaultPrevented ||
+          !event.currentTarget.contains(event.target as Node)
+        )
+          return;
         // Esc inside a request goes back to the message box (CH-54).
         if (event.key === "Escape" && !event.nativeEvent.isComposing) {
           event.preventDefault();
@@ -526,41 +497,42 @@ function Request({
         const onCardHead =
           event.target === title.current ||
           event.target === event.currentTarget;
+        if (requestModifierHeld(event)) return;
+        const choiceIndex = requestChoiceIndex(event.key);
         // A question in parts moves through its own rows; from its title or
         // card frame the keys still reach the open part.
         if (parts) {
-          const digit = /^[1-9]$/.test(event.key);
+          if (event.shiftKey || event.repeat) return;
           const choice =
-            list[
-              digit ? Number(event.key) - 1 : event.key === "ArrowDown" ? 0 : -1
-            ];
+            list[choiceIndex ?? (event.key === "ArrowDown" ? 0 : -1)];
           if (!onCardHead || !choice) return;
           event.preventDefault();
           choice.focus();
-          if (digit) choice.click();
+          if (choiceIndex !== undefined) choice.click();
           return;
         }
         const at = list.indexOf(event.target as HTMLButtonElement);
         // Opening an approval from Inbox or a notification focuses its title
         // so the request is announced before the person chooses an answer.
-        if (
-          (at < 0 && !onCardHead) ||
-          event.altKey ||
-          event.metaKey ||
-          event.ctrlKey ||
-          event.nativeEvent.isComposing
-        )
-          return;
+        const onGrantMenu =
+          !question &&
+          event.target instanceof HTMLElement &&
+          event.target.hasAttribute("data-approval-menu-trigger");
+        if (at < 0 && !onCardHead && !onGrantMenu) return;
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          if (onGrantMenu) return;
           event.preventDefault();
-          const next = at + (event.key === "ArrowDown" ? 1 : -1);
-          if (next >= list.length) onLeave();
-          else list[Math.max(0, next)]?.focus();
-        } else if (/^[1-9]$/.test(event.key)) {
-          const option = request.options[Number(event.key) - 1];
+          moveRequestChoice(
+            list,
+            at,
+            event.key === "ArrowDown" ? 1 : -1,
+            onLeave,
+          );
+        } else if (choiceIndex !== undefined) {
+          const option = request.options[choiceIndex];
           if (!option) return;
           event.preventDefault();
-          pick(option.id);
+          if (!event.repeat) pick(option.id);
         }
       }}
     >
@@ -632,7 +604,12 @@ function Request({
                   <CodeSpans text={subject} />
                 </p>
               )}
-              {error ? (
+              {request.reason && (
+                <p id={reasonId} className="chat-request-reason">
+                  <CodeSpans text={request.reason} />
+                </p>
+              )}
+              {error && (
                 <div className="chat-approval-feedback">
                   <FailureState
                     size="inline"
@@ -642,12 +619,6 @@ function Request({
                     actions={<span>Pick again to retry.</span>}
                   />
                 </div>
-              ) : (
-                request.reason && (
-                  <p id={reasonId} className="chat-request-reason">
-                    <CodeSpans text={request.reason} />
-                  </p>
-                )
               )}
               {command && (
                 <CommandWell
@@ -663,29 +634,11 @@ function Request({
                   <code className="chat-mono">{request.folder}</code>
                 </p>
               )}
-              {useChoiceRows && choiceRows}
+              {!split && choiceRows}
             </div>
           </div>
-          {indexedOptions.length > 0 && !useChoiceRows && (
-            <div className="chat-request-footer" data-slot="approval-footer">
-              {footerGroups.map(
-                ({ slot, options }) =>
-                  options.length > 0 && (
-                    <div key={slot} className={`ui-footer-${slot}`}>
-                      {options.map((item, index) =>
-                        renderApprovalChoice(
-                          item,
-                          slot === "leading"
-                            ? "deny"
-                            : index === 0
-                              ? "primary"
-                              : "secondary",
-                        ),
-                      )}
-                    </div>
-                  ),
-              )}
-            </div>
+          {split && (
+            <ApprovalActions {...split} selected={selected} onPick={pick} />
           )}
         </>
       )}
@@ -822,7 +775,7 @@ function QueueCard({
                   <IconButton
                     type="button"
                     label="Move queued message up"
-                    size="icon-row-action"
+                    size="icon-compact"
                     aria-describedby={textId}
                     disabled={!move.up}
                     onClick={() => reorder(-1)}
@@ -832,7 +785,7 @@ function QueueCard({
                   <IconButton
                     type="button"
                     label="Move queued message down"
-                    size="icon-row-action"
+                    size="icon-compact"
                     aria-describedby={textId}
                     disabled={!move.down}
                     onClick={() => reorder(1)}
@@ -845,7 +798,7 @@ function QueueCard({
                 <IconButton
                   type="button"
                   label={steerEffect === undefined ? "Send now" : "Steer"}
-                  size="icon-row-action"
+                  size="icon-compact"
                   {...(steerEffect && {
                     tooltipLabel: `Steer now: ${steerEffect}`,
                   })}
@@ -863,7 +816,7 @@ function QueueCard({
                 <IconButton
                   type="button"
                   label="Edit in the message box"
-                  size="icon-row-action"
+                  size="icon-compact"
                   aria-describedby={textId}
                   onClick={onEdit}
                 >
@@ -873,7 +826,7 @@ function QueueCard({
               <IconButton
                 type="button"
                 label="Remove from queue"
-                size="icon-row-action"
+                size="icon-compact"
                 disabled={!canRemove}
                 aria-describedby={textId}
                 onClick={onRemove}
@@ -938,7 +891,7 @@ export function ActivityDock({
   tasks?: ReactNode;
   /** Above everything else in the dock: a line saying another agent needs the person. */
   lead?: ReactNode;
-  /** Names the sub-agent a request is for, in its title; absent: the host's words stand. */
+  /** Names the sub-agent a request is for. */
   asker?: RequestAsker;
   dockRef?: Ref<HTMLDivElement>;
   /** Returns false when the caller already reported a refused answer. */
@@ -1128,7 +1081,7 @@ export function ChatQueueSection({
         <QueueSection key="queue" single={single}>
           <div className="chat-queue-head">
             <CornerDownRight
-              size={13}
+              size={16}
               className="chat-queue-icon shrink-0"
               aria-hidden="true"
             />

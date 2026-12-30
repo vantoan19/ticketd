@@ -152,7 +152,7 @@ test("a Chat that waits comes first, running Chats keep creation order, and sett
     );
   const older = await screen.findByRole("button", { name: /^Older/ });
   expect(placement()).toEqual([
-    "Needs you & Active",
+    "Working",
     "Newer",
     "Older",
     "Settled",
@@ -167,7 +167,9 @@ test("a Chat that waits comes first, running Chats keep creation order, and sett
       request: "approval",
       title: "Codex wants to run",
       subject: "npm test",
-      options: [{ id: "once", label: "Allow once" }],
+      options: [
+        { id: "once", label: "Allow once", approval_scope: "allow_once" },
+      ],
       free_text: false,
       state: "pending",
     });
@@ -176,8 +178,9 @@ test("a Chat that waits comes first, running Chats keep creation order, and sett
   });
   expect(older.textContent).toContain("Approval needed");
   expect(placement()).toEqual([
-    "Needs you & Active",
+    "Needs you",
     "Older",
+    "Working",
     "Newer",
     "Settled",
     "Newest",
@@ -185,7 +188,7 @@ test("a Chat that waits comes first, running Chats keep creation order, and sett
 
   await act(async () => client.patch("newer", { activity: "idle" }));
   expect(placement()).toEqual([
-    "Needs you & Active",
+    "Needs you",
     "Older",
     "Settled",
     "Newer",
@@ -194,8 +197,9 @@ test("a Chat that waits comes first, running Chats keep creation order, and sett
 
   await act(async () => client.patch("newer", { activity: "working" }));
   expect(placement()).toEqual([
-    "Needs you & Active",
+    "Needs you",
     "Older",
+    "Working",
     "Newer",
     "Settled",
     "Newest",

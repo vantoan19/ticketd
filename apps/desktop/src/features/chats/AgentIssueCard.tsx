@@ -8,24 +8,33 @@ import "./agent-chat.css";
 
 export function IssueCard({
   icon = "warning",
+  presentation,
   title,
   text,
   children,
   actions,
 }: {
   icon?: "warning" | "approval" | "failed";
+  presentation?: "advice";
   title: string;
   text?: ReactNode;
   children?: ReactNode;
   actions: ReactNode;
 }) {
   return (
-    <section className="agent-issue" data-tone={icon} role="status">
+    <section
+      className="agent-issue"
+      data-tone={icon}
+      data-presentation={presentation}
+      role="status"
+    >
       <div className="agent-issue-title">
-        <DesktopIcon
-          name={icon === "approval" ? "ShieldCheck" : "TriangleAlert"}
-          size={16}
-        />
+        {presentation !== "advice" && (
+          <DesktopIcon
+            name={icon === "approval" ? "ShieldCheck" : "TriangleAlert"}
+            size={16}
+          />
+        )}
         <strong>{title}</strong>
       </div>
       {text && <p>{text}</p>}
@@ -35,7 +44,7 @@ export function IssueCard({
   );
 }
 
-/** A button of an issue card: the first is filled, the others raised. */
+/** A button of an issue card: the primary action is filled. */
 export function IssueButton({
   primary = false,
   ...props
