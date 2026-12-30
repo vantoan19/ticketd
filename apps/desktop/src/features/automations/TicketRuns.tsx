@@ -58,6 +58,7 @@ export function RunNotices({
     requestId: string;
     effects: AutomationConnectorEffect[];
   } | null>(null);
+  const reviewedRun = runs.find((run) => run.id === review?.id);
   const runAgainButton = useRef<HTMLButtonElement | null>(null);
   const [checking, setChecking] = useState(false);
   const [needsCheck, setNeedsCheck] = useState(false);
@@ -198,6 +199,7 @@ export function RunNotices({
         );
       })}
       <RunAgainReview
+        automationName={reviewedRun && nameOf(reviewedRun)}
         effects={review?.effects ?? null}
         busy={busy}
         onClose={() => setReview(null)}

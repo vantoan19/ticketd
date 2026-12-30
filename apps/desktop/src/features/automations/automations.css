@@ -1667,3 +1667,12 @@
     bottom: 12px;
   }
 }
+
+/* Leave room inside the receipt for the Open action’s keyboard outline. */
+.run-again-receipt-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(45%);
+  align-items: center;
+  gap: calc(var(--spacing) * 3);
+  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
+}

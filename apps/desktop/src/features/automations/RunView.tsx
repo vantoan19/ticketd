@@ -545,6 +545,7 @@ export function RunView({
         </div>
       )}
       <RunAgainReview
+        automationName={run?.definition.name.trim() || automationName}
         effects={review?.effects ?? null}
         busy={busy}
         onClose={() => setReview(null)}

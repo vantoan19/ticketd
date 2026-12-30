@@ -10,6 +10,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import userEvent from "@testing-library/user-event";
 import { AutomationsView } from "@/features/automations/AutomationsView";
 import type {
   Automation,
@@ -26,6 +28,7 @@ import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { deferred } from "@/lib/workspace-reads/test-support";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 window.ResizeObserver = class {
   observe() {}
   unobserve() {}
@@ -135,10 +138,10 @@ let runReadFailure: string | undefined;
 const connectorEffects = [
   {
     id: "call-1",
-    connector: "linear",
-    tool: "create_issue",
+    connector: "notion",
+    tool: "create_page",
     target: "Confirm delivery",
-    link: null,
+    link: "https://notion.example/confirm-delivery",
     confirmed: true,
   },
   {
@@ -361,22 +364,69 @@ test("a run that needs attention opens on the canvas with each step's status and
   });
 });
 
-test("Run again asks the person to review confirmed and unclear connector changes", async () => {
+test("Run again lets the person review earlier changes and cancel before confirming", async () => {
   reviewConnectorEffects = true;
   runs = [
     run({ status: "needs_attention", ended_at: new Date().toISOString() }),
   ];
   await openRun();
 
-  fireEvent.click(screen.getByRole("button", { name: "Run again" }));
-  const review = await screen.findByRole("dialog", { name: "Run again?" });
-  expect(within(review).getByText("Confirm delivery")).toBeTruthy();
-  expect(within(review).getByText("MOR-119")).toBeTruthy();
-  expect(within(review).getByText("Not confirmed")).toBeTruthy();
+  const user = userEvent.setup();
+  const opener = screen.getByRole("button", { name: "Run again" });
+  opener.focus();
+  await user.keyboard("{Enter}");
+  const review = await screen.findByRole("dialog", {
+    name: "Run “Verify on staging” again?",
+  });
+  const earlierRun = within(review).getByRole("region", {
+    name: "The earlier run",
+  });
+  expect(
+    within(earlierRun).getByText("1 change made · 1 not confirmed"),
+  ).toBeTruthy();
+  const [made, unconfirmed] = within(earlierRun).getAllByRole("listitem");
+  expect(made?.textContent).toContain("Confirm delivery");
+  expect(made?.textContent).toContain("Notion · create page");
+  expect(unconfirmed?.textContent).toContain("MOR-119");
+  expect(unconfirmed?.textContent).toContain("Linear · add comment");
+  expect(unconfirmed?.textContent).toContain("Not confirmed");
+
+  const open = within(review).getByRole("button", {
+    name: "Open Confirm delivery",
+  });
+  expect(
+    within(review).queryByRole("button", { name: "Open MOR-119" }),
+  ).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(open));
+  vi.mocked(openUrl).mockResolvedValueOnce(undefined);
+  await user.keyboard("{Enter}");
+  expect(openUrl).toHaveBeenCalledWith(connectorEffects[0]?.link);
+  await user.tab();
+  expect(document.activeElement).toBe(
+    within(review).getByRole("button", { name: "Cancel" }),
+  );
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(runs).toHaveLength(1);
-  const confirm = within(review).getByRole("button", { name: "Run again" });
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "automation_run_again"),
+  ).toEqual([
+    ["automation_run_again", { id: "run-1", requestId: expect.any(String) }],
+  ]);
+
+  await user.keyboard("{Enter}");
+  const reopened = await screen.findByRole("dialog", {
+    name: "Run “Verify on staging” again?",
+  });
+  const confirm = within(reopened).getByRole("button", { name: "Run again" });
   await waitFor(() => expect(confirm.hasAttribute("aria-busy")).toBe(false));
-  fireEvent.click(confirm);
+  await user.tab();
+  await user.tab();
+  expect(document.activeElement).toBe(confirm);
+  await user.keyboard("{Enter}");
   await waitFor(() =>
     expect(runs.map(({ id }) => id)).toEqual(["run-2", "run-1"]),
   );
@@ -396,7 +446,9 @@ test("a reviewed run replays its saved enqueue after the reply is lost", async (
   await openRun();
 
   fireEvent.click(screen.getByRole("button", { name: "Run again" }));
-  const review = await screen.findByRole("dialog", { name: "Run again?" });
+  const review = await screen.findByRole("dialog", {
+    name: "Run “Verify on staging” again?",
+  });
   const confirm = within(review).getByRole("button", { name: "Run again" });
   await waitFor(() => expect(confirm.hasAttribute("aria-busy")).toBe(false));
   fireEvent.click(confirm);
@@ -410,9 +462,7 @@ test("a reviewed run replays its saved enqueue after the reply is lost", async (
   expect(runs[0]?.status).toBe("completed");
 
   fireEvent.click(confirm);
-  await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "Run again?" })).toBeNull(),
-  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(runs.map(({ id }) => id)).toEqual(["run-2", "run-1"]);
 });
 

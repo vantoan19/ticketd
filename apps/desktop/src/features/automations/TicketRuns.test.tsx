@@ -252,7 +252,10 @@ test("a reviewed run from a ticket replays its save even when checking saved run
 
   ticket();
   fireEvent.click(await screen.findByRole("button", { name: "Run again" }));
-  const review = await screen.findByRole("dialog", { name: "Run again?" });
+  const review = await screen.findByRole("dialog", {
+    name: "Run “Triage new tickets” again?",
+  });
+  expect(within(review).getByText("1 change made")).toBeTruthy();
   const confirm = within(review).getByRole("button", { name: "Run again" });
   await waitFor(() => expect(confirm.hasAttribute("aria-busy")).toBe(false));
   fireEvent.click(confirm);
@@ -265,9 +268,7 @@ test("a reviewed run from a ticket replays its save even when checking saved run
   await waitFor(() => expect(confirm.hasAttribute("aria-busy")).toBe(false));
   expect(runs[0]?.status).toBe("completed");
   fireEvent.click(confirm);
-  await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "Run again?" })).toBeNull(),
-  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(runs.map(({ id }) => id)).toEqual(["run-2", "run-1"]);
 });
 
