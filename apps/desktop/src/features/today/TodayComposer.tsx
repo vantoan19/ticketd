@@ -219,7 +219,7 @@ export function TodayComposer({
           <Button
             type="button"
             variant="outline"
-            size="sm"
+            size="compact"
             aria-expanded={false}
             onClick={() => setChoosing(true)}
           >
@@ -268,15 +268,16 @@ export function TodayComposer({
         </p>
       )}
       {!disabled && (choosing || searchable) && (
-        <div className="mt-4">
+        <div className="mt-5">
           {choosing && (
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-medium">
+            <div className="mb-1 flex items-center justify-between">
+              <h3 className="text-base font-medium">
                 {searchable ? "Tickets" : "Choose tickets"}
               </h3>
               <Button
                 variant="ghost"
-                size="sm"
+                size="compact"
+                className="-me-2.5"
                 onClick={() => setChoosing(false)}
               >
                 Close
@@ -320,13 +321,17 @@ export function TodayComposer({
                             >
                               Add to your to-dos
                             </ContextMenuItem>
-                            <TodayGiveMenu
-                              reference={reference}
-                              title={choice.title}
-                              choices={giveChoices}
-                              disabled={busy || !giveChoices}
-                              onChoose={(give) => void addChoice(choice, give)}
-                            />
+                            {giveChoices?.length !== 0 && (
+                              <TodayGiveMenu
+                                reference={reference}
+                                title={choice.title}
+                                choices={giveChoices}
+                                disabled={busy || !giveChoices}
+                                onChoose={(give) =>
+                                  void addChoice(choice, give)
+                                }
+                              />
+                            )}
                             <ContextMenuItem
                               disabled={busy}
                               onSelect={() => setScheduling(choice.target.id)}
@@ -341,7 +346,7 @@ export function TodayComposer({
                         )
                       }
                     >
-                      <li className="border-b border-border">
+                      <li className="today-row-divider">
                         <Popover
                           open={scheduling === choice.target.id}
                           onOpenChange={(open) => {
@@ -370,7 +375,7 @@ export function TodayComposer({
                                 }
                               >
                                 <span
-                                  className="mx-1 size-4 shrink-0 rounded-sm border border-dashed border-muted-foreground"
+                                  className="mx-0.75 size-4.5 shrink-0 rounded-sm border border-dashed border-muted-foreground"
                                   aria-hidden="true"
                                 />
                                 <span className="min-w-0 break-words">
@@ -378,13 +383,14 @@ export function TodayComposer({
                                 </span>
                               </button>
                               {choice.reason && (
-                                <span className="text-xs text-muted-foreground">
+                                <span className="text-ui leading-(--text-ui-line) text-muted-foreground">
                                   {choice.reason}
                                 </span>
                               )}
                               <Button
                                 variant="outline"
-                                size="sm"
+                                size="compact"
+                                className="min-w-13"
                                 aria-label={`Add ${choice.title}`}
                                 disabled={busy}
                                 onClick={() => void addChoice(choice)}

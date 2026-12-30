@@ -67,6 +67,9 @@ test("keeps failed add input focused and reveals a new to-do in a folded list", 
   render(<Today />, { wrapper: TestReads });
   const field = await screen.findByRole("textbox", { name: "Add a to-do" });
   expect(screen.queryByRole("button", { name: "Existing 7" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: /Give Existing 0 to an agent/ }),
+  ).toBeNull();
   field.focus();
   fireEvent.change(field, { target: { value: "Call the printer" } });
   await act(async () => fireEvent.submit(field.closest("form")!));
@@ -496,7 +499,7 @@ test("shows five choices and then ten more and leaves Choose tickets open after 
     }),
   );
   const openTicket = vi.fn();
-  render(<Today onOpenTicket={openTicket} />, { wrapper: TestReads });
+  renderTodayGiving(openTicket);
   const list = await screen.findByRole("list", { name: "Available tickets" });
   expect(list.children).toHaveLength(5);
   fireEvent.contextMenu(
@@ -635,7 +638,7 @@ test("the to-do stays available when starting an agent offline", async () => {
   }
 });
 
-function renderTodayGiving() {
+function renderTodayGiving(onOpenTicket?: (reference: string) => void) {
   const chat = new Proxy(unavailableChatClient, {
     get(client, property, receiver) {
       if (property === "harnesses")
@@ -645,7 +648,7 @@ function renderTodayGiving() {
   });
   return render(
     <ChatClientContext.Provider value={chat}>
-      <Today />
+      <Today {...(onOpenTicket && { onOpenTicket })} />
     </ChatClientContext.Provider>,
     { wrapper: TestReads },
   );

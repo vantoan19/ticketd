@@ -72,7 +72,9 @@ const suggestionTicketsRead = read({
 function planningFace(choice: GiveChoice | undefined) {
   if (!choice) return null;
   return choice.to.kind === "app" ? (
-    <HarnessMark harness={choice.harness} name={choice.name} decorative />
+    <span className="inline-grid size-6 shrink-0 place-items-center rounded-sm bg-(--recessed) text-(--icon-foreground)">
+      <HarnessMark harness={choice.harness} name={choice.name} decorative />
+    </span>
   ) : (
     <AgentFace
       agent={{ id: choice.to.id, avatar: choice.avatar ?? "" }}
@@ -119,12 +121,17 @@ export function TodayPlanningPicker({
       <DropdownMenuTrigger asChild>
         <Button
           type="button"
-          variant="ghost"
-          size="sm"
+          variant={compact ? "ghost" : "ghost-foreground"}
+          size={compact ? "compact" : "inline"}
+          className={compact ? "-mx-2.5" : "max-w-full"}
           aria-label={`Who helps you plan? ${helper.name}`}
         >
-          {planningFace(helper)}
-          {!compact && helper.name}
+          {compact && planningFace(helper)}
+          {!compact && (
+            <span className="truncate text-sm text-foreground">
+              {helper.name}
+            </span>
+          )}
           <DesktopIcon name="ChevronDown" size={12} />
         </Button>
       </DropdownMenuTrigger>
@@ -208,7 +215,11 @@ export function TodayPlanning({
 }: {
   day: string;
   place?: PlanningPlace;
-  render?: (suggestions: ReactNode, conversation: ReactNode) => ReactNode;
+  render?: (
+    suggestions: ReactNode,
+    conversation: ReactNode,
+    giveChoices: GiveChoice[],
+  ) => ReactNode;
   recipients: GiveChoice[];
   onNewAgent?: (() => void) | undefined;
   onOpenChat?: ((id: string) => void) | undefined;
@@ -302,9 +313,15 @@ export function TodayPlanning({
         (status) => status.id === item.harness && status.usable,
       ),
   );
-  if (!data || !settings || !helper) return render?.(null, null) ?? null;
+  const giveChoices = choices.some(
+    (item) => item.to.kind === "agent" || !item.unavailable,
+  )
+    ? recipients
+    : [];
+  if (!data || !settings || !helper)
+    return render?.(null, null, giveChoices) ?? null;
   if (!settings.helper && !choices.some((item) => !item.unavailable) && !turn)
-    return render?.(null, null) ?? null;
+    return render?.(null, null, giveChoices) ?? null;
 
   async function start(recipient = helper) {
     if (!recipient || !settings || continuing) return;
@@ -587,14 +604,16 @@ export function TodayPlanning({
         (suggestions.length === 0 || working || issue) &&
         turn?.state !== "dismissed" &&
         (!answered || issue) && (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-y py-2">
-            {picker}
-            <p
-              className="min-w-0 flex-1 basis-44 wrap-anywhere text-sm"
-              aria-live="polite"
-            >
-              {lineText}
-            </p>
+          <div className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 border-y border-(--group-hairline) py-1.5">
+            <div className="flex min-w-0 flex-1 basis-44 items-center gap-3">
+              {planningFace(helper)}
+              <div className="min-w-0 flex-1 wrap-anywhere text-sm">
+                <span className="me-2 inline-flex max-w-full align-bottom">
+                  {picker}
+                </span>
+                <span aria-live="polite">{lineText}</span>
+              </div>
+            </div>
             {working ? (
               <Button
                 type="button"
@@ -651,7 +670,7 @@ export function TodayPlanning({
                 )}
                 <Button
                   variant="outline"
-                  size="sm"
+                  size="compact"
                   disabled={continuing}
                   onClick={() => void start()}
                 >
@@ -697,7 +716,7 @@ export function TodayPlanning({
     />
   );
   return render ? (
-    render(suggestionPanel, conversation)
+    render(suggestionPanel, conversation, giveChoices)
   ) : (
     <>
       {suggestionPanel}

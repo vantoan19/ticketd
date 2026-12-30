@@ -519,7 +519,7 @@ export function TodayAttention({
               )}
             >
               <li
-                className="border-b border-border"
+                className="today-row-divider"
                 data-arrive="row"
                 onKeyDown={(event) => {
                   if (event.key === "Escape" && expanded) {
@@ -591,13 +591,13 @@ export function TodayAttention({
                       }
                     }}
                   >
-                    <span className="flex items-baseline gap-1.5">
+                    <span className="flex items-baseline gap-1.5 font-medium wrap-anywhere">
                       {needsReading(held) && (
                         <StatusDot tone="attention" size={5} />
                       )}
                       <span>{title}</span>
                     </span>
-                    <span className="block text-xs text-muted-foreground">
+                    <span className="mt-0.5 block text-ui leading-(--text-ui-line) wrap-anywhere text-muted-foreground">
                       {detail}
                       {reminder &&
                         ` · Reminder at ${formatTime(new Date(reminder))}`}
@@ -606,25 +606,17 @@ export function TodayAttention({
                   <Button
                     type="button"
                     variant={expanded ? "ghost" : "outline"}
-                    size="sm"
+                    size="compact"
+                    className={expanded ? undefined : "min-w-18"}
                     aria-label={`${expanded ? "Close" : label} ${title}`}
                     disabled={!expanded && label === "Continue" && disabled}
                     onClick={expanded ? toggle : openPrimary}
                   >
-                    <span
-                      className="today-attention-action-label"
-                      hidden={expanded}
-                    >
-                      {label}
-                    </span>
-                    <span
-                      className={expanded ? "" : "today-attention-action-icon"}
-                    >
-                      <DesktopIcon
-                        name={expanded ? "ChevronUp" : "ChevronDown"}
-                        size={14}
-                      />
-                    </span>
+                    {expanded ? (
+                      <DesktopIcon name="ChevronUp" size={14} />
+                    ) : (
+                      label
+                    )}
                   </Button>
                 </div>
                 {expanded && (
@@ -710,7 +702,7 @@ export function TodayAttention({
           );
         })}
         {conflicts.length > 0 && (
-          <li className="border-b border-border">
+          <li className="today-row-divider">
             <div className="today-row-main min-h-14">
               <DesktopIcon name="RefreshCw" size={16} />
               <div className="text-sm">

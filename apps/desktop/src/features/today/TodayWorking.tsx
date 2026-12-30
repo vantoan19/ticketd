@@ -118,9 +118,9 @@ export function TodayWorking({
 
   return (
     <section className="mt-8" aria-label="Agents at work">
-      <h3 className="mb-2 text-sm font-medium">
+      <h3 className="mb-2 text-base font-medium">
         Working now{" "}
-        <span className="ms-1 text-xs text-muted-foreground">
+        <span className="ms-1 text-ui leading-(--text-ui-line) font-normal text-muted-foreground tabular-nums">
           {rows.length}
         </span>
       </h3>
@@ -211,8 +211,8 @@ export function TodayWorking({
           };
           const line = (
             <>
-              <span className="block wrap-anywhere font-medium">{title}</span>
-              <span className="block wrap-anywhere text-xs font-normal text-muted-foreground">
+              <span className="block wrap-anywhere">{title}</span>
+              <span className="mt-0.5 block wrap-anywhere text-ui leading-(--text-ui-line) font-normal text-muted-foreground">
                 {[
                   agent,
                   tickets.size > 1 && tickets.size + " tickets",
@@ -284,7 +284,7 @@ export function TodayWorking({
               )}
             >
               <li
-                className="border-b border-border last:border-b-0"
+                className="today-row-divider"
                 data-work-key={key}
                 tabIndex={-1}
                 onKeyDown={(event) => {
@@ -360,7 +360,8 @@ export function TodayWorking({
                     canStop && (
                       <Button
                         variant="ghost"
-                        size="sm"
+                        size="compact"
+                        className="-me-2.5"
                         aria-label={"Stop " + title}
                         disabled={busy || stopping}
                         onClick={stop}

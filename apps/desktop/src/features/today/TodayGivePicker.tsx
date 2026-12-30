@@ -102,7 +102,8 @@ export function TodayGiveMenu({
       <DropdownMenuTrigger asChild>
         <Button
           type="button"
-          size="sm"
+          size={expanded ? "sm" : "compact"}
+          className={expanded ? undefined : "-mx-1"}
           variant={expanded ? "outline" : "ghost"}
           aria-label={`Give ${title} to an agent`}
           disabled={disabled}

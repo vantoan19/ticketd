@@ -433,7 +433,7 @@ export function TodayPlanningConversation({
       )}
       <form
         aria-label="Ask your planning helper"
-        className="today-planning-form flex flex-wrap items-center gap-1 p-2 text-sm"
+        className="today-planning-form flex flex-wrap items-center gap-2 p-2 ps-3 text-sm"
         onSubmit={(event) => {
           event.preventDefault();
           queue(text, helper, undefined, Boolean(failure));
@@ -472,8 +472,7 @@ export function TodayPlanningConversation({
           ))}
         <Button
           type="submit"
-          variant="outline"
-          size="icon-sm"
+          size="icon-compact"
           aria-label="Send planning message"
           disabled={!text.trim() || Boolean(helper.unavailable)}
         >

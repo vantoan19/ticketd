@@ -6,9 +6,9 @@
   font-size: var(--text-hero);
   transform: scale(2);
   transform-origin: left center;
-  margin-inline-end: 1.25em;
+  margin-inline-end: 1.1em;
   -webkit-text-fill-color: transparent;
-  -webkit-text-stroke: 1px currentColor;
+  -webkit-text-stroke: 0.75px currentColor;
   letter-spacing: var(--tracking-tight);
 }
 
@@ -16,6 +16,25 @@
   position: absolute;
   inset: 0;
   -webkit-text-fill-color: currentColor;
+}
+
+.today-scroll {
+  scrollbar-width: none;
+  mask-image: linear-gradient(currentColor calc(100% - 28px), transparent);
+  scroll-padding-block-end: 28px;
+}
+
+.today-row-divider {
+  position: relative;
+}
+
+.today-row-divider:not(:first-child)::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 36px 0;
+  border-block-start: 1px solid var(--group-hairline);
+  pointer-events: none;
 }
 
 .today-row-main {
@@ -29,9 +48,6 @@
 .today-list .today-inline,
 .today-planning-form .ui-input-inline {
   box-shadow: none;
-}
-
-.today-list .today-inline {
   padding-inline: 0;
 }
 
@@ -43,19 +59,14 @@
   display: none;
 }
 
-.today-attention-action-label {
-  display: none;
+@media (width < 40rem) {
+  .today-list header > .today-date {
+    transform: scale(1.8);
+    margin-inline-end: 0.9em;
+  }
 }
 
 @media (min-width: 680px) {
-  .today-attention-action-label:not([hidden]) {
-    display: inline;
-  }
-
-  .today-attention-action-icon {
-    display: none;
-  }
-
   .today-task {
     position: relative;
   }

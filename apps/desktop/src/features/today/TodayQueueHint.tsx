@@ -32,14 +32,14 @@ export function TodayQueueHint({
   }
   return (
     <aside
-      className="flex flex-wrap items-center gap-2 border-y py-3 text-sm"
+      className="mb-3 flex min-h-14 flex-wrap items-center gap-3 border-y border-(--group-hairline) py-2 text-sm"
       aria-label="Ticket filters moved"
     >
-      <DesktopIcon name="ListFilter" />
+      <DesktopIcon name="ListFilter" className="mx-1" />
       <span className="min-w-0 flex-1">
         Ready and In progress are now filters in All tickets.
       </span>
-      <Button type="button" variant="outline" size="sm" onClick={onShow}>
+      <Button type="button" variant="outline" size="compact" onClick={onShow}>
         Show me
       </Button>
       <IconButton

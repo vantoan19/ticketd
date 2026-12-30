@@ -132,10 +132,10 @@ export function Today(props: TodayProps) {
                     props.onOpenRecord?.({ type: "record", kind: "chat", id })
                 : undefined
             }
-            render={(suggestions, conversation) => (
+            render={(suggestions, conversation, giveChoices) => (
               <>
                 <div className="today-scroll min-h-0 flex-1 overflow-auto">
-                  <div className="today-list mx-auto px-4 pt-8 pb-6 sm:px-8 sm:pt-10">
+                  <div className="today-list mx-auto px-4 py-6 sm:px-8 sm:py-10">
                     <TodayFinishedNotices
                       day={list.day}
                       visible={tab === "Today"}
@@ -145,7 +145,7 @@ export function Today(props: TodayProps) {
                       <CurrentDay
                         {...props}
                         list={list}
-                        recipients={recipients}
+                        recipients={giveChoices}
                         suggestions={suggestions}
                         onSeeTomorrow={() => setTab("Upcoming")}
                       />
@@ -166,7 +166,7 @@ export function Today(props: TodayProps) {
                             }
                             list={{ ...list, rows: group.rows }}
                             bucket={group.bucket}
-                            recipients={recipients}
+                            recipients={giveChoices}
                           />
                         )}
                       </UpcomingDays>
@@ -174,7 +174,7 @@ export function Today(props: TodayProps) {
                   </div>
                 </div>
                 {conversation && (
-                  <div className="today-list mx-auto w-full px-4 pt-2 pb-4 sm:px-8">
+                  <div className="today-list mx-auto w-full px-4 pt-2 pb-3 sm:px-8 sm:pb-4">
                     {conversation}
                   </div>
                 )}
@@ -773,6 +773,7 @@ function TodayListContent({
     const reminder = row.reminder;
     const attempt = giving.attempts[id];
     const delegatable =
+      Boolean(recipients?.length) &&
       !reminder?.standalone &&
       !row.tick?.done &&
       !source.trashed &&
@@ -933,7 +934,7 @@ function TodayListContent({
   return (
     <>
       {bucket === undefined && (
-        <header className="mb-6 flex items-center gap-4">
+        <header className="mb-4 flex items-center gap-3.5 sm:mb-5 sm:gap-4">
           <span
             className="today-date relative shrink-0 leading-none tabular-nums"
             aria-hidden="true"
@@ -949,7 +950,7 @@ function TodayListContent({
             </span>
           </span>
           <div className="min-w-0">
-            <h2 className="text-2xl font-medium">
+            <h2 className="text-xl font-medium tracking-tight text-balance sm:text-2xl">
               {needsCount
                 ? needsCount === 1
                   ? "1 thing needs you"
@@ -962,7 +963,7 @@ function TodayListContent({
                       ? "All done for today"
                       : "What do you want to get done today?"}
             </h2>
-            <p className="text-sm text-muted-foreground">
+            <p className="mt-1 text-sm text-muted-foreground tabular-nums">
               <time dateTime={day}>
                 {new Intl.DateTimeFormat(undefined, {
                   weekday: "long",
@@ -1025,9 +1026,9 @@ function TodayListContent({
           </div>
         ))}
       {needsCount > 0 && (
-        <h3 className="mb-2 text-sm font-medium">
+        <h3 className="mb-2 text-base font-medium">
           Your to-dos{" "}
-          <span className="ms-1 text-xs text-muted-foreground">
+          <span className="ms-1 text-ui leading-(--text-ui-line) font-normal text-muted-foreground tabular-nums">
             {open.length}
           </span>
         </h3>
@@ -1087,9 +1088,11 @@ function TodayListContent({
             aria-expanded={doneOpen}
             onClick={() => setDoneOpen(!doneOpen)}
           >
-            <span>
+            <span className="text-base font-medium">
               Done{" "}
-              <span className="text-sm text-muted-foreground">{doneCount}</span>
+              <span className="ms-1 text-ui font-normal text-muted-foreground tabular-nums">
+                {doneCount}
+              </span>
             </span>
             <DesktopIcon
               name={doneOpen ? "ChevronUp" : "ChevronDown"}

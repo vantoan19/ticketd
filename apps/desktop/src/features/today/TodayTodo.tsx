@@ -291,7 +291,7 @@ export function TodayTodo({
       )}
     >
       <li
-        className="after:ms-9 after:block after:border-b after:border-(--group-hairline)"
+        className="relative after:absolute after:inset-x-0 after:bottom-0 after:ms-9 after:border-b after:border-(--group-hairline)"
         data-arrive="row"
         onKeyDown={rowKeys}
         onDragOver={finished ? undefined : onDragOver}
@@ -305,7 +305,7 @@ export function TodayTodo({
               type="button"
               size="icon-sm"
               variant="ghost"
-              className="justify-self-center"
+              className="justify-self-center [&_svg]:size-5.5"
               role="checkbox"
               aria-checked={finished}
               aria-label={`${finished ? "Untick" : "Tick"} ${title}`}
@@ -316,7 +316,7 @@ export function TodayTodo({
             >
               <DesktopIcon
                 name={finished ? "CheckSquare" : "Square"}
-                size={20}
+                size="inherit"
               />
             </Button>
           )}
@@ -325,7 +325,7 @@ export function TodayTodo({
               ref={titleEditor}
               form={editId}
               aria-label={`Edit ${title}`}
-              className="today-inline field-sizing-content min-w-0 resize-none rounded-sm bg-transparent py-2 text-sm"
+              className="today-inline field-sizing-content min-w-0 resize-none rounded-sm bg-transparent py-2 text-sm font-medium"
               rows={Math.min(4, draft.words.split("\n").length)}
               value={draft.words}
               readOnly={!canEdit || busy}
@@ -381,7 +381,7 @@ export function TodayTodo({
                 attribution ||
                 remoteAnswer ||
                 (todo.note && !expanded)) && (
-                <span className="block truncate text-xs text-muted-foreground">
+                <span className="mt-0.5 block truncate text-ui leading-(--text-ui-line) text-muted-foreground">
                   {[
                     sourceLabel,
                     carry,
@@ -402,8 +402,8 @@ export function TodayTodo({
               <Button
                 type="button"
                 variant="ghost"
-                size="sm"
-                className="hidden shrink-0 lg:inline-flex"
+                size="compact"
+                className="-me-2.5 hidden shrink-0 lg:inline-flex"
                 disabled={disabled || busy}
                 onClick={() => onSchedule({ date: primaryDay })}
                 aria-label={`Do ${title} tomorrow`}
@@ -458,7 +458,7 @@ export function TodayTodo({
           </div>
         </div>
         {expanded && (
-          <div className="today-row-details pb-3">
+          <div className="today-row-details pb-5">
             {source.reference && !source.trashed && !source.missing && (
               <TodayTicketDetails reference={source.reference} />
             )}
