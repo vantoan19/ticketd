@@ -1,4 +1,4 @@
-import { useContext } from "react";
+import { useContext, useLayoutEffect } from "react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -15,6 +15,7 @@ import {
 import { useTicket } from "@/features/tickets/open-ticket/use-ticket";
 import { ReadsContext } from "@/lib/workspace-reads/reads-context";
 import { linkedReceiptTicket, ticketResultWords } from "./receipt-results";
+import { ChatSearchContext } from "./use-chat-search";
 import "./rich-blocks.css";
 
 export type WorkspaceEntityCardProps = {
@@ -30,7 +31,21 @@ export type WorkspaceEntityCardProps = {
     ((reference: string, options?: RecordClickOptions) => void) | undefined;
   className?: string | undefined;
   row?: boolean | undefined;
+  searchAnchor?: string | undefined;
 };
+
+// A ticket may add its title or status after the row's Workspace read resolves.
+function TicketResultSearchText({
+  anchor,
+  text,
+}: {
+  anchor: string;
+  text: string;
+}) {
+  const index = useContext(ChatSearchContext)?.indexTicketResult;
+  useLayoutEffect(() => index?.(anchor, text), [anchor, index, text]);
+  return null;
+}
 
 function WorkspaceEntityCardView({
   reference,
@@ -43,6 +58,7 @@ function WorkspaceEntityCardView({
   onOpen,
   className,
   row,
+  searchAnchor,
 }: WorkspaceEntityCardProps) {
   const openTicket = useContext(TicketNavigation);
   const open = onOpen ?? openTicket;
@@ -61,6 +77,12 @@ function WorkspaceEntityCardView({
     });
     const body = (
       <>
+        {searchAnchor && (
+          <TicketResultSearchText
+            anchor={searchAnchor}
+            text={words.searchText}
+          />
+        )}
         <StatusIcon
           status={resolvedStatus}
           own={projectStatus}
@@ -164,6 +186,7 @@ function EnrichedWorkspaceEntityCard(props: WorkspaceEntityCardProps) {
       onOpen={props.onOpen}
       className={props.className}
       row={props.row}
+      searchAnchor={props.searchAnchor}
       project={props.project}
       projectStatus={projectStatus}
       {...(title !== undefined && { title })}

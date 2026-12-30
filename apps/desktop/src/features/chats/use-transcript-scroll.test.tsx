@@ -152,6 +152,43 @@ test.each([60, 270])(
   },
 );
 
+test("keeps an opened Step at its reading position when earlier work settles", () => {
+  const { box, column, view } = setup();
+  size(box, 400, 1000);
+  resized(column);
+  let addedAbove = 0;
+  const rect = (top: number, height: number) =>
+    ({ top, height, bottom: top + height }) as DOMRect;
+  const earlier = document.createElement("div");
+  earlier.dataset.anchor = "earlier";
+  earlier.getBoundingClientRect = () => rect(625 - box.scrollTop, 20);
+  column.prepend(earlier);
+  const trigger = view.getByRole("button", { name: "Expand Step" });
+  trigger.getBoundingClientRect = () =>
+    rect(700 + addedAbove - box.scrollTop, 20);
+  const detail = document.getElementById("step-body")!;
+  detail.getBoundingClientRect = () =>
+    rect(720 + addedAbove - box.scrollTop, 260);
+
+  fireEvent.click(trigger);
+  size(box, 400, 1180);
+  resized(column);
+  const readingPosition = detail.getBoundingClientRect().top;
+  expect(readingPosition).toBe(120);
+
+  addedAbove = 36;
+  size(box, 400, 1280);
+  resized(column);
+  expect(detail.getBoundingClientRect().top).toBe(readingPosition);
+
+  // An intentional transcript scroll picks a new position.
+  wheelUp(box, 570);
+  addedAbove += 36;
+  size(box, 400, 1320);
+  resized(column);
+  expect(box.scrollTop).toBe(570);
+});
+
 test("opening a short result reveals its body through every frame of the Jump strip", () => {
   const { box, column, view } = setup();
   size(box, 400, 1000);

@@ -2682,6 +2682,14 @@ button.web-source-pill {
   height: auto;
   min-height: 28px;
 }
+@media (pointer: coarse) {
+  .chat-approval-grants[data-split] > [data-approval-primary] {
+    min-width: var(--target-coarse);
+  }
+  .chat-approval-grants[data-split] > [data-approval-menu-trigger] {
+    min-height: var(--target-coarse);
+  }
+}
 .chat-approval-grants > [data-slot="button"]:focus-visible {
   position: relative;
   z-index: 1;

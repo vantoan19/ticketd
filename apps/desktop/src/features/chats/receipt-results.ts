@@ -54,13 +54,16 @@ export function ticketResultWords({
   gone,
 }: TicketCardEntry & { gone?: Gone | null | undefined }) {
   const goneLabel = goneWords(gone).trim();
+  const name = title?.trim() || reference;
+  const detail =
+    (summary ?? projectStatus?.name ?? status ?? goneLabel)
+      ? goneLabel || summary || projectStatus?.name || status
+      : undefined;
   return {
-    title: title?.trim() || reference,
+    title: name,
     reference,
-    detail:
-      (summary ?? projectStatus?.name ?? status ?? goneLabel)
-        ? goneLabel || summary || projectStatus?.name || status
-        : undefined,
+    detail,
+    searchText: `${name} ${reference}${detail ? ` ${detail}` : ""}`,
   };
 }
 

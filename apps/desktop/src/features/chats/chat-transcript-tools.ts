@@ -101,6 +101,7 @@ function recordText(change: RecordChange) {
 export type FindChatMatchesOptions = {
   density?: TranscriptDetail | undefined;
   inSubAgent?: boolean | undefined;
+  ticketResultText?: ReadonlyMap<string, string>;
 };
 
 /** Loaded transcript order, including Steps and progress currently behind folds. */
@@ -215,7 +216,7 @@ export function findChatMatches(
       });
       const tickets = (results?.ticketCards ?? []).map((card) => {
         const linked = linkedReceiptTicket(links, card.reference);
-        const { title, reference, detail } = ticketResultWords({
+        const { reference, searchText } = ticketResultWords({
           ...card,
           title: card.title ?? linked?.title,
           status: card.status ?? linked?.status,
@@ -226,7 +227,9 @@ export function findChatMatches(
         return {
           reference,
           search: card.search,
-          text: `${title} ${reference}${detail ? ` ${detail}` : ""}`,
+          text:
+            (card.search && options?.ticketResultText?.get(card.search)) ??
+            searchText,
         };
       });
 

@@ -56,21 +56,27 @@ const atBottom = (box: HTMLElement) =>
  * is found again if its row is remounted. A grouped row can also match one
  * of its previous members if the grouping changed.
  */
-function note(box: HTMLElement, anchor: { current: Anchor }) {
+function note(
+  box: HTMLElement,
+  anchor: { current: Anchor },
+  keepAnchor: boolean,
+) {
   const top = box.getBoundingClientRect().top;
   const bottom = top + box.clientHeight;
-  anchor.current = null;
-  for (const element of box.querySelectorAll<HTMLElement>("[data-anchor]")) {
-    // Anchors come in document order: past the chosen one's subtree, stop.
-    if (anchor.current?.element && !anchor.current.element.contains(element))
-      break;
-    const rect = element.getBoundingClientRect();
-    if (rect.bottom > top)
-      anchor.current = {
-        element,
-        offset: rect.top - top,
-        key: element.dataset.anchor ?? "",
-      };
+  if (!keepAnchor) {
+    anchor.current = null;
+    for (const element of box.querySelectorAll<HTMLElement>("[data-anchor]")) {
+      // Anchors come in document order: past the chosen one's subtree, stop.
+      if (anchor.current?.element && !anchor.current.element.contains(element))
+        break;
+      const rect = element.getBoundingClientRect();
+      if (rect.bottom > top)
+        anchor.current = {
+          element,
+          offset: rect.top - top,
+          key: element.dataset.anchor ?? "",
+        };
+    }
   }
   if (!document.hasFocus()) return undefined;
   let last: string | undefined;
@@ -184,6 +190,7 @@ export function useTranscriptScroll(
   const [following, setFollowing] = useState(true);
   const follows = useRef(true);
   const anchor = useRef<Anchor>(null);
+  const holdAnchor = useRef(false);
   const disclosure = useRef<{
     id: string;
     trigger: Element;
@@ -214,8 +221,15 @@ export function useTranscriptScroll(
   useLayoutEffect(() => {
     onReadRef.current = onRead;
   });
-  const read = (box: HTMLElement) => {
-    const last = note(box, anchor);
+  const read = (box: HTMLElement, revealed = false) => {
+    const held = holdAnchor.current ? anchor.current : null;
+    const element = held?.element;
+    holdAnchor.current = Boolean(element?.isConnected);
+    if (revealed && held && element?.isConnected) {
+      held.offset =
+        element.getBoundingClientRect().top - box.getBoundingClientRect().top;
+    }
+    const last = note(box, anchor, holdAnchor.current);
     if (last && last !== told.current) {
       told.current = last;
       onReadRef.current(last);
@@ -233,6 +247,7 @@ export function useTranscriptScroll(
     const saved = positions.get(chatId);
     const line = marker.current;
     anchor.current = null;
+    holdAnchor.current = false;
     if (line) {
       const lineTop =
         line.getBoundingClientRect().top -
@@ -329,6 +344,7 @@ export function useTranscriptScroll(
       revealFrame = undefined;
     };
     const observer = new ResizeObserver(() => {
+      let revealed = false;
       if (follows.current) {
         box.scrollTop = box.scrollHeight;
         lastTop.current = box.scrollTop;
@@ -346,7 +362,7 @@ export function useTranscriptScroll(
             opened.heightBeforeJumpStrip !== undefined &&
             box.clientHeight < opened.heightBeforeJumpStrip;
           if (rect.height > opened.height || jumpStripAppeared) {
-            revealDisclosure(box, opened.trigger, detail);
+            revealed = revealDisclosure(box, opened.trigger, detail);
             opened.height = rect.height;
             // A new layout can move the body again before the next paint,
             // even when the scroller and the column keep the same size.
@@ -357,7 +373,7 @@ export function useTranscriptScroll(
                 return;
               if (revealDisclosure(box, opened.trigger, detail)) {
                 lastTop.current = box.scrollTop;
-                read(box);
+                read(box, true);
                 remember(chatId, false, box, anchor.current);
               }
               if (jumpStripAppeared && !jumpStripInMotion(box)) {
@@ -382,7 +398,7 @@ export function useTranscriptScroll(
         lastTop.current = box.scrollTop;
       }
       if (!awaitingHistoryLayout.current) {
-        read(box);
+        read(box, revealed);
         remember(chatId, follows.current, box, anchor.current);
       }
     });
@@ -403,6 +419,7 @@ export function useTranscriptScroll(
     const up = top < lastTop.current - 1 && !grew;
     const down = top > lastTop.current + 1;
     lastTop.current = top;
+    if ((up || down) && theirs()) holdAnchor.current = false;
     // Following stops only when the reader moves up; it resumes at the bottom.
     if (follows.current) {
       if (up && theirs()) setFollows(false);
@@ -417,6 +434,7 @@ export function useTranscriptScroll(
 
   const follow = () => {
     const box = root.current;
+    holdAnchor.current = false;
     awaitingHistoryLayout.current = false;
     disclosure.current = null;
     setFollows(true);
@@ -431,6 +449,7 @@ export function useTranscriptScroll(
   const jump = useSteady((element: HTMLElement, rect?: DOMRect) => {
     const box = root.current;
     if (!box?.contains(element)) return;
+    holdAnchor.current = false;
     awaitingHistoryLayout.current = false;
     disclosure.current = null;
     const target = rect?.height ? rect : element.getBoundingClientRect();
@@ -460,6 +479,9 @@ export function useTranscriptScroll(
       : null;
     if (openedId) setFollows(false);
     if (follows.current) return;
+    // A settled summary can enter above the disclosure without moving the first visible row.
+    // Keep the inspected row until the reader moves the transcript or jumps to another place.
+    holdAnchor.current = openedId !== undefined;
     const offset =
       element.getBoundingClientRect().top - box.getBoundingClientRect().top;
     anchor.current = {
