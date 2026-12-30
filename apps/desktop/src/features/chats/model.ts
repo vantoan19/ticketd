@@ -1620,14 +1620,44 @@ export function composerControls(
 /** A request item whose `state` is `pending`: it waits in the activity dock. */
 export type PendingRequest = Extract<TranscriptItem, { kind: "request" }>;
 
-export function isDenyOption(
-  option: PendingRequest["options"][number],
-): boolean {
-  return option.approval_scope === "deny_once";
+export type IndexedOption = {
+  option: PendingRequest["options"][number];
+  index: number;
+};
+
+export function isDenyOption(option: IndexedOption["option"]): boolean {
+  return (
+    option.approval_scope === "deny_once" ||
+    option.approval_scope === "deny_always"
+  );
 }
 
-export function separatesGrantChoices(index: number, count: number) {
-  return index > 0 && index < count - 1;
+/** An unambiguous one-time action and any additional grants, keeping provider shortcuts. */
+export function splitApprovalOptions(options: IndexedOption[]) {
+  const onceChoices = options.filter(
+    ({ option }) => option.approval_scope === "allow_once",
+  );
+  const denyChoices = options.filter(({ option }) => isDenyOption(option));
+  const [once] = onceChoices;
+  const [deny] = denyChoices;
+  if (
+    !once ||
+    onceChoices.length > 1 ||
+    denyChoices.length > 1 ||
+    deny?.option.approval_scope === "deny_always" ||
+    (deny && deny.index > 0 && deny.index < options.length - 1) ||
+    options.some(
+      ({ option }) =>
+        !option.approval_scope || option.warning || option.description,
+    )
+  ) {
+    return null;
+  }
+  return {
+    once,
+    deny,
+    more: options.filter((item) => item !== once && item !== deny),
+  };
 }
 
 /**
@@ -1639,18 +1669,10 @@ export function isPlainApproval(request: PendingRequest) {
     request.request === "approval" &&
     !request.ticketd?.length &&
     !request.owner &&
-    request.options.length > 0 &&
     request.options.length <= 3 &&
-    !separatesGrantChoices(
-      request.options.findIndex(isDenyOption),
-      request.options.length,
-    ) &&
-    request.options.filter((option) => option.approval_scope === "allow_once")
-      .length === 1 &&
-    request.options.every(
-      (option) =>
-        option.approval_scope && !option.warning && !option.description,
-    )
+    splitApprovalOptions(
+      request.options.map((option, index) => ({ option, index })),
+    ) !== null
   );
 }
 

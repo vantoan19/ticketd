@@ -2081,7 +2081,7 @@ test.each([
               label: "Allow for this session",
               approval_scope: "allow_for_session",
             },
-            { id: "deny", label: "Decline" },
+            { id: "deny", label: "Decline", approval_scope: "deny_once" },
           ],
           state: "pending",
           free_text: false,

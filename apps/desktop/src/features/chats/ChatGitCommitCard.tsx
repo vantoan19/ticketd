@@ -29,11 +29,14 @@ export type DiffTarget = {
   toolId?: string;
 };
 
+type CommitDisclosureChange = (key: string, open: boolean) => void;
+
 export interface ChatGitCommitCardProps {
   chatId: string;
   commit: TurnGitCommit;
   status?: ChatGitStatus | null;
   onOpenDiff?: (target: DiffTarget) => void;
+  onDisclosureChange?: CommitDisclosureChange;
   fallbackDiffTarget?: DiffTarget | null;
 }
 
@@ -41,6 +44,7 @@ export interface ChatGitCommitCardsProps {
   chat: Pick<ChatState, "id" | "folder" | "activity">;
   turn: Turn;
   onOpenDiff?: (target: DiffTarget) => void;
+  onDisclosureChange?: CommitDisclosureChange;
 }
 
 function checkStatusTone(status: TurnGitCommitCheck["status"]): StatusDotTone {
@@ -58,6 +62,7 @@ export function ChatGitCommitCard({
   commit,
   status = null,
   onOpenDiff,
+  onDisclosureChange,
   fallbackDiffTarget = null,
 }: ChatGitCommitCardProps) {
   const client = useChatClient();
@@ -114,6 +119,7 @@ export function ChatGitCommitCard({
         onClick={(event) => {
           reading.keep(event.currentTarget, open ? undefined : detailId);
           setOpen(!open);
+          onDisclosureChange?.(commit.key, !open);
         }}
       >
         <GitCommitHorizontal size={16} aria-hidden />
@@ -202,11 +208,13 @@ function ChatGitCommitCardsInner({
   commits,
   fallbackDiffTarget,
   onOpenDiff,
+  onDisclosureChange,
 }: {
   chat: Pick<ChatState, "id" | "folder" | "activity">;
   commits: readonly TurnGitCommit[];
   fallbackDiffTarget: DiffTarget | null;
   onOpenDiff?: (target: DiffTarget) => void;
+  onDisclosureChange?: CommitDisclosureChange;
 }) {
   const { status } = useChatGitStatus(chat);
   return (
@@ -219,6 +227,7 @@ function ChatGitCommitCardsInner({
           status={status}
           fallbackDiffTarget={fallbackDiffTarget}
           {...(onOpenDiff !== undefined && { onOpenDiff })}
+          {...(onDisclosureChange !== undefined && { onDisclosureChange })}
         />
       ))}
     </div>
@@ -234,6 +243,7 @@ export function ChatGitCommitCards({
   chat,
   turn,
   onOpenDiff,
+  onDisclosureChange,
 }: ChatGitCommitCardsProps) {
   const commits = useMemo(() => extractTurnGitCommits(turn), [turn]);
   if (commits.length === 0) return null;
@@ -251,6 +261,7 @@ export function ChatGitCommitCards({
       commits={commits}
       fallbackDiffTarget={fallbackDiffTarget}
       {...(onOpenDiff !== undefined && { onOpenDiff })}
+      {...(onDisclosureChange !== undefined && { onDisclosureChange })}
     />
   );
 }

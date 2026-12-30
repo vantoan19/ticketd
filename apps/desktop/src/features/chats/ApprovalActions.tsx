@@ -15,14 +15,9 @@ import {
   requestChoiceIndex,
   requestModifierHeld,
 } from "@/features/chats/dock-focus";
-import type { PendingRequest } from "@/features/chats/model";
+import type { IndexedOption } from "@/features/chats/model";
 
 type PickOption = (id: string, origin?: Element | null) => void;
-
-export type IndexedOption = {
-  option: PendingRequest["options"][number];
-  index: number;
-};
 
 function shortcut(index: number) {
   return index < 9 ? String(index + 1) : undefined;

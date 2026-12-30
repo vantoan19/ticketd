@@ -400,50 +400,87 @@ function splitCommandSegments(command: string): string[] {
   return segments;
 }
 
+function parseGitCommand(segment: string) {
+  const tokens = tokenizeShellArgs(segment);
+  let index = 0;
+  while (
+    /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[index] ?? "") ||
+    tokens[index] === "sudo" ||
+    tokens[index] === "env" ||
+    tokens[index] === "command"
+  ) {
+    index += 1;
+  }
+  const binary = tokens[index];
+  if (
+    !binary ||
+    (binary !== "git" && !binary.endsWith("/git") && !binary.endsWith("\\git"))
+  ) {
+    return null;
+  }
+
+  const args = tokens.slice(index + 1);
+  for (let actionIndex = 0; actionIndex < args.length; actionIndex += 1) {
+    const action = args[actionIndex];
+    if (!action) continue;
+    if (VALUE_GIT_FLAGS.has(action)) {
+      actionIndex += 1;
+      continue;
+    }
+    if (action.startsWith("-")) continue;
+    return {
+      action,
+      args: args.slice(actionIndex + 1),
+      direct: index === 0 && actionIndex === 0,
+    };
+  }
+  return null;
+}
+
 function findGitCommitSegment(command: string) {
   const segments = splitCommandSegments(command);
   for (const [segmentIndex, raw] of segments.entries()) {
-    const tokens = tokenizeShellArgs(raw);
-    let idx = 0;
-    while (idx < tokens.length) {
-      const tok = tokens[idx];
-      if (!tok || !/^[A-Za-z_][A-Za-z0-9_]*=/.test(tok)) break;
-      idx += 1;
-    }
-    if (tokens[idx] === "sudo") idx += 1;
-    const bin = tokens[idx];
-    if (
-      !bin ||
-      (bin !== "git" && !bin.endsWith("/git") && !bin.endsWith("\\git"))
-    ) {
-      continue;
-    }
-    const rest = tokens.slice(idx + 1);
-    if (rest.includes("--dry-run")) continue;
-
-    for (let i = 0; i < rest.length; i += 1) {
-      const tok = rest[i];
-      if (!tok) continue;
-      if (VALUE_GIT_FLAGS.has(tok)) {
-        i += 1;
-        continue;
-      }
-      if (tok.startsWith("-")) continue;
-      if (tok === "commit") {
-        // These are the only prefixes whose working tree we can tie to the Step folder.
-        const inStepFolder =
-          idx === 0 &&
-          i === 0 &&
-          segmentIndex === segments.length - 1 &&
-          segments
-            .slice(0, segmentIndex)
-            .every((part) => /^\s*git (?:add|diff|status)\b/.test(part));
-        return { args: rest.slice(i + 1), inStepFolder };
-      }
-      break;
-    }
+    const git = parseGitCommand(raw);
+    if (git?.action !== "commit" || git.args.includes("--dry-run")) continue;
+    // These are the only prefixes whose working tree we can tie to the Step folder.
+    const inStepFolder =
+      git.direct &&
+      segmentIndex === segments.length - 1 &&
+      segments
+        .slice(0, segmentIndex)
+        .every((part) => /^\s*git (?:add|diff|status)\b/.test(part));
+    return { args: git.args, inStepFolder };
   }
   return null;
+}
+
+const CHECKOUT_CHANGING_ACTIONS = new Set([
+  "am",
+  "cherry-pick",
+  "merge",
+  "pull",
+  "rebase",
+  "reset",
+  "revert",
+  "switch",
+  "update-ref",
+]);
+
+function couldChangeCheckout(command: string, inStepFolder: boolean) {
+  const segments = splitCommandSegments(command);
+  return segments.some((segment, index) => {
+    const git = parseGitCommand(segment);
+    // A prefix or earlier shell segment can change the effective working tree.
+    if (!git || (!inStepFolder && git.direct && index === 0)) return false;
+    if (git.action === "checkout") {
+      const separator = git.args.indexOf("--");
+      return separator < 0 || separator === git.args.length - 1;
+    }
+    if (git.action === "stash") return git.args[0] === "branch";
+    if (git.action === "symbolic-ref")
+      return git.args.includes("HEAD") && git.args.length > 1;
+    return CHECKOUT_CHANGING_ACTIONS.has(git.action);
+  });
 }
 
 function extractBodyFromCommitArgs(args: string[]): string | null {
@@ -494,6 +531,8 @@ const NON_CHECK_ARGUMENTS = new Set([
   "--version",
   "--if-present",
   "--dry-run",
+  "--dry",
+  "--clean",
   "--showConfig",
   "--show-config",
   "--print-config",
@@ -571,8 +610,13 @@ function checkForCommit(rows: Turn["rows"], folder: string | null | undefined) {
     if (row.kind !== "step" || row.step.kind !== "run") continue;
     const { step } = row;
     const command = (step.command ?? step.target).trim();
-    if (findGitCommitSegment(command)) break;
-    if ((step.folder ?? null) !== (folder ?? null)) continue;
+    const inStepFolder = (step.folder ?? null) === (folder ?? null);
+    if (
+      findGitCommitSegment(command) ||
+      couldChangeCheckout(command, inStepFolder)
+    )
+      break;
+    if (!inStepFolder) continue;
     const label = checkCommandLabel(command);
     if (!label) continue;
     const { state, exit_code: exitCode } = step;

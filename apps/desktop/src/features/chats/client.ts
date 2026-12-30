@@ -541,7 +541,13 @@ const requestOptionSchema = z.object({
   description: z.string().nullish(),
   warning: z.string().nullish(),
   approval_scope: z
-    .enum(["allow_once", "allow_for_session", "deny_once"])
+    .enum([
+      "allow_once",
+      "allow_for_session",
+      "allow_always",
+      "deny_once",
+      "deny_always",
+    ])
     .optional(),
 });
 

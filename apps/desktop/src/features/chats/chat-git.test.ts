@@ -277,6 +277,11 @@ test.each([
   ["the CI job planner", "./scripts/check plan HEAD", "/work/chat"],
   ["a TypeScript config query", "tsc --showConfig", "/work/chat"],
   ["TypeScript setup", "tsc --init", "/work/chat"],
+  ["TypeScript build cleanup", "tsc -b --clean", "/work/chat"],
+  ["TypeScript compiler dry-run", "tsc -b -d --dry", "/work/chat"],
+  ["TypeScript version", "tsc --version", "/work/chat"],
+  ["a Cargo test compile without running", "cargo test --no-run", "/work/chat"],
+  ["a Nextest test listing", "cargo nextest list", "/work/chat"],
   ["an ESLint environment query", "eslint --env-info", "/work/chat"],
   ["a pytest fixture listing", "pytest --fixtures", "/work/chat"],
   ["test discovery", "vitest list", "/work/chat"],
@@ -311,6 +316,56 @@ test.each([
     });
 
     expect(extractTurnGitCommits(turn)[0]?.check).toBeNull();
+  },
+);
+
+test.each([
+  ["git switch unrelated", "/work/chat", null],
+  ["git checkout --detach 89abcde", "/work/chat", null],
+  ["git -C /work/chat reset --hard HEAD~1", "/work/unrelated", null],
+  ["echo switching && git switch unrelated", "/work/chat", null],
+  ["git pull --ff-only", "/work/chat", null],
+  ["git rebase main", "/work/chat", null],
+  ["git cherry-pick 89abcde", "/work/chat", null],
+  ["git switch unrelated", "/work/unrelated", "npm test · passed"],
+  ["git status", "/work/chat", "npm test · passed"],
+  ["git checkout -- fixture.txt", "/work/chat", "npm test · passed"],
+])(
+  "attributes later checks only while their checkout is known (%s in %s)",
+  (command, folder, expected) => {
+    const turn = baseTurn({
+      rows: [
+        {
+          kind: "step",
+          key: "commit",
+          step: {
+            kind: "run",
+            target: 'git commit -m "Finish migration"',
+            output: "[main 012abcd] Finish migration",
+            folder: "/work/chat",
+            state: "done",
+          },
+        },
+        {
+          kind: "step",
+          key: "git-command",
+          step: { kind: "run", target: command, folder, state: "done" },
+        },
+        {
+          kind: "step",
+          key: "check",
+          step: {
+            kind: "run",
+            target: "npm test",
+            folder: "/work/chat",
+            state: "done",
+            exit_code: 0,
+          },
+        },
+      ],
+    });
+
+    expect(extractTurnGitCommits(turn)[0]?.check?.label ?? null).toBe(expected);
   },
 );
 

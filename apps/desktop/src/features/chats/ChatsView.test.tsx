@@ -2172,6 +2172,105 @@ test("the approval split uses supplied scope even when a wider grant is first", 
   expect(answer.mock.calls).toEqual([["c1", "req-1", { option_id: "allow" }]]);
 });
 
+test("native approval choices split by kind and send the opaque denial ID", async () => {
+  const client = await open(
+    one(
+      {
+        id: "c1",
+        title: "Fixture Chat",
+        activity: "waiting",
+        harness: { id: "antigravity", name: "Antigravity" },
+      },
+      [
+        {
+          ...approval,
+          title: "Antigravity wants to run",
+          options: [
+            {
+              id: "option-31",
+              label: "Always permit",
+              approval_scope: "allow_always",
+            },
+            {
+              id: "option-46",
+              label: "Run this time",
+              approval_scope: "allow_once",
+            },
+            {
+              id: "option-11",
+              label: "Skip execution",
+              approval_scope: "deny_once",
+            },
+          ],
+        },
+      ],
+    ),
+  );
+  const answer = vi.spyOn(client, "answer");
+  noButton("Always permit");
+  const decline = button("Skip execution");
+  expect(decline.getAttribute("aria-keyshortcuts")).toBe("3");
+  expect(button("Run this time").getAttribute("aria-keyshortcuts")).toBe("2");
+  expect(button("More ways to allow")).toBeTruthy();
+  decline.focus();
+  fireEvent.keyDown(decline, { key: "3" });
+  expect(answer.mock.calls).toEqual([
+    ["c1", "req-1", { option_id: "option-11" }],
+  ]);
+  expect(
+    await screen.findByLabelText("Tell Antigravity what to do instead"),
+  ).toBeTruthy();
+});
+
+test("a persistent native denial stays in the provider's ordered choice list", async () => {
+  const client = await open(
+    one(
+      {
+        id: "c1",
+        title: "Fixture Chat",
+        activity: "waiting",
+        harness: { id: "antigravity", name: "Antigravity" },
+      },
+      [
+        {
+          ...approval,
+          title: "Antigravity wants to run",
+          options: [
+            {
+              id: "option-14",
+              label: "Never run",
+              approval_scope: "deny_always",
+            },
+            {
+              id: "option-65",
+              label: "Run this time",
+              approval_scope: "allow_once",
+            },
+          ],
+        },
+      ],
+    ),
+  );
+  const answer = vi.spyOn(client, "answer");
+  const request = within(
+    screen.getByRole("group", { name: /^Antigravity wants to run/ }),
+  );
+  expect(request.getAllByRole("button")).toEqual([
+    button("Never run"),
+    button("Run this time"),
+  ]);
+  noButton("More ways to allow");
+  const decline = button("Never run");
+  decline.focus();
+  fireEvent.keyDown(decline, { key: "1" });
+  expect(answer.mock.calls).toEqual([
+    ["c1", "req-1", { option_id: "option-14" }],
+  ]);
+  expect(
+    await screen.findByLabelText("Tell Antigravity what to do instead"),
+  ).toBeTruthy();
+});
+
 test("an approval with unknown scope keeps every choice in supplied order", async () => {
   const client = await open(
     one({ id: "c1", title: "Limiter", activity: "waiting" }, [
@@ -4837,6 +4936,11 @@ test("shows interim commits and a folded stretch before the current Step", async
     one({ id: "live-commit", title: "Limiter", activity: "working" }, [
       youSaid,
       turnTiming("active"),
+      stepItem(
+        "internal-context",
+        { kind: "other", target: "Workspace context injection" },
+        "running",
+      ),
       inTurn(reply("progress", "The limiter is in. Checking the boundary.")),
       readFile("read"),
       inTurn({
@@ -4904,6 +5008,59 @@ test("shows interim commits and a folded stretch before the current Step", async
       .getByRole("article", { name: "Commit b12c34d" })
       .compareDocumentPosition(current) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
+});
+
+test("an open live commit keeps its details and focus through new work and settlement", async () => {
+  const chatId = "inspected-commit";
+  const client = await open(
+    one({ id: chatId, title: "Limiter", activity: "working" }, [
+      youSaid,
+      turnTiming("active"),
+      stepItem("build", { kind: "run", target: "npm run build" }),
+      stepItem("commit", {
+        kind: "run",
+        target: 'git commit -m "Add limiter" -m "Keep calls within the quota."',
+        output: "[fix/limiter b12c34d] Add limiter",
+      }),
+      stepItem("test", npmTest, "running"),
+    ]),
+  );
+  const log = conversation();
+  const card = log.getByRole("article", { name: "Commit b12c34d" });
+  fireEvent.click(within(card).getByRole("button", { name: /^Add limiter/ }));
+  const copy = within(card).getByRole("button", { name: "Copy SHA" });
+  copy.focus();
+  const detailsStay = () => {
+    expect(log.getByRole("article", { name: "Commit b12c34d" })).toBe(card);
+    expect(within(card).getByText("Keep calls within the quota.")).toBeTruthy();
+    expect(document.activeElement).toBe(copy);
+  };
+
+  act(() =>
+    client.push(
+      chatId,
+      inTurn(reply("progress", "Reviewing the test results.")),
+    ),
+  );
+  act(() => client.push(chatId, stepItem("test", npmTest)));
+  detailsStay();
+
+  const lint: Step = {
+    kind: "run",
+    target: "npm run lint",
+    output: "Checking project files",
+  };
+  act(() => client.push(chatId, stepItem("lint", lint, "running")));
+  expect(button("Running npm run lint")).toBeTruthy();
+  detailsStay();
+
+  act(() => {
+    client.push(chatId, stepItem("lint", lint));
+    client.push(chatId, inTurn(reply("final", "The limiter is ready.")));
+    client.push(chatId, turnTiming("completed", "2026-11-10T10:00:30Z"));
+  });
+  expect(await screen.findByText("The limiter is ready.")).toBeTruthy();
+  detailsStay();
 });
 
 test("an answered approval folds into its step row, which says the decision", async () => {
@@ -8333,6 +8490,42 @@ test("the inspected running Step keeps its output mounted when it finishes and t
   expect(output.scrollTop).toBe(150);
 });
 
+test("a settled Turn keeps the inspected Step and its scrolled output focused", async () => {
+  const chatId = "settled-inspection";
+  const client = await open(
+    one({ id: chatId, title: "Limiter", activity: "working" }, [
+      youSaid,
+      turnTiming("active"),
+      stepItem("build", { kind: "run", target: "npm run build" }),
+      stepItem("lint", { kind: "run", target: "npm run lint" }),
+      stepItem("test", { ...npmTest, output: "The test passed" }, "running"),
+    ]),
+  );
+  const step = button("Running npm test");
+  step.focus();
+  await userEvent.setup().keyboard("{Enter}");
+  const output = screen.getByRole("region", { name: "Output of npm test" });
+  output.scrollTop = 150;
+  output.focus();
+
+  act(() => {
+    client.push(
+      chatId,
+      stepItem("test", { ...npmTest, output: "The test passed" }),
+    );
+    client.push(chatId, inTurn(reply("final", "The limiter is ready.")));
+    client.push(chatId, turnTiming("completed", "2026-11-10T10:00:30Z"));
+  });
+
+  expect(await screen.findByText("The limiter is ready.")).toBeTruthy();
+  expect(button("Ran npm test")).toBe(step);
+  expect(screen.getByRole("region", { name: "Output of npm test" })).toBe(
+    output,
+  );
+  expect(document.activeElement).toBe(output);
+  expect(output.scrollTop).toBe(150);
+});
+
 /** What the transcript's reader sees: the scroller is 600px tall, `place` is where a stretch sits. */
 function watching() {
   const place = { top: 100, bottom: 200 };
@@ -8883,7 +9076,7 @@ test("keeps Find and linked records keyboard accessible in the compact header", 
   ).toBeTruthy();
 });
 
-test("Find matches visible ticket result text instead of the replaced receipt sentence", async () => {
+test("Find matches visible ticket result text and the distinct folded history sentence", async () => {
   await open(
     one({ id: "ticket-receipt-find", title: "Review the limiter" }, [
       youSaid,
@@ -8922,8 +9115,55 @@ test("Find matches visible ticket result text instead of the replaced receipt se
     ).toBeTruthy();
   }
 
-  fireEvent.change(search, { target: { value: "Moved T-QA406 to In review" } });
-  expect(screen.getByText("No matches")).toBeTruthy();
+  const sentence = "Moved T-QA406 to In review";
+  fireEvent.change(search, { target: { value: sentence } });
+  expect(screen.getByText("1 of 1")).toBeTruthy();
+  expect(
+    conversation()
+      .getByRole("group", { name: "Changed T-QA406" })
+      .querySelector("[data-chat-active-match]")?.textContent,
+  ).toContain(sentence);
+});
+
+test("Find opens and marks the actual ticket title and update excerpt in mixed results", async () => {
+  await open(
+    one({ id: "mixed-result-find", title: "Review the queue" }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:00:30Z"),
+      inTurn({
+        id: "mixed-receipt",
+        at,
+        kind: "records",
+        changes: [
+          {
+            kind: "status",
+            reference: "T-QA407",
+            title: "Inspect the full backlog",
+            from: "In progress",
+            to: "In review",
+          },
+          {
+            kind: "update",
+            reference: "T-QA407",
+            excerpt: "Queue settings verified",
+          },
+        ],
+      }),
+    ]),
+  );
+
+  openMenu("Chat actions");
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: /Find in Chat/ }),
+  );
+  const search = await screen.findByRole("searchbox", { name: "Find in Chat" });
+  for (const text of ["Inspect the full backlog", "Queue settings verified"]) {
+    fireEvent.change(search, { target: { value: text } });
+    expect(screen.getByText("1 of 1")).toBeTruthy();
+    expect(
+      conversation().getByText(text).closest("[data-chat-active-match]"),
+    ).toBeTruthy();
+  }
 });
 
 test("finds folded Steps and messages, wraps with Enter and restores focus on Escape", async () => {

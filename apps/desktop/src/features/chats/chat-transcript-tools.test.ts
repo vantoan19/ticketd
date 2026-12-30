@@ -251,7 +251,7 @@ test("indexes visible turn failure/stop markers, lone markers, warnings, receipt
     { anchor: "receipt:req-1", occurrence: 0 },
   ]);
   expect(findChatMatches(parts, "T-AB123", [], "Codex")).toEqual([
-    { anchor: "receipt-change:warn-1:0", occurrence: 0 },
+    { anchor: "receipt-ticket:warn-1:T-AB123", occurrence: 0 },
   ]);
 });
 
@@ -294,7 +294,7 @@ test("matches ReceiptRow anchors without double-counting, finds 3rd+ record chan
   ];
   const parts = turns(items, chat);
   expect(findChatMatches(parts, "T-10", [], "Codex")).toEqual([
-    { anchor: "receipt-change:rec-many:0", occurrence: 0 },
+    { anchor: "receipt-ticket:rec-many:T-10", occurrence: 0 },
   ]);
   // Document result rows show their titles before the Created metadata.
   expect(findChatMatches(parts, "Reset email Created", [], "Codex")).toEqual([
@@ -302,7 +302,7 @@ test("matches ReceiptRow anchors without double-counting, finds 3rd+ record chan
   ]);
   expect(
     findChatMatches(parts, "Created the Document Reset email", [], "Codex"),
-  ).toEqual([]);
+  ).toMatchObject([{ turn: "rec-many", stretch: "rec-many:0" }]);
   expect(findChatMatches(parts, "Launch checklist", [], "Codex")).toEqual([
     { anchor: "receipt-change:rec-many:2", occurrence: 0 },
   ]);

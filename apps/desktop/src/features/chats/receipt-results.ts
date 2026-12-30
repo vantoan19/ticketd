@@ -1,4 +1,5 @@
-import type { RecordChange } from "./client";
+import type { Gone, LinkedRecord, RecordChange } from "./client";
+import { goneWords } from "./model";
 
 type IndexedChange = { change: RecordChange; search: string | undefined };
 type DocumentChange = IndexedChange & {
@@ -10,13 +11,12 @@ type TicketCardEntry = {
   title?: string | undefined;
   status?: string | undefined;
   projectStatus?: { name: string; color: string } | undefined;
-  search?: string | undefined;
   summary?: string | undefined;
 };
 
 function ticketCardsFromChanges(changes: IndexedChange[]): TicketCardEntry[] {
   const byRef = new Map<string, TicketCardEntry>();
-  for (const { change, search } of changes) {
+  for (const { change } of changes) {
     if (change.kind !== "status" && change.kind !== "update") continue;
     if (change.gone) continue;
     const existing = byRef.get(change.reference);
@@ -30,7 +30,6 @@ function ticketCardsFromChanges(changes: IndexedChange[]): TicketCardEntry[] {
         status: change.to,
         projectStatus: change.to_project_status,
         summary: existing?.summary ?? transition,
-        search,
       });
     } else {
       byRef.set(change.reference, {
@@ -43,6 +42,42 @@ function ticketCardsFromChanges(changes: IndexedChange[]): TicketCardEntry[] {
     }
   }
   return [...byRef.values()];
+}
+
+/** Words rendered by a compact ticket result, in reading order. */
+export function ticketResultWords({
+  reference,
+  title,
+  summary,
+  projectStatus,
+  status,
+  gone,
+}: TicketCardEntry & { gone?: Gone | null | undefined }) {
+  const goneLabel = goneWords(gone).trim();
+  return {
+    title: title?.trim() || reference,
+    reference,
+    detail:
+      (summary ?? projectStatus?.name ?? status ?? goneLabel)
+        ? goneLabel || summary || projectStatus?.name || status
+        : undefined,
+  };
+}
+
+/** Resolve the same linked metadata in the visible row and in Find. */
+export function linkedReceiptTicket(
+  links: readonly LinkedRecord[],
+  reference: string,
+) {
+  return links.find(
+    (item): item is Extract<LinkedRecord, { kind: "ticket" }> =>
+      item.kind === "ticket" &&
+      item.reference.toUpperCase() === reference.toUpperCase(),
+  );
+}
+
+export function documentResultWords(change: DocumentChange["change"]) {
+  return { title: change.title + goneWords(change.gone), detail: "Created" };
 }
 
 /** Whole sentences shown on the row before the rest folds under `N more`. */
@@ -72,5 +107,17 @@ export function receiptLayout(changes: RecordChange[], turnKey?: string) {
     shown.length > 0 &&
     shown.length === ticketCards.length &&
     shown.every(({ change }) => change.kind === "status" && !change.gone);
-  return { documents, shown, rest, ticketCards, ticketRowsReplaceReceipt };
+  return {
+    documents,
+    shown,
+    rest,
+    ticketRowsReplaceReceipt,
+    ticketCards: ticketCards.map((card) => ({
+      ...card,
+      search:
+        turnKey === undefined
+          ? undefined
+          : `receipt-ticket:${turnKey}:${card.reference}`,
+    })),
+  };
 }
