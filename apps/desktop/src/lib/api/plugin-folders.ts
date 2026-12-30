@@ -33,12 +33,18 @@ export type PluginProgram = ValidatedWire<
   ProgramPreview
 >;
 
-const folderSchema = lazySchema(() =>
+const identitySchema = lazySchema(() =>
   z.object({
-    name: z.string(),
     display_name: z.string(),
     publisher: z.string().nullable(),
     version: z.string().nullable(),
+  }),
+);
+export type PluginIdentity = z.output<typeof identitySchema>;
+
+const folderSchema = lazySchema(() =>
+  identitySchema.extend({
+    name: z.string(),
     warnings: z.array(z.string()),
     servers: z.array(
       z.object({
@@ -81,6 +87,7 @@ const installedSchema = lazySchema(() =>
 );
 const changesSchema = lazySchema(() =>
   z.object({
+    previous: identitySchema.optional(),
     changed_files: z.int().nonnegative(),
     servers: z.array(
       z.object({

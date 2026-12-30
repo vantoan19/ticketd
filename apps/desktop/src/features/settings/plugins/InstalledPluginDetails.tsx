@@ -196,6 +196,18 @@ export function InstalledPluginDetails({
     });
   }
 
+  const chooseBundle = plugin.bundle && !plugin.removal_pending && (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      disabled={busy}
+      onClick={(event) => onChooseBundle(event.currentTarget)}
+    >
+      Choose bundle…
+    </Button>
+  );
+  const canRetry = firstStopped && !plugin.changes_pending;
   return (
     <SettingsDrillIn
       parent="plugins"
@@ -231,7 +243,7 @@ export function InstalledPluginDetails({
           >
             Review changes…
           </Button>
-        ) : firstStopped && !plugin.changes_pending ? (
+        ) : canRetry ? (
           <Button
             type="button"
             size="sm"
@@ -244,15 +256,7 @@ export function InstalledPluginDetails({
             Try again
           </Button>
         ) : plugin.bundle ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={(event) => onChooseBundle(event.currentTarget)}
-          >
-            Choose bundle…
-          </Button>
+          chooseBundle
         ) : (
           <Button
             type="button"
@@ -289,6 +293,7 @@ export function InstalledPluginDetails({
         folder={plugin.folder}
         origin={plugin.origin}
         bundle={plugin.bundle}
+        bundleAction={canRetry && chooseBundle}
         stopped={plugin.changes_pending}
         componentLinks={componentLinks}
       />

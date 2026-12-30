@@ -254,7 +254,10 @@ export function PluginFolderDialog({
 
   const chooseAnother = () =>
     void prepare({ choice: preview?.bundle ? "bundle" : "folder" });
-  const update = preview?.update;
+  const update = preview?.update && {
+    ...preview.update,
+    previous: preview.update.previous ?? replacing?.folder,
+  };
   const requested = external ? "This request came from outside ticketd. " : "";
   const trust =
     "ticketd can’t verify the publisher. Only approve plugins you trust.";
@@ -279,7 +282,7 @@ export function PluginFolderDialog({
       title={
         folder
           ? update
-            ? `Approve changes to ${folder.display_name}?`
+            ? `Approve changes to ${update.previous?.display_name ?? folder.display_name}?`
             : `Add ${folder.display_name}?`
           : replacing
             ? `Update ${replacing.folder.display_name}`

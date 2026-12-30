@@ -535,6 +535,86 @@ test.each(["Add plugin", "Open Harbor"])(
   },
 );
 
+test("opening a renamed bundle shows the installed identity and requested sign-in fields before replacement", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  vi.mocked(listen).mockResolvedValue(vi.fn());
+  const path = "/downloads/new-name.ticketd-plugin";
+  const requests = [path];
+  const fields = [
+    { key: "team_id", title: "Team", secret: false, help: null },
+    { key: "api_token", title: "Access token", secret: true, help: null },
+  ];
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "take_plugin_folder_request":
+        return requests.shift() ?? null;
+      case "plugin_folder_prepare":
+        return {
+          ...bundle,
+          id: "external-update",
+          origin: path,
+          folder: {
+            ...bundle.folder,
+            display_name: "New Harbor",
+            publisher: "New Publisher",
+            version: "2.0",
+            servers: [
+              {
+                ...bundle.folder.servers[0],
+                sign_in: fields.map((field) => field.key),
+                sign_in_fields: fields,
+              },
+            ],
+          },
+          update: {
+            changed_files: 1,
+            servers: [],
+            previous: {
+              display_name: "Harbor",
+              publisher: "Harbor Software",
+              version: "1.2.0",
+            },
+          },
+        };
+      case "plugin_folder_cancel":
+        return null;
+      default:
+        throw new Error(command);
+    }
+  });
+  render(<PluginFolderRequest onAdded={vi.fn()} />);
+  const review = within(
+    await screen.findByRole("dialog", { name: /Approve changes/ }),
+  );
+  expect(invoke).toHaveBeenCalledWith("plugin_folder_prepare", {
+    folder: path,
+  });
+  expect(
+    review.getByRole("heading", { name: "Approve changes to Harbor?" }),
+  ).toBeTruthy();
+  expect(review.getByText("harbor")).toBeTruthy();
+  expect(review.getByText("Harbor Software · Version 1.2.0")).toBeTruthy();
+  expect(review.getByText("New Harbor")).toBeTruthy();
+  expect(review.getByText("New Publisher · Version 2.0")).toBeTruthy();
+  const requested = within(
+    review.getByRole("list", { name: "Sign-in fields for crm" }),
+  );
+  expect(requested.getByText("Team")).toBeTruthy();
+  expect(requested.getByText("Access token · Secret")).toBeTruthy();
+  expect(review.queryByText("api_token")).toBeNull();
+  expect(review.queryByRole("textbox")).toBeNull();
+  fireEvent.click(review.getByRole("button", { name: "Cancel" }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("plugin_folder_cancel", {
+      id: "external-update",
+    }),
+  );
+  expect(invoke).not.toHaveBeenCalledWith(
+    "plugin_folder_approve",
+    expect.anything(),
+  );
+});
+
 test("restoring a stopped bundle rejects another plugin and never reads the old download", async () => {
   const wrongFile = "/downloads/postbox.zip";
   vi.mocked(open).mockResolvedValue(wrongFile);
@@ -749,6 +829,9 @@ test.each(["no sign-in", "an API key"])(
       ),
     ).toBeTruthy();
     expect(review.getByText(/A command downloads code/)).toBeTruthy();
+    if (usesKey)
+      expect(review.getByText("Harbor API key · Secret")).toBeTruthy();
+    else expect(review.queryByText(/Sign-in fields/)).toBeNull();
     fireEvent.click(review.getByRole("button", { name: "Add plugin" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
@@ -1659,6 +1742,29 @@ const programPackage = {
     ],
   },
 };
+
+test("a paused bundle offers a replacement alongside retrying its program", async () => {
+  vi.mocked(open).mockResolvedValue(null);
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "list_plugin_connectors") return [pausedConnector];
+    if (command === "list_plugin_folders")
+      return [{ ...programPackage, bundle: true, origin: bundle.origin }];
+    throw new Error(command);
+  });
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open Harbor" }));
+  expect(await screen.findByRole("button", { name: "Try again" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Choose bundle…" }));
+  await waitFor(() =>
+    expect(open).toHaveBeenCalledWith(
+      expect.objectContaining({ directory: false }),
+    ),
+  );
+  expect(invoke).not.toHaveBeenCalledWith(
+    "retry_program_connector",
+    expect.anything(),
+  );
+});
 
 test("a package can retry only its paused program and recovers focus after success", async () => {
   let paused = true;

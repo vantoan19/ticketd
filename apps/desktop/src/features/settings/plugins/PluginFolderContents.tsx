@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { StatusLabel } from "@/components/ui/status-label";
 import type { StatusDotTone } from "@/components/ui/status-dot";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -11,6 +12,7 @@ import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import type {
   PluginFolder,
   PluginFolderServer,
+  PluginIdentity,
   PluginProgram,
   PluginUpdateReview,
 } from "@/lib/api/plugin-folders";
@@ -39,6 +41,7 @@ export function PluginFolderContents({
   review = false,
   stopped = false,
   componentLinks,
+  bundleAction,
 }: {
   folder: PluginFolder;
   origin: string;
@@ -46,6 +49,7 @@ export function PluginFolderContents({
   update?: PluginUpdateReview["changes"] | undefined;
   review?: boolean;
   stopped?: boolean;
+  bundleAction?: ReactNode;
   componentLinks?: (server: PluginFolderServer) => PluginComponentLinks;
 }) {
   const programs = folder.servers.flatMap(({ program }) => program ?? []);
@@ -56,9 +60,24 @@ export function PluginFolderContents({
     >
       {review && (
         <>
-          <p className="text-sm text-muted-foreground">
-            {pluginByline(folder)}
-          </p>
+          {update ? (
+            <div className="grid min-w-0 gap-2 wrap-anywhere">
+              <p className="text-sm">
+                This bundle replaces the installed plugin{" "}
+                <CodeText>{folder.name}</CodeText>.
+              </p>
+              <dl className="grid min-w-0 gap-2 sm:grid-cols-2">
+                {update.previous && (
+                  <Identity label="Installed" plugin={update.previous} />
+                )}
+                <Identity label="New bundle" plugin={folder} />
+              </dl>
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              {pluginByline(folder)}
+            </p>
+          )}
           {programs.length ? (
             <PluginProgramWarning programs={programs} />
           ) : (
@@ -120,11 +139,32 @@ export function PluginFolderContents({
                       : "ticketd uses its own copy. Choose a new bundle to update this plugin."}
                   </span>
                 )}
+                {bundleAction && <div className="mt-1">{bundleAction}</div>}
               </div>
             }
           />
         </SettingsList>
       </SettingsSection>
+    </div>
+  );
+}
+
+function Identity({
+  label,
+  plugin,
+}: {
+  label: string;
+  plugin: PluginIdentity;
+}) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="grid">
+        <span className="text-sm font-medium">{plugin.display_name}</span>
+        <span className="text-xs text-muted-foreground">
+          {pluginByline(plugin)}
+        </span>
+      </dd>
     </div>
   );
 }
@@ -273,6 +313,25 @@ function ServerFacts({
             />
           )}
         </>
+      )}
+      {review && server.sign_in_fields.length > 0 && (
+        <SettingsRow
+          title={`Sign-in fields · ${server.name}`}
+          description={
+            <ul
+              role="list"
+              aria-label={`Sign-in fields for ${server.name}`}
+              className="m-0 grid list-none gap-1 p-0 wrap-anywhere"
+            >
+              {server.sign_in_fields.map((field) => (
+                <li key={field.key}>
+                  {field.title}
+                  {field.secret && " · Secret"}
+                </li>
+              ))}
+            </ul>
+          }
+        />
       )}
       {destinations.length > 0 && (
         <SettingsRow
