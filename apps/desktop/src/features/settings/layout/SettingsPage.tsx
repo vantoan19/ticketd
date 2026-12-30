@@ -214,7 +214,7 @@ export function SettingsPage({
             <Menu aria-hidden="true" />
             {!compactHeader && (
               <>
-                {label}
+                <span className="truncate">{label}</span>
                 <ChevronDown aria-hidden="true" />
               </>
             )}

@@ -36,6 +36,9 @@
   height: var(--pane-header-height);
   padding: 0 12px 0 16px;
 }
+.settings-panel-bar > [data-responsive-navigation="settings-navigation"] {
+  flex-shrink: 1;
+}
 .settings-panel-bar ol {
   display: flex;
   align-items: center;

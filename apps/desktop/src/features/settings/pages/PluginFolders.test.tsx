@@ -69,6 +69,38 @@ const directory = {
   origin,
   revision: "revision-one",
 };
+test("the narrow plugin navigation label can shorten without losing its full name", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(max-width: 767px)",
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  const name =
+    "Platform Reliability and Customer Operations for the Americas and Europe";
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "list_plugin_connectors") return [];
+    if (command === "list_plugin_folders")
+      return [
+        { ...directory, folder: { ...directory.folder, display_name: name } },
+      ];
+    throw new Error(`Unexpected command: ${command}`);
+  });
+
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: `Open ${name}` }));
+
+  expect(screen.getByRole("heading", { name, exact: true })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Back to Plugins" })).toBeTruthy();
+  const navigation = screen.getByRole("button", {
+    name: `${name}, Settings sections`,
+  });
+  // Truncate the label rather than clipping the entire button and its icons.
+  expect(
+    within(navigation).getByText(name).classList.contains("truncate"),
+  ).toBe(true);
+});
+
 test("Brings uses the directory’s service label for a dotted plugin", async () => {
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "list_plugin_folders")
