@@ -809,11 +809,9 @@ impl RemoteRead {
                     .and_then(Value::as_u64)
                     .map(Duration::from_secs);
                 let fault = ReadFault::from_message(&error.message, delay);
-                return Err(
-                    program::folder_fault(adapter, &pin.binding, Some(&pin.secret), fault)
-                        .await
-                        .into(),
-                );
+                return Err(pin
+                    .hosted_read_fault(adapter, fault, previous.is_none())
+                    .await);
             }
             Err(error) => return Err(service_fault(error)),
         };
@@ -831,14 +829,13 @@ impl RemoteRead {
         };
         let failed = response.is_error == Some(true);
         if failed && let Some(adapter) = self.adapter.folder() {
-            return Err(program::folder_fault(
-                adapter,
-                &pin.binding,
-                Some(&pin.secret),
-                ReadFault::from_result(&response),
-            )
-            .await
-            .into());
+            return Err(pin
+                .hosted_read_fault(
+                    adapter,
+                    ReadFault::from_result(&response),
+                    previous.is_none(),
+                )
+                .await);
         }
         let response = serde_json::to_value(response).map_err(|_| unexpected())?;
         if !safe_value(&response, &pin.secret, previous) || !self.adapter.safe_projection(&response)
@@ -922,6 +919,21 @@ fn change_preview(call: &PreparedChange) -> impl serde::Serialize + '_ {
 }
 
 impl CredentialPin {
+    async fn hosted_read_fault(
+        &self,
+        adapter: &crate::FolderRemote,
+        fault: ReadFault,
+        may_retry: bool,
+    ) -> Fault {
+        if fault == ReadFault::SignIn && self.secret.browser() && may_retry {
+            // The shared read retry uses the exact token refused by this reply.
+            return Fault::Unauthorized;
+        }
+        program::folder_fault(adapter, &self.binding, Some(&self.secret), fault)
+            .await
+            .into()
+    }
+
     async fn guidance(&self, fault: Fault) -> ReadError {
         match fault {
             Fault::Unauthorized => {

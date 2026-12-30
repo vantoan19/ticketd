@@ -981,9 +981,10 @@ mod tests {
         assert!(
             session
                 .write(|workspace| {
-                    workspace.resume_plugin_connector(&registry, &approved, &updated, &entry)
+                    workspace.resume_plugin_connector(&registry, &updated, &entry)
                 })
                 .unwrap()
+                .is_some()
         );
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut refreshed =

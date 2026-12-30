@@ -116,15 +116,22 @@ pub(crate) fn register(
 }
 
 pub(crate) fn register_approved(
-    broker: &ReadBroker,
+    app: &AppHandle,
+    broker: &Arc<ReadBroker>,
     registry: &PluginRegistry,
     changes_recovered: bool,
 ) -> Result<(), BridgeFailure> {
+    let mut interrupted = Vec::new();
     for plugin in registry.look().map_err(failure)? {
-        if plugin.changes_pending {
+        if plugin.changes_pending || plugin.removal_pending {
             continue;
         }
         for entry in &plugin.folder.servers {
+            let view = crate::open_workspace()?.folder_connector_view(&plugin, entry)?;
+            if view.refresh_pending {
+                interrupted.push((plugin.clone(), entry.clone()));
+                continue;
+            }
             if let Err(error) = register(
                 broker,
                 registry,
@@ -139,6 +146,32 @@ pub(crate) fn register_approved(
                 );
             }
         }
+    }
+    if !interrupted.is_empty() {
+        let app = app.clone();
+        let broker = broker.clone();
+        let registry = registry.clone();
+        tauri::async_runtime::spawn(async move {
+            let operations = app.state::<PluginFolderOperations>();
+            for (plugin, entry) in interrupted {
+                if let Err(error) = refresh_resumed_connector(
+                    &registry,
+                    &plugin,
+                    &entry,
+                    &operations,
+                    &broker,
+                    changes_recovered,
+                )
+                .await
+                {
+                    tracing::warn!(
+                        error_kind = error.code,
+                        plugin_id = %plugin.folder.name,
+                        "could not resume an approved plugin connector"
+                    );
+                }
+            }
+        });
     }
     Ok(())
 }
@@ -352,23 +385,20 @@ async fn plugin_folder_approve(
         let id = ConnectorId::from_plugin(&approved.folder, &entry.name)
             .ok_or("The plugin connector is unavailable.")?;
         operations.refreshes.lock()?.remove(id.as_str());
-        if let Some(previous) = &previous {
-            let resume_registry = registry.clone();
-            let prior = previous.clone();
+        if previous.is_some() {
             let updated = approved.clone();
             let server = entry.clone();
-            let resume = blocking(move || {
-                Ok::<_, BridgeFailure>(crate::open_workspace()?.resume_plugin_connector(
-                    &resume_registry,
-                    &prior,
-                    &updated,
-                    &server,
-                )?)
+            let pending = blocking(move || {
+                Ok::<_, BridgeFailure>(
+                    crate::open_workspace()?
+                        .folder_connector_view(&updated, &server)?
+                        .refresh_pending,
+                )
             })
             .await?;
-            match resume {
+            match pending {
                 Ok(true) => {
-                    match refresh_resumed_connector(
+                    if let Err(error) = refresh_resumed_connector(
                         &registry,
                         &approved,
                         entry,
@@ -378,20 +408,20 @@ async fn plugin_folder_approve(
                     )
                     .await
                     {
-                        Ok(()) => continue,
-                        Err(error) => tracing::warn!(
+                        tracing::warn!(
                             error_kind = error.code,
                             connector_id = id.as_str(),
-                            "could not refresh an approved plugin connector"
-                        ),
+                            "could not resume an approved plugin connector"
+                        );
                     }
+                    continue;
                 }
                 Ok(false) => {}
                 Err(error) => {
                     tracing::warn!(
                         error_kind = error.code,
                         connector_id = id.as_str(),
-                        "could not resume an approved plugin connector"
+                        "could not read an approved plugin connector"
                     );
                     continue;
                 }
@@ -427,7 +457,7 @@ pub(crate) async fn refresh_resumed_connector(
         .ok_or("The plugin connector is unavailable.")?;
     let approved = plugin.clone();
     let server = entry.clone();
-    let binding = blocking(move || {
+    let mut binding = blocking(move || {
         Ok::<_, BridgeFailure>(
             crate::open_workspace()?.folder_connector_binding_revision(&approved, &server)?,
         )
@@ -445,7 +475,19 @@ pub(crate) async fn refresh_resumed_connector(
         },
     );
     let result = async {
-        refresh_connector(registry, plugin, entry).await?;
+        let current = registry.clone();
+        let approved = plugin.clone();
+        let server = entry.clone();
+        let rebound = blocking(move || {
+            Ok::<_, BridgeFailure>(
+                crate::open_workspace()?.resume_plugin_connector(&current, &approved, &server)?,
+            )
+        })
+        .await??;
+        if let Some(rebound) = rebound {
+            binding = rebound;
+        }
+        binding = refresh_connector(registry, plugin, entry, binding).await?;
         let broker = broker.clone();
         let registry = registry.clone();
         let plugin = plugin.clone();
@@ -462,6 +504,7 @@ pub(crate) async fn refresh_resumed_connector(
                 refreshes.remove(id.as_str());
             }
             Err(error) => {
+                refresh.binding = binding;
                 refresh.failure = Some(error.clone());
             }
         }
@@ -473,7 +516,8 @@ async fn refresh_connector(
     registry: &PluginRegistry,
     plugin: &ApprovedPlugin,
     entry: &ServerEntry,
-) -> Result<(), BridgeFailure> {
+    binding: Uuid,
+) -> Result<Uuid, BridgeFailure> {
     let adapter = FolderRemote::new(registry.clone(), plugin.clone(), entry.clone(), Vec::new())
         .ok_or("The plugin connector is unavailable.")?;
     let registry = registry.clone();
@@ -488,6 +532,11 @@ async fn refresh_connector(
             )
         })
         .await??;
+        if sign_in.revision() != binding {
+            return Err(BridgeFailure::rejected(
+                "The plugin connector sign-in changed.",
+            ));
+        }
         let program = registry
             .program_at_approval(&plugin, &entry.name, Purpose::Tools, sign_in.given())
             .await
@@ -521,6 +570,11 @@ async fn refresh_connector(
             )
         })
         .await??;
+        if pending.binding_revision() != Some(binding) {
+            return Err(BridgeFailure::rejected(
+                "The plugin connector sign-in changed.",
+            ));
+        }
         let checked = adapter.check_sign_in(pending).await.map_err(|error| {
             BridgeFailure::coded(
                 error.bridge_code(),

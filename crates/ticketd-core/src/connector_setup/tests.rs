@@ -406,13 +406,37 @@ fn program_sign_in_distinguishes_locked_and_removed_keys() {
     let (update, _) = registry.prepare_update("program").unwrap();
     let updated = registry.add(update, &workspace).unwrap();
     let server = &updated.folder.servers[0];
+    workspace
+        .connection
+        .execute_batch(
+            "CREATE TEMP TRIGGER reject_rebind BEFORE INSERT ON connector_sign_ins
+             BEGIN SELECT RAISE(FAIL, 'test rebind failure'); END;",
+        )
+        .unwrap();
     assert!(
         workspace
-            .resume_plugin_connector(&registry, &plugin, &updated, server)
-            .unwrap()
+            .resume_plugin_connector(&registry, &updated, server)
+            .is_err()
     );
     drop(workspace);
     let mut workspace = open(&path, &keychain);
+    let updated = registry.list().unwrap().pop().unwrap();
+    let server = &updated.folder.servers[0];
+    let pending = workspace.folder_connector_view(&updated, server).unwrap();
+    assert!(pending.refresh_pending);
+    assert_eq!(pending.status, PluginConnectorStatus::Unavailable);
+    assert_eq!(pending.binding_revision, connected.binding_revision);
+    assert!(
+        workspace
+            .folder_connector_credentials(&updated, server)
+            .is_err()
+    );
+    assert!(
+        workspace
+            .resume_plugin_connector(&registry, &updated, server)
+            .unwrap()
+            .is_some()
+    );
     let pending = workspace.folder_connector_view(&updated, server).unwrap();
     assert!(pending.refresh_pending);
     assert_eq!(pending.status, PluginConnectorStatus::Unavailable);
@@ -477,6 +501,33 @@ fn program_sign_in_distinguishes_locked_and_removed_keys() {
         PluginConnectorStatus::Connected
     );
 
+    let replacement = workspace
+        .begin_program_connector_sign_in(
+            plugin.clone(),
+            server,
+            BTreeMap::from([("API_TOKEN".into(), PLANTED.into())]),
+        )
+        .unwrap();
+    let old_view = workspace.folder_connector_view(&plugin, server).unwrap();
+    let path_for_replacement = path.clone();
+    let keys_for_replacement = keychain.clone();
+    let registry_for_replacement = registry.clone();
+    let old_reference = *keychain.entries.lock().unwrap().keys().next().unwrap();
+    keychain.entries.lock().unwrap().remove(&old_reference);
+    *keychain.on_read.lock().unwrap() = Some(Box::new(move || {
+        open(&path_for_replacement, &keys_for_replacement)
+            .complete_program_connector_sign_in(
+                replacement,
+                &registry_for_replacement,
+                Vec::new(),
+                None,
+            )
+            .unwrap();
+    }));
+    let replaced = workspace.folder_connector_view(&plugin, server).unwrap();
+    assert_eq!(replaced.status, PluginConnectorStatus::Connected);
+    assert_ne!(replaced.binding_revision, old_view.binding_revision);
+
     keychain.entries.lock().unwrap().clear();
     assert!(matches!(
         workspace.program_connector_sign_in(&plugin, server),
@@ -488,6 +539,41 @@ fn program_sign_in_distinguishes_locked_and_removed_keys() {
             .unwrap()
             .status,
         PluginConnectorStatus::SignInAgain
+    );
+
+    let pending = workspace
+        .begin_program_connector_sign_in(
+            plugin.clone(),
+            server,
+            BTreeMap::from([("API_TOKEN".into(), PLANTED.into())]),
+        )
+        .unwrap();
+    workspace
+        .complete_program_connector_sign_in(pending, &registry, Vec::new(), None)
+        .unwrap();
+    std::fs::write(folder.join("README.md"), "Another compatible version").unwrap();
+    let (update, _) = registry.prepare_update("program").unwrap();
+    let updated = registry.add(update, &workspace).unwrap();
+    let server = &updated.folder.servers[0];
+    workspace
+        .disconnect_folder_connector(&updated, server)
+        .unwrap();
+    drop(workspace);
+    let mut workspace = open(&path, &keychain);
+    let updated = registry.list().unwrap().pop().unwrap();
+    let server = &updated.folder.servers[0];
+    assert!(
+        workspace
+            .resume_plugin_connector(&registry, &updated, server)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        workspace
+            .folder_connector_view(&updated, server)
+            .unwrap()
+            .status,
+        PluginConnectorStatus::Disconnected,
     );
 }
 

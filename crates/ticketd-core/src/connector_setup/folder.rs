@@ -55,6 +55,14 @@ impl Snapshot {
             })
     }
 
+    fn pending_rebind(&self, plugin: &ApprovedPlugin, server: &str) -> Option<Uuid> {
+        let binding = self.binding.as_ref()?;
+        (!binding.key_refused
+            && binding.folder.is_some()
+            && plugin.connector_rebinds.get(server) == Some(&binding.revision))
+        .then_some(binding.revision)
+    }
+
     fn refresh_pending(&self) -> bool {
         self.binding.as_ref().is_some_and(|binding| {
             binding.folder_state.as_ref().map_or_else(
@@ -123,6 +131,10 @@ pub struct CheckedFolderSignIn {
 }
 
 impl PendingFolderSignIn {
+    pub fn binding_revision(&self) -> Option<Uuid> {
+        self.before.binding.as_ref().map(|binding| binding.revision)
+    }
+
     pub fn values(&self) -> &BTreeMap<String, String> {
         &self.values
     }
@@ -215,60 +227,43 @@ impl Workspace {
     ) -> Result<FolderConnectorView, Error> {
         let id = ConnectorId::from_plugin(&plugin.folder, &server.name)
             .ok_or(ConnectorFailure::Damaged)?;
-        let (saved, last_used_at) = self.read(|workspace| {
-            Ok((
-                storage::read(&workspace.connection, &id)?,
-                workspace.connector_last_used_at(id.as_str())?,
-            ))
-        })?;
-        let current = saved.matches_folder(plugin);
-        let uses_browser = current && saved.browser;
-        let refresh_pending = current && saved.refresh_pending();
-        let status = if !current {
-            PluginConnectorStatus::Disconnected
-        } else if saved
-            .binding
-            .as_ref()
-            .is_some_and(|binding| binding.key_refused)
-        {
-            PluginConnectorStatus::SignInAgain
-        } else {
-            let status = if let Some(program) = &saved.program {
-                if program.generation != plugin.generation {
+        let mut reread = true;
+        let (saved, last_used_at, mut status) = loop {
+            let (saved, last_used_at) = self.read(|workspace| {
+                Ok((
+                    storage::read(&workspace.connection, &id)?,
+                    workspace.connector_last_used_at(id.as_str())?,
+                ))
+            })?;
+            let status = match self.folder_view_status(plugin, server, &saved) {
+                Ok(status) => status,
+                Err(Error::ConnectorSignIn(ConnectorFailure::ProgramKeyMissing)) if reread => {
+                    reread = false;
+                    continue;
+                }
+                Err(Error::ConnectorSignIn(ConnectorFailure::ProgramKeyMissing)) => {
                     PluginConnectorStatus::SignInAgain
-                } else {
-                    match self.read_program_snapshot(server, &saved) {
-                        Ok(_)
-                            if saved.program_keys.values().any(|reference| {
-                                reference.get_version() == Some(uuid::Version::Custom)
-                            }) =>
-                        {
-                            PluginConnectorStatus::SessionOnly
-                        }
-                        Ok(_) => PluginConnectorStatus::Connected,
-                        Err(Error::ConnectorSignIn(ConnectorFailure::ProgramKeyMissing)) => {
-                            PluginConnectorStatus::SignInAgain
-                        }
-                        Err(Error::ConnectorSignIn(ConnectorFailure::KeychainLocked(_))) => {
-                            PluginConnectorStatus::KeychainLocked
-                        }
-                        Err(_) => PluginConnectorStatus::Unavailable,
-                    }
                 }
-            } else if saved.reference.is_none() {
-                PluginConnectorStatus::Connected
-            } else {
-                self.connector_status(&saved)
+                Err(Error::ConnectorSignIn(ConnectorFailure::KeychainLocked(_))) => {
+                    PluginConnectorStatus::KeychainLocked
+                }
+                Err(_) => PluginConnectorStatus::Unavailable,
             };
-            match status {
-                PluginConnectorStatus::Connected | PluginConnectorStatus::SessionOnly
-                    if refresh_pending =>
-                {
-                    PluginConnectorStatus::Unavailable
-                }
-                status => status,
-            }
+            break (saved, last_used_at, status);
         };
+        let current = saved.matches_folder(plugin);
+        let rebind = saved.pending_rebind(plugin, &server.name);
+        let uses_browser = (current || rebind.is_some()) && saved.browser;
+        let refresh_pending = (current && saved.refresh_pending()) || rebind.is_some();
+        if rebind.is_some()
+            || (refresh_pending
+                && matches!(
+                    status,
+                    PluginConnectorStatus::Connected | PluginConnectorStatus::SessionOnly
+                ))
+        {
+            status = PluginConnectorStatus::Unavailable;
+        }
         let host = server.hosts.first().cloned();
         let name = plugin.folder.service_name(server).to_owned();
         Ok(FolderConnectorView {
@@ -291,7 +286,7 @@ impl Workspace {
             program: server.program.clone(),
             program_stopped: false,
             refresh_pending,
-            binding_revision: saved.folder_binding_revision(plugin),
+            binding_revision: saved.folder_binding_revision(plugin).or(rebind),
             plugin_changes_pending: false,
             uses_browser,
             status,
@@ -313,6 +308,46 @@ impl Workspace {
         })
     }
 
+    fn folder_view_status(
+        &self,
+        plugin: &ApprovedPlugin,
+        server: &ServerEntry,
+        saved: &Snapshot,
+    ) -> Result<PluginConnectorStatus, Error> {
+        if !saved.matches_folder(plugin) {
+            return Ok(PluginConnectorStatus::Disconnected);
+        }
+        if saved
+            .binding
+            .as_ref()
+            .is_some_and(|binding| binding.key_refused)
+        {
+            return Ok(PluginConnectorStatus::SignInAgain);
+        }
+        if let Some(program) = &saved.program {
+            if program.generation != plugin.generation {
+                return Ok(PluginConnectorStatus::SignInAgain);
+            }
+            self.read_program_snapshot(server, saved)?;
+            return Ok(
+                if saved
+                    .program_keys
+                    .values()
+                    .any(|reference| reference.get_version() == Some(uuid::Version::Custom))
+                {
+                    PluginConnectorStatus::SessionOnly
+                } else {
+                    PluginConnectorStatus::Connected
+                },
+            );
+        }
+        Ok(if saved.reference.is_none() {
+            PluginConnectorStatus::Connected
+        } else {
+            self.connector_status(saved)
+        })
+    }
+
     pub fn folder_connector_binding_revision(
         &self,
         plugin: &ApprovedPlugin,
@@ -320,7 +355,10 @@ impl Workspace {
     ) -> Result<Option<Uuid>, Error> {
         let id = ConnectorId::from_plugin(&plugin.folder, &server.name)
             .ok_or(ConnectorFailure::Damaged)?;
-        Ok(storage::read(&self.connection, &id)?.folder_binding_revision(plugin))
+        let saved = storage::read(&self.connection, &id)?;
+        Ok(saved
+            .folder_binding_revision(plugin)
+            .or_else(|| saved.pending_rebind(plugin, &server.name)))
     }
 
     pub fn folder_connector_tools(
@@ -470,39 +508,50 @@ impl Workspace {
         self.folder_connector_view(&pending.plugin, server)
     }
 
-    /// Rebind the saved sign-in to an approved update. This does not read or
-    /// copy its secrets. No tool is available until its new inventory is checked.
+    pub(crate) fn folder_connector_rebind_candidate(
+        &self,
+        plugin: &ApprovedPlugin,
+        server: &str,
+    ) -> Result<Option<Uuid>, Error> {
+        let id =
+            ConnectorId::from_plugin(&plugin.folder, server).ok_or(ConnectorFailure::Damaged)?;
+        let saved = storage::read(&self.connection, &id)?;
+        let current = saved.binding.as_ref().and_then(|binding| {
+            (!binding.key_refused
+                && saved.matches_folder(plugin)
+                && saved
+                    .program
+                    .as_ref()
+                    .is_none_or(|program| program.generation == plugin.generation))
+            .then_some(binding.revision)
+        });
+        Ok(current.or_else(|| saved.pending_rebind(plugin, server)))
+    }
+
+    /// Rebind only the saved sign-in recorded by this approval. No tool is
+    /// available until the new inventory is checked.
     pub fn resume_plugin_connector(
         &mut self,
         registry: &PluginRegistry,
-        previous: &ApprovedPlugin,
         updated: &ApprovedPlugin,
         server: &ServerEntry,
-    ) -> Result<bool, Error> {
+    ) -> Result<Option<Uuid>, Error> {
+        if !updated.connector_rebinds.contains_key(&server.name) {
+            return Ok(None);
+        }
         let id = ConnectorId::from_plugin(&updated.folder, &server.name)
             .ok_or(ConnectorFailure::Damaged)?;
         registry
             .with_current(updated, || {
                 let _writer = keys::lock_writer(&self.connection)?;
                 let tx = crate::write_scope::begin_immediate(&self.connection)?;
-                if !updated.can_resume(previous, server) {
-                    tx.commit()?;
-                    return Ok(false);
-                }
                 let saved = storage::read(&tx, &id)?;
-                if !saved.matches_folder(previous) {
+                if saved.pending_rebind(updated, &server.name).is_none() {
                     tx.commit()?;
-                    return Ok(false);
+                    return Ok(None);
                 }
                 let reference = saved.credential_reference();
-                let Some(mut binding) = saved.binding else {
-                    tx.commit()?;
-                    return Ok(false);
-                };
-                if binding.key_refused || binding.folder.is_none() {
-                    tx.commit()?;
-                    return Ok(false);
-                }
+                let mut binding = saved.binding.ok_or(ConnectorFailure::Damaged)?;
                 binding.revision = Uuid::new_v4();
                 binding.folder = Some(Vec::new());
                 binding.folder_state = Some(FolderBindingState {
@@ -511,10 +560,6 @@ impl Workspace {
                     refresh_pending: true,
                 });
                 if let Some(mut program) = saved.program {
-                    if program.generation != previous.generation {
-                        tx.commit()?;
-                        return Ok(false);
-                    }
                     program.generation = updated.generation;
                     storage::replace_program(
                         &tx,
@@ -528,7 +573,7 @@ impl Workspace {
                     storage::replace(&tx, &id, &updated.revision, &binding, reference)?;
                 }
                 tx.commit()?;
-                Ok(true)
+                Ok(Some(binding.revision))
             })
             .map_err(|_| ConnectorFailure::Damaged)?
             .ok_or(ConnectorFailure::Changed)?
@@ -589,7 +634,7 @@ impl Workspace {
         &mut self,
         registry: &PluginRegistry,
         checked: CheckedFolderSignIn,
-    ) -> Result<(), Error> {
+    ) -> Result<Uuid, Error> {
         let CheckedFolderSignIn {
             pending,
             tools,
@@ -616,7 +661,7 @@ impl Workspace {
         server: &ServerEntry,
         revision: Uuid,
         tools: Vec<FolderTool>,
-    ) -> Result<(), Error> {
+    ) -> Result<Uuid, Error> {
         let id = ConnectorId::from_plugin(&plugin.folder, &server.name)
             .ok_or(ConnectorFailure::Damaged)?;
         let saved = storage::read(&self.connection, &id)?;
@@ -643,7 +688,7 @@ impl Workspace {
         id: &ConnectorId,
         saved: Snapshot,
         tools: Vec<FolderTool>,
-    ) -> Result<(), Error> {
+    ) -> Result<Uuid, Error> {
         registry
             .with_current(plugin, || {
                 let _writer = keys::lock_writer(&self.connection)?;
@@ -676,7 +721,7 @@ impl Workspace {
                     storage::replace(&tx, id, &plugin.revision, &binding, reference)?;
                 }
                 tx.commit()?;
-                Ok(())
+                Ok(binding.revision)
             })
             .map_err(|_| ConnectorFailure::Damaged)?
             .ok_or(ConnectorFailure::Changed)?
@@ -709,7 +754,10 @@ impl Workspace {
             .iter()
             .find(|approved| approved.name == server.name)
             .and_then(ServerEntry::browser_resource)
-            .filter(|_| before.address.as_deref() == Some(plugin.revision.as_str()));
+            .filter(|_| {
+                before.matches_folder(plugin)
+                    || before.pending_rebind(plugin, &server.name).is_some()
+            });
         let workspace = connector_workspace_path(&self.connection)?;
         let entry = before
             .reference

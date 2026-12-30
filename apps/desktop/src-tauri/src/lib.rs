@@ -806,6 +806,7 @@ pub fn run() -> Result<(), tauri::Error> {
                 plugin_folder_commands::FolderChanges(connector_recovery.is_ok()),
             );
             if plugin_folder_commands::register_approved(
+                app.handle(),
                 &connectors,
                 &setup_sources.plugins(),
                 connector_recovery.is_ok(),

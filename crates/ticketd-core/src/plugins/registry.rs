@@ -71,6 +71,8 @@ pub struct ApprovedPlugin {
     #[serde(skip)]
     permission_changes: BTreeMap<String, PermissionChanges>,
     #[serde(skip)]
+    pub(crate) connector_rebinds: BTreeMap<String, Uuid>,
+    #[serde(skip)]
     pub installed: PathBuf,
     #[serde(skip)]
     pub(crate) generation: Uuid,
@@ -144,6 +146,8 @@ struct Record {
     permission_generation: u64,
     #[serde(default)]
     permission_changes: BTreeMap<String, PermissionChanges>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    connector_rebinds: BTreeMap<String, Uuid>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -197,16 +201,6 @@ impl ApprovedPlugin {
                 .map(|(tool, _)| tool.clone())
                 .collect(),
         )
-    }
-
-    pub(crate) fn can_resume(&self, previous: &Self, server: &ServerEntry) -> bool {
-        self.folder.name == previous.folder.name
-            && self
-                .connection_fingerprints
-                .get(&server.name)
-                .is_some_and(|current| {
-                    previous.connection_fingerprints.get(&server.name) == Some(current)
-                })
     }
 }
 
@@ -353,8 +347,11 @@ impl PluginRegistry {
             .as_ref()
             .map_or_else(Vec::new, |record| record.ticket_providers.clone());
         let mut prior_ticket_providers = Vec::new();
-        if previous.is_some() {
-            let old = self.read_copy(&registry, &id, false)?;
+        let old = previous
+            .as_ref()
+            .map(|_| self.read_copy(&registry, &id, false))
+            .transpose()?;
+        if let Some(old) = &old {
             add_ticket_providers(&mut prior_ticket_providers, &old.folder);
             add_ticket_providers(&mut ticket_providers, &old.folder);
         }
@@ -406,6 +403,18 @@ impl PluginRegistry {
                 }
             }
         }
+        let mut connector_rebinds = BTreeMap::new();
+        if let Some(old) = &old {
+            for (server, fingerprint) in &connection_fingerprints {
+                if old.connection_fingerprints.get(server) == Some(fingerprint)
+                    && let Some(binding) = workspace
+                        .folder_connector_rebind_candidate(old, server)
+                        .map_err(io::Error::other)?
+                {
+                    connector_rebinds.insert(server.clone(), binding);
+                }
+            }
+        }
         let mut record = Record {
             package: Uuid::new_v4(),
             removing: None,
@@ -420,6 +429,7 @@ impl PluginRegistry {
             tool_changes,
             permission_generation,
             permission_changes,
+            connector_rebinds,
         };
         let destination = registry.join(record.package.to_string());
         copy.install(&registry, &destination)?;
@@ -479,6 +489,7 @@ impl PluginRegistry {
             tool_changes: record.tool_changes,
             permission_generation: record.permission_generation,
             permission_changes: record.permission_changes,
+            connector_rebinds: record.connector_rebinds,
             generation: record.package,
         }
         .with_launch_paths(&registry))
@@ -1100,6 +1111,7 @@ impl PluginRegistry {
             tool_changes: record.tool_changes,
             permission_generation: record.permission_generation,
             permission_changes: record.permission_changes,
+            connector_rebinds: record.connector_rebinds,
             generation: record.package,
         })
     }

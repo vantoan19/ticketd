@@ -194,8 +194,9 @@ fn hosted_browser_sign_in_fences_replacements_and_preserves_compatible_updates()
     );
     assert!(
         workspace
-            .resume_plugin_connector(&registry, &approved, &updated, entry)
+            .resume_plugin_connector(&registry, &updated, entry)
             .unwrap()
+            .is_some()
     );
     drop(workspace);
 
