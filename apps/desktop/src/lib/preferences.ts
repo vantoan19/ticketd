@@ -6,6 +6,10 @@ import { g, type Infer } from "@/lib/wire-guard";
 /** The widths where an unchosen sidebar folds to its rail. public/theme.js repeats it. */
 export const SIDEBAR_FOLD_QUERY = "(min-width: 768px) and (max-width: 1179px)";
 
+const pinIds = g.array(g.string()).optional();
+const sidebarPinGroups = g.object({ agents: pinIds, projects: pinIds, plans: pinIds });
+export type SidebarListKind = keyof Infer<typeof sidebarPinGroups>;
+
 /** Personal, per-computer interface choices. They never leave this machine. */
 const preferencesSchema = g.object({
   theme: g.enum(["system", "light", "dark"]).catch("system"),
@@ -25,6 +29,8 @@ const preferencesSchema = g.object({
   sidebarGroups: g.record(g.string(), g.boolean()).catch({}),
   /** When each Project and Plan was last opened here, by id. */
   sidebarOpened: g.record(g.string(), g.number()).catch({}),
+  /** Pin order by Workspace and record type, local to this WebView user. */
+  sidebarPins: g.record(g.string(), sidebarPinGroups).catch({}),
   ticketRows: g.enum(["detailed", "simple"]).catch("simple"),
   /** "Sort by" of each list, by Project ID, "all" or "unlinked"; unset is newest created. */
   ticketSort: g
@@ -76,6 +82,7 @@ const DEFAULTS: Preferences = {
   sidebar: "auto",
   sidebarGroups: {},
   sidebarOpened: {},
+  sidebarPins: {},
   ticketRows: "simple",
   followCreated: true,
   notifyChats: true,
@@ -207,6 +214,34 @@ export function setPreference<K extends keyof Preferences>(
   }
   listeners.forEach((listener) => listener());
   return true;
+}
+
+const NO_SIDEBAR_PINS: readonly string[] = [];
+
+export function sidebarPinsFor(
+  preferences: Preferences,
+  workspace: string,
+  kind: SidebarListKind,
+): readonly string[] {
+  return preferences.sidebarPins[workspace]?.[kind] ?? NO_SIDEBAR_PINS;
+}
+
+export function setSidebarPin(
+  workspace: string,
+  kind: SidebarListKind,
+  id: string,
+  pinned: boolean,
+): boolean {
+  const preferences = getSnapshot();
+  const pins = sidebarPinsFor(preferences, workspace, kind);
+  if (pins.includes(id) === pinned) return true;
+  return setPreference("sidebarPins", {
+    ...preferences.sidebarPins,
+    [workspace]: {
+      ...preferences.sidebarPins[workspace],
+      [kind]: pinned ? [...pins, id] : pins.filter((pin) => pin !== id),
+    },
+  });
 }
 
 /**
