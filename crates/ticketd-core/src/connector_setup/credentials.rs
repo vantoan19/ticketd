@@ -513,24 +513,30 @@ impl ConnectorCredentials {
             stored.access_refused = true;
             self.store(reference, &stored)?;
         }
-        let grant = &mut stored.grant;
-        let still_valid = |now| access_valid_for(grant, now, 0);
+        let grant = &stored.grant;
+        let now = unix_now();
+        let still_valid = access_valid_for(grant, now, 0);
         if !stored.access_refused
-            && (refused.is_some() && still_valid(unix_now())
-                || access_valid_for(grant, unix_now(), 60))
+            && (refused.is_some() && still_valid || access_valid_for(grant, now, 60))
         {
             return Ok(stored.grant);
         }
         if grant.refresh_token.is_none() {
-            return if !stored.access_refused && still_valid(unix_now()) {
+            return if !stored.access_refused && still_valid {
                 Ok(stored.grant)
             } else {
                 Err(ConnectorCredentialError::SignInAgain)
             };
         }
         let resource = self.browser_resource.as_deref().unwrap_or(&self.address);
-        match oauth::refresh(resource, grant) {
+        // A provider may consume the old refresh token before replying. Mark
+        // the stored grant unusable before sending it so a lost response or
+        // failed replacement cannot make it reusable after reopening.
+        stored.ended = true;
+        self.store(reference, &stored)?;
+        match oauth::refresh(resource, &stored.grant) {
             Ok(rotated) => {
+                let grant = &mut stored.grant;
                 stored.access_refused &= rotated.access_token == grant.access_token;
                 grant.access_token = rotated.access_token;
                 if let Some(refresh_token) = rotated.refresh_token {
@@ -539,27 +545,28 @@ impl ConnectorCredentials {
                 grant.expires_at = rotated
                     .expires_in
                     .and_then(|lifetime| unix_now().checked_add(lifetime));
-                self.store(reference, &stored)?;
+                self.finish_rotation(reference, &mut stored)?;
                 if stored.access_refused || !access_valid_for(&stored.grant, unix_now(), 0) {
                     return Err(RETRY_LATER);
                 }
                 Ok(stored.grant)
             }
             Err(oauth::RefreshError::InvalidGrant) => {
-                self.keys.delete(reference)?;
+                // If deletion fails, the saved entry already requires sign-in.
+                let _ = self.keys.delete(reference);
                 Err(ConnectorCredentialError::SignInAgain)
             }
-            Err(oauth::RefreshError::InvalidClient) => {
-                stored.ended = true;
-                self.store(reference, &stored)?;
+            Err(oauth::RefreshError::InvalidClient | oauth::RefreshError::OutcomeUnknown) => {
                 Err(ConnectorCredentialError::SignInAgain)
             }
-            Err(oauth::RefreshError::Temporary)
-                if !stored.access_refused && still_valid(unix_now()) =>
-            {
-                Ok(stored.grant)
+            Err(oauth::RefreshError::Temporary) => {
+                self.finish_rotation(reference, &mut stored)?;
+                if !stored.access_refused && access_valid_for(&stored.grant, unix_now(), 0) {
+                    Ok(stored.grant)
+                } else {
+                    Err(RETRY_LATER)
+                }
             }
-            Err(oauth::RefreshError::Temporary) => Err(RETRY_LATER),
         }
     }
 
@@ -588,6 +595,17 @@ impl ConnectorCredentials {
             reference,
             serde_json::to_string(grant).map_err(|_| RETRY_LATER)?,
         )
+    }
+
+    fn finish_rotation(
+        &self,
+        reference: Uuid,
+        grant: &mut StoredBrowserGrant,
+    ) -> Result<(), ConnectorCredentialError> {
+        grant.ended = false;
+        // If the write fails, the last saved grant remains unusable.
+        self.store(reference, grant)
+            .map_err(|_| ConnectorCredentialError::SignInAgain)
     }
 
     fn replace(&self, reference: Uuid, value: String) -> Result<(), ConnectorCredentialError> {

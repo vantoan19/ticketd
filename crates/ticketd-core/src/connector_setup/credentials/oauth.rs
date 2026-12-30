@@ -13,6 +13,7 @@ pub(super) enum RefreshError {
     InvalidGrant,
     InvalidClient,
     Temporary,
+    OutcomeUnknown,
 }
 
 #[derive(Deserialize)]
@@ -33,7 +34,7 @@ pub(super) fn refresh(address: &str, grant: &BrowserGrant) -> Result<Rotation, R
         .refresh_token
         .as_deref()
         .ok_or(RefreshError::Temporary)?;
-    let response = post(
+    let (status, body) = post(
         address,
         &grant.token_endpoint,
         grant,
@@ -43,13 +44,12 @@ pub(super) fn refresh(address: &str, grant: &BrowserGrant) -> Result<Rotation, R
             ("resource", &grant.resource),
         ],
         REFRESH_TIMEOUT,
-    )
-    .ok_or(RefreshError::Temporary)?;
-    let (status, body) = response;
+    )?;
     if matches!(status, 400 | 401) {
         return Err(
-            match serde_json::from_slice::<Refusal>(&body)
-                .ok()
+            match body
+                .as_deref()
+                .and_then(|body| serde_json::from_slice::<Refusal>(body).ok())
                 .as_ref()
                 .map(|reply| reply.error.as_str())
             {
@@ -60,20 +60,27 @@ pub(super) fn refresh(address: &str, grant: &BrowserGrant) -> Result<Rotation, R
         );
     }
     if status != 200 {
-        return Err(RefreshError::Temporary);
+        // A rejection or a service-unavailable response permits retry. A
+        // gateway failure, redirect, or unexpected success cannot rule out rotation.
+        return Err(match status {
+            400..=407 | 409..=499 | 503 => RefreshError::Temporary,
+            _ => RefreshError::OutcomeUnknown,
+        });
     }
-    let mut rotation: Rotation =
-        serde_json::from_slice(&body).map_err(|_| RefreshError::Temporary)?;
+    let rotation: Rotation = body
+        .as_deref()
+        .and_then(|body| serde_json::from_slice(body).ok())
+        .ok_or(RefreshError::OutcomeUnknown)?;
     if !rotation.token_type.eq_ignore_ascii_case("bearer")
         || rotation.access_token.is_empty()
+        || rotation.refresh_token.as_deref().is_some_and(str::is_empty)
         || !rotation
             .access_token
             .bytes()
             .all(|byte| byte.is_ascii_graphic())
     {
-        return Err(RefreshError::Temporary);
+        return Err(RefreshError::OutcomeUnknown);
     }
-    rotation.refresh_token = rotation.refresh_token.filter(|token| !token.is_empty());
     Ok(rotation)
 }
 
@@ -117,8 +124,8 @@ fn post<'a>(
     grant: &'a BrowserGrant,
     mut fields: Vec<(&'a str, &'a str)>,
     timeout: Duration,
-) -> Option<(u16, Vec<u8>)> {
-    let endpoint = secure_browser_endpoint(address, endpoint)?;
+) -> Result<(u16, Option<Vec<u8>>), RefreshError> {
+    let endpoint = secure_browser_endpoint(address, endpoint).ok_or(RefreshError::Temporary)?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(0)
@@ -135,31 +142,48 @@ fn post<'a>(
     match grant.auth_method {
         BrowserClientAuth::None => fields.push(("client_id", &grant.client_id)),
         BrowserClientAuth::ClientSecretBasic => {
-            let secret = grant.client_secret.as_deref()?;
+            let secret = grant
+                .client_secret
+                .as_deref()
+                .ok_or(RefreshError::Temporary)?;
             let id =
                 form_urlencoded::byte_serialize(grant.client_id.as_bytes()).collect::<String>();
             let secret = form_urlencoded::byte_serialize(secret.as_bytes()).collect::<String>();
             let authorization = format!("Basic {}", STANDARD.encode(format!("{id}:{secret}")));
-            let mut header = ureq::http::HeaderValue::from_str(&authorization).ok()?;
+            let mut header = ureq::http::HeaderValue::from_str(&authorization)
+                .map_err(|_| RefreshError::Temporary)?;
             header.set_sensitive(true);
             request = request.header(ureq::http::header::AUTHORIZATION, header);
         }
         BrowserClientAuth::ClientSecretPost => {
             fields.push(("client_id", &grant.client_id));
-            fields.push(("client_secret", grant.client_secret.as_deref()?));
+            fields.push((
+                "client_secret",
+                grant
+                    .client_secret
+                    .as_deref()
+                    .ok_or(RefreshError::Temporary)?,
+            ));
         }
     }
     // Provider replies are untrusted and may repeat credentials.
     tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::default(), || {
-        let mut response = request.send_form(fields).ok()?;
+        let mut response = request.send_form(fields).map_err(|error| match error {
+            ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => RefreshError::Temporary,
+            ureq::Error::Io(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
+                RefreshError::Temporary
+            }
+            // A connection lost after submission can hide a successful exchange.
+            _ => RefreshError::OutcomeUnknown,
+        })?;
         let status = response.status().as_u16();
         let body = response
             .body_mut()
             .with_config()
             .limit(64 * 1024)
             .read_to_vec()
-            .ok()?;
-        Some((status, body))
+            .ok();
+        Ok((status, body))
     })
 }
 

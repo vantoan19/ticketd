@@ -252,11 +252,18 @@ fn a_late_refusal_uses_the_rotation_without_retiring_the_original_call() {
 }
 
 #[test]
-fn oauth_refusal_ends_the_sign_in_but_service_and_network_failures_preserve_it() {
+fn renewal_keeps_grants_that_are_safe_to_retry() {
     let cases = [
         (400, r#"{"error":"invalid_grant"}"#, true),
         (401, r#"{"error":"invalid_client"}"#, true),
         (400, r#"{"error":"unauthorized_client"}"#, true),
+        (200, "{", true),
+        (
+            200,
+            r#"{"access_token":"planted-access","token_type":"bearer","refresh_token":""}"#,
+            true,
+        ),
+        (504, "Gateway timeout", true),
         (400, "<html>sign in</html>", false),
         (429, r#"{"error":"invalid_grant"}"#, false),
         (503, r#"{"error":"invalid_grant"}"#, false),
@@ -470,7 +477,7 @@ async fn a_refused_pasted_key_does_not_retire_a_replacement_connection() {
 }
 
 #[test]
-fn a_rotation_that_could_not_be_saved_does_not_escape_the_keeper() {
+fn an_unsaved_rotation_requires_sign_in_again_after_reopen() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("workspace.ticketd");
     let keychain = Arc::new(MemoryKeychain::default());
@@ -483,19 +490,35 @@ fn a_rotation_that_could_not_be_saved_does_not_escape_the_keeper() {
     let rotation = format!(
         r#"{{"access_token":"{NEW_ACCESS}","token_type":"Bearer","refresh_token":"{NEW_REFRESH}","expires_in":3600}}"#
     );
-    for fail_put in [true, false] {
-        *keychain.fail_put.lock().unwrap() = fail_put;
-        std::thread::scope(|scope| {
-            let provider = scope.spawn(|| server.reply(200, &rotation));
-            let call = saved.read();
-            assert_eq!(provider.join().unwrap().1["refresh_token"], OLD_REFRESH);
-            if fail_put {
-                assert!(matches!(call, Err(ConnectorCredentialError::NotNow(_))));
-            } else {
-                assert_eq!(call.unwrap().access_token(), NEW_ACCESS);
-            }
+    std::thread::scope(|scope| {
+        let provider = scope.spawn(|| {
+            server.reply_after(200, &rotation, || {
+                *keychain.fail_put.lock().unwrap() = true;
+            })
         });
-    }
+        let call = saved.read();
+        assert_eq!(provider.join().unwrap().1["refresh_token"], OLD_REFRESH);
+        assert!(matches!(call, Err(ConnectorCredentialError::SignInAgain)));
+    });
+    *keychain.fail_put.lock().unwrap() = false;
+    let reopened = open(&path, &keychain);
+    assert_eq!(
+        reopened.linear_connector().unwrap().status,
+        PluginConnectorStatus::SignInAgain
+    );
+    let current = reopened.linear_credentials(server.address).unwrap();
+    assert!(matches!(
+        current.read_for_check(),
+        Err(ConnectorCredentialError::SignInAgain)
+    ));
+    assert!(matches!(
+        current.read(),
+        Err(ConnectorCredentialError::SignInAgain)
+    ));
+    assert!(matches!(
+        server.listener.accept(),
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+    ));
 }
 
 #[test]
