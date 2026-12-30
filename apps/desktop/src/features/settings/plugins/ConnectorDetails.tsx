@@ -110,7 +110,10 @@ export function ConnectorDetails({
       }
     } catch (reason) {
       setFailure(
-        describeFailure(reason, `check the ${connector.name} sign-in`),
+        describeFailure(
+          reason,
+          recovery?.action ?? `check the ${connector.name} sign-in`,
+        ),
       );
     } finally {
       setRefreshing(false);

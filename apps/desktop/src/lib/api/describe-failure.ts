@@ -172,6 +172,8 @@ function plainCause(
       return "Configure the source before using it.";
     case "extension_crash_limit":
       return "The source extension stopped after repeated crashes.";
+    case "program_unavailable":
+      return "Check the program’s command and working folder, then try again.";
     case "extension_timeout_limit":
       return "The source extension stopped after repeated timeouts.";
     case "extension_approval_retired":

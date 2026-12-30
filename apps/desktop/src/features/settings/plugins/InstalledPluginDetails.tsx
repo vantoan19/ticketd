@@ -171,8 +171,8 @@ export function InstalledPluginDetails({
     });
   }
 
-  function tryAgain(connector: PluginConnector) {
-    void run("check the plugin connector", async () => {
+  function tryAgain(connector: PluginConnector, action: string) {
+    void run(action, async () => {
       try {
         await pluginsClient.retryFolderConnector(connector.id);
       } finally {
@@ -217,7 +217,9 @@ export function InstalledPluginDetails({
             type="button"
             size="sm"
             disabled={busy}
-            onClick={() => tryAgain(firstStopped.connector)}
+            onClick={() =>
+              tryAgain(firstStopped.connector, firstStopped.recovery.action)
+            }
           >
             <DesktopIcon name="RefreshCw" />
             Try again
@@ -288,7 +290,7 @@ export function InstalledPluginDetails({
                     variant="outline"
                     size="sm"
                     disabled={busy}
-                    onClick={() => tryAgain(connector)}
+                    onClick={() => tryAgain(connector, recovery.action)}
                   >
                     Try again
                   </Button>

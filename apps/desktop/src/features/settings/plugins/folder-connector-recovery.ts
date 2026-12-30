@@ -21,6 +21,7 @@ export function folderConnectorRecovery(connector: PluginConnector) {
     ? "start the plugin program"
     : "check the plugin’s tools";
   return {
+    action,
     status: paused ? "Paused" : "Needs a check",
     message: paused
       ? "The program stopped repeatedly. ticketd waits for you to start it again."

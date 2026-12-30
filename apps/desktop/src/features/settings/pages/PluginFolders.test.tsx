@@ -19,6 +19,7 @@ import { PluginFolderRequest } from "@/features/settings/plugins/PluginFolderReq
 import { PluginsPage } from "./PluginsPage";
 
 import type { ReactElement } from "react";
+import { WorkspaceReads } from "@/lib/workspace-reads";
 import { TestReads } from "@/lib/workspace-reads/testing";
 
 function render(view: ReactElement) {
@@ -855,6 +856,109 @@ test.each(["add", "update"])(
     });
   },
 );
+
+test("an approved plugin update shows restart failure and can retry without approval", async () => {
+  const program = {
+    command: "node",
+    args: ["server.js"],
+    cwd: origin,
+    downloads_code: false,
+  };
+  const installed = {
+    ...directory,
+    folder: {
+      ...directory.folder,
+      servers: [{ ...directory.folder.servers[0], type: "stdio", program }],
+    },
+  };
+  let phase: "review" | "failed" | "recovered" = "review";
+  let canStart = false;
+  const startupFailure = {
+    code: "program_unavailable",
+    message: "The plugin program could not start.",
+  };
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "workspace_change_token":
+        return phase === "review" ? 1 : phase === "failed" ? 2 : 3;
+      case "list_plugin_folders":
+        return [
+          {
+            ...installed,
+            revision: phase === "review" ? "revision-one" : "revision-two",
+            changes_pending: phase === "review",
+          },
+        ];
+      case "list_plugin_connectors":
+        return [
+          {
+            ...connector,
+            program,
+            plugin_changes_pending: phase === "review",
+            refresh_pending: phase === "failed",
+            refresh_failure: phase === "failed" ? startupFailure : null,
+            status: phase === "failed" ? "unavailable" : "connected",
+            account:
+              phase === "failed"
+                ? null
+                : { name: "Harbor account", details: null },
+          },
+        ];
+      case "plugin_folder_prepare_update":
+        return {
+          id: "review-update",
+          revision: "revision-two",
+          changes: { changed_files: 1, servers: [] },
+        };
+      case "plugin_folder_approve":
+        phase = "failed";
+        return { ...installed, revision: "revision-two" };
+      case "retry_program_connector":
+        if (!canStart) throw startupFailure;
+        phase = "recovered";
+        return;
+      case "list_connector_tool_settings":
+      case "list_recent_connector_calls":
+        return [];
+      default:
+        throw new Error(command);
+    }
+  });
+
+  renderScreen(<PluginsPage onOpenSourceControl={vi.fn()} />, {
+    wrapper: WorkspaceReads,
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Open Harbor" }));
+  fireEvent.click(screen.getByRole("button", { name: "Review changes…" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Approve changes" }),
+  );
+
+  expect(await screen.findByRole("button", { name: "Try again" })).toBeTruthy();
+  expect(screen.getByText(/the plugin’s program couldn’t start/i)).toBeTruthy();
+  expect(
+    screen.getByText(/check the program’s command and working folder/i),
+  ).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Back to Plugins" }));
+  fireEvent.click(screen.getByRole("button", { name: "Harbor CRM" }));
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  fireEvent.click(retry);
+  await waitFor(() => expect(retry).not.toHaveProperty("disabled", true));
+  expect(screen.getByText(/couldn't start the plugin program/i)).toBeTruthy();
+  canStart = true;
+  fireEvent.click(retry);
+  expect(await screen.findByText("Connected")).toBeTruthy();
+  expect(screen.queryByText(/the plugin’s program couldn’t start/i)).toBeNull();
+  expect(invoke).toHaveBeenCalledWith("retry_program_connector", {
+    connectorId,
+  });
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([name]) => name === "plugin_folder_approve"),
+  ).toHaveLength(1);
+});
 
 test("a saved hosted connector can retry an incomplete refresh after relaunch", async () => {
   let pending = true;
