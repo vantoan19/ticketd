@@ -2194,7 +2194,10 @@ const TurnView = memo(function TurnView({
           block.kind === "stretch" &&
           block.ongoing &&
           block.rows.some(
-            (row) => row.kind === "step" && row.step.state === "running",
+            (row) =>
+              row.kind === "step" &&
+              row.step.state === "running" &&
+              rowVisible(row),
           ),
       ) ??
       turn.blocks.find(

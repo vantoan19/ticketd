@@ -4837,6 +4837,11 @@ test("shows interim commits and a folded stretch before the current Step", async
     one({ id: "live-commit", title: "Limiter", activity: "working" }, [
       youSaid,
       turnTiming("active"),
+      stepItem(
+        "internal-context",
+        { kind: "other", target: "Workspace context injection" },
+        "running",
+      ),
       inTurn(reply("progress", "The limiter is in. Checking the boundary.")),
       readFile("read"),
       inTurn({
