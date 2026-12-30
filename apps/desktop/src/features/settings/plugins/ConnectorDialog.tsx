@@ -75,6 +75,8 @@ export function ConnectorDialog({
   const firstFolderInput = useRef<HTMLInputElement>(null);
   const fieldsInput = useRef<HTMLDivElement>(null);
   const consent = useRef<HTMLUListElement>(null);
+  const primaryButton = useRef<HTMLButtonElement>(null);
+  const failureMessage = useRef<HTMLDivElement>(null);
   const inFlight = useRef(false);
   const [hasKey, setHasKey] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -131,7 +133,17 @@ export function ConnectorDialog({
   );
 
   useLayoutEffect(() => {
-    if (browserStage === "waiting" || browserStage === "connected") {
+    if (browserStage === "ready") {
+      const active = document.activeElement;
+      if (
+        active === document.body ||
+        active?.getAttribute("role") === "dialog"
+      ) {
+        primaryButton.current?.focus({ preventScroll: true });
+      }
+    } else if (browserStage === "failed") {
+      failureMessage.current?.focus({ preventScroll: true });
+    } else if (browserStage === "waiting" || browserStage === "connected") {
       consent.current?.focus({ preventScroll: true });
     }
   }, [browserStage]);
@@ -458,6 +470,7 @@ export function ConnectorDialog({
                     : "This removes the connector’s sign-in from this computer. The API key stays active at the service."
       }
       size={connecting ? "md" : "sm"}
+      primaryRef={primaryButton}
       primaryLabel={
         localProgramPending
           ? "Connecting…"
@@ -477,6 +490,16 @@ export function ConnectorDialog({
         ) : undefined
       }
       primaryVariant={connecting ? "default" : "destructive"}
+      onKeyDownCapture={(event) => {
+        if (
+          browserStage === "ready" &&
+          event.repeat &&
+          event.key === "Enter" &&
+          event.target === primaryButton.current
+        ) {
+          event.preventDefault();
+        }
+      }}
       blockedReason={
         connecting &&
         !localProgramPending &&
@@ -534,7 +557,11 @@ export function ConnectorDialog({
       }
       error={
         failure && (
-          <div id={failureId}>
+          <div
+            id={failureId}
+            ref={failureMessage}
+            tabIndex={browserStage === "failed" ? -1 : undefined}
+          >
             <FailureAlert size="compact" failure={failure} />
           </div>
         )
@@ -640,12 +667,18 @@ export function ConnectorDialog({
                     >
                       <Input
                         ref={index === 0 ? firstFolderInput : undefined}
+                        className="scroll-my-2"
                         id={id}
                         name={field.key}
                         type={field.secret ? "password" : "text"}
                         autoComplete="off"
                         spellCheck={false}
                         readOnly={busy}
+                        onFocus={(event) =>
+                          event.currentTarget.scrollIntoView?.({
+                            block: "nearest",
+                          })
+                        }
                         aria-describedby={field.help ? helpId : undefined}
                       />
                     </Step>
@@ -727,6 +760,7 @@ export function ConnectorDialog({
               <Step title={<label htmlFor={keyId}>Paste the key here</label>}>
                 <Input
                   ref={keyInput}
+                  className="scroll-my-2"
                   id={keyId}
                   type="password"
                   autoComplete="off"
@@ -734,6 +768,9 @@ export function ConnectorDialog({
                   aria-describedby={failure ? failureId : undefined}
                   aria-invalid={keyRefused || undefined}
                   readOnly={busy}
+                  onFocus={(event) =>
+                    event.currentTarget.scrollIntoView?.({ block: "nearest" })
+                  }
                   onChange={(event) => {
                     setHasKey(Boolean(event.currentTarget.value.trim()));
                     setFailure(null);

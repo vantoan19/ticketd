@@ -377,7 +377,7 @@
   }
   .settings-panel-bar
     > .ui-button:first-child:not([data-responsive-navigation]) {
-    margin-inline: -8px 0;
+    margin-inline: 0;
   }
   .settings-panel-bar
     .ui-button[data-responsive-navigation="settings-navigation"] {

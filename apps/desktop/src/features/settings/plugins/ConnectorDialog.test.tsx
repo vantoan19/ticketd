@@ -272,6 +272,25 @@ test("a local program announces a pending connection and can retry after a failu
   expect(connect).toHaveBeenCalledTimes(2);
 });
 
+test("keyboard focus follows browser sign-in from preparation to consent", async () => {
+  const prompt = deferred<typeof hostedPrompt>();
+  vi.mocked(invoke).mockReturnValueOnce(prompt.promise);
+  renderConnectorDialog({
+    ...hostedConnector,
+    id: "notion",
+    name: "Notion",
+    plugin_name: undefined,
+    sign_in: "browser",
+  });
+  const useBrowser = screen.getByRole("button", { name: "Use your browser" });
+  useBrowser.focus();
+  fireEvent.click(useBrowser);
+  await act(() => prompt.resolve(hostedPrompt));
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Continue in browser" }),
+  );
+});
+
 test("hosted sign-in opens and reopens the same attempt only after consent", async () => {
   const exchange = deferred<PluginConnector>();
   vi.mocked(invoke).mockImplementation((command) => {
@@ -298,6 +317,7 @@ test("hosted sign-in opens and reopens the same attempt only after consent", asy
   const continueButton = await screen.findByRole("button", {
     name: "Continue in browser",
   });
+  expect(document.activeElement).toBe(continueButton);
   expect(screen.getByText(hostedPrompt.host)).toBeTruthy();
   expect(screen.getByText("Where the sign-in stays")).toBeTruthy();
   expect(calls("connect_folder_connector")).toEqual([
@@ -356,7 +376,8 @@ test("a denied hosted reconnect retries through the folder and can be cancelled"
   });
   expect(screen.getByText(/clears tool approvals/)).toBeTruthy();
   fireEvent.click(continueInBrowser);
-  await screen.findByRole("alert");
+  const alert = await screen.findByRole("alert");
+  expect(document.activeElement).toBe(alert.parentElement);
   expect(screen.queryByRole("button", { name: "Use an API key" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await screen.findByRole("button", { name: "Continue in browser" });

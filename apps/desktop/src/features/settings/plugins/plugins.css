@@ -5,6 +5,10 @@
   margin-block-start: var(--set-top);
 }
 
+.plugin-directory-filter > [data-slot="search-input"][data-fill] {
+  max-inline-size: none;
+}
+
 .plugin-directory,
 .installed-plugin-list {
   margin: 0;
@@ -193,6 +197,11 @@
   overflow: clip;
 }
 
+/* Keep the repositioned group below the sticky header as its rows expand. */
+.settings-page:has(.connector-tool-group[data-instant-close]) {
+  overflow-anchor: none;
+}
+
 .settings-page .settings-list-row.connector-tool-group-row {
   position: relative;
   flex-wrap: nowrap;
@@ -234,7 +243,7 @@
 [data-connector-group-choice] {
   position: relative;
   z-index: 1;
-  min-inline-size: 6rem;
+  min-inline-size: 7rem;
   justify-content: space-between;
 }
 
@@ -252,6 +261,21 @@
   .settings-list-row-trailing
   > [data-slot="segmented-control"] {
   justify-content: end;
+}
+
+@container cfg-column (width < 420px) {
+  .connector-tool-row {
+    flex-wrap: wrap;
+    row-gap: var(--spacing);
+  }
+
+  .connector-tool-row > .settings-list-row-main {
+    flex-basis: 100%;
+  }
+
+  .connector-tool-row > .settings-list-row-trailing {
+    margin-inline-start: auto;
+  }
 }
 
 .plugin-folder-drop.attachment-dropzone {

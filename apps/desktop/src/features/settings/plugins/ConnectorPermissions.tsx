@@ -153,6 +153,18 @@ const permissionHelp = {
   block: { icon: "Ban", description: "Agents can’t use it" },
 } as const;
 
+function ChoiceIcon({ choice }: { choice: Choice }) {
+  return (
+    <DesktopIcon
+      name={permissionHelp[choice].icon}
+      size={14}
+      className={
+        choice === "allow" ? "text-status-ready" : "text-muted-foreground"
+      }
+    />
+  );
+}
+
 function labelsFor(kind: Kind) {
   return choices.filter(
     (option) => kind !== "delete" || option.value !== "allow",
@@ -164,7 +176,7 @@ function toolName(tool: string) {
   return title.charAt(0).toUpperCase() + title.slice(1);
 }
 
-function displayChoice(tool: ConnectorToolSetting, pending: PendingChoice[]) {
+function displaySetting(tool: ConnectorToolSetting, pending: PendingChoice[]) {
   let choice = tool.choice;
   let reviewed = !tool.review;
   for (const decision of pending) {
@@ -180,7 +192,7 @@ function displayChoice(tool: ConnectorToolSetting, pending: PendingChoice[]) {
     // A group choice skips tools waiting for an individual review.
     if (reviewed) choice = decision.choice;
   }
-  return choice;
+  return { ...tool, choice, selection: reviewed ? choice : ("" as const) };
 }
 
 function groupChoice(choices: Choice[]) {
@@ -241,16 +253,13 @@ export function ConnectorPermissions({
   }
 
   const saving = pending.length > 0;
-  const displayed = tools?.map((tool) => ({
-    ...tool,
-    choice: displayChoice(tool, pending),
-  }));
+  const displayed = tools?.map((tool) => displaySetting(tool, pending)) ?? [];
 
   return (
     <SettingsSection
       title="What agents can do"
       caption={
-        displayed?.length ? (
+        displayed.length ? (
           <CrossfadeText>{summarize(displayed, saving)}</CrossfadeText>
         ) : undefined
       }
@@ -275,8 +284,9 @@ export function ConnectorPermissions({
             const group = tools.filter((tool) => tool.kind === kind);
             const first = group[0];
             if (!first) return null;
-            const displayedGroup =
-              displayed?.filter((tool) => tool.kind === kind) ?? group;
+            const displayedGroup = displayed.filter(
+              (tool) => tool.kind === kind,
+            );
             const selection = groupChoice(
               displayedGroup.map((tool) => tool.choice),
             );
@@ -335,6 +345,9 @@ export function ConnectorPermissions({
                             groupTriggers.current[kind] = button;
                           }}
                         >
+                          {selection && selection !== "mixed" && (
+                            <ChoiceIcon choice={selection} />
+                          )}
                           {choiceLabel}
                           <span className="sr-only" id={`${groupId}-choice`}>
                             {selection === confirmedSelection
@@ -362,7 +375,7 @@ export function ConnectorPermissions({
                                 choose(kind, value);
                               }}
                             >
-                              <DesktopIcon name={permissionHelp[value].icon} />
+                              <ChoiceIcon choice={value} />
                               <span className="grid">
                                 {label}
                                 <span
@@ -394,11 +407,16 @@ export function ConnectorPermissions({
                             : tool.description
                       }
                       trailing={
-                        <SegmentedControl
-                          value={displayedGroup[index]?.choice ?? tool.choice}
+                        <SegmentedControl<Choice | "">
+                          value={
+                            displayedGroup[index]?.selection ??
+                            (tool.review ? "" : tool.choice)
+                          }
                           aria-label={toolName(tool.tool)}
                           options={labelsFor(kind)}
-                          onValueChange={(choice) => choose(kind, choice, tool)}
+                          onValueChange={(choice) => {
+                            if (choice) choose(kind, choice, tool);
+                          }}
                         />
                       }
                     />

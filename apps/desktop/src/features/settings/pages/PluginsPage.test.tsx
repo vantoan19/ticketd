@@ -145,7 +145,7 @@ test("a command addition reveals the new package even behind a connector search"
   const query = await screen.findByRole<HTMLInputElement>("searchbox");
   fireEvent.change(query, { target: { value: "Missing" } });
   fireEvent.click(screen.getByRole("radio", { name: "Connectors" }));
-  expect(screen.getByText(/No connectors or plugins match/)).toBeTruthy();
+  expect(screen.getByText(/No connectors match/)).toBeTruthy();
   vi.mocked(pluginFoldersClient.list).mockResolvedValue([
     {
       folder: harborFolder,
@@ -161,6 +161,46 @@ test("a command addition reveals the new package even behind a connector search"
     await screen.findByRole("button", { name: "Open Harbor" }),
   ).toBeTruthy();
   expect(query.value).toBe("");
+});
+
+test("the Plugins filter searches the connector and ticket source labels shown in a package row", async () => {
+  vi.mocked(invoke).mockResolvedValue(
+    Array.from({ length: 9 }, (_, i) => ({
+      ...linear,
+      id: `plugin:office:mail-${i}`,
+      name: `Office ${i}`,
+    })),
+  );
+  vi.mocked(pluginFoldersClient.list).mockResolvedValue([
+    {
+      folder: {
+        ...harborFolder,
+        servers: harborFolder.servers.map((server) => ({
+          ...server,
+          tickets: { id: "crm-queue", place: "Customer requests" },
+        })),
+      },
+      connectors: { crm: { id: "plugin:harbor:crm", name: "Harbor Inbox" } },
+      origin: "/fixtures/harbor",
+      revision: "harbor-added",
+      development: false,
+      changes_pending: false,
+      removal_pending: false,
+    },
+  ]);
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+  const query = await screen.findByRole("searchbox");
+  await screen.findByRole("button", { name: "Open Harbor" });
+  fireEvent.click(screen.getByRole("radio", { name: "Plugins" }));
+
+  for (const value of [" Harbor Inbox ", "customer requests"]) {
+    fireEvent.change(query, { target: { value } });
+    expect(screen.getByRole("button", { name: "Open Harbor" })).toBeTruthy();
+  }
+
+  fireEvent.change(query, { target: { value: "Office" } });
+  expect(screen.getByText("No plugins match “Office”")).toBeTruthy();
 });
 
 test("a stopped connector offers recovery when its package could not load", async () => {

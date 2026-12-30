@@ -81,6 +81,11 @@ function hasSavedSignIn(connector: PluginConnector) {
 
 type FolderRequest = React.ComponentProps<typeof PluginFolderDialog>["request"];
 type Filter = "all" | "connectors" | "plugins";
+const filterNames = {
+  all: "connectors or plugins",
+  connectors: "connectors",
+  plugins: "plugins",
+} satisfies Record<Filter, string>;
 type RowAction = RefObject<HTMLButtonElement | null>;
 type Dialog = {
   id: number;
@@ -256,11 +261,15 @@ export function PluginsPage({
   const shownFolders =
     mode === "connectors"
       ? []
-      : folders?.filter(({ folder }) =>
+      : folders?.filter(({ folder, connectors }) =>
           [
             folder.display_name,
             folder.publisher,
-            ...folder.servers.map(({ name }) => name),
+            ...folder.servers.flatMap(({ name, tickets }) => [
+              name,
+              connectors?.[name]?.name,
+              tickets?.place,
+            ]),
           ].some((value) => value?.toLowerCase().includes(needle)),
         );
   const showConnectors =
@@ -543,7 +552,8 @@ export function PluginsPage({
           <EmptyState
             role="status"
             icon={<DesktopIcon name="SearchX" />}
-            title={`No connectors or plugins match “${query.trim()}”`}
+            className="wrap-anywhere"
+            title={`No ${filterNames[mode]} match “${query.trim()}”`}
             description="A plugin can bring a service that isn’t listed here."
             action={
               <Button

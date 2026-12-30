@@ -77,6 +77,40 @@ test("a remembered choice is dated and can be taken back for one tool", async ()
   expect(screen.queryByText(/You chose Always allow in a Chat/)).toBeNull();
 });
 
+test("a newly discovered tool can be explicitly kept blocked", async () => {
+  const key = {
+    connector: "linear",
+    tool: "list_issues",
+    kind: "read",
+    revision: "f4beea9b-038b-4cd0-a3b6-3591f68b0001",
+  };
+  const tool = {
+    ...key,
+    description: "Read issues",
+    choice: "block",
+    review: "new",
+    always_at: null,
+  };
+  vi.mocked(invoke)
+    .mockResolvedValueOnce([tool])
+    .mockResolvedValue([{ ...tool, review: null }]);
+
+  render(<ConnectorPermissions connectorId="linear" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Read" }));
+  const block = screen.getByRole("radio", { name: "Block" });
+  fireEvent.click(block);
+  await act(async () => {});
+
+  expect(invoke).toHaveBeenCalledWith("choose_connector_tool_settings", {
+    connectorId: "linear",
+    kind: "read",
+    choice: "block",
+    tool: key,
+  });
+  expect(screen.queryByText("New tool. Blocked until you choose.")).toBeNull();
+  expect(block.getAttribute("aria-checked")).toBe("true");
+});
+
 test("the summary uses singular wording as a single tool changes permission", async () => {
   const tool = {
     connector: "linear",

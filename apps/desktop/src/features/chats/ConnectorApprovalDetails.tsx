@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Plug } from "lucide-react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -14,6 +14,37 @@ import {
 type Approval = NonNullable<PendingRequest["connector_approval"]>;
 type Preview = NonNullable<Approval["preview"]>;
 type ApprovalView = "preview" | "exact";
+
+const offlineComponents: Components = {
+  a: ({ children }) => <span className="chat-connector-link">{children}</span>,
+  img: ({ alt }) => <span>{alt ? `[Image: ${alt}]` : "[Image]"}</span>,
+  table: ({ children }) => (
+    <div
+      className="markdown-table-scroll q-scroll"
+      role="region"
+      aria-label="Scrollable table"
+      tabIndex={0}
+      onKeyDown={(event) => {
+        const table = event.currentTarget;
+        if (
+          event.altKey ||
+          event.ctrlKey ||
+          event.metaKey ||
+          (event.key !== "ArrowLeft" && event.key !== "ArrowRight") ||
+          table.scrollWidth <= table.clientWidth
+        ) {
+          return;
+        }
+        // WebKit may leave the focused table still for its arrow keys.
+        event.preventDefault();
+        const direction = event.key === "ArrowRight" ? 1 : -1;
+        table.scrollLeft += (direction * table.clientWidth) / 8;
+      }}
+    >
+      <table>{children}</table>
+    </div>
+  ),
+};
 
 /** Allow only passive Markdown. No product link handlers or remote resources. */
 function OfflineMarkdown({ source }: { source: string }) {
@@ -53,12 +84,7 @@ function OfflineMarkdown({ source }: { source: string }) {
           "tr",
           "ul",
         ]}
-        components={{
-          a: ({ children }) => (
-            <span className="chat-connector-link">{children}</span>
-          ),
-          img: ({ alt }) => <span>{alt ? `[Image: ${alt}]` : "[Image]"}</span>,
-        }}
+        components={offlineComponents}
       >
         {source}
       </ReactMarkdown>

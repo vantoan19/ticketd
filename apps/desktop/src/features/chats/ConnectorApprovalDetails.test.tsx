@@ -85,6 +85,43 @@ test("a comment shows link destinations, blocked content and hidden characters w
   expect(container.querySelector("a, img, iframe, [src], [href]")).toBeNull();
 });
 
+test("a wide Markdown table has its own keyboard-scrollable region in the preview", async () => {
+  const user = userEvent.setup();
+  const markdown = [
+    "| Project | Status | Owner | Release |",
+    "| --- | --- | --- | --- |",
+    "| Checkout | Ready for review | Customer Operations | December release |",
+  ].join("\n");
+  const approval = {
+    place: "Private pages",
+    before: null,
+    exact: JSON.stringify({ markdown }),
+    preview: { kind: "page" as const, title: "Launch notes", markdown },
+  };
+  const { rerender } = render(<Review approval={approval} />);
+
+  screen.getByRole("radio", { name: "Preview" }).focus();
+  await user.tab();
+  const region = screen.getByRole("region", { name: "Scrollable table" });
+  expect(document.activeElement).toBe(region);
+  expect(region.contains(screen.getByRole("table"))).toBe(true);
+
+  Object.defineProperties(region, {
+    clientWidth: { value: 200 },
+    scrollWidth: { value: 600 },
+  });
+  await user.keyboard("{ArrowRight}");
+  expect(region.scrollLeft).toBeGreaterThan(0);
+
+  rerender(<Review approval={{ ...approval, place: "Team pages" }} />);
+  expect(screen.getByRole("region", { name: "Scrollable table" })).toBe(region);
+  expect(document.activeElement).toBe(region);
+  expect(region.scrollLeft).toBeGreaterThan(0);
+
+  await user.keyboard("{ArrowLeft}");
+  expect(region.scrollLeft).toBe(0);
+});
+
 test("a delete names the irreversible consequence and shows the exact target", () => {
   render(
     <Review

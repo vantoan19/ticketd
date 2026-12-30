@@ -5497,7 +5497,8 @@ button.web-source-pill {
   }
 }
 
-.chat-connector-input:focus-visible {
+.chat-connector-input:focus-visible,
+.chat-connector-markdown .markdown-table-scroll:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
@@ -5510,7 +5511,7 @@ button.web-source-pill {
 
 .chat-connector-place {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   overflow-wrap: anywhere;
 }
@@ -5519,6 +5520,7 @@ button.web-source-pill {
   flex: none;
   width: 16px;
   height: 16px;
+  margin-block-start: calc((1lh - 16px) / 2);
 }
 
 .chat-connector-preview {
@@ -5640,6 +5642,13 @@ button.web-source-pill {
 
 .chat-connector-receipt-outcome {
   text-align: end;
+  overflow-wrap: anywhere;
+}
+
+.chat-connector-step-footer > a {
+  max-inline-size: 100%;
+  white-space: normal;
+  text-align: start;
   overflow-wrap: anywhere;
 }
 

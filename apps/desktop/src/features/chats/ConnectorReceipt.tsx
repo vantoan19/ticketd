@@ -46,7 +46,7 @@ function OpenConnectorItem({
           }
         }}
       >
-        {compact ? "Open" : `Open in ${service}`}
+        <span>{compact ? "Open" : `Open in ${service}`}</span>
         <ExternalLink data-icon="inline-end" aria-hidden />
       </a>
     </Button>
@@ -207,7 +207,7 @@ export function ConnectorStepDetails({
       {receipt.approved_input && (
         <ConnectorApprovalDetails approval={receipt.approved_input} />
       )}
-      <div className="rich-card-footer">
+      <div className="rich-card-footer chat-connector-step-footer">
         <span className="rich-card-footer-note">
           {receipt.allowed_at
             ? `You allowed it at ${formatDateTime(receipt.allowed_at)}`

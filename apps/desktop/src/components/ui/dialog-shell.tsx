@@ -59,6 +59,7 @@ export function DialogShell({
   description,
   size = "md",
   primaryLabel,
+  primaryRef,
   primaryIcon,
   primaryVariant = "default",
   cancelLabel = "Cancel",
@@ -106,6 +107,8 @@ export function DialogShell({
    * review), so the footer holds only the dismissing button.
    */
   primaryLabel: string | null;
+  /** A multi-step flow can focus the next primary action without reopening. */
+  primaryRef?: RefObject<HTMLButtonElement | null>;
   /** Optional leading 14px icon for the primary commit button; Cancel stays text-only. */
   primaryIcon?: ReactNode;
   /** `destructive` when confirming stops or removes something. */
@@ -163,7 +166,8 @@ export function DialogShell({
   const defaultReasonId = useId();
   const reasonId = blockedReasonId ?? defaultReasonId;
   const blocked = blockedReason !== null;
-  const primary = useRef<HTMLButtonElement>(null);
+  const internalPrimary = useRef<HTMLButtonElement>(null);
+  const primary = primaryRef ?? internalPrimary;
   const internalDismiss = useRef<HTMLButtonElement>(null);
   const dismiss = cancelRef ?? internalDismiss;
   const focus =
