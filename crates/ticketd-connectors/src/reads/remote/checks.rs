@@ -44,16 +44,30 @@ impl RemoteRead {
                     .iter()
                     .any(|saved| tool.name == saved.name.as_str())
             });
+        let checked = binding.tools();
+        if let Some(change) = self.change_tools().into_iter().find(|tool| {
+            let name = &tool.tool;
+            let wire = self.adapter.wire_tool(name);
+            self.adapter.required_comparison_read(name).is_some()
+                && checked.iter().any(|shape| {
+                    shape.name == wire
+                        && shape.kind == self.adapter.kind(name)
+                        && self.adapter.supports(name, &shape.input)
+                })
+                && !comparison_read_available(self.adapter.as_ref(), name, checked, |read| {
+                    self.current_shape(read, inventory)
+                })
+        }) {
+            return vec![check.finding(
+                Some(&change.tool),
+                CheckState::Fix,
+                "The required comparison read is unavailable. Review the server's tool list and reconnect in Settings → Plugins.",
+            )];
+        }
         if has_added_tools
-            || binding.tools().iter().any(|shape| {
-                !self.current_shape(shape, inventory)
-                    || !comparison_read_available(
-                        self.adapter.as_ref(),
-                        &shape.name,
-                        binding.tools(),
-                        |read| self.current_shape(read, inventory),
-                    )
-            })
+            || checked
+                .iter()
+                .any(|shape| !self.current_shape(shape, inventory))
         {
             return vec![check.finding(None, CheckState::Fix,
                 "The live tools changed. Review the server's tool list and reconnect in Settings → Plugins.")];

@@ -92,6 +92,7 @@ const LINEAR_LISTS: usize = 30;
 const NOTION_LEGACY_INVENTORY: usize = 31;
 const NOTION_MIXED_INVENTORY: usize = 32;
 const NOTION_COMPARISON_WRITES: usize = 33;
+const LINEAR_COMPARISON_REQUIRES_ISSUE_ID: usize = 34;
 const PAGE_ID: &str = "c3667537-ef48-490f-9e0a-2765ccd6f796";
 const SITE: &str = "https://mori.atlassian.net";
 
@@ -1063,14 +1064,26 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
             };
             ("200 OK", "", rpc(page_reply(result)))
         }
-        "tools/list" if matches!(mode, LINEAR_SAVES | LINEAR_CONFLICTING_REREAD) => (
-            "200 OK",
-            "",
-            rpc(json!({"tools": [
-                {"name": "get_issue", "inputSchema": shape().input},
-                {"name": "save_issue", "inputSchema": linear_save_shape().input},
-            ]})),
-        ),
+        "tools/list"
+            if matches!(
+                mode,
+                LINEAR_SAVES | LINEAR_CONFLICTING_REREAD | LINEAR_COMPARISON_REQUIRES_ISSUE_ID
+            ) =>
+        {
+            let issue = if mode == LINEAR_COMPARISON_REQUIRES_ISSUE_ID {
+                linear_comparison_requires_issue_id()
+            } else {
+                shape()
+            };
+            (
+                "200 OK",
+                "",
+                rpc(json!({"tools": [
+                    {"name":issue.name, "inputSchema":issue.input},
+                    {"name":"save_issue", "inputSchema":linear_save_shape().input},
+                ]})),
+            )
+        }
         "tools/list" if (WRITE_AUTH..INITIALIZE_AUTH).contains(&mode) => {
             if mode == WRITE_PAUSE_BEFORE_SEND {
                 service.entered.notify_one();
@@ -1752,6 +1765,58 @@ fn linear_save_shape() -> ToolShape {
         }}),
         output: None,
     }
+}
+
+fn linear_comparison_requires_issue_id() -> ToolShape {
+    ToolShape {
+        input: json!({"type":"object","properties":{"issueId":{"type":"string"}},
+            "required":["issueId"],"additionalProperties":false}),
+        ..shape()
+    }
+}
+
+#[tokio::test]
+async fn linear_diagnostics_identify_the_action_with_an_unusable_comparison_schema() {
+    let fixture = Fixture::new().await;
+    fixture.connect_browser_with_tools(vec![
+        linear_comparison_requires_issue_id(),
+        linear_save_shape(),
+    ]);
+    fixture
+        .service
+        .mode
+        .store(LINEAR_COMPARISON_REQUIRES_ISSUE_ID, Ordering::SeqCst);
+    let settings = fixture.broker.tool_settings(CONNECTOR).unwrap();
+    assert!(
+        settings
+            .iter()
+            .any(|tool| tool.key.tool == LINEAR_CREATE_ISSUE)
+    );
+    assert!(settings.iter().any(|tool| tool.key.tool == "get_issue"));
+    assert!(settings.iter().all(|tool| tool.key.tool != UPDATE));
+
+    let tools = fixture.tools().await;
+    let offered = |name| {
+        tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["tool"] == name)
+    };
+    assert!(offered(LINEAR_CREATE_ISSUE), "{tools}");
+    assert!(offered("get_issue"), "{tools}");
+    assert!(!offered(UPDATE), "{tools}");
+
+    let findings = fixture.broker.check_connection(CONNECTOR, None, None).await;
+    assert!(
+        findings.iter().any(|finding| {
+            finding.state == CheckState::Fix
+                && finding.tool.as_deref() == Some(UPDATE)
+                && finding.message.contains("comparison read")
+        }),
+        "{findings:?}"
+    );
+    assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

@@ -87,6 +87,11 @@ pub trait RemoteConnector: Send + Sync {
         None
     }
 
+    /// A public read can accept more inputs than a change can supply for comparison.
+    fn supports_comparison_read(&self, _change: &str, read: &str, input: &Value) -> bool {
+        self.supports(read, input)
+    }
+
     /// Require provider-specific fields in the reviewed and live wire schema.
     fn supports(&self, _tool: &str, _input_schema: &Value) -> bool {
         true
@@ -370,7 +375,7 @@ pub(crate) fn comparison_read_available(
         checked.iter().any(|shape| {
             shape.name == name
                 && shape.kind == ToolKind::Read
-                && adapter.supports(name, &shape.input)
+                && adapter.supports_comparison_read(tool, name, &shape.input)
                 && available(shape)
         })
     })

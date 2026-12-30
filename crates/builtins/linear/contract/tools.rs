@@ -1,3 +1,5 @@
+use serde_json::{Map, Value};
+
 use crate::connector_calls::ReviewedConnectorTool;
 
 use crate::connector_setup::{PluginConnectorId, ToolKind, ToolShape};
@@ -31,12 +33,31 @@ impl LinearChangeTool {
         })
     }
 
+    pub fn comparison_input(&self, issue: &str) -> Option<Map<String, Value>> {
+        self.comparison_read?;
+        Some(Map::from_iter([("id".into(), Value::String(issue.into()))]))
+    }
+
+    pub fn supports_comparison(&self, input: &Value) -> bool {
+        let Ok(validator) = jsonschema::validator_for(input) else {
+            return false;
+        };
+        ["TEAM-12", "c3667537-ef48-490f-9e0a-2765ccd6f796"]
+            .into_iter()
+            .any(|issue| {
+                self.comparison_input(issue)
+                    .is_some_and(|input| validator.is_valid(&Value::Object(input)))
+            })
+    }
+
     /// The reviewed wire shape for this public action and its required read.
     pub fn checked_shape<'a>(&self, tools: &'a [ToolShape]) -> Option<&'a ToolShape> {
         if let Some(read) = self.comparison_read
-            && !tools
-                .iter()
-                .any(|shape| shape.name == read && shape.kind == ToolKind::Read)
+            && !tools.iter().any(|shape| {
+                shape.name == read
+                    && shape.kind == ToolKind::Read
+                    && self.supports_comparison(&shape.input)
+            })
         {
             return None;
         }

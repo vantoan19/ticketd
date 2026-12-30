@@ -334,6 +334,23 @@ pub(super) fn supports(tool: &str, schema: &Value) -> bool {
                     .and_then(Value::as_str)
                     == Some("string")
             }))
+        && comparison_input_supported(tool, schema)
+}
+
+fn comparison_input_supported(tool: &str, schema: &Value) -> bool {
+    let (key, target) = match tool {
+        JIRA_ISSUE => ("issueIdOrKey", "TEAM-12"),
+        CONFLUENCE_PAGE => ("pageId", "718"),
+        _ => return true,
+    };
+    let input = Input::from_iter([
+        ("cloudId".into(), json!("https://sample.atlassian.net")),
+        (key.into(), json!(target)),
+    ]);
+    Atlassian.prepare_read(tool, input).is_ok_and(|prepared| {
+        jsonschema::validator_for(schema)
+            .is_ok_and(|validator| validator.is_valid(&Value::Object(prepared.input)))
+    })
 }
 
 fn validate(tool: &str, input: &Input) -> Result<(), ReadError> {

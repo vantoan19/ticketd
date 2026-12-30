@@ -235,7 +235,12 @@ async fn checks_the_live_read_hint_before_reviewing_a_known_linear_read() {
 
 #[tokio::test]
 async fn linear_keeps_creation_when_the_shared_save_tool_cannot_compare_an_edit() {
-    for (can_read, can_create) in [(false, false), (false, true), (true, true)] {
+    for (can_read, can_create, read_argument, can_update) in [
+        (false, false, "id", false),
+        (false, true, "id", false),
+        (true, true, "issueId", false),
+        (true, true, "id", true),
+    ] {
         let mut properties = json!({
             "id":{"type":"string"}, "title":{"type":"string"}, "description":{"type":"string"}
         });
@@ -246,7 +251,9 @@ async fn linear_keeps_creation_when_the_shared_save_tool_cannot_compare_an_edit(
             Response::Initialize,
             Response::Initialized,
             Response::LinearLists(json!([
-                {"name":"get_issue","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":can_read}},
+                {"name":"get_issue","inputSchema":{"type":"object","properties":{
+                    (read_argument):{"type":"string"}
+                },"required":[read_argument],"additionalProperties":false},"annotations":{"readOnlyHint":can_read}},
                 {"name":"save_issue","inputSchema":{"type":"object","properties":properties}}
             ])),
         ];
@@ -260,6 +267,10 @@ async fn linear_keeps_creation_when_the_shared_save_tool_cannot_compare_an_edit(
             continue;
         }
         let sign_in = result.unwrap();
+        assert_eq!(
+            sign_in.tools.iter().any(|shape| shape.name == "get_issue"),
+            can_read
+        );
         let supported: Vec<_> = LINEAR_CHANGES
             .iter()
             .filter(|tool| tool.checked_shape(&sign_in.tools).is_some())
@@ -267,7 +278,7 @@ async fn linear_keeps_creation_when_the_shared_save_tool_cannot_compare_an_edit(
             .collect();
         assert_eq!(
             supported,
-            if can_read {
+            if can_update {
                 &["create_issue", "update_issue"][..]
             } else {
                 &["create_issue"][..]

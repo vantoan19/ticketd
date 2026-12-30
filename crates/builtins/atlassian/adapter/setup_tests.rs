@@ -84,14 +84,24 @@ async fn atlassian_organization_denial_fails_sign_in_before_requesting_identity(
 async fn atlassian_withholds_edits_when_the_comparison_reads_are_unavailable() {
     use serde_json::json;
 
-    for (jira_reads, confluence_reads) in [(false, false), (true, false), (true, true)] {
+    for (jira_reads, jira_requires_extra_input, confluence_reads) in [
+        (false, false, false),
+        (true, true, true),
+        (true, false, false),
+        (true, false, true),
+    ] {
         let string = json!({"type":"string"});
+        let mut jira = json!({"name":"getJiraIssue","inputSchema":{"type":"object","properties":{
+            "cloudId":string,"issueIdOrKey":string
+        }},"annotations":{"readOnlyHint":jira_reads}});
+        if jira_requires_extra_input {
+            jira["inputSchema"]["properties"]["workspace"] = string.clone();
+            jira["inputSchema"]["required"] = json!(["cloudId", "issueIdOrKey", "workspace"]);
+        }
         let mut tools = vec![
             json!({"name":RESOURCES,"inputSchema":{"type":"object"}}),
             json!({"name":IDENTITY,"inputSchema":{"type":"object"}}),
-            json!({"name":"getJiraIssue","inputSchema":{"type":"object","properties":{
-                "cloudId":string,"issueIdOrKey":string
-            }},"annotations":{"readOnlyHint":jira_reads}}),
+            jira,
             json!({"name":"createJiraIssue","inputSchema":{"type":"object","properties":{
                 "cloudId":string,"projectKey":string,"issueTypeName":string,"summary":string,"description":string
             }}}),
@@ -130,8 +140,10 @@ async fn atlassian_withholds_edits_when_the_comparison_reads_are_unavailable() {
         let sign_in = result.unwrap();
         let recorded = |name| sign_in.tools.iter().any(|tool| tool.name == name);
         assert!(recorded("createJiraIssue"));
-        assert_eq!(recorded("editJiraIssue"), jira_reads);
-        assert_eq!(recorded("transitionJiraIssue"), jira_reads);
+        let can_compare_jira = jira_reads && !jira_requires_extra_input;
+        assert_eq!(recorded("getJiraIssue"), can_compare_jira);
+        assert_eq!(recorded("editJiraIssue"), can_compare_jira);
+        assert_eq!(recorded("transitionJiraIssue"), can_compare_jira);
         assert_eq!(recorded("updateConfluenceContent"), confluence_reads);
     }
 }

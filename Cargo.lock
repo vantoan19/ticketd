@@ -6081,6 +6081,7 @@ dependencies = [
  "fs-id",
  "fs2",
  "icu_normalizer",
+ "jsonschema",
  "keyring",
  "nix 0.31.3",
  "percent-encoding",
