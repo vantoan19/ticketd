@@ -5,6 +5,7 @@ import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
 import { ChatClientContext } from "@/features/chats/client";
 import { fixtureChatClient } from "@/features/chats/fixtures";
+import "@/features/plans/plan.css";
 import { ticketFor } from "@/features/tickets/open-ticket/parts/ticket-fixture";
 import { installWidthQueries } from "@/lib/width-queries";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -54,7 +55,11 @@ function ChatNavigation({ narrow }: { narrow: boolean }) {
     };
   }, []);
   return (
-    <div className={narrow ? "mx-auto h-dvh max-w-md" : "h-dvh"}>
+    <div
+      className={
+        narrow ? "mx-auto flex h-dvh max-w-md flex-col" : "flex h-dvh flex-col"
+      }
+    >
       <TestReads>
         <StatusLineRegion>
           <ChatClientContext value={client}>
