@@ -11,7 +11,7 @@ use ticketd_core::{
 use url::Url;
 use uuid::Uuid;
 
-use super::{
+use crate::reads::{
     ComparisonSource, Input, PreparedChange, PreparedRead, ReadAnswer, ReadError, ReadTool,
     remote::{
         RemoteConnector,
@@ -20,7 +20,7 @@ use super::{
 };
 
 pub const CONNECTOR: &str = "linear";
-const UPDATE: &str = "update_issue";
+pub(in crate::builtins) const UPDATE: &str = "update_issue";
 const COMMENT: &str = "create_comment";
 const ISSUE: &str = "get_issue";
 const LIST_ISSUES: &str = "ListIssues";
@@ -91,7 +91,7 @@ const READS: &[KnownRead] = &[
     },
 ];
 
-pub(crate) fn is_reviewed_tool(name: &str) -> bool {
+pub(super) fn is_reviewed_tool(name: &str) -> bool {
     READS.iter().any(|tool| tool.name == name)
 }
 
@@ -133,6 +133,13 @@ impl KnownRead {
 
 pub struct LinearTools {
     address: &'static str,
+}
+
+#[cfg(test)]
+impl LinearTools {
+    pub(in crate::builtins) fn for_test(address: &'static str) -> Self {
+        Self { address }
+    }
 }
 
 impl Default for LinearTools {

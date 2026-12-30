@@ -1,19 +1,16 @@
 //! Connector service endpoints. A sign-in check cannot call a changing tool.
 
-mod atlassian;
-pub use atlassian::Atlassian;
 mod browser;
+mod builtins;
 mod folder;
-pub use browser::{BrowserConnector, BrowserSignIn};
-pub use folder::{FolderConnect, FolderRemote};
-mod linear;
-mod notion;
 pub mod reads;
 mod setup_mcp;
 
-pub use linear::Linear;
-pub use notion::Notion;
 use std::future::Future;
+
+pub use browser::{BrowserConnector, BrowserSignIn};
+pub use builtins::{atlassian::Atlassian, linear::Linear, notion::Notion};
+pub use folder::{FolderConnect, FolderRemote};
 pub use ticketd_core::connector_setup::{Account, SignIn, SignInError, ToolKind, ToolShape};
 
 pub trait Server: Send + Sync {

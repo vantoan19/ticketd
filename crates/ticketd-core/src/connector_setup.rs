@@ -1,37 +1,36 @@
 //! Workspace workflows for inspecting, connecting and disconnecting connectors.
 
-mod atlassian;
-pub use atlassian::{
-    ATLASSIAN_ADDRESS, ATLASSIAN_RESOURCE, ATLASSIAN_TOOLS, AtlassianTool, atlassian_tool,
-};
+mod builtins;
 mod credentials;
-pub(crate) use credentials::BINDING_UNAVAILABLE;
 mod folder;
 mod program;
+pub(crate) mod storage;
+
+pub use builtins::atlassian::tools::{
+    ATLASSIAN_ADDRESS, ATLASSIAN_RESOURCE, ATLASSIAN_TOOLS, AtlassianTool, atlassian_tool,
+};
+pub use builtins::linear::LinearCredentials;
+pub(crate) use builtins::linear::seed_saved_linear_tools;
+pub use builtins::linear::shared_source::{
+    CheckedLinearSourceSignIn, LinearPublicationTool, LinearSourceChoice, PendingLinearSourceSignIn,
+};
+pub(crate) use builtins::linear::shared_source::{
+    linear_publication_enabled, linear_publication_tool_on,
+};
+pub use builtins::linear::tools::{
+    LINEAR_CHANGES, LINEAR_CREATE_ISSUE, LINEAR_MCP_ADDRESS, LinearChangeTool, linear_change_tool,
+};
+pub use builtins::notion::tools::{NotionTool, notion_tool};
+pub(crate) use credentials::BINDING_UNAVAILABLE;
+use credentials::StoredBrowserGrant;
+pub use credentials::oauth::{BrowserRevocation, secure_browser_endpoint};
+pub use credentials::{ConnectorCredential, ConnectorCredentialError, ConnectorCredentials};
 pub use folder::{
     CheckedFolderSignIn, FolderConnectorView, FolderTool, PendingFolderDisconnect,
     PendingFolderSignIn,
 };
 pub(crate) use program::SharedProgramOrigin;
 pub use program::{PendingProgramSignIn, ProgramAccount, ProgramConnectorSignIn};
-mod linear_tools;
-pub use linear_tools::{
-    LINEAR_CHANGES, LINEAR_CREATE_ISSUE, LINEAR_MCP_ADDRESS, LinearChangeTool, linear_change_tool,
-};
-mod notion;
-pub use notion::{NotionTool, notion_tool};
-mod shared_linear;
-pub(crate) use shared_linear::{linear_publication_enabled, linear_publication_tool_on};
-pub(crate) mod storage;
-
-use credentials::StoredBrowserGrant;
-pub use credentials::oauth::{BrowserRevocation, secure_browser_endpoint};
-pub use credentials::{
-    ConnectorCredential, ConnectorCredentialError, ConnectorCredentials, LinearCredentials,
-};
-pub use shared_linear::{
-    CheckedLinearSourceSignIn, LinearPublicationTool, LinearSourceChoice, PendingLinearSourceSignIn,
-};
 
 use std::{
     borrow::Cow, collections::BTreeMap, future::Future, path::PathBuf, pin::Pin, time::Duration,
@@ -43,7 +42,6 @@ use uuid::Uuid;
 use crate::{
     Error, Workspace,
     keys::{self, Key, KeychainError},
-    source::{GithubHost, GithubReadiness},
 };
 
 const API_KEY: &str = "api_key";
@@ -152,31 +150,6 @@ pub struct PluginConnector {
 }
 
 impl PluginConnector {
-    pub fn github(readiness: GithubHost) -> Self {
-        use GithubReadiness::{Connected, NotInstalled, NotSignedIn, Unavailable};
-        Self {
-            id: PluginConnectorId::Github,
-            name: "GitHub",
-            description: "Issues and pull requests from the GitHub CLI.",
-            host: Some(readiness.host.clone()),
-            opens: "The repositories and organizations your GitHub CLI account can access.",
-            reads: "GitHub access follows the permissions of your GitHub CLI account.",
-            asks: "GitHub commands follow the agent's existing approval settings.",
-            sign_in: PluginConnectorSignIn::GithubCli,
-            uses_browser: false,
-            status: match readiness.state {
-                Connected => PluginConnectorStatus::Connected,
-                NotSignedIn => PluginConnectorStatus::Disconnected,
-                NotInstalled | Unavailable => PluginConnectorStatus::Unavailable,
-            },
-            last_used_at: None,
-            account: readiness.login.map(|name| PluginConnectorAccount {
-                name,
-                details: Some(readiness.host),
-            }),
-        }
-    }
-
     #[cfg(debug_assertions)]
     pub fn development() -> Self {
         Self {
@@ -192,69 +165,6 @@ impl PluginConnector {
             last_used_at: None,
             status: PluginConnectorStatus::Connected,
             account: None,
-        }
-    }
-
-    fn linear(
-        status: PluginConnectorStatus,
-        account: Option<&Account>,
-        uses_browser: bool,
-    ) -> Self {
-        Self {
-            id: PluginConnectorId::Linear,
-            name: "Linear",
-            description: "Issues, projects, and comments.",
-            host: Some("mcp.linear.app".into()),
-            opens: "One Linear workspace, limited to the data and teams your sign-in can access.",
-            reads: "When Linear tools are available in a Chat, agents can search Linear and read issues, comments, projects, and teams.",
-            asks: "Agents ask before creating or changing issues or posting comments. Publishing a ticket from a command counts as creating an issue.",
-            sign_in: PluginConnectorSignIn::BrowserOrApiKey,
-            uses_browser,
-            status,
-            last_used_at: None,
-            account: account.map(Account::display),
-        }
-    }
-
-    fn notion(
-        status: PluginConnectorStatus,
-        account: Option<&Account>,
-        uses_browser: bool,
-    ) -> Self {
-        Self {
-            id: PluginConnectorId::Notion,
-            name: "Notion",
-            description: "Pages, databases, and comments.",
-            host: Some("mcp.notion.com".into()),
-            opens: "Everything you can open in one Notion workspace, including your private pages.",
-            reads: "Agents can search Notion and read its pages, databases, and comments.",
-            asks: "Agents ask before creating or changing a page or adding a comment.",
-            sign_in: PluginConnectorSignIn::Browser,
-            uses_browser,
-            status,
-            last_used_at: None,
-            account: account.map(Account::display),
-        }
-    }
-
-    fn atlassian(
-        status: PluginConnectorStatus,
-        account: Option<&Account>,
-        uses_browser: bool,
-    ) -> Self {
-        Self {
-            id: PluginConnectorId::Atlassian,
-            name: "Jira and Confluence",
-            description: "Find, read and write issues and pages.",
-            host: Some("mcp.atlassian.com".into()),
-            opens: "Everything you can open on the sites you select at Atlassian.",
-            reads: "Agents can search and read Jira issues, Confluence pages and comments.",
-            asks: "Agents ask before creating or changing an issue or page, or adding a comment.",
-            sign_in: PluginConnectorSignIn::Browser,
-            uses_browser,
-            status,
-            account: account.map(Account::display),
-            last_used_at: None,
         }
     }
 
@@ -708,10 +618,6 @@ fn contains_key(value: &serde_json::Value, key: &str) -> bool {
 }
 
 impl Workspace {
-    pub fn linear_connector(&self) -> Result<PluginConnector, Error> {
-        self.plugin_connector(PluginConnectorId::Linear)
-    }
-
     pub fn plugin_connector(&self, connector: PluginConnectorId) -> Result<PluginConnector, Error> {
         let id = connector.into();
         let metadata = || {
@@ -947,18 +853,6 @@ impl Workspace {
             });
         Ok((connector, revoke))
     }
-}
-
-pub(crate) fn seed_saved_linear_tools(db: &rusqlite::Connection) -> Result<(), Error> {
-    let connector = PluginConnectorId::Linear;
-    // A damaged local binding can still be disconnected or recovered after upgrade.
-    if let Ok(saved) = storage::read(db, &connector.into())
-        && let Some(binding) = saved.binding
-        && saved.reference.is_some()
-    {
-        seed_connector_tools(db, connector, &binding, false)?;
-    }
-    Ok(())
 }
 
 fn seed_connector_tools(

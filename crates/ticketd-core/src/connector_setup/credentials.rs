@@ -15,9 +15,7 @@ use crate::{
     workspace_storage,
 };
 
-use super::{
-    BrowserGrant, ConnectorId, PluginConnectorId, ToolShape, connector_workspace_path, storage,
-};
+use super::{BrowserGrant, ConnectorId, ToolShape, connector_workspace_path, storage};
 
 pub(super) mod oauth;
 
@@ -161,14 +159,7 @@ pub struct ConnectorCredentials {
     browser_workspace_id: Option<String>,
 }
 
-pub type LinearCredentials = ConnectorCredentials;
-
 impl Workspace {
-    /// Saved, checked schema for tool policy. This does not load a key.
-    pub fn linear_tool_inventory(&self, address: &str) -> Result<Option<Vec<ToolShape>>, Error> {
-        self.connector_tool_inventory(PluginConnectorId::Linear, address)
-    }
-
     pub fn connector_tool_inventory(
         &self,
         connector: impl Into<ConnectorId>,
@@ -182,13 +173,6 @@ impl Workspace {
                     && (saved.reference.is_some() || binding.folder.is_some())
             })
             .and_then(super::Binding::inventory))
-    }
-
-    pub fn linear_credentials(
-        &self,
-        address: &str,
-    ) -> Result<LinearCredentials, ConnectorCredentialError> {
-        self.connector_credentials(PluginConnectorId::Linear, address)
     }
 
     pub fn connector_credentials(

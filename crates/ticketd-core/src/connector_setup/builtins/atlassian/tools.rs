@@ -1,5 +1,5 @@
-use super::{PluginConnectorId, ToolKind, ToolShape};
 use crate::connector_calls::ReviewedConnectorTool;
+use crate::connector_setup::{PluginConnectorId, ToolKind, ToolShape};
 
 pub const ATLASSIAN_ADDRESS: &str = "https://mcp.atlassian.com/v2/mcp?tools=all";
 pub const ATLASSIAN_RESOURCE: &str = "https://mcp.atlassian.com/v2/mcp";
@@ -11,7 +11,7 @@ pub struct AtlassianTool {
 }
 
 impl AtlassianTool {
-    pub(super) fn reviewed(&self, shape: &ToolShape) -> ReviewedConnectorTool {
+    pub(in crate::connector_setup) fn reviewed(&self, shape: &ToolShape) -> ReviewedConnectorTool {
         ReviewedConnectorTool::new(
             PluginConnectorId::Atlassian.as_str(),
             self.name,

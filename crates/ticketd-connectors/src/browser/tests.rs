@@ -288,14 +288,15 @@ async fn built_in_sign_in_requests_only_the_selected_scopes() {
         BrowserSignIn::prepare_with_issuer(
             &resource,
             "https://other.example.test",
-            crate::atlassian::SCOPES
+            crate::builtins::atlassian::SCOPES
         )
         .await,
         Err(BrowserSignInError::UnexpectedReply)
     ));
-    let attempt = BrowserSignIn::prepare_with_issuer(&resource, &issuer, crate::atlassian::SCOPES)
-        .await
-        .unwrap();
+    let attempt =
+        BrowserSignIn::prepare_with_issuer(&resource, &issuer, crate::builtins::atlassian::SCOPES)
+            .await
+            .unwrap();
     assert_eq!(attempt.host(), "auth.example.test");
     let scope = single_query_parameter(&attempt.authorization_url, "scope").unwrap();
     assert_eq!(

@@ -203,7 +203,7 @@ use ticketd_core::{
 };
 
 use super::{OpenWorkspace, ReadPermit, ReadServer, changed_tool};
-use crate::{linear::RESPONSE_LIMIT, setup_mcp::serve_hosted};
+use crate::setup_mcp::{RESPONSE_LIMIT, serve_hosted};
 use ticketd_core::plugins::ReadFault;
 
 use mcp::{

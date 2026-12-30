@@ -1,6 +1,6 @@
 use crate::connector_calls::ReviewedConnectorTool;
 
-use super::{PluginConnectorId, ToolKind, ToolShape};
+use crate::connector_setup::{PluginConnectorId, ToolKind, ToolShape};
 
 pub const LINEAR_MCP_ADDRESS: &str = "https://mcp.linear.app/mcp";
 pub const LINEAR_CREATE_ISSUE: &str = "create_issue";

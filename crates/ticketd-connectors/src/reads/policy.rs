@@ -218,7 +218,7 @@ pub(super) fn automation_blocked() -> ReadError {
     }
 }
 
-pub(super) fn changed_tool() -> ReadError {
+pub(crate) fn changed_tool() -> ReadError {
     ReadError {
         code: "blocked",
         why: "This tool is new or its reviewed shape changed.".into(),

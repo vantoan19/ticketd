@@ -10,11 +10,11 @@ use ticketd_core::{
 use url::Url;
 use uuid::Uuid;
 
-use super::{
+use super::Notion;
+use crate::reads::{
     ComparisonSource, Input, PreparedChange, PreparedRead, ReadAnswer, ReadError, ReadTool,
     remote::{ChangePoll, RemoteConnector},
 };
-use crate::Notion;
 
 const SEARCH: &str = "notion-search";
 const FETCH: &str = "notion-fetch";
@@ -165,7 +165,7 @@ impl RemoteConnector for Notion {
             return Ok(input);
         }
         if !supports_database_data(input_schema) {
-            return Err(super::changed_tool());
+            return Err(crate::reads::changed_tool());
         }
         let url_field = match input.get("mode").and_then(Value::as_str) {
             Some("rows") => "data_source_url",
@@ -331,7 +331,7 @@ impl RemoteConnector for Notion {
                 .and_then(Value::as_str)
                 .and_then(parse_id)
                 .ok_or_else(uncertain)?;
-            if super::remote::mcp::result_payloads(&result).any(|payload| {
+            if crate::reads::remote::mcp::result_payloads(&result).any(|payload| {
                 wrong_comment_page(&payload, page)
                     || async_task(&payload)
                         .and_then(|task| task.get("result"))
@@ -767,7 +767,7 @@ fn payload(result: &Value) -> Option<Value> {
 }
 
 fn reports_change_failure(result: &Value) -> bool {
-    use super::remote::mcp::{contradictory_change, result_payloads};
+    use crate::reads::remote::mcp::{contradictory_change, result_payloads};
 
     let failed = |value: &Value| {
         contradictory_change(value) || value.get("comment").is_some_and(contradictory_change)
@@ -806,7 +806,7 @@ fn wrong_update_page(call: &PreparedChange, result: &Value) -> bool {
                 .get("url")
                 .is_some_and(|_| returned_page(body, "url") != Some(expected))
     };
-    super::remote::mcp::result_payloads(result).any(|body| {
+    crate::reads::remote::mcp::result_payloads(result).any(|body| {
         if let Some(task) = async_task(&body) {
             mismatched_id(&body)
                 || mismatched_id(task)

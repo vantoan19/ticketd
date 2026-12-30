@@ -590,7 +590,7 @@ fn with_checked_database_schema(
 ) {
     use std::sync::Arc;
 
-    use crate::reads::remote::RemoteRead;
+    use crate::reads::ReadBroker;
     use ticketd_core::{
         Workspace, WorkspaceSession,
         connector_setup::{Account, BrowserClientAuth, BrowserGrant, ToolShape},
@@ -637,11 +637,8 @@ fn with_checked_database_schema(
         .unwrap();
 
     let workspace = session.workspace().unwrap();
-    let server = RemoteRead {
-        adapter: Arc::new(Notion),
-        workspace: Arc::new(move || session.workspace()),
-        changes_recovered: false,
-        sessions: Default::default(),
-    };
-    verify(&server, &workspace);
+    let broker = ReadBroker::new(Arc::new(move || session.workspace()), Default::default())
+        .with_remote_connector(Arc::new(Notion), false);
+    let server = broker.server(PluginConnectorId::Notion.as_str()).unwrap();
+    verify(server.as_ref(), &workspace);
 }

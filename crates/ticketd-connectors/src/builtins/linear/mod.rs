@@ -1,3 +1,7 @@
+pub mod calls;
+#[cfg(test)]
+mod setup_tests;
+
 use reqwest::{Client, StatusCode, header};
 use serde::Deserialize;
 use serde_json::json;
@@ -9,7 +13,6 @@ use ticketd_core::connector_setup::{
 
 use crate::{Account, BrowserSignIn, Server, SignIn, SignInError, ToolKind, ToolShape, setup_mcp};
 use setup_mcp::{DEADLINE, http_error, http_request_error, setup_client};
-pub(crate) use setup_mcp::{RESPONSE_LIMIT, TOOL_COUNT_LIMIT, TOOL_PAGE_LIMIT};
 
 const GRAPHQL: &str = "https://api.linear.app/graphql";
 /// Linear's connector uses the services' published endpoints. Alternate
@@ -79,7 +82,7 @@ async fn discover(
     setup_mcp::inspect(client, endpoint, key, async |_, tools| {
         setup_mcp::checked_shapes(tools, |name| {
             // New and unfamiliar Linear tools are treated as changes.
-            Some(if crate::reads::linear::is_reviewed_tool(name) {
+            Some(if calls::is_reviewed_tool(name) {
                 ToolKind::Read
             } else {
                 LINEAR_CHANGES
@@ -208,6 +211,3 @@ async fn account(client: &Client, endpoint: &str, key: &str) -> Result<Account, 
         workspace: data.organization.name,
     })
 }
-
-#[cfg(test)]
-mod tests;

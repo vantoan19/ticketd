@@ -1,3 +1,7 @@
+mod calls;
+#[cfg(test)]
+mod setup_tests;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use rmcp::{
@@ -30,7 +34,7 @@ pub(crate) const SCOPES: &[&str] = &[
     "write:confluence:agent-interface",
     "search:confluence:agent-interface",
 ];
-pub(crate) const RESOURCES: &str = "getAccessibleAtlassianResources";
+const RESOURCES: &str = "getAccessibleAtlassianResources";
 const IDENTITY: &str = "atlassianUserInfo";
 const MAX_SITES: usize = 100;
 
@@ -64,7 +68,7 @@ impl Atlassian {
     }
 }
 
-pub(crate) async fn verify(address: &str, token: &str) -> Result<SignIn, SignInError> {
+async fn verify(address: &str, token: &str) -> Result<SignIn, SignInError> {
     let client = setup_mcp::setup_client()?;
     setup_mcp::inspect(&client, address, token, async |line, inventory| {
         if !inventory
@@ -80,17 +84,15 @@ pub(crate) async fn verify(address: &str, token: &str) -> Result<SignIn, SignInE
             .into_iter()
             .filter(|tool| {
                 tool.name == RESOURCES
-                    || crate::reads::atlassian::supports(
-                        &tool.name,
-                        &Value::Object((*tool.input_schema).clone()),
-                    ) && atlassian_tool(&tool.name).is_some_and(|reviewed| {
-                        reviewed.kind != ToolKind::Read
-                            || tool
-                                .annotations
-                                .as_ref()
-                                .and_then(|hint| hint.read_only_hint)
-                                != Some(false)
-                    })
+                    || calls::supports(&tool.name, &Value::Object((*tool.input_schema).clone()))
+                        && atlassian_tool(&tool.name).is_some_and(|reviewed| {
+                            reviewed.kind != ToolKind::Read
+                                || tool
+                                    .annotations
+                                    .as_ref()
+                                    .and_then(|hint| hint.read_only_hint)
+                                    != Some(false)
+                        })
             })
             .collect();
         let tools = setup_mcp::checked_shapes(inventory, |name| match name {
@@ -195,7 +197,7 @@ async fn hidden_read(
     Ok(value)
 }
 
-pub(crate) fn site_origin(input: &str) -> Option<String> {
+fn site_origin(input: &str) -> Option<String> {
     let url = Url::parse(input).ok()?;
     let host = url.host_str()?.strip_suffix(".atlassian.net")?;
     if url.scheme() != "https"
@@ -214,7 +216,7 @@ pub(crate) fn site_origin(input: &str) -> Option<String> {
 }
 
 #[derive(Deserialize, serde::Serialize)]
-pub(crate) struct Site {
+pub(super) struct Site {
     #[serde(alias = "cloudId")]
     id: Uuid,
     #[serde(default)]
@@ -248,7 +250,7 @@ fn normalize_products(products: &mut [Value]) -> Option<()> {
     Some(())
 }
 
-pub(crate) fn sites(result: &Value) -> Option<BTreeMap<String, Site>> {
+pub(super) fn sites(result: &Value) -> Option<BTreeMap<String, Site>> {
     let payload = setup_payload(result)?;
     let entries = payload
         .as_array()
@@ -277,7 +279,7 @@ pub(crate) fn sites(result: &Value) -> Option<BTreeMap<String, Site>> {
     Some(sites)
 }
 
-pub(crate) fn site_binding(sites: &BTreeMap<String, Site>) -> String {
+pub(super) fn site_binding(sites: &BTreeMap<String, Site>) -> String {
     // This canonical device-local binding includes the site's identity, origin
     // and selected scopes. A renewal cannot silently widen the connection.
     let mut digest = Sha256::new();
@@ -300,7 +302,7 @@ pub(crate) fn site_binding(sites: &BTreeMap<String, Site>) -> String {
     format!("{:x}", digest.finalize())
 }
 
-pub(crate) fn mcp_payload(result: &Value) -> Option<Value> {
+fn mcp_payload(result: &Value) -> Option<Value> {
     if result.get("isError") == Some(&Value::Bool(true)) {
         return None;
     }
@@ -321,7 +323,7 @@ fn payload(result: &Value) -> Option<Value> {
     }
 }
 
-pub(crate) fn administrator_denied(result: &Value) -> bool {
+fn administrator_denied(result: &Value) -> bool {
     result.get("isError") == Some(&Value::Bool(true))
         && payload(result).and_then(|value| {
             value
@@ -331,7 +333,7 @@ pub(crate) fn administrator_denied(result: &Value) -> bool {
         }) == Some(true)
 }
 
-pub(crate) fn grant_expired(result: &Value) -> bool {
+fn grant_expired(result: &Value) -> bool {
     result.get("isError") == Some(&Value::Bool(true))
         && payload(result).and_then(|value| {
             value

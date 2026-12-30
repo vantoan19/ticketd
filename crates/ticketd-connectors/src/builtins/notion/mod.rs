@@ -1,3 +1,7 @@
+mod calls;
+#[cfg(test)]
+mod setup_tests;
+
 use rmcp::{
     RoleClient, ServiceError,
     model::{CallToolRequestParams, CallToolResponse, CallToolResult},
@@ -44,7 +48,7 @@ impl Notion {
     }
 }
 
-pub(crate) async fn verify(address: &str, token: &str) -> Result<SignIn, SignInError> {
+async fn verify(address: &str, token: &str) -> Result<SignIn, SignInError> {
     let client = setup_mcp::setup_client()?;
     setup_mcp::inspect(&client, address, token, async |line, inventory| {
         if !inventory

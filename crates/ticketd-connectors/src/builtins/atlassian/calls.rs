@@ -11,12 +11,11 @@ use ticketd_core::{
 };
 
 use super::{
+    Atlassian, RESOURCES, administrator_denied, grant_expired, site_binding, site_origin, sites,
+};
+use crate::reads::{
     ComparisonSource, Input, PreparedChange, PreparedRead, ReadAnswer, ReadError, ReadTool,
     remote::{RemoteConnector, SessionProbeError},
-};
-use crate::{
-    Atlassian,
-    atlassian::{RESOURCES, administrator_denied, grant_expired, site_binding, site_origin, sites},
 };
 
 const JIRA_SEARCH: &str = "searchJiraIssuesUsingJql";
@@ -302,7 +301,7 @@ fn add<'a>(fields: &mut Input, keys: &'a [&'a str]) -> Vec<&'a str> {
     required
 }
 
-pub(crate) fn supports(tool: &str, schema: &Value) -> bool {
+pub(super) fn supports(tool: &str, schema: &Value) -> bool {
     let visible = self::schema(tool);
     let Some(fields) = visible.get("properties").and_then(Value::as_object) else {
         return false;

@@ -1,8 +1,21 @@
 //! Explicitly authorize a bundled Linear ticket source's saved key for Agents.
 
-use crate::source::{ExtensionRegistry, LinearSourceSignIn, linear_source_sign_ins};
+use std::{collections::BTreeMap, future::Future, pin::Pin};
 
-use super::*;
+use serde::Serialize;
+use uuid::Uuid;
+
+use super::tools::{LINEAR_CREATE_ISSUE, LINEAR_MCP_ADDRESS, linear_change_tool};
+use crate::{
+    Error, Workspace,
+    connector_setup::{
+        API_KEY, CheckedConnectorSignIn, ConnectorFailure, PendingConnectorSignIn, PluginConnector,
+        PluginConnectorId, SignIn, SignInError, connector_workspace_path, seed_connector_tools,
+        storage, validate_pasted_api_key,
+    },
+    keys::{Key, KeychainError},
+    source::{ExtensionRegistry, LinearSourceSignIn, linear_source_sign_ins},
+};
 
 const PROVIDER: &str = "linear";
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]

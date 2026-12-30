@@ -1,6 +1,5 @@
 //! Authenticated Connector discovery, dispatch, and result pickup.
 
-pub(crate) mod atlassian;
 mod automation;
 pub use automation::AutomationConnector;
 mod changes;
@@ -11,12 +10,12 @@ mod policy;
 #[cfg(debug_assertions)]
 pub use changes::{ChangeReply, DevelopmentChanges};
 pub use changes::{ComparisonSource, PreparedChange};
-use policy::{ReadPolicy, automation_blocked, blocked_tool, changed_tool, unanswered};
+pub(crate) use policy::changed_tool;
+use policy::{ReadPolicy, automation_blocked, blocked_tool, unanswered};
 
 #[cfg(debug_assertions)]
 pub mod development;
-pub mod linear;
-mod notion;
+pub use crate::builtins::linear::calls as linear;
 pub mod remote;
 
 use std::borrow::Cow;
@@ -542,7 +541,7 @@ struct Directory {
 }
 
 impl ReadBroker {
-    fn server(&self, connector: &str) -> Option<Arc<dyn ReadServer>> {
+    pub(crate) fn server(&self, connector: &str) -> Option<Arc<dyn ReadServer>> {
         self.directory
             .read()
             .unwrap_or_else(PoisonError::into_inner)

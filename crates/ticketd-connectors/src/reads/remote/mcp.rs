@@ -28,7 +28,7 @@ use super::{
     super::{ReadError, ReadPermit},
     transport::{RequestPermit, WriteDispatch},
 };
-use crate::linear::{RESPONSE_LIMIT, TOOL_COUNT_LIMIT, TOOL_PAGE_LIMIT};
+use crate::setup_mcp::{RESPONSE_LIMIT, TOOL_COUNT_LIMIT, TOOL_PAGE_LIMIT};
 
 pub(in crate::reads) fn connection_changed() -> ReadError {
     ReadError {
@@ -389,7 +389,7 @@ pub(in crate::reads) fn credential_error(error: ConnectorCredentialError) -> Rea
     }
 }
 
-pub(in crate::reads) fn changed() -> ReadError {
+pub(crate) fn changed() -> ReadError {
     ReadError {
         code: "blocked",
         why: "This tool is missing or differs from the reviewed version.".into(),
@@ -421,7 +421,7 @@ pub(in crate::reads) fn unavailable() -> ReadError {
     }
 }
 
-pub(in crate::reads) fn unexpected() -> ReadError {
+pub(crate) fn unexpected() -> ReadError {
     ReadError {
         code: "unexpected_reply",
         why: "The service returned a response ticketd couldn’t use.".into(),

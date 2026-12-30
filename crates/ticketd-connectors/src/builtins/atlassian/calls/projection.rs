@@ -1,5 +1,5 @@
+use super::super::mcp_payload;
 use super::*;
-use crate::atlassian::mcp_payload;
 
 pub(super) fn read(call: &PreparedRead, result: Value) -> Result<ReadAnswer, ReadError> {
     let payload = mcp_payload(&result).ok_or_else(unexpected)?;

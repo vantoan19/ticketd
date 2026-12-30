@@ -1,6 +1,6 @@
 use crate::connector_calls::ReviewedConnectorTool;
 
-use super::{PluginConnectorId, ToolKind, ToolShape};
+use crate::connector_setup::{PluginConnectorId, ToolKind, ToolShape};
 
 pub struct NotionTool {
     pub name: &'static str,
