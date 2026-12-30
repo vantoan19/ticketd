@@ -6,7 +6,7 @@
 //! so the three cannot drift apart. Applying a record writes only the fields that
 //! differ from what the Workspace already holds.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use rusqlite::{Connection, OptionalExtension, ToSql, params, types::ValueRef};
@@ -31,7 +31,7 @@ use crate::{
 };
 
 mod by_hand;
-pub(crate) use by_hand::resolve_ticket_names;
+pub(crate) use by_hand::{FieldDefsCache, resolve_ticket_names};
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The record kinds that each have their own sync file, in an order that applies a
@@ -3746,6 +3746,7 @@ struct Apply<'a> {
     deferred_link_targets: Option<&'a mut HashSet<String>>,
     vocab: Option<&'a ticket_tags::TagVocabulary>,
     known_new: bool,
+    defer_automation_check: bool,
 }
 
 impl Apply<'_> {
@@ -4919,10 +4920,12 @@ impl Apply<'_> {
                 | SyncKind::Discussion => {}
             }
         }
-        if matches!(
-            record.kind,
-            SyncKind::AutomationAgent | SyncKind::Automation | SyncKind::ProjectStatus
-        ) {
+        if !self.defer_automation_check
+            && matches!(
+                record.kind,
+                SyncKind::AutomationAgent | SyncKind::Automation | SyncKind::ProjectStatus
+            )
+        {
             crate::automations::switch_off_unfinished(c)?;
         }
         Ok(())
@@ -5123,6 +5126,14 @@ impl Workspace {
         &self,
         record: &SyncRecord,
     ) -> Result<(String, Option<i64>), Error> {
+        self.sync_file_text_and_ticket_format_cached(record, None)
+    }
+
+    pub(crate) fn sync_file_text_and_ticket_format_cached(
+        &self,
+        record: &SyncRecord,
+        mut cache: Option<&mut UploadLabelCache>,
+    ) -> Result<(String, Option<i64>), Error> {
         let mut labels = Labels::new();
         if record.kind == SyncKind::Ticket {
             let mut ticket_ids = BTreeSet::new();
@@ -5138,14 +5149,63 @@ impl Workspace {
                 }
             }
             if !ticket_ids.is_empty() {
-                let mut statement = self
-                    .connection
-                    .prepare_cached("SELECT reference FROM tickets WHERE id = ?1")?;
-                for id in ticket_ids {
-                    if let Some(reference) =
-                        statement.query_row([id], |row| row.get(0)).optional()?
-                    {
-                        labels.insert(id.to_owned(), reference);
+                if let Some(cache) = cache.as_deref_mut() {
+                    let missing: Vec<&str> = ticket_ids
+                        .iter()
+                        .copied()
+                        .filter(|id| !cache.tickets.contains_key(*id))
+                        .collect();
+                    match missing.as_slice() {
+                        [] => {}
+                        [id] => {
+                            let reference = self
+                                .connection
+                                .prepare_cached("SELECT reference FROM tickets WHERE id = ?1")?
+                                .query_row([*id], |row| row.get::<_, String>(0))
+                                .optional()?;
+                            cache.tickets.insert((*id).to_owned(), reference);
+                        }
+                        ids => {
+                            for &id in ids {
+                                cache.tickets.insert(id.to_owned(), None);
+                            }
+                            let ids_json = serde_json::to_string(ids)?;
+                            let mut statement = self.connection.prepare_cached(
+                                "SELECT id, reference FROM tickets WHERE id IN (SELECT value FROM json_each(?1))",
+                            )?;
+                            let mut rows = statement.query([ids_json])?;
+                            while let Some(row) = rows.next()? {
+                                let id: String = row.get(0)?;
+                                let reference: String = row.get(1)?;
+                                cache.tickets.insert(id, Some(reference));
+                            }
+                        }
+                    }
+                    for id in ticket_ids {
+                        if let Some(Some(reference)) = cache.tickets.get(id) {
+                            labels.insert(id.to_owned(), reference.clone());
+                        }
+                    }
+                } else if ticket_ids.len() == 1 {
+                    let mut statement = self
+                        .connection
+                        .prepare_cached("SELECT reference FROM tickets WHERE id = ?1")?;
+                    for id in ticket_ids {
+                        if let Some(reference) =
+                            statement.query_row([id], |row| row.get(0)).optional()?
+                        {
+                            labels.insert(id.to_owned(), reference);
+                        }
+                    }
+                } else {
+                    let ids: Vec<&str> = ticket_ids.into_iter().collect();
+                    let ids_json = serde_json::to_string(&ids)?;
+                    let mut statement = self.connection.prepare_cached(
+                        "SELECT id, reference FROM tickets WHERE id IN (SELECT value FROM json_each(?1))",
+                    )?;
+                    let mut rows = statement.query([ids_json])?;
+                    while let Some(row) = rows.next()? {
+                        labels.insert(row.get(0)?, row.get(1)?);
                     }
                 }
             }
@@ -5159,39 +5219,56 @@ impl Workspace {
             .filter_map(|name| text(&record.fields, name))
             .collect();
         if !status_ids.is_empty() {
-            let mut statement = self
-                .connection
-                .prepare_cached("SELECT name, project_id FROM project_statuses WHERE id = ?1")?;
             for id in status_ids {
-                let status = statement
-                    .query_row([id], |row| {
-                        Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-                    })
-                    .optional()?;
+                let owned_status;
+                let status: Option<&(String, Option<String>)> = match cache.as_deref_mut() {
+                    Some(cache) => cache.project_status(&self.connection, id)?,
+                    None => {
+                        owned_status = self
+                            .connection
+                            .prepare_cached(
+                                "SELECT name, project_id FROM project_statuses WHERE id = ?1",
+                            )?
+                            .query_row([id], |row| {
+                                Ok((
+                                    row.get::<_, String>(0)?.replace(['\n', '\r'], " "),
+                                    row.get::<_, Option<String>>(1)?,
+                                ))
+                            })
+                            .optional()?;
+                        owned_status.as_ref()
+                    }
+                };
                 // A Project status whose definition has not arrived could still be shared.
-                if linked_ticket && status.as_ref().is_none_or(|(_, owner)| owner.is_none()) {
+                if linked_ticket && status.is_none_or(|(_, owner)| owner.is_none()) {
                     ticket_format = Some(FILE_FORMAT_WITH_WORKSPACE_STATUS);
                 }
                 if let Some((status, _)) = status {
-                    labels.insert(id.to_owned(), status.replace(['\n', '\r'], " "));
+                    labels.insert(id.to_owned(), status.clone());
                 }
             }
         }
         if linked_ticket
             && ticket_format != Some(FILE_FORMAT_WITH_WORKSPACE_STATUS)
-            && self
-                .connection
-                .prepare_cached(
-                    "SELECT status_source IN ('workspace', 'built_in') FROM projects WHERE id = ?1",
-                )?
-                .query_row([text(&record.fields, "project")], |row| {
-                    row.get::<_, Option<bool>>(0)
-                })
-                .optional()?
-                .flatten()
-                .unwrap_or(false)
+            && let Some(project_id) = text(&record.fields, "project")
         {
-            ticket_format = Some(FILE_FORMAT_WITH_WORKSPACE_STATUS);
+            let workspace_or_built_in = match cache.as_deref_mut() {
+                Some(cache) => {
+                    cache.project_uses_workspace_or_built_in(&self.connection, project_id)?
+                }
+                None => self
+                    .connection
+                    .prepare_cached(
+                        "SELECT status_source IN ('workspace', 'built_in') FROM projects WHERE id = ?1",
+                    )?
+                    .query_row([project_id], |row| row.get::<_, Option<bool>>(0))
+                    .optional()?
+                    .flatten()
+                    .unwrap_or(false),
+            };
+            if workspace_or_built_in {
+                ticket_format = Some(FILE_FORMAT_WITH_WORKSPACE_STATUS);
+            }
         }
         let custom_fields: Vec<(&str, &SyncValue)> = record
             .fields
@@ -5199,38 +5276,67 @@ impl Workspace {
             .filter_map(|(name, value)| Some((field_id(name)?, value)))
             .collect();
         if !custom_fields.is_empty() {
-            let mut option = self
-                .connection
-                .prepare_cached("SELECT name FROM ticket_field_options WHERE id = ?1")?;
             for (id, value) in custom_fields {
-                if let Some(field) = crate::fields::by_id(&self.connection, id)? {
-                    labels.insert(id.to_owned(), field.name.replace(['\n', '\r'], " "));
+                let field_name = match cache.as_deref_mut() {
+                    Some(cache) => cache
+                        .ticket_field_name(&self.connection, id)?
+                        .map(str::to_owned),
+                    None => self
+                        .connection
+                        .prepare_cached("SELECT name FROM ticket_fields WHERE id = ?1")?
+                        .query_row([id], |row| {
+                            Ok(row.get::<_, String>(0)?.replace(['\n', '\r'], " "))
+                        })
+                        .optional()?,
+                };
+                if let Some(name) = field_name {
+                    labels.insert(id.to_owned(), name);
                 }
                 // A choice field's value is option ids, each named beside it.
-                let chosen: Vec<&str> = match value {
-                    SyncValue::Text(member) => vec![member.as_str()],
-                    SyncValue::Set(members) => members.iter().map(String::as_str).collect(),
+                let (single, multi): (Option<&str>, Option<&BTreeSet<String>>) = match value {
+                    SyncValue::Text(member) => (Some(member.as_str()), None),
+                    SyncValue::Set(members) => (None, Some(members)),
                     SyncValue::Number(_) | SyncValue::Flag(_) => continue,
                 };
-                for id in chosen {
-                    if let Some(name) = option
-                        .query_row([id], |row| row.get::<_, String>(0))
-                        .optional()?
-                    {
-                        labels.insert(id.to_owned(), name.replace(['\n', '\r'], " "));
+                for option_id in single
+                    .into_iter()
+                    .chain(multi.into_iter().flatten().map(String::as_str))
+                {
+                    let option_name = match cache.as_deref_mut() {
+                        Some(cache) => cache
+                            .ticket_field_option_name(&self.connection, option_id)?
+                            .map(str::to_owned),
+                        None => self
+                            .connection
+                            .prepare_cached("SELECT name FROM ticket_field_options WHERE id = ?1")?
+                            .query_row([option_id], |row| {
+                                Ok(row.get::<_, String>(0)?.replace(['\n', '\r'], " "))
+                            })
+                            .optional()?,
+                    };
+                    if let Some(name) = option_name {
+                        labels.insert(option_id.to_owned(), name);
                     }
                 }
             }
         }
         // The Agent's name too. A comment ends with its line, so the name may not.
-        if let Some(id) = text(&record.fields, ASSIGNED_AGENT)
-            && let Some(name) = self
-                .connection
-                .prepare_cached("SELECT name FROM automation_agents WHERE id = ?1")?
-                .query_row([id], |row| row.get::<_, String>(0))
-                .optional()?
-        {
-            labels.insert(id.to_owned(), name.replace(['\n', '\r'], " "));
+        if let Some(id) = text(&record.fields, ASSIGNED_AGENT) {
+            let agent_name = match cache {
+                Some(cache) => cache
+                    .automation_agent_name(&self.connection, id)?
+                    .map(str::to_owned),
+                None => self
+                    .connection
+                    .prepare_cached("SELECT name FROM automation_agents WHERE id = ?1")?
+                    .query_row([id], |row| {
+                        Ok(row.get::<_, String>(0)?.replace(['\n', '\r'], " "))
+                    })
+                    .optional()?,
+            };
+            if let Some(name) = agent_name {
+                labels.insert(id.to_owned(), name);
+            }
         }
         Ok((
             record.to_text(&labels, ticket_format.unwrap_or(1)),
@@ -5314,11 +5420,132 @@ impl Workspace {
                 deferred_link_targets: ctx.deferred_link_targets,
                 vocab: ctx.vocab,
                 known_new: ctx.known_new,
+                defer_automation_check: ctx.defer_automation_check,
             };
             apply.run()?;
             let missing = apply.missing;
             Ok(missing)
         })
+    }
+}
+
+/// Read-only per-batch cache of display labels and status-format flags used while
+/// formatting records for upload.
+#[derive(Default)]
+pub(crate) struct UploadLabelCache {
+    tickets: HashMap<String, Option<String>>,
+    project_statuses: HashMap<String, Option<(String, Option<String>)>>,
+    projects: HashMap<String, bool>,
+    ticket_fields: HashMap<String, Option<String>>,
+    ticket_field_options: HashMap<String, Option<String>>,
+    automation_agents: HashMap<String, Option<String>>,
+}
+
+impl UploadLabelCache {
+    fn project_status(
+        &mut self,
+        connection: &Connection,
+        id: &str,
+    ) -> Result<Option<&(String, Option<String>)>, Error> {
+        if self.project_statuses.contains_key(id) {
+            return Ok(self.project_statuses.get(id).and_then(Option::as_ref));
+        }
+        let loaded = connection
+            .prepare_cached("SELECT name, project_id FROM project_statuses WHERE id = ?1")?
+            .query_row([id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?.replace(['\n', '\r'], " "),
+                    row.get::<_, Option<String>>(1)?,
+                ))
+            })
+            .optional()?;
+        Ok(self
+            .project_statuses
+            .entry(id.to_owned())
+            .or_insert(loaded)
+            .as_ref())
+    }
+
+    fn project_uses_workspace_or_built_in(
+        &mut self,
+        connection: &Connection,
+        project_id: &str,
+    ) -> Result<bool, Error> {
+        if let Some(&uses) = self.projects.get(project_id) {
+            return Ok(uses);
+        }
+        let uses = connection
+            .prepare_cached(
+                "SELECT status_source IN ('workspace', 'built_in') FROM projects WHERE id = ?1",
+            )?
+            .query_row([project_id], |row| row.get::<_, Option<bool>>(0))
+            .optional()?
+            .flatten()
+            .unwrap_or(false);
+        Ok(*self.projects.entry(project_id.to_owned()).or_insert(uses))
+    }
+
+    fn ticket_field_name(
+        &mut self,
+        connection: &Connection,
+        id: &str,
+    ) -> Result<Option<&str>, Error> {
+        if self.ticket_fields.contains_key(id) {
+            return Ok(self.ticket_fields.get(id).and_then(Option::as_deref));
+        }
+        let loaded = connection
+            .prepare_cached("SELECT name FROM ticket_fields WHERE id = ?1")?
+            .query_row([id], |row| {
+                Ok(row.get::<_, String>(0)?.replace(['\n', '\r'], " "))
+            })
+            .optional()?;
+        Ok(self
+            .ticket_fields
+            .entry(id.to_owned())
+            .or_insert(loaded)
+            .as_deref())
+    }
+
+    fn ticket_field_option_name(
+        &mut self,
+        connection: &Connection,
+        id: &str,
+    ) -> Result<Option<&str>, Error> {
+        if self.ticket_field_options.contains_key(id) {
+            return Ok(self.ticket_field_options.get(id).and_then(Option::as_deref));
+        }
+        let loaded = connection
+            .prepare_cached("SELECT name FROM ticket_field_options WHERE id = ?1")?
+            .query_row([id], |row| {
+                Ok(row.get::<_, String>(0)?.replace(['\n', '\r'], " "))
+            })
+            .optional()?;
+        Ok(self
+            .ticket_field_options
+            .entry(id.to_owned())
+            .or_insert(loaded)
+            .as_deref())
+    }
+
+    fn automation_agent_name(
+        &mut self,
+        connection: &Connection,
+        id: &str,
+    ) -> Result<Option<&str>, Error> {
+        if self.automation_agents.contains_key(id) {
+            return Ok(self.automation_agents.get(id).and_then(Option::as_deref));
+        }
+        let loaded = connection
+            .prepare_cached("SELECT name FROM automation_agents WHERE id = ?1")?
+            .query_row([id], |row| {
+                Ok(row.get::<_, String>(0)?.replace(['\n', '\r'], " "))
+            })
+            .optional()?;
+        Ok(self
+            .automation_agents
+            .entry(id.to_owned())
+            .or_insert(loaded)
+            .as_deref())
     }
 }
 
@@ -5329,6 +5556,7 @@ pub(crate) struct ApplyContext<'a> {
     pub(crate) deferred_link_targets: Option<&'a mut HashSet<String>>,
     pub(crate) vocab: Option<&'a ticket_tags::TagVocabulary>,
     pub(crate) known_new: bool,
+    pub(crate) defer_automation_check: bool,
 }
 
 /// One record as its sync file's fields, or `None` when the Workspace does not hold it.

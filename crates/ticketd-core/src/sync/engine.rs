@@ -43,10 +43,11 @@ use crate::{
     agent_memory::may_keep,
     sync_files::{
         ApplyContext, DUPLICATE_RESTORE_PROJECT_STATUS, EVIDENCE_CONTENT_FIELDS,
-        FIELD_PROMOTION_FENCE, GUIDE_FIELD, GuideSelection, MAX_FILE_BYTES, PROJECT_GUIDE_FIELD,
-        PROJECT_STATUS, archive_displaced_evidence, copy_ticket_entries, find_record,
-        find_record_with_vocab, from_newer_version, is_guid, merge_evidence_part,
-        resolve_ticket_names, resolve_ticket_references, workflow_guide_trashed, write_source,
+        FIELD_PROMOTION_FENCE, FieldDefsCache, GUIDE_FIELD, GuideSelection, MAX_FILE_BYTES,
+        PROJECT_GUIDE_FIELD, PROJECT_STATUS, PROJECT_STATUS_SOURCE, UploadLabelCache,
+        archive_displaced_evidence, copy_ticket_entries, find_record, find_record_with_vocab,
+        from_newer_version, is_guid, merge_evidence_part, resolve_ticket_names,
+        resolve_ticket_references, workflow_guide_trashed, write_source,
     },
 };
 
@@ -1962,6 +1963,29 @@ fn unapplied_record(
     Ok((Some(record.clone()), applied))
 }
 
+fn settle_stranded_tickets(
+    connection: &Connection,
+    stranded: impl IntoIterator<Item = String>,
+) -> Result<bool, Error> {
+    let mut settled = false;
+    for id in stranded {
+        let kind = SyncKind::Ticket;
+        let mut stored = stored(connection, kind, &id)?;
+        let Some(intended) = local_view(connection, kind, &id, &stored, None)? else {
+            continue;
+        };
+        crate::statuses::reshow(connection, &id)?;
+        (stored.wanted, stored.applied) = unapplied_record(connection, &intended, false, None)?;
+        // A ticket that never synced is found by its mark, not by its missing state.
+        if stored.version.is_none() {
+            mark_dirty(connection, RecordKind::Ticket, &id)?;
+        }
+        store(connection, kind, &id, &stored)?;
+        settled = true;
+    }
+    Ok(settled)
+}
+
 /// A status that arrived can leave a ticket here naming one it can no longer show. The
 /// ticket takes the one it would take on a move, and the status it named waits, as one
 /// that has not arrived does. Nothing is uploaded: every desktop does the same.
@@ -1984,23 +2008,66 @@ fn settle_statuses(
             .collect::<Result<_, _>>()?,
         _ => return Ok(false),
     };
-    let mut settled = false;
-    for id in stranded {
-        let kind = SyncKind::Ticket;
-        let mut stored = stored(connection, kind, &id)?;
-        let Some(intended) = local_view(connection, kind, &id, &stored, None)? else {
-            continue;
-        };
-        crate::statuses::reshow(connection, &id)?;
-        (stored.wanted, stored.applied) = unapplied_record(connection, &intended, false, None)?;
-        // A ticket that never synced is found by its mark, not by its missing state.
-        if stored.version.is_none() {
-            mark_dirty(connection, RecordKind::Ticket, &id)?;
-        }
-        store(connection, kind, &id, &stored)?;
-        settled = true;
+    settle_stranded_tickets(connection, stranded)
+}
+
+/// Batched counterpart to [`settle_statuses`] for one download batch.
+fn settle_statuses_many(
+    connection: &Connection,
+    projects: &[String],
+    statuses: &[String],
+) -> Result<bool, Error> {
+    if projects.is_empty() && statuses.is_empty() {
+        return Ok(false);
     }
-    Ok(settled)
+    static PROJECTS_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        format!(
+            "SELECT t.id FROM tickets t
+              WHERE t.project_id IN (SELECT value FROM json_each(?1))
+                AND t.project_status_id IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM project_statuses s
+                   WHERE s.id = t.project_status_id AND s.project_id IS {}
+                     AND s.kind = t.status AND s.trashed = 0)",
+            crate::statuses::owner_sql("t.project_id")
+        )
+    });
+    static STATUSES_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        format!(
+            "SELECT t.id FROM tickets t
+              WHERE t.project_status_id IS NOT NULL
+                AND (
+                    t.project_status_id IN (SELECT value FROM json_each(?1))
+                    OR t.project_id IN (
+                        SELECT ps.project_id FROM project_statuses ps
+                         WHERE ps.id IN (SELECT value FROM json_each(?1))
+                           AND ps.project_id IS NOT NULL
+                    )
+                )
+                AND NOT EXISTS (SELECT 1 FROM project_statuses s
+                   WHERE s.id = t.project_status_id AND s.project_id IS {}
+                     AND s.kind = t.status AND s.trashed = 0)",
+            crate::statuses::owner_sql("t.project_id")
+        )
+    });
+    let mut stranded = BTreeSet::new();
+    if !projects.is_empty() {
+        let projects_json = serde_json::to_string(projects)?;
+        let mut statement = connection.prepare_cached(&PROJECTS_SQL)?;
+        for id in statement.query_map([projects_json], |row| row.get::<_, String>(0))? {
+            stranded.insert(id?);
+        }
+    }
+    if !statuses.is_empty() {
+        let statuses_json = serde_json::to_string(statuses)?;
+        let mut statement = connection.prepare_cached(&STATUSES_SQL)?;
+        for id in statement.query_map([statuses_json], |row| row.get::<_, String>(0))? {
+            stranded.insert(id?);
+        }
+    }
+    if stranded.is_empty() {
+        return Ok(false);
+    }
+    settle_stranded_tickets(connection, stranded)
 }
 
 /// Without a last-synced copy, which a restore and a disconnect forget, a ticket that
@@ -2551,11 +2618,35 @@ impl KnownLocal {
 }
 
 #[derive(Default)]
+struct PendingStatusSettle {
+    projects: Vec<String>,
+    statuses: Vec<String>,
+}
+
+impl PendingStatusSettle {
+    fn is_empty(&self) -> bool {
+        self.projects.is_empty() && self.statuses.is_empty()
+    }
+
+    fn flush(&mut self, connection: &Connection) -> Result<bool, Error> {
+        if self.is_empty() {
+            return Ok(false);
+        }
+        let projects = std::mem::take(&mut self.projects);
+        let statuses = std::mem::take(&mut self.statuses);
+        settle_statuses_many(connection, &projects, &statuses)
+    }
+}
+
+#[derive(Default)]
 struct MergeIncomingContext<'a> {
     deferred_link_targets: Option<&'a mut std::collections::HashSet<String>>,
     vocab: Option<&'a ticket_tags::TagVocabulary>,
     known_local: Option<&'a mut KnownLocal>,
     synced_before: Option<bool>,
+    field_defs: Option<&'a mut FieldDefsCache>,
+    deferred_status_settle: Option<&'a mut PendingStatusSettle>,
+    defer_automation_check: bool,
 }
 
 enum MembershipHold {
@@ -2604,10 +2695,11 @@ impl Workspace {
             .filter(|file| file.key.kind == RemoteKind::Attachment)
             .cloned()
             .collect();
-        let held = self.retry_displaced_records(remote, folder)?;
-        let arrived = self.download(remote, folder, listing, &held)?;
+        let mut tickets_changed = false;
+        let held = self.retry_displaced_records(remote, folder, &mut tickets_changed)?;
+        let arrived = self.download(remote, folder, listing, &held, &mut tickets_changed)?;
         self.withdraw_agreed_conflicts()?;
-        self.retry_waiting(&arrived)?;
+        self.retry_waiting(&arrived, &mut tickets_changed)?;
         let has_grouping_undos: bool = self
             .connection
             .prepare_cached("SELECT EXISTS(SELECT 1 FROM artifact_grouping_undos)")?
@@ -2625,7 +2717,26 @@ impl Workspace {
             self.retry_displaced_tag_assignments()?;
         }
         ticket_tags::withdraw_obsolete_conflicts(&self.connection)?;
-        self.drop_loops()?;
+        let should_drop_loops = if tickets_changed {
+            true
+        } else {
+            let synced_before: bool = self
+                .connection
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM sync_state WHERE last_synced_at IS NOT NULL)",
+                )?
+                .query_row([], |row| row.get(0))?;
+            !synced_before
+                || self
+                    .connection
+                    .prepare_cached(
+                        "SELECT EXISTS(SELECT 1 FROM sync_dirty WHERE kind = 'ticket')",
+                    )?
+                    .query_row([], |row| row.get(0))?
+        };
+        if should_drop_loops {
+            self.drop_loops()?;
+        }
         let mut listed = Listed {
             layout,
             payloads: None,
@@ -2639,6 +2750,7 @@ impl Workspace {
         &mut self,
         remote: &dyn RemoteStorage,
         folder: &str,
+        tickets_changed: &mut bool,
     ) -> Result<BTreeSet<RemoteKey>, Error> {
         let receipts = {
             let mut statement = self
@@ -2663,7 +2775,11 @@ impl Workspace {
                 Ok(())
             };
             match found.and_then(|()| self.merge_displaced(remote, folder, &record)) {
-                Ok(true) => {}
+                Ok(true) => {
+                    if kind == SyncKind::Ticket {
+                        *tickets_changed = true;
+                    }
+                }
                 // Its pages have not arrived yet.
                 Err(Error::Remote(RemoteError::NotFound)) => {
                     held.insert(key);
@@ -2729,6 +2845,7 @@ impl Workspace {
         folder: &str,
         listing: Vec<RemoteFile>,
         held: &BTreeSet<RemoteKey>,
+        tickets_changed: &mut bool,
     ) -> Result<BTreeSet<String>, Error> {
         // The records this run brought to this desktop for the first time.
         let mut arrived = BTreeSet::new();
@@ -2796,6 +2913,7 @@ impl Workspace {
                     &mut layout_confirmed,
                     &mut deferred_link_targets,
                     &mut known_local,
+                    tickets_changed,
                 ) {
                     batch_error = Some(error);
                     break;
@@ -2835,6 +2953,7 @@ impl Workspace {
                     &mut layout_confirmed,
                     &mut deferred_link_targets,
                     &mut known_local,
+                    tickets_changed,
                 )
             {
                 batch_error = Some(error);
@@ -2851,6 +2970,7 @@ impl Workspace {
                 &mut layout_confirmed,
                 &mut deferred_link_targets,
                 &mut known_local,
+                tickets_changed,
             )
         {
             batch_error = Some(error);
@@ -2880,6 +3000,7 @@ impl Workspace {
         layout_confirmed: &mut bool,
         deferred_link_targets: &mut std::collections::HashSet<String>,
         known_local: &mut KnownLocal,
+        tickets_changed: &mut bool,
     ) -> Result<(), Error> {
         let mut fetched = Vec::with_capacity(batch.len());
         transfers::run_batch(
@@ -2974,6 +3095,9 @@ impl Workspace {
         if !prepared.is_empty() {
             self.in_write_scope(|workspace| {
                 let mut vocab = ticket_tags::TagVocabulary::load(&workspace.connection)?;
+                let mut field_defs = FieldDefsCache::default();
+                let mut pending_status_settle = PendingStatusSettle::default();
+                let mut check_automations = false;
                 let synced_before: bool = workspace
                     .connection
                     .prepare_cached(
@@ -2988,6 +3112,14 @@ impl Workspace {
                             text,
                             record,
                         } => {
+                            if kind == SyncKind::Ticket && !pending_status_settle.is_empty() {
+                                let settled = workspace.applying_incoming(None, |workspace| {
+                                    pending_status_settle.flush(&workspace.connection)
+                                })?;
+                                if settled {
+                                    known_local.invalidate_sync_files();
+                                }
+                            }
                             let is_layout = is_layout_file(kind, &file.key.id);
                             let mut collision = None;
                             match workspace.merge_incoming(
@@ -3004,11 +3136,31 @@ impl Workspace {
                                     vocab: Some(&vocab),
                                     known_local: Some(known_local),
                                     synced_before: Some(synced_before),
+                                    field_defs: Some(&mut field_defs),
+                                    deferred_status_settle: Some(&mut pending_status_settle),
+                                    defer_automation_check: true,
                                 },
                             ) {
                                 Ok(conflicts) => {
                                     known_local.mark_present(kind, &file.key.id);
                                     known_local.mark_sync_file(kind, &file.key.id);
+                                    if kind == SyncKind::Ticket {
+                                        *tickets_changed = true;
+                                    }
+                                    if matches!(
+                                        kind,
+                                        SyncKind::TicketField | SyncKind::TicketFieldOption
+                                    ) {
+                                        field_defs.clear();
+                                    }
+                                    if matches!(
+                                        kind,
+                                        SyncKind::AutomationAgent
+                                            | SyncKind::Automation
+                                            | SyncKind::ProjectStatus
+                                    ) {
+                                        check_automations = true;
+                                    }
                                     if is_layout {
                                         *layout_confirmed = ticket_tags::layout_status(
                                             &workspace.connection,
@@ -3089,6 +3241,17 @@ impl Workspace {
                             known_local.mark_sync_file(kind, &file.key.id);
                         }
                     }
+                }
+                if !pending_status_settle.is_empty() {
+                    let settled = workspace.applying_incoming(None, |workspace| {
+                        pending_status_settle.flush(&workspace.connection)
+                    })?;
+                    if settled {
+                        known_local.invalidate_sync_files();
+                    }
+                }
+                if check_automations {
+                    crate::automations::switch_off_unfinished(&workspace.connection)?;
                 }
                 Ok(())
             })?;
@@ -3370,6 +3533,7 @@ impl Workspace {
                 &mut remote,
                 stored.base.as_ref(),
                 status_origin,
+                merge_ctx.field_defs.as_deref_mut(),
             )?;
             let waiting_for_attachment = kind == SyncKind::AttachmentTags
                 && stored.wanted.is_some()
@@ -3466,6 +3630,13 @@ impl Workspace {
                 && local
                     .as_ref()
                     .is_some_and(|record| record.fields.contains_key(FIELD_PROMOTION_FENCE));
+            let prior_status_source = (kind == SyncKind::Project)
+                .then(|| {
+                    local
+                        .as_ref()
+                        .map(|record| record.fields.get(PROJECT_STATUS_SOURCE).cloned())
+                })
+                .flatten();
             let (mut merged, conflicts) = match local {
                 Some(local) => {
                     if legacy_github_id
@@ -3501,8 +3672,14 @@ impl Workspace {
                     if kind == SyncKind::TicketFieldOption
                         && !first.fields.contains_key(FIELD_PROMOTION_FENCE)
                         && let Some(SyncValue::Text(field)) = first.fields.get("field")
-                        && find_record(&workspace.connection, SyncKind::TicketField, field)?
-                            .is_some_and(|parent| parent.fields.contains_key(FIELD_PROMOTION_FENCE))
+                        && workspace
+                            .connection
+                            .prepare_cached(
+                                "SELECT promotion_fence FROM ticket_fields WHERE id = ?1",
+                            )?
+                            .query_row([field], |row| row.get::<_, bool>(0))
+                            .optional()?
+                            .unwrap_or(false)
                     {
                         // Publish a new option under the same fence as its parent.
                         first
@@ -3562,9 +3739,23 @@ impl Workspace {
                     deferred_link_targets: merge_ctx.deferred_link_targets,
                     vocab,
                     known_new: known_absent,
+                    defer_automation_check: merge_ctx.defer_automation_check,
                 },
             )?;
-            if settle_statuses(&workspace.connection, kind, id)?
+            if let Some(pending) = merge_ctx.deferred_status_settle {
+                match kind {
+                    SyncKind::ProjectStatus => pending.statuses.push(id.to_owned()),
+                    SyncKind::Project
+                        if !known_absent
+                            && prior_status_source.as_ref().is_some_and(|before| {
+                                before.as_ref() != merged.fields.get(PROJECT_STATUS_SOURCE)
+                            }) =>
+                    {
+                        pending.projects.push(id.to_owned());
+                    }
+                    _ => {}
+                }
+            } else if settle_statuses(&workspace.connection, kind, id)?
                 && let Some(known) = merge_ctx.known_local.as_deref_mut()
             {
                 known.invalidate_sync_files();
@@ -3575,11 +3766,20 @@ impl Workspace {
             {
                 // An option seen only by this receiver still needs a protected file.
                 let connection = &workspace.connection;
-                let mut options = connection.prepare_cached(
-                    "SELECT id FROM ticket_field_options WHERE field_id = ?1 AND promotion_fence = 0",
-                )?;
-                for option in options.query_map([id], |row| row.get::<_, String>(0))? {
-                    mark_dirty(connection, RecordKind::TicketFieldOption, &option?)?;
+                let option_ids: Vec<String> = {
+                    let mut options = connection.prepare_cached(
+                        "SELECT id FROM ticket_field_options WHERE field_id = ?1 AND promotion_fence = 0",
+                    )?;
+                    options
+                        .query_map([id], |row| row.get(0))?
+                        .collect::<Result<_, _>>()?
+                };
+                if !option_ids.is_empty() {
+                    let items: Vec<(RecordKind, &str)> = option_ids
+                        .iter()
+                        .map(|option| (RecordKind::TicketFieldOption, option.as_str()))
+                        .collect();
+                    super::capture::mark_dirty_many(connection, &items)?;
                 }
             }
             if let Some(other) = demoted {
@@ -3701,7 +3901,11 @@ impl Workspace {
     /// Apply again the records whose relationships waited for a record to arrive.
     // ponytail: every waiting record is re-applied on every run; an Attachment link
     // waits until Attachment rows sync. Index the awaited ids if this gets slow.
-    fn retry_waiting(&mut self, arrived: &BTreeSet<String>) -> Result<(), Error> {
+    fn retry_waiting(
+        &mut self,
+        arrived: &BTreeSet<String>,
+        tickets_changed: &mut bool,
+    ) -> Result<(), Error> {
         let mut statement = self.connection.prepare_cached(
             "SELECT kind, id FROM sync_files WHERE wanted IS NOT NULL ORDER BY kind, id",
         )?;
@@ -3776,6 +3980,9 @@ impl Workspace {
                                 ..ApplyContext::default()
                             },
                         )?;
+                        if kind == SyncKind::Ticket {
+                            *tickets_changed = true;
+                        }
                         settle_statuses(&workspace.connection, kind, &id)?;
                         for target in &missing {
                             if let Some(item) = ticket_tags::waiting_target(&wanted, target) {
@@ -4114,6 +4321,22 @@ impl Workspace {
                 }
                 continue;
             }
+            if kind == SyncKind::RecordOrigin {
+                let mut statement = self.connection.prepare_cached(
+                    "SELECT o.id FROM record_origins o
+                      WHERE NOT EXISTS (SELECT 1 FROM sync_files sf WHERE sf.kind = 'record_origin' AND sf.id = o.id)
+                        AND NOT EXISTS (SELECT 1 FROM sync_dirty sd WHERE sd.kind = 'record_origin' AND sd.id = o.id)
+                        AND (o.kind NOT IN ('attachment', 'attachment_link')
+                             OR EXISTS (SELECT 1 FROM attachments a WHERE a.id = o.record_id AND a.kind = 'local_snapshot'))",
+                )?;
+                let unsynced = statement
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                for id in unsynced {
+                    unsynced_items.push((RecordKind::RecordOrigin, id));
+                }
+                continue;
+            }
             // Every desktop creates its own Scratchpad, so it has nothing to send
             // until it has groups to name.
             // There is no portable change to send from a Workspace that has
@@ -4341,8 +4564,17 @@ impl Workspace {
         tracker: &mut UploadTracker<'_>,
     ) -> Result<usize, Error> {
         let mut prepared = Vec::new();
+        let mut label_cache = UploadLabelCache::default();
         for (kind, dirty) in batch {
-            match self.prepare_upload(device, kind, &dirty, held_membership, collisions, vocab)? {
+            match self.prepare_upload(
+                device,
+                kind,
+                &dirty,
+                held_membership,
+                collisions,
+                vocab,
+                Some(&mut label_cache),
+            )? {
                 PreparedUpload::Skipped => tracker.step(),
                 PreparedUpload::Ready(payload) => prepared.push((dirty, payload)),
             }
@@ -4481,8 +4713,15 @@ impl Workspace {
         collisions: &std::collections::HashSet<String>,
         vocab: &ticket_tags::TagVocabulary,
     ) -> Result<RecordUpload, Error> {
-        let PreparedUpload::Ready(payload) =
-            self.prepare_upload(device, kind, dirty, held_membership, collisions, vocab)?
+        let PreparedUpload::Ready(payload) = self.prepare_upload(
+            device,
+            kind,
+            dirty,
+            held_membership,
+            collisions,
+            vocab,
+            None,
+        )?
         else {
             return Ok(RecordUpload::Skipped);
         };
@@ -4490,6 +4729,7 @@ impl Workspace {
         self.commit_remote_upload(remote, folder, dirty, payload, outcome, held_membership)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn prepare_upload(
         &mut self,
         device: &str,
@@ -4498,6 +4738,7 @@ impl Workspace {
         held_membership: &mut MembershipHold,
         collisions: &std::collections::HashSet<String>,
         vocab: &ticket_tags::TagVocabulary,
+        mut label_cache: Option<&mut UploadLabelCache>,
     ) -> Result<PreparedUpload, Error> {
         let stored = stored(&self.connection, kind, &dirty.id)?;
         if stored.newer
@@ -4563,13 +4804,16 @@ impl Workspace {
             }
             _ => None,
         };
-        let (text, ticket_format) = self.sync_file_text_and_ticket_format(&local)?;
+        let (text, ticket_format) =
+            self.sync_file_text_and_ticket_format_cached(&local, label_cache.as_deref_mut())?;
         let text = with_header_comments(&text, device, status_origin.as_deref(), kind);
         let page_evidence_history = if text.len() as u64 > MAX_FILE_BYTES
             && let Some(without_history) = record_pages::without_evidence_history(&local)
         {
             with_header_comments(
-                &self.sync_file_text(&without_history)?,
+                &self
+                    .sync_file_text_and_ticket_format_cached(&without_history, label_cache)?
+                    .0,
                 device,
                 status_origin.as_deref(),
                 kind,

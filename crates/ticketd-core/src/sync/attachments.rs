@@ -42,6 +42,10 @@ const MANIFEST_FORMAT: u64 = manifest_pages::FORMAT;
 // stalled to a waiting open; have the adapter report bytes within a range if
 // such links have to be waited out.
 const PROGRESS_STEP: u64 = 64 * 1024;
+/// Minimum time between saved progress updates after the first [`PROGRESS_STEP`],
+/// so fast downloads do not flood SQLite while slow ones still report movement well
+/// inside [`STALLED`].
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 /// `sync_attachments.failed` of an Attachment whose bytes on this device are
 /// missing or damaged, so they cannot be uploaded.
 const UNREADABLE_HERE: &str = "local";
@@ -492,9 +496,9 @@ struct StagedReceiving<'a> {
     hash: Sha256,
     received: u64,
     saved: u64,
-    id: &'a str,
-    version: &'a str,
-    progress: &'a std::sync::mpsc::Sender<(String, String, u64)>,
+    last_reported: Instant,
+    job_idx: usize,
+    progress: &'a std::sync::mpsc::Sender<(usize, u64)>,
     fault: Option<std::io::Error>,
 }
 
@@ -505,11 +509,12 @@ impl Write for StagedReceiving<'_> {
         })?;
         self.hash.update(&bytes[..written]);
         self.received += written as u64;
-        if self.received >= self.saved + PROGRESS_STEP {
+        if self.received >= self.saved + PROGRESS_STEP
+            && (self.saved == 0 || self.last_reported.elapsed() >= PROGRESS_INTERVAL)
+        {
             self.saved = self.received;
-            let _ =
-                self.progress
-                    .send((self.id.to_owned(), self.version.to_owned(), self.received));
+            self.last_reported = Instant::now();
+            let _ = self.progress.send((self.job_idx, self.received));
         }
         Ok(written)
     }
@@ -531,6 +536,7 @@ struct Receiving<'a> {
     hash: Sha256,
     received: u64,
     saved: u64,
+    last_reported: Instant,
     connection: &'a Connection,
     receipt: &'a DownloadReceipt<'a>,
     /// Why a write failed here. The storage reports any failed write of its
@@ -556,24 +562,28 @@ impl Receiving<'_> {
         let written = self.file.write(bytes)?;
         self.hash.update(&bytes[..written]);
         self.received += written as u64;
-        if self.received - self.saved >= PROGRESS_STEP {
+        if self.received - self.saved >= PROGRESS_STEP
+            && (self.saved == 0 || self.last_reported.elapsed() >= PROGRESS_INTERVAL)
+        {
             self.saved = self.received;
+            self.last_reported = Instant::now();
             // The desktop rechecks active downloads on its shared poll. Only
             // start and completion update the Workspace change token.
             self.connection
-                .execute(
+                .prepare_cached(
                     "UPDATE sync_attachments SET progress = ?5
                      WHERE id = ?1 AND sha256 = ?3 AND version = ?4 AND state = 'downloading'
                         AND EXISTS(SELECT 1 FROM attachments WHERE id = ?1 AND locator = ?2
                             AND purge_state = 'retained')",
-                    params![
-                        self.receipt.id,
-                        self.receipt.locator,
-                        self.receipt.sha256,
-                        self.receipt.version,
-                        self.received,
-                    ],
                 )
+                .map_err(std::io::Error::other)?
+                .execute(params![
+                    self.receipt.id,
+                    self.receipt.locator,
+                    self.receipt.sha256,
+                    self.receipt.version,
+                    self.received,
+                ])
                 .map_err(std::io::Error::other)?;
         }
         Ok(written)
@@ -1249,11 +1259,15 @@ impl Workspace {
             return Ok(());
         }
         let workers = DOWNLOAD_WORKERS.min(claimed.len());
-        let waiting = std::sync::Mutex::new(claimed.into_iter());
+        let job_meta: Vec<(String, String)> = claimed
+            .iter()
+            .map(|job| (job.attachment.id.clone(), job.version.clone()))
+            .collect();
+        let waiting = std::sync::Mutex::new(claimed.into_iter().enumerate());
         let stop = std::sync::atomic::AtomicBool::new(false);
         let done = std::sync::Mutex::new(Vec::new());
         std::thread::scope(|scope| {
-            let (progress_tx, progress_rx) = std::sync::mpsc::channel::<(String, String, u64)>();
+            let (progress_tx, progress_rx) = std::sync::mpsc::channel::<(usize, u64)>();
             for _ in 0..workers {
                 let progress_tx = progress_tx.clone();
                 let waiting = &waiting;
@@ -1261,11 +1275,11 @@ impl Workspace {
                 let done = &done;
                 scope.spawn(move || {
                     while !stop.load(std::sync::atomic::Ordering::Acquire) {
-                        let job = waiting
+                        let next = waiting
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .next();
-                        let Some(job) = job else {
+                        let Some((job_idx, job)) = next else {
                             break;
                         };
                         let (staged, outcome) = (|| -> (Option<tempfile::TempDir>, Result<bool, Error>) {
@@ -1311,8 +1325,8 @@ impl Workspace {
                                 hash: Sha256::new(),
                                 received: 0,
                                 saved: 0,
-                                id: &job.attachment.id,
-                                version: &job.version,
+                                last_reported: Instant::now(),
+                                job_idx,
                                 progress: &progress_tx,
                                 fault: None,
                             };
@@ -1373,16 +1387,27 @@ impl Workspace {
                 });
             }
             drop(progress_tx);
-            for (id, version, received) in progress_rx {
-                if let Ok(mut stmt) = self.connection.prepare_cached(
-                    "UPDATE sync_attachments SET progress = ?2 WHERE id = ?1 AND state = 'downloading' AND version = ?3",
-                ) {
-                    let _ = stmt.execute(params![id, received, version]);
+            let mut latest: HashMap<usize, u64> = HashMap::new();
+            while let Ok((job_idx, received)) = progress_rx.recv() {
+                latest.insert(job_idx, received);
+                while let Ok((job_idx, received)) = progress_rx.try_recv() {
+                    latest.insert(job_idx, received);
                 }
+                let _ = write_scope::run(&self.connection, |connection| {
+                    let mut stmt = connection.prepare_cached(
+                        "UPDATE sync_attachments SET progress = ?2 WHERE id = ?1 AND state = 'downloading' AND version = ?3",
+                    )?;
+                    for (job_idx, received) in latest.drain() {
+                        if let Some((id, version)) = job_meta.get(job_idx) {
+                            stmt.execute(params![id, received, version])?;
+                        }
+                    }
+                    Ok(())
+                });
             }
         });
         let mut results = done.into_inner().unwrap_or_default();
-        for skipped in waiting
+        for (_, skipped) in waiting
             .into_inner()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
         {
@@ -1836,6 +1861,7 @@ impl Workspace {
                 hash: Sha256::new(),
                 received: 0,
                 saved: 0,
+                last_reported: Instant::now(),
                 connection: &self.connection,
                 receipt: &receipt,
                 fault: None,
@@ -2068,6 +2094,7 @@ mod tests {
             hash: Sha256::new(),
             received: 0,
             saved: 0,
+            last_reported: Instant::now(),
             connection: &connection,
             receipt: &DownloadReceipt {
                 id: "attachment",

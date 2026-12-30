@@ -973,6 +973,8 @@ impl Workspace {
         let moved = if let Some(folder) = &incoming.folder {
             let marker = File::create(folder.path().join(ATTEMPT_MARKER))?;
             backup_archive::sync_file(&marker)?;
+            // Windows does not move a directory with an open file in it.
+            drop(marker);
             fs::remove_file(folder.path().join(PENDING_MARKER))?;
             let destination = root.join(&member.file_id);
             fs::rename(folder.path(), &destination)?;

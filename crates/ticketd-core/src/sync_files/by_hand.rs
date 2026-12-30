@@ -2,7 +2,10 @@
 //! statuses, Agents and fields of the same run are applied, so that only ids reach
 //! the Workspace. Anything wrong fails the whole file and names the line.
 
-use rusqlite::Connection;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::LazyLock;
+
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{
     ASSIGNED_AGENT, DUPLICATE_RESTORE_PROJECT_STATUS, FIELD_PREFIX, PROJECT_STATUS, SyncKind,
@@ -10,6 +13,46 @@ use super::{
 };
 use crate::statuses::{self, Named};
 use crate::{Error, Status, assigned_agent, fields};
+
+static KIND_OF_SQL: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "SELECT kind FROM project_statuses WHERE id = ?1 AND project_id IS {} AND trashed = 0",
+        statuses::owner_sql("?2")
+    )
+});
+
+/// Lazily populated cache of ticket field definitions by field ID, scoped to one
+/// download batch and cleared whenever a field or option definition changes.
+#[derive(Default)]
+pub(crate) struct FieldDefsCache {
+    by_id: HashMap<String, Option<fields::Def>>,
+}
+
+impl FieldDefsCache {
+    pub(crate) fn clear(&mut self) {
+        self.by_id.clear();
+    }
+
+    fn get(&mut self, c: &Connection, id: &str) -> Result<Option<&fields::Def>, Error> {
+        if self.by_id.contains_key(id) {
+            return Ok(self.by_id.get(id).and_then(Option::as_ref));
+        }
+        let def = fields::by_id(c, id)?;
+        Ok(self.by_id.entry(id.to_owned()).or_insert(def).as_ref())
+    }
+}
+
+fn set_field(
+    fields: &mut BTreeMap<String, SyncValue>,
+    key: String,
+    value: SyncValue,
+    changed: &mut bool,
+) {
+    if fields.get(&key) != Some(&value) {
+        fields.insert(key, value);
+        *changed = true;
+    }
+}
 
 impl SyncRecord {
     /// Whether a ticket's record still holds a name where ticketd keeps an id or a
@@ -43,23 +86,27 @@ pub(crate) fn resolve_ticket_names(
     record: &mut SyncRecord,
     base: Option<&SyncRecord>,
     origin: Option<&str>,
+    field_defs: Option<&mut FieldDefsCache>,
 ) -> Result<bool, Error> {
     if record.kind != SyncKind::Ticket {
         return Ok(false);
     }
-    let read = record.fields.clone();
-    resolve_status(c, record, base, origin)?;
+    let mut changed = false;
+    resolve_status(c, record, base, origin, &mut changed)?;
     if let Some(agent) = text(&record.fields, ASSIGNED_AGENT)
         && !is_guid(agent)
     {
         let id = assigned_agent::resolve(c, &record.id, agent)
             .map_err(|error| line(ASSIGNED_AGENT, error))?;
-        record
-            .fields
-            .insert(ASSIGNED_AGENT.into(), SyncValue::Text(id));
+        set_field(
+            &mut record.fields,
+            ASSIGNED_AGENT.into(),
+            SyncValue::Text(id),
+            &mut changed,
+        );
     }
-    resolve_fields(c, record, base)?;
-    Ok(record.fields != read)
+    resolve_fields(c, record, base, field_defs, &mut changed)?;
+    Ok(changed)
 }
 
 /// The id of the Project's status that a `project_status` line names.
@@ -78,12 +125,11 @@ fn status_id(c: &Connection, project: Option<&str>, name: &str) -> Result<String
 
 /// The kind of the Project's status with this id, when it is here.
 fn kind_of(c: &Connection, id: &str, project: Option<&str>) -> Result<Option<Status>, Error> {
-    for kind in Status::ALL {
-        if statuses::belongs(c, id, project, kind)? {
-            return Ok(Some(kind));
-        }
-    }
-    Ok(None)
+    let kind: Option<String> = c
+        .prepare_cached(&KIND_OF_SQL)?
+        .query_row(params![id, project], |row| row.get(0))
+        .optional()?;
+    Ok(kind.map(|kind| kind.parse::<Status>()).transpose()?)
 }
 
 /// Whether the status lines were edited by hand. A change ticketd makes writes a new
@@ -93,12 +139,11 @@ fn known_origin(c: &Connection, origin: Option<&str>) -> Result<bool, Error> {
     let Some(origin) = origin else {
         return Ok(true);
     };
-    Ok(c.query_row(
+    Ok(c.prepare_cached(
         "SELECT EXISTS(SELECT 1 FROM ticket_history WHERE origin_id = ?1)
              OR EXISTS(SELECT 1 FROM record_origins WHERE id = ?1)",
-        [origin],
-        |row| row.get(0),
-    )?)
+    )?
+    .query_row([origin], |row| row.get(0))?)
 }
 
 /// `status` is the kind and `project_status` the Project's status. By hand, changing
@@ -108,6 +153,7 @@ fn resolve_status(
     record: &mut SyncRecord,
     base: Option<&SyncRecord>,
     origin: Option<&str>,
+    changed: &mut bool,
 ) -> Result<(), Error> {
     let project = text(&record.fields, "project").map(str::to_owned);
     let project = project.as_deref();
@@ -117,7 +163,12 @@ fn resolve_status(
             && !is_guid(name)
         {
             let id = status_id(c, project, name).map_err(|error| line(entry, error))?;
-            record.fields.insert(entry.into(), SyncValue::Text(id));
+            set_field(
+                &mut record.fields,
+                entry.into(),
+                SyncValue::Text(id),
+                changed,
+            );
             named = true;
         }
     }
@@ -125,10 +176,10 @@ fn resolve_status(
         return Ok(());
     };
     let status = text(&record.fields, PROJECT_STATUS).map(str::to_owned);
-    let changed =
+    let field_changed =
         |entry: &str, now: Option<&str>| base.is_some_and(|base| text(&base.fields, entry) != now);
-    let status_changed = changed("status", Some(&written));
-    let project_status_changed = changed(PROJECT_STATUS, status.as_deref());
+    let status_changed = field_changed("status", Some(&written));
+    let project_status_changed = field_changed(PROJECT_STATUS, status.as_deref());
     let disagree = |kind: Status| {
         bad(format!(
             "lines 'status' and '{PROJECT_STATUS}' disagree: '{written}' is not the status of kind \
@@ -143,9 +194,12 @@ fn resolve_status(
                 Named::Status { id, kind } => (Some(id), kind),
                 Named::Kind(kind) => (None, kind),
             };
-        record
-            .fields
-            .insert("status".into(), SyncValue::Text(kind.to_string()));
+        set_field(
+            &mut record.fields,
+            "status".into(),
+            SyncValue::Text(kind.to_string()),
+            changed,
+        );
         if let Some(id) = id {
             // The other line may still say what it said before, and then follows.
             if let Some(other) = &status
@@ -155,20 +209,26 @@ fn resolve_status(
                 let other = kind_of(c, other, project)?.unwrap_or(kind);
                 return Err(disagree(other));
             }
-            record
-                .fields
-                .insert(PROJECT_STATUS.into(), SyncValue::Text(id));
+            set_field(
+                &mut record.fields,
+                PROJECT_STATUS.into(),
+                SyncValue::Text(id),
+                changed,
+            );
         }
         return Ok(());
     };
 
-    let other = match &status {
-        Some(id) => kind_of(c, id, project)?,
-        None => None,
-    };
     if base.is_none() {
+        if !named {
+            return Ok(());
+        }
+        let other = match &status {
+            Some(id) => kind_of(c, id, project)?,
+            None => None,
+        };
         return match other {
-            Some(other) if named && other != kind => Err(disagree(other)),
+            Some(other) if other != kind => Err(disagree(other)),
             _ => Ok(()),
         };
     }
@@ -177,6 +237,10 @@ fn resolve_status(
     if !(status_changed || project_status_changed) || !(named || known_origin(c, origin)?) {
         return Ok(());
     }
+    let other = match &status {
+        Some(id) => kind_of(c, id, project)?,
+        None => None,
+    };
     match other {
         Some(other) if other != kind && status_changed && project_status_changed => {
             return Err(disagree(other));
@@ -184,9 +248,12 @@ fn resolve_status(
         Some(other) if other != kind && project_status_changed => kind = other,
         _ => {}
     }
-    record
-        .fields
-        .insert("status".into(), SyncValue::Text(kind.to_string()));
+    set_field(
+        &mut record.fields,
+        "status".into(),
+        SyncValue::Text(kind.to_string()),
+        changed,
+    );
     if !status_changed || project_status_changed || other == Some(kind) {
         return Ok(());
     }
@@ -198,11 +265,18 @@ fn resolve_status(
         _ => None,
     };
     match follows {
-        Some(id) => record
-            .fields
-            .insert(PROJECT_STATUS.into(), SyncValue::Text(id)),
-        None => record.fields.remove(PROJECT_STATUS),
-    };
+        Some(id) => set_field(
+            &mut record.fields,
+            PROJECT_STATUS.into(),
+            SyncValue::Text(id),
+            changed,
+        ),
+        None => {
+            if record.fields.remove(PROJECT_STATUS).is_some() {
+                *changed = true;
+            }
+        }
+    }
     Ok(())
 }
 
@@ -212,6 +286,8 @@ fn resolve_fields(
     c: &Connection,
     record: &mut SyncRecord,
     base: Option<&SyncRecord>,
+    mut field_defs: Option<&mut FieldDefsCache>,
+    changed: &mut bool,
 ) -> Result<(), Error> {
     let project = text(&record.fields, "project").map(str::to_owned);
     let keys: Vec<String> = record
@@ -228,13 +304,21 @@ fn resolve_fields(
         if by_id && base.is_some_and(|base| base.fields.get(&name) == record.fields.get(&name)) {
             continue;
         }
-        let def = if by_id {
-            fields::by_id(c, &key)?
+        let owned_def;
+        let def: Option<&fields::Def> = if by_id {
+            match field_defs.as_deref_mut() {
+                Some(cache) => cache.get(c, &key)?,
+                None => {
+                    owned_def = fields::by_id(c, &key)?;
+                    owned_def.as_ref()
+                }
+            }
         } else {
-            Some(
+            owned_def = Some(
                 fields::find(c, &record.id, project.as_deref(), &key)
                     .map_err(|error| line(&entry, error))?,
-            )
+            );
+            owned_def.as_ref()
         };
         let Some(def) = def else {
             // Kept until its field arrives, which only ids can do.
@@ -247,18 +331,40 @@ fn resolve_fields(
             }
             continue;
         };
-        let Some(value) = record.fields.remove(&name) else {
-            continue;
-        };
-        let resolved = format!("{FIELD_PREFIX}{}", def.id);
-        if !by_id && record.fields.contains_key(&resolved) {
-            return Err(line(
-                &entry,
-                format!("'{}' is given twice; keep one line", def.name),
-            ));
-        }
-        if let Some(value) = def.arriving(&value).map_err(|error| line(&entry, error))? {
-            record.fields.insert(resolved, value);
+        if by_id {
+            let Some(existing) = record.fields.get(&name) else {
+                continue;
+            };
+            match def
+                .arriving(existing)
+                .map_err(|error| line(&entry, error))?
+            {
+                Some(value) => {
+                    if &value != existing {
+                        record.fields.insert(name, value);
+                        *changed = true;
+                    }
+                }
+                None => {
+                    record.fields.remove(&name);
+                    *changed = true;
+                }
+            }
+        } else {
+            let resolved = format!("{FIELD_PREFIX}{}", def.id);
+            if record.fields.contains_key(&resolved) {
+                return Err(line(
+                    &entry,
+                    format!("'{}' is given twice; keep one line", def.name),
+                ));
+            }
+            let Some(value) = record.fields.remove(&name) else {
+                continue;
+            };
+            *changed = true;
+            if let Some(value) = def.arriving(&value).map_err(|error| line(&entry, error))? {
+                record.fields.insert(resolved, value);
+            }
         }
     }
     Ok(())
