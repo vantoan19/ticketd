@@ -9,6 +9,7 @@ import {
 import { createPortal } from "react-dom";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
+import "./floating-edit-bar.css";
 
 type EditBars = {
   active: HTMLElement | null;

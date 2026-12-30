@@ -937,6 +937,7 @@ function RecoveredTicketEditor({
                   label="Description"
                   placeholder="Add a description — type / for blocks"
                   chrome="floating"
+                  floatingFallback={<MarkdownDocument source={draft.body} />}
                   chromeHost={editingBody ? sessionHost : null}
                   onEscape={finishEditing}
                   autoFocus={editingBody}

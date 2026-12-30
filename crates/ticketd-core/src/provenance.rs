@@ -9,6 +9,8 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
     Moves,
 ).legacy_export_order(33)]);
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::Path;
 
 use rusqlite::{Connection, Row, params};
@@ -152,15 +154,131 @@ pub(crate) fn short_folder(path: &Path) -> Option<String> {
 
 /// Whether this connection is a command line's.
 pub(crate) fn from_command_line(connection: &Connection) -> Result<bool, Error> {
-    Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'origin_command_line')",
-        [],
-        |row| row.get(0),
-    )?)
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'origin_command_line')",
+        )?
+        .query_row([], |row| row.get(0))?)
 }
 
 pub(crate) fn now(connection: &Connection) -> Result<String, Error> {
-    Ok(connection.query_row(&format!("SELECT {NOW}"), [], |row| row.get(0))?)
+    Ok(connection
+        .prepare_cached(&format!("SELECT {NOW}"))?
+        .query_row([], |row| row.get(0))?)
+}
+
+#[derive(Clone)]
+struct OriginContext {
+    chat_harness: Option<String>,
+    checkout_label: Option<String>,
+    channel: Option<OriginChannel>,
+    device_label: Option<String>,
+}
+
+impl OriginContext {
+    fn load(connection: &Connection) -> Result<Self, Error> {
+        let chat = crate::chats::origin_chat(connection)?;
+        let markers: (bool, bool) = connection
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'origin_command_line'),
+                        EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'acting_person')",
+            )?
+            .query_row([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let channel = if markers.0 || chat.is_some() {
+            Some(OriginChannel::CommandLine)
+        } else if crate::events::actor(connection)? == Some(crate::events::Acting::Automation) {
+            Some(OriginChannel::Automation)
+        } else if markers.1 {
+            Some(OriginChannel::Desktop)
+        } else {
+            None
+        };
+        let (chat_harness, checkout_label) = match chat {
+            Some((harness, folder, managed)) => {
+                let checkout = if managed {
+                    Some("Scratch".into())
+                } else {
+                    short_folder(Path::new(&folder))
+                };
+                (Some(harness), checkout)
+            }
+            None => (None, None),
+        };
+        let device_label = crate::sync::known_desktop_name(connection)?
+            .as_deref()
+            .and_then(label);
+        Ok(Self {
+            chat_harness,
+            checkout_label,
+            channel,
+            device_label,
+        })
+    }
+
+    fn build(&self, created_at: String, agent: Option<&str>, source: Option<&str>) -> RecordOrigin {
+        let actor = history::clean_agent(agent)
+            .or(self.chat_harness.as_deref())
+            .or(match self.channel {
+                Some(OriginChannel::Desktop) => Some(PERSON),
+                Some(OriginChannel::Automation) => Some("Automation"),
+                _ => None,
+            })
+            .and_then(label);
+        RecordOrigin {
+            id: Uuid::new_v4().to_string(),
+            created_at,
+            actor,
+            device_label: self.device_label.clone(),
+            checkout_label: self.checkout_label.clone(),
+            channel: self.channel,
+            source_label: source.and_then(label),
+            work_action: None,
+        }
+    }
+}
+
+thread_local! {
+    static ORIGIN_CONTEXT_CACHE: RefCell<HashMap<usize, Vec<Option<OriginContext>>>> =
+        RefCell::new(HashMap::new());
+}
+
+fn conn_key(connection: &Connection) -> usize {
+    std::ptr::from_ref(connection) as usize
+}
+
+/// Lazily caches connection-level creation facts across `RecordOrigin::capture`
+/// calls within one batch transaction.
+///
+/// Callers must not mutate `acting_person`, `origin_command_line`, or
+/// `events::set_actor` while this guard is active, because the cached context
+/// is captured once on first use and reused until the guard is dropped.
+pub(crate) struct OriginContextGuard {
+    key: usize,
+}
+
+impl OriginContextGuard {
+    pub(crate) fn enter(connection: &Connection) -> Self {
+        let key = conn_key(connection);
+        ORIGIN_CONTEXT_CACHE.with(|cell| {
+            cell.borrow_mut().entry(key).or_default().push(None);
+        });
+        Self { key }
+    }
+}
+
+impl Drop for OriginContextGuard {
+    fn drop(&mut self) {
+        ORIGIN_CONTEXT_CACHE.with(|cell| {
+            if let Ok(mut map) = cell.try_borrow_mut()
+                && let Some(frames) = map.get_mut(&self.key)
+            {
+                frames.pop();
+                if frames.is_empty() {
+                    map.remove(&self.key);
+                }
+            }
+        });
+    }
 }
 
 impl RecordOrigin {
@@ -177,49 +295,31 @@ impl RecordOrigin {
         agent: Option<&str>,
         source: Option<&str>,
     ) -> Result<Self, Error> {
-        let chat = crate::chats::origin_chat(connection)?;
-        let markers: (bool, bool) = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'origin_command_line'),
-                    EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'acting_person')",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-        let channel = if markers.0 || chat.is_some() {
-            Some(OriginChannel::CommandLine)
-        } else if crate::events::actor(connection)? == Some(crate::events::Acting::Automation) {
-            Some(OriginChannel::Automation)
-        } else if markers.1 {
-            Some(OriginChannel::Desktop)
-        } else {
-            None
-        };
-        let actor = history::clean_agent(agent)
-            .or(chat.as_ref().map(|(harness, _, _)| harness.as_str()))
-            .or(match channel {
-                Some(OriginChannel::Desktop) => Some(PERSON),
-                Some(OriginChannel::Automation) => Some("Automation"),
-                _ => None,
-            })
-            .and_then(label);
-        let checkout_label = chat.and_then(|(_, folder, managed)| {
-            if managed {
-                Some("Scratch".into())
-            } else {
-                short_folder(Path::new(&folder))
-            }
+        let key = conn_key(connection);
+        let cached = ORIGIN_CONTEXT_CACHE.with(|cell| {
+            cell.borrow()
+                .get(&key)
+                .and_then(|frames| frames.last())
+                .cloned()
         });
-        Ok(Self {
-            id: Uuid::new_v4().to_string(),
-            created_at,
-            actor,
-            device_label: crate::sync::known_desktop_name(connection)?
-                .as_deref()
-                .and_then(label),
-            checkout_label,
-            channel,
-            source_label: source.and_then(label),
-            work_action: None,
-        })
+        match cached {
+            Some(Some(ctx)) => Ok(ctx.build(created_at, agent, source)),
+            Some(None) => {
+                let ctx = OriginContext::load(connection)?;
+                let origin = ctx.build(created_at, agent, source);
+                ORIGIN_CONTEXT_CACHE.with(|cell| {
+                    if let Some(slot) = cell
+                        .borrow_mut()
+                        .get_mut(&key)
+                        .and_then(|frames| frames.last_mut())
+                    {
+                        *slot = Some(ctx);
+                    }
+                });
+                Ok(origin)
+            }
+            None => Ok(OriginContext::load(connection)?.build(created_at, agent, source)),
+        }
     }
 }
 
@@ -295,6 +395,41 @@ pub(crate) fn validate_sync_record(record: &SyncRecord) -> Result<(), Error> {
             "only an Activity origin can describe a work action".into(),
         ));
     }
+    if let Some(day) = field("today_day")
+        && (!matches!(kind, Kind::Status)
+            || !matches!((from, to), (Some("Done"), _) | (_, Some("Done")))
+            || !day
+                .parse::<chrono::NaiveDate>()
+                .is_ok_and(|date| date.to_string() == day))
+    {
+        return Err(Error::SyncFile(
+            "invalid Today day on a status transition".into(),
+        ));
+    }
+    if field("today_order").is_some() && field("today_day").is_none() {
+        return Err(Error::SyncFile(
+            "a Today transition order needs its effective day".into(),
+        ));
+    }
+    if let Some(previous) = field("today_predecessor")
+        && (field("today_day").is_none() || previous == record.id)
+    {
+        return Err(Error::SyncFile(
+            "a Today transition predecessor needs an effective day and a different origin".into(),
+        ));
+    }
+    if let Some(wall_day) = field("today_wall_day")
+        && !wall_day.parse::<chrono::NaiveDate>().is_ok_and(|date| {
+            date.to_string() == wall_day
+                && field("today_day")
+                    .and_then(|day| day.parse::<chrono::NaiveDate>().ok())
+                    .is_some_and(|day| date < day)
+        })
+    {
+        return Err(Error::SyncFile(
+            "the Today wall-clock day must precede the effective day".into(),
+        ));
+    }
     if matches!(kind, Kind::Status) {
         // A move within a kind is between two statuses of one kind.
         let within = field("from_status_id") != field("to_status_id");
@@ -352,10 +487,25 @@ pub(crate) fn apply_sync_record(connection: &Connection, record: &SyncRecord) ->
         &origin,
         field("from_status").zip(field("to_status")),
     )?;
-    connection.execute(
-        "UPDATE record_origins SET from_status_id = ?2, to_status_id = ?3 WHERE id = ?1",
-        params![record.id, field("from_status_id"), field("to_status_id")],
-    )?;
+    connection
+        .prepare_cached(
+            "UPDATE record_origins SET from_status_id = ?2, to_status_id = ?3, today_day = ?4,
+                today_order = ?5, today_wall_day = ?6, today_predecessor = ?7 WHERE id = ?1",
+        )?
+        .execute(params![
+            record.id,
+            field("from_status_id"),
+            field("to_status_id"),
+            field("today_day"),
+            field("today_order"),
+            field("today_wall_day"),
+            field("today_predecessor")
+        ])?;
+    if matches!(kind, Kind::Status)
+        && let Some(ticket) = field("ticket_id")
+    {
+        crate::today::reconcile_today_ticket(connection, ticket)?;
+    }
     Ok(())
 }
 

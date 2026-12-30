@@ -24,10 +24,8 @@ import { useTicketAgentDigest } from "@/features/chats/use-ticket-agents";
 import { useChatAboutTicket } from "@/features/chats/use-ticket-chats";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { statusWord } from "@/lib/statuses";
-import {
-  TicketAgentChoice,
-  TicketAgentSignal,
-} from "@/features/tickets/TicketAgentSignal";
+import { TicketAgentSignal } from "@/features/tickets/TicketAgentSignal";
+import { TicketAgentChoice } from "@/features/tickets/TicketAgentMenu";
 import {
   agentTarget,
   openAgentChat,

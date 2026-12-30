@@ -614,6 +614,29 @@ fn name_members(connection: &Connection, members: &mut [NewArtifactMember]) -> R
             )));
         }
     }
+    let unnamed_file_ids: Vec<&str> = members
+        .iter()
+        .filter(|member| member.name.is_none())
+        .filter_map(|member| match &member.source {
+            ArtifactSource::File { id, .. } => Some(id.as_str()),
+            _ => None,
+        })
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let batched_file_names = unnamed_file_ids.len() > 1;
+    let filenames_by_id: HashMap<String, String> = if batched_file_names {
+        let ids_json = serde_json::to_string(&unnamed_file_ids)?;
+        let mut stmt = connection.prepare_cached(
+            "SELECT a.id, a.original_filename
+             FROM json_each(?1) j
+             JOIN attachments a ON a.id = j.value",
+        )?;
+        stmt.query_map([&ids_json], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?
+    } else {
+        HashMap::new()
+    };
     for member in &mut *members {
         if member.name.is_none() {
             member.name = Some(match &member.source {
@@ -623,14 +646,22 @@ fn name_members(connection: &Connection, members: &mut [NewArtifactMember]) -> R
                     .ok_or_else(|| invalid("a member path must name a file"))?
                     .to_owned(),
                 ArtifactSource::Member(name) => name.clone(),
-                ArtifactSource::File { id, .. } => connection
-                    .query_row(
-                        "SELECT original_filename FROM attachments WHERE id = ?1",
-                        [id],
-                        |row| row.get(0),
-                    )
-                    .optional()?
-                    .ok_or_else(|| invalid(format!("there is no File {id}")))?,
+                ArtifactSource::File { id, .. } => {
+                    if batched_file_names {
+                        filenames_by_id
+                            .get(id)
+                            .cloned()
+                            .ok_or_else(|| invalid(format!("there is no File {id}")))?
+                    } else {
+                        connection
+                            .prepare_cached(
+                                "SELECT original_filename FROM attachments WHERE id = ?1",
+                            )?
+                            .query_row([id], |row| row.get(0))
+                            .optional()?
+                            .ok_or_else(|| invalid(format!("there is no File {id}")))?
+                    }
+                }
             });
         }
         let name = member.name.as_deref().unwrap_or_default();
@@ -1196,31 +1227,40 @@ impl Workspace {
             .map(|tag| tags::normalize(tag))
             .collect::<Result<Vec<_>, _>>()?;
         write_scope::run(&self.connection, |tx| {
-            read_artifact(tx, id, None)?;
+            let exists = tx
+                .prepare_cached("SELECT 1 FROM artifacts WHERE id=?1")?
+                .query_row([id], |_| Ok(()))
+                .optional()?
+                .is_some();
+            if !exists {
+                return Err(attempts::refusal(tx, id)?.unwrap_or_else(|| {
+                    invalid(format!(
+                        "'{id}' was not found; use artifact list to find an Artifact ID"
+                    ))
+                }));
+            }
             if let Some(title) = &title {
-                tx.execute(
-                    "UPDATE artifacts SET title=?2 WHERE id=?1 AND title<>?2",
-                    params![id, title],
-                )?;
+                tx.prepare_cached("UPDATE artifacts SET title=?2 WHERE id=?1 AND title<>?2")?
+                    .execute(params![id, title])?;
             }
             if let Some(summary) = &summary {
-                tx.execute(
+                tx.prepare_cached(
                     "UPDATE artifacts SET summary=?2 WHERE id=?1 AND summary IS NOT ?2",
-                    params![id, summary],
-                )?;
+                )?
+                .execute(params![id, summary])?;
             }
             for tag in &added {
                 tags::ensure_name(tx, tag)?;
-                tx.execute(
+                tx.prepare_cached(
                     "INSERT OR IGNORE INTO artifact_tags(artifact_id, tag_name) VALUES (?1, ?2)",
-                    params![id, tag],
-                )?;
+                )?
+                .execute(params![id, tag])?;
             }
             for tag in &removed {
-                tx.execute(
+                tx.prepare_cached(
                     "DELETE FROM artifact_tags WHERE artifact_id=?1 AND tag_name=?2",
-                    params![id, tag],
-                )?;
+                )?
+                .execute(params![id, tag])?;
             }
             read_artifact(tx, id, None)
         })
@@ -1229,10 +1269,19 @@ impl Workspace {
     /// Every version, oldest first.
     pub fn artifact_history(&self, id: &str) -> Result<Vec<ArtifactHistoryEntry>, Error> {
         crate::read_scope::run(&self.connection, |tx| {
-            let artifact = read_artifact(tx, id, None)?;
-            let current = artifact.current_version_id;
-            let unresolved = artifact.unresolved.is_some();
-            let mut statement = tx.prepare(
+            let found: Option<String> = tx
+                .prepare_cached("SELECT current_version_id FROM artifacts WHERE id=?1")?
+                .query_row([id], |row| row.get(0))
+                .optional()?;
+            let Some(current) = found else {
+                return Err(attempts::refusal(tx, id)?.unwrap_or_else(|| {
+                    invalid(format!(
+                        "'{id}' was not found; use artifact list to find an Artifact ID"
+                    ))
+                }));
+            };
+            let unresolved = !artifact_heads::heads(tx, id)?.contenders.is_empty();
+            let mut statement = tx.prepare_cached(
                 "SELECT id, number, predecessor_id, starting_version_id, restored_from_id, origin, note
                  FROM artifact_versions WHERE artifact_id=?1 ORDER BY rowid",
             )?;
@@ -1269,16 +1318,19 @@ impl Workspace {
             }
             let accepted = review::acceptances(tx, id)?;
             let latest = accepted.last().map(|accepted| accepted.version_id.clone());
+            let mut accepted_by_version: HashMap<String, Vec<ArtifactAcceptance>> = HashMap::new();
+            for item in accepted {
+                accepted_by_version
+                    .entry(item.version_id.clone())
+                    .or_default()
+                    .push(item);
+            }
             let mut released = release::releases(tx, id)?;
             for entry in &mut entries {
                 entry.in_current_history = line.contains(&entry.id);
                 entry.released = released.remove(&entry.id);
                 entry.latest_accepted = latest.as_ref() == Some(&entry.id);
-                entry.acceptances = accepted
-                    .iter()
-                    .filter(|accepted| accepted.version_id == entry.id)
-                    .cloned()
-                    .collect();
+                entry.acceptances = accepted_by_version.remove(&entry.id).unwrap_or_default();
             }
             Ok(entries)
         })
@@ -1365,36 +1417,105 @@ impl Workspace {
         let base_member = |name: &str| {
             base.and_then(|version| version.members.iter().find(|member| member.name == name))
         };
-        let mut staged = Vec::with_capacity(members.len());
-        for (member, requested) in members.iter().zip(&mut request.members) {
+        let limit = self.attachment_upload_limit()?;
+        let base_attachments = match base {
+            Some(version) => {
+                let ids: Vec<&str> = version
+                    .members
+                    .iter()
+                    .map(|member| member.file_id.as_str())
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
+                read_attachments_by_id(&self.connection, &ids)?
+            }
+            None => HashMap::new(),
+        };
+        let base_retained = match base {
+            Some(version)
+                if members
+                    .iter()
+                    .any(|member| matches!(member.source, ArtifactSource::Member(_))) =>
+            {
+                Some(release::ensure_retained(&self.connection, &version.id))
+            }
+            _ => None,
+        };
+        let mut jobs: Vec<Option<StageJob<'_>>> = Vec::with_capacity(members.len());
+        for member in members {
             let name = member.name.as_deref().unwrap_or_default();
-            let prepared = match &member.source {
+            let job = match &member.source {
                 ArtifactSource::Path(path) | ArtifactSource::ChatCopy { path, .. } => {
-                    let new = self.stage_member(root, path)?;
-                    requested.sha256 = Some(new.sha256().to_owned());
-                    match base_member(name) {
-                        Some(kept)
-                            if kept.sha256 == new.sha256() && self.open_member(kept).is_ok() =>
-                        {
-                            Staged::Kept(Box::new(kept.clone()))
-                        }
-                        _ => new,
-                    }
+                    let kept = base_member(name).map(|kept| {
+                        let snapshot =
+                            member_snapshot_file(&self.connection, &base_attachments, kept);
+                        (kept, Some(snapshot))
+                    });
+                    StageJob::Path { path, kept }
                 }
-                ArtifactSource::File { id, revision } => {
-                    self.existing_member(id, revision.as_deref())?
-                }
+                ArtifactSource::File { id, revision } => StageJob::Existing {
+                    id: id.as_str(),
+                    prepared: Box::new(attachment_revisions::pinnable_revision(
+                        &self.connection,
+                        id,
+                        revision.as_deref(),
+                    )),
+                },
                 ArtifactSource::Member(source) => {
-                    if let Some(version) = base {
-                        release::ensure_retained(&self.connection, &version.id)?;
-                    }
-                    let kept = base_member(source).ok_or_else(|| {
-                        invalid(format!("the starting version has no member '{source}'"))
-                    })?;
-                    self.open_member(kept)?;
-                    Staged::Kept(Box::new(kept.clone()))
+                    let kept = match &base_retained {
+                        Some(Err(error)) => Err(invalid(match error {
+                            Error::Artifact(message) => message.clone(),
+                            other => other.to_string(),
+                        })),
+                        _ => match base_member(source) {
+                            Some(kept) => Ok((
+                                kept,
+                                member_snapshot_file(&self.connection, &base_attachments, kept),
+                            )),
+                            None => Err(invalid(format!(
+                                "the starting version has no member '{source}'"
+                            ))),
+                        },
+                    };
+                    StageJob::Member { kept }
                 }
             };
+            jobs.push(Some(job));
+        }
+        let canonical_root =
+            crate::attachment_previews::canonical_attachment_root(&self.connection);
+        let root_ref = canonical_root.as_deref();
+        let outcomes: Vec<StageOutcome> = if jobs.len() < 2 {
+            jobs.into_iter()
+                .flatten()
+                .map(|job| run_stage_job(root, root_ref, limit, job))
+                .collect()
+        } else {
+            let workers = crate::attachment_previews::io_worker_count(jobs.len());
+            let chunk_size = jobs.len().div_ceil(workers);
+            let mut results: Vec<Option<StageOutcome>> = (0..jobs.len()).map(|_| None).collect();
+            std::thread::scope(|scope| {
+                for (chunk, out) in jobs
+                    .chunks_mut(chunk_size)
+                    .zip(results.chunks_mut(chunk_size))
+                {
+                    scope.spawn(move || {
+                        for (job_slot, out_slot) in chunk.iter_mut().zip(out.iter_mut()) {
+                            if let Some(job) = job_slot.take() {
+                                *out_slot = Some(run_stage_job(root, root_ref, limit, job));
+                            }
+                        }
+                    });
+                }
+            });
+            results.into_iter().flatten().collect()
+        };
+        let mut staged = Vec::with_capacity(members.len());
+        for (outcome, requested) in outcomes.into_iter().zip(&mut request.members) {
+            let (prepared, sha256) = outcome?;
+            if let Some(sha256) = sha256 {
+                requested.sha256 = Some(sha256);
+            }
             staged.push(prepared);
         }
         Ok(staged)
@@ -1417,71 +1538,71 @@ impl Workspace {
         Ok(bytes)
     }
 
+    pub(super) fn verify_members(&self, members: &[ArtifactMember]) -> Vec<Result<(), Error>> {
+        if members.is_empty() {
+            return Vec::new();
+        }
+        let file_ids: Vec<&str> = members
+            .iter()
+            .map(|member| member.file_id.as_str())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let by_id = match read_attachments_by_id(&self.connection, &file_ids) {
+            Ok(by_id) => by_id,
+            Err(error) => {
+                let message = error.to_string();
+                return members
+                    .iter()
+                    .map(|_| Err(invalid(message.clone())))
+                    .collect();
+            }
+        };
+        let mut snapshots: Vec<Option<Result<Attachment, Error>>> = members
+            .iter()
+            .map(|member| Some(member_snapshot_file(&self.connection, &by_id, member)))
+            .collect();
+        let canonical_root =
+            crate::attachment_previews::canonical_attachment_root(&self.connection);
+        let root_ref = canonical_root.as_deref();
+        if members.len() < 2 {
+            return members
+                .iter()
+                .zip(snapshots)
+                .filter_map(|(member, snapshot)| {
+                    snapshot.map(|snap| verify_member_under(root_ref, snap, member))
+                })
+                .collect();
+        }
+        let workers = crate::attachment_previews::io_worker_count(members.len());
+        let chunk_size = members.len().div_ceil(workers);
+        let mut results: Vec<Option<Result<(), Error>>> =
+            (0..members.len()).map(|_| None).collect();
+        std::thread::scope(|scope| {
+            for ((member_chunk, snap_chunk), out_chunk) in members
+                .chunks(chunk_size)
+                .zip(snapshots.chunks_mut(chunk_size))
+                .zip(results.chunks_mut(chunk_size))
+            {
+                scope.spawn(move || {
+                    for ((member, snap_slot), out_slot) in member_chunk
+                        .iter()
+                        .zip(snap_chunk.iter_mut())
+                        .zip(out_chunk.iter_mut())
+                    {
+                        if let Some(snap) = snap_slot.take() {
+                            *out_slot = Some(verify_member_under(root_ref, snap, member));
+                        }
+                    }
+                });
+            }
+        });
+        results.into_iter().flatten().collect()
+    }
+
     fn stage_member(&self, root: &Path, source: &Path) -> Result<Staged, Error> {
-        let filename = source
-            .file_name()
-            .and_then(|name| name.to_str())
-            .filter(|name| attachments::valid_filename(name))
-            .ok_or_else(|| invalid("a member path must name a file"))?;
-        // Check the kind before opening: opening a pipe would wait for a writer.
-        let metadata =
-            fs::metadata(source).map_err(|error| crate::path_error("file", source, error))?;
-        if !metadata.is_file() {
-            return Err(invalid(format!(
-                "'{}' is not a regular file",
-                source.display()
-            )));
-        }
         let limit = self.attachment_upload_limit()?;
-        if metadata.len() > limit {
-            return Err(attachments::upload_limit_error(limit));
-        }
-        let mut input =
-            File::open(source).map_err(|error| crate::path_error("file", source, error))?;
-        let folder = tempfile::Builder::new()
-            .prefix(".upload-")
-            .tempdir_in(root)?;
-        let bytes = folder.path().join("bytes");
-        fs::create_dir(&bytes)?;
-        let stored = bytes.join(filename);
-        let mut output = File::create(&stored)?;
-        let size = attachments::copy_upload(
-            &mut input,
-            &mut output,
-            limit,
-            metadata.len(),
-            &mut |_, _| true,
-        )?;
-        output.sync_all()?;
-        drop(output);
-        let sha256 = backup_archive::digest(&mut File::open(&stored)?)?;
-        File::create(folder.path().join(PENDING_MARKER))?.sync_all()?;
-        attachments::sync_directory(&bytes)?;
-        attachments::sync_directory(folder.path())?;
-        let id = Uuid::new_v4().to_string();
-        let display_name = attachments::normalize_display_name(
-            &filename
-                .chars()
-                .map(|c| if c.is_control() { ' ' } else { c })
-                .take(attachments::DISPLAY_NAME_LIMIT)
-                .collect::<String>(),
-        )?;
-        Ok(Staged::New {
-            folder,
-            file: Box::new(Attachment {
-                added_at: None,
-                locator: locator(&id, &id, filename),
-                id,
-                display_name,
-                original_filename: filename.to_owned(),
-                size_bytes: Some(size),
-                kind: AttachmentKind::LocalSnapshot,
-                uploaded_copy: false,
-                quarantined: false,
-                purge_state: AttachmentPurgeState::Retained,
-            }),
-            sha256,
-        })
+        stage_member_with_limit(root, source, limit)
     }
 
     fn existing_member(&self, id: &str, revision: Option<&str>) -> Result<Staged, Error> {
@@ -1567,9 +1688,24 @@ impl Workspace {
         {
             return Err(invalid(format!("the version has no member '{name}'")));
         }
-        if names.is_empty() {
-            self.require_complete(&artifact.version)?;
-        }
+        let selected: Vec<&ArtifactMember> = members
+            .iter()
+            .filter(|member| names.is_empty() || names.contains(&member.name))
+            .collect();
+        let file_ids: Vec<&str> = selected
+            .iter()
+            .map(|member| member.file_id.as_str())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let by_id = read_attachments_by_id(&self.connection, &file_ids)?;
+        let mut snapshots: Vec<Option<Result<Attachment, Error>>> = selected
+            .iter()
+            .map(|member| Some(member_snapshot_file(&self.connection, &by_id, member)))
+            .collect();
+        let canonical_root =
+            crate::attachment_previews::canonical_attachment_root(&self.connection);
+        let root_ref = canonical_root.as_deref();
         let parent = destination
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -1578,20 +1714,304 @@ impl Workspace {
             .prefix(".ticketd-export-")
             .tempdir_in(parent)
             .map_err(|error| crate::path_error("destination folder", parent, error))?;
-        for member in members
-            .iter()
-            .filter(|member| names.is_empty() || names.contains(&member.name))
-        {
-            let mut source = self.open_member(member)?;
-            let mut output = File::create_new(staged.path().join(&member.name))?;
-            std::io::copy(&mut source, &mut output)?;
-            output.sync_all()?;
+        let staged_path = staged.path();
+        let export_one =
+            |member: &ArtifactMember, snapshot: Result<Attachment, Error>| -> Result<(), Error> {
+                let snapshot = snapshot?;
+                let missing = |reason: String| {
+                    invalid(format!("member '{}' is unavailable: {reason}", member.name))
+                };
+                let root = root_ref.map_err(|failure| missing(failure.message.clone()))?;
+                let (_, mut source) =
+                    crate::attachment_previews::open_retained_snapshot_under(root, &snapshot)
+                        .map_err(|failure| missing(failure.message))?;
+                let mut writer = attachment_revisions::HashingWriter::new(File::create_new(
+                    staged_path.join(&member.name),
+                )?);
+                std::io::copy(&mut source, &mut writer)?;
+                let sha256 = writer.finish()?;
+                if sha256 != member.sha256 {
+                    return Err(missing("its stored bytes changed".into()));
+                }
+                Ok(())
+            };
+        let outcomes: Vec<Result<(), Error>> = if selected.len() < 2 {
+            selected
+                .iter()
+                .zip(snapshots)
+                .filter_map(|(member, snap)| snap.map(|snap| export_one(member, snap)))
+                .collect()
+        } else {
+            let workers = crate::attachment_previews::io_worker_count(selected.len());
+            let chunk_size = selected.len().div_ceil(workers);
+            let mut results: Vec<Option<Result<(), Error>>> =
+                (0..selected.len()).map(|_| None).collect();
+            std::thread::scope(|scope| {
+                for ((member_chunk, snap_chunk), out_chunk) in selected
+                    .chunks(chunk_size)
+                    .zip(snapshots.chunks_mut(chunk_size))
+                    .zip(results.chunks_mut(chunk_size))
+                {
+                    let export_one = &export_one;
+                    scope.spawn(move || {
+                        for ((member, snap_slot), out_slot) in member_chunk
+                            .iter()
+                            .zip(snap_chunk.iter_mut())
+                            .zip(out_chunk.iter_mut())
+                        {
+                            if let Some(snap) = snap_slot.take() {
+                                *out_slot = Some(export_one(member, snap));
+                            }
+                        }
+                    });
+                }
+            });
+            results.into_iter().flatten().collect()
+        };
+        if names.is_empty() {
+            let missing: Vec<_> = selected
+                .iter()
+                .zip(outcomes)
+                .filter_map(|(member, outcome)| {
+                    outcome
+                        .err()
+                        .map(|error| review::missing_member(member, error))
+                })
+                .collect();
+            if !missing.is_empty() {
+                let labels: Vec<_> = missing
+                    .iter()
+                    .map(|member| format!("'{}' ({})", member.name, member.reason))
+                    .collect();
+                return Err(invalid(format!(
+                    "version {} is incomplete; unavailable: {}",
+                    artifact.version.id,
+                    labels.join(", ")
+                )));
+            }
+        } else {
+            for outcome in outcomes {
+                outcome?;
+            }
         }
+        attachments::sync_directory(staged.path())?;
         fs::rename(staged.path(), destination)
             .map_err(|error| crate::path_error("destination folder", destination, error))?;
         attachments::sync_directory(parent)?;
         Ok(artifact)
     }
+}
+
+type SnapshotCheck = Result<Attachment, Error>;
+type StageOutcome = Result<(Staged, Option<String>), Error>;
+
+enum StageJob<'a> {
+    Path {
+        path: &'a Path,
+        kept: Option<(&'a ArtifactMember, Option<SnapshotCheck>)>,
+    },
+    Existing {
+        id: &'a str,
+        prepared: Box<Result<(Attachment, attachment_revisions::Revision), Error>>,
+    },
+    Member {
+        kept: Result<(&'a ArtifactMember, SnapshotCheck), Error>,
+    },
+}
+
+fn run_stage_job(
+    root: &Path,
+    canonical_root: Result<&Path, &crate::attachment_previews::SnapshotFailure>,
+    limit: u64,
+    job: StageJob<'_>,
+) -> StageOutcome {
+    match job {
+        StageJob::Path { path, mut kept } => {
+            if let Some((kept_member, kept_snapshot)) = &mut kept
+                && let Ok(metadata) = fs::metadata(path)
+                && metadata.is_file()
+                && metadata.len() == kept_member.size_bytes
+                && let Ok(mut input) = File::open(path)
+                && let Ok(sha256) = backup_archive::digest(&mut input)
+                && sha256 == kept_member.sha256
+                && kept_snapshot.take().is_some_and(|snap| {
+                    verify_member_under(canonical_root, snap, kept_member).is_ok()
+                })
+            {
+                return Ok((Staged::Kept(Box::new((*kept_member).clone())), Some(sha256)));
+            }
+            let new = stage_member_with_limit(root, path, limit)?;
+            let sha256 = new.sha256().to_owned();
+            let staged = match kept {
+                Some((kept_member, Some(snap))) if kept_member.sha256 == sha256 => {
+                    if verify_member_under(canonical_root, snap, kept_member).is_ok() {
+                        Staged::Kept(Box::new(kept_member.clone()))
+                    } else {
+                        new
+                    }
+                }
+                _ => new,
+            };
+            Ok((staged, Some(sha256)))
+        }
+        StageJob::Existing { id, prepared } => {
+            let (file, revision) = (*prepared)?;
+            let payload_id = revision.payload_id.clone();
+            let revision_id = revision.entry.id.clone();
+            let root_path = canonical_root
+                .map_err(|failure| invalid(format!("File {id}: {}", failure.message)))?;
+            let (_, mut bytes) = crate::attachment_previews::open_retained_snapshot_under(
+                root_path,
+                &revision.snapshot(file),
+            )
+            .map_err(|error| invalid(format!("File {id}: {}", error.message)))?;
+            Ok((
+                Staged::Existing {
+                    file_id: id.to_owned(),
+                    revision_id,
+                    payload_id,
+                    sha256: backup_archive::digest(&mut bytes)?,
+                },
+                None,
+            ))
+        }
+        StageJob::Member { kept } => {
+            let (kept_member, snapshot) = kept?;
+            verify_member_under(canonical_root, snapshot, kept_member)?;
+            Ok((Staged::Kept(Box::new(kept_member.clone())), None))
+        }
+    }
+}
+
+fn stage_member_with_limit(root: &Path, source: &Path, limit: u64) -> Result<Staged, Error> {
+    let filename = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| attachments::valid_filename(name))
+        .ok_or_else(|| invalid("a member path must name a file"))?;
+    // Check the kind before opening: opening a pipe would wait for a writer.
+    let metadata =
+        fs::metadata(source).map_err(|error| crate::path_error("file", source, error))?;
+    if !metadata.is_file() {
+        return Err(invalid(format!(
+            "'{}' is not a regular file",
+            source.display()
+        )));
+    }
+    if metadata.len() > limit {
+        return Err(attachments::upload_limit_error(limit));
+    }
+    let mut input = File::open(source).map_err(|error| crate::path_error("file", source, error))?;
+    let folder = tempfile::Builder::new()
+        .prefix(".upload-")
+        .tempdir_in(root)?;
+    let bytes = folder.path().join("bytes");
+    fs::create_dir(&bytes)?;
+    let stored = bytes.join(filename);
+    let mut output = attachment_revisions::HashingWriter::new(File::create(&stored)?);
+    let size = attachments::copy_upload(
+        &mut input,
+        &mut output,
+        limit,
+        metadata.len(),
+        &mut |_, _| true,
+    )?;
+    let sha256 = output.finish()?;
+    let marker = File::create(folder.path().join(PENDING_MARKER))?;
+    backup_archive::sync_file(&marker)?;
+    attachments::sync_directory(&bytes)?;
+    attachments::sync_directory(folder.path())?;
+    let id = Uuid::new_v4().to_string();
+    let display_name = attachments::normalize_display_name(
+        &filename
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(attachments::DISPLAY_NAME_LIMIT)
+            .collect::<String>(),
+    )?;
+    Ok(Staged::New {
+        folder,
+        file: Box::new(Attachment {
+            added_at: None,
+            locator: locator(&id, &id, filename),
+            id,
+            display_name,
+            original_filename: filename.to_owned(),
+            size_bytes: Some(size),
+            kind: AttachmentKind::LocalSnapshot,
+            uploaded_copy: false,
+            quarantined: false,
+            purge_state: AttachmentPurgeState::Retained,
+        }),
+        sha256,
+    })
+}
+
+pub(super) fn read_attachments_by_id(
+    tx: &Connection,
+    ids: &[&str],
+) -> Result<HashMap<String, Attachment>, Error> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let ids_json = serde_json::to_string(ids)?;
+    let mut statement = tx.prepare_cached(&format!(
+        "SELECT {} FROM attachments a WHERE a.id IN (SELECT DISTINCT value FROM json_each(?1))",
+        attachments::ATTACHMENT_COLUMNS
+    ))?;
+    let mut found = HashMap::with_capacity(ids.len());
+    let mut rows = statement.query([&ids_json])?;
+    while let Some(row) = rows.next()? {
+        let attachment = attachments::attachment_row(row)?;
+        found.insert(attachment.id.clone(), attachment);
+    }
+    Ok(found)
+}
+
+pub(super) fn member_snapshot_file(
+    tx: &Connection,
+    by_id: &HashMap<String, Attachment>,
+    member: &ArtifactMember,
+) -> Result<Attachment, Error> {
+    let missing =
+        |reason: String| invalid(format!("member '{}' is unavailable: {reason}", member.name));
+    let current = match by_id.get(&member.file_id) {
+        Some(attachment) => attachment.clone(),
+        None => attachments::read_attachment(tx, &member.file_id)?,
+    };
+    if current.purge_state != AttachmentPurgeState::Retained {
+        return Err(missing(crate::attachment_cleanup::purge_unavailable(
+            &current,
+        )));
+    }
+    if current.kind != AttachmentKind::LocalSnapshot {
+        return Err(missing(
+            "Current source content · No local snapshot. Open this external reference in Drive."
+                .into(),
+        ));
+    }
+    let mut file = current;
+    file.locator = locator(&member.file_id, &member.payload_id, &member.filename);
+    file.original_filename.clone_from(&member.filename);
+    file.size_bytes = Some(member.size_bytes);
+    Ok(file)
+}
+
+pub(super) fn verify_member_under(
+    canonical_root: Result<&Path, &crate::attachment_previews::SnapshotFailure>,
+    snapshot: Result<Attachment, Error>,
+    member: &ArtifactMember,
+) -> Result<(), Error> {
+    let snapshot = snapshot?;
+    let missing =
+        |reason: String| invalid(format!("member '{}' is unavailable: {reason}", member.name));
+    let root = canonical_root.map_err(|failure| missing(failure.message.clone()))?;
+    let (_, mut bytes) = crate::attachment_previews::open_retained_snapshot_under(root, &snapshot)
+        .map_err(|failure| missing(failure.message))?;
+    if backup_archive::digest(&mut bytes)? != member.sha256 {
+        return Err(missing("its stored bytes changed".into()));
+    }
+    Ok(())
 }
 
 fn commit_members(
@@ -1602,11 +2022,18 @@ fn commit_members(
     origin: &RecordOrigin,
     published: &mut Vec<PathBuf>,
 ) -> Result<Vec<ArtifactMember>, Error> {
-    members
+    let mut renamed = false;
+    let committed = members
         .iter()
         .zip(staged)
-        .map(|(member, staged)| commit_member(tx, root, member, staged, origin, published))
-        .collect()
+        .map(|(member, staged)| {
+            commit_member_inner(tx, root, member, staged, origin, published, &mut renamed)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if renamed {
+        attachments::sync_directory(root)?;
+    }
+    Ok(committed)
 }
 
 fn set_current(tx: &Connection, artifact_id: &str, version_id: &str) -> Result<(), Error> {
@@ -1640,6 +2067,23 @@ fn commit_member(
     origin: &RecordOrigin,
     published: &mut Vec<PathBuf>,
 ) -> Result<ArtifactMember, Error> {
+    let mut renamed = false;
+    let committed = commit_member_inner(tx, root, member, staged, origin, published, &mut renamed)?;
+    if renamed {
+        attachments::sync_directory(root)?;
+    }
+    Ok(committed)
+}
+
+fn commit_member_inner(
+    tx: &Connection,
+    root: &Path,
+    member: &NewArtifactMember,
+    staged: &Staged,
+    origin: &RecordOrigin,
+    published: &mut Vec<PathBuf>,
+    renamed: &mut bool,
+) -> Result<ArtifactMember, Error> {
     let name = member.name.clone().unwrap_or_default();
     let role = member.role.clone();
     match staged {
@@ -1664,7 +2108,7 @@ fn commit_member(
             let destination = root.join(&file.id);
             fs::rename(folder.path(), &destination)?;
             published.push(destination);
-            attachments::sync_directory(root)?;
+            *renamed = true;
             insert_file(tx, file, origin)?;
             Ok(ArtifactMember {
                 name,
@@ -1758,23 +2202,23 @@ pub(crate) fn insert_version(
             version.note
         ],
     )?;
+    let mut insert_member = tx.prepare_cached(
+        "INSERT INTO artifact_members(version_id, position, name, role, attachment_id, revision_id, payload_id, filename, size_bytes, sha256)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+    )?;
     for (position, member) in version.members.iter().enumerate() {
-        tx.execute(
-            "INSERT INTO artifact_members(version_id, position, name, role, attachment_id, revision_id, payload_id, filename, size_bytes, sha256)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![
-                version.id,
-                position,
-                member.name,
-                member.role,
-                member.file_id,
-                member.revision_id,
-                member.payload_id,
-                member.filename,
-                member.size_bytes,
-                member.sha256
-            ],
-        )?;
+        insert_member.execute(params![
+            version.id,
+            position,
+            member.name,
+            member.role,
+            member.file_id,
+            member.revision_id,
+            member.payload_id,
+            member.filename,
+            member.size_bytes,
+            member.sha256
+        ])?;
     }
     Ok(())
 }
@@ -1799,23 +2243,22 @@ pub(crate) fn read_artifact(
     version: Option<&str>,
 ) -> Result<Artifact, Error> {
     let found = tx
-        .query_row(
+        .prepare_cached(
             "SELECT title, summary, type, origin, current_version_id, alternative_of_id,
                     archived, EXISTS(SELECT 1 FROM artifact_favorites WHERE artifact_id=?1)
              FROM artifacts WHERE id=?1",
-            [id],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    artifact_type(row, 2)?,
-                    json_column(row, 3)?,
-                    row.get::<_, String>(4)?,
-                    row.get(5)?,
-                    (row.get(6)?, row.get(7)?),
-                ))
-            },
-        )
+        )?
+        .query_row([id], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                artifact_type(row, 2)?,
+                json_column(row, 3)?,
+                row.get::<_, String>(4)?,
+                row.get(5)?,
+                (row.get(6)?, row.get(7)?),
+            ))
+        })
         .optional()?;
     let Some((title, summary, artifact_type, origin, current_version_id, alternative_of, marks)) =
         found
@@ -1831,13 +2274,19 @@ pub(crate) fn read_artifact(
     let unresolved = if heads.contenders.is_empty() {
         None
     } else {
+        let contenders = if heads.contenders.len() == 1 {
+            let contender = &heads.contenders[0];
+            if contender == &version.id {
+                vec![version.clone()]
+            } else {
+                vec![read_version(tx, id, contender)?]
+            }
+        } else {
+            read_versions_batch(tx, id, &heads.contenders, Some(&version))?
+        };
         Some(ArtifactConflict {
             base_version_id: heads.resting,
-            contenders: heads
-                .contenders
-                .iter()
-                .map(|contender| read_version(tx, id, contender))
-                .collect::<Result<_, _>>()?,
+            contenders,
         })
     };
     let tags = tx
@@ -1868,31 +2317,30 @@ pub(crate) fn read_version(
     version_id: &str,
 ) -> Result<ArtifactVersion, Error> {
     let version = tx
-        .query_row(
+        .prepare_cached(
             "SELECT id, number, predecessor_id, origin, primary_member, starting_version_id,
                     restored_from_id, note
              FROM artifact_versions WHERE artifact_id=?1 AND id=?2",
-            [id, version_id],
-            |row| {
-                Ok(ArtifactVersion {
-                    id: row.get(0)?,
-                    number: row.get(1)?,
-                    predecessor_id: row.get(2)?,
-                    origin: json_column(row, 3)?,
-                    primary: row.get(4)?,
-                    starting_version_id: row.get(5)?,
-                    restored_from_id: row.get(6)?,
-                    note: row.get(7)?,
-                    members: Vec::new(),
-                })
-            },
-        )
+        )?
+        .query_row([id, version_id], |row| {
+            Ok(ArtifactVersion {
+                id: row.get(0)?,
+                number: row.get(1)?,
+                predecessor_id: row.get(2)?,
+                origin: json_column(row, 3)?,
+                primary: row.get(4)?,
+                starting_version_id: row.get(5)?,
+                restored_from_id: row.get(6)?,
+                note: row.get(7)?,
+                members: Vec::new(),
+            })
+        })
         .optional()?;
     let Some(mut version) = version else {
         return Err(attempts::refusal(tx, version_id)?
             .unwrap_or_else(|| invalid(format!("Artifact {id} has no version '{version_id}'"))));
     };
-    let mut statement = tx.prepare(
+    let mut statement = tx.prepare_cached(
         "SELECT name, role, attachment_id, revision_id, payload_id, filename, size_bytes, sha256
          FROM artifact_members WHERE version_id=?1 ORDER BY position",
     )?;
@@ -1911,6 +2359,142 @@ pub(crate) fn read_version(
         })?
         .collect::<Result<_, _>>()?;
     Ok(version)
+}
+
+fn read_versions_batch(
+    tx: &Connection,
+    id: &str,
+    version_ids: &[String],
+    already_loaded: Option<&ArtifactVersion>,
+) -> Result<Vec<ArtifactVersion>, Error> {
+    let missing_ids: Vec<&str> = version_ids
+        .iter()
+        .map(String::as_str)
+        .filter(|version_id| already_loaded.is_none_or(|loaded| loaded.id != *version_id))
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let mut by_id: HashMap<String, ArtifactVersion> = HashMap::with_capacity(missing_ids.len());
+    if !missing_ids.is_empty() {
+        let ids_json = serde_json::to_string(&missing_ids)?;
+        let mut versions_stmt = tx.prepare_cached(
+            "SELECT v.id, v.number, v.predecessor_id, v.origin, v.primary_member,
+                    v.starting_version_id, v.restored_from_id, v.note
+             FROM json_each(?2) j
+             JOIN artifact_versions v ON v.artifact_id = ?1 AND v.id = j.value",
+        )?;
+        let mut rows = versions_stmt.query(params![id, &ids_json])?;
+        while let Some(row) = rows.next()? {
+            let version = ArtifactVersion {
+                id: row.get(0)?,
+                number: row.get(1)?,
+                predecessor_id: row.get(2)?,
+                origin: json_column(row, 3)?,
+                primary: row.get(4)?,
+                starting_version_id: row.get(5)?,
+                restored_from_id: row.get(6)?,
+                note: row.get(7)?,
+                members: Vec::new(),
+            };
+            by_id.insert(version.id.clone(), version);
+        }
+        drop(rows);
+        drop(versions_stmt);
+        if !by_id.is_empty() {
+            let mut members_stmt = tx.prepare_cached(
+                "SELECT m.version_id, m.name, m.role, m.attachment_id, m.revision_id,
+                        m.payload_id, m.filename, m.size_bytes, m.sha256
+                 FROM json_each(?1) j
+                 JOIN artifact_members m ON m.version_id = j.value
+                 ORDER BY m.version_id, m.position",
+            )?;
+            let mut rows = members_stmt.query([&ids_json])?;
+            while let Some(row) = rows.next()? {
+                let version_id: String = row.get(0)?;
+                if let Some(version) = by_id.get_mut(&version_id) {
+                    version.members.push(ArtifactMember {
+                        name: row.get(1)?,
+                        role: row.get(2)?,
+                        file_id: row.get(3)?,
+                        revision_id: row.get(4)?,
+                        payload_id: row.get(5)?,
+                        filename: row.get(6)?,
+                        size_bytes: row.get(7)?,
+                        sha256: row.get(8)?,
+                    });
+                }
+            }
+        }
+    }
+    let mut versions = Vec::with_capacity(version_ids.len());
+    for version_id in version_ids {
+        if let Some(loaded) = already_loaded.filter(|loaded| &loaded.id == version_id) {
+            versions.push(loaded.clone());
+        } else if let Some(version) = by_id.remove(version_id) {
+            versions.push(version);
+        } else {
+            return Err(attempts::refusal(tx, version_id)?.unwrap_or_else(|| {
+                invalid(format!("Artifact {id} has no version '{version_id}'"))
+            }));
+        }
+    }
+    Ok(versions)
+}
+
+pub(crate) fn read_all_versions(tx: &Connection, id: &str) -> Result<Vec<ArtifactVersion>, Error> {
+    let mut versions_stmt = tx.prepare_cached(
+        "SELECT id, number, predecessor_id, origin, primary_member, starting_version_id,
+                restored_from_id, note
+         FROM artifact_versions WHERE artifact_id = ?1 ORDER BY rowid",
+    )?;
+    let mut versions = versions_stmt
+        .query_map([id], |row| {
+            Ok(ArtifactVersion {
+                id: row.get(0)?,
+                number: row.get(1)?,
+                predecessor_id: row.get(2)?,
+                origin: json_column(row, 3)?,
+                primary: row.get(4)?,
+                starting_version_id: row.get(5)?,
+                restored_from_id: row.get(6)?,
+                note: row.get(7)?,
+                members: Vec::new(),
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    if versions.is_empty() {
+        return Ok(versions);
+    }
+    let by_version: std::collections::HashMap<String, usize> = versions
+        .iter()
+        .enumerate()
+        .map(|(index, version)| (version.id.clone(), index))
+        .collect();
+    let mut members_stmt = tx.prepare_cached(
+        "SELECT m.version_id, m.name, m.role, m.attachment_id, m.revision_id, m.payload_id,
+                m.filename, m.size_bytes, m.sha256
+         FROM artifact_members m
+         JOIN artifact_versions v ON v.id = m.version_id
+         WHERE v.artifact_id = ?1
+         ORDER BY m.version_id, m.position",
+    )?;
+    let mut rows = members_stmt.query([id])?;
+    while let Some(row) = rows.next()? {
+        let version_id: String = row.get(0)?;
+        if let Some(&index) = by_version.get(&version_id) {
+            versions[index].members.push(ArtifactMember {
+                name: row.get(1)?,
+                role: row.get(2)?,
+                file_id: row.get(3)?,
+                revision_id: row.get(4)?,
+                payload_id: row.get(5)?,
+                filename: row.get(6)?,
+                size_bytes: row.get(7)?,
+                sha256: row.get(8)?,
+            });
+        }
+    }
+    Ok(versions)
 }
 
 /// Remove a folder that a save published and never committed. The caller holds the upload

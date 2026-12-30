@@ -14,9 +14,28 @@ type Arrivals = {
 
 const NONE: Arrivals = { fresh: new Set(), drawn: new Set() };
 export const ArrivalsContext = createContext<Arrivals>(NONE);
-export const ChatPresentationVisible = createContext(true);
+export { ChatPresentationVisible } from "@/features/chats/chat-presentation-visible";
 
-type Known = { chatId: string; known: Set<string>; fresh: Set<string> };
+type Tracker = {
+  known: Set<string>;
+  fresh: Set<string>;
+  initialized: boolean;
+  lastKeys: readonly string[] | null;
+};
+
+const TRACKERS = new WeakMap<Arrivals, Tracker>();
+
+function createArrivals(): Arrivals {
+  const fresh = new Set<string>();
+  const arrivals: Arrivals = { fresh, drawn: new Set() };
+  TRACKERS.set(arrivals, {
+    known: new Set(),
+    fresh,
+    initialized: false,
+    lastKeys: null,
+  });
+  return arrivals;
+}
 
 /**
  * Keys the transcript has shown so far, told apart into history and arrivals.
@@ -28,26 +47,26 @@ export function useArrivals(
   keys: readonly string[],
   replaying: boolean,
 ): Arrivals {
-  const [state, setState] = useState<Known>(() => ({
-    chatId,
-    known: new Set(keys),
-    fresh: new Set(),
-  }));
-  const [drawn] = useState(() => new Set<string>());
-  let next = state;
-  if (state.chatId !== chatId) {
-    next = { chatId, known: new Set(keys), fresh: new Set() };
-  } else {
-    const added = keys.filter((key) => !state.known.has(key));
-    if (added.length > 0)
-      next = {
-        chatId,
-        known: new Set([...state.known, ...added]),
-        fresh: replaying ? state.fresh : new Set([...state.fresh, ...added]),
-      };
+  const arrivals = useMemo(() => {
+    void chatId;
+    return createArrivals();
+  }, [chatId]);
+  const tracker = TRACKERS.get(arrivals);
+  if (tracker && tracker.lastKeys !== keys) {
+    tracker.lastKeys = keys;
+    if (!tracker.initialized) {
+      for (const key of keys) tracker.known.add(key);
+      tracker.initialized = true;
+    } else {
+      for (const key of keys) {
+        if (!tracker.known.has(key)) {
+          tracker.known.add(key);
+          if (!replaying) tracker.fresh.add(key);
+        }
+      }
+    }
   }
-  if (next !== state) setState(next);
-  return useMemo(() => ({ fresh: next.fresh, drawn }), [next.fresh, drawn]);
+  return arrivals;
 }
 
 /** True once, on the mount of a key that has just arrived. */

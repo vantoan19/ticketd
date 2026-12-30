@@ -425,7 +425,9 @@ test("the Inbox keeps its selected entry across a visit to Files", async () => {
       request: "approval",
       title: "wants to run",
       command: "npm test",
-      options: [{ id: "allow", label: "Allow once" }],
+      options: [
+        { id: "allow", label: "Allow once", approval_scope: "allow_once" },
+      ],
       state: "pending",
       free_text: false,
     }),
@@ -1764,7 +1766,13 @@ test("minimizing an expanded Inbox Chat keeps it open and closing it clears the 
             request: "approval",
             title: "wants to run",
             command: "npm test",
-            options: [{ id: "allow", label: "Allow once" }],
+            options: [
+              {
+                id: "allow",
+                label: "Allow once",
+                approval_scope: "allow_once",
+              },
+            ],
             state: "pending",
             free_text: false,
           },
@@ -2066,7 +2074,13 @@ test("Back and Forward step through a ticket opened from an Inbox Chat", async (
             request: "approval",
             title: "wants to run",
             command: "npm test",
-            options: [{ id: "allow", label: "Allow once" }],
+            options: [
+              {
+                id: "allow",
+                label: "Allow once",
+                approval_scope: "allow_once",
+              },
+            ],
             state: "pending",
             free_text: false,
           },

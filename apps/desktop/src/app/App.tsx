@@ -1,17 +1,23 @@
+import { planningClient, todayClient } from "@/lib/api/today";
+import { TodayQueueHint } from "@/features/today/TodayQueueHint";
+import { describeFailure } from "@/lib/api/describe-failure";
+import {
+  TodayMenusContext,
+  TodayWorkNavigation,
+} from "@/features/today/today-context";
 import {
   ARTIFACTS_PLACE_KEY,
   freshArtifactsPlace,
 } from "@/features/artifacts/artifacts-place";
 import { SaveAsArtifactProvider } from "@/features/artifacts/SaveAsArtifactProvider";
 import { windowQuittingEvent } from "@/lib/api/window";
-import { ticketUnavailable } from "@/features/tickets/inboxModel";
+import { ticketUnavailable } from "@/features/tickets/ticket-availability";
 import type { ProjectSourceSetup } from "@/features/projects/ConnectProjectSource";
-import { ProjectRemoteNote } from "@/features/projects/ProjectRemoteNote";
+import { LazyProjectFormDialog as ProjectFormDialog } from "@/features/projects/LazyProjectFormDialog";
 import { requestInboxAction } from "@/features/tickets/inbox-commands";
 import type { TriageSelection } from "@/features/tickets/inbox-triage-context";
 import { InboxTriageProvider } from "@/features/tickets/InboxTriageProvider";
 import { requestTicketUpdate } from "@/features/tickets/activity-composer-request";
-import { FirstRunGuide } from "@/features/tickets/FirstRunGuide";
 import { workspaceClient, type WorkspaceInfo } from "@/lib/api/workspace";
 import {
   TicketCommandContext,
@@ -49,7 +55,7 @@ import {
 } from "@/features/attachments/files-place";
 import type { AttachmentCommands } from "@/features/attachments/AttachmentLibrary";
 import { useNoteLink } from "@/features/whiteboards/use-note-link";
-import { SCRATCHPAD_BOARD_ID, TRASH } from "@/features/whiteboards/api";
+import { SCRATCHPAD_BOARD_ID, TRASH } from "@/features/whiteboards/constants";
 import { sourceSettingsPageId } from "@/features/settings/sources/source-rows";
 import {
   initialSettingsPage,
@@ -58,12 +64,20 @@ import {
   type LegacySettingsPageId,
   type SettingsPageId,
   type SettingsSectionId,
-} from "@/features/settings/settings-sections";
+} from "@/features/settings/settings-routes";
 import { SettingsStateProvider } from "@/features/settings/settings-state";
-import { client, type ContextGraph as GraphData } from "@/lib/api/client";
+import {
+  client,
+  preloadClientLazy,
+  type ContextGraph as GraphData,
+} from "@/lib/api/client";
 import { countsClient, type SidebarCounts } from "@/lib/api/counts";
+import { useInboxAttention } from "@/features/tickets/use-inbox-attention";
+import { workingRows } from "@/features/today/today-working-model";
 import { InboxAttentionProvider } from "@/features/tickets/inbox-attention";
-import { CreateTicketDialog } from "@/features/tickets/CreateTicketDialog";
+import { LazyTicketPage } from "@/features/tickets/LazyTicketPage";
+import { LazyTicketDetails } from "@/features/tickets/LazyTicketDetails";
+import { LazySplitTicketWorkspace } from "@/features/tickets/LazySplitTicketWorkspace";
 import {
   setNewTicketHandler,
   type NewTicketSeed,
@@ -71,7 +85,10 @@ import {
 import { useTicketWorkspace } from "@/features/tickets/useTicketWorkspace";
 import { useQuickCaptureBridge } from "@/features/quick-capture/use-quick-capture-bridge";
 import { useBulkEdit } from "@/features/tickets/useBulkEdit";
-import { TicketWorkspaceView } from "@/features/tickets/TicketWorkspaceView";
+import {
+  LazyPlanWorkspaceShell,
+  TicketWorkspaceView,
+} from "@/features/tickets/TicketWorkspaceView";
 import {
   WorkspaceSidebar,
   type View,
@@ -116,7 +133,6 @@ import {
   StatusLineBoundary,
   StatusLineRegion,
 } from "@/components/ui/status-line";
-import { NewPlanDialog } from "@/features/plans/NewPlanDialog";
 import {
   useCallback,
   useEffect,
@@ -129,7 +145,12 @@ import {
 } from "react";
 import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import { matchesShortcut } from "@/lib/shortcuts";
-import { WorkspaceReads, useRead, useReplaced } from "@/lib/workspace-reads";
+import {
+  WorkspaceReads,
+  keepUnchanged,
+  useRead,
+  useReplaced,
+} from "@/lib/workspace-reads";
 import {
   WorkspaceFieldColumns,
   workspaceFieldColumnsRead,
@@ -138,12 +159,14 @@ import {
   WorkspaceStatusColumns,
   workspaceStatusColumnsRead,
 } from "@/features/tickets/workspace-statuses";
-import { useTicket, useTicketChanged } from "@/features/tickets/open-ticket";
+import { useTicketChanged } from "@/features/tickets/open-ticket/changed";
+import { useTicketRecord } from "@/features/tickets/open-ticket/use-ticket-record";
 import {
   openAgentPicker,
   ticketProperties,
+  useAgentPicking,
+  useNewAgentWanted,
 } from "@/features/tickets/agent-picking";
-import { AgentPickerHost } from "@/features/tickets/AgentPicker";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
   SourceActivityContext,
@@ -183,16 +206,17 @@ import {
   useWorkspaceState,
 } from "@/lib/workspace-state";
 import { ChatProvider } from "@/features/chats/ChatProvider";
+import { MainObjectTabsProvider } from "@/features/tabs/MainObjectTabsProvider";
+import { createRecordTabExtension } from "@/features/tabs/record-tab-extension";
+import { useRunningTerminalOwners } from "@/features/tabs/use-running-terminal-owners";
 import {
-  MainObjectTabsProvider,
-  createRecordTabExtension,
-  useRunningTerminalOwners,
   useMainObjectTabs,
   type MainObjectTabsExtensions,
-  type RecordTabTarget,
-} from "@/features/tabs";
-import { useNativeTabsShortcut } from "@/features/tabs/use-tabs-shortcuts";
-import { ChatPresentationVisible } from "@/features/chats/use-arrivals";
+} from "@/features/tabs/main-object-tabs-context";
+import type { RecordTabTarget } from "@/features/tabs/record-tab-navigation";
+import { useNativeTabsShortcut } from "@/features/tabs/native-tabs-shortcut";
+import { loadExtendedGlyphs } from "@/lib/desktop-glyph";
+import { ChatPresentationVisible } from "@/features/chats/chat-presentation-visible";
 import {
   agentRouteKey,
   agentRouteOf,
@@ -210,7 +234,7 @@ import {
   type WorkflowTab,
 } from "@/features/workflow/navigation";
 import { useAutomationNotifications } from "@/features/automations/useAutomationNotifications";
-import { useChatRequests } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/chat-contexts";
 import { lazyView, type PreloadableView } from "./lazy-view";
 import { usePreparedView } from "./use-prepared-view";
 
@@ -219,15 +243,41 @@ import { usePreparedView } from "./use-prepared-view";
 const CommandPalette = lazyView(() =>
   import("./CommandPalette").then((module) => module.CommandPalette),
 );
-const ContextGraph = lazyView(() =>
-  import("@/features/documents/ContextGraph").then(
-    (module) => module.ContextGraph,
+const LazyProjectRemoteNote = lazyView(() =>
+  import("@/features/projects/ProjectRemoteNote").then(
+    (module) => module.ProjectRemoteNote,
   ),
 );
-const WorkspaceGraph = lazyView(() =>
-  import("@/features/documents/WorkspaceGraph").then(
-    (module) => module.WorkspaceGraph,
+const LazyAgentPickerHost = lazyView(() =>
+  import("@/features/tickets/AgentPicker").then(
+    (module) => module.AgentPickerHost,
   ),
+);
+
+function DeferredAgentPickerHost({
+  newAgent,
+  refresh,
+}: {
+  newAgent: () => void;
+  refresh: () => Promise<void>;
+}) {
+  const picking = useAgentPicking();
+  const wanted = useNewAgentWanted();
+  const mounted = useVisited(picking !== null || wanted);
+  if (!mounted) return null;
+  return <LazyAgentPickerHost newAgent={newAgent} refresh={refresh} />;
+}
+const ContextGraph = lazyView(() =>
+  Promise.all([
+    import("@/features/documents/ContextGraph"),
+    preloadClientLazy(),
+  ]).then(([module]) => module.ContextGraph),
+);
+const WorkspaceGraph = lazyView(() =>
+  Promise.all([
+    import("@/features/documents/WorkspaceGraph"),
+    preloadClientLazy(),
+  ]).then(([module]) => module.WorkspaceGraph),
 );
 const Documents = lazyView(() =>
   import("@/features/documents/Documents").then((module) => module.Documents),
@@ -262,6 +312,9 @@ const renderChatTab: NonNullable<
       {...(owner.kind === "board" && { boardId: owner.id })}
     />
   ) : null;
+const Today = lazyView(() =>
+  import("@/features/today/Today").then((module) => module.Today),
+);
 const Inbox = lazyView(() =>
   import("@/features/tickets/Inbox").then((module) => module.Inbox),
 );
@@ -281,11 +334,6 @@ const PlanList = lazyView(() =>
 const Projects = lazyView(() =>
   import("@/features/projects/Projects").then((module) => module.Projects),
 );
-const ProjectFormDialog = lazyView(() =>
-  import("@/features/projects/ProjectFormDialog").then(
-    (module) => module.ProjectFormDialog,
-  ),
-);
 const ConnectProjectSource = lazyView(() =>
   import("@/features/projects/ConnectProjectSource").then(
     (module) => module.ConnectProjectSource,
@@ -304,24 +352,33 @@ const AutomationsView = lazyView(() =>
     (module) => module.AutomationsView,
   ),
 );
+const CreateTicketDialog = lazyView(() =>
+  import("@/features/tickets/CreateTicketDialog").then(
+    (module) => module.CreateTicketDialog,
+  ),
+);
+const NewPlanDialog = lazyView(() =>
+  import("@/features/plans/NewPlanDialog").then(
+    (module) => module.NewPlanDialog,
+  ),
+);
 const ChatsView = lazyView(() =>
   import("@/features/chats/ChatsView").then((module) => module.ChatsView),
 );
-const PREFETCHED = [
+const FirstRunGuide = lazyView(() =>
+  import("@/features/tickets/FirstRunGuide").then(
+    (module) => module.FirstRunGuide,
+  ),
+);
+const TIER1_PREFETCH: readonly PreloadableView[] = [
+  LazySplitTicketWorkspace,
+  LazyTicketDetails,
+  LazyTicketPage,
   CommandPalette,
-  Inbox,
-  Documents,
-  ArtifactsPage,
-  AttachmentLibrary,
-  PlanList,
-  Projects,
-  SettingsView,
-  SettingsNav,
-  ChatsView,
-  AgentsView,
-  AutomationsView,
-  ContextGraph,
+  CreateTicketDialog,
+  Today,
 ];
+const PREFETCH_GAP_MS = 150;
 
 function viewsForDestination(
   view: View,
@@ -344,7 +401,7 @@ function viewsForDestination(
       return [Projects];
     case "plans":
     case "archived-plans":
-      return [PlanList];
+      return [PlanList, LazyPlanWorkspaceShell];
     case "documents":
       return [Documents];
     case "chats":
@@ -355,6 +412,8 @@ function viewsForDestination(
       return [AutomationsView];
     case "workflow":
       return [WorkflowPage];
+    case "today":
+      return [Today];
     case "inbox":
       return [Inbox];
     case "tickets":
@@ -362,26 +421,43 @@ function viewsForDestination(
   }
 }
 
-/** Loads the likely next views and the editor once the first paint is done. */
+function preloadDestination(view: View, graphOrigin: string | null = null) {
+  for (const target of viewsForDestination(view, graphOrigin)) {
+    void target.preload({ speculative: true }).catch(() => {});
+  }
+}
+
+/** Staggers Tier-1 immediate-next views once the first paint is done. */
 function usePrefetch() {
   useEffect(() => {
-    const prefetch = () => {
-      for (const view of PREFETCHED)
-        void view.preload({ speculative: true }).catch(() => {});
-      // CodeMirror follows the editor: source mode is its less common path.
-      void import("@/features/markdown/MarkdownEditor")
-        .then((editor) =>
-          editor.LazySourceEditor.preload({ speculative: true }),
-        )
-        .catch(() => {});
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let idle: number | undefined;
+    const step = (index: number) => {
+      if (cancelled || index >= TIER1_PREFETCH.length) return;
+      void TIER1_PREFETCH[index]!.preload({ speculative: true })
+        .catch(() => {})
+        .finally(() => {
+          if (cancelled || index + 1 >= TIER1_PREFETCH.length) return;
+          timer = setTimeout(() => step(index + 1), PREFETCH_GAP_MS);
+        });
+    };
+    const start = () => {
+      void loadExtendedGlyphs();
+      step(0);
     };
     if ("requestIdleCallback" in window) {
-      const idle = requestIdleCallback(prefetch);
-      return () => cancelIdleCallback(idle);
+      idle = requestIdleCallback(start);
+    } else {
+      // WebKit has no idle callback.
+      timer = setTimeout(start, 500);
     }
-    // WebKit has no idle callback.
-    const timer = setTimeout(prefetch, 500);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      if (idle !== undefined && "cancelIdleCallback" in window)
+        cancelIdleCallback(idle);
+      if (timer !== undefined) clearTimeout(timer);
+    };
   }, []);
 }
 
@@ -487,6 +563,8 @@ function PagePalette({
 }
 
 function AppContent() {
+  const inboxAttention = useInboxAttention();
+  const [todayWork, setTodayWork] = useState<{ reference: string }>();
   const workspaceReplaced = useReplaced();
   const [chatWorkspace, setChatWorkspace] = useState(0);
   const pageZoom = usePageZoom();
@@ -545,6 +623,10 @@ function AppContent() {
   const [newChatRequest, setNewChatRequest] = useState(0);
   // Menus and popovers opened in the content panel stay inside it (P3).
   const [contentPanel, setContentPanel] = useState<HTMLElement | null>(null);
+  const contentPanelHost = useMemo(
+    () => ({ current: contentPanel }),
+    [contentPanel],
+  );
   const [settingsSection, setSettingsPage] =
     useState<SettingsPageId>("appearance");
   const [pluginFolderRevision, setPluginFolderRevision] = useState(0);
@@ -693,11 +775,11 @@ function AppContent() {
     // Agents in the sidebar is always the directory, as Projects is its list.
     nav.goTo(next, next === "agents" ? { key: "directory" } : {});
   };
-  const openAgents = (route: AgentRoute) => {
+  const openAgents = useSteady((route: AgentRoute) => {
     // The sidebar lists the Agents opened here most recently first.
     if ("agentId" in route && route.agentId) rememberOpened(route.agentId);
     nav.openRecord("agents", { key: agentRouteKey(route) });
-  };
+  });
   /** The status a Board column asked the workflow page to show open. */
   const [workflowStep, setWorkflowStep] = useState<{
     projectId: string;
@@ -786,7 +868,7 @@ function AppContent() {
       void countsClient
         .sidebar()
         .then((value) => {
-          if (active) setCounts(value);
+          if (active) setCounts((previous) => keepUnchanged(previous, value));
         })
         .catch(() => {});
     loadCounts.current();
@@ -916,6 +998,7 @@ function AppContent() {
   }, [workspaceProblem]);
   const workspace = useTicketWorkspace(nav.goTo, setCreating, {
     places: nav.places,
+    queueCounts: counts,
     active: shownView === "tickets",
     // Opening beside the Inbox Chat is a history step tied to that Chat;
     // triage list selection itself keeps Inbox as the place.
@@ -1008,7 +1091,12 @@ function AppContent() {
   // Whether the info has been read yet, whatever it said: until then nobody
   // knows if this Workspace is new.
   const [infoRead, setInfoRead] = useState(false);
+  const nonEmptyInfoGen = useRef<number | null>(null);
+  const hasTicketsCount = (counts?.total ?? 0) > 0;
   useEffect(() => {
+    if (nonEmptyInfoGen.current === recoveryGeneration && hasTicketsCount) {
+      return;
+    }
     let live = true;
     void workspaceClient
       .info()
@@ -1020,11 +1108,14 @@ function AppContent() {
       .then(
         (info) => {
           if (!live) return;
-          setWorkspaceInfo(info);
+          nonEmptyInfoGen.current =
+            info !== null && info.tickets > 0 ? recoveryGeneration : null;
+          setWorkspaceInfo((previous) => keepUnchanged(previous, info));
           setInfoRead(true);
         },
         () => {
           if (!live) return;
+          nonEmptyInfoGen.current = null;
           setWorkspaceInfo(null);
           setInfoRead(true);
         },
@@ -1032,7 +1123,7 @@ function AppContent() {
     return () => {
       live = false;
     };
-  }, [revision]);
+  }, [revision, hasTicketsCount, recoveryGeneration]);
   // Nothing but tickets could be missing: no other content, no failed read, no
   // filter that would hide one.
   const nothingElse =
@@ -1076,10 +1167,23 @@ function AppContent() {
       (firstCreated &&
         workspace.tickets.length === 0 &&
         !workspace.refreshFailed));
+  // Writes made outside a ticket's page (the palette, bulk edits) report to the
+  // Ticket reads, so the loaded List and an open ticket show them at once.
+  const reportChange = useTicketChanged();
   const createTicket = async (...args: Parameters<typeof create>) => {
     if (firstRun) setFirstCreated(true);
     try {
-      return await create(...args);
+      const reference = await create(...args);
+      if (createSeed?.todayRow) {
+        await todayClient.convert(
+          createSeed.todayRow,
+          reference,
+          `today:${args[7] ?? reference}`,
+        );
+        await reportChange();
+        setCreateSeed(null);
+      }
+      return reference;
     } catch (reason) {
       setFirstCreated(false);
       throw reason;
@@ -1103,6 +1207,29 @@ function AppContent() {
     workspaceInfo.documents === 0 &&
     workspaceInfo.projects === 0 &&
     workspaceInfo.active_plans === 0;
+  const [hintDay, setHintDay] = useState<string | null>(null);
+  const { startToday } = nav;
+  const settledLaunch = useRef(false);
+  useEffect(() => {
+    if (!infoRead || settledLaunch.current) return;
+    if (looksNew) {
+      settledLaunch.current = true;
+      return;
+    }
+    let current = true;
+    void planningClient.migrationHint().then(
+      (settings) => {
+        if (!current) return;
+        settledLaunch.current = true;
+        setHintDay(settings.migration_hint_day ?? null);
+        if (settings.start_on_today !== false) startToday();
+      },
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [infoRead, looksNew, startToday]);
   const firstRunScope =
     projects.length === 0 &&
     plans.length === 0 &&
@@ -1133,11 +1260,20 @@ function AppContent() {
         )));
   const hideForFirstRunPending = firstRunPending && !coldStartTicketSkeleton;
   const goTo = (target: GoTo) => {
-    if (target === "all" || target === "ready" || target === "trash") {
+    if (
+      target === "all" ||
+      target === "ready" ||
+      target === "progress" ||
+      target === "trash"
+    ) {
       scope(target);
       nav.goTo("tickets");
     } else openView(target);
   };
+  function showTodayWork(reference: string) {
+    setTodayWork({ reference });
+    openView("today");
+  }
   function actionReference() {
     const focused =
       document.activeElement instanceof Element
@@ -1168,12 +1304,48 @@ function AppContent() {
   function openTicketUpdate() {
     if (workspace.selected) requestTicketUpdate(workspace.selected);
   }
+  function addTicketToToday(reference: string) {
+    void todayClient
+      .list()
+      .then(
+        (list) => {
+          if (
+            workingRows(list, inboxAttention, [], Date.now()).some(
+              ({ tickets }) => tickets.has(reference),
+            )
+          ) {
+            showTodayWork(reference);
+            return;
+          }
+          return todayClient.write({
+            operation: "add",
+            target: { type: "record", kind: "ticket", id: reference },
+          });
+        },
+        () =>
+          todayClient.write({
+            operation: "add",
+            target: { type: "record", kind: "ticket", id: reference },
+          }),
+      )
+      .then(
+        () => reportChange(),
+        (reason: unknown) => {
+          const failure = describeFailure(reason, "add the ticket to Today");
+          workspace.setError(`${failure.title}. ${failure.sentence}`);
+        },
+      );
+  }
   useCommandKeys(
     () => openPalette(),
     goTo,
     (event) => {
       const reference = actionReference();
       if (!reference) return false;
+      if (matchesShortcut(event, "ticket-add-today") && !createDisabledReason) {
+        addTicketToToday(reference);
+        return true;
+      }
       const action = ticketCommandActions.find((action) =>
         matchesShortcut(event, action.shortcut),
       );
@@ -1230,9 +1402,6 @@ function AppContent() {
       });
     }
   };
-  // Writes made outside a ticket's page (the palette, bulk edits) report to the
-  // Ticket reads, so the loaded List and an open ticket show them at once.
-  const reportChange = useTicketChanged();
   const pendingSourceSetup =
     projectSource?.mode === "setup" ? projectSource : null;
   const scopedProject = projects.find((item) => item.id === navigation.project);
@@ -1256,6 +1425,9 @@ function AppContent() {
     },
     onOpenChats: () => {
       openView("chats");
+    },
+    onOpenInbox: () => {
+      openView("inbox");
     },
     onOpenSettings: (section) => {
       openView("settings");
@@ -1289,6 +1461,10 @@ function AppContent() {
     if (value) setCreateStatus(undefined);
     setCreating(value);
   }, []);
+  const sidebarAgentRoute = useMemo(
+    () => (view === "agents" ? agentRouteOf(nav.place.key) : null),
+    [view, nav.place.key],
+  );
   const openSourceSettings = useSteady((connection?: string) => {
     openView("settings");
     setSettingsSection(
@@ -1349,12 +1525,16 @@ function AppContent() {
       readSourceHealth,
     ],
   );
-  const sourceRevision = JSON.stringify(
-    sourceEntries.map(({ saved, integration_revision }) => [
-      saved?.id,
-      saved?.saved_at,
-      integration_revision,
-    ]),
+  const sourceRevision = useMemo(
+    () =>
+      JSON.stringify(
+        sourceEntries.map(({ saved, integration_revision }) => [
+          saved?.id,
+          saved?.saved_at,
+          integration_revision,
+        ]),
+      ),
+    [sourceEntries],
   );
   function finishProjectSourceSetup(connection: string) {
     if (!pendingSourceSetup) return;
@@ -1427,16 +1607,11 @@ function AppContent() {
     nav.goTo("automations");
   };
   const hasWorkspaceBand = Boolean(workspaceProblem || recoveryNotices);
+  const bandNavigationKey = `${shownView}\0${workspace.selected ?? ""}\0${settingsSection}\0${shownGraphOrigin ?? ""}\0${ticketsKey}`;
   const bandReserved = useBandContinuity(
     hasWorkspaceBand,
     contentPanel,
-    JSON.stringify([
-      shownView,
-      workspace.selected,
-      settingsSection,
-      shownGraphOrigin,
-      navigation,
-    ]),
+    bandNavigationKey,
   );
   const workspaceRetry = useRef<Promise<void> | null>(null);
   const retryWorkspace = () => {
@@ -1457,10 +1632,15 @@ function AppContent() {
       .catch(() => {});
     return attempt;
   };
-  const workspaceBand = workspaceProblem ? (
-    <WorkspaceBand onRetry={retryWorkspace} />
-  ) : (
-    recoveryNotices
+  const steadyRetryWorkspace = useSteady(retryWorkspace);
+  const workspaceBand = useMemo(
+    () =>
+      workspaceProblem ? (
+        <WorkspaceBand onRetry={steadyRetryWorkspace} />
+      ) : (
+        recoveryNotices
+      ),
+    [workspaceProblem, steadyRetryWorkspace, recoveryNotices],
   );
   const deferredWorkspaceLabel =
     !bandReserved && hasWorkspaceBand
@@ -1468,6 +1648,78 @@ function AppContent() {
         ? workspaceMessages[workspaceProblem.problem]
         : "Legacy drafts need review. Files stay protected."
       : null;
+  const steadyOpenNarrowPalette = useSteady((origin?: HTMLElement) =>
+    openPalette(null, origin),
+  );
+  const steadyReturnToGraph = useSteady(() =>
+    nav.showGraph(shownLocalGraphOrigin ?? WORKSPACE_GRAPH),
+  );
+  const steadyReturnBack = useSteady(() => nav.back());
+  const shellNotice = useMemo(
+    () =>
+      deferredWorkspaceLabel ? (
+        <WorkspaceNotice label={deferredWorkspaceLabel}>
+          {workspaceBand}
+        </WorkspaceNotice>
+      ) : null,
+    [deferredWorkspaceLabel, workspaceBand],
+  );
+  const narrowWaitingRuns = counts?.runs_needing_you ?? 0;
+  const narrowUnreadInbox = counts?.unread_inbox ?? 0;
+  const shellNav = useMemo(
+    () =>
+      isMobile && shownView !== "settings" ? (
+        <NarrowNav
+          onOpenPalette={steadyOpenNarrowPalette}
+          waitingRuns={narrowWaitingRuns}
+          unreadInbox={narrowUnreadInbox}
+        />
+      ) : (
+        false
+      ),
+    [
+      isMobile,
+      shownView,
+      steadyOpenNarrowPalette,
+      narrowWaitingRuns,
+      narrowUnreadInbox,
+    ],
+  );
+  const wayBackName = shownWayBack?.name;
+  const hasWayBack = Boolean(shownWayBack);
+  const shellCrumb = useMemo(
+    () =>
+      (shownWorkspaceGraphOpen || shownLocalGraphOrigin) &&
+      shownGraphOrigin === null ? (
+        <ReturnCrumb
+          origin={shownLocalGraphOrigin ? "Graph" : "Workspace graph"}
+          label={
+            shownLocalGraphOrigin ? "Back to graph" : "Back to workspace graph"
+          }
+          onReturn={steadyReturnToGraph}
+        />
+      ) : shownView === "tickets" && hasWayBack && wayBackName !== undefined ? (
+        // A jump or link replaced a place: the
+        // list header names it, and does what Back does.
+        <ReturnCrumb
+          origin={wayBackName}
+          separator={false}
+          onReturn={steadyReturnBack}
+        />
+      ) : (
+        false
+      ),
+    [
+      shownWorkspaceGraphOpen,
+      shownLocalGraphOrigin,
+      shownGraphOrigin,
+      steadyReturnToGraph,
+      shownView,
+      hasWayBack,
+      wayBackName,
+      steadyReturnBack,
+    ],
+  );
   const showWorkspaceNotice = () => {
     const triggers = [
       ...document.querySelectorAll<HTMLButtonElement>(
@@ -1486,15 +1738,17 @@ function AppContent() {
       ? inboxSelection.entry.reference
       : null;
   // Undefined until read, null once the Ticket is gone.
-  const inboxRecord = useTicket(inboxReference ?? null).value;
+  const inboxRecord = useTicketRecord(inboxReference ?? null).value;
   const inboxTicket = inboxRecord ?? undefined;
   // Read only while the palette is open: a closed one has no use for it.
   const paletteTicket =
-    useTicket(paletteOpen ? paletteReference : null).value ?? undefined;
+    useTicketRecord(paletteOpen ? paletteReference : null).value ?? undefined;
   // Hidden views mount on their first visit, then stay to keep their state.
   // Delay mounting until the destination's lazy view chunk is ready so the
   // pane never shows an empty suspense fallback.
   const paletteMounted = useVisited(paletteOpen);
+  const createTicketMounted = useVisited(creating || Boolean(createSeed));
+  const createPlanMounted = useVisited(creatingPlan);
   const projectsShown =
     shownView === "projects" || shownView === "archived-projects";
   const projectsMounted = useVisited(projectsShown);
@@ -1618,6 +1872,7 @@ function AppContent() {
         >
           <ShellNavigation
             pausePluginFolderRequests={pausePluginFolderRequests}
+            showTodayWork={showTodayWork}
             setup={{
               newTicket: (trigger) => {
                 createTriggerRef.current = trigger;
@@ -1759,9 +2014,7 @@ function AppContent() {
                                 >
                                   Skip to content
                                 </a>
-                                <StatusLineRegion
-                                  host={{ current: contentPanel }}
-                                >
+                                <StatusLineRegion host={contentPanelHost}>
                                   <UpdatePrompt
                                     // About already shows the update inline. While nothing
                                     // can be saved, the card waits for the Retry.
@@ -1792,12 +2045,16 @@ function AppContent() {
                                       );
                                     }}
                                   />
-                                  <NewPlanDialog
-                                    open={creatingPlan}
-                                    onOpenChange={setCreatingPlan}
-                                    refresh={refresh}
-                                    onCreated={(id) => scope("all", "all", id)}
-                                  />
+                                  {createPlanMounted && (
+                                    <NewPlanDialog
+                                      open={creatingPlan}
+                                      onOpenChange={setCreatingPlan}
+                                      refresh={refresh}
+                                      onCreated={(id) =>
+                                        scope("all", "all", id)
+                                      }
+                                    />
+                                  )}
                                   {paletteMounted && (
                                     <PagePalette
                                       pageZoom={pageZoom}
@@ -2000,6 +2257,7 @@ function AppContent() {
                                       resolveReturnFocus={resolvePaletteFocus}
                                       onOpenChange={setPaletteOpen}
                                       go={goTo}
+                                      addTicketToToday={addTicketToToday}
                                       openAgent={(agentId) =>
                                         openAgents({ page: "home", agentId })
                                       }
@@ -2049,7 +2307,7 @@ function AppContent() {
                                       }}
                                     />
                                   )}
-                                  <AgentPickerHost
+                                  <DeferredAgentPickerHost
                                     newAgent={() => openAgents({ page: "new" })}
                                     refresh={reportChange}
                                   />
@@ -2089,6 +2347,7 @@ function AppContent() {
                                   ) : (
                                     <WorkspaceSidebar
                                       onOpenPalette={openPaletteFrom}
+                                      onPreloadView={preloadDestination}
                                       createDisabledReason={
                                         createDisabledReason
                                       }
@@ -2103,11 +2362,7 @@ function AppContent() {
                                           ? nav.place.key
                                           : null
                                       }
-                                      agentRoute={
-                                        view === "agents"
-                                          ? agentRouteOf(nav.place.key)
-                                          : null
-                                      }
+                                      agentRoute={sidebarAgentRoute}
                                       onOpenAgents={openAgents}
                                       workspaceGraphOpen={
                                         graphOrigin === WORKSPACE_GRAPH
@@ -2146,66 +2401,9 @@ function AppContent() {
                                       {/* Views without a pane of their own post here. */}
                                       <StatusLineRegion>
                                         <ShellSlotProvider
-                                          notice={
-                                            deferredWorkspaceLabel ? (
-                                              <WorkspaceNotice
-                                                label={deferredWorkspaceLabel}
-                                              >
-                                                {workspaceBand}
-                                              </WorkspaceNotice>
-                                            ) : null
-                                          }
-                                          nav={
-                                            isMobile &&
-                                            shownView !== "settings" && (
-                                              <NarrowNav
-                                                onOpenPalette={(origin) =>
-                                                  openPalette(null, origin)
-                                                }
-                                                waitingRuns={
-                                                  counts?.runs_needing_you ?? 0
-                                                }
-                                                unreadInbox={
-                                                  counts?.unread_inbox ?? 0
-                                                }
-                                              />
-                                            )
-                                          }
-                                          crumb={
-                                            (shownWorkspaceGraphOpen ||
-                                              shownLocalGraphOrigin) &&
-                                            shownGraphOrigin === null ? (
-                                              <ReturnCrumb
-                                                origin={
-                                                  shownLocalGraphOrigin
-                                                    ? "Graph"
-                                                    : "Workspace graph"
-                                                }
-                                                label={
-                                                  shownLocalGraphOrigin
-                                                    ? "Back to graph"
-                                                    : "Back to workspace graph"
-                                                }
-                                                onReturn={() =>
-                                                  nav.showGraph(
-                                                    shownLocalGraphOrigin ??
-                                                      WORKSPACE_GRAPH,
-                                                  )
-                                                }
-                                              />
-                                            ) : (
-                                              shownView === "tickets" &&
-                                              shownWayBack && (
-                                                // A jump or link replaced a place: the
-                                                // list header names it, and does what Back does.
-                                                <ReturnCrumb
-                                                  origin={shownWayBack.name}
-                                                  separator={false}
-                                                  onReturn={nav.back}
-                                                />
-                                              )
-                                            )
-                                          }
+                                          notice={shellNotice}
+                                          nav={shellNav}
+                                          crumb={shellCrumb}
                                         >
                                           {error && (
                                             // A local preference could not be saved: a failure
@@ -2218,26 +2416,28 @@ function AppContent() {
                                               }
                                             />
                                           )}
-                                          <CreateTicketDialog
-                                            key={`new-ticket:${recoveryGeneration}`}
-                                            open={creating}
-                                            onOpenChange={(next) => {
-                                              // The passage is consumed by the draft once.
-                                              if (!next) setCreateSeed(null);
-                                              setCreating(next);
-                                            }}
-                                            triggerRef={createTriggerRef}
-                                            navigation={navigation}
-                                            {...(createStatus && {
-                                              initialStatus: createStatus,
-                                            })}
-                                            {...(createSeed && {
-                                              seed: createSeed,
-                                            })}
-                                            projects={projects}
-                                            plans={plans}
-                                            create={createTicket}
-                                          />
+                                          {createTicketMounted && (
+                                            <CreateTicketDialog
+                                              key={`new-ticket:${recoveryGeneration}`}
+                                              open={creating}
+                                              onOpenChange={(next) => {
+                                                // The passage is consumed by the draft once.
+                                                if (!next) setCreateSeed(null);
+                                                setCreating(next);
+                                              }}
+                                              triggerRef={createTriggerRef}
+                                              navigation={navigation}
+                                              {...(createStatus && {
+                                                initialStatus: createStatus,
+                                              })}
+                                              {...(createSeed && {
+                                                seed: createSeed,
+                                              })}
+                                              projects={projects}
+                                              plans={plans}
+                                              create={createTicket}
+                                            />
+                                          )}
                                           {projectSource?.mode === "review" && (
                                             <ConnectProjectSource
                                               projectId={
@@ -2875,6 +3075,97 @@ function AppContent() {
                                                 </ChatFeatureWhileShown>
                                               </div>
                                             )}
+                                            {shownView === "today" &&
+                                              shownGraphOrigin === null &&
+                                              !hideForFirstRunPending && (
+                                                <Today
+                                                  onNewAgent={() =>
+                                                    openAgents({
+                                                      page: "new",
+                                                      planning: true,
+                                                    })
+                                                  }
+                                                  migrationHint={(day) =>
+                                                    hintDay === day && (
+                                                      <TodayQueueHint
+                                                        onDismiss={() =>
+                                                          setHintDay(null)
+                                                        }
+                                                        onShow={() =>
+                                                          goTo("all")
+                                                        }
+                                                      />
+                                                    )
+                                                  }
+                                                  focusWork={todayWork}
+                                                  projects={projects}
+                                                  plans={plans}
+                                                  onOpenRecord={({
+                                                    kind,
+                                                    id,
+                                                  }) => {
+                                                    switch (kind) {
+                                                      case "ticket":
+                                                        nav.openRecord(
+                                                          "tickets",
+                                                          {
+                                                            key: ticketsKey,
+                                                            record: id,
+                                                          },
+                                                        );
+                                                        break;
+                                                      case "plan":
+                                                        scope("all", "all", id);
+                                                        break;
+                                                      case "chat":
+                                                        nav.openRecord(
+                                                          "chats",
+                                                          {
+                                                            key: id,
+                                                            record: null,
+                                                          },
+                                                        );
+                                                        chat.requestChat({
+                                                          kind: "open",
+                                                          chatId: id,
+                                                          retention: "active",
+                                                        });
+                                                        break;
+                                                      case "document":
+                                                        setDocumentTarget({
+                                                          id,
+                                                          key: ++documentTargetKey.current,
+                                                        });
+                                                        nav.openRecord(
+                                                          "documents",
+                                                          { record: id },
+                                                        );
+                                                        break;
+                                                      case "artifact":
+                                                        nav.openRecord(
+                                                          "artifacts",
+                                                          { record: id },
+                                                        );
+                                                        break;
+                                                      case "whiteboard":
+                                                        nav.openRecord(
+                                                          "whiteboards",
+                                                          { record: id },
+                                                        );
+                                                        break;
+                                                    }
+                                                  }}
+                                                  disabledReason={
+                                                    createDisabledReason
+                                                  }
+                                                  onOpenTicket={(reference) =>
+                                                    nav.openRecord("tickets", {
+                                                      key: ticketsKey,
+                                                      record: reference,
+                                                    })
+                                                  }
+                                                />
+                                              )}
                                             {shownView === "agents" && (
                                               <div
                                                 className="context-view-wrapper"
@@ -2893,6 +3184,29 @@ function AppContent() {
                                                       preparedPlace.key,
                                                     )}
                                                     onRoute={openAgents}
+                                                    onPlanningAgent={async (
+                                                      agent,
+                                                    ) => {
+                                                      const settings =
+                                                        await planningClient.settings();
+                                                      const harness =
+                                                        agent.runs_with.harness;
+                                                      await planningClient.settings(
+                                                        {
+                                                          ...settings,
+                                                          helper: {
+                                                            kind: "agent",
+                                                            id: agent.id,
+                                                          },
+                                                          fallback_app: harness,
+                                                          weekday:
+                                                            settings.weekday &&
+                                                            harness !==
+                                                              "antigravity",
+                                                        },
+                                                      );
+                                                      openView("today");
+                                                    }}
                                                     onOpenChats={() =>
                                                       openView("chats")
                                                     }
@@ -3040,8 +3354,9 @@ function AppContent() {
                                                             : undefined
                                                         }
                                                         projectNotice={
-                                                          !scopedProject?.archived && (
-                                                            <ProjectRemoteNote
+                                                          scopedProject &&
+                                                          !scopedProject.archived ? (
+                                                            <LazyProjectRemoteNote
                                                               project={
                                                                 scopedProject
                                                               }
@@ -3055,7 +3370,7 @@ function AppContent() {
                                                                 void reportChange()
                                                               }
                                                             />
-                                                          )
+                                                          ) : null
                                                         }
                                                         hidden={
                                                           ((firstRun ||
@@ -3229,12 +3544,14 @@ function PageNavigation({
 
 /** The shell's two ways out of a view: a context graph, and one Settings page. */
 function ShellNavigation({
+  showTodayWork,
   graph,
   settings,
   setup,
   pausePluginFolderRequests,
   children,
 }: {
+  showTodayWork: (reference: string) => void;
   graph: NonNullable<ContextType<typeof ContextGraphNavigation>>;
   settings: NavigateSettings;
   /** What Set up ticketd starts outside Settings. */
@@ -3253,9 +3570,13 @@ function ShellNavigation({
     <SteadyProvider context={SettingsNavigation} value={settings}>
       <SetupActionsContext.Provider value={actions}>
         <SteadyProvider context={ContextGraphNavigation} value={graph}>
-          <PausePluginFolderRequests value={pausePluginFolderRequests}>
-            {children}
-          </PausePluginFolderRequests>
+          <TodayMenusContext.Provider value={!newTicketDisabledReason}>
+            <SteadyProvider context={TodayWorkNavigation} value={showTodayWork}>
+              <PausePluginFolderRequests value={pausePluginFolderRequests}>
+                {children}
+              </PausePluginFolderRequests>
+            </SteadyProvider>
+          </TodayMenusContext.Provider>
         </SteadyProvider>
       </SetupActionsContext.Provider>
     </SteadyProvider>

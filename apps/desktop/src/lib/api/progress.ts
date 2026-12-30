@@ -1,20 +1,17 @@
 import { recordOriginSchema } from "@/lib/api/provenance";
 import { invoke } from "@/lib/api/bridge-failure";
-import { lazySchema } from "@/lib/api/lazy-schema";
-import { z } from "zod";
+import { g, type Infer } from "@/lib/wire-guard";
 
-export const latestUpdateSchema = lazySchema(() =>
-  z.object({
-    activity_id: z.string(),
-    brief: z.object({ text: z.string(), truncated: z.boolean() }),
-    reported_at: z.string(),
-    updated_at: z.string(),
-    editing_agent: z.string().nullable(),
-    origin: recordOriginSchema.nullish(),
-    supporting_document_id: z.string().nullable(),
-  }),
-);
-export type LatestUpdate = z.infer<typeof latestUpdateSchema>;
+export const latestUpdateSchema = g.object({
+  activity_id: g.string(),
+  brief: g.object({ text: g.string(), truncated: g.boolean() }),
+  reported_at: g.string(),
+  updated_at: g.string(),
+  editing_agent: g.string().nullable(),
+  origin: recordOriginSchema.nullish(),
+  supporting_document_id: g.string().nullable(),
+});
+export type LatestUpdate = Infer<typeof latestUpdateSchema>;
 export async function latestUpdate(
   reference: string,
 ): Promise<LatestUpdate | null> {

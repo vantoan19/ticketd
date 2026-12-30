@@ -26,14 +26,8 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { FIELD_ICONS, optionPill } from "./field-look";
-import {
-  fieldWords,
-  formatDay,
-  formatNumber,
-  parseDay,
-  parseNumber,
-  withScheme,
-} from "./fields";
+import { fieldWords, formatDay, formatNumber, withScheme } from "./fields";
+import { parseDay, parseNumber } from "./fields-editor";
 import { MonthGrid } from "./MonthGrid";
 import { RailRow } from "./RailSection";
 import { TagChoiceIcon } from "./TagChoiceIcon";

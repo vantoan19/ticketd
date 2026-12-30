@@ -19,6 +19,7 @@ import { LinkPicker } from "@/features/chats/LinkPicker";
 import {
   chatState,
   createMockChatClient,
+  type MockChat,
   type MockChatClient,
 } from "@/features/chats/mock-client";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -100,7 +101,7 @@ test("the Chat Link picker offers no archived Project and tells how to reactivat
   expect(onPick).not.toHaveBeenCalled();
 });
 
-const waitingChat = () => ({
+const waitingChat = (): MockChat => ({
   chat: chatState({ id: "c1", title: "Limiter", activity: "waiting" }),
   items: [
     {
@@ -110,7 +111,9 @@ const waitingChat = () => ({
       request: "approval" as const,
       title: "Codex wants to run",
       subject: "npm test",
-      options: [{ id: "once", label: "Allow once" }],
+      options: [
+        { id: "once", label: "Allow once", approval_scope: "allow_once" },
+      ],
       free_text: false,
       state: "pending" as const,
     },
@@ -334,7 +337,7 @@ test("S2: desktop Chat moves LinkedRecords into right-anchored .header-context-g
   expect(removeLink).toHaveBeenCalledWith("c1", { kind: "ticket", id: "t2" });
 });
 
-test("T-UB711: LinkedRecords compact strip renders only when pane width <= 560px and hides on desktop", async () => {
+test("the header ticket and linked records in Details stay available when resizing a Chat", async () => {
   const client = createMockChatClient({
     chats: [
       {
@@ -374,41 +377,54 @@ test("T-UB711: LinkedRecords compact strip renders only when pane width <= 560px
   );
 
   fireEvent.click(await screen.findByRole("button", { name: /^Narrow links/ }));
-  const heading = await screen.findByRole("heading", { name: "Narrow links" });
-  const pane = heading.closest("section") as HTMLElement;
+  const pane = await screen.findByRole("region", { name: "Narrow links" });
   const layout = pane.closest(".chat-layout") as HTMLElement;
-  expect(pane.querySelector(".chat-linked")).toBeNull();
+  const chat = within(pane);
+  const first =
+    "Open T-UB692 Very long ticket title that should truncate without colliding";
+  const second = "Open T-UB697 Second linked ticket";
 
   resize(layout, 480);
-  const strip = within(pane).getByRole("group", { name: "Linked records" });
+  const headerTicket = chat.getByRole("button", {
+    name: first,
+    pressed: false,
+    description: "In progress · 1 more in Details",
+  });
+  expect(headerTicket.textContent).toBe("T-UB692+1");
+  expect(chat.queryByRole("group", { name: "Linked records" })).toBeNull();
+  const toggle = chat.getByRole("button", { name: /^Details/ });
+  fireEvent.click(toggle);
+  const popover = await screen.findByRole("dialog", { name: "Details" });
+  const context = within(popover).getByRole("button", { name: "Context" });
+  if (context.getAttribute("aria-expanded") !== "true")
+    fireEvent.click(context);
   expect(
-    within(strip).getByRole("button", { name: /Open T-UB692/ }),
+    within(popover).getByRole("button", {
+      name: /^web-app, Local, copy path$/,
+    }),
   ).toBeTruthy();
-  expect(pane.querySelector("[data-header-context]")).toBeNull();
-  fireEvent.click(
-    within(strip).getByRole("button", { name: "1 more linked record" }),
-  );
-  const popover = await screen.findByRole("dialog", { name: "Chat context" });
-  expect(
-    within(popover).getByRole("region", { name: "Folder" }).textContent,
-  ).toContain("web-app");
   const linked = within(popover).getByRole("group", { name: "Linked records" });
-  expect(
-    within(linked).getByRole("button", { name: /Open T-UB697/ }),
-  ).toBeTruthy();
+  expect(within(linked).getByRole("button", { name: first })).toBeTruthy();
+  expect(within(linked).getByRole("button", { name: second })).toBeTruthy();
   fireEvent.keyDown(popover, { key: "Escape" });
 
   resize(layout, 740);
-  expect(pane.querySelector(".chat-linked")).toBeNull();
-  expect(pane.querySelector("[data-header-context]")).toBeNull();
-  fireEvent.click(within(pane).getByRole("button", { name: /^Details/ }));
+  expect(chat.queryByRole("group", { name: "Linked records" })).toBeNull();
+  expect(chat.getByRole("button", { name: first, pressed: false })).toBe(
+    headerTicket,
+  );
+  fireEvent.click(toggle);
   const details = await screen.findByRole("complementary", {
     name: "Chat details",
   });
+  const desktopLinks = within(details).getByRole("group", {
+    name: "Linked records",
+  });
   expect(
-    within(details).getByRole("button", {
-      name: /Open T-UB692/,
-    }),
+    within(desktopLinks).getByRole("button", { name: first }),
+  ).toBeTruthy();
+  expect(
+    within(desktopLinks).getByRole("button", { name: second }),
   ).toBeTruthy();
 });
 

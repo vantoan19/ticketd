@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -12,10 +12,17 @@ import { FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader } from "@/components/ui/list-header";
 import { Tooltip } from "@/components/ui/tooltip";
-import type { ArtifactLibraryAttempt } from "@/lib/api/artifact-attempts";
-import { artifactTypes, type ArtifactLibraryView } from "@/lib/api/artifacts";
+import type {
+  ArtifactAttempt,
+  ArtifactLibraryAttempt,
+} from "@/lib/api/artifact-attempts";
+import {
+  artifactTypes,
+  type ArtifactLibraryEntry,
+  type ArtifactLibraryView,
+} from "@/lib/api/artifacts";
 import { compactAgo, startOfLocalDay } from "@/lib/format";
-import { useNow } from "@/lib/use-now";
+import { useNowSelector } from "@/lib/use-now";
 import { useRead, type PagedState } from "@/lib/workspace-reads";
 import {
   artifactFilterValuesRead,
@@ -76,6 +83,102 @@ function Choice({
 /** A cut name shows in full when its row has the keyboard, too. */
 const rowOf = (name: HTMLElement) => name.closest("button");
 
+const EMPTY_ENTRIES: ArtifactLibraryEntry[] = [];
+
+function ArtifactAge({ changedAt }: { changedAt: string }) {
+  const age = useNowSelector((now) => compactAgo(changedAt, now) ?? "");
+  return <span className="artifact-entry-age">{age}</span>;
+}
+
+function ArtifactAgeInline({ changedAt }: { changedAt: string }) {
+  return useNowSelector((now) => compactAgo(changedAt, now) ?? "");
+}
+
+function LibraryAttemptAge({ attempt }: { attempt: ArtifactAttempt }) {
+  const age = useNowSelector((now) =>
+    attempt.state === "writing"
+      ? ""
+      : (compactAgo(attempt.last_activity_at, now) ?? ""),
+  );
+  return attempt.state === "writing" ? (
+    <AttemptAge attempt={attempt} now={0} />
+  ) : (
+    <span className="artifact-entry-age">{age}</span>
+  );
+}
+
+const ArtifactLibraryRow = memo(function ArtifactLibraryRow({
+  entry,
+  attempt,
+  gallery,
+  tabStop,
+  open,
+  onOpen,
+  onOpenAttempt,
+}: {
+  entry: ArtifactLibraryEntry | null;
+  attempt: ArtifactAttempt | null;
+  gallery: boolean;
+  tabStop: boolean;
+  open: boolean;
+  onOpen: (id: string) => void;
+  onOpenAttempt: (id: string) => void;
+}) {
+  const type = entry?.artifact_type ?? attempt!.artifact_type;
+  const title = entry?.title ?? attempt!.title;
+  return (
+    <button
+      type="button"
+      className="artifact-entry"
+      tabIndex={tabStop ? 0 : -1}
+      aria-current={open ? "true" : undefined}
+      onClick={() => (entry ? onOpen(entry.id) : onOpenAttempt(attempt!.id))}
+    >
+      <ArtifactThumb
+        type={type}
+        thumbnail={entry?.thumbnail ?? null}
+        primary={entry?.primary_filename}
+        deck={
+          entry
+            ? {
+                artifactId: entry.id,
+                versionId: entry.current_version_id,
+                member: entry.primary,
+              }
+            : undefined
+        }
+      />
+      <span className="artifact-entry-text">
+        <span className="artifact-entry-head">
+          <Tooltip overflowOnly content={title} focusTarget={rowOf}>
+            <span className="artifact-entry-title">{title}</span>
+          </Tooltip>
+          {entry?.favorite && (
+            <DesktopIcon name="Star" size={12} label="Favorite" />
+          )}
+          {attempt ? (
+            <LibraryAttemptAge attempt={attempt} />
+          ) : entry ? (
+            <ArtifactAge changedAt={entry.changed_at} />
+          ) : null}
+        </span>
+        {attempt ? (
+          <AttemptLine attempt={attempt} current={entry?.number ?? null} />
+        ) : (
+          <span className="artifact-entry-meta">
+            {kindLabel(type, entry!.primary_filename)} · v{entry!.number} ·{" "}
+            {gallery ? (
+              <ArtifactAgeInline changedAt={entry!.changed_at} />
+            ) : (
+              (entry!.plans[0]?.name ?? entry!.author ?? "You")
+            )}
+          </span>
+        )}
+      </span>
+    </button>
+  );
+});
+
 export function ArtifactLibrary({
   list,
   attempts,
@@ -107,20 +210,29 @@ export function ArtifactLibrary({
   onAdd: () => void;
   onOpen: (id: string) => void;
 }) {
-  const now = useNow();
+  const today = useNowSelector((now) => startOfLocalDay(new Date(now)));
   const [filtering, setFiltering] = useState(false);
-  const entries = list.value?.entries ?? [];
+  const entries = list.value?.entries ?? EMPTY_ENTRIES;
   const created = attempts.filter((each) => !each.entry).length;
   const total = (list.value?.total ?? 0) + created;
-  const grouped = librarySections({
-    entries,
-    attempts,
-    byProject,
-    total,
-    more: Boolean(list.more),
-    now,
-  });
-  const rows = grouped.flatMap((section) => section.rows);
+  const { more, showMore, loadingMore } = list;
+  const hasMore = Boolean(more);
+  const grouped = useMemo(
+    () =>
+      librarySections({
+        entries,
+        attempts,
+        byProject,
+        total,
+        more: hasMore,
+        now: today,
+      }),
+    [entries, attempts, byProject, total, hasMore, today],
+  );
+  const rows = useMemo(
+    () => grouped.flatMap((section) => section.rows),
+    [grouped],
+  );
   const filtered =
     filters.types.length > 0 ||
     filters.tags.length > 0 ||
@@ -129,7 +241,6 @@ export function ArtifactLibrary({
     filters.plan_id !== null ||
     filters.changed_since !== null ||
     filters.changed_until !== null;
-  const { more, showMore, loadingMore } = list;
   const sentinel = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const element = sentinel.current;
@@ -153,7 +264,6 @@ export function ArtifactLibrary({
     ),
   ];
   const tags = values?.tags ?? [];
-  const today = startOfLocalDay(new Date(now));
   const updated =
     filters.changed_since === null
       ? filters.changed_until === null
@@ -398,69 +508,20 @@ export function ArtifactLibrary({
               )}
             </h2>
             {rows.map(({ key, entry, attempt }) => {
-              const type = entry?.artifact_type ?? attempt!.artifact_type;
-              const age = entry
-                ? (compactAgo(entry.changed_at, now) ?? "")
-                : "";
-              const title = entry?.title ?? attempt!.title;
               const open = !entry
                 ? selectedAttempt === attempt!.id
                 : !selectedAttempt && entry.id === selected;
               return (
-                <button
+                <ArtifactLibraryRow
                   key={key}
-                  type="button"
-                  className="artifact-entry"
-                  tabIndex={key === current ? 0 : -1}
-                  aria-current={open ? "true" : undefined}
-                  onClick={() =>
-                    entry ? onOpen(entry.id) : onOpenAttempt(attempt!.id)
-                  }
-                >
-                  <ArtifactThumb
-                    type={type}
-                    thumbnail={entry?.thumbnail ?? null}
-                    primary={entry?.primary_filename}
-                    deck={
-                      entry
-                        ? {
-                            artifactId: entry.id,
-                            versionId: entry.current_version_id,
-                            member: entry.primary,
-                          }
-                        : undefined
-                    }
-                  />
-                  <span className="artifact-entry-text">
-                    <span className="artifact-entry-head">
-                      <Tooltip overflowOnly content={title} focusTarget={rowOf}>
-                        <span className="artifact-entry-title">{title}</span>
-                      </Tooltip>
-                      {entry?.favorite && (
-                        <DesktopIcon name="Star" size={12} label="Favorite" />
-                      )}
-                      {attempt ? (
-                        <AttemptAge attempt={attempt} now={now} />
-                      ) : (
-                        <span className="artifact-entry-age">{age}</span>
-                      )}
-                    </span>
-                    {attempt ? (
-                      <AttemptLine
-                        attempt={attempt}
-                        current={entry?.number ?? null}
-                      />
-                    ) : (
-                      <span className="artifact-entry-meta">
-                        {kindLabel(type, entry!.primary_filename)} · v
-                        {entry!.number} ·{" "}
-                        {gallery
-                          ? age
-                          : (entry!.plans[0]?.name ?? entry!.author ?? "You")}
-                      </span>
-                    )}
-                  </span>
-                </button>
+                  entry={entry}
+                  attempt={attempt}
+                  gallery={gallery}
+                  tabStop={key === current}
+                  open={open}
+                  onOpen={onOpen}
+                  onOpenAttempt={onOpenAttempt}
+                />
               );
             })}
           </div>

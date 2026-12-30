@@ -10,6 +10,7 @@ test("the pages are the decided ones, each with a job line of its own", () => {
   expect(SETTINGS_SECTIONS.map(({ id }) => id)).toEqual([
     "setup",
     "appearance",
+    "today",
     "attention",
     "terminal",
     "browser",

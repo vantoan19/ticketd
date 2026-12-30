@@ -1,8 +1,7 @@
 import { Channel } from "@tauri-apps/api/core";
 import { createContext, useContext } from "react";
-import { z } from "zod";
 import { invoke } from "@/lib/api/bridge-failure";
-import { lazySchema } from "@/lib/api/lazy-schema";
+import { g } from "@/lib/wire-guard";
 import type { ValidatedWire } from "@/lib/api/validated-wire";
 import type { MainObjectOwner as WireMainObjectOwner } from "@/lib/api/bindings/MainObjectOwner";
 import type { ResolvedTerminalFolder as WireResolvedTerminalFolder } from "@/lib/api/bindings/ResolvedTerminalFolder";
@@ -13,101 +12,85 @@ import type { TerminalSettings as WireTerminalSettings } from "@/lib/api/binding
 import type { TerminalStatus as WireTerminalStatus } from "@/lib/api/bindings/TerminalStatus";
 import type { TerminalStreamEvent as WireTerminalStreamEvent } from "@/lib/api/bindings/TerminalStreamEvent";
 
-const mainObjectOwnerSchema = lazySchema(() =>
-  z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("chat"), id: z.string() }),
-    z.object({ kind: z.literal("ticket"), id: z.string() }),
-    z.object({ kind: z.literal("plan"), id: z.string() }),
-    z.object({ kind: z.literal("board"), id: z.string() }),
-  ]),
-);
+const mainObjectOwnerSchema = g.discriminatedUnion("kind", [
+  g.object({ kind: g.literal("chat"), id: g.string() }),
+  g.object({ kind: g.literal("ticket"), id: g.string() }),
+  g.object({ kind: g.literal("plan"), id: g.string() }),
+  g.object({ kind: g.literal("board"), id: g.string() }),
+]);
 
-const terminalFolderSourceSchema = lazySchema(() =>
-  z.enum([
-    "override",
-    "chat",
-    "ticket_project",
-    "plan_project",
-    "default_setting",
-    "home",
-  ]),
-);
+const terminalFolderSourceSchema = g.enum([
+  "override",
+  "chat",
+  "ticket_project",
+  "plan_project",
+  "default_setting",
+  "home",
+]);
 
-const resolvedTerminalFolderSchema = lazySchema(() =>
-  z.object({
-    folder: z.string(),
-    source: terminalFolderSourceSchema,
+const resolvedTerminalFolderSchema = g.object({
+  folder: g.string(),
+  source: terminalFolderSourceSchema,
+});
+
+const terminalStatusSchema = g.discriminatedUnion("kind", [
+  g.object({ kind: g.literal("running") }),
+  g.object({ kind: g.literal("exited"), code: g.number().int() }),
+]);
+
+const terminalInfoSchema = g.object({
+  id: g.string(),
+  owner: mainObjectOwnerSchema,
+  folder: g.string(),
+  shell_name: g.string(),
+  title: g.string(),
+  status: terminalStatusSchema,
+  hidden_from_agents: g.boolean(),
+  order: g.number().int().nonnegative(),
+});
+
+const terminalInfoListSchema = g.array(terminalInfoSchema);
+
+const terminalOutputPageSchema = g.object({
+  terminal_id: g.string(),
+  lines: g.array(g.string()),
+  offset: g.number().int().nonnegative(),
+  next_offset: g.number().int().nonnegative(),
+  total_lines: g.number().int().nonnegative(),
+  truncated: g.boolean(),
+  has_more: g.boolean(),
+  status: terminalStatusSchema,
+});
+
+const terminalSettingsSchema = g.object({
+  default_folder: g.string().nullable(),
+});
+
+const terminalStreamEventSchema = g.discriminatedUnion("kind", [
+  g.object({
+    kind: g.literal("output"),
+    id: g.string(),
+    data_base64: g.string(),
   }),
-);
-
-const terminalStatusSchema = lazySchema(() =>
-  z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("running") }),
-    z.object({ kind: z.literal("exited"), code: z.number().int() }),
-  ]),
-);
-
-const terminalInfoSchema = lazySchema(() =>
-  z.object({
-    id: z.string(),
-    owner: mainObjectOwnerSchema,
-    folder: z.string(),
-    shell_name: z.string(),
-    title: z.string(),
+  g.object({
+    kind: g.literal("title"),
+    id: g.string(),
+    title: g.string(),
+  }),
+  g.object({
+    kind: g.literal("status"),
+    id: g.string(),
     status: terminalStatusSchema,
-    hidden_from_agents: z.boolean(),
-    order: z.number().int().nonnegative(),
   }),
-);
-
-const terminalInfoListSchema = lazySchema(() => z.array(terminalInfoSchema));
-
-const terminalOutputPageSchema = lazySchema(() =>
-  z.object({
-    terminal_id: z.string(),
-    lines: z.array(z.string()),
-    offset: z.number().int().nonnegative(),
-    next_offset: z.number().int().nonnegative(),
-    total_lines: z.number().int().nonnegative(),
-    truncated: z.boolean(),
-    has_more: z.boolean(),
-    status: terminalStatusSchema,
+  g.object({
+    kind: g.literal("exit"),
+    id: g.string(),
+    code: g.number().int(),
   }),
-);
+]);
 
-const terminalSettingsSchema = lazySchema(() =>
-  z.object({
-    default_folder: z.string().nullable(),
-  }),
-);
-
-const terminalStreamEventSchema = lazySchema(() =>
-  z.discriminatedUnion("kind", [
-    z.object({
-      kind: z.literal("output"),
-      id: z.string(),
-      data_base64: z.string(),
-    }),
-    z.object({
-      kind: z.literal("title"),
-      id: z.string(),
-      title: z.string(),
-    }),
-    z.object({
-      kind: z.literal("status"),
-      id: z.string(),
-      status: terminalStatusSchema,
-    }),
-    z.object({
-      kind: z.literal("exit"),
-      id: z.string(),
-      code: z.number().int(),
-    }),
-  ]),
-);
-
-const closedCountSchema = lazySchema(() => z.number().int().nonnegative());
-const closedFlagSchema = lazySchema(() => z.boolean());
+const closedCountSchema = g.number().int().nonnegative();
+const closedFlagSchema = g.boolean();
 
 export type MainObjectOwner = ValidatedWire<
   typeof mainObjectOwnerSchema,

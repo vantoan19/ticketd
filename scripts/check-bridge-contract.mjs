@@ -153,7 +153,10 @@ function check(writeCommands) {
     ],
     declaredValues(bridge, "failureCodes"),
   );
-  const host = read("apps/desktop/src/features/chats/host-client.ts");
+  const host = [
+    read("apps/desktop/src/features/chats/host-client.ts"),
+    read("apps/desktop/src/features/chats/host-client-full.ts"),
+  ].join("\n");
   const attachmentCode = strings(host, /code: z.literal\("([a-z_]+)"\)/g);
   compareNames("Chat failure codes", chatCodes, [
     ...declaredValues(bridge, "chatFailureCodes"),

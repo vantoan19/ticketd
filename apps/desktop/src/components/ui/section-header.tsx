@@ -2,6 +2,7 @@ import type { ReactNode, Ref } from "react";
 import { cn } from "cn";
 import { Count } from "@/components/ui/count";
 import "./density.css";
+import "./section-header.css";
 
 /**
  * The heading row every section shares: a title in the heading role (`level`

@@ -1,26 +1,9 @@
-import {
-  useCallback,
-  useContext,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type UIEvent,
-} from "react";
-import {
-  ArrowDownToLine,
-  Check,
-  Copy,
-  Info,
-  Square,
-  Unplug,
-  TextWrap,
-} from "@/lib/icons";
+import { useContext, useId, useState } from "react";
+import { ArrowDownToLine, Info, Square, Unplug } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
-import { IconButton } from "@/components/ui/icon-button";
 import { Spinner } from "@/components/ui/spinner";
 import { StatusDot } from "@/components/ui/status-dot";
-import { useCopy } from "@/components/ui/use-copy";
 import {
   describeFailure,
   type FailureDescription,
@@ -40,6 +23,7 @@ import { useChatClient, type BackgroundTask, type ChatClient } from "./client";
 import { binarySize, duration, plainOutput } from "./model";
 import { useNow } from "./use-now";
 import { useTaskOutput } from "./background-task-output";
+import { OutputBox } from "./OutputBox";
 import "./background-task.css";
 
 function Meta({ task, owner }: { task: BackgroundTask; owner: string }) {
@@ -153,19 +137,9 @@ function TaskLog({
     task.output_source,
     active,
   );
-  const [wrap, setWrap] = useState(false);
   const [following, setFollowing] = useState(true);
-  const view = useRef<HTMLPreElement>(null);
+  const outputRegion = useId();
   const text = plainOutput(log.text);
-  useLayoutEffect(() => {
-    const out = view.current;
-    if (out && following) out.scrollTop = out.scrollHeight;
-  }, [text, following]);
-  const onScroll = useCallback((event: UIEvent<HTMLPreElement>) => {
-    const out = event.currentTarget;
-    setFollowing(out.scrollHeight - out.scrollTop - out.clientHeight < 8);
-  }, []);
-  const { copied, error: copyError, copy } = useCopy();
   const [stopping, setStopping] = useState(false);
   const [stopFailure, setStopFailure] = useState<FailureDescription>();
   const Icon = KIND_ICONS[task.kind];
@@ -250,82 +224,31 @@ function TaskLog({
               : `${task.state === "lost" ? "Last read" : "Ended"} ${formatTime(ended)}`}
           </span>
         )}
-        <div className="task-log-actions">
-          <Button
-            type="button"
-            variant="ghost"
-            size="compact"
-            aria-label="Wrap"
-            aria-pressed={wrap}
-            onClick={() => setWrap(!wrap)}
-          >
-            <TextWrap aria-hidden />
-            <span className="task-log-label">Wrap</span>
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="compact"
-            aria-label="Copy output"
-            onClick={() => void copy("Output", text)}
-          >
-            {copied === "Output" ? <Check aria-hidden /> : <Copy aria-hidden />}
-            <span className="task-log-label">Copy output</span>
-          </Button>
-        </div>
       </div>
-      <div className="task-log-terminal">
-        {command && (
-          <pre className="task-log-cmd">
-            <span className="task-log-prompt" aria-hidden>
-              $
-            </span>
-            {command}
-            <IconButton
-              label="Copy command"
-              size="icon-row-action"
-              onClick={() => void copy("Command", command)}
-            >
-              <Copy aria-hidden />
-            </IconButton>
-          </pre>
-        )}
-        {failure ? (
-          <FailureState failure={failure} onRetry={retry} />
-        ) : (
-          <pre
-            ref={view}
-            className="task-log-out"
-            data-wrap={wrap ? "" : undefined}
-            role="region"
-            aria-label="Output"
-            tabIndex={0}
-            onScroll={onScroll}
-            onKeyDown={(event) => {
-              if (event.key === "End") setFollowing(true);
-            }}
-          >
-            {text}
-            {!text && !running && (
-              <span className="task-log-empty">No output.</span>
-            )}
-            {running && <span className="task-log-caret" aria-hidden />}
-          </pre>
-        )}
-      </div>
-      {(source || copyError) && (
+      {failure ? (
+        <FailureState failure={failure} onRetry={retry} />
+      ) : (
+        <OutputBox
+          id={outputRegion}
+          command={command}
+          output={log.text}
+          label="Output"
+          expanded
+          copyOutputOnly
+          following={following}
+          onFollowingChange={setFollowing}
+          streaming={running}
+          empty="No output."
+        />
+      )}
+      {source && (
         <div className="task-log-foot">
-          {source && <span>{source}</span>}
+          <span>{source}</span>
           {id && <span className="task-log-path">{id}</span>}
           {log.truncated && (
             <span className="task-log-cap">
               Last {lines.toLocaleString()} lines ·{" "}
               {binarySize(new TextEncoder().encode(log.text).length)}
-            </span>
-          )}
-          {copyError && (
-            <span className="sr-only" role="status">
-              {copyError}
             </span>
           )}
         </div>

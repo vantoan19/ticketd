@@ -6,7 +6,7 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
     Unchanged,
 )]);
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -158,11 +158,11 @@ pub(crate) fn index(
         .query_row([source], |row| row.get(0))
         .optional()?;
     if let Some(ticket) = ticket {
-        tx.execute(
-            "DELETE FROM backlink_passages WHERE source_id = ?1 AND activity = ?2",
-            params![source, activity],
-        )?;
-        store_passages(tx, source, &ticket, body, activity, runs)?;
+        tx.prepare_cached("DELETE FROM backlink_passages WHERE source_id = ?1 AND activity = ?2")?
+            .execute(params![source, activity])?;
+        if !runs.is_empty() {
+            store_passages(tx, source, &ticket, body, activity, runs)?;
+        }
     }
     Ok(())
 }
@@ -182,6 +182,22 @@ fn store_passages(
     )?;
     let mut line_start = None;
     let mut line_references = HashSet::new();
+    let bom_len = if body.starts_with('\u{feff}') {
+        '\u{feff}'.len_utf8()
+    } else {
+        0
+    };
+    let mut last_byte = bom_len;
+    let mut last_char = 0usize;
+    let mut offset_at = |byte: usize| -> usize {
+        if byte >= last_byte {
+            last_char += body[last_byte..byte].chars().count();
+            last_byte = byte;
+            last_char
+        } else {
+            char_offset(body, byte)
+        }
+    };
     for (text, range) in runs {
         let references = ticket_references(text);
         if references.is_empty() {
@@ -221,13 +237,15 @@ fn store_passages(
                 .skip(before.saturating_sub(256))
                 .take(512)
                 .collect();
+            let mention_start = offset_at(span.start);
+            let mention_end = offset_at(span.end);
             insert.execute(params![
                 source,
                 activity,
                 reference,
                 ticket,
-                char_offset(body, span.start),
-                char_offset(body, span.end),
+                mention_start,
+                mention_end,
                 passage
             ])?;
         }
@@ -268,19 +286,72 @@ impl Workspace {
                  ORDER BY 5 DESC, t.number DESC LIMIT ?2 OFFSET ?3", crate::statuses::ref_sql("t")
             ))?;
             let mut rows = statement.query(params![reference, limit.clamp(1, 100), offset])?;
+            let mut ticket_ids = Vec::new();
             let mut items = Vec::new();
             while let Some(row) = rows.next()? {
-                let page = passage_page(tx, reference, &row.get::<_, String>(0)?, 3, 0)?;
                 let title: String = row.get(2)?;
+                ticket_ids.push(row.get::<_, String>(0)?);
                 items.push(MentioningTicket {
                     reference: row.get(1)?,
                     title: title.chars().take(256).collect(),
                     status: row.get::<_, String>(3)?.parse()?,
                     project_status: row.get(5)?,
                     mentioned_at: row.get(4)?,
-                    passages: page.items,
-                    next_offset: page.next_offset,
+                    passages: Vec::new(),
+                    next_offset: None,
                 });
+            }
+            drop(rows);
+            drop(statement);
+            if !ticket_ids.is_empty() {
+                let index_by_id: HashMap<&str, usize> = ticket_ids
+                    .iter()
+                    .enumerate()
+                    .map(|(index, id)| (id.as_str(), index))
+                    .collect();
+                let ticket_ids_json = serde_json::to_string(&ticket_ids)?;
+                let mut passages = tx.prepare_cached(
+                    "SELECT ticket_id, activity_id, reported_at, passage, mention_start, mention_end
+                     FROM (
+                         SELECT b.ticket_id,
+                                a.id AS activity_id,
+                                a.reported_at,
+                                b.passage,
+                                b.mention_start,
+                                b.mention_end,
+                                ROW_NUMBER() OVER (
+                                    PARTITION BY b.ticket_id
+                                    ORDER BY COALESCE(a.reported_at, t.updated_at) DESC, a.number DESC, b.mention_start
+                                ) AS rn
+                         FROM backlink_passages b
+                         JOIN tickets t ON t.id = b.ticket_id
+                         LEFT JOIN activities a ON b.activity = 1 AND a.id = b.source_id
+                         WHERE b.reference = ?1
+                           AND b.ticket_id IN (SELECT value FROM json_each(?2))
+                           AND t.reference <> ?1
+                           AND t.trashed = 0
+                     )
+                     WHERE rn <= 4
+                     ORDER BY ticket_id, rn",
+                )?;
+                let mut passage_rows = passages.query(params![reference, ticket_ids_json])?;
+                while let Some(row) = passage_rows.next()? {
+                    let ticket_id: String = row.get(0)?;
+                    if let Some(&index) = index_by_id.get(ticket_id.as_str()) {
+                        let item = &mut items[index];
+                        if item.passages.len() < 3 {
+                            item.passages.push(MentionPassage {
+                                activity_id: row.get(1)?,
+                                reported_at: row.get(2)?,
+                                passage: row.get(3)?,
+                                mention_start: row.get(4)?,
+                                mention_end: row.get(5)?,
+                            });
+                        } else {
+                            item.next_offset = Some(3);
+                        }
+                    }
+                }
             }
             Ok(TicketMentions { items, total })
         })

@@ -204,6 +204,10 @@ impl RemoteStorage for S3Storage {
         self.storage()?.list(folder)
     }
 
+    fn list_records(&self, folder: &str) -> Result<Vec<RemoteFile>, RemoteError> {
+        self.storage()?.list_records(folder)
+    }
+
     fn download(
         &self,
         folder: &str,
@@ -700,5 +704,91 @@ mod tests {
         let storage = S3Storage::with_build(binding(), |_| Err(RemoteError::Offline));
         assert_eq!(storage.console_url("f1"), None);
         assert_eq!(storage.address("f1"), "s3://team-bucket/ticketd/f1/");
+    }
+
+    #[test]
+    fn list_records_delegates_to_inner_list_records_rather_than_list() {
+        struct CountingListRemote {
+            list_calls: Arc<AtomicUsize>,
+            list_records_calls: Arc<AtomicUsize>,
+        }
+
+        impl RemoteStorage for CountingListRemote {
+            fn capabilities(&self) -> RemoteCapabilities {
+                RemoteCapabilities {
+                    conditional_writes: true,
+                    keeps_revisions: true,
+                }
+            }
+            fn folders(&self) -> Result<Vec<RemoteFolder>, RemoteError> {
+                Ok(Vec::new())
+            }
+            fn ensure_folder(&self, _: &str, _: &str) -> Result<(), RemoteError> {
+                Ok(())
+            }
+            fn list(&self, _: &str) -> Result<Vec<RemoteFile>, RemoteError> {
+                self.list_calls.fetch_add(1, Ordering::SeqCst);
+                Ok(Vec::new())
+            }
+            fn list_records(&self, _: &str) -> Result<Vec<RemoteFile>, RemoteError> {
+                self.list_records_calls.fetch_add(1, Ordering::SeqCst);
+                Ok(vec![RemoteFile {
+                    key: RemoteKey::new(ticketd_core::sync::remote::RemoteKind::Ticket, "t1"),
+                    name: "t1.md".into(),
+                    version: "v1".into(),
+                    size: 12,
+                    file_id: "f1".into(),
+                    created: "2026-01-01T00:00:00Z".into(),
+                }])
+            }
+            fn download(
+                &self,
+                _: &str,
+                _: &RemoteKey,
+                _: &str,
+                _: &mut dyn std::io::Write,
+            ) -> Result<(), RemoteError> {
+                Err(RemoteError::NotFound)
+            }
+            fn write(
+                &self,
+                _: &str,
+                _: &RemoteKey,
+                _: &str,
+                _: Option<&str>,
+                _: &mut dyn RemoteContent,
+            ) -> Result<RemoteFile, RemoteError> {
+                Err(RemoteError::NotFound)
+            }
+            fn revisions(
+                &self,
+                _: &str,
+                _: &RemoteKey,
+            ) -> Result<Vec<RemoteRevision>, RemoteError> {
+                Err(RemoteError::NotFound)
+            }
+        }
+
+        let _state = crate::s3_storage::TEST_STATE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let list_calls = Arc::new(AtomicUsize::new(0));
+        let list_records_calls = Arc::new(AtomicUsize::new(0));
+        let inner = Arc::new(CountingListRemote {
+            list_calls: Arc::clone(&list_calls),
+            list_records_calls: Arc::clone(&list_records_calls),
+        });
+        let storage = S3Storage::with_build(binding(), move |_| {
+            Ok(Built {
+                storage: Arc::clone(&inner) as Arc<dyn RemoteStorage>,
+                target: S3Target::new("team-bucket", "us-east-1", None).unwrap(),
+            })
+        });
+
+        let files = storage.list_records("f1").unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].key.id, "t1");
+        assert_eq!(list_records_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(list_calls.load(Ordering::SeqCst), 0);
     }
 }

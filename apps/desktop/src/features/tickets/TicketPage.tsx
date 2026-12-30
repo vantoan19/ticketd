@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
 import { FailureState } from "@/components/ui/failure-alert";
 import "./notices.css";
+import "./TicketDetails.css";
 import {
   Fragment,
   useContext,
@@ -210,6 +211,7 @@ export function TicketPage({
     reloadKey: ticket.updated_at ?? "",
     column,
     readOnly: ticket.trashed,
+    active: active && visible,
     onReturnToUpdate: openUpdate,
     onOpenTicket: select,
   });
@@ -494,10 +496,13 @@ export function TicketPage({
         onAcceptance={() => revealTicketDescription(ticket.id, "acceptance")}
       />
     );
+  // Kept background pages and hidden screens unmount live Chat subscribers
+  // (TicketContextLine's ChatsRow / TicketAgent and TicketTabChatLine).
+  const shown = (active || leaving) && visible;
   const context = (
     <>
-      {!rail && properties()}
-      {!rail && tabPlan && !ticket.trashed && (
+      {!rail && shown && properties()}
+      {!rail && tabPlan && !ticket.trashed && shown && (
         <TicketTabChatLine ticketId={ticket.id} reference={ticket.reference} />
       )}
       {decisionCard}
@@ -793,7 +798,7 @@ export function TicketPage({
           <TicketPeek
             select={select}
             revision={revision}
-            properties={properties(undefined, true)}
+            properties={shown ? properties(undefined, true) : null}
             beforeTitle={beforeTitle}
           >
             {decisionCard}
@@ -900,7 +905,7 @@ export function TicketPage({
                 subticketSection={subticketSection}
                 railLead={(subtickets) => (
                   <>
-                    {properties(subtickets)}
+                    {shown && properties(subtickets)}
                     <TicketOutline
                       column={readingColumn}
                       ticketId={ticket.id}
@@ -916,7 +921,7 @@ export function TicketPage({
               />
             </>
           ) : (
-            properties()
+            shown && properties()
           )}
         </aside>
       )}

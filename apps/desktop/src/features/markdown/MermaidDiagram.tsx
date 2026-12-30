@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,7 @@ import { CopySourceButton } from "./CopySourceButton";
 import { CopyButton } from "@/components/ui/copy-button";
 import { IconButton } from "@/components/ui/icon-button";
 import { BlockHeader } from "./BlockHeader";
-import { renderDiagram } from "./mermaid-renderer";
+import { cachedDiagram, renderDiagram } from "./mermaid-renderer";
 import { useDarkTheme } from "@/lib/preferences";
 
 type Result = {
@@ -26,38 +26,63 @@ type Result = {
   detail?: string;
 };
 
+const SOURCE_DEBOUNCE_MS = 150;
+
 export function MermaidDiagram({ source }: { source: string }) {
   const dark = useDarkTheme();
+  const cached = cachedDiagram(source, dark);
   const [result, setResult] = useState<Result | null>(null);
   const [showSource, setShowSource] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [zoom, setZoom] = useState(100);
   const [attempt, setAttempt] = useState(0);
   const sourceId = useId();
+  const mountedSourceRef = useRef<string | null>(null);
   useEffect(() => {
+    if (cached !== null) {
+      mountedSourceRef.current = source;
+      return;
+    }
+    const isSourceUpdate =
+      mountedSourceRef.current !== null && mountedSourceRef.current !== source;
+    mountedSourceRef.current = source;
     let active = true;
-    void renderDiagram(source, dark, () => active).then(
-      (svg) => {
-        if (active) setResult({ source, dark, svg, error: "" });
-      },
-      (reason: unknown) => {
-        if (active)
-          setResult({
-            source,
-            dark,
-            svg: "",
-            detail:
-              reason instanceof Error ? reason.message : "Rendering failed.",
-            error: `Could not render this diagram. ${reason instanceof Error && /limit|configuration|external resources/.test(reason.message) ? reason.message : "Check its source in the editor."}`,
-          });
-      },
-    );
+    const start = () => {
+      void renderDiagram(source, dark, () => active).then(
+        (svg) => {
+          if (active) setResult({ source, dark, svg, error: "" });
+        },
+        (reason: unknown) => {
+          if (active)
+            setResult({
+              source,
+              dark,
+              svg: "",
+              detail:
+                reason instanceof Error ? reason.message : "Rendering failed.",
+              error: `Could not render this diagram. ${reason instanceof Error && /limit|configuration|external resources/.test(reason.message) ? reason.message : "Check its source in the editor."}`,
+            });
+        },
+      );
+    };
+    if (!isSourceUpdate) {
+      start();
+      return () => {
+        active = false;
+      };
+    }
+    const timer = setTimeout(start, SOURCE_DEBOUNCE_MS);
     return () => {
       active = false;
+      clearTimeout(timer);
     };
-  }, [source, dark, attempt]);
-  const current =
-    result?.source === source && result.dark === dark ? result : null;
+  }, [source, dark, attempt, cached]);
+  const current: Result | null =
+    cached !== null
+      ? { source, dark, svg: cached, error: "" }
+      : result?.source === source && result.dark === dark
+        ? result
+        : null;
   const unpainted = !current || Boolean(current.error);
   // A window that was hidden while the diagram rendered paints it when shown again.
   useEffect(() => {

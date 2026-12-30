@@ -78,6 +78,14 @@ impl StopReason {
         }
     }
 
+    /// The turn still needed to finish when ticketd stopped it.
+    pub const fn leaves_unfinished_work(self) -> bool {
+        matches!(
+            self,
+            Self::Quit | Self::TurnedOff | Self::Restore | Self::StorageFailed
+        )
+    }
+
     /// For the person, without a full stop: "Stopped when ticketd quit".
     pub const fn words(self) -> &'static str {
         match self {
@@ -191,6 +199,15 @@ impl TurnEnding {
             kind: problem.kind,
             message: Some(problem.message.chars().take(CHAT_NOTICE_LIMIT).collect()),
             resets_at: problem.resets_at,
+        }
+    }
+
+    /// Whether this interruption left unfinished work that can continue.
+    pub fn can_continue(&self) -> bool {
+        match self {
+            Self::ContactLost(_) => true,
+            Self::StoppedByTicketd(reason) => reason.leaves_unfinished_work(),
+            _ => false,
         }
     }
 

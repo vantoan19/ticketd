@@ -12,7 +12,7 @@ import {
 import { Bell, Check, X } from "@/lib/icons";
 import { TicketTagPill, TicketTagsOverflowPopover } from "./TicketTagPill";
 import { useTicketTagDisplay } from "./ticket-tag-display";
-import { tagGlyph } from "@/features/settings/tags/tag-glyphs";
+import { tagGlyphIcon } from "@/features/settings/tags/tag-glyph-icon";
 import { useNarrowPane } from "./useNarrowPane";
 import {
   DropdownMenu,
@@ -55,7 +55,7 @@ import { StatusIcon } from "./StatusIcon";
 import { TicketCommandPicker } from "./TicketCommandPicker";
 import { statusWord } from "@/lib/statuses";
 import { LinkedChats } from "@/features/chats/LinkedChats";
-import { useLinkedChats } from "@/features/chats/use-chats";
+import { useLinkedChats } from "@/features/chats/chat-contexts";
 import type { AddableKind } from "./linked-work";
 import { useOpenTicket } from "./open-ticket";
 import { reminderSummary } from "./reminder-summary";
@@ -65,7 +65,8 @@ import {
   stopPickingAgent,
   useAgentPicking,
 } from "./agent-picking";
-import { AgentPicker, AssignedFace } from "./AgentPicker";
+import { AgentPicker } from "./AgentPicker";
+import { AssignedFace } from "./AssignedFace";
 import { AgentStart } from "./AgentStart";
 import {
   fieldRows,
@@ -442,7 +443,7 @@ export function TicketContextLine({
           <span key={type.name}>
             {type.icon?.kind === "builtin" && (
               <DesktopIcon
-                name={tagGlyph(type.icon.glyph)?.icon ?? "Tag"}
+                name={tagGlyphIcon(type.icon.glyph) ?? "Tag"}
                 size={14}
               />
             )}

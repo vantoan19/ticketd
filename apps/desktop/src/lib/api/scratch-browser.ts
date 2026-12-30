@@ -1,15 +1,15 @@
 import { createContext, useContext } from "react";
 import { emitTo, listen } from "@tauri-apps/api/event";
-import { z } from "zod";
 import { invoke } from "@/lib/api/bridge-failure";
-import { lazySchema } from "@/lib/api/lazy-schema";
+import { g } from "@/lib/wire-guard";
 
 /** A scratch Browser window asking the main window where its page should go. */
 export const SCRATCH_MOVE_EVENT = "ticketd://scratch-browser-move";
 
-const scratchMoveSchema = lazySchema(() =>
-  z.object({ url: z.string(), windowLabel: z.string() }),
-);
+const scratchMoveSchema = g.object({
+  url: g.string(),
+  windowLabel: g.string(),
+});
 
 export type ScratchMoveRequest = { url: string; windowLabel: string };
 

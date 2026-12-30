@@ -10,16 +10,15 @@ import {
 } from "@/features/quick-capture/client";
 import { modifierKeyLabel } from "@/lib/platform";
 import { useWaitingDelay } from "@/lib/waiting";
-import { emptyCopy } from "@/lib/empty-copy";
+import { emptyCopy } from "@/lib/empty-copy-views";
 import {
   SCOPE_CAPTIONS,
   SHORTCUTS,
   SHORTCUT_SCOPES,
-  shortcutKeys,
-  spokenKeys,
   type Shortcut,
   type ShortcutScope,
-} from "@/lib/shortcuts";
+} from "@/lib/shortcuts-catalog";
+import { shortcutKeys, spokenKeys } from "@/lib/shortcuts";
 import { sectionMeta } from "@/features/settings/settings-sections";
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";

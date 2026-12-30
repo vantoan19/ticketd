@@ -34,6 +34,8 @@ struct Planned {
     len: u64,
     /// The part's SHA-256, as base64 like S3 writes it.
     checksum: String,
+    /// The part's SHA-256, as lowercase hex for SigV4 payload signing.
+    sha256_hex: String,
 }
 
 /// How the file is cut, and its SHA-256, before anything is sent.
@@ -47,7 +49,12 @@ fn changed() -> RemoteError {
 }
 
 /// Reads the file once, in pieces, for its SHA-256 and each part's.
-fn plan(content: &mut dyn RemoteContent, size: u64, part_size: u64) -> Result<Plan, RemoteError> {
+fn plan(
+    content: &mut dyn RemoteContent,
+    size: u64,
+    part_size: u64,
+    precomputed: Option<(&str, u64)>,
+) -> Result<Plan, RemoteError> {
     let unreadable = |_| RemoteError::Other("cannot read the content to upload".into());
     let part_size = part_size_for(size, part_size);
     content.seek(SeekFrom::Start(0)).map_err(unreadable)?;
@@ -66,17 +73,26 @@ fn plan(content: &mut dyn RemoteContent, size: u64, part_size: u64) -> Result<Pl
             part.update(&*chunk);
             left -= chunk.len() as u64;
         }
+        let digest = part.finalize();
         parts.push(Planned {
             number: u32::try_from(parts.len() + 1).map_err(|_| changed())?,
             offset,
             len,
-            checksum: STANDARD.encode(part.finalize()),
+            checksum: STANDARD.encode(digest),
+            sha256_hex: hex(&digest),
         });
         offset += len;
     }
     content.seek(SeekFrom::Start(0)).map_err(unreadable)?;
+    let whole_hex = hex(&whole.finalize());
+    if let Some((pre_hash, pre_size)) = precomputed
+        && decode_sha256_hex(pre_hash).is_some()
+        && (pre_size != size || !whole_hex.eq_ignore_ascii_case(pre_hash))
+    {
+        return Err(changed());
+    }
     Ok(Plan {
-        hash: hex(&whole.finalize()),
+        hash: whole_hex,
         parts,
     })
 }
@@ -137,6 +153,8 @@ fn completion_body(plan: &Plan, etags: &[String]) -> String {
 }
 
 impl S3Remote<'_> {
+    // Mirrors RemoteStorage::write_with_digest's parameters plus the already-measured payload size.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn write_in_parts(
         &self,
         folder: &str,
@@ -145,8 +163,13 @@ impl S3Remote<'_> {
         expected: Option<&str>,
         content: &mut dyn RemoteContent,
         size: u64,
+        precomputed: Option<(&str, u64)>,
+        computed: Option<&mut Option<(String, u64)>>,
     ) -> Result<RemoteFile, RemoteError> {
-        let plan = plan(content, size, self.part_size)?;
+        let plan = plan(content, size, self.part_size, precomputed)?;
+        if let Some(slot) = computed {
+            *slot = Some((plan.hash.clone(), size));
+        }
         self.require_folder(folder)?;
         let object = self.object_key(folder, key);
 
@@ -266,13 +289,16 @@ impl S3Remote<'_> {
                 .map_err(|_| changed())?;
             let number = planned.number.to_string();
             let headers = [("x-amz-checksum-sha256", planned.checksum.clone())];
-            let response = self.client.send(&S3Call {
-                method: "PUT",
-                key: object,
-                query: &[("partNumber", number.as_str()), ("uploadId", id.as_str())],
-                headers: &headers,
-                body: &bytes,
-            })?;
+            let response = self.client.send_with_sha256(
+                &S3Call {
+                    method: "PUT",
+                    key: object,
+                    query: &[("partNumber", number.as_str()), ("uploadId", id.as_str())],
+                    headers: &headers,
+                    body: &bytes,
+                },
+                Some(&planned.sha256_hex),
+            )?;
             let code = crate::client::error_of(&response).map(|error| error.code);
             match (response.status, code.as_deref()) {
                 (200, _) => {

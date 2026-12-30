@@ -73,19 +73,21 @@ impl Status {
         }
     }
 
+    pub(crate) const WORKFLOW_ORDER: [Self; 6] = [
+        Self::InProgress,
+        Self::InReview,
+        Self::Todo,
+        Self::Done,
+        Self::Canceled,
+        Self::Duplicate,
+    ];
+
     /// SQL `CASE` ordering a `status` column by [`Self::workflow_rank`].
     pub(crate) fn workflow_order_sql(column: &str) -> String {
-        let arms: String = [
-            Self::InProgress,
-            Self::InReview,
-            Self::Todo,
-            Self::Done,
-            Self::Canceled,
-            Self::Duplicate,
-        ]
-        .into_iter()
-        .map(|status| format!(" WHEN '{status}' THEN {}", status.workflow_rank()))
-        .collect();
+        let arms: String = Self::WORKFLOW_ORDER
+            .into_iter()
+            .map(|status| format!(" WHEN '{status}' THEN {}", status.workflow_rank()))
+            .collect();
         format!("CASE {column}{arms} END")
     }
 }
@@ -237,11 +239,20 @@ pub(crate) fn record_at(
             None => crate::provenance::now(transaction)?,
         };
         let origin = crate::RecordOrigin::capture(transaction, time, agent, None)?;
-        transaction.execute(
-            "INSERT INTO ticket_history (ticket_id, kind, from_value, to_value, timestamp, editing_agent, origin_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![ticket_id, kind, from, to, origin.created_at, agent, origin.id],
-        )?;
+        transaction
+            .prepare_cached(
+                "INSERT INTO ticket_history (ticket_id, kind, from_value, to_value, timestamp, editing_agent, origin_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?
+            .execute(params![
+                ticket_id,
+                kind,
+                from,
+                to,
+                origin.created_at,
+                agent,
+                origin.id
+            ])?;
         crate::provenance::save(
             transaction,
             crate::provenance::Kind::Status,
@@ -259,6 +270,122 @@ pub(crate) fn record_at(
         crate::inbox::record(transaction, ticket_id, kind, from, to, agent)?;
     }
     Ok(())
+}
+
+/// Record a `'status'` history entry with its Project status IDs written directly
+/// in the initial `ticket_history` and `record_origins` inserts, returning the new
+/// `ticket_history.number`.
+pub(crate) fn record_status_at(
+    transaction: &Connection,
+    ticket_id: &str,
+    from: &str,
+    to: &str,
+    agent: Option<&str>,
+    timestamp: Option<&str>,
+    status_ids: (Option<&str>, Option<&str>),
+) -> Result<i64, Error> {
+    let is_sync_or_silent = matches!(
+        crate::events::actor(transaction)?,
+        Some(crate::events::Acting::Sync | crate::events::Acting::Silent)
+    );
+    record_status_with_context(
+        transaction,
+        ticket_id,
+        (from, to),
+        (agent, timestamp),
+        status_ids,
+        is_sync_or_silent,
+        true,
+    )
+}
+
+/// Like [`record_status_at`], reusing pre-probed actor and inbox-follower flags for bulk
+/// status transitions.
+pub(crate) fn record_status_with_context(
+    transaction: &Connection,
+    ticket_id: &str,
+    (from, to): (&str, &str),
+    (agent, timestamp): (Option<&str>, Option<&str>),
+    status_ids: (Option<&str>, Option<&str>),
+    is_sync_or_silent: bool,
+    record_inbox: bool,
+) -> Result<i64, Error> {
+    let agent = clean_agent(agent);
+    let (from_status_id, to_status_id) = status_ids;
+    // A move within a kind keeps the two kinds equal. It is history, and syncs like
+    // any status change, but the Inbox is not told.
+    let moved_within = from == to;
+    let number = if !is_sync_or_silent {
+        let time = match timestamp {
+            Some(timestamp) => timestamp.to_owned(),
+            None => crate::provenance::now(transaction)?,
+        };
+        let origin = crate::RecordOrigin::capture(transaction, time, agent, None)?;
+        transaction
+            .prepare_cached(
+                "INSERT INTO ticket_history (ticket_id, kind, from_value, to_value, timestamp, editing_agent, origin_id, from_status_id, to_status_id)
+                 VALUES (?1, 'status', ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?
+            .execute(params![
+                ticket_id,
+                from,
+                to,
+                origin.created_at,
+                agent,
+                origin.id,
+                from_status_id,
+                to_status_id,
+            ])?;
+        let number = transaction.last_insert_rowid();
+        let channel = origin.channel.map(|channel| match channel {
+            crate::OriginChannel::CommandLine => "command_line",
+            crate::OriginChannel::Desktop => "desktop",
+            crate::OriginChannel::Automation => "automation",
+        });
+        transaction
+            .prepare_cached(
+                "INSERT OR IGNORE INTO record_origins(
+                    id, kind, record_id, ticket_id, created_at, actor, device_label,
+                    checkout_label, channel, source_label, from_status, to_status, work_action,
+                    from_status_id, to_status_id
+                 ) VALUES (?1, 'status', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL, ?12, ?13)",
+            )?
+            .execute(params![
+                origin.id,
+                origin.id,
+                ticket_id,
+                origin.created_at,
+                origin.actor,
+                origin.device_label,
+                origin.checkout_label,
+                channel,
+                origin.source_label,
+                from,
+                to,
+                from_status_id,
+                to_status_id,
+            ])?;
+        number
+    } else {
+        transaction
+            .prepare_cached(
+                "INSERT INTO ticket_history (ticket_id, kind, from_value, to_value, editing_agent, from_status_id, to_status_id)
+                 VALUES (?1, 'status', ?2, ?3, ?4, ?5, ?6)",
+            )?
+            .execute(params![
+                ticket_id,
+                from,
+                to,
+                agent,
+                from_status_id,
+                to_status_id,
+            ])?;
+        transaction.last_insert_rowid()
+    };
+    if record_inbox && !moved_within {
+        crate::inbox::record(transaction, ticket_id, "status", from, to, agent)?;
+    }
+    Ok(number)
 }
 
 /// Name the Project statuses on the ticket's latest status change, and on the record
@@ -310,7 +437,11 @@ pub(crate) fn insert(
     to: &str,
     agent: Option<&str>,
 ) -> Result<(), Error> {
-    transaction.execute("INSERT INTO ticket_history (ticket_id, kind, from_value, to_value, editing_agent) VALUES (?1, ?2, ?3, ?4, ?5)", params![ticket_id, kind, from, to, agent])?;
+    transaction
+        .prepare_cached(
+            "INSERT INTO ticket_history (ticket_id, kind, from_value, to_value, editing_agent) VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?
+        .execute(params![ticket_id, kind, from, to, agent])?;
     Ok(())
 }
 
@@ -321,10 +452,39 @@ pub(crate) fn insert_sync_snapshot(
     to: &str,
     origin_id: Option<&str>,
 ) -> Result<(), Error> {
+    connection
+        .prepare_cached(
+            "INSERT INTO ticket_history (ticket_id, kind, from_value, to_value, sync_snapshot, origin_id)
+             VALUES (?1, 'status', ?2, ?3, 1, ?4)",
+        )?
+        .execute(params![ticket_id, from, to, origin_id])?;
+    Ok(())
+}
+
+/// Record a new review or completion cycle even when an intervening status stayed
+/// on the other desktop. The origin supplies the exact history once it arrives.
+pub(crate) fn observe_synced_status(
+    connection: &Connection,
+    ticket_id: &str,
+    kind: &str,
+    origin: &str,
+) -> Result<(), Error> {
+    if current_status_origin(connection, ticket_id, kind)?.as_deref() == Some(origin) {
+        return Ok(());
+    }
     connection.execute(
         "INSERT INTO ticket_history (ticket_id, kind, from_value, to_value, sync_snapshot, origin_id)
-         VALUES (?1, 'status', ?2, ?3, 1, ?4)",
-        params![ticket_id, from, to, origin_id],
+         SELECT t.id, 'status', COALESCE(
+           (SELECT o.from_status FROM record_origins o WHERE o.id = ?2),
+           (SELECT h.from_value FROM ticket_history h WHERE h.ticket_id = t.id
+              AND h.kind = 'status' AND h.to_value = t.status AND h.from_value <> h.to_value
+              ORDER BY h.number DESC LIMIT 1),
+           'Todo'), t.status, 1, ?2
+         FROM tickets t WHERE t.id = ?1 AND t.status = ?3
+           AND NOT EXISTS (SELECT 1 FROM record_origins o WHERE o.id = ?2 AND
+             (o.kind <> 'status' OR o.ticket_id IS NOT t.id OR o.to_status IS NOT t.status
+              OR o.from_status IS t.status))",
+        params![ticket_id, origin, kind],
     )?;
     Ok(())
 }
@@ -334,17 +494,20 @@ pub(crate) fn current_status_origin(
     ticket_id: &str,
     status: &str,
 ) -> Result<Option<String>, Error> {
-    Ok(connection.query_row(
-        "SELECT CASE WHEN h.to_value = ?2 AND NOT EXISTS (
-             SELECT 1 FROM record_origins o WHERE o.id = h.origin_id
-              AND (o.kind != 'status' OR o.ticket_id IS NOT h.ticket_id OR o.to_status IS NOT h.to_value)
-         ) THEN h.origin_id END
-         FROM ticket_history h WHERE h.ticket_id = ?1 AND h.kind = 'status'
-           AND h.from_value <> h.to_value
-         ORDER BY h.number DESC LIMIT 1",
-        params![ticket_id, status],
-        |row| row.get(0),
-    ).optional()?.flatten())
+    Ok(connection
+        .prepare_cached(
+            "SELECT CASE WHEN h.to_value = ?2 AND NOT EXISTS (
+                 SELECT 1 FROM record_origins o WHERE o.id = COALESCE(r.origin_id, h.origin_id)
+                  AND (o.kind != 'status' OR o.ticket_id IS NOT h.ticket_id OR o.to_status IS NOT h.to_value)
+             ) THEN COALESCE(r.origin_id, h.origin_id) END
+             FROM ticket_history h LEFT JOIN inbox_review_resumptions r ON r.number = h.number
+             WHERE h.ticket_id = ?1 AND h.kind = 'status'
+               AND h.from_value <> h.to_value
+             ORDER BY h.number DESC LIMIT 1",
+        )?
+        .query_row(params![ticket_id, status], |row| row.get(0))
+        .optional()?
+        .flatten())
 }
 
 pub(crate) fn read(connection: &Connection, ticket_id: &str) -> Result<Vec<HistoryEntry>, Error> {
@@ -354,13 +517,42 @@ pub(crate) fn read(connection: &Connection, ticket_id: &str) -> Result<Vec<Histo
         "h.ticket_id",
     );
     let field = crate::fields::history_sql("h");
-    let mut statement = connection.prepare(&format!("SELECT kind, from_value, to_value, timestamp, editing_agent, {origin},
-            (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id),
-            (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id),
-            (SELECT name FROM automation_agents a WHERE h.kind = 'assigned_agent' AND a.id = h.from_value),
-            (SELECT name FROM automation_agents a WHERE h.kind = 'assigned_agent' AND a.id = h.to_value),
-            {field}
-           FROM visible_ticket_history h WHERE ticket_id = ?1 ORDER BY timestamp, number"))?;
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT h.kind, h.from_value, h.to_value, h.timestamp, h.editing_agent,
+                CASE WHEN h.origin_id IS NOT NULL THEN {origin} END,
+                CASE WHEN h.from_status_id IS NOT NULL THEN
+                    (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id)
+                END,
+                CASE WHEN h.to_status_id IS NOT NULL THEN
+                    (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id)
+                END,
+                CASE WHEN h.kind = 'assigned_agent' THEN
+                    (SELECT name FROM automation_agents a WHERE a.id = h.from_value)
+                END,
+                CASE WHEN h.kind = 'assigned_agent' THEN
+                    (SELECT name FROM automation_agents a WHERE a.id = h.to_value)
+                END,
+                {field}
+           FROM (
+                SELECT h.number, h.ticket_id, h.kind, h.from_value, h.to_value, h.timestamp,
+                       h.editing_agent, CASE WHEN h.sync_snapshot = 0 THEN h.origin_id END AS origin_id,
+                       h.from_status_id, h.to_status_id
+                  FROM ticket_history h
+                 WHERE h.ticket_id = ?1
+                   AND (h.sync_snapshot = 0 OR NOT EXISTS (
+                         SELECT 1 FROM record_origins o WHERE o.id = h.origin_id AND o.kind = 'status'
+                          AND o.ticket_id = h.ticket_id AND o.to_status = h.to_value))
+                UNION ALL
+                SELECT -o.rowid, o.ticket_id, 'status', o.from_status, o.to_status, o.created_at,
+                       NULL, o.id, o.from_status_id, o.to_status_id
+                  FROM record_origins o
+                 WHERE o.ticket_id = ?1 AND o.kind = 'status'
+                   AND NOT EXISTS (
+                         SELECT 1 FROM ticket_history h
+                          WHERE h.origin_id = o.id AND h.origin_id IS NOT NULL AND h.sync_snapshot = 0)
+           ) h
+          ORDER BY h.timestamp, h.number"
+    ))?;
     let entries = statement
         .query_map([ticket_id], |row| {
             Ok(HistoryEntry {
@@ -383,8 +575,23 @@ pub(crate) fn read(connection: &Connection, ticket_id: &str) -> Result<Vec<Histo
 
 /// The ticket's history numbers, in the order [`read`] lists its entries.
 pub(crate) fn numbers(connection: &Connection, ticket_id: &str) -> Result<Vec<i64>, Error> {
-    let mut statement = connection.prepare(
-        "SELECT number FROM visible_ticket_history WHERE ticket_id = ?1 ORDER BY timestamp, number",
+    let mut statement = connection.prepare_cached(
+        "SELECT number FROM (
+             SELECT h.number, h.timestamp
+               FROM ticket_history h
+              WHERE h.ticket_id = ?1
+                AND (h.sync_snapshot = 0 OR NOT EXISTS (
+                      SELECT 1 FROM record_origins o WHERE o.id = h.origin_id AND o.kind = 'status'
+                       AND o.ticket_id = h.ticket_id AND o.to_status = h.to_value))
+             UNION ALL
+             SELECT -o.rowid AS number, o.created_at AS timestamp
+               FROM record_origins o
+              WHERE o.ticket_id = ?1 AND o.kind = 'status'
+                AND NOT EXISTS (
+                      SELECT 1 FROM ticket_history h
+                       WHERE h.origin_id = o.id AND h.origin_id IS NOT NULL AND h.sync_snapshot = 0)
+         )
+         ORDER BY timestamp, number",
     )?;
     let numbers = statement
         .query_map([ticket_id], |row| row.get(0))?

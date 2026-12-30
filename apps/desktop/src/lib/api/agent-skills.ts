@@ -1,15 +1,15 @@
 import { invoke } from "@/lib/api/bridge-failure";
 import { lazySchema } from "@/lib/api/lazy-schema";
-import { z } from "zod";
+import { g, type Infer } from "@/lib/wire-guard";
 
 const agentSkillSchema = lazySchema(() =>
-  z.object({
-    id: z.string(),
-    name: z.string(),
-    path: z.string(),
-    detected: z.boolean(),
+  g.object({
+    id: g.string(),
+    name: g.string(),
+    path: g.string(),
+    detected: g.boolean(),
     /** Null when the folder could not be read; `error` says why. */
-    state: z
+    state: g
       .enum([
         "installed",
         "update_available",
@@ -21,20 +21,20 @@ const agentSkillSchema = lazySchema(() =>
         "not_a_file",
       ])
       .nullable(),
-    error: z.string().nullable(),
+    error: g.string().nullable(),
   }),
 );
 
 const installSchema = lazySchema(() =>
-  z.object({ backup: z.string().nullable() }),
+  g.object({ backup: g.string().nullable() }),
 );
 
-export type AgentSkill = z.infer<typeof agentSkillSchema>;
+export type AgentSkill = Infer<typeof agentSkillSchema>;
 
 export const agentSkillsClient = {
   /** The ticketd skill's state in each supported agent's per-user skills folder. */
   async list(): Promise<AgentSkill[]> {
-    return z.array(agentSkillSchema).parse(await invoke("agent_skills"));
+    return g.array(agentSkillSchema).parse(await invoke("agent_skills"));
   },
   /** Installs or updates the skill; `replace` saves an edited copy as a backup first. */
   async install(agent: string, replace: boolean) {

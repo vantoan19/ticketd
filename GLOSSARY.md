@@ -50,7 +50,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **In review**: Implementation is finished and awaiting review; remains an unresolved blocker for dependent tickets.
 
-**Send back**: Returning a ticket from `In review` to `In progress` with a saved update explaining why; on desktop, queues a prompt for the credited Chat to read that update.
+**Ask for a change** describes returning a ticket from `In review` to `In progress` with a saved update explaining why. The desktop queues the update for the credited Chat when it can reach it.
 
 **Done**: Work is complete with no further review required.
 
@@ -94,7 +94,9 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Tag group**: A named set of tags (at most one group per tag) enforcing zero-or-one selection on its scoped collections (e.g. `Type` on Tickets) while remaining freely assignable elsewhere.
 
-**Followed ticket / Attention inbox**: Tickets a person explicitly follows to receive unread change notifications in their personal inbox.
+**Followed ticket**: A ticket a person follows to receive updates in their Inbox.
+
+**Inbox review / Review cycle**: A request created when work outside the desktop moves a ticket into a status of kind `In review`. A move between statuses of that kind keeps the same cycle. Undo restores its original cycle, a new submission starts another, and dismissal or deferral applies to one cycle. Reviews from the same Plan share one row in the Inbox. After seven days a review moves into the closed older-reviews group.
 
 **Ticket reminder**: A scheduled prompt bringing a ticket back to attention independently of status or readiness.
 
@@ -216,6 +218,30 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Connector sign-in**: One checked connection per Connector on this computer. It can identify a service account or verify access to a hosted server. Its saved key or browser grant lives in the operating system keychain, or in memory for the current session on Linux without Secret Service.
 
+### Today
+
+**Today** is the daily work list and the first Destination. Its day starts at 04:00 on the local computer. **Ready** and **In progress** are counted filters of All tickets.
+
+A **to-do** is a dated or Later item on that list. It can contain the person's own words or point to an existing record.
+
+**Day suggestion** is a proposal from Today’s helper to add a to-do or give work to an agent. It includes the helper, a reason and any proposed recipient. It belongs to one day on this computer.
+
+**Planning Chat** holds the conversation for one Today day and one helper on this computer. It appears in Chats and is archived when the day is over and the Chat is idle.
+
+**Planning turn** is a request in a Planning Chat. The person can write to change the list. A suggestion turn started by ticketd can offer suggestions and ask for clarification.
+
+**Working now** shows active agent work on Today. One Chat has one row even when it covers several tickets. Work on another computer names the computer and uses the last activity ticketd knows about.
+
+A **delegated answer** is a completed Chat turn from work given away on Today, or from a Chat that started its own ticket work. It waits on Today while the ticket or to-do is open. On another computer the list shows where the answer arrived.
+
+**Past** shows days with completed work. **Upcoming** shows work scheduled for future Today days. **Later** holds to-dos without a day.
+
+A **delegation** records who a to-do was given to, when they took it, and which computer holds their Chat.
+
+A **tick** records completion of a to-do on a particular day.
+
+**Not today** defers a request on Today until the next Today day. The same request remains in the Inbox. A new request has its own identity and can appear on Today immediately.
+
 ### Native Chats, Automations, and navigation
 
 **Chat** is a standalone conversation with optional links to Projects, tickets, Documents and Plans. A Chat can span separate Harness sessions for different participants or a fresh session for the same participant.
@@ -254,7 +280,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Progress note / Stretch / Turn report**: Mid-turn harness text before more work (`Progress note`), collapsed Steps between notes (`Stretch`), and optional harness-supplied reasoning/plan/changed-files summary (`Turn report`).
 
-**Seen and unseen / Muted Chat / Needs you**: Per-Chat read cursor (`Seen and unseen`); silencing OS notifications/badges (`Muted Chat`); Chat host's single attention rule (`Needs you`: approval, question, or unseen failure).
+**Seen and unseen / Muted Chat / Needs you**: Per-Chat read cursor (`Seen and unseen`); silencing OS notifications/badges (`Muted Chat`); unresolved requests, failures, interrupted Chat turns, and unfinished Automation runs (`Needs you`). Reading clears the unread marker. Dealing with the request clears attention.
 
 **Automation / Automation agent / Automation run**: Event- or schedule-triggered multi-step flow enabled per device (`Automation` — _Avoid_: workflow, rule), its reusable step runner definition (`Automation agent`), and one device-local execution record (`Automation run`).
 

@@ -7,13 +7,18 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import { useState, type ComponentProps } from "react";
 import { TicketFilters } from "./TicketFilters";
 
 vi.mock("@/lib/api/client", () => ({
   client: { searchTags: vi.fn(async () => ["bug", "ui"]) },
 }));
+
+beforeAll(async () => {
+  await preloadAllLazyViews();
+});
 
 afterEach(cleanup);
 

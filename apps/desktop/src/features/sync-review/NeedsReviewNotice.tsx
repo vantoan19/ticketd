@@ -8,9 +8,13 @@ import {
 } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import type { ConflictSummary, RecordKind } from "@/lib/sync-review-api";
-import { ConflictReview } from "./ConflictReview";
+import { lazyView } from "@/app/lazy-view";
 import { fieldList } from "./labels";
 import { useConflicts } from "./use-conflicts";
+
+const ConflictReview = lazyView(() =>
+  import("./ConflictReview").then((module) => module.ConflictReview),
+);
 
 /**
  * The notice at the top of a record whose fields were changed on two desktops.

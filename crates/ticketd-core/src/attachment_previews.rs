@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     fs::{self, File},
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -367,7 +368,6 @@ pub enum PreviewUseTarget {
 pub struct AttachmentMedia {
     file: File,
     media_type: &'static str,
-    picture: Option<PictureSize>,
     length: u64,
 }
 
@@ -454,21 +454,71 @@ impl Workspace {
         mode: AttachmentPreviewMode,
     ) -> Result<(AttachmentPreview, Option<LiveZipBundle>), Error> {
         let static_only = mode == AttachmentPreviewMode::Card;
+        let is_live = mode == AttachmentPreviewMode::Live;
         let attachment = self.preview_attachment(workspace, id)?;
-        let (mut status, media_type, picture, mut message) = match self.open_media(&attachment) {
-            Ok(media) => (
-                PreviewStatus::Available,
-                Some(media.media_type.into()),
-                media.picture,
-                None,
-            ),
-            Err(error) => (error.status, None, None, Some(error.message)),
+        let mut opened_local: Option<(File, u64, Vec<u8>)> = None;
+        let snapshot_result: Result<(), SnapshotFailure> = if attachment.kind
+            != AttachmentKind::LocalSnapshot
+        {
+            Err(SnapshotFailure::new(
+                PreviewStatus::Unsupported,
+                "Current source content · No local snapshot. Open this external reference in Drive.",
+            ))
+        } else if attachment.purge_state != crate::AttachmentPurgeState::Retained {
+            Err(SnapshotFailure::new(
+                PreviewStatus::Unavailable,
+                crate::attachment_cleanup::purge_unavailable(&attachment),
+            ))
+        } else {
+            open_retained_snapshot(&self.connection, &attachment).and_then(|(_, mut file)| {
+                let length = file.metadata().map_err(snapshot_io)?.len();
+                let mut header = Vec::new();
+                file.by_ref()
+                    .take(TEXT_EXCERPT_BYTES as u64)
+                    .read_to_end(&mut header)
+                    .map_err(snapshot_io)?;
+                #[cfg(test)]
+                tests::count_preview_probe(header.len());
+                opened_local = Some((file, length, header));
+                Ok(())
+            })
         };
-        let can_open = self.attachment_open_target(id).is_ok();
+        let snapshot_ok = snapshot_result.is_ok();
+        let (mut status, media_type, picture, mut message) = match snapshot_result {
+            Err(error) => (error.status, None, None, Some(error.message)),
+            Ok(()) => match opened_local.as_ref() {
+                Some((_, length, header)) => {
+                    match classify_media_head(&attachment, *length, header) {
+                        Ok((mt, pic)) => (PreviewStatus::Available, Some(mt.into()), pic, None),
+                        Err(error) => (error.status, None, None, Some(error.message)),
+                    }
+                }
+                None => (
+                    PreviewStatus::Unavailable,
+                    None,
+                    None,
+                    Some("Cannot read stored bytes.".into()),
+                ),
+            },
+        };
+        let can_open = if is_live {
+            false
+        } else {
+            match attachment.kind {
+                AttachmentKind::LocalSnapshot => {
+                    snapshot_ok && crate::attachments::require_native_openable(&attachment).is_ok()
+                }
+                AttachmentKind::ExternalReference => self
+                    .drive_reference(&attachment.id)
+                    .is_ok_and(|reference| crate::drive::safe_web_url(&reference.metadata.web_url)),
+            }
+        };
         let id = attachment.id.clone();
         let is_pdf = status == PreviewStatus::Unsupported
             && attachment.kind == AttachmentKind::LocalSnapshot
-            && self.is_pdf(&attachment);
+            && opened_local
+                .as_ref()
+                .is_some_and(|(_, _, header)| is_pdf_head(&attachment.original_filename, header));
         let pdf_too_large = is_pdf
             && attachment
                 .size_bytes
@@ -510,7 +560,9 @@ impl Workspace {
             && matches!(status, PreviewStatus::Unsupported | PreviewStatus::TooLarge)
             && attachment.kind == AttachmentKind::LocalSnapshot
         {
-            self.text_excerpt(&attachment)
+            opened_local
+                .as_ref()
+                .and_then(|(_, length, header)| text_excerpt_from_head(header, *length))
         } else {
             None
         };
@@ -532,7 +584,7 @@ impl Workspace {
             if attachment.size_bytes.is_some_and(|size| size > html_limit) {
                 status = PreviewStatus::TooLarge;
                 message = Some(html_limit_message.into());
-            } else if mode == AttachmentPreviewMode::Live {
+            } else if is_live {
                 // Session authorization reads and validates the page it will serve.
                 html = true;
             } else {
@@ -542,7 +594,19 @@ impl Workspace {
                     .as_ref()
                     .is_some_and(|excerpt| !excerpt.lossy && !excerpt.truncated);
                 if !html {
-                    match self.read_html_snapshot(&attachment, html_limit, html_limit_message) {
+                    let read_result = match opened_local.as_mut() {
+                        Some((file, length, header)) => read_html_from_head(
+                            file,
+                            header,
+                            *length,
+                            html_limit,
+                            html_limit_message,
+                        ),
+                        None => {
+                            self.read_html_snapshot(&attachment, html_limit, html_limit_message)
+                        }
+                    };
+                    match read_result {
                         Ok(bytes) if std::str::from_utf8(&bytes).is_ok() => html = true,
                         Ok(_) => {
                             status = PreviewStatus::InvalidHtml;
@@ -561,21 +625,37 @@ impl Workspace {
         }
         let text = (status == PreviewStatus::Unsupported && !html && text_excerpt.is_some())
             .then(|| TextScope::of(attachment.size_bytes.unwrap_or(0)));
+        let (merged_into, uploaded_copy, usage, home) = if is_live {
+            (
+                None,
+                false,
+                PreviewUsage {
+                    total: 0,
+                    entries: Vec::new(),
+                    legacy_drafts_pending: false,
+                },
+                None,
+            )
+        } else {
+            (
+                crate::attachment_revisions::merge::active(&self.connection, &attachment.id)?
+                    .map(|merge| merge.target_id),
+                self.drive_uploaded_copy(&id)?.is_some(),
+                self.preview_usage(&id)?,
+                self.attachment_home(&id)?,
+            )
+        };
         let preview = AttachmentPreview {
-            merged_into: crate::attachment_revisions::merge::active(
-                &self.connection,
-                &attachment.id,
-            )?
-            .map(|merge| merge.target_id),
-            uploaded_copy: self.drive_uploaded_copy(&id)?.is_some(),
+            merged_into,
+            uploaded_copy,
             attachment,
             status,
             media_type,
             picture,
             message,
             can_open,
-            usage: self.preview_usage(&id)?,
-            home: self.attachment_home(&id)?,
+            usage,
+            home,
             text_excerpt,
             html,
             html_bundle,
@@ -720,33 +800,6 @@ impl Workspace {
         text_window_first_line(file, TEXT_WHOLE_BYTES, TEXT_TAIL_BYTES)
     }
 
-    /// Whether a stored local file starts like a PDF. A file that cannot be read is not.
-    fn is_pdf(&self, attachment: &Attachment) -> bool {
-        let Ok((_, file)) = open_snapshot(&self.connection, attachment) else {
-            return false;
-        };
-        let mut head = Vec::new();
-        if file
-            .take(PDF_PROBE_BYTES as u64)
-            .read_to_end(&mut head)
-            .is_err()
-        {
-            return false;
-        }
-        #[cfg(test)]
-        tests::count_preview_probe(head.len());
-        if is_html_name(&attachment.original_filename) {
-            // A valid report can quote a PDF version. Require the actual header
-            // at the start when overriding the named HTML preview.
-            let start = head
-                .strip_prefix(b"\xef\xbb\xbf")
-                .unwrap_or(&head)
-                .trim_ascii_start();
-            return start.get(..PDF_HEADER_BYTES).is_some_and(has_pdf_marker);
-        }
-        has_pdf_marker(&head)
-    }
-
     /// Read a checked HTML or ZIP entry for the live preview. The relative path is
     /// local to the HTML report or bundle.
     pub fn attachment_html_entry(
@@ -820,13 +873,6 @@ impl Workspace {
         )
     }
 
-    /// The start of a stored file when it reads as text; None for anything else,
-    /// including a file that cannot be read now.
-    fn text_excerpt(&self, attachment: &Attachment) -> Option<TextExcerpt> {
-        let (_, file) = open_snapshot(&self.connection, attachment).ok()?;
-        text_excerpt_of(&file).ok().flatten()
-    }
-
     /// Opens a stored file's checked snapshot for a text read. A snapshot that cannot be
     /// opened or read is the storage's error, with how to recover; one that reads but is not
     /// text is `This file is not plain text.`
@@ -850,37 +896,21 @@ impl Workspace {
             ))?
             .query_map([serde_json::to_string(ids)?], attachment_row)?
             .collect::<Result<Vec<_>, _>>()?;
+        let missing = snapshots_missing(&self.connection, &files);
         Ok(files
             .into_iter()
-            .filter(|file| self.snapshot_missing(file))
-            .map(|file| file.id)
+            .zip(missing)
+            .filter_map(|(file, is_missing)| is_missing.then_some(file.id))
             .collect())
     }
 
-    /// Whether a kept local file's stored copy is gone or cut short on this
-    /// computer. Quarantined and deleted files, and Drive references, never are.
-    pub(crate) fn snapshot_missing(&self, attachment: &Attachment) -> bool {
-        if attachment.kind != AttachmentKind::LocalSnapshot
-            || attachment.quarantined
-            || attachment.purge_state != crate::AttachmentPurgeState::Retained
-        {
-            return false;
-        }
-        matches!(
-            retained_snapshot(&self.connection, attachment, |_| Ok(())),
-            Err(SnapshotFailure {
-                status: PreviewStatus::Missing | PreviewStatus::Incomplete,
-                ..
-            })
-        )
-    }
-
     fn preview_usage(&self, id: &str) -> Result<PreviewUsage, Error> {
-        crate::read_scope::run(&self.connection, |tx| {
+        static SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        let sql = SQL.get_or_init(|| {
             // Use the same references as cleanup and resolve their destinations together.
             let protections = crate::attachment_retention::protection_cte("shown");
             let document_heading = crate::documents::HEADING;
-            let mut statement = tx.prepare(&format!(
+            format!(
                 "WITH shown(attachment_id) AS (SELECT ?1), {protections}
                  SELECT p.kind, p.owner, p.trashed, t.reference,
                         CASE WHEN p.ticket_id IS NOT NULL THEN
@@ -896,7 +926,10 @@ impl Workspace {
                  LEFT JOIN tickets t ON t.id = p.ticket_id
                  LEFT JOIN documents d ON p.kind = 'document_body' AND d.id = p.owner
                  ORDER BY p.kind, p.owner"
-            ))?;
+            )
+        });
+        crate::read_scope::run(&self.connection, |tx| {
+            let mut statement = tx.prepare_cached(sql)?;
             let entries = statement
                 .query_map([id], |row| {
                     let kind: String = row.get(0)?;
@@ -951,39 +984,102 @@ impl Workspace {
             .map_err(snapshot_io)?;
         #[cfg(test)]
         tests::count_preview_probe(header.len());
-        let media_type = classify(&header).ok_or_else(|| {
-            let message = if is_html_name(&attachment.original_filename) {
-                "HTML reports are not passive media."
-            } else if is_zip_name(&attachment.original_filename) {
-                "Use the Attachment viewer to preview ZIP archives."
-            } else {
-                "Preview unavailable for this format. Export the file or open it explicitly."
-            };
-            SnapshotFailure::new(PreviewStatus::Unsupported, message)
-        })?;
-        let picture = media_type
-            .starts_with("image/")
-            .then(|| {
-                image_dimensions(&header, media_type)
-                    .filter(|&(width, height)| {
-                        (1..=16_384).contains(&width)
-                            && (1..=16_384).contains(&height)
-                            && u64::from(width) * u64::from(height) <= 40_000_000
-                    })
-                    .map(|(width, height)| PictureSize { width, height })
-                    .ok_or_else(|| SnapshotFailure::new(
-                        PreviewStatus::TooLarge,
-                        "Image dimensions exceed preview limits or could not be checked safely. Export it or open it explicitly.",
-                    ))
-            })
-            .transpose()?;
+        let (media_type, _) = classify_media_head(attachment, length, &header)?;
         Ok(AttachmentMedia {
             file,
             media_type,
-            picture,
             length,
         })
     }
+}
+
+fn classify_media_head(
+    attachment: &Attachment,
+    length: u64,
+    header: &[u8],
+) -> Result<(&'static str, Option<PictureSize>), SnapshotFailure> {
+    if length > MAX_PREVIEW_BYTES {
+        return Err(SnapshotFailure::new(
+            PreviewStatus::TooLarge,
+            "This file exceeds the 100 MiB preview limit. Export it or open it explicitly.",
+        ));
+    }
+    let media_type = classify(header).ok_or_else(|| {
+        let message = if is_html_name(&attachment.original_filename) {
+            "HTML reports are not passive media."
+        } else if is_zip_name(&attachment.original_filename) {
+            "Use the Attachment viewer to preview ZIP archives."
+        } else {
+            "Preview unavailable for this format. Export the file or open it explicitly."
+        };
+        SnapshotFailure::new(PreviewStatus::Unsupported, message)
+    })?;
+    let picture = media_type
+        .starts_with("image/")
+        .then(|| {
+            image_dimensions(header, media_type)
+                .filter(|&(width, height)| {
+                    (1..=16_384).contains(&width)
+                        && (1..=16_384).contains(&height)
+                        && u64::from(width) * u64::from(height) <= 40_000_000
+                })
+                .map(|(width, height)| PictureSize { width, height })
+                .ok_or_else(|| SnapshotFailure::new(
+                    PreviewStatus::TooLarge,
+                    "Image dimensions exceed preview limits or could not be checked safely. Export it or open it explicitly.",
+                ))
+        })
+        .transpose()?;
+    Ok((media_type, picture))
+}
+
+fn is_pdf_head(filename: &str, header: &[u8]) -> bool {
+    let head = &header[..header.len().min(PDF_PROBE_BYTES)];
+    if is_html_name(filename) {
+        let start = head
+            .strip_prefix(b"\xef\xbb\xbf")
+            .unwrap_or(head)
+            .trim_ascii_start();
+        return start.get(..PDF_HEADER_BYTES).is_some_and(has_pdf_marker);
+    }
+    has_pdf_marker(head)
+}
+
+fn text_excerpt_from_head(header: &[u8], length: u64) -> Option<TextExcerpt> {
+    let truncated = length > header.len() as u64;
+    let lossy = match std::str::from_utf8(header) {
+        Ok(_) => false,
+        Err(error) => !(truncated && error.error_len().is_none()),
+    };
+    text_of(header, truncated).map(|text| TextExcerpt {
+        text,
+        truncated,
+        lossy,
+    })
+}
+
+fn read_html_from_head(
+    file: &mut File,
+    header: &[u8],
+    length: u64,
+    limit: u64,
+    limit_message: &str,
+) -> Result<Vec<u8>, Error> {
+    if length > limit {
+        return Err(Error::Attachment(limit_message.into()));
+    }
+    let mut bytes = Vec::with_capacity(length as usize + 1);
+    bytes.extend_from_slice(header);
+    let remaining = (length + 1).saturating_sub(header.len() as u64);
+    file.by_ref().take(remaining).read_to_end(&mut bytes)?;
+    #[cfg(test)]
+    tests::count_html_read(bytes.len());
+    if bytes.len() as u64 != length {
+        return Err(Error::Attachment(
+            "Stored bytes are incomplete. Restore the snapshot and retry, or choose a replacement for this reference.".into(),
+        ));
+    }
+    Ok(bytes)
 }
 
 fn read_html_bytes(
@@ -1079,11 +1175,14 @@ pub(crate) fn text_of(bytes: &[u8], truncated: bool) -> Option<String> {
     if invalid > 1 + text.len() / INVALID_BYTES_PER_TEXT {
         return None;
     }
-    let text = strip_terminal_escapes(&text);
-    if text.chars().any(is_stray_control) {
+    let stripped = strip_terminal_escapes(&text);
+    if has_stray_control(&stripped) {
         return None;
     }
-    Some(text)
+    Some(match stripped {
+        Cow::Owned(owned) => owned,
+        Cow::Borrowed(_) => text.into_owned(),
+    })
 }
 
 /// A file is text while at most one invalid byte in this many (plus one) is replaced.
@@ -1091,6 +1190,25 @@ const INVALID_BYTES_PER_TEXT: usize = 100;
 
 fn is_stray_control(c: char) -> bool {
     c.is_control() && !matches!(c, '\t' | '\n' | '\r' | '\u{c}')
+}
+
+/// Exact byte-slice equivalent of `text.chars().any(is_stray_control)` for valid UTF-8:
+/// C0 controls (`0x00..=0x1f`) except `\t`, `\n`, `\r`, `\x0c`, DEL (`0x7f`), and C1 controls
+/// (`U+0080..=U+009F`, encoded in UTF-8 as `0xc2` followed by `0x80..=0x9f`).
+fn has_stray_control(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if (b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r' | 0x0c))
+            || b == 0x7f
+            || (b == 0xc2
+                && bytes
+                    .get(i + 1)
+                    .is_some_and(|&next| (0x80..=0x9f).contains(&next)))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Reads a text file for display: all of it up to `whole`, otherwise its last `tail` bytes
@@ -1102,24 +1220,52 @@ fn read_text_window(mut file: File, whole: u64, tail: u64) -> Result<String, Err
     // A tail also reads the byte before it, to tell whether it begins on a row.
     let read_from = start.saturating_sub(1);
     file.seek(SeekFrom::Start(read_from))?;
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(usize::try_from(length - read_from).unwrap_or(0));
     file.take(length - read_from).read_to_end(&mut bytes)?;
     let from = match bytes.split_first() {
         Some((before, rest)) if start > 0 => 1 + window_skip(*before, rest),
         _ => 0,
     };
-    Ok(display_text(&bytes[from..]))
+    if from == 0 {
+        Ok(display_text_owned(bytes))
+    } else {
+        Ok(display_text(&bytes[from..]))
+    }
+}
+
+fn display_text_owned(bytes: Vec<u8>) -> String {
+    match String::from_utf8(bytes) {
+        Ok(text) => {
+            let stripped = strip_terminal_escapes(&text);
+            if has_stray_control(&stripped) {
+                stripped
+                    .chars()
+                    .map(|c| if is_stray_control(c) { '\u{fffd}' } else { c })
+                    .collect()
+            } else {
+                match stripped {
+                    Cow::Owned(owned) => owned,
+                    Cow::Borrowed(_) => text,
+                }
+            }
+        }
+        Err(error) => display_text(error.as_bytes()),
+    }
 }
 
 pub(crate) fn display_text(bytes: &[u8]) -> String {
     let text = String::from_utf8_lossy(bytes);
-    let text = strip_terminal_escapes(&text);
-    if text.chars().any(is_stray_control) {
-        text.chars()
+    let stripped = strip_terminal_escapes(&text);
+    if has_stray_control(&stripped) {
+        stripped
+            .chars()
             .map(|c| if is_stray_control(c) { '\u{fffd}' } else { c })
             .collect()
     } else {
-        text
+        match stripped {
+            Cow::Owned(owned) => owned,
+            Cow::Borrowed(_) => text.into_owned(),
+        }
     }
 }
 
@@ -1154,6 +1300,50 @@ fn window_skip(before: u8, bytes: &[u8]) -> usize {
     from
 }
 
+/// Counts line breaks (`\n`, `\r\n`, or lone `\r`) across `bytes` using the exact
+/// identity `count('\n') + count('\r') - count("\r\n") - (after_cr && bytes[0] == '\n')`
+/// over fixed 64-byte blocks so LLVM auto-vectorizes the scan with byte accumulators.
+fn count_line_breaks(bytes: &[u8], after_cr: &mut bool) -> u64 {
+    if bytes.is_empty() {
+        return 0;
+    }
+    let mut total = 0u64;
+    let mut prev_cr = *after_cr;
+    let (blocks, remainder) = bytes.as_chunks::<64>();
+    for block in blocks {
+        let mut lf = 0u8;
+        let mut cr = 0u8;
+        for &byte in block {
+            lf += u8::from(byte == b'\n');
+            cr += u8::from(byte == b'\r');
+        }
+        let mut crlf = 0u8;
+        for (&left, &right) in block[..63].iter().zip(&block[1..]) {
+            crlf += u8::from(left == b'\r' && right == b'\n');
+        }
+        let boundary = u8::from(prev_cr && block[0] == b'\n');
+        total += u64::from(lf) + u64::from(cr) - u64::from(crlf) - u64::from(boundary);
+        prev_cr = block[63] == b'\r';
+    }
+    if !remainder.is_empty() {
+        let mut lf = 0u64;
+        let mut cr = 0u64;
+        for &byte in remainder {
+            lf += u64::from(byte == b'\n');
+            cr += u64::from(byte == b'\r');
+        }
+        let mut crlf = 0u64;
+        for (&left, &right) in remainder.iter().zip(&remainder[1..]) {
+            crlf += u64::from(left == b'\r' && right == b'\n');
+        }
+        let boundary = u64::from(prev_cr && remainder[0] == b'\n');
+        total += lf + cr - crlf - boundary;
+        prev_cr = remainder[remainder.len() - 1] == b'\r';
+    }
+    *after_cr = prev_cr;
+    total
+}
+
 /// The number of the first line `read_text_window` shows: 1 for a whole file, otherwise the
 /// lines before the tail plus one, so a log's end keeps the file's own line numbers.
 fn text_window_first_line(mut file: File, whole: u64, tail: u64) -> Result<u64, Error> {
@@ -1183,14 +1373,7 @@ fn text_window_first_line(mut file: File, whole: u64, tail: u64) -> Result<u64, 
             break;
         }
         // A line ends at \n, \r\n or a lone \r, as the viewer splits it.
-        for byte in &buffer[..read] {
-            breaks += match byte {
-                b'\n' => u64::from(!after_cr),
-                b'\r' => 1,
-                _ => 0,
-            };
-            after_cr = *byte == b'\r';
-        }
+        breaks += count_line_breaks(&buffer[..read], &mut after_cr);
         remaining -= read as u64;
     }
     Ok(breaks + 1)
@@ -1200,53 +1383,90 @@ fn text_window_first_line(mut file: File, whole: u64, tail: u64) -> Result<u64, 
 /// backspace, so a coloured log reads as plain text. A sequence that is cut short (it
 /// meets a line break (LF or CR), a byte that cannot belong to it, or runs past
 /// `ESCAPE_STRING_LIMIT`) ends there and the text after it is kept.
-fn strip_terminal_escapes(text: &str) -> String {
+fn strip_terminal_escapes(text: &str) -> Cow<'_, str> {
+    let bytes = text.as_bytes();
+    if !bytes.iter().any(|&b| b == 0x1b || b == 0x07 || b == 0x08) {
+        return Cow::Borrowed(text);
+    }
     let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\u{7}' | '\u{8}' => {}
-            '\u{1b}' => match chars.next() {
-                // CSI: parameters (0 to ?) and intermediates (space to /), then one final
-                // byte (@ to ~). Anything else, a line break included, ends it unread.
-                Some('[') => {
-                    while chars.next_if(|c| (' '..='?').contains(c)).is_some() {}
-                    chars.next_if(|c| ('\u{40}'..='\u{7e}').contains(c));
-                }
-                // OSC, DCS, SOS, PM and APC strings end at BEL or ST (ESC \), or, when
-                // they never do, at the next line break.
-                Some(']' | 'P' | 'X' | '^' | '_') => {
-                    let mut length = 0;
-                    while let Some(c) = chars.next_if(|c| !matches!(*c, '\n' | '\r')) {
-                        length += 1;
-                        if c == '\u{7}' {
-                            break;
-                        }
-                        if c == '\u{1b}' {
-                            if chars.peek() == Some(&'\\') {
-                                chars.next();
+    let mut run_start = 0;
+    let mut pos = 0;
+    while pos < bytes.len() {
+        match bytes[pos] {
+            0x07 | 0x08 => {
+                out.push_str(&text[run_start..pos]);
+                pos += 1;
+                run_start = pos;
+            }
+            0x1b => {
+                out.push_str(&text[run_start..pos]);
+                pos += 1;
+                if pos < bytes.len() {
+                    match bytes[pos] {
+                        // CSI: parameters (0 to ?) and intermediates (space to /), then one final
+                        // byte (@ to ~). Anything else, a line break included, ends it unread.
+                        b'[' => {
+                            pos += 1;
+                            while pos < bytes.len() && (0x20..=0x3f).contains(&bytes[pos]) {
+                                pos += 1;
                             }
-                            break;
+                            if pos < bytes.len() && (0x40..=0x7e).contains(&bytes[pos]) {
+                                pos += 1;
+                            }
                         }
-                        if length >= ESCAPE_STRING_LIMIT {
-                            break;
+                        // OSC, DCS, SOS, PM and APC strings end at BEL or ST (ESC \), or, when
+                        // they never do, at the next line break.
+                        b']' | b'P' | b'X' | b'^' | b'_' => {
+                            pos += 1;
+                            let mut length = 0;
+                            let mut chars = text[pos..].chars().peekable();
+                            while let Some(c) = chars.next_if(|c| !matches!(*c, '\n' | '\r')) {
+                                pos += c.len_utf8();
+                                length += 1;
+                                if c == '\u{7}' {
+                                    break;
+                                }
+                                if c == '\u{1b}' {
+                                    if chars.peek() == Some(&'\\') {
+                                        chars.next();
+                                        pos += 1;
+                                    }
+                                    break;
+                                }
+                                if length >= ESCAPE_STRING_LIMIT {
+                                    break;
+                                }
+                            }
+                        }
+                        // A character-set or similar sequence: intermediates, then a final byte.
+                        0x20..=0x2f => {
+                            pos += 1;
+                            while pos < bytes.len() && (0x20..=0x2f).contains(&bytes[pos]) {
+                                pos += 1;
+                            }
+                            if pos < bytes.len() && (b'0'..=b'~').contains(&bytes[pos]) {
+                                pos += 1;
+                            }
+                        }
+                        // An escape at the end of a line keeps its line break.
+                        b'\n' | b'\r' => {}
+                        // Any other two-character sequence (ESC c, ESC 7).
+                        _ => {
+                            if let Some(c) = text[pos..].chars().next() {
+                                pos += c.len_utf8();
+                            }
                         }
                     }
                 }
-                // A character-set or similar sequence: intermediates, then a final byte.
-                Some(' '..='/') => {
-                    while chars.next_if(|c| (' '..='/').contains(c)).is_some() {}
-                    chars.next_if(|c| ('0'..='~').contains(c));
-                }
-                // An escape at the end of a line keeps its line break.
-                Some(c @ ('\n' | '\r')) => out.push(c),
-                // Any other two-character sequence (ESC c, ESC 7).
-                Some(_) | None => {}
-            },
-            c => out.push(c),
+                run_start = pos;
+            }
+            _ => {
+                pos += 1;
+            }
         }
     }
-    out
+    out.push_str(&text[run_start..]);
+    Cow::Owned(out)
 }
 
 // Only passive media containers with header evidence. This is not a codec guarantee.
@@ -1426,10 +1646,17 @@ fn exif_orientation(segment: &[u8]) -> Option<usize> {
     number(orientation + 8, 2)
 }
 
+#[derive(Clone)]
 pub(crate) struct SnapshotFailure {
     pub status: PreviewStatus,
     pub message: String,
     windows_access_denied: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RetainedLocation {
+    Bytes,
+    Quarantine,
 }
 
 impl SnapshotFailure {
@@ -1509,6 +1736,43 @@ fn retained_snapshot<T>(
     attachment: &Attachment,
     inspect: impl Fn(&Path) -> Result<T, SnapshotFailure>,
 ) -> Result<T, SnapshotFailure> {
+    let root = crate::attachments::attachment_directory(connection)
+        .map_err(|error| SnapshotFailure::new(PreviewStatus::Unavailable, error.to_string()))?;
+    retained_snapshot_in(&root, attachment, inspect)
+}
+
+pub(crate) fn open_retained_snapshot_in(
+    root: &Path,
+    attachment: &Attachment,
+) -> Result<(PathBuf, File), SnapshotFailure> {
+    retained_snapshot_in(root, attachment, |path| {
+        let file = File::open(path).map_err(snapshot_io)?;
+        verify_snapshot_size(&file.metadata().map_err(snapshot_io)?, attachment)?;
+        Ok((path.to_owned(), file))
+    })
+}
+
+pub(crate) fn io_worker_count(items: usize) -> usize {
+    std::thread::available_parallelism()
+        .map(std::num::NonZeroUsize::get)
+        .unwrap_or(2)
+        .clamp(2, 8)
+        .min(items.max(1))
+}
+
+pub(crate) fn canonical_attachment_root(
+    connection: &rusqlite::Connection,
+) -> Result<PathBuf, SnapshotFailure> {
+    let root = crate::attachments::attachment_directory(connection)
+        .map_err(|error| SnapshotFailure::new(PreviewStatus::Unavailable, error.to_string()))?;
+    reject_link(&root)?;
+    fs::canonicalize(&root).map_err(snapshot_io)
+}
+
+pub(crate) fn open_retained_snapshot_under(
+    canonical_root: &Path,
+    attachment: &Attachment,
+) -> Result<(PathBuf, File), SnapshotFailure> {
     let invalid = || {
         SnapshotFailure::new(
             PreviewStatus::Unavailable,
@@ -1517,29 +1781,180 @@ fn retained_snapshot<T>(
     };
     let directory =
         crate::attachment_revisions::managed_directory(attachment).ok_or_else(invalid)?;
-    let root = crate::attachments::attachment_directory(connection)
-        .map_err(|error| SnapshotFailure::new(PreviewStatus::Unavailable, error.to_string()))?;
+    let mut path = canonical_root.to_path_buf();
+    path.push(directory);
+    reject_link(&path)?;
+    open_retained_location(|location| {
+        let mut candidate = path.clone();
+        candidate.push(location);
+        reject_link(&candidate)?;
+        candidate.push(&attachment.original_filename);
+        let metadata = reject_link(&candidate)?;
+        // Reject special files before open (a pipe can block).
+        verify_snapshot_size(&metadata, attachment)?;
+        let file = File::open(&candidate).map_err(snapshot_io)?;
+        verify_snapshot_size(&file.metadata().map_err(snapshot_io)?, attachment)?;
+        Ok((candidate, file))
+    })
+}
+
+pub(crate) fn inspect_retained_snapshot_under(
+    canonical_root: &Path,
+    attachment: &Attachment,
+    open: bool,
+) -> Result<RetainedLocation, SnapshotFailure> {
+    let invalid = || {
+        SnapshotFailure::new(
+            PreviewStatus::Unavailable,
+            "Invalid managed snapshot locator or filesystem link; preserve the file and repair its metadata.",
+        )
+    };
+    let directory =
+        crate::attachment_revisions::managed_directory(attachment).ok_or_else(invalid)?;
+    let mut path = canonical_root.to_path_buf();
+    path.push(directory);
+    reject_link(&path)?;
+    open_retained_location(|location| {
+        let mut candidate = path.clone();
+        candidate.push(location);
+        reject_link(&candidate)?;
+        candidate.push(&attachment.original_filename);
+        let metadata = reject_link(&candidate)?;
+        // Reject special files before open (a pipe can block).
+        verify_snapshot_size(&metadata, attachment)?;
+        if open {
+            let file = File::open(&candidate).map_err(snapshot_io)?;
+            verify_snapshot_size(&file.metadata().map_err(snapshot_io)?, attachment)?;
+        }
+        Ok(if location == "quarantine" {
+            RetainedLocation::Quarantine
+        } else {
+            RetainedLocation::Bytes
+        })
+    })
+}
+
+pub(crate) fn inspect_retained_snapshots(
+    connection: &rusqlite::Connection,
+    attachments: &[&Attachment],
+    open: bool,
+) -> Vec<Result<RetainedLocation, SnapshotFailure>> {
+    if attachments.is_empty() {
+        return Vec::new();
+    }
+    #[cfg(test)]
+    if open {
+        OPENED.with(|opened| opened.set(opened.get() + attachments.len()));
+    }
+    let canonical_root = match canonical_attachment_root(connection) {
+        Ok(root) => root,
+        Err(failure) => {
+            return attachments
+                .iter()
+                .map(|attachment| {
+                    if crate::attachment_revisions::managed_directory(attachment).is_none() {
+                        Err(SnapshotFailure::new(
+                            PreviewStatus::Unavailable,
+                            "Invalid managed snapshot locator or filesystem link; preserve the file and repair its metadata.",
+                        ))
+                    } else {
+                        Err(failure.clone())
+                    }
+                })
+                .collect();
+        }
+    };
+    if attachments.len() < 16 {
+        return attachments
+            .iter()
+            .map(|attachment| inspect_retained_snapshot_under(&canonical_root, attachment, open))
+            .collect();
+    }
+    let workers = io_worker_count(attachments.len());
+    let chunk_size = attachments.len().div_ceil(workers);
+    let mut results: Vec<Option<Result<RetainedLocation, SnapshotFailure>>> =
+        (0..attachments.len()).map(|_| None).collect();
+    std::thread::scope(|scope| {
+        for (chunk, out) in attachments
+            .chunks(chunk_size)
+            .zip(results.chunks_mut(chunk_size))
+        {
+            let root = canonical_root.as_path();
+            scope.spawn(move || {
+                for (attachment, slot) in chunk.iter().zip(out.iter_mut()) {
+                    *slot = Some(inspect_retained_snapshot_under(root, attachment, open));
+                }
+            });
+        }
+    });
+    results.into_iter().flatten().collect()
+}
+
+pub(crate) fn snapshots_missing(
+    connection: &rusqlite::Connection,
+    attachments: &[Attachment],
+) -> Vec<bool> {
+    let mut missing = vec![false; attachments.len()];
+    let mut to_check = Vec::new();
+    let mut indices = Vec::new();
+    for (index, attachment) in attachments.iter().enumerate() {
+        if attachment.kind == AttachmentKind::LocalSnapshot
+            && !attachment.quarantined
+            && attachment.purge_state == crate::AttachmentPurgeState::Retained
+        {
+            to_check.push(attachment);
+            indices.push(index);
+        }
+    }
+    if to_check.is_empty() {
+        return missing;
+    }
+    for (index, result) in indices
+        .into_iter()
+        .zip(inspect_retained_snapshots(connection, &to_check, false))
+    {
+        missing[index] = matches!(
+            result,
+            Err(SnapshotFailure {
+                status: PreviewStatus::Missing | PreviewStatus::Incomplete,
+                ..
+            })
+        );
+    }
+    missing
+}
+
+fn retained_snapshot_in<T>(
+    root: &Path,
+    attachment: &Attachment,
+    inspect: impl Fn(&Path) -> Result<T, SnapshotFailure>,
+) -> Result<T, SnapshotFailure> {
+    let invalid = || {
+        SnapshotFailure::new(
+            PreviewStatus::Unavailable,
+            "Invalid managed snapshot locator or filesystem link; preserve the file and repair its metadata.",
+        )
+    };
+    let directory =
+        crate::attachment_revisions::managed_directory(attachment).ok_or_else(invalid)?;
     // Reject links/reparse points in every managed component, including the root.
-    let mut path = root.clone();
+    let mut path = root.to_path_buf();
     reject_link(&path)?;
     path.push(directory);
     reject_link(&path)?;
-    let canonical_root = fs::canonicalize(&root).map_err(snapshot_io)?;
+    let canonical_root = fs::canonicalize(root).map_err(snapshot_io)?;
     let open_at = |directory: &str| {
         let mut candidate = path.clone();
-        for component in [directory, &attachment.original_filename] {
-            candidate.push(component);
-            reject_link(&candidate)?;
-        }
+        candidate.push(directory);
+        reject_link(&candidate)?;
+        candidate.push(&attachment.original_filename);
+        let metadata = reject_link(&candidate)?;
         let canonical_path = fs::canonicalize(&candidate).map_err(snapshot_io)?;
         if !canonical_path.starts_with(&canonical_root) {
             return Err(invalid());
         }
         // Reject special files before open (a pipe can block).
-        verify_snapshot_size(
-            &fs::metadata(&canonical_path).map_err(snapshot_io)?,
-            attachment,
-        )?;
+        verify_snapshot_size(&metadata, attachment)?;
         inspect(&canonical_path)
     };
     open_retained_location(open_at)
@@ -1583,7 +1998,7 @@ fn open_retained_location<T>(
     }
 }
 
-pub(crate) fn reject_link(path: &Path) -> Result<(), SnapshotFailure> {
+pub(crate) fn reject_link(path: &Path) -> Result<fs::Metadata, SnapshotFailure> {
     let metadata = fs::symlink_metadata(path).map_err(snapshot_io)?;
     #[cfg(windows)]
     let reparse = {
@@ -1598,7 +2013,7 @@ pub(crate) fn reject_link(path: &Path) -> Result<(), SnapshotFailure> {
             "Managed snapshot uses a filesystem link; restore it inside this workspace before retrying.",
         ));
     }
-    Ok(())
+    Ok(metadata)
 }
 
 #[cfg(test)]

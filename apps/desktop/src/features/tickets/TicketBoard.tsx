@@ -63,13 +63,18 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useStatusLine } from "@/components/ui/use-status-line";
-import { useNow } from "@/lib/use-now";
+import { useNowSelector } from "@/lib/use-now";
 import { BoardColumnSkeleton } from "./BoardColumnSkeleton";
 import { BoardQuickLook } from "./BoardQuickLook";
 import { coverAttachment, type CoverImage } from "./board-cover";
 import { useWaitingDelay } from "@/lib/waiting";
-import { emptyCopy } from "@/lib/empty-copy";
-import type { BrowseTicket, Project, ProjectField } from "@/lib/api/client";
+import { emptyCopy } from "@/lib/empty-copy-views";
+import type {
+  BrowseTicket,
+  Project,
+  ProjectField,
+  ProjectStatusColumn,
+} from "@/lib/api/client";
 import { FailureState } from "@/components/ui/failure-alert";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
@@ -88,8 +93,9 @@ import {
   type RecordClickOptions,
 } from "@/features/tabs/record-tab-navigation";
 import { ColumnStarts } from "@/features/workflow/Starts";
+import { useStarts } from "@/features/workflow/use-starts";
 import { StatusIcon } from "./StatusIcon";
-import { AssignedFace } from "./AgentPicker";
+import { AssignedFace } from "./AssignedFace";
 import { assignedName } from "./agent-picking";
 import { SourcePill } from "./TicketList";
 import { CardFields } from "./CardFields";
@@ -144,6 +150,7 @@ const BOARD_PAGE = 50;
 const FOLDED_BY_DEFAULT = new Set(["Canceled", "Duplicate"]);
 const BoardTagDisplay = createContext(ticketTagDisplay());
 const NO_AGENTS: readonly TicketAgent[] = [];
+const EMPTY_ANIMATE = {};
 type BoardHighlight =
   | { kind: "prerequisite"; reference: string; dependent: string }
   | { kind: "plan"; id: string; name: string };
@@ -375,15 +382,40 @@ export function TicketBoard({
       });
   }, [columnReveal, boardRef]);
   const { conflicts } = useConflicts();
-  const needsReview = new Set(
-    conflicts.filter((item) => item.kind === "ticket").map((item) => item.id),
+  const needsReview = useMemo(() => {
+    const ids = new Set<string>();
+    for (const item of conflicts) {
+      if (item.kind === "ticket") ids.add(item.id);
+    }
+    return ids;
+  }, [conflicts]);
+  const reminders = useTicketReminders();
+  const hasReminders = (reminders?.size ?? 0) > 0;
+  const reminderNow = useNowSelector((now) => (hasReminders ? now : 0));
+  const badge = useInboxBadge();
+  const unreadRefs = useMemo(() => {
+    const refs = new Set<string>();
+    if (!badge) return refs;
+    for (const entry of badge.entries) {
+      if (entry.kind === "activity" && !entry.read && entry.reference) {
+        refs.add(entry.reference);
+      }
+    }
+    return refs;
+  }, [badge]);
+  const isReminderDue = (reference: string) => {
+    const reminder = reminders?.get(reference);
+    return Boolean(reminder && Date.parse(reminder) <= reminderNow);
+  };
+  const projectById = useMemo(
+    () => new Map(workspace.projects.map((project) => [project.id, project])),
+    [workspace.projects],
   );
   // A Board spanning scopes can have different Automation coverage on each card.
-  const oneProject = workspace.projects.find(
-    (item) => item.id === workspace.navigation.project,
-  );
+  const oneProject = projectById.get(workspace.navigation.project);
   const singleStartScope =
     Boolean(oneProject) || workspace.navigation.project === "unlinked";
+  const boardStarts = useStarts(singleStartScope);
   const source = workspace.board.source ?? builtInBoardColumns;
   const ownColumns = Boolean(source.defaultColumn);
   // A kind without a status of the Project has a column only while it has tickets.
@@ -624,17 +656,27 @@ export function TicketBoard({
     retry: (reference) => latest.current.statusAction.retry(reference),
     openTicket: (reference) => latest.current.onOpen(reference),
     highlight: (input, target) =>
-      setHighlights((current) => ({
-        ...current,
-        [input]: target,
-        latest: target ? input : current.latest,
-      })),
+      setHighlights((current) => {
+        const nextLatest = target ? input : current.latest;
+        if (current[input] === target && current.latest === nextLatest) {
+          return current;
+        }
+        return {
+          ...current,
+          [input]: target,
+          latest: nextLatest,
+        };
+      }),
   }));
   // Choosing Board: the columns fade up left to right.
   const columnEnter = columnArrivals(shownColumns.length);
   // Read the spring once for all cards and columns. Held keys and reduced
   // motion change the tokens for the next motion.
-  const smooth = spring("smooth");
+  const rawSmooth = spring("smooth");
+  const smooth = useMemo(
+    () => ({ duration: rawSmooth.duration, ease: rawSmooth.ease }),
+    [rawSmooth.duration, rawSmooth.ease],
+  );
   // Columns that open or fold move the ones after them (see layoutDependency).
   const foldedKey = [...folded].join(",");
   const menu = useMemo(
@@ -646,6 +688,7 @@ export function TicketBoard({
     showProject: workspace.navigation.project === "all",
     plans: workspace.plans,
     projects: workspace.projects,
+    workspaceStatuses,
   };
   const reviewed =
     statusAction.review && columnById(source, statusAction.review.status);
@@ -747,7 +790,38 @@ export function TicketBoard({
         // The columns scroll inside the board; a scroll does not bubble, but
         // its capture does, so one place remembers all of them.
         onScrollCapture={(event) => {
+          const board = event.currentTarget;
+          const target = event.target;
           const saved = workspace.boardScroll();
+          if (target === board) {
+            workspace.rememberBoard({
+              left: board.scrollLeft,
+              columns: saved?.columns ?? {},
+            });
+            return;
+          }
+          if (
+            target instanceof HTMLElement &&
+            target.classList.contains("board-column-body")
+          ) {
+            const status = target.closest<HTMLElement>("[data-board-status]")
+              ?.dataset.boardStatus;
+            if (!status) return;
+            const column = workspace.board.columns.find(
+              (item) => columnSpec(item).id === status,
+            );
+            if (
+              column &&
+              isBoardColumnUnavailable(column, saved?.limits?.[status])
+            ) {
+              return;
+            }
+            const columns = { ...(saved?.columns ?? {}) };
+            if (target.scrollTop) columns[status] = target.scrollTop;
+            else delete columns[status];
+            workspace.rememberBoard({ left: board.scrollLeft, columns });
+            return;
+          }
           const unavailable = new Set(
             workspace.board.columns
               .filter((column) =>
@@ -759,7 +833,7 @@ export function TicketBoard({
               .map((column) => columnSpec(column).id),
           );
           workspace.rememberBoard(
-            readBoardScroll(event.currentTarget, saved?.columns, unavailable),
+            readBoardScroll(board, saved?.columns, unavailable),
           );
         }}
         onKeyDown={(event) => {
@@ -854,16 +928,21 @@ export function TicketBoard({
                 ...new Map([...settlingSlots, ...statusAction.moves]).entries(),
               ].filter(([, move]) => move.status === status);
           // Cards that wait for a person come first; the rest keep their order.
-          const waiting = items.filter(waits);
-          const ordered = [
-            ...waiting,
-            ...items.filter((ticket) => !waiting.includes(ticket)),
-          ];
+          const waiting: BrowseTicket[] = [];
+          const rest: BrowseTicket[] = [];
+          for (const ticket of items) {
+            if (waits(ticket)) waiting.push(ticket);
+            else rest.push(ticket);
+          }
+          const ordered = waiting.length > 0 ? [...waiting, ...rest] : items;
+          const waitingSet = waiting.length > 0 ? new Set(waiting) : null;
           // A slot's index counts the core's order; this is its place here.
           const slotPlace = (reference: string, move: BoardMove) => {
             const moved = boardTickets.find((t) => t.reference === reference);
             const before = items.slice(0, move.index);
-            const ahead = before.filter((t) => waiting.includes(t)).length;
+            const ahead = waitingSet
+              ? before.filter((t) => waitingSet.has(t)).length
+              : 0;
             return moved && waits(moved)
               ? ahead
               : waiting.length + before.length - ahead;
@@ -889,6 +968,8 @@ export function TicketBoard({
                   selected={workspace.selected === ticket.reference}
                   dragging={drag?.ticket.reference === ticket.reference}
                   needsReview={needsReview.has(ticket.id)}
+                  unread={unreadRefs.has(ticket.reference)}
+                  reminderDue={isReminderDue(ticket.reference)}
                   prAttention={pullRequestAttention.get(ticket.reference)}
                   pending={statusAction.pending.has(ticket.reference)}
                   failure={statusAction.failures[ticket.reference]}
@@ -1051,6 +1132,8 @@ export function TicketBoard({
                           <ColumnStarts
                             projectId={oneProject?.id ?? null}
                             column={{ id: status, kind }}
+                            automations={boardStarts.automations}
+                            agents={boardStarts.agents}
                           />
                         )}
                         {allowed === false && (
@@ -1189,6 +1272,8 @@ export function TicketBoard({
               selected={false}
               dragging={false}
               needsReview={needsReview.has(drag.ticket.id)}
+              unread={unreadRefs.has(drag.ticket.reference)}
+              reminderDue={isReminderDue(drag.ticket.reference)}
               prAttention={pullRequestAttention.get(drag.ticket.reference)}
               pending={false}
               failure={undefined}
@@ -1232,6 +1317,8 @@ export function TicketBoard({
                   selected={false}
                   dragging={false}
                   needsReview={needsReview.has(ticket.id)}
+                  unread={unreadRefs.has(ticket.reference)}
+                  reminderDue={isReminderDue(ticket.reference)}
                   prAttention={pullRequestAttention.get(ticket.reference)}
                   pending={statusAction.pending.has(ticket.reference)}
                   failure={statusAction.failures[ticket.reference]}
@@ -1408,10 +1495,13 @@ const BoardCard = memo(function BoardCard({
   showProject,
   plans,
   projects,
+  workspaceStatuses,
   smooth,
   selected,
   dragging,
   needsReview,
+  unread,
+  reminderDue,
   prAttention,
   pending,
   failure,
@@ -1429,6 +1519,7 @@ const BoardCard = memo(function BoardCard({
   becomes,
 }: Omit<Parameters<typeof rowContextItem>[1], "projects"> & {
   projects: Project[];
+  workspaceStatuses: readonly ProjectStatusColumn[];
   /** Columns are kinds: the card says the Project's own word when it differs. */
   showsOwnStatus?: boolean;
   /** Held over another column: the status a drop sets in its Project. */
@@ -1441,6 +1532,8 @@ const BoardCard = memo(function BoardCard({
   selected: boolean;
   dragging: boolean;
   needsReview: boolean;
+  unread: boolean;
+  reminderDue: boolean;
   prAttention: PullRequestAttention | undefined;
   /** Its status change is saving. */
   pending: boolean;
@@ -1470,11 +1563,7 @@ const BoardCard = memo(function BoardCard({
     fresh && !copy && smooth.duration > 0 ? cardEntrance(smooth) : null,
   );
   const [entered, setEntered] = useState(false);
-  const reminders = useTicketReminders();
-  const badge = useInboxBadge();
-  const now = useNow();
-  const reminder = reminders?.get(ticket.reference);
-  const due = reminder && Date.parse(reminder) <= now;
+  const due = reminderDue;
   // Read the full attention context only when no host digest is supplied.
   const chats =
     agents === undefined
@@ -1506,7 +1595,6 @@ const BoardCard = memo(function BoardCard({
           ? "Ready for review"
           : "";
   const state = readiness(ticket);
-  const workspaceStatuses = useWorkspaceStatusColumns();
   const cardChoices = () =>
     statusChoices(
       statusColumnsFor(ticket.project_id, projects, workspaceStatuses),
@@ -1514,14 +1602,10 @@ const BoardCard = memo(function BoardCard({
     );
   const own = showsOwnStatus ? ticket.project_status?.name : undefined;
   const ownStatus = own && (becomes || own !== ticket.status) ? own : undefined;
-  const unread = badge?.entries.some(
-    (entry) =>
-      entry.reference === ticket.reference &&
-      entry.kind === "activity" &&
-      !entry.read,
-  );
   const cover = "cover_image" in ticket ? ticket.cover_image : null;
   const [looking, setLooking] = useState(false);
+  const [statusMenuMounted, setStatusMenuMounted] = useState(false);
+  const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const { tagsFor, primaryHasIcons } = useContext(BoardTagDisplay);
   const tags = useMemo(() => tagsFor(ticket.tags), [tagsFor, ticket.tags]);
   const primary = tags[0]?.primary ? tags[0] : undefined;
@@ -1579,7 +1663,7 @@ const BoardCard = memo(function BoardCard({
         layoutDependency={place}
         transition={{ layout: smooth }}
         initial={entrance ? entrance.from : false}
-        animate={entrance ? entrance.to : {}}
+        animate={entrance ? entrance.to : EMPTY_ANIMATE}
         onAnimationComplete={() => setEntered(true)}
       >
         <Tooltip
@@ -1891,59 +1975,110 @@ const BoardCard = memo(function BoardCard({
           />
         )}
         <span className="board-card-status">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild disabled={ticket.trashed || pending}>
-              <IconButton
-                variant="ghost"
-                size="icon-card"
-                data-board-status-reference={ticket.reference}
-                label={`Change status of ${ticket.reference}, current status: ${statusWord(ticket)}`}
-                tooltipSide="top"
-                shortcut={shortcutLabel("ticket-status")}
-                aria-keyshortcuts={ariaKeyShortcuts("ticket-status")}
-                disabled={ticket.trashed || pending}
-              >
-                <StatusIcon status={ticket.status} size={14} decorative />
-              </IconButton>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="end"
-              data-board-status-menu=""
-              data-menu-inset="tight"
-              aria-label={`Change status of ${ticket.reference}`}
+          {statusMenuMounted ? (
+            <DropdownMenu
+              open={statusMenuOpen}
+              onOpenChange={setStatusMenuOpen}
             >
-              <DropdownMenuLabel>Status</DropdownMenuLabel>
-              <DropdownMenuRadioGroup
-                value={ticket.project_status?.id ?? ticket.status}
-                onValueChange={(id) => {
-                  const choice = cardChoices().find((item) => item.id === id);
-                  if (choice) actions.choose(ticket, choice);
-                }}
+              <DropdownMenuTrigger asChild disabled={ticket.trashed || pending}>
+                <IconButton
+                  variant="ghost"
+                  size="icon-card"
+                  data-board-status-reference={ticket.reference}
+                  label={`Change status of ${ticket.reference}, current status: ${statusWord(ticket)}`}
+                  tooltipSide="top"
+                  shortcut={shortcutLabel("ticket-status")}
+                  aria-keyshortcuts={ariaKeyShortcuts("ticket-status")}
+                  disabled={ticket.trashed || pending}
+                >
+                  <StatusIcon status={ticket.status} size={14} decorative />
+                </IconButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                data-board-status-menu=""
+                data-menu-inset="tight"
+                aria-label={`Change status of ${ticket.reference}`}
               >
-                {cardChoices().map((choice) => (
-                  <DropdownMenuRadioItem
-                    key={choice.id}
-                    value={choice.id}
-                    disabled={
-                      choice.kind !== ticket.status &&
-                      !ticketStatusChoices(ticket).includes(choice.kind)
-                    }
-                  >
-                    <StatusIcon status={choice.kind} decorative />
-                    {choice.name}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-              {source && (
-                <>
-                  <DropdownMenuSeparator />
-                  <p className="status-menu-caption">
-                    Status choices follow {source.provider_name}.
-                  </p>
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                <DropdownMenuLabel>Status</DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={ticket.project_status?.id ?? ticket.status}
+                  onValueChange={(id) => {
+                    const choice = cardChoices().find((item) => item.id === id);
+                    if (choice) actions.choose(ticket, choice);
+                  }}
+                >
+                  {cardChoices().map((choice) => (
+                    <DropdownMenuRadioItem
+                      key={choice.id}
+                      value={choice.id}
+                      disabled={
+                        choice.kind !== ticket.status &&
+                        !ticketStatusChoices(ticket).includes(choice.kind)
+                      }
+                    >
+                      <StatusIcon status={choice.kind} decorative />
+                      {choice.name}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+                {source && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <p className="status-menu-caption">
+                      Status choices follow {source.provider_name}.
+                    </p>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
+            <IconButton
+              variant="ghost"
+              size="icon-card"
+              data-board-status-reference={ticket.reference}
+              data-state="closed"
+              aria-haspopup="menu"
+              aria-expanded={false}
+              label={`Change status of ${ticket.reference}, current status: ${statusWord(ticket)}`}
+              tooltipSide="top"
+              shortcut={shortcutLabel("ticket-status")}
+              aria-keyshortcuts={ariaKeyShortcuts("ticket-status")}
+              disabled={ticket.trashed || pending}
+              onPointerDown={(event) => {
+                if (
+                  ticket.trashed ||
+                  pending ||
+                  event.button !== 0 ||
+                  event.ctrlKey
+                )
+                  return;
+                event.preventDefault();
+                setStatusMenuMounted(true);
+                setStatusMenuOpen(true);
+              }}
+              onClick={() => {
+                if (ticket.trashed || pending) return;
+                setStatusMenuMounted(true);
+                setStatusMenuOpen(true);
+              }}
+              onKeyDown={(event) => {
+                if (
+                  ticket.trashed ||
+                  pending ||
+                  (event.key !== "Enter" &&
+                    event.key !== " " &&
+                    event.key !== "ArrowDown")
+                )
+                  return;
+                event.preventDefault();
+                setStatusMenuMounted(true);
+                setStatusMenuOpen(true);
+              }}
+            >
+              <StatusIcon status={ticket.status} size={14} decorative />
+            </IconButton>
+          )}
         </span>
         {failure && (
           <div className="board-card-failure">

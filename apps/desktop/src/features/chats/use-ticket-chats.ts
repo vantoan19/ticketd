@@ -1,6 +1,6 @@
 import { rankSchema, type ChatSummary } from "@/features/chats/client";
 import type { TicketRecord } from "@/features/chats/ticket-chat";
-import { useChatRequests } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/chat-contexts";
 
 /** What the ticket side needs of a ticket to show and start its Chats. */
 export type ChatTicket = Omit<TicketRecord, "kind"> & { trashed: boolean };

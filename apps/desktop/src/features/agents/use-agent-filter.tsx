@@ -2,7 +2,7 @@
  * The Chat list's filter to one saved Agent. It narrows the same rows as the other
  * filters, so a Chat shared by several Agents keeps one row and one unread state.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown } from "@/lib/icons";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -14,12 +14,14 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useChatClient } from "@/features/chats/client";
+import { useWorkspaceChange } from "@/lib/workspace-change";
 import { agentsClient, type AgentChats } from "./client";
 
 const ALL = "all";
 
 export function useAgentFilter(chats: readonly { id: string }[] | undefined) {
   const client = useChatClient();
+  const change = useWorkspaceChange();
   const [agents, setAgents] = useState<AgentChats[]>([]);
   const [chosen, setChosen] = useState(ALL);
   /** The Chat app of the chosen Agent, when it cannot run here. */
@@ -33,7 +35,17 @@ export function useAgentFilter(chats: readonly { id: string }[] | undefined) {
   );
   useEffect(() => {
     if (known !== undefined) void load();
-  }, [known, load]);
+  }, [known, change, load]);
+  const identityByChat = useMemo(() => {
+    const byChat = new Map<string, string | null>();
+    for (const entry of agents) {
+      for (const id of entry.chat_ids) {
+        // Multiple participants share the Harness mark.
+        byChat.set(id, byChat.has(id) ? null : entry.agent_id);
+      }
+    }
+    return byChat;
+  }, [agents]);
   const agent = agents.find((entry) => entry.agent_id === chosen);
   const harness = agent?.harness;
   useEffect(() => {
@@ -91,10 +103,21 @@ export function useAgentFilter(chats: readonly { id: string }[] | undefined) {
     </>
   );
 
+  const agentChatIds = useMemo(
+    () => (agent ? new Set(agent.chat_ids) : null),
+    [agent],
+  );
+  const matches = useCallback(
+    (chat: { id: string }) => !agentChatIds || agentChatIds.has(chat.id),
+    [agentChatIds],
+  );
+  const reset = useCallback(() => setChosen(ALL), []);
+
   return {
     control,
-    matches: (chat: { id: string }) =>
-      !agent || agent.chat_ids.includes(chat.id),
-    reset: () => setChosen(ALL),
+    active: Boolean(agent),
+    identityByChat,
+    matches,
+    reset,
   };
 }

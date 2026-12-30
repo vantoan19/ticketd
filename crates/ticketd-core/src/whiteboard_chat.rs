@@ -70,30 +70,35 @@ pub struct ChatSharedNotes {
 
 struct Kept {
     request_id: String,
+    message_id: Option<String>,
     board_name: String,
     note: SharedNote,
 }
 
 fn kept(c: &Connection, chat_id: &str) -> Result<Vec<Kept>, Error> {
-    let mut statement = c.prepare(
-        "SELECT s.request_id, s.board_name, s.note_id, s.board_id, s.body, s.color,
+    let mut statement = c.prepare_cached(
+        "SELECT s.request_id, r.outcome, s.board_name, s.note_id, s.board_id, s.body, s.color,
                 n.body IS NOT s.body, n.id IS NULL OR b.trashed OR n.trashed_at IS NOT NULL
          FROM chat_input_notes s
+         LEFT JOIN request_outcomes r ON r.id = s.request_id
          LEFT JOIN notes n ON n.id = s.note_id AND NOT n.withdrawn
          LEFT JOIN boards b ON b.id = n.board_id
          WHERE s.chat_id = ?1 ORDER BY s.rowid",
     )?;
     let rows = statement.query_map([chat_id], |row| {
-        let gone: bool = row.get(7)?;
+        let outcome: Option<String> = row.get(1)?;
+        let message_id = outcome.and_then(|value| serde_json::from_str::<String>(&value).ok());
+        let gone: bool = row.get(8)?;
         Ok(Kept {
             request_id: row.get(0)?,
-            board_name: row.get(1)?,
+            message_id,
+            board_name: row.get(2)?,
             note: SharedNote {
-                note_id: row.get(2)?,
-                board_id: row.get(3)?,
-                body: row.get(4)?,
-                color: row.get(5)?,
-                changed: !gone && row.get(6)?,
+                note_id: row.get(3)?,
+                board_id: row.get(4)?,
+                body: row.get(5)?,
+                color: row.get(6)?,
+                changed: !gone && row.get(7)?,
                 gone,
             },
         })
@@ -164,8 +169,11 @@ impl Workspace {
         let mut shared = Vec::new();
         if !messages.is_empty() {
             for kept in kept(&self.connection, source_chat_id)? {
-                let saved = crate::participation::saved_input(&self.connection, &kept.request_id)?;
-                if saved.is_some_and(|id| messages.contains(&id)) {
+                if kept
+                    .message_id
+                    .as_ref()
+                    .is_some_and(|id| messages.contains(id))
+                {
                     shared.push(kept);
                 }
             }
@@ -233,17 +241,18 @@ impl Workspace {
             let mut messages: Vec<ChatSharedNotes> = Vec::new();
             let mut last: Option<(String, bool)> = None;
             for Kept {
-                request_id, note, ..
+                request_id,
+                message_id,
+                note,
+                ..
             } in kept(&workspace.connection, chat_id)?
             {
                 if last
                     .as_ref()
                     .is_none_or(|(request, _)| *request != request_id)
                 {
-                    let message =
-                        crate::participation::saved_input(&workspace.connection, &request_id)?;
-                    last = Some((request_id, message.is_some()));
-                    if let Some(message_id) = message {
+                    last = Some((request_id, message_id.is_some()));
+                    if let Some(message_id) = message_id {
                         messages.push(ChatSharedNotes {
                             message_id,
                             notes: Vec::new(),
@@ -281,13 +290,54 @@ impl Workspace {
         chat_id: &str,
         message_id: &str,
     ) -> Result<Option<(String, Vec<ChatAttachmentContent>)>, Error> {
-        let mut shared = Vec::new();
-        for kept in kept(&self.connection, chat_id)? {
-            let message = crate::participation::saved_input(&self.connection, &kept.request_id)?;
-            if message.as_deref() == Some(message_id) {
-                shared.push(kept);
+        let request_ids: Vec<String> = {
+            let mut statement = self.connection.prepare_cached(
+                "SELECT s.request_id, r.outcome
+                 FROM (SELECT DISTINCT request_id FROM chat_input_notes WHERE chat_id = ?1) s
+                 JOIN request_outcomes r ON r.id = s.request_id",
+            )?;
+            let mut rows = statement.query([chat_id])?;
+            let mut matched = Vec::new();
+            while let Some(row) = rows.next()? {
+                let outcome: String = row.get(1)?;
+                if serde_json::from_str::<String>(&outcome).ok().as_deref() == Some(message_id) {
+                    matched.push(row.get(0)?);
+                }
             }
+            matched
+        };
+        if request_ids.is_empty() {
+            return Ok(None);
         }
+        let shared: Vec<(String, String, String, String)> = match request_ids.as_slice() {
+            [request_id] => {
+                let mut statement = self.connection.prepare_cached(
+                    "SELECT board_name, note_id, board_id, body
+                     FROM chat_input_notes
+                     WHERE chat_id = ?1 AND request_id = ?2
+                     ORDER BY rowid",
+                )?;
+                statement
+                    .query_map(params![chat_id, request_id], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                    })?
+                    .collect::<Result<_, _>>()?
+            }
+            _ => {
+                let ids_json = serde_json::to_string(&request_ids)?;
+                let mut statement = self.connection.prepare_cached(
+                    "SELECT board_name, note_id, board_id, body
+                     FROM chat_input_notes
+                     WHERE chat_id = ?1 AND request_id IN (SELECT value FROM json_each(?2))
+                     ORDER BY rowid",
+                )?;
+                statement
+                    .query_map(params![chat_id, ids_json], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                    })?
+                    .collect::<Result<_, _>>()?
+            }
+        };
         if shared.is_empty() {
             return Ok(None);
         }
@@ -297,19 +347,29 @@ impl Workspace {
         let mut pictures = Vec::new();
         let mut left_out = false;
         let mut notes = String::new();
-        for Kept {
-            board_name, note, ..
-        } in shared
-        {
+        let mut upload_limit: Option<u64> = None;
+        for (board_name, note_id, board_id, body) in shared {
             notes.push_str(&format!(
-                "\n\nNote {} on the board \"{board_name}\" (board {}):\n{}",
-                note.note_id, note.board_id, note.body
+                "\n\nNote {note_id} on the board \"{board_name}\" (board {board_id}):\n{body}"
             ));
-            for uri in embedded_attachments::destinations_in_order(&note.body) {
+            for uri in embedded_attachments::destinations_in_order(&body) {
                 let target = uri.rsplit('/').next().unwrap_or_default();
                 let (id, _) = embedded_attachments::attachment_reference(target);
+                let limit = match upload_limit {
+                    Some(limit) => limit,
+                    None => match self.attachment_upload_limit() {
+                        Ok(limit) => {
+                            upload_limit = Some(limit);
+                            limit
+                        }
+                        Err(_) => {
+                            left_out = true;
+                            continue;
+                        }
+                    },
+                };
                 // A file kept only in Drive, or gone, stays a link in the text.
-                match self.note_picture(id) {
+                match self.note_picture(id, limit) {
                     Some(picture) => pictures.push(picture),
                     None => left_out = true,
                 }
@@ -326,16 +386,24 @@ impl Workspace {
         Ok(Some((text, pictures)))
     }
 
-    fn note_picture(&self, id: &str) -> Option<ChatAttachmentContent> {
-        let path = self.attachment_open_path(id).ok()?;
-        let name = self.attachment(id).ok()?.original_filename;
-        let picture = ChatAttachmentContent::from_bytes(
-            &name,
-            "",
-            std::fs::read(path).ok()?,
-            self.attachment_upload_limit().ok()?,
-        )
-        .ok()?;
+    fn note_picture(&self, id: &str, limit: u64) -> Option<ChatAttachmentContent> {
+        let attachment = self.attachment_content(id).ok()?;
+        crate::attachments::require_native_openable(&attachment).ok()?;
+        let (_, mut file) =
+            crate::attachment_previews::open_snapshot(&self.connection, &attachment).ok()?;
+        if attachment.size_bytes.is_some_and(|size| size > limit) {
+            return None;
+        }
+        let mut bytes = Vec::with_capacity(
+            attachment
+                .size_bytes
+                .and_then(|size| usize::try_from(size.min(limit)).ok())
+                .unwrap_or(0),
+        );
+        std::io::Read::read_to_end(&mut file, &mut bytes).ok()?;
+        let picture =
+            ChatAttachmentContent::from_bytes(&attachment.original_filename, "", bytes, limit)
+                .ok()?;
         picture.is_image().then_some(picture)
     }
 }

@@ -16,7 +16,7 @@ use ticketd_core::{
 use tokio::sync::watch;
 
 use crate::open_workspace;
-use crate::source_commands::{SourceFailure, SourceRegistry, source_task};
+use crate::source_commands::{SourceFailure, SourceRegistry, cached_engine, source_task};
 
 #[derive(Clone, Default)]
 pub(crate) struct GithubReadinessChecks(
@@ -74,6 +74,7 @@ pub(crate) fn read_github_repositories(
     Ok(workspace.github_saved_repositories()?)
 }
 
+#[cfg(test)]
 pub(crate) fn check_github_readiness(
     workspace: &mut Workspace,
     engine: &Engine,
@@ -83,10 +84,73 @@ pub(crate) fn check_github_readiness(
     Ok(workspace.github_readiness_with(engine, |host| readiness.check(engine, host, force))?)
 }
 
-#[tauri::command(async)]
-pub(crate) fn get_github_repositories() -> Result<GithubSavedRepositories, SourceFailure> {
-    let workspace = open_workspace()?;
-    read_github_repositories(&workspace)
+fn configured_github_hosts(workspace: &Workspace) -> Result<Vec<String>, ticketd_core::Error> {
+    workspace.github_host_names()
+}
+
+fn precheck_github_hosts(
+    engine: &Engine,
+    readiness: &GithubReadinessChecks,
+    hosts: &[String],
+    force: bool,
+) -> Result<HashMap<String, GithubHost>, SourceFailure> {
+    if hosts.is_empty() {
+        return Ok(HashMap::new());
+    }
+    if hosts.len() == 1 {
+        let host = &hosts[0];
+        let checked = readiness.check(engine, host, force)?;
+        return Ok(HashMap::from([(host.clone(), checked)]));
+    }
+    let worker_count = hosts.len().min(4);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let batches = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..worker_count)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut local = Vec::new();
+                    loop {
+                        let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(host) = hosts.get(idx) else {
+                            break;
+                        };
+                        let outcome = readiness
+                            .check(engine, host, force)
+                            .map_err(SourceFailure::from);
+                        local.push((host.clone(), outcome));
+                    }
+                    local
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| {
+                handle.join().map_err(|_| {
+                    SourceFailure::failed(
+                        "Checking GitHub host readiness stopped unexpectedly.".into(),
+                    )
+                })
+            })
+            .collect::<Result<Vec<_>, SourceFailure>>()
+    })?;
+    let mut prechecked = HashMap::with_capacity(hosts.len());
+    for batch in batches {
+        for (host, outcome) in batch {
+            prechecked.insert(host, outcome?);
+        }
+    }
+    Ok(prechecked)
+}
+
+#[tauri::command]
+pub(crate) async fn get_github_repositories() -> Result<GithubSavedRepositories, SourceFailure> {
+    crate::command_dispatch::blocking(|| {
+        let workspace = open_workspace()?;
+        read_github_repositories(&workspace)
+    })
+    .await
+    .map_err(|error| SourceFailure::failed(error.to_string()))?
 }
 
 #[tauri::command]
@@ -98,9 +162,20 @@ pub(crate) async fn get_github_readiness(
     let readiness = readiness.inner().clone();
     let force = force.unwrap_or(false);
     source_task(sources, move |registry| {
-        let engine = registry.engine()?;
+        let engine = cached_engine(registry)?;
+        let hosts = {
+            let workspace = open_workspace()?;
+            configured_github_hosts(&workspace)?
+        };
+        let prechecked = precheck_github_hosts(&engine, &readiness, &hosts, force)?;
         let mut workspace = open_workspace()?;
-        check_github_readiness(&mut workspace, &engine, &readiness, force)
+        Ok(workspace.github_readiness_with(&engine, |host| {
+            if let Some(checked) = prechecked.get(host) {
+                Ok(checked.clone())
+            } else {
+                readiness.check(&engine, host, force)
+            }
+        })?)
     })
     .await
 }
@@ -113,7 +188,7 @@ pub(crate) async fn get_github_host_readiness(
 ) -> Result<GithubHost, SourceFailure> {
     let readiness = readiness.inner().clone();
     source_task(sources, move |registry| {
-        Ok(readiness.check(&registry.engine()?, &host, true)?)
+        Ok(readiness.check(&cached_engine(registry)?, &host, true)?)
     })
     .await
 }
@@ -124,7 +199,8 @@ pub(crate) async fn preview_github_repository(
     rule: GithubRepositoryRule,
 ) -> Result<DiscoveryPreview, SourceFailure> {
     source_task(sources, move |registry| {
-        Ok(open_workspace()?.preview_github_repository(&registry.engine()?, rule)?)
+        let engine = cached_engine(registry)?;
+        Ok(open_workspace()?.preview_github_repository(&engine, rule)?)
     })
     .await
 }
@@ -135,7 +211,8 @@ pub(crate) async fn save_github_repository(
     rule: GithubRepositoryRule,
 ) -> Result<GithubRepository, SourceFailure> {
     source_task(sources, move |registry| {
-        Ok(open_workspace()?.save_github_repository(&registry.engine()?, rule)?)
+        let engine = cached_engine(registry)?;
+        Ok(open_workspace()?.save_github_repository(&engine, rule)?)
     })
     .await
 }
@@ -159,8 +236,9 @@ pub(crate) async fn set_github_project_login(
     login: Option<String>,
 ) -> Result<(), SourceFailure> {
     source_task(sources, move |registry| {
+        let engine = cached_engine(registry)?;
         Ok(open_workspace()?.set_github_project_login(
-            &registry.engine()?,
+            &engine,
             &project_id,
             &host,
             login.as_deref(),
@@ -211,7 +289,7 @@ pub(crate) async fn start_github_sign_in(
     .await?;
     let readiness = readiness.inner().clone();
     source_task(webview.state(), move |registry| {
-        Ok(readiness.check(&registry.engine()?, &host, true)?)
+        Ok(readiness.check(&cached_engine(registry)?, &host, true)?)
     })
     .await
 }

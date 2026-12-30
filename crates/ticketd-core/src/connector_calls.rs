@@ -311,7 +311,7 @@ impl Workspace {
             crate::chats::observe(
                 db,
                 &call.chat_id,
-                crate::ChatObservation::Tool {
+                &crate::ChatObservation::Tool {
                     tool_id: format!("ticketd:connector:{id}"),
                     turn_id: Some(call.turn_id),
                     owner: crate::ChatOwner::Main,

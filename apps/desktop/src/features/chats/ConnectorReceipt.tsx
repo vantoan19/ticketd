@@ -203,7 +203,7 @@ export function ConnectorStepDetails({
   receipt: ConnectorChangeReceipt;
 }) {
   return (
-    <div id={id} className="chat-step-detail">
+    <div id={id} className="chat-steplist" data-step-detail="">
       {receipt.approved_input && (
         <ConnectorApprovalDetails approval={receipt.approved_input} />
       )}

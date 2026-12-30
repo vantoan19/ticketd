@@ -73,15 +73,25 @@ export function StatusLineRegion({
   const [clear, setClear] = useState<HTMLElement | null>(null);
   const counter = useRef(0);
   const seenBackgroundKeys = useRef(new Set<string>());
+  const deferred = useRef<{ id: number; cancel: () => void } | null>(null);
+  const queued = useRef<Shown | null>(null);
   const anchor = useRef<HTMLSpanElement>(null);
   // A line closes only itself: an action that posts its own outcome (Retry
   // that succeeds with "… · Undo") must not be closed by the line it replaced.
   const dismissLine = useCallback((id?: number) => {
+    if (queued.current?.id === id) queued.current = null;
+    let next: Shown | null = null;
+    if (deferred.current && (id === undefined || deferred.current.id === id)) {
+      deferred.current.cancel();
+      deferred.current = null;
+      if (id !== undefined) next = queued.current;
+      queued.current = null;
+    }
     setLines((current) => {
       const target = id ?? visibleLine(current)?.id;
       if (target === undefined) return current;
       if (current.foreground?.id === target)
-        return { ...current, foreground: null };
+        return { ...current, foreground: next };
       if (current.background.some((line) => line.id === target))
         return {
           ...current,
@@ -104,6 +114,14 @@ export function StatusLineRegion({
         id,
         ...(retry && { failedAction: retry.action }),
       };
+      if (deferred.current && !retry && !message.whenIdle) {
+        // Keep the pending send reachable while other views report their actions.
+        if (message.deferred) message.deferred.cancel();
+        else queued.current = next;
+        return () => dismissLine(id);
+      }
+      if (message.deferred && !retry)
+        deferred.current = { id, cancel: message.deferred.cancel };
       setLines((current) => {
         if (retry && visibleLine(current)?.id !== retry.id) return current;
         if (message.whenIdle)
@@ -273,19 +291,44 @@ function FloatingLine({
   const action: StatusLineAction | undefined = shown.undo
     ? { label: "Undo", run: shown.undo }
     : shown.action;
-  const lifetime = error
-    ? null
-    : shown.undo ||
-        action?.label === "Undo" ||
-        shown.secondaryAction?.label === "Undo"
-      ? STATUS_LINE_TIMINGS.undo
-      : STATUS_LINE_TIMINGS.plain;
+  const lifetime =
+    shown.deferred?.ms ??
+    (error
+      ? null
+      : shown.undo ||
+          action?.label === "Undo" ||
+          shown.secondaryAction?.label === "Undo"
+        ? STATUS_LINE_TIMINGS.undo
+        : STATUS_LINE_TIMINGS.plain);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [running, setRunning] = useState<"primary" | "secondary" | null>(null);
   const paused = hovered || focused || running !== null;
   const actionRef = useRef<HTMLButtonElement>(null);
   const lineRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!shown.keyboardUndo || !shown.undo || !present) return;
+    function handleUndo(event: KeyboardEvent) {
+      const target = event.target;
+      if (
+        event.defaultPrevented ||
+        event.repeat ||
+        event.shiftKey ||
+        event.altKey ||
+        !(event.metaKey || event.ctrlKey) ||
+        event.key.toLowerCase() !== "z" ||
+        (target instanceof Element &&
+          target.closest("input, textarea, select, [contenteditable]"))
+      )
+        return;
+      const action = actionRef.current;
+      if (!action || action.disabled) return;
+      event.preventDefault();
+      action.click();
+    }
+    window.addEventListener("keydown", handleUndo);
+    return () => window.removeEventListener("keydown", handleUndo);
+  }, [present, shown.keyboardUndo, shown.undo]);
   // Where focus goes when the person closes the line from inside it.
   useLayoutEffect(() => {
     const active = document.activeElement;
@@ -318,9 +361,15 @@ function FloatingLine({
   // Remaining time survives pauses: hovering at 3s of 4s leaves 1s after.
   const remaining = useRef<number | null>(lifetime);
   useEffect(() => {
-    if (paused || remaining.current === null) return;
+    if (!present || paused || remaining.current === null) return;
     const started = Date.now();
-    const timer = window.setTimeout(dismissSelf, remaining.current);
+    const timer = window.setTimeout(() => {
+      try {
+        shown.deferred?.expire();
+      } finally {
+        dismissSelf();
+      }
+    }, remaining.current);
     return () => {
       window.clearTimeout(timer);
       if (remaining.current !== null)
@@ -329,7 +378,7 @@ function FloatingLine({
           remaining.current - (Date.now() - started),
         );
     };
-  }, [paused, dismissSelf]);
+  }, [paused, present, dismissSelf, shown.deferred]);
 
   // A failure that needs an answer takes focus: its action, else Dismiss.
   useEffect(() => {

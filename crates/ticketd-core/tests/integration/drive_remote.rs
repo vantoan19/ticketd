@@ -105,7 +105,9 @@ fn files_live_in_a_visible_folder_identified_by_properties_with_readable_names()
     let blob = named("diagram.png");
     assert_eq!(blob["parents"], json!([attachments["id"]]));
     assert_eq!(blob["appProperties"]["ticketdKind"], "attachment");
-    for name in [
+    let kind_folders = [
+        "tickets",
+        "attachments",
         "documents",
         "workspace_instructions",
         "plans",
@@ -125,13 +127,17 @@ fn files_live_in_a_visible_folder_identified_by_properties_with_readable_names()
         "notes",
         "artifacts",
         "discussions",
-    ] {
+        "today_todos",
+        "today_ticks",
+        "inbox_review_decisions",
+    ];
+    for name in kind_folders {
         assert_eq!(named(name)["parents"], json!([root["id"]]));
     }
     assert_eq!(
         items.len(),
-        24,
-        "one folder, twenty-one subfolders and two files"
+        kind_folders.len() + 3,
+        "one Workspace folder, the kind folders, and two files"
     );
 }
 
@@ -184,7 +190,7 @@ fn listings_and_revisions_follow_every_page() {
     assert_eq!(listed, ["b", "c", "d", "e", "paged"]);
     assert_eq!(
         sim.count("GET", "pageToken="),
-        22,
+        26,
         "follow continuation pages for the kind folders and ticket files"
     );
     let revisions = remote.revisions(FOLDER, &ticket).unwrap();

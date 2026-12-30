@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Attachment, AttachmentKind, AttachmentPurgeState, AttachmentUsage, Error, Workspace,
-    attachment_previews::authorization, attachments,
+    attachment_previews::{RetainedLocation, authorization, inspect_retained_snapshots},
+    attachments,
 };
 
 #[derive(Debug, Serialize)]
@@ -58,18 +59,26 @@ fn review(tx: &Connection, id: &str) -> Result<AttachmentCleanupReview, Error> {
 
 fn review_status(tx: &Connection, id: &str) -> Result<ReviewStatus, Error> {
     let attachment = attachments::read_attachment(tx, id)?;
-    let usage = crate::attachment_retention::read_usage(tx, id)?;
+    let usage = crate::attachment_retention::read_usage_for(tx, &attachment)?;
     let validated = (attachment.kind == AttachmentKind::LocalSnapshot
         && attachment.purge_state == AttachmentPurgeState::Retained)
-        .then(|| attachments::validate_attachment_bytes(tx, &attachment));
-    let in_quarantine = if attachment.quarantined
-        && let Some(Ok(source)) = &validated
-    {
-        let root = attachments::attachment_directory(tx)?.canonicalize()?;
-        *source == root.join(quarantine_locator(&attachment.locator))
-    } else {
-        false
-    };
+        .then(|| {
+            inspect_retained_snapshots(tx, &[&attachment], true)
+                .into_iter()
+                .next()
+                .unwrap_or(Ok(RetainedLocation::Bytes))
+                .map_err(|failure| Error::Attachment(failure.message))
+        });
+    Ok(review_status_with(attachment, usage, validated))
+}
+
+fn review_status_with(
+    attachment: Attachment,
+    usage: AttachmentUsage,
+    validated: Option<Result<RetainedLocation, Error>>,
+) -> ReviewStatus {
+    let in_quarantine =
+        attachment.quarantined && matches!(validated, Some(Ok(RetainedLocation::Quarantine)));
     let (eligible, reason) = if attachment.kind != AttachmentKind::LocalSnapshot {
         (
             false,
@@ -113,7 +122,7 @@ fn review_status(tx: &Connection, id: &str) -> Result<ReviewStatus, Error> {
                 && attachment.purge_state == AttachmentPurgeState::Retained
                 && usage.eligible
                 && validated.as_ref().is_some_and(Result::is_ok)));
-    Ok(ReviewStatus {
+    ReviewStatus {
         review: AttachmentCleanupReview {
             remove_eligible: attachment.kind == AttachmentKind::ExternalReference && usage.eligible,
             attachment,
@@ -123,7 +132,7 @@ fn review_status(tx: &Connection, id: &str) -> Result<ReviewStatus, Error> {
             usage,
         },
         in_quarantine,
-    })
+    }
 }
 
 impl Workspace {
@@ -256,18 +265,49 @@ impl Workspace {
     ) -> Result<Vec<AttachmentCleanupReview>, Error> {
         self.recover_uploads()?;
         let tx = crate::read_scope::begin_snapshot(&self.connection)?;
-        let mut statement =
-            tx.prepare("SELECT id FROM attachments ORDER BY rowid DESC LIMIT ?1 OFFSET ?2")?;
-        let ids = statement
-            .query_map(rusqlite::params![limit.min(1000), offset], |row| {
-                row.get::<_, String>(0)
-            })?
+        let mut statement = tx.prepare_cached(&format!(
+            "SELECT {} FROM attachments a ORDER BY a.rowid DESC LIMIT ?1 OFFSET ?2",
+            attachments::ATTACHMENT_COLUMNS
+        ))?;
+        let attachments = statement
+            .query_map(
+                rusqlite::params![limit.min(1000), offset],
+                attachments::attachment_row,
+            )?
             .collect::<Result<Vec<_>, _>>()?;
         drop(statement);
-        let results = ids
+        let mut usages = crate::attachment_retention::read_usages_for(&tx, &attachments)?;
+        let to_inspect: Vec<(usize, &Attachment)> = attachments
             .iter()
-            .map(|id| review(&tx, id))
-            .collect::<Result<_, _>>()?;
+            .enumerate()
+            .filter(|(_, attachment)| {
+                attachment.kind == AttachmentKind::LocalSnapshot
+                    && attachment.purge_state == AttachmentPurgeState::Retained
+            })
+            .collect();
+        let refs: Vec<&Attachment> = to_inspect
+            .iter()
+            .map(|(_, attachment)| *attachment)
+            .collect();
+        let inspected = inspect_retained_snapshots(&tx, &refs, true);
+        let mut validated: Vec<Option<Result<RetainedLocation, Error>>> =
+            (0..attachments.len()).map(|_| None).collect();
+        for ((index, _), result) in to_inspect.into_iter().zip(inspected) {
+            validated[index] = Some(result.map_err(|failure| Error::Attachment(failure.message)));
+        }
+        let results = attachments
+            .into_iter()
+            .zip(validated)
+            .map(|(attachment, validated)| {
+                let usage = usages.remove(&attachment.id).ok_or_else(|| {
+                    Error::Attachment(format!(
+                        "missing usage summary for attachment '{}'",
+                        attachment.id
+                    ))
+                })?;
+                Ok(review_status_with(attachment, usage, validated).review)
+            })
+            .collect::<Result<_, Error>>()?;
         tx.commit()?;
         Ok(results)
     }

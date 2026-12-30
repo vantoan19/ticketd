@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { ChatClient } from "@/features/chats/client";
 import type { ChatAgents } from "@/features/chats/recipient";
 import { useWorkspaceChange } from "@/lib/workspace-change";
+import { keepUnchanged } from "@/lib/workspace-reads";
 
 /**
  * The saved Agents of one Chat, read again when `messages` changes. A Chat works
@@ -17,7 +18,8 @@ export function useChatAgents(
   useEffect(() => {
     let current = true;
     client.agents?.(id).then(
-      (agents) => current && setRead({ id, agents }),
+      (agents) =>
+        current && setRead((last) => keepUnchanged(last, { id, agents })),
       () => {},
     );
     return () => {

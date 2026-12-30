@@ -1,7 +1,13 @@
 import type { SyncStatus } from "@/lib/sync-api";
 import { storageName } from "./storage-name";
+import {
+  connectionState,
+  workspaceSyncNeedsReview,
+} from "./sync-recovery-state";
 import { changes, pendingCount } from "./sync-status";
 import { agoWords } from "./sync-words";
+
+export { connectionState, workspaceSyncNeedsReview };
 
 export type RecoveryCopy = {
   /** Compact wording for the problem. */
@@ -14,31 +20,6 @@ export type RecoveryCopy = {
   /** What the action says while it runs, when that waits on the person. */
   working: string | null;
 };
-
-/** The state of a connected Workspace in a word, with the tone of its dot. */
-export function connectionState(status: SyncStatus): {
-  tone: "positive" | "neutral" | "attention";
-  label: string;
-} {
-  switch (status.recovery) {
-    case null:
-      return { tone: "positive", label: "Connected" };
-    case "offline":
-      return { tone: "neutral", label: "Offline" };
-    case "rate_limited":
-      return { tone: "neutral", label: "Slowed down" };
-    case "authorization_expired":
-      return { tone: "attention", label: "Signed out" };
-    case "folder_missing":
-      return { tone: "attention", label: "Folder missing" };
-    case "storage_full":
-      return { tone: "attention", label: "Storage full" };
-    case "service_changed":
-    case "cli_unavailable":
-    case "error":
-      return { tone: "attention", label: "Not syncing" };
-  }
-}
 
 /** Wording for what stopped sync; `null` while nothing did. */
 export function recoveryCopy(status: SyncStatus): RecoveryCopy | null {
@@ -119,16 +100,6 @@ export function recoveryCopy(status: SyncStatus): RecoveryCopy | null {
         working: null,
       };
   }
-}
-
-/** A recovery that needs the person takes precedence over the Inbox review. */
-export function workspaceSyncNeedsReview(status: SyncStatus) {
-  return (
-    status.state === "needs_attention" &&
-    (!status.recovery ||
-      ((status.recovery === "offline" || status.recovery === "rate_limited") &&
-        status.needs_review.length > 0))
-  );
 }
 
 /** What the status row at the top of Settings › Workspace sync says. */

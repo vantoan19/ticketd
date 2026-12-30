@@ -1,5 +1,12 @@
 import { failureText } from "@/lib/api/describe-failure";
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { overlays, typing } from "@/app/use-command-keys";
 import { Button } from "@/components/ui/button";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
@@ -1045,23 +1052,31 @@ function Page({
       : undefined;
   const editing = open ? edit.editing : null;
   // A note that is being written and not yet saved is on the canvas too.
-  const drawn =
-    editing && !editing.id
-      ? [
-          ...list,
-          {
-            id: UNSAVED,
-            board_id: boardId,
-            body: editing.pictures,
-            tags: editing.tags,
-            x: editing.x,
-            y: editing.y,
-            width: 240,
-            color: null,
-            created_at: "",
-          },
-        ]
-      : list;
+  const drawn = useMemo(
+    () =>
+      editing && !editing.id
+        ? [
+            ...list,
+            {
+              id: UNSAVED,
+              board_id: boardId,
+              body: editing.pictures,
+              tags: editing.tags,
+              x: editing.x,
+              y: editing.y,
+              width: 240,
+              color: null,
+              created_at: "",
+            },
+          ]
+        : list,
+    [boardId, editing, list],
+  );
+  const { openChat } = tabs;
+  const openOrigin = useCallback(
+    (chatId: string) => openChat(chatId, "Chat"),
+    [openChat],
+  );
   const writer = editing && {
     id: editing.id ?? UNSAVED,
     pictures: editing.pictures,
@@ -1232,6 +1247,7 @@ function Page({
                 }
               >
                 <BoardMenuRows
+                  {...(!scratchpad && { todayId: boardId })}
                   onTrash={
                     scratchpad
                       ? undefined
@@ -1432,8 +1448,7 @@ function Page({
                         onMoved={changes.commit}
                         {...(open && {
                           going,
-                          onOrigin: (chatId: string) =>
-                            tabs.openChat(chatId, "Chat"),
+                          onOrigin: openOrigin,
                         })}
                         selection={selection}
                         onSelection={setSelection}

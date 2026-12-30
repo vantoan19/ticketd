@@ -1,0 +1,59 @@
+.ui-progress {
+  display: block;
+  position: relative;
+  flex: none;
+  width: 64px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--track);
+}
+.ui-progress-indicator {
+  display: block;
+  height: 100%;
+  background: var(--foreground);
+}
+.ui-progress[data-size="full"] {
+  width: 100%;
+}
+.ui-progress[data-tone="attention"] > .ui-progress-indicator {
+  background: var(--icon-caution);
+}
+.ui-progress[data-variant="rounded"] > .ui-progress-indicator {
+  border-radius: var(--radius-pill);
+}
+/* Forced colours drop backgrounds: the track gets an edge and the fill a system colour. */
+@media (forced-colors: active) {
+  .ui-progress {
+    border: 1px solid CanvasText;
+  }
+  .ui-progress-indicator {
+    background: Highlight;
+  }
+}
+
+.ui-progress-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  white-space: nowrap;
+}
+.ui-progress-key i {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-segment);
+  background: var(--track);
+}
+.ui-progress-key [data-segment="done"] {
+  background: var(--seg-done);
+}
+.ui-progress-key [data-segment="review"] {
+  background: var(--seg-review);
+}
+.ui-progress-key [data-segment="progress"] {
+  background: var(--seg-progress);
+}

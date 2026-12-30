@@ -299,6 +299,20 @@ impl Engine {
         }
     }
 
+    pub(super) fn sharing_github_workflow(mut self, checked: &Self) -> Self {
+        if let Some(entry) = self
+            .sources
+            .iter_mut()
+            .find(|entry| entry.provider == super::github::PROVIDER)
+        {
+            entry.github = checked
+                .entry(super::github::PROVIDER)
+                .ok()
+                .and_then(|entry| entry.github.clone());
+        }
+        self
+    }
+
     pub(super) fn refresh_control(&self) -> Option<&super::RefreshControl> {
         self.refresh.as_ref()
     }

@@ -49,7 +49,8 @@ impl Operation {
 #[derive(Default)]
 struct Shared {
     limits: HashMap<(String, &'static str), RateLimits>,
-    entries: VecDeque<(CacheKey, CacheEntry)>,
+    entries: HashMap<CacheKey, CacheEntry>,
+    order: VecDeque<(CacheKey, Arc<()>)>,
     bytes: usize,
 }
 
@@ -103,7 +104,7 @@ impl From<RequestError> for SourceError {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct CacheKey {
     credential: [u8; 32],
     host: String,
@@ -114,70 +115,97 @@ struct CacheKey {
 struct CacheEntry {
     // A 304 can update headers without replacing the representation.
     generation: Arc<()>,
-    response: Arc<HttpResponse>,
+    status: u16,
+    headers: BTreeMap<String, String>,
+    body: Arc<Vec<u8>>,
+}
+
+impl CacheEntry {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name).map(String::as_str)
+    }
+
+    fn to_http_response(&self) -> HttpResponse {
+        HttpResponse {
+            status: self.status,
+            headers: self.headers.clone(),
+            body: self.body.as_ref().clone(),
+        }
+    }
 }
 
 impl Shared {
     fn remove(&mut self, key: &CacheKey) {
-        if let Some(index) = self
-            .entries
-            .iter()
-            .position(|(candidate, _)| candidate == key)
-            && let Some((_, previous)) = self.entries.remove(index)
-        {
-            self.bytes -= previous.response.body.len();
+        if let Some(previous) = self.entries.remove(key) {
+            self.bytes -= previous.body.len();
         }
     }
 
     fn store(&mut self, key: CacheKey, response: HttpResponse) {
         self.remove(&key);
-        if response_forbids_storage(&response) {
+        if headers_forbid_storage(&response.headers) {
             return;
         }
+        let generation = Arc::new(());
         self.bytes += response.body.len();
-        self.entries.push_back((
-            key,
+        self.entries.insert(
+            key.clone(),
             CacheEntry {
-                generation: Arc::new(()),
-                response: Arc::new(response),
+                generation: Arc::clone(&generation),
+                status: response.status,
+                headers: response.headers,
+                body: Arc::new(response.body),
             },
-        ));
+        );
+        self.order.push_back((key, generation));
         while self.bytes > CACHE_BYTES || self.entries.len() > CACHE_ENTRIES {
-            if let Some((_, evicted)) = self.entries.pop_front() {
-                self.bytes -= evicted.response.body.len();
+            let Some((evict_key, evict_generation)) = self.order.pop_front() else {
+                break;
+            };
+            if self
+                .entries
+                .get(&evict_key)
+                .is_some_and(|entry| Arc::ptr_eq(&entry.generation, &evict_generation))
+                && let Some(evicted) = self.entries.remove(&evict_key)
+            {
+                self.bytes -= evicted.body.len();
             }
         }
+        if self.order.len() > CACHE_ENTRIES * 4 {
+            self.order.retain(|(candidate, candidate_generation)| {
+                self.entries
+                    .get(candidate)
+                    .is_some_and(|entry| Arc::ptr_eq(&entry.generation, candidate_generation))
+            });
+        }
     }
+
     fn revalidate(
         &mut self,
         key: &CacheKey,
         observed: &CacheEntry,
         headers: BTreeMap<String, String>,
     ) -> HttpResponse {
-        let current = self.entries.iter_mut().find_map(|(existing, entry)| {
-            (existing == key && Arc::ptr_eq(&entry.generation, &observed.generation))
-                .then_some(entry)
-        });
-        let mut merged = current
-            .as_deref()
-            .unwrap_or(observed)
-            .response
-            .as_ref()
-            .clone();
-        merged.headers.extend(headers);
-        if let Some(current) = current {
-            if response_forbids_storage(&merged) {
+        if let Some(current) = self
+            .entries
+            .get_mut(key)
+            .filter(|entry| Arc::ptr_eq(&entry.generation, &observed.generation))
+        {
+            current.headers.extend(headers);
+            let response = current.to_http_response();
+            if headers_forbid_storage(&response.headers) {
                 self.remove(key);
-            } else {
-                current.response = Arc::new(merged.clone());
             }
+            return response;
         }
+        let mut merged = observed.to_http_response();
+        merged.headers.extend(headers);
         merged
     }
 }
 
-fn response_forbids_storage(response: &HttpResponse) -> bool {
-    response.header("cache-control").is_some_and(|value| {
+fn headers_forbid_storage(headers: &BTreeMap<String, String>) -> bool {
+    headers.get("cache-control").is_some_and(|value| {
         value
             .split(',')
             .any(|directive| directive.trim().eq_ignore_ascii_case("no-store"))
@@ -285,20 +313,11 @@ impl Api {
                 host: host.to_owned(),
                 endpoint: endpoint.to_owned(),
             });
-        let cached = cache_key.as_ref().and_then(|key| {
-            self.state
-                .lock()
-                .ok()?
-                .entries
-                .iter()
-                .find(|(existing, _)| existing == key)
-                .map(|(_, response)| response.clone())
-        });
-        let mut headers = request_headers(&token, body.is_some());
-        if let Some(etag) = cached
+        let cached = cache_key
             .as_ref()
-            .and_then(|entry| entry.response.header("etag"))
-        {
+            .and_then(|key| self.state.lock().ok()?.entries.get(key).cloned());
+        let mut headers = request_headers(&token, body.is_some());
+        if let Some(etag) = cached.as_ref().and_then(|entry| entry.header("etag")) {
             headers.push(("If-None-Match".into(), etag.to_owned()));
         }
         let request = HttpRequest {
@@ -401,7 +420,7 @@ impl Api {
                 {
                     return Ok(state.revalidate(key, cached, response.headers));
                 }
-                let mut merged = cached.response.as_ref().clone();
+                let mut merged = cached.to_http_response();
                 merged.headers.extend(response.headers);
                 return Ok(merged);
             }
@@ -499,21 +518,100 @@ fn is_secondary_limit(message: &str) -> bool {
     message.contains("secondary rate limit")
 }
 
+#[derive(serde::Deserialize)]
+struct GraphqlErrorProbe {
+    #[serde(default)]
+    errors: Option<Vec<GraphqlErrorEntry>>,
+}
+
+#[derive(serde::Deserialize)]
+struct GraphqlErrorEntry {
+    #[serde(default, rename = "type", deserialize_with = "opt_str")]
+    kind: Option<String>,
+    #[serde(default, deserialize_with = "opt_str")]
+    message: Option<String>,
+}
+
+fn opt_str<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct OptStr;
+
+    impl<'de> serde::de::Visitor<'de> for OptStr {
+        type Value = Option<String>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("any JSON value")
+        }
+
+        fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(Some(v.to_owned()))
+        }
+
+        fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+            Ok(Some(v))
+        }
+
+        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_none<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Self::Value, A::Error> {
+            while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
+            while map
+                .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                .is_some()
+            {}
+            Ok(None)
+        }
+    }
+
+    deserializer.deserialize_any(OptStr)
+}
+
 fn graphql_rate_limit(response: &HttpResponse, operation: Operation) -> Option<GraphqlRateLimit> {
     if operation != Operation::GraphQl {
         return None;
     }
-    let value = serde_json::from_slice::<serde_json::Value>(&response.body).ok()?;
+    let probe = serde_json::from_slice::<GraphqlErrorProbe>(&response.body).ok()?;
     let mut limit = None;
-    for error in value.get("errors")?.as_array()? {
-        let message = error
-            .get("message")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_ascii_lowercase);
+    for error in probe.errors? {
+        let message = error.message.as_deref().map(str::to_ascii_lowercase);
         if message.as_deref().is_some_and(is_secondary_limit) {
             return Some(GraphqlRateLimit::Secondary);
         }
-        if error.get("type").and_then(serde_json::Value::as_str) == Some("RATE_LIMITED")
+        if error.kind.as_deref() == Some("RATE_LIMITED")
             || message.is_some_and(|message| message.contains("rate limit"))
         {
             limit = Some(GraphqlRateLimit::Other);
@@ -608,11 +706,11 @@ mod tests {
                 body: vec![1],
             },
         );
-        let observed = cache.entries[0].1.clone();
+        let observed = cache.entries[&key].clone();
 
         cache.revalidate(&key, &observed, BTreeMap::new());
         cache.revalidate(&key, &observed, [("link".into(), "new page".into())].into());
-        assert_eq!(cache.entries[0].1.response.header("link"), Some("new page"));
+        assert_eq!(cache.entries[&key].header("link"), Some("new page"));
 
         cache.store(
             key.clone(),
@@ -628,8 +726,8 @@ mod tests {
             [("link".into(), "obsolete page".into())].into(),
         );
         assert_eq!(late.body, [1]);
-        assert_eq!(cache.entries[0].1.response.body, [2]);
-        assert_eq!(cache.entries[0].1.response.header("link"), None);
+        assert_eq!(cache.entries[&key].body.as_slice(), [2]);
+        assert_eq!(cache.entries[&key].header("link"), None);
     }
 
     #[test]

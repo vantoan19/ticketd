@@ -19,7 +19,7 @@ pub const TRAY_ID: &str = "ticketd-tray";
 
 /// Emitted when the tray asks to open or toggle Quick Capture (consumed by Slice 3).
 pub const QUICK_CAPTURE_EVENT: &str = "ticketd://quick-capture-requested";
-/// Emitted to `"main"` when the tray navigates to Chats or a Settings section.
+/// Emitted to `"main"` when the tray navigates to Inbox, Chats, or Settings.
 pub const OPEN_DESTINATION_EVENT: &str = "ticketd://open-destination";
 
 const MENU_QUICK_CAPTURE: &str = "tray-quick-capture";
@@ -28,6 +28,7 @@ const MENU_NEW_DOCUMENT: &str = "tray-new-document";
 #[cfg(target_os = "macos")]
 const MENU_CAPTURE_SCREENSHOT: &str = "tray-capture-screenshot";
 const MENU_CHAT_STATUS: &str = "tray-chat-status";
+const MENU_INBOX_STATUS: &str = "tray-inbox-status";
 const MENU_OPEN: &str = "tray-open";
 const MENU_SETTINGS: &str = "tray-settings";
 const MENU_QUIT: &str = "tray-quit";
@@ -55,7 +56,15 @@ pub enum QuickCaptureIntent {
 #[serde(tag = "kind", rename_all = "kebab-case")]
 enum OpenDestination {
     Chats,
+    Inbox,
     Settings { section: &'static str },
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct RenderedTray {
+    prefs: QuickCaptureSettings,
+    overview: Overview,
+    main_hidden: bool,
 }
 
 #[derive(Default)]
@@ -63,6 +72,7 @@ struct TraySnapshot {
     overview: Overview,
     main_hidden: bool,
     chat_keeps_running: bool,
+    last_rendered: Option<RenderedTray>,
 }
 
 pub struct TrayState {
@@ -102,7 +112,10 @@ pub fn should_show_tray(
 
 /// Tooltip shown when hovering the tray icon.
 pub fn tooltip_text(overview: &Overview, main_hidden: bool) -> String {
-    if overview.needs_you > 0 || overview.working > 0 || main_hidden {
+    if overview.tray_attention.unwrap_or(overview.needs_you) > 0
+        || overview.working > 0
+        || main_hidden
+    {
         tray_tooltip(overview)
     } else {
         "ticketd".to_owned()
@@ -111,7 +124,15 @@ pub fn tooltip_text(overview: &Overview, main_hidden: bool) -> String {
 
 /// Optional live Chat status row shown inside the native right-click tray menu.
 pub fn chat_status_label(overview: &Overview) -> Option<String> {
-    match (overview.needs_you, overview.working) {
+    match overview.tray_attention {
+        Some(1) => return Some("1 item needs you · Open Inbox".to_owned()),
+        Some(count) if count > 1 => return Some(format!("{count} items need you · Open Inbox")),
+        _ => {}
+    }
+    match (
+        overview.tray_attention.unwrap_or(overview.needs_you),
+        overview.working,
+    ) {
         (1, _) => Some("1 Chat needs you · Open Chats".to_owned()),
         (n, _) if n > 1 => Some(format!("{n} Chats need you · Open Chats")),
         (0, 1) => Some("1 Chat working · Open Chats".to_owned()),
@@ -146,8 +167,13 @@ fn build_menu(
         MenuItemBuilder::with_id(MENU_CAPTURE_SCREENSHOT, "Capture Screenshot…").build(app)?;
 
     let sep_capture = PredefinedMenuItem::separator(app)?;
+    let status_id = if overview.tray_attention.is_some_and(|count| count > 0) {
+        MENU_INBOX_STATUS
+    } else {
+        MENU_CHAT_STATUS
+    };
     let chat_status = chat_status_label(overview)
-        .map(|label| MenuItemBuilder::with_id(MENU_CHAT_STATUS, label).build(app))
+        .map(|label| MenuItemBuilder::with_id(status_id, label).build(app))
         .transpose()?;
     let open = MenuItemBuilder::with_id(MENU_OPEN, "Open ticketd").build(app)?;
     let settings = MenuItemBuilder::with_id(MENU_SETTINGS, "Settings…")
@@ -195,6 +221,10 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
         MENU_CHAT_STATUS => {
             show_main_window(app);
             let _ = app.emit_to("main", OPEN_DESTINATION_EVENT, OpenDestination::Chats);
+        }
+        MENU_INBOX_STATUS => {
+            show_main_window(app);
+            let _ = app.emit_to("main", OPEN_DESTINATION_EVENT, OpenDestination::Inbox);
         }
         MENU_OPEN => show_main_window(app),
         MENU_SETTINGS => {
@@ -262,6 +292,18 @@ pub fn set_main_hidden(app: &AppHandle, hidden: bool, chat_keeps_running: bool) 
     sync(app);
 }
 
+/// Updates the tray overview and marks the main window hidden in a single sync pass.
+pub fn hide_main_with_overview(app: &AppHandle, overview: &Overview, chat_keeps_running: bool) {
+    if let Some(state) = app.try_state::<TrayState>()
+        && let Ok(mut snapshot) = state.snapshot.lock()
+    {
+        snapshot.overview = overview.clone();
+        snapshot.main_hidden = true;
+        snapshot.chat_keeps_running = chat_keeps_running;
+    }
+    sync(app);
+}
+
 /// Re-applies tray visibility, menu labels, and tooltip after preferences change.
 pub fn apply_preferences(app: &AppHandle) {
     sync(app);
@@ -270,7 +312,7 @@ pub fn apply_preferences(app: &AppHandle) {
 /// Idempotently creates, updates, or removes the system tray icon to match current state.
 pub fn sync(app: &AppHandle) {
     let prefs = crate::quick_capture_prefs::current(app);
-    let (overview, main_hidden, chat_keeps_running) = app
+    let (overview, main_hidden, chat_keeps_running, last_rendered) = app
         .try_state::<TrayState>()
         .and_then(|state| {
             state.snapshot.lock().ok().map(|snap| {
@@ -278,6 +320,7 @@ pub fn sync(app: &AppHandle) {
                     snap.overview.clone(),
                     snap.main_hidden,
                     snap.chat_keeps_running,
+                    snap.last_rendered.clone(),
                 )
             })
         })
@@ -285,6 +328,21 @@ pub fn sync(app: &AppHandle) {
 
     if !should_show_tray(&prefs, main_hidden, chat_keeps_running) {
         let _ = app.remove_tray_by_id(TRAY_ID);
+        if let Some(state) = app.try_state::<TrayState>()
+            && let Ok(mut snap) = state.snapshot.lock()
+        {
+            snap.last_rendered = None;
+        }
+        return;
+    }
+
+    let desired = RenderedTray {
+        prefs: prefs.clone(),
+        overview: overview.clone(),
+        main_hidden,
+    };
+    let existing = app.tray_by_id(TRAY_ID);
+    if existing.is_some() && last_rendered.as_ref() == Some(&desired) {
         return;
     }
 
@@ -297,9 +355,14 @@ pub fn sync(app: &AppHandle) {
         }
     };
 
-    if let Some(existing) = app.tray_by_id(TRAY_ID) {
+    if let Some(existing) = existing {
         let _ = existing.set_tooltip(Some(tooltip));
         let _ = existing.set_menu(Some(menu));
+        if let Some(state) = app.try_state::<TrayState>()
+            && let Ok(mut snap) = state.snapshot.lock()
+        {
+            snap.last_rendered = Some(desired);
+        }
         return;
     }
 
@@ -340,8 +403,17 @@ pub fn sync(app: &AppHandle) {
         }
     }
 
-    if let Err(error) = builder.build(app) {
-        tracing::warn!(%error, "could not build system tray icon");
+    match builder.build(app) {
+        Ok(_) => {
+            if let Some(state) = app.try_state::<TrayState>()
+                && let Ok(mut snap) = state.snapshot.lock()
+            {
+                snap.last_rendered = Some(desired);
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%error, "could not build system tray icon");
+        }
     }
 }
 

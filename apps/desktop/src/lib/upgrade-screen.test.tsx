@@ -10,8 +10,13 @@ import {
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import { DraftRecoveryProvider } from "./draft-recovery";
+
+beforeAll(async () => {
+  await preloadAllLazyViews();
+});
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));

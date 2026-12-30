@@ -1,9 +1,9 @@
 import { listen } from "@tauri-apps/api/event";
-import { z } from "zod";
 import { invoke as bridge, structured } from "@/lib/api/bridge-failure";
 import type { DesktopSyncStatus as WireSyncStatus } from "@/lib/api/bindings/DesktopSyncStatus";
 import type { Downloaded as WireDownloaded } from "@/lib/api/bindings/Downloaded";
 import type { ValidatedWire } from "@/lib/api/validated-wire";
+import { g, type Infer } from "@/lib/wire-guard";
 
 /**
  * The desktop's contract with the core for Workspace sync through Google Drive.
@@ -12,71 +12,54 @@ import type { ValidatedWire } from "@/lib/api/validated-wire";
  * for the next poll.
  */
 
+const SYNC_RECORD_KINDS = [
+  "ticket",
+  "document",
+  "board",
+  "note",
+  "workspace_instructions",
+  "plan",
+  "project",
+  "project_status",
+  "automation_agent",
+  "agent_memory",
+  "ticket_field",
+  "ticket_field_option",
+  "project_field",
+  "automation",
+  "ticket_tag_layout",
+  "ticket_tag_appearance",
+  "attachment_tags",
+  "artifact",
+  "record_origin",
+  "discussion",
+  "today_todo",
+  "today_tick",
+  "review_decision",
+] as const;
+
 /** One record or file that has not reached Drive yet. */
-const pendingItemSchema = z.object({
-  kind: z.enum([
-    "ticket",
-    "document",
-    "board",
-    "note",
-    "workspace_instructions",
-    "plan",
-    "project",
-    "project_status",
-    "automation_agent",
-    "agent_memory",
-    "ticket_field",
-    "ticket_field_option",
-    "project_field",
-    "automation",
-    "ticket_tag_layout",
-    "ticket_tag_appearance",
-    "attachment_tags",
-    "artifact",
-    "record_origin",
-    "discussion",
-    "attachment",
-  ]),
+const pendingItemSchema = g.object({
+  kind: g.enum([...SYNC_RECORD_KINDS, "attachment"]),
   /** The record's or Attachment's GUID. */
-  id: z.string(),
+  id: g.string(),
   /** The Ticket reference, for a ticket. */
-  reference: z.string().nullable(),
+  reference: g.string().nullable(),
   /** The record's title, or the Attachment's file name. */
-  title: z.string(),
+  title: g.string(),
   /** Known size of a pending managed Attachment. */
-  size_bytes: z.number().int().nonnegative().optional(),
+  size_bytes: g.number().int().nonnegative().optional(),
 });
-export type SyncPendingItem = z.infer<typeof pendingItemSchema>;
+export type SyncPendingItem = Infer<typeof pendingItemSchema>;
 
 /** A record changed on two desktops in the same field, waiting for the person's choice. */
-const reviewItemSchema = z.object({
-  kind: z.enum([
-    "ticket",
-    "document",
-    "board",
-    "note",
-    "workspace_instructions",
-    "plan",
-    "project",
-    "project_status",
-    "automation_agent",
-    "agent_memory",
-    "ticket_field",
-    "ticket_field_option",
-    "project_field",
-    "automation",
-    "ticket_tag_layout",
-    "ticket_tag_appearance",
-    "attachment_tags",
-    "artifact",
-    "record_origin",
-    "discussion",
-  ]),
-  id: z.string(),
-  reference: z.string().nullable(),
-  title: z.string(),
+const reviewItemSchema = g.object({
+  kind: g.enum(SYNC_RECORD_KINDS),
+  id: g.string(),
+  reference: g.string().nullable(),
+  title: g.string(),
 });
-export type SyncReviewItem = z.infer<typeof reviewItemSchema>;
+export type SyncReviewItem = Infer<typeof reviewItemSchema>;
 
 export const syncStates = [
   "saved_locally",
@@ -111,64 +94,64 @@ export const syncRecoveries = [
 ] as const;
 export type SyncRecovery = (typeof syncRecoveries)[number];
 
-const statusSchema = z.object({
+const statusSchema = g.object({
   /**
    * `not_connected`: no Drive account. `choosing`: signed in, and the person has
    * not yet said whether to upload this Workspace or download an existing one.
    * `connected`: this Workspace syncs with `folder`.
    */
-  connection: z.enum(["not_connected", "choosing", "connected"]),
+  connection: g.enum(["not_connected", "choosing", "connected"]),
   /** The signed-in Google account's email address (an AWS identity for S3). */
-  account: z.string().nullable(),
+  account: g.string().nullable(),
   /** Where the sign-in is kept; Files uses the same one while this is set. */
-  connection_id: z.string().nullish(),
+  connection_id: g.string().nullish(),
   /** The storage this Workspace syncs with. Wording that names it follows this. */
-  provider: z.enum(["google_drive", "s3"]),
+  provider: g.enum(["google_drive", "s3"]),
   /** For S3: the bucket and prefix of the Workspace folders and this desktop's AWS CLI profile. */
-  s3: z
+  s3: g
     .object({
-      bucket: z.string(),
-      prefix: z.string(),
-      profile: z.string(),
-      aws_cli_path: z.string().nullable(),
+      bucket: g.string(),
+      prefix: g.string(),
+      profile: g.string(),
+      aws_cli_path: g.string().nullable(),
     })
     .nullable(),
   /** The Workspace's Drive folder, once connected. */
-  folder: z.object({ id: z.string().optional(), name: z.string() }).nullable(),
-  state: z.enum(syncStates),
+  folder: g.object({ id: g.string().optional(), name: g.string() }).nullable(),
+  state: g.enum(syncStates),
   /** True while the desktop scheduler is running a sync pass. */
-  syncing: z.boolean().optional(),
+  syncing: g.boolean().optional(),
   /** A fixed cohort of records examined during this pass's upload phase. */
-  upload_progress: z
+  upload_progress: g
     .object({
-      done: z.number().int().nonnegative(),
-      total: z.number().int().positive(),
+      done: g.number().int().nonnegative(),
+      total: g.number().int().positive(),
     })
     .refine(({ done, total }) => done <= total)
     .nullish(),
   /** RFC 3339 time of the last completed sync with Drive. */
-  last_synced_at: z.string().nullable(),
+  last_synced_at: g.string().nullable(),
   /**
    * Changes saved locally that have not been uploaded. A long list is cut to
    * its first entries; `pending_total` then says how many there are.
    */
-  pending_uploads: z.array(pendingItemSchema),
-  pending_total: z.number().int().nonnegative().optional(),
+  pending_uploads: g.array(pendingItemSchema),
+  pending_total: g.number().int().nonnegative().optional(),
   /** Managed Attachments still downloading to this desktop. */
-  attachment_downloads: z.object({
-    count: z.number().int().nonnegative(),
-    bytes_left: z.number().nonnegative(),
+  attachment_downloads: g.object({
+    count: g.number().int().nonnegative(),
+    bytes_left: g.number().nonnegative(),
   }),
-  needs_review: z.array(reviewItemSchema),
-  recovery: z.enum(syncRecoveries).nullable(),
+  needs_review: g.array(reviewItemSchema),
+  recovery: g.enum(syncRecoveries).nullable(),
   /** What went wrong, while `recovery` is `error`, `service_changed` or `cli_unavailable`. */
-  recovery_message: z.string().nullable().optional(),
+  recovery_message: g.string().nullable().optional(),
   /** Progress of the first upload or download after setup; `null` once it finished. */
-  first_sync: z
+  first_sync: g
     .object({
-      direction: z.enum(["upload", "download"]),
-      done: z.number().int().nonnegative(),
-      total: z.number().int().nonnegative(),
+      direction: g.enum(["upload", "download"]),
+      done: g.number().int().nonnegative(),
+      total: g.number().int().nonnegative(),
     })
     .nullable(),
 });
@@ -185,75 +168,75 @@ export type SyncStatus = ValidatedWire<
 export type SyncProvider = SyncStatus["provider"];
 
 const downloadedSchema = statusSchema.extend({
-  safety_backup: z.string().optional(),
-  sync_warning: z.string().optional(),
+  safety_backup: g.string().optional(),
+  sync_warning: g.string().optional(),
 });
 export type DownloadedWorkspace = ValidatedWire<
   typeof downloadedSchema,
   Omit<WireDownloaded, "needs_review"> & { needs_review: WireReviewItem[] }
 >;
 
-const countsSchema = z.object({
-  tickets: z.number().int().nonnegative(),
-  documents: z.number().int().nonnegative(),
-  attachments: z.number().int().nonnegative(),
+const countsSchema = g.object({
+  tickets: g.number().int().nonnegative(),
+  documents: g.number().int().nonnegative(),
+  attachments: g.number().int().nonnegative(),
 });
-export type SyncCounts = z.infer<typeof countsSchema>;
+export type SyncCounts = Infer<typeof countsSchema>;
 
-const setupOptionsSchema = z.object({
+const setupOptionsSchema = g.object({
   /** What this desktop's Workspace holds: uploaded, or replaced by a download. */
   local: countsSchema,
   /** Workspaces ticketd already keeps in this Drive account. */
-  existing: z.array(
-    z.object({
-      folder_id: z.string(),
-      folder_name: z.string(),
+  existing: g.array(
+    g.object({
+      folder_id: g.string(),
+      folder_name: g.string(),
       /** The desktop that synced it last, by its name. */
-      last_synced_by: z.string().nullable(),
-      last_synced_at: z.string().nullable(),
+      last_synced_by: g.string().nullable(),
+      last_synced_at: g.string().nullable(),
       counts: countsSchema,
     }),
   ),
   /** The folder this Workspace synced with before it was disconnected, while it can go back to it. */
-  reconnect: z.object({ id: z.string(), name: z.string() }).nullable(),
+  reconnect: g.object({ id: g.string(), name: g.string() }).nullable(),
 });
-export type SyncSetupOptions = z.infer<typeof setupOptionsSchema>;
+export type SyncSetupOptions = Infer<typeof setupOptionsSchema>;
 
 export const SYNC_MIN_POLL_SECS = 30;
 
-const settingsSchema = z.object({
+const settingsSchema = g.object({
   /** How other desktops name this one; defaults to the computer's name. */
-  desktop_name: z.string(),
+  desktop_name: g.string(),
   /** This desktop's two-letter Ticket reference code. Read only. */
-  device_code: z.string(),
+  device_code: g.string(),
   /** Seconds between checks for changes in Drive; at least `SYNC_MIN_POLL_SECS`. */
-  poll_interval_secs: z.number().int().min(SYNC_MIN_POLL_SECS),
-  attachment_download: z.enum(["automatic", "on_open"]),
+  poll_interval_secs: g.number().int().min(SYNC_MIN_POLL_SECS),
+  attachment_download: g.enum(["automatic", "on_open"]),
 });
-export type SyncSettings = z.infer<typeof settingsSchema>;
+export type SyncSettings = Infer<typeof settingsSchema>;
 export type SyncSettingsChange = Omit<SyncSettings, "device_code">;
 
 /** One computer of the device list: this one, or another that joined the same Workspace. */
-const deviceSchema = z.object({
-  id: z.string(),
+const deviceSchema = g.object({
+  id: g.string(),
   /** How the computer is named; this one's name is the one in force now. */
-  name: z.string(),
+  name: g.string(),
   /** The two-letter code in the references of tickets made there. */
-  code: z.string(),
+  code: g.string(),
   /** RFC 3339 time of its last uploaded change; `null` before it has uploaded one. */
-  last_synced_at: z.string().nullable(),
+  last_synced_at: g.string().nullable(),
   /** The computer the list is read on. */
-  this: z.boolean(),
+  this: g.boolean(),
 });
-export type SyncDevice = z.infer<typeof deviceSchema>;
+export type SyncDevice = Infer<typeof deviceSchema>;
 
-const exitReportSchema = z.object({
+const exitReportSchema = g.object({
   /** What still had not uploaded when the flush ended; empty when everything did. */
-  pending: z.array(pendingItemSchema),
+  pending: g.array(pendingItemSchema),
   /** How many are left when `pending` holds only the first of them. */
-  pending_total: z.number().int().nonnegative().optional(),
+  pending_total: g.number().int().nonnegative().optional(),
 });
-export type SyncExitReport = z.infer<typeof exitReportSchema>;
+export type SyncExitReport = Infer<typeof exitReportSchema>;
 
 /** Every sync command rejects with the host's structured failure; callers get its message. */
 const invoke = (...call: Parameters<typeof bridge>) =>
@@ -338,7 +321,7 @@ export const syncApi = {
    * from this computer's copy of the device registry: no sign-in, no network.
    */
   async devices(): Promise<SyncDevice[]> {
-    return z.array(deviceSchema).parse(await invoke("sync_devices"));
+    return g.array(deviceSchema).parse(await invoke("sync_devices"));
   },
 
   /** `set_sync_settings`: rejects a poll interval under `SYNC_MIN_POLL_SECS`. */

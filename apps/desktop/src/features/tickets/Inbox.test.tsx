@@ -4,6 +4,11 @@ import {
   type TranscriptItem,
 } from "@/features/chats/client";
 import { inboxClient, type InboxAttention } from "@/lib/api/inbox";
+import { client } from "@/lib/api/client";
+import { browserClient } from "@/lib/api/browser";
+import { BridgeFailure } from "@/lib/api/bridge-failure";
+import { todayClient } from "@/lib/api/today";
+import { TodayMenusContext } from "@/features/today/today-context";
 import { writeReviewRestorations } from "./inbox-review-restoration";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import {
@@ -33,12 +38,23 @@ import {
 } from "./use-inbox-attention";
 import { InboxTriageContext, useInboxTriage } from "./inbox-triage-context";
 import { InboxTriageProvider } from "./InboxTriageProvider";
+import { InboxTriageCard } from "./InboxTriageCard";
+import { ticketFor } from "./open-ticket/parts/ticket-fixture";
 import { needsYou, type Entry } from "./inboxModel";
 import type { Entry as HistoryEntry } from "@/lib/api/history";
 import type { TicketStatus } from "@/lib/statuses";
-import { DocumentNavigation } from "@/features/documents/navigation";
+import { RunNavigation } from "@/features/automations/navigation";
+import {
+  DocumentNavigation,
+  PlanNavigation,
+} from "@/features/documents/navigation";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { setPreference } from "@/lib/preferences";
+import {
+  clearWorkspaceFailure,
+  reportWorkspaceFailure,
+} from "@/lib/workspace-state";
 import userEvent from "@testing-library/user-event";
 
 window.ResizeObserver ??= class {
@@ -55,6 +71,7 @@ type ReviewStateFixture = {
   status: TicketStatus;
   latest_status_change: HistoryEntry | null;
   status_history_number?: number;
+  current_review_entry_id?: number;
   current_review_transition?: HistoryEntry;
 };
 
@@ -151,6 +168,8 @@ vi.mock("@tauri-apps/api/core", () => ({
           (e) => e.reference === args.reference && e.kind === "reminder",
         )?.to_value ?? null
       );
+    if (command === "latest_review_report") return null;
+    if (command === "ticket_attachments") return [];
     if (command === "inbox_attention") {
       return {
         entries: store,
@@ -205,6 +224,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  clearWorkspaceFailure();
   vi.useRealTimers();
   vi.restoreAllMocks();
   localStorage.clear();
@@ -624,6 +644,57 @@ test("an unread waiting Chat's mark button marks it read, not unread", async () 
   expect(markUnread).not.toHaveBeenCalled();
 });
 
+test("read failures and standalone runs stay in Needs you, and Continue targets the interrupted turn", async () => {
+  const openRun = vi.fn();
+  store = [
+    {
+      id: 1,
+      reference: "",
+      title: "Nightly link check",
+      kind: "automation_run",
+      from_value: "run-1",
+      to_value: "The shop didn’t answer.",
+      timestamp: hours(3),
+      read: true,
+      editing_agent: "Nightly link check",
+      run_needs_you: true,
+    },
+  ];
+  const client = createMockChatClient();
+  client.continueInterrupted = vi.fn().mockResolvedValue(undefined);
+  const stopped = chatSummarySchema.parse({
+    ...approvalSummary(),
+    activity: "failed",
+    status: {
+      rank: "failed",
+      unseen: false,
+      word: "Stopped",
+      attention_turn: "turn-7",
+      can_continue: true,
+    },
+  });
+  vi.spyOn(client, "listAttentionChats").mockImplementation(
+    attentionListing(stopped),
+  );
+  render(
+    <RunNavigation.Provider value={openRun}>
+      {chatInbox(client)}
+    </RunNavigation.Provider>,
+  );
+  const needs = await screen.findByRole("region", { name: /Needs you/ });
+  await userEvent.click(
+    within(needs).getByRole("button", { name: "Continue" }),
+  );
+  await waitFor(() =>
+    expect(client.continueInterrupted).toHaveBeenCalledWith(
+      stopped.id,
+      "turn-7",
+    ),
+  );
+  await userEvent.click(within(needs).getByRole("button", { name: "Fix" }));
+  expect(openRun).toHaveBeenCalledWith("run-1");
+});
+
 test("a held waiting Chat that resumed reads as read from the live Chat list", async () => {
   store = [];
   const client = createMockChatClient();
@@ -1038,22 +1109,47 @@ test("returning after a removed event selects and focuses its next surviving nei
   expect(document.activeElement).toBe(neighbor);
 });
 
-test("right-clicking a row opens its menu: Open, mark as read, Copy reference", async () => {
+test("right-clicking an update opens the ticket, read and copy actions in order", async () => {
   const select = vi.fn();
   const writeText = vi.fn(async () => {});
   Object.defineProperty(navigator, "clipboard", {
     value: { writeText },
     configurable: true,
   });
-  render(<Inbox revision={0} select={select} onBrowse={vi.fn()} />);
+  vi.spyOn(todayClient, "list").mockResolvedValue({
+    day: "2020-01-01",
+    next_read_ms: 1000,
+    rows: [],
+  });
+  render(
+    <TodayMenusContext.Provider value>
+      <Inbox revision={0} select={select} onBrowse={vi.fn()} />
+    </TodayMenusContext.Provider>,
+    { wrapper: TestReads },
+  );
   const row = await screen.findByRole("button", { name: /T-KQ1.*First/ });
   fireEvent.contextMenu(row);
   const menu = await screen.findByRole("menu", { name: "T-KQ1 actions" });
-  expect(within(menu).getByRole("menuitem", { name: /^Open/ })).toBeTruthy();
-  // Only reminders snooze.
-  expect(within(menu).queryByRole("menuitem", { name: /Snooze/ })).toBeNull();
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual([
+    "Open ticket↵",
+    "Add to TodayD",
+    "Mark as readE",
+    "Copy reference",
+    "Copy Markdown link",
+  ]);
   fireEvent.click(
-    within(menu).getByRole("menuitem", { name: /^Copy reference/ }),
+    within(menu).getByRole("menuitem", { name: "Copy Markdown link" }),
+  );
+  await waitFor(() =>
+    expect(writeText).toHaveBeenCalledWith("[T-KQ1](ticketd://ticket/T-KQ1)"),
+  );
+  fireEvent.contextMenu(row);
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: /^Copy reference/ }),
   );
   await waitFor(() => expect(writeText).toHaveBeenCalledWith("T-KQ1"));
   fireEvent.contextMenu(row);
@@ -1065,6 +1161,27 @@ test("right-clicking a row opens its menu: Open, mark as read, Copy reference", 
   expect(
     await screen.findByRole("menuitem", { name: /^Mark as unread/ }),
   ).toBeTruthy();
+});
+
+test("a read-only workspace disables Add to Today in an update menu", async () => {
+  reportWorkspaceFailure("workspace_read_only", "");
+  vi.spyOn(todayClient, "list").mockResolvedValue({
+    day: "2020-01-01",
+    next_read_ms: 1000,
+    rows: [],
+  });
+  render(
+    <TodayMenusContext.Provider value>
+      <Inbox revision={0} select={vi.fn()} onBrowse={vi.fn()} />
+    </TodayMenusContext.Provider>,
+    { wrapper: TestReads },
+  );
+  fireEvent.contextMenu(
+    await screen.findByRole("button", { name: /T-KQ1.*First/ }),
+  );
+  const add = await screen.findByRole("menuitem", { name: /^Add to Today/ });
+  expect(add.getAttribute("aria-disabled")).toBe("true");
+  expect(add.textContent).toContain("This workspace is read-only.");
 });
 
 test("a reminder's menu snoozes with times shown as values", async () => {
@@ -1083,12 +1200,305 @@ test("a reminder's menu snoozes with times shown as values", async () => {
     await screen.findByRole("button", { name: /T-KQ7.*Remember/ }),
   );
   const trigger = await screen.findByRole("menuitem", { name: /^Snooze/ });
+  expect(
+    screen.getByRole("menuitem", { name: "Dismiss reminder" }),
+  ).toBeTruthy();
   fireEvent.keyDown(trigger, { key: "ArrowRight" });
   fireEvent.click(await screen.findByRole("menuitem", { name: /^In 1 hour/ }));
   await waitFor(() =>
     expect(calls.some((c) => c.command === "set_reminder")).toBe(true),
   );
   expect(store[0]!.read).toBe(false);
+});
+
+test("dismissing a linked reminder ticks Today and Undo restores both in one write", async () => {
+  const reference = "T-KQ7";
+  const day = "2020-01-01";
+  const due = `${day}T00:00:00Z`;
+  store = [entry({ id: 7, reference, kind: "reminder", to_value: due })];
+  const list = vi.spyOn(todayClient, "list").mockResolvedValue({
+    day,
+    next_read_ms: 1000,
+    rows: [
+      {
+        todo: {
+          id: "linked-todo",
+          target: { type: "record", kind: "ticket", id: reference },
+          bucket: { date: day },
+          rank: 0,
+          origin: {
+            id: "origin",
+            created_at: due,
+            actor: null,
+            device_label: null,
+            checkout_label: null,
+            channel: "desktop",
+            source_label: null,
+          },
+          note: null,
+          delegation: null,
+          updated_at: due,
+          revision: "1",
+          deleted_at: null,
+        },
+        source: {
+          reference,
+          title: "Remember",
+          trashed: false,
+          missing: false,
+          status: "Todo",
+        },
+        tick: null,
+        reminder: { due_at: due, standalone: false, due: true },
+      },
+    ],
+  });
+  const [linked] = (await list.getMockImplementation()!()).rows;
+  const change = vi
+    .spyOn(todayClient, "changeReminder")
+    .mockResolvedValueOnce({
+      ...linked!,
+      tick: {
+        todo_id: linked!.todo.id,
+        day,
+        done: true,
+        updated_at: due,
+        revision: "tick",
+        snapshot: linked!.todo,
+      },
+      previous_todo: linked!.todo,
+      previous_tick: null,
+    })
+    .mockResolvedValue(null);
+  render(<Inbox revision={0} select={vi.fn()} onBrowse={vi.fn()} />);
+  fireEvent.contextMenu(
+    await screen.findByRole("button", { name: /T-KQ7.*Ticket 7/ }),
+  );
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Dismiss reminder" }),
+  );
+  const undo = await screen.findByRole("button", { name: "Undo" });
+  expect(list).not.toHaveBeenCalled();
+  expect(change).toHaveBeenCalledWith(
+    { reference, expected: due, due_at: null, tick_joined: true },
+    null,
+    expect.any(String),
+  );
+  const request = change.mock.calls[0]![2];
+  fireEvent.click(undo);
+  await waitFor(() =>
+    expect(change).toHaveBeenLastCalledWith(
+      { reference, expected: null, due_at: due },
+      { operation: "undo", request_id: request },
+      expect.any(String),
+    ),
+  );
+});
+
+test("the current review's context menu opens the reason composer for that review", async () => {
+  const review = entry({
+    id: 42,
+    title: "Review the proof",
+    to_value: "In review",
+    review_cycle: {
+      id: "proof-review",
+      plan_id: null,
+      plan_name: null,
+      started_at: null,
+      deferred_until: null,
+    },
+  });
+  store = [review];
+  reviewStates = [
+    {
+      reference: review.reference,
+      status: "In review",
+      latest_status_change: null,
+      status_history_number: 2,
+      current_review_entry_id: review.id,
+    },
+  ];
+  render(
+    <TestReads
+      primed={{
+        ticket: ticketFor(review.reference, {
+          title: review.title,
+          status: "In review",
+          status_history_number: 2,
+        }),
+      }}
+    >
+      <InboxAttentionProvider revision={0}>
+        <InboxTriageProvider active>
+          <Inbox revision={0} select={vi.fn()} onBrowse={vi.fn()} />
+          <InboxTriageCard />
+        </InboxTriageProvider>
+      </InboxAttentionProvider>
+    </TestReads>,
+  );
+  fireEvent.contextMenu(
+    await screen.findByRole("button", { name: /T-KQ42.*Review the proof/ }),
+  );
+  const menu = await screen.findByRole("menu", { name: "T-KQ42 actions" });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual([
+    "Open ticket↵",
+    "Move to Done",
+    "Ask for a change",
+    "Mark as readE",
+    "Copy reference",
+    "Copy Markdown link",
+    "Dismiss",
+  ]);
+  fireEvent.click(
+    within(menu).getByRole("menuitem", { name: "Ask for a change" }),
+  );
+  expect(
+    await screen.findByRole("textbox", { name: "What needs to change?" }),
+  ).toBeTruthy();
+  expect(calls.some(({ command }) => command === "send_back")).toBe(false);
+});
+
+test("a failed review ticket read disables the menu decisions and offers retry", async () => {
+  const review = entry({
+    id: 42,
+    to_value: "In review",
+    review_cycle: {
+      id: "proof-review",
+      plan_id: null,
+      plan_name: null,
+      started_at: null,
+      deferred_until: null,
+    },
+  });
+  store = [review];
+  reviewStates = [
+    {
+      reference: review.reference,
+      status: "In review",
+      latest_status_change: null,
+      status_history_number: 2,
+      current_review_entry_id: review.id,
+    },
+  ];
+  const offline = new BridgeFailure(
+    "offline",
+    "Request could not reach the service",
+  );
+  const read = vi
+    .spyOn(client, "showTicket")
+    .mockRejectedValueOnce(offline)
+    .mockResolvedValueOnce(
+      ticketFor(review.reference, {
+        status: "In review",
+        status_history_number: 2,
+      }),
+    )
+    .mockRejectedValue(offline);
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
+      <Inbox revision={0} select={vi.fn()} onBrowse={vi.fn()} />
+    </TestReads>,
+  );
+  fireEvent.contextMenu(
+    await screen.findByRole("button", { name: /T-KQ42.*Ticket 42/ }),
+  );
+  const menu = within(
+    await screen.findByRole("menu", { name: "T-KQ42 actions" }),
+  );
+  const move = menu.getByRole("menuitem", { name: "Move to Done" });
+  const ask = menu.getByRole("menuitem", { name: "Ask for a change" });
+  async function expectFailure() {
+    await waitFor(() => {
+      for (const item of [move, ask]) {
+        expect(item.getAttribute("aria-disabled")).toBe("true");
+        expect(item.textContent).toContain(
+          "ticketd can't reach the service. Check the connection.",
+        );
+      }
+    });
+  }
+  await expectFailure();
+  fireEvent.click(menu.getByRole("menuitem", { name: "Retry loading ticket" }));
+  await waitFor(() => {
+    expect(move.getAttribute("aria-disabled")).toBeNull();
+    expect(ask.getAttribute("aria-disabled")).toBeNull();
+  });
+  act(() => signal.change());
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+  await expectFailure();
+});
+
+test("a source-owned review's menu opens the source for completion", async () => {
+  const review = entry({
+    id: 42,
+    to_value: "In review",
+    review_cycle: {
+      id: "source-review",
+      plan_id: null,
+      plan_name: null,
+      started_at: null,
+      deferred_until: null,
+    },
+  });
+  store = [review];
+  reviewStates = [
+    {
+      reference: review.reference,
+      status: "In review",
+      latest_status_change: null,
+      status_history_number: 2,
+      current_review_entry_id: review.id,
+    },
+  ];
+  const url = "https://github.com/acme/api/issues/98";
+  const openSource = vi
+    .spyOn(browserClient, "openExternalUrl")
+    .mockResolvedValue(undefined);
+  render(
+    <TestReads
+      primed={{
+        ticket: ticketFor(review.reference, {
+          status: "In review",
+          status_history_number: 2,
+          source: {
+            provider: "github",
+            provider_name: "GitHub",
+            place: "acme/api",
+            number: "#98",
+            status_choices: ["Todo", "In progress", "In review"],
+            id: "98",
+            locator: "acme/api#98",
+            display: "acme/api#98",
+            url,
+            origin: "imported",
+            ownership: "external",
+            state: { category: "open", name: "Open" },
+            closure_unrecognized: false,
+            last_refreshed_at: null,
+            last_attempt_at: null,
+            last_error: null,
+            content_locked: true,
+            status_locked: false,
+            duplicate_target: null,
+          },
+        }),
+      }}
+    >
+      <Inbox revision={0} select={vi.fn()} onBrowse={vi.fn()} />
+    </TestReads>,
+  );
+  fireEvent.contextMenu(
+    await screen.findByRole("button", { name: /T-KQ42.*Ticket 42/ }),
+  );
+  const link = await screen.findByRole("menuitem", { name: "Open on GitHub" });
+  expect(screen.queryByRole("menuitem", { name: "Move to Done" })).toBeNull();
+  fireEvent.click(link);
+  await waitFor(() => expect(openSource).toHaveBeenCalledWith(url));
 });
 
 function renderAttentionHarness(
@@ -1422,7 +1832,7 @@ test("Workspace restore immediately resets state to an empty loading snapshot", 
 
   const harness = renderAttentionHarness(client);
   await waitFor(() => expect(harness.read()?.loading).toBe(false));
-  expect(harness.read()?.needsCount).toBe(2);
+  expect(harness.read()?.needsCount).toBe(1);
 
   let resolveReplaced!: (value: InboxAttention) => void;
   vi.spyOn(inboxClient, "attention").mockReturnValueOnce(
@@ -1810,4 +2220,137 @@ test("a page is fifty rows, however many updates each row holds", async () => {
     screen.getByRole("button", { name: "Show 10 more Inbox entries" }),
   );
   await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(60));
+});
+
+test("Plan reviews share one attention row and older reviews stay closed until opened", async () => {
+  const user = userEvent.setup();
+  const select = vi.fn();
+  store = [
+    entry({
+      id: -1,
+      title: "Choose the cover",
+      to_value: "In review",
+      review_cycle: {
+        id: "one",
+        plan_id: "prints",
+        plan_name: "Print collection",
+        started_at: null,
+        deferred_until: null,
+      },
+    }),
+    entry({
+      id: -2,
+      title: "Describe the lettering",
+      to_value: "In review",
+      review_cycle: {
+        id: "two",
+        plan_id: "prints",
+        plan_name: "Print collection",
+        started_at: null,
+        deferred_until: null,
+      },
+    }),
+    entry({
+      id: -3,
+      title: "Compare the paper",
+      to_value: "In review",
+      timestamp: hours(169),
+      review_cycle: {
+        id: "three",
+        plan_id: null,
+        plan_name: null,
+        started_at: null,
+        deferred_until: null,
+      },
+    }),
+  ];
+  reviewStates = store.slice(0, 2).map((review) => ({
+    reference: review.reference,
+    status: "In review",
+    latest_status_change: null,
+    status_history_number: 2,
+    current_review_entry_id: review.id,
+  }));
+  vi.spyOn(client, "showTicket").mockImplementation(async (reference) =>
+    ticketFor(reference, { status: "In review", status_history_number: 2 }),
+  );
+  const openPlan = vi.fn();
+  render(
+    <PlanNavigation value={openPlan}>
+      <Inbox revision={0} select={select} onBrowse={vi.fn()} />
+    </PlanNavigation>,
+    { wrapper: TestReads },
+  );
+  const needs = within(
+    await screen.findByRole("region", { name: /^Needs you\s*1$/ }),
+  );
+  expect(needs.getByText("Print collection")).toBeTruthy();
+  expect(screen.queryByText("Choose the cover")).toBeNull();
+  fireEvent.contextMenu(needs.getByText("Print collection"));
+  const menu = within(
+    await screen.findByRole("menu", {
+      name: "Print collection review actions",
+    }),
+  );
+  expect(menu.getByRole("menuitem", { name: "Move all to Done" })).toBeTruthy();
+  await user.click(menu.getByRole("menuitem", { name: "Open Plan" }));
+  expect(openPlan).toHaveBeenCalledWith("prints");
+  const review = needs.getByRole("button", { name: "Review" });
+  review.focus();
+  await user.keyboard("{Enter}");
+  expect(review.getAttribute("aria-expanded")).toBe("true");
+  const members = within(
+    screen.getByRole("list", { name: "Print collection" }),
+  );
+  expect(members.getByText("Choose the cover", { exact: false })).toBeTruthy();
+  expect(members.getAllByRole("button", { name: "Open ticket" })).toHaveLength(
+    2,
+  );
+  const older = screen.getByRole("button", {
+    name: "Reviews older than seven days",
+  });
+  expect(older.getAttribute("aria-expanded")).toBe("false");
+  older.focus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByText("Compare the paper")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Dismiss all" })).toBeTruthy();
+
+  const reference = store[0]!.reference;
+  const next = store[1]!.reference;
+  const change = vi
+    .spyOn(client, "changeTicket")
+    .mockRejectedValueOnce(
+      new BridgeFailure("project_archived", "The Project is archived."),
+    )
+    .mockResolvedValueOnce(
+      ticketFor(reference, { status: "Done", status_history_number: 3 }),
+    )
+    .mockResolvedValueOnce(
+      ticketFor(reference, { status: "In review", status_history_number: 4 }),
+    );
+  async function moveMember() {
+    fireEvent.contextMenu(
+      members.getByText("Choose the cover", { exact: false }),
+    );
+    const move = await screen.findByRole("menuitem", { name: "Move to Done" });
+    await waitFor(() => expect(move.getAttribute("aria-disabled")).toBeNull());
+    await user.click(move);
+  }
+  await moveMember();
+  expect(await screen.findByText(/The Project is archived/)).toBeTruthy();
+  expect(select).not.toHaveBeenCalled();
+  await moveMember();
+  await waitFor(() => expect(select).toHaveBeenCalledWith(next));
+  await user.click(await screen.findByRole("button", { name: "Undo" }));
+  await waitFor(() =>
+    expect(change).toHaveBeenLastCalledWith(
+      reference,
+      {
+        status: "In review",
+        expected_status: "Done",
+        expected_status_history_number: 3,
+      },
+      expect.any(String),
+    ),
+  );
 });

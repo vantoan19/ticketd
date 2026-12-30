@@ -2,7 +2,7 @@
  * Discussions on a record: the button, the panel beside the text and the marks on
  * commented passages. Writing a comment starts no Chat.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -12,7 +12,8 @@ import {
   type NewSelection,
 } from "@/lib/api/discussions";
 import { agentRequests } from "@/lib/api/agent-requests";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { ChatFeatureContext } from "@/features/chats/use-chats";
+import { useVisible } from "@/lib/workspace-reads";
 import { AskComposer } from "./AskComposer";
 import { DiscussionIndex } from "./DiscussionIndex";
 import { quotedWords } from "./row-words";
@@ -149,9 +150,12 @@ export function useDiscussions({
   active?: boolean;
   onOpenTicket?: ((reference: string) => void) | undefined;
 }) {
-  // Also moves when an Agent's Chat does, so pickup is shown as it happens.
-  const { revision } = useChatFeature();
+  const visible = useVisible();
   const [open, setOpen] = useState(false);
+  // Also moves when an Agent's Chat does, so pickup is shown as it happens.
+  // Skip subscribing while closed or hidden so live Chat streaming never redraws idle surfaces.
+  const revision =
+    source && open && active && visible ? use(ChatFeatureContext).revision : 0;
   const [draft, setDraft] = useKept(`comment:${source ? source.id : ""}`, "");
   // The words' place is kept with them.
   const [target, setTarget] = useKept<Target | null>(

@@ -1,10 +1,9 @@
 import { createContext, useContext, type ReactNode } from "react";
-import type { z } from "zod";
 
 export type DraftRecovery = {
   active: boolean;
   retry: () => void;
-  read: <T>(owner: string, schema: z.ZodType<T>) => T | null;
+  read: <T>(owner: string, schema: { parse(value: unknown): T }) => T | null;
   put: (
     owner: string,
     payload: unknown,

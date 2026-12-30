@@ -194,5 +194,5 @@ mod tests {
 command_family![
     notification_permission,
     request_notification_permission,
-    open_notification_settings,
+    open_notification_settings: blocking,
 ];

@@ -28,7 +28,7 @@ export const SPEC_GOALS = [
   {
     id: "launch_rows_ms",
     scene: "launch",
-    label: "Start to first tickets",
+    label: "Start to first usable Today control or ticket row",
     target: 2000,
     unit: "ms",
     decimals: 0,
@@ -98,6 +98,22 @@ export const SPEC_GOALS = [
 ];
 
 export const EXTRA_DIAGNOSTIC_ROWS = [
+  {
+    id: "launch_cold_ms",
+    scene: "launch",
+    label: "First usable control on a fresh WebView profile",
+    target: 2000,
+    unit: "ms",
+    decimals: 0,
+  },
+  {
+    id: "launch_choice_ms",
+    scene: "launch",
+    label: "First available ticket on Today when the chooser opens",
+    target: null,
+    unit: "ms",
+    decimals: 0,
+  },
   {
     id: "openchat_read_mbs",
     scene: "openchat",

@@ -70,6 +70,44 @@ fn statuses(workspace: &Workspace, automation: &Automation) -> Vec<AutomationRun
 }
 
 #[test]
+fn a_running_automation_keeps_a_review_busy_until_exit() {
+    let (_dir, mut workspace) = workspace();
+    triage(&mut workspace);
+    let ticket = workspace
+        .create_ticket("Review while triage finishes")
+        .unwrap();
+    workspace.add_tag(&ticket.reference, TAG).unwrap();
+    workspace.queue_automation_runs().unwrap();
+    let run = workspace.start_automation_runs(1).unwrap().remove(0);
+    workspace.advance_automation_run(&run.id, None).unwrap();
+    let busy = |workspace: &Workspace| {
+        workspace
+            .inbox_attention()
+            .unwrap()
+            .busy_tickets
+            .contains(&ticket.reference)
+    };
+    assert!(busy(&workspace));
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            ticketd_core::TicketPatch {
+                status: Some(ticketd_core::Status::InReview),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(
+        busy(&workspace),
+        "the review must wait for the run to finish"
+    );
+    workspace
+        .advance_automation_run(&run.id, Some(StepOutcome::Completed))
+        .unwrap();
+    assert!(!busy(&workspace));
+}
+
+#[test]
 fn two_runs_execute_at_once_until_the_setting_is_changed() {
     let (_dir, mut workspace) = workspace();
     assert_eq!(workspace.automation_runs_at_once().unwrap(), 2);

@@ -24,6 +24,8 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[
     Table::exported("entities", "id, kind", Moves).legacy_export_order(10),
 ]);
 
+use std::sync::OnceLock;
+
 use crate::{DocumentRole, Error, InstructionMode, LibraryTagFilter, TagCollection, Workspace};
 use rusqlite::{OptionalExtension, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
@@ -256,9 +258,14 @@ pub(crate) fn migrate_summary(tx: &rusqlite::Transaction<'_>) -> Result<(), Erro
 }
 
 pub(crate) fn migrate_search(tx: &rusqlite::Transaction<'_>) -> Result<(), Error> {
-    tx.execute_batch("CREATE VIRTUAL TABLE IF NOT EXISTS document_fts USING fts5(title, body, content='documents', content_rowid='rowid');
-        INSERT INTO document_fts(document_fts) VALUES ('rebuild');
-        CREATE TRIGGER IF NOT EXISTS document_fts_insert AFTER INSERT ON documents BEGIN
+    let rebuild = if crate::format::defer_fresh_triggers_active_on(tx)? {
+        ""
+    } else {
+        "INSERT INTO document_fts(document_fts) VALUES ('rebuild');\n        "
+    };
+    tx.execute_batch(&format!(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS document_fts USING fts5(title, body, content='documents', content_rowid='rowid');
+        {rebuild}CREATE TRIGGER IF NOT EXISTS document_fts_insert AFTER INSERT ON documents BEGIN
             INSERT INTO document_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body);
         END;
         CREATE TRIGGER IF NOT EXISTS document_fts_delete AFTER DELETE ON documents BEGIN
@@ -270,7 +277,8 @@ pub(crate) fn migrate_search(tx: &rusqlite::Transaction<'_>) -> Result<(), Error
         END;
         CREATE TABLE IF NOT EXISTS document_pins (document_id TEXT PRIMARY KEY REFERENCES documents(id));
         CREATE TABLE IF NOT EXISTS document_tags (document_id TEXT NOT NULL REFERENCES documents(id), tag_name TEXT NOT NULL REFERENCES tags(name), PRIMARY KEY(document_id, tag_name));
-        CREATE INDEX IF NOT EXISTS document_tags_tag ON document_tags(tag_name, document_id);")?;
+        CREATE INDEX IF NOT EXISTS document_tags_tag ON document_tags(tag_name, document_id);"
+    ))?;
     Ok(())
 }
 
@@ -315,11 +323,26 @@ macro_rules! document_visibility {
 pub(crate) use document_visibility;
 
 /// Columns read by every Document list query; see `summary_from_row`.
-pub(crate) fn summary_columns() -> String {
-    format!(
-        "d.id, {HEADING}, (SELECT t.reference FROM activities a JOIN tickets t ON t.id=a.ticket_id WHERE a.id=d.originating_activity_id), d.body, d.updated_at, (SELECT group_concat(tag_name, char(31)) FROM (SELECT tag_name FROM document_tags WHERE document_id = d.id ORDER BY tag_name)), d.summary, {PLANS_JSON}, {tickets}, EXISTS (SELECT 1 FROM document_opens WHERE document_id = d.id), d.role, EXISTS (SELECT 1 FROM workspace_instructions WHERE active_guide_id = d.id), EXISTS (SELECT 1 FROM document_pins WHERE document_id = d.id), d.project_id, (SELECT p.name FROM projects p WHERE p.id = d.project_id), (SELECT p.archived FROM projects p WHERE p.id = d.project_id), d.instruction_mode",
-        tickets = tickets_json()
-    )
+pub(crate) fn summary_columns() -> &'static str {
+    static SQL: OnceLock<String> = OnceLock::new();
+    SQL.get_or_init(|| {
+        format!(
+            "d.id, {HEADING}, (SELECT t.reference FROM activities a JOIN tickets t ON t.id=a.ticket_id WHERE a.id=d.originating_activity_id), d.body, d.updated_at, (SELECT group_concat(tag_name, char(31)) FROM (SELECT tag_name FROM document_tags WHERE document_id = d.id ORDER BY tag_name)), d.summary, {PLANS_JSON}, {tickets}, EXISTS (SELECT 1 FROM document_opens WHERE document_id = d.id), d.role, CASE WHEN d.role = 'workflow_guide' THEN EXISTS (SELECT 1 FROM workspace_instructions WHERE active_guide_id = d.id) ELSE 0 END, EXISTS (SELECT 1 FROM document_pins WHERE document_id = d.id), d.project_id, CASE WHEN d.project_id IS NOT NULL THEN (SELECT p.name FROM projects p WHERE p.id = d.project_id) END, CASE WHEN d.project_id IS NOT NULL THEN (SELECT p.archived FROM projects p WHERE p.id = d.project_id) END, d.instruction_mode",
+            tickets = tickets_json()
+        )
+    })
+}
+
+/// Same 17 columns as [`summary_columns`], reading `doc_project.name` and
+/// `doc_project.archived` from a single `LEFT JOIN projects doc_project ON doc_project.id = d.project_id`.
+fn summary_columns_with_project_join() -> &'static str {
+    static SQL: OnceLock<String> = OnceLock::new();
+    SQL.get_or_init(|| {
+        format!(
+            "d.id, {HEADING}, (SELECT t.reference FROM activities a JOIN tickets t ON t.id=a.ticket_id WHERE a.id=d.originating_activity_id), d.body, d.updated_at, (SELECT group_concat(tag_name, char(31)) FROM (SELECT tag_name FROM document_tags WHERE document_id = d.id ORDER BY tag_name)), d.summary, {PLANS_JSON}, {tickets}, EXISTS (SELECT 1 FROM document_opens WHERE document_id = d.id), d.role, CASE WHEN d.role = 'workflow_guide' THEN EXISTS (SELECT 1 FROM workspace_instructions WHERE active_guide_id = d.id) ELSE 0 END, EXISTS (SELECT 1 FROM document_pins WHERE document_id = d.id), d.project_id, doc_project.name, doc_project.archived, d.instruction_mode",
+            tickets = tickets_json()
+        )
+    })
 }
 
 /// A row's Plans (Archived included) as a JSON array, the one it is the spec of first.
@@ -342,7 +365,7 @@ pub(crate) fn summary_from_row(
     row: &rusqlite::Row<'_>,
     query: Option<&str>,
 ) -> rusqlite::Result<DocumentSummary> {
-    let body: String = row.get(3)?;
+    let body = row.get_ref(3)?.as_str().map_err(rusqlite::Error::from)?;
     let heading: String = row.get(1)?;
     let tags: Option<String> = row.get(5)?;
     let project_id: Option<String> = row.get(13)?;
@@ -358,7 +381,7 @@ pub(crate) fn summary_from_row(
         id: row.get(0)?,
         heading: heading.clone(),
         origin_ticket: row.get(2)?,
-        snippet: plain_snippet(&body, &heading, query),
+        snippet: plain_snippet(body, &heading, query),
         tags: tags
             .map(|value| value.split('\u{1f}').map(str::to_owned).collect())
             .unwrap_or_default(),
@@ -388,15 +411,183 @@ fn json_column<T: serde::de::DeserializeOwned>(
 /// The capture editor's empty-state hint. It is never meant to be saved, but a Document that
 /// already holds it as a trailing block must not show it as its excerpt.
 const CAPTURE_PLACEHOLDER: &str = "Write a thought…";
+const CAPTURE_PLACEHOLDER_CHARS: usize = 16;
+
+const SNIPPET_LIMIT: usize = 160;
 
 /// Plain text of the Markdown `body`, collapsed to one line, without the Document's own
 /// `heading` (the row already shows it) or the capture placeholder. With a `query`, the
 /// excerpt is centred on its first match so a result shows why it matched.
 fn plain_snippet(body: &str, heading: &str, query: Option<&str>) -> String {
-    const LIMIT: usize = 160;
-    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
     let body = body.strip_prefix('\u{feff}').unwrap_or(body);
-    let mut text = String::new();
+    if query.is_none()
+        && let Some(snippet) = try_plain_snippet(body, heading)
+    {
+        return snippet;
+    }
+    plain_snippet_pulldown(body, heading, query)
+}
+
+/// Sound zero-parser fast path for plain-text Documents (optionally starting with a single
+/// plain ATX heading). Returns `Some(snippet)` only when guaranteed identical to
+/// [`plain_snippet_pulldown`] with `query = None`, and `None` otherwise.
+fn try_plain_snippet(body: &str, heading: &str) -> Option<String> {
+    const MAX_SETEXT_LOOKAHEAD_LINES: usize = 64;
+    let bound = heading.trim().chars().count() + SNIPPET_LIMIT + CAPTURE_PLACEHOLDER_CHARS + 3;
+    let mut collapsed = String::new();
+    let mut collapsed_chars = 0usize;
+    let mut pending_space = false;
+    let mut started = false;
+    let mut in_first_paragraph = false;
+    let mut rest = body;
+
+    while !rest.is_empty() {
+        let (raw, after) = match rest.find('\n') {
+            Some(pos) => (&rest[..pos], &rest[pos + 1..]),
+            None => (rest, ""),
+        };
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
+        if line.as_bytes().contains(&b'\r') {
+            return None;
+        }
+        rest = after;
+        if line.bytes().all(|b| b == b' ' || b == b'\t') {
+            in_first_paragraph = false;
+            if !collapsed.is_empty() {
+                pending_space = true;
+            }
+            continue;
+        }
+        let indent = line.bytes().take_while(|&b| b == b' ').count();
+        if indent >= 4 || line.as_bytes().get(indent) == Some(&b'\t') {
+            return None;
+        }
+        let trimmed = &line[indent..];
+        let first = *trimmed.as_bytes().first()?;
+        if !started && first == b'#' {
+            let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
+            if !(1..=6).contains(&hashes) {
+                return None;
+            }
+            let after_hashes = &trimmed[hashes..];
+            if !matches!(after_hashes.as_bytes().first(), None | Some(b' ' | b'\t')) {
+                return None;
+            }
+            started = true;
+            continue;
+        }
+        if matches!(
+            first,
+            b'#' | b'-'
+                | b'+'
+                | b'*'
+                | b'>'
+                | b'='
+                | b'_'
+                | b'`'
+                | b'~'
+                | b'<'
+                | b'['
+                | b'|'
+                | b':'
+                | b'0'..=b'9'
+        ) {
+            return None;
+        }
+        if !started {
+            if !rest.is_empty() {
+                let next_raw = rest.split('\n').next().unwrap_or("");
+                let next_line = next_raw.strip_suffix('\r').unwrap_or(next_raw);
+                if next_line.as_bytes().contains(&b'\r') {
+                    return None;
+                }
+                let next_indent = next_line.bytes().take_while(|&b| b == b' ').count();
+                if next_indent < 4
+                    && matches!(next_line.as_bytes().get(next_indent), Some(b'-' | b'='))
+                {
+                    return None;
+                }
+            }
+            started = true;
+            in_first_paragraph = true;
+        }
+        let content = trimmed.trim_matches([' ', '\t']);
+        if content.bytes().any(|b| {
+            matches!(
+                b,
+                b'*' | b'_' | b'~' | b'`' | b'[' | b']' | b'<' | b'>' | b'\\' | b'&' | b'!' | b'|'
+            ) || (b < 0x20 && b != b'\t')
+        }) {
+            return None;
+        }
+        for c in content.chars() {
+            if c.is_whitespace() {
+                if !collapsed.is_empty() {
+                    pending_space = true;
+                }
+            } else {
+                if pending_space {
+                    collapsed.push(' ');
+                    collapsed_chars += 1;
+                    pending_space = false;
+                    if collapsed_chars >= bound {
+                        break;
+                    }
+                }
+                collapsed.push(c);
+                collapsed_chars += 1;
+                if collapsed_chars >= bound {
+                    break;
+                }
+            }
+        }
+        if !collapsed.is_empty() {
+            pending_space = true;
+        }
+        if collapsed_chars >= bound {
+            if in_first_paragraph {
+                let mut lookahead = rest;
+                let mut seen = 0usize;
+                while !lookahead.is_empty() {
+                    if seen >= MAX_SETEXT_LOOKAHEAD_LINES {
+                        return None;
+                    }
+                    seen += 1;
+                    let (la_raw, la_after) = match lookahead.find('\n') {
+                        Some(pos) => (&lookahead[..pos], &lookahead[pos + 1..]),
+                        None => (lookahead, ""),
+                    };
+                    let la_line = la_raw.strip_suffix('\r').unwrap_or(la_raw);
+                    if la_line.as_bytes().contains(&b'\r') {
+                        return None;
+                    }
+                    if la_line.bytes().all(|b| b == b' ' || b == b'\t') {
+                        break;
+                    }
+                    let la_indent = la_line.bytes().take_while(|&b| b == b' ').count();
+                    if la_indent < 4
+                        && matches!(la_line.as_bytes().get(la_indent), Some(b'-' | b'='))
+                    {
+                        return None;
+                    }
+                    lookahead = la_after;
+                }
+            }
+            break;
+        }
+    }
+
+    Some(finalize_snippet(&collapsed, heading, None))
+}
+
+fn plain_snippet_pulldown(body: &str, heading: &str, query: Option<&str>) -> String {
+    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+    let prefix_bound = query
+        .is_none()
+        .then(|| heading.trim().chars().count() + SNIPPET_LIMIT + CAPTURE_PLACEHOLDER_CHARS + 3);
+    let mut collapsed = String::new();
+    let mut collapsed_chars = 0usize;
+    let mut pending_space = false;
     let mut in_code_block = false;
     let mut in_metadata = false;
     // A leading heading is the Document's own heading, which the list already shows.
@@ -430,29 +621,57 @@ fn plain_snippet(body: &str, heading: &str, query: Option<&str>) -> String {
             Event::Start(Tag::CodeBlock(_)) => in_code_block = true,
             Event::End(TagEnd::CodeBlock) => in_code_block = false,
             Event::Text(part) | Event::Code(part) | Event::InlineMath(part) if !in_code_block => {
-                text.push_str(&part);
+                for c in part.chars() {
+                    if c.is_whitespace() {
+                        if !collapsed.is_empty() {
+                            pending_space = true;
+                        }
+                    } else {
+                        if pending_space {
+                            collapsed.push(' ');
+                            collapsed_chars += 1;
+                            pending_space = false;
+                            if prefix_bound.is_some_and(|bound| collapsed_chars >= bound) {
+                                break;
+                            }
+                        }
+                        collapsed.push(c);
+                        collapsed_chars += 1;
+                        if prefix_bound.is_some_and(|bound| collapsed_chars >= bound) {
+                            break;
+                        }
+                    }
+                }
+                if prefix_bound.is_some_and(|bound| collapsed_chars >= bound) {
+                    break;
+                }
             }
             // Inline markup ends no word; every other boundary (block, table cell, break) separates words.
             Event::End(
                 TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough | TagEnd::Link,
             ) => {}
-            Event::SoftBreak | Event::HardBreak | Event::End(_) | Event::Rule => text.push(' '),
+            Event::SoftBreak | Event::HardBreak | Event::End(_) | Event::Rule
+                if !collapsed.is_empty() =>
+            {
+                pending_space = true;
+            }
             _ => {}
         }
     }
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    finalize_snippet(&collapsed, heading, query)
+}
+
+fn finalize_snippet(collapsed: &str, heading: &str, query: Option<&str>) -> String {
     // A search excerpt shows why the Document matched, even when that is the heading.
     let text = if query.is_some() {
-        text.as_str()
+        collapsed
     } else {
-        without_repeated_heading(&text, heading)
+        without_repeated_heading(collapsed, heading)
     };
     let text = text
         .strip_suffix(CAPTURE_PLACEHOLDER)
         .filter(|rest| rest.is_empty() || rest.ends_with(' '))
-        .map_or(text, str::trim_end)
-        .to_owned();
-    let chars: Vec<char> = text.chars().collect();
+        .map_or(text, str::trim_end);
     let start = query
         .and_then(|needle| {
             let lower: String = text.to_lowercase();
@@ -461,12 +680,24 @@ fn plain_snippet(body: &str, heading: &str, query: Option<&str>) -> String {
             (lower.len() == text.len()).then(|| text[..byte].chars().count())
         })
         .map_or(0, |at| at.saturating_sub(40));
-    let end = (start + LIMIT).min(chars.len());
-    let mut snippet: String = chars[start..end].iter().collect();
+    let start_byte = if start == 0 {
+        0
+    } else {
+        text.char_indices()
+            .nth(start)
+            .map_or(text.len(), |(i, _)| i)
+    };
+    let rest = &text[start_byte..];
+    let (end_offset, truncated) = match rest.char_indices().nth(SNIPPET_LIMIT) {
+        Some((i, _)) => (i, true),
+        None => (rest.len(), false),
+    };
+    let mut snippet = String::with_capacity(end_offset + 6);
     if start > 0 {
-        snippet.insert(0, '…');
+        snippet.push('…');
     }
-    if end < chars.len() {
+    snippet.push_str(&rest[..end_offset]);
+    if truncated {
         snippet.push('…');
     }
     snippet
@@ -554,29 +785,30 @@ impl Workspace {
     }
 
     pub fn show_document(&self, id: &str) -> Result<Document, Error> {
+        static SQL: OnceLock<String> = OnceLock::new();
+        let sql = SQL.get_or_init(|| {
+            format!("SELECT d.id, d.title, d.body, d.created_at, d.updated_at, d.trashed, COALESCE((SELECT brief FROM activities WHERE id = d.originating_activity_id), (SELECT brief FROM plan_updates WHERE id = d.originating_plan_update_id)), d.kept, (SELECT t.reference FROM activities a JOIN tickets t ON t.id = a.ticket_id WHERE a.id = d.originating_activity_id), {HEADING}, d.summary, d.role, d.project_id, d.instruction_mode FROM documents d WHERE d.id = ?1")
+        });
         self.connection
-            .query_row(
-                &format!("SELECT d.id, d.title, d.body, d.created_at, d.updated_at, d.trashed, COALESCE((SELECT brief FROM activities WHERE id = d.originating_activity_id), (SELECT brief FROM plan_updates WHERE id = d.originating_plan_update_id)), d.kept, (SELECT t.reference FROM activities a JOIN tickets t ON t.id = a.ticket_id WHERE a.id = d.originating_activity_id), {HEADING}, d.summary, d.role, d.project_id, d.instruction_mode FROM documents d WHERE d.id = ?1"),
-                [id],
-                |row| {
-                    Ok(Document {
-                        id: row.get(0)?,
-                        title: row.get(1)?,
-                        body: row.get(2)?,
-                        created_at: row.get(3)?,
-                        updated_at: row.get(4)?,
-                        trashed: row.get(5)?,
-                        origin_brief: row.get(6)?,
-                        kept: row.get(7)?,
-                        origin_ticket: row.get(8)?,
-                        heading: row.get(9)?,
-                        summary: row.get(10)?,
-                        role: row.get(11)?,
-                        project_id: row.get(12)?,
-                        instruction_mode: row.get(13)?,
-                    })
-                },
-            )
+            .prepare_cached(sql)?
+            .query_row([id], |row| {
+                Ok(Document {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    body: row.get(2)?,
+                    created_at: row.get(3)?,
+                    updated_at: row.get(4)?,
+                    trashed: row.get(5)?,
+                    origin_brief: row.get(6)?,
+                    kept: row.get(7)?,
+                    origin_ticket: row.get(8)?,
+                    heading: row.get(9)?,
+                    summary: row.get(10)?,
+                    role: row.get(11)?,
+                    project_id: row.get(12)?,
+                    instruction_mode: row.get(13)?,
+                })
+            })
             .optional()?
             .ok_or_else(|| Error::DocumentNotFound(id.to_owned()))
     }
@@ -584,11 +816,8 @@ impl Workspace {
     /// Cheap change check for an open editor: `(updated_at, trashed)` without reading the body.
     pub fn document_version(&self, id: &str) -> Result<(String, bool), Error> {
         self.connection
-            .query_row(
-                "SELECT updated_at, trashed FROM documents WHERE id = ?1",
-                [id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
+            .prepare_cached("SELECT updated_at, trashed FROM documents WHERE id = ?1")?
+            .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
             .optional()?
             .ok_or_else(|| Error::DocumentNotFound(id.to_owned()))
     }
@@ -596,20 +825,25 @@ impl Workspace {
     /// One Document's list row (Plans, tickets, tags, opened, pinned), for a reader that needs the
     /// same context a list row carries. A Document in Trash has a row too.
     pub fn document_row(&self, id: &str) -> Result<DocumentSummary, Error> {
-        let columns = summary_columns();
-        self.connection
-            .query_row(
-                &format!("SELECT {columns} FROM documents d WHERE d.id = ?1"),
-                [id],
-                |row| summary_from_row(row, None),
+        static SQL: OnceLock<String> = OnceLock::new();
+        let sql = SQL.get_or_init(|| {
+            let columns = summary_columns_with_project_join();
+            format!(
+                "SELECT {columns} FROM documents d LEFT JOIN projects doc_project ON doc_project.id = d.project_id WHERE d.id = ?1"
             )
+        });
+        self.connection
+            .prepare_cached(sql)?
+            .query_row([id], |row| summary_from_row(row, None))
             .optional()?
             .ok_or_else(|| Error::DocumentNotFound(id.to_owned()))
     }
 
     pub fn open_document(&mut self, id: &str) -> Result<Document, Error> {
         let document = self.show_document(id)?;
-        self.connection.execute("INSERT INTO document_opens (document_id) VALUES (?1) ON CONFLICT(document_id) DO UPDATE SET sequence = (SELECT coalesce(max(sequence), 0) + 1 FROM document_opens)", [id])?;
+        self.connection
+            .prepare_cached("INSERT INTO document_opens (document_id) VALUES (?1) ON CONFLICT(document_id) DO UPDATE SET sequence = (SELECT coalesce(max(sequence), 0) + 1 FROM document_opens)")?
+            .execute([id])?;
         Ok(document)
     }
 
@@ -641,7 +875,7 @@ impl Workspace {
         include_support: bool,
         filter: &LibraryTagFilter,
     ) -> Result<Vec<DocumentSummary>, Error> {
-        let columns = summary_columns();
+        let columns = summary_columns_with_project_join();
         let mut values = vec![limit.min(100).into(), offset.into(), include_support.into()];
         let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
         let order = "open_sequence DESC, doc_created_at DESC, doc_id";
@@ -657,11 +891,12 @@ impl Workspace {
                 ORDER BY {order} LIMIT ?1 OFFSET ?2
              )
              SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
+             LEFT JOIN projects doc_project ON doc_project.id = d.project_id
              ORDER BY {order}",
             has_origin = document_visibility!(has_origin),
             ordinary = document_visibility!(ordinary),
         );
-        let mut statement = self.connection.prepare(&sql)?;
+        let mut statement = self.connection.prepare_cached(&sql)?;
         Ok(statement
             .query_map(params_from_iter(values), |row| summary_from_row(row, None))?
             .collect::<Result<_, _>>()?)
@@ -687,12 +922,20 @@ impl Workspace {
     ) -> Result<Vec<DocumentSummary>, Error> {
         let mut values = vec![limit.min(100).into(), offset.into(), include_support.into()];
         let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
-        let columns = summary_columns();
+        let columns = summary_columns_with_project_join();
         let sql = format!(
-            "SELECT {columns} FROM documents d WHERE d.trashed = 0 AND (?3 OR {ordinary}){tags} ORDER BY d.updated_at DESC, d.id LIMIT ?1 OFFSET ?2",
+            "WITH page AS (
+                SELECT d.id AS doc_id, d.updated_at AS doc_updated_at
+                FROM documents d
+                WHERE d.trashed = 0 AND (?3 OR {ordinary}){tags}
+                ORDER BY d.updated_at DESC, d.id LIMIT ?1 OFFSET ?2
+             )
+             SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
+             LEFT JOIN projects doc_project ON doc_project.id = d.project_id
+             ORDER BY page.doc_updated_at DESC, page.doc_id",
             ordinary = document_visibility!(ordinary),
         );
-        let mut statement = self.connection.prepare(&sql)?;
+        let mut statement = self.connection.prepare_cached(&sql)?;
         Ok(statement
             .query_map(params_from_iter(values), |row| summary_from_row(row, None))?
             .collect::<Result<_, _>>()?)
@@ -710,11 +953,11 @@ impl Workspace {
     ) -> Result<Vec<DocumentSummary>, Error> {
         let mut values = vec![limit.min(100).into(), offset.into()];
         let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
-        let columns = summary_columns();
+        let columns = summary_columns_with_project_join();
         let sql = format!(
-            "SELECT {columns} FROM document_pins p JOIN documents d ON d.id = p.document_id WHERE d.trashed = 0{tags} ORDER BY d.id LIMIT ?1 OFFSET ?2"
+            "SELECT {columns} FROM document_pins p JOIN documents d ON d.id = p.document_id LEFT JOIN projects doc_project ON doc_project.id = d.project_id WHERE d.trashed = 0{tags} ORDER BY d.id LIMIT ?1 OFFSET ?2"
         );
-        let mut statement = self.connection.prepare(&sql)?;
+        let mut statement = self.connection.prepare_cached(&sql)?;
         Ok(statement
             .query_map(params_from_iter(values), |row| summary_from_row(row, None))?
             .collect::<Result<_, _>>()?)
@@ -759,9 +1002,12 @@ impl Workspace {
         filter: &LibraryTagFilter,
     ) -> Result<Vec<DocumentSearchResult>, Error> {
         let query = query.trim();
-        let columns = summary_columns();
-        let mut values: Vec<Value> =
-            vec![limit.min(100).into(), offset.into(), include_support.into()];
+        let limit = limit.min(100);
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let columns = summary_columns_with_project_join();
+        let mut values: Vec<Value> = vec![limit.into(), offset.into(), include_support.into()];
         let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
         let ordinary = document_visibility!(ordinary);
         if query.is_empty() {
@@ -769,9 +1015,9 @@ impl Workspace {
                 return Ok(Vec::new());
             }
             let sql = format!(
-                "SELECT {columns} FROM documents d WHERE d.trashed = 0 AND (?3 OR {ordinary}){tags} ORDER BY d.id LIMIT ?1 OFFSET ?2"
+                "SELECT {columns} FROM documents d LEFT JOIN projects doc_project ON doc_project.id = d.project_id WHERE d.trashed = 0 AND (?3 OR {ordinary}){tags} ORDER BY d.id LIMIT ?1 OFFSET ?2"
             );
-            let mut statement = self.connection.prepare(&sql)?;
+            let mut statement = self.connection.prepare_cached(&sql)?;
             return Ok(statement
                 .query_map(params_from_iter(values), |row| {
                     summary_from_row(row, None).map(Into::into)
@@ -786,62 +1032,128 @@ impl Workspace {
             .join(" ");
         values.push(expression.into());
         let expression = values.len();
-        // A Ticket Activity or Plan update can supply a detail's heading through its brief.
-        // The full-text index omits briefs, so match every word against the displayed heading too.
-        let mut heading_match = String::new();
-        for word in query.split_whitespace() {
-            use std::fmt::Write as _;
-            values.push(word.to_lowercase().into());
-            let _ = write!(
-                heading_match,
-                " AND instr(lower({HEADING}), ?{})",
-                values.len()
+        self.read(|_| {
+            // Run branch 1 (`source = 0`, FTS5) first so full pages never scan support-document headings.
+            let fts_sql = format!(
+                "WITH page AS (
+                    SELECT d.id AS doc_id, rank AS score
+                    FROM document_fts
+                    JOIN documents d ON d.rowid = document_fts.rowid
+                    WHERE d.trashed = 0
+                      AND (?3 OR {ordinary})
+                      AND document_fts MATCH ?{expression}{tags}
+                    ORDER BY score, doc_id
+                    LIMIT ?1 OFFSET ?2
+                 )
+                 SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
+                 LEFT JOIN projects doc_project ON doc_project.id = d.project_id
+                 ORDER BY page.score, page.doc_id"
             );
-        }
-        let sql = format!(
-            "SELECT * FROM (
-                SELECT {columns}, 0 AS source, rank AS score FROM document_fts JOIN documents d ON d.rowid = document_fts.rowid WHERE d.trashed = 0 AND (?3 OR {ordinary}) AND document_fts MATCH ?{expression}{tags}
-                UNION ALL
-                SELECT {columns}, 1, 0 FROM documents d WHERE d.trashed = 0 AND {has_origin} AND (?3 OR {ordinary_detail}) AND d.rowid NOT IN (SELECT rowid FROM document_fts WHERE document_fts MATCH ?{expression}){tags}{heading_match}
-            ) ORDER BY source, score, 1 LIMIT ?1 OFFSET ?2",
-            has_origin = document_visibility!(has_origin),
-            ordinary_detail = document_visibility!(ordinary_detail),
-        );
-        let mut statement = self.connection.prepare(&sql)?;
-        Ok(statement
-            .query_map(params_from_iter(values), |row| {
+            let mut results: Vec<DocumentSearchResult> = self
+                .connection
+                .prepare_cached(&fts_sql)?
+                .query_map(params_from_iter(values.iter()), |row| {
+                    summary_from_row(row, Some(query)).map(Into::into)
+                })?
+                .collect::<Result<_, _>>()?;
+            if results.len() == limit as usize {
+                return Ok(results);
+            }
+            // Only fall back to support-document heading search when candidate support docs exist.
+            let has_support_docs: bool = self
+                .connection
+                .prepare_cached(
+                    concat!(
+                         "SELECT EXISTS(SELECT 1 FROM documents d WHERE d.trashed = 0 AND ",
+                         document_visibility!(has_origin),
+                         " AND (?1 OR ",
+                         document_visibility!(ordinary_detail),
+                         "))",
+                     ),
+                )?
+                .query_row([include_support], |row| row.get(0))?;
+            if !has_support_docs {
+                return Ok(results);
+            }
+            let remaining_limit = limit - results.len() as u32;
+            let branch2_offset = if !results.is_empty() || offset == 0 {
+                0
+            } else {
+                let count_sql = format!(
+                    "SELECT COUNT(*) FROM document_fts JOIN documents d ON d.rowid = document_fts.rowid WHERE d.trashed = 0 AND (?3 OR {ordinary}) AND document_fts MATCH ?{expression}{tags}"
+                );
+                let fts_total: u32 = self
+                    .connection
+                    .prepare_cached(&count_sql)?
+                    .query_row(params_from_iter(values.iter()), |row| row.get(0))?;
+                offset.saturating_sub(fts_total)
+            };
+            values[0] = remaining_limit.into();
+            values[1] = branch2_offset.into();
+            // A Ticket Activity or Plan update can supply a detail's heading through its brief.
+            // The full-text index omits briefs, so match every word against the displayed heading too.
+            // Compute `lower({HEADING})` once per candidate inside a non-flattened derived table so
+            // multi-word queries evaluate the heading expression once instead of once per word.
+            let mut heading_match = String::new();
+            for (index, word) in query.split_whitespace().enumerate() {
+                use std::fmt::Write as _;
+                values.push(word.to_lowercase().into());
+                let prefix = if index == 0 { "" } else { " AND " };
+                let _ = write!(heading_match, "{prefix}instr(h, ?{})", values.len());
+            }
+            let fallback_sql = format!(
+                "WITH page AS (
+                    SELECT doc_id FROM (
+                        SELECT d.id AS doc_id, lower({HEADING}) AS h FROM documents d WHERE d.trashed = 0 AND {has_origin} AND (?3 OR {ordinary_detail}) AND d.rowid NOT IN (SELECT rowid FROM document_fts WHERE document_fts MATCH ?{expression}){tags} LIMIT -1
+                    ) WHERE {heading_match}
+                    ORDER BY doc_id LIMIT ?1 OFFSET ?2
+                 )
+                 SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
+                 LEFT JOIN projects doc_project ON doc_project.id = d.project_id
+                 ORDER BY page.doc_id",
+                has_origin = document_visibility!(has_origin),
+                ordinary_detail = document_visibility!(ordinary_detail),
+            );
+            let mut statement = self.connection.prepare_cached(&fallback_sql)?;
+            for row in statement.query_map(params_from_iter(values), |row| {
                 summary_from_row(row, Some(query)).map(Into::into)
-            })?
-            .collect::<Result<_, _>>()?)
+            })? {
+                results.push(row?);
+            }
+            Ok(results)
+        })
     }
 
     pub fn keep_document(&mut self, id: &str) -> Result<Document, Error> {
         self.in_write_scope(|workspace| {
-            let doc = workspace.show_document(id)?;
+            let mut doc = workspace.show_document(id)?;
             ensure_document_project_active(&workspace.connection, &doc)?;
             if doc.trashed {
                 return Err(Error::DocumentTrashed(id.to_owned()));
             }
             workspace
                 .connection
-                .execute("UPDATE documents SET kept = 1 WHERE id = ?1", [id])?;
-            workspace.show_document(id)
+                .prepare_cached("UPDATE documents SET kept = 1 WHERE id = ?1")?
+                .execute([id])?;
+            doc.kept = true;
+            Ok(doc)
         })
     }
 
     pub fn set_document_pin(&mut self, id: &str, pinned: bool) -> Result<(), Error> {
         self.in_write_scope(|workspace| {
-            let doc = workspace.show_document(id)?;
-            ensure_document_project_active(&workspace.connection, &doc)?;
+            let project_id = read_document_project_id(&workspace.connection, id)?;
+            ensure_project_active_opt(&workspace.connection, project_id.as_deref())?;
             if pinned {
-                workspace.connection.execute(
-                    "INSERT OR IGNORE INTO document_pins(document_id) VALUES (?1)",
-                    [id],
-                )?;
+                workspace
+                    .connection
+                    .prepare_cached("INSERT OR IGNORE INTO document_pins(document_id) VALUES (?1)")?
+                    .execute([id])?;
             } else {
                 workspace
                     .connection
-                    .execute("DELETE FROM document_pins WHERE document_id = ?1", [id])?;
+                    .prepare_cached("DELETE FROM document_pins WHERE document_id = ?1")?
+                    .execute([id])?;
             }
             Ok(())
         })
@@ -869,8 +1181,8 @@ impl Workspace {
         ordinary_only: bool,
     ) -> Result<(), Error> {
         self.in_write_scope(|workspace| {
-            let current = workspace.show_document(id)?;
-            ensure_document_project_active(&workspace.connection, &current)?;
+            let project_id = read_document_project_id(&workspace.connection, id)?;
+            ensure_project_active_opt(&workspace.connection, project_id.as_deref())?;
             crate::scoped_tags::set_tag(
                 &workspace.connection,
                 crate::TagCollection::Documents,
@@ -884,46 +1196,77 @@ impl Workspace {
 
     pub fn document_tags(&self, id: &str) -> Result<Vec<String>, Error> {
         self.read(|_| {
-            self.show_document(id)?;
+            ensure_document_exists(&self.connection, id)?;
             crate::scoped_tags::assigned_tags(&self.connection, crate::TagCollection::Documents, id)
         })
     }
 
     pub fn change_document(&mut self, id: &str, patch: DocumentPatch) -> Result<Document, Error> {
         self.in_write_scope(|workspace| {
-            let current = workspace.show_document(id)?;
-            ensure_document_project_active(&workspace.connection, &current)?;
-            if current.trashed {
+            let (trashed, updated_at, role, project_id): (
+                bool,
+                String,
+                Option<DocumentRole>,
+                Option<String>,
+            ) = workspace
+                .connection
+                .prepare_cached(
+                    "SELECT trashed, updated_at, role, project_id FROM documents WHERE id = ?1",
+                )?
+                .query_row([id], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                })
+                .optional()?
+                .ok_or_else(|| Error::DocumentNotFound(id.to_owned()))?;
+            ensure_project_active_opt(&workspace.connection, project_id.as_deref())?;
+            if trashed {
                 return Err(Error::DocumentTrashed(id.to_owned()));
             }
-            if let (Some(role), Some(title)) = (current.role, &patch.title) {
+            if let (Some(role), Some(title)) = (role, &patch.title) {
                 role.validate_title(title.as_deref())?;
             }
             if let Some(expected) = &patch.expected_updated_at
-                && *expected != current.updated_at
+                && *expected != updated_at
             {
                 return Err(Error::DocumentChanged(id.to_owned()));
             }
-            let body_to_index = patch.body.clone();
-            let summary_changes = match &patch.summary {
-                Some(summary) => workspace.connection.execute(
-                    "UPDATE documents SET summary = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND trashed = 0 AND summary IS NOT ?2",
-                    params![id, summary.as_deref().and_then(one_line_summary)],
-                )?,
-                None => 0,
-            };
-            let changes = summary_changes + match (patch.title, patch.body) {
-            (Some(title), Some(body)) => workspace.connection.execute("UPDATE documents SET title = ?2, body = ?3, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND trashed = 0", params![id, title, body])?,
-            (Some(title), None) => workspace.connection.execute("UPDATE documents SET title = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND trashed = 0", params![id, title])?,
-            (None, Some(body)) => workspace.connection.execute("UPDATE documents SET body = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND trashed = 0", params![id, body])?,
-            (None, None) => 0,
-        };
-            let document = workspace.show_document(id)?;
-            if changes == 0 && document.trashed {
-                return Err(Error::DocumentTrashed(id.to_owned()));
+            if let Some(summary) = &patch.summary {
+                workspace
+                    .connection
+                    .prepare_cached(
+                        "UPDATE documents SET summary = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND trashed = 0 AND summary IS NOT ?2",
+                    )?
+                    .execute(params![id, summary.as_deref().and_then(one_line_summary)])?;
             }
-            if let Some(body) = body_to_index {
-                crate::document_links::index_body(&workspace.connection, id, &body)?;
+            match (&patch.title, patch.body.as_deref()) {
+                (Some(title), Some(body)) => {
+                    workspace
+                        .connection
+                        .prepare_cached(
+                            "UPDATE documents SET title = ?2, body = ?3, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND trashed = 0",
+                        )?
+                        .execute(params![id, title, body])?;
+                }
+                (Some(title), None) => {
+                    workspace
+                        .connection
+                        .prepare_cached(
+                            "UPDATE documents SET title = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND trashed = 0",
+                        )?
+                        .execute(params![id, title])?;
+                }
+                (None, Some(body)) => {
+                    workspace
+                        .connection
+                        .prepare_cached(
+                            "UPDATE documents SET body = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND trashed = 0",
+                        )?
+                        .execute(params![id, body])?;
+                }
+                (None, None) => {}
+            }
+            if let Some(body) = patch.body.as_deref() {
+                crate::document_links::index_body(&workspace.connection, id, body)?;
             }
             workspace.show_document(id)
         })
@@ -948,11 +1291,18 @@ impl Workspace {
     ) -> Result<Vec<DocumentSummary>, Error> {
         let mut values = vec![limit.min(100).into(), offset.into()];
         let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
-        let columns = summary_columns();
+        let columns = summary_columns_with_project_join();
         let sql = format!(
-            "SELECT {columns} FROM documents d WHERE d.trashed = 1{tags} ORDER BY d.updated_at DESC, d.id LIMIT ?1 OFFSET ?2"
+            "WITH page AS (
+                SELECT d.id AS doc_id, d.updated_at AS doc_updated_at
+                FROM documents d WHERE d.trashed = 1{tags}
+                ORDER BY d.updated_at DESC, d.id LIMIT ?1 OFFSET ?2
+             )
+             SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
+             LEFT JOIN projects doc_project ON doc_project.id = d.project_id
+             ORDER BY page.doc_updated_at DESC, page.doc_id"
         );
-        let mut statement = self.connection.prepare(&sql)?;
+        let mut statement = self.connection.prepare_cached(&sql)?;
         Ok(statement
             .query_map(params_from_iter(values), |row| summary_from_row(row, None))?
             .collect::<Result<_, _>>()?)
@@ -960,25 +1310,54 @@ impl Workspace {
 
     pub fn set_document_trashed(&mut self, id: &str, trashed: bool) -> Result<Document, Error> {
         self.in_write_scope(|workspace| {
-            let current = workspace.show_document(id)?;
+            let mut current = workspace.show_document(id)?;
             ensure_document_project_active(&workspace.connection, &current)?;
-            workspace.connection.execute(
-                "UPDATE documents SET trashed = ?2 WHERE id = ?1 AND trashed <> ?2",
-                params![id, trashed],
-            )?;
-            workspace.show_document(id)
+            workspace
+                .connection
+                .prepare_cached(
+                    "UPDATE documents SET trashed = ?2 WHERE id = ?1 AND trashed <> ?2",
+                )?
+                .execute(params![id, trashed])?;
+            current.trashed = trashed;
+            Ok(current)
         })
     }
+}
+
+fn ensure_document_exists(connection: &rusqlite::Connection, id: &str) -> Result<(), Error> {
+    connection
+        .prepare_cached("SELECT 1 FROM documents WHERE id = ?1")?
+        .query_row([id], |_| Ok(()))
+        .optional()?
+        .ok_or_else(|| Error::DocumentNotFound(id.to_owned()))
+}
+
+fn read_document_project_id(
+    connection: &rusqlite::Connection,
+    id: &str,
+) -> Result<Option<String>, Error> {
+    connection
+        .prepare_cached("SELECT project_id FROM documents WHERE id = ?1")?
+        .query_row([id], |row| row.get(0))
+        .optional()?
+        .ok_or_else(|| Error::DocumentNotFound(id.to_owned()))
+}
+
+fn ensure_project_active_opt(
+    connection: &rusqlite::Connection,
+    project_id: Option<&str>,
+) -> Result<(), Error> {
+    if let Some(project_id) = project_id {
+        crate::projects::ensure_active(connection, project_id)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn ensure_document_project_active(
     connection: &rusqlite::Connection,
     document: &Document,
 ) -> Result<(), Error> {
-    if let Some(project_id) = &document.project_id {
-        crate::projects::ensure_active(connection, project_id)?;
-    }
-    Ok(())
+    ensure_project_active_opt(connection, document.project_id.as_deref())
 }
 
 #[cfg(test)]
@@ -1101,7 +1480,8 @@ mod tests {
         assert_eq!(row.id, fixture.open_doc_id);
         assert_eq!(row.tickets.len(), 2);
         row_plan.assert_target_first_document_tickets_plan("document_row", |sql| {
-            sql.contains("FROM documents d WHERE d.id =")
+            sql.contains("FROM documents d LEFT JOIN projects doc_project")
+                && sql.contains("WHERE d.id =")
         });
 
         let (search_text, search_text_plan) = inspect_query_plans(&fixture.workspace, |ws| {
@@ -1111,10 +1491,12 @@ mod tests {
         assert_eq!(search_text.len(), 1);
         assert_eq!(search_text[0].id, fixture.open_doc_id);
         assert_eq!(search_text[0].tickets, row.tickets);
+        // `search_documents_filtered` runs the FTS5 branch first and projects summaries once over
+        // its paged `WITH page` CTE.
         search_text_plan.assert_target_first_branches(
             "search_documents (query)",
-            |sql| sql.contains("document_fts MATCH") && sql.contains("UNION ALL"),
-            2,
+            |sql| sql.contains("document_fts MATCH"),
+            1,
         );
 
         let (search_tag, search_tag_plan) = inspect_query_plans(&fixture.workspace, |ws| {
@@ -1162,10 +1544,13 @@ mod tests {
         instructions_plan.assert_target_first_document_tickets_plan("instructions guides", |sql| {
             sql.contains("WHERE d.role = 'workflow_guide'")
         });
-        instructions_plan
-            .assert_target_first_document_tickets_plan("instructions topic row", |sql| {
-                sql.contains("FROM documents d WHERE d.id =") && sql.contains("json_group_array")
-            });
+        instructions_plan.assert_target_first_document_tickets_plan(
+            "instructions topic rows",
+            |sql| {
+                sql.contains("WHERE d.role IS NOT NULL")
+                    && sql.contains("d.role <> 'workflow_guide'")
+            },
+        );
 
         let activity = fixture
             .workspace
@@ -1200,10 +1585,141 @@ mod tests {
             .map(|ticket| ticket.reference.as_str())
             .collect();
         assert_eq!(fallback_refs, ["T-KQ1", "T-KQ2"]);
+        // Same single outer summary projection over the paged fallback CTE.
         search_fallback_plan.assert_target_first_branches(
             "search_documents (brief fallback)",
-            |sql| sql.contains("document_fts MATCH") && sql.contains("UNION ALL"),
-            2,
+            |sql| sql.contains("document_fts MATCH") && sql.contains("instr(h,"),
+            1,
         );
+    }
+
+    #[test]
+    fn plain_snippet_fast_path_matches_pulldown_parity() {
+        use super::{
+            CAPTURE_PLACEHOLDER, plain_snippet, plain_snippet_pulldown, try_plain_snippet,
+        };
+
+        let long_para = "word ".repeat(60);
+        let long_with_setext = format!("{long_para}\n---");
+        let long_multiline_setext = format!("{}\n{}\n===", "alpha ".repeat(20), "beta ".repeat(20));
+        let long_after_heading = format!("# Heading\n\n{long_para}\n## Later section");
+        let long_cjk = "資料".repeat(100);
+        let placeholder_body = format!("First thought\n\n{CAPTURE_PLACEHOLDER}");
+        let heading_plus_placeholder = format!("Heading\n\n{CAPTURE_PLACEHOLDER}");
+
+        let cases: &[(&str, &str, Option<bool>)] = &[
+            // (body, heading, expected Some/None from try_plain_snippet; None means don't assert fast/slow)
+            ("", "Untitled", Some(true)),
+            ("   \n\t\n  ", "Untitled", Some(true)),
+            ("\u{feff}Plain body line", "Plain body line", Some(true)),
+            (
+                "\u{feff}# Title\n\nFirst paragraph line.\nSecond line.",
+                "Title",
+                Some(true),
+            ),
+            ("# Title\n\nPlain text after heading.", "Title", Some(true)),
+            ("### H3\r\n\r\nCRLF body\r\nline two.", "H3", Some(true)),
+            ("#\n\nAfter empty ATX heading", "Untitled", Some(true)),
+            (
+                "   ## Indented heading\n\nBody text",
+                "Indented heading",
+                Some(true),
+            ),
+            (
+                "# Title *with* markup #\n\nPlain paragraph",
+                "Title with markup",
+                Some(true),
+            ),
+            (
+                "Plain first line\nSecond line",
+                "Plain first line",
+                Some(true),
+            ),
+            ("Plain\twith\ttabs   and  spaces", "Other", Some(true)),
+            (
+                "Line with trailing spaces  \nNext line",
+                "Other",
+                Some(true),
+            ),
+            ("Hello\n\u{00a0}\nWorld", "Other", Some(true)),
+            (&long_para, "Untitled", Some(true)),
+            (&long_after_heading, "Heading", Some(true)),
+            (&long_cjk, "Untitled", Some(true)),
+            (&placeholder_body, "Untitled", Some(true)),
+            (&heading_plus_placeholder, "Heading", Some(true)),
+            (CAPTURE_PLACEHOLDER, "Untitled", Some(true)),
+            // Cases that MUST fall back to pulldown_cmark and match parity:
+            ("    indented code block\nPlain", "Untitled", Some(false)),
+            ("\tindented by tab\nPlain", "Untitled", Some(false)),
+            ("   \tthree spaces then tab", "Untitled", Some(false)),
+            ("#hashtag not a heading", "Untitled", Some(false)),
+            ("####### seven hashes", "Untitled", Some(false)),
+            ("Setext title\n===", "Setext title", Some(false)),
+            ("Setext title\n---", "Setext title", Some(false)),
+            ("Line one\nLine two\n---", "Line one", Some(false)),
+            (&long_with_setext, "Untitled", Some(false)),
+            (&long_multiline_setext, "Untitled", Some(false)),
+            (
+                "---\ntitle: YAML\n---\n\nBody after frontmatter",
+                "YAML",
+                Some(false),
+            ),
+            ("- bullet item\n- second", "Untitled", Some(false)),
+            ("+ plus list", "Untitled", Some(false)),
+            ("* star list", "Untitled", Some(false)),
+            ("1. ordered item", "Untitled", Some(false)),
+            ("> blockquote", "Untitled", Some(false)),
+            ("```\ncode\n```\nAfter code", "Untitled", Some(false)),
+            ("~~~\ncode\n~~~\nAfter tilde", "Untitled", Some(false)),
+            ("<p>html</p>\nAfter html", "Untitled", Some(false)),
+            ("[ref]: https://example.test\nBody", "Untitled", Some(false)),
+            ("Col A | Col B\n--- | ---\n1 | 2", "Untitled", Some(false)),
+            (":definition", "Untitled", Some(false)),
+            ("Inline *emphasis* here", "Untitled", Some(false)),
+            ("Inline _emphasis_ here", "Untitled", Some(false)),
+            ("Inline ~~strike~~ here", "Untitled", Some(false)),
+            ("Inline `code` here", "Untitled", Some(false)),
+            (
+                "Inline [link](https://example.test)",
+                "Untitled",
+                Some(false),
+            ),
+            (
+                "Inline ![alt](https://example.test/a.png)",
+                "Untitled",
+                Some(false),
+            ),
+            ("Escaped \\*literal\\*", "Untitled", Some(false)),
+            ("Entity &amp; decoded", "Untitled", Some(false)),
+            ("Standalone\rCR line break", "Untitled", Some(false)),
+            ("# Heading\rStandalone CR", "Heading", Some(false)),
+            ("Control\x00nul byte", "Untitled", Some(false)),
+            ("Control\x0cform feed", "Untitled", Some(false)),
+            ("# First\n\n## Second heading\nBody", "First", Some(false)),
+        ];
+
+        for &(body, heading, expected_fast) in cases {
+            let stripped = body.strip_prefix('\u{feff}').unwrap_or(body);
+            let fast = try_plain_snippet(stripped, heading);
+            let slow = plain_snippet_pulldown(stripped, heading, None);
+            if let Some(expect_some) = expected_fast {
+                assert_eq!(
+                    fast.is_some(),
+                    expect_some,
+                    "try_plain_snippet fast-path expectation mismatch for body={body:?}"
+                );
+            }
+            if let Some(ref fast_value) = fast {
+                assert_eq!(
+                    fast_value, &slow,
+                    "try_plain_snippet parity mismatch for body={body:?} heading={heading:?}"
+                );
+            }
+            assert_eq!(
+                plain_snippet(body, heading, None),
+                slow,
+                "plain_snippet parity mismatch for body={body:?} heading={heading:?}"
+            );
+        }
     }
 }

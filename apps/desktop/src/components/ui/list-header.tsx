@@ -2,6 +2,7 @@ import {
   createContext,
   use,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -31,11 +32,8 @@ export function ShellSlotProvider({
   notice,
   children,
 }: ShellSlot & { children: ReactNode }) {
-  return (
-    <ShellSlotContext value={{ nav, crumb, notice }}>
-      {children}
-    </ShellSlotContext>
-  );
+  const value = useMemo(() => ({ nav, crumb, notice }), [nav, crumb, notice]);
+  return <ShellSlotContext value={value}>{children}</ShellSlotContext>;
 }
 
 /**

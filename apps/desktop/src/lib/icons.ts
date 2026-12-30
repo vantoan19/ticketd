@@ -1,4 +1,75 @@
-import { desktopGlyph } from "@/lib/desktop-glyph";
+import { createElement, forwardRef } from "react";
+import {
+  Icon as LucideIconBase,
+  type IconNode,
+  type LucideIcon,
+  type LucideIconData,
+  type LucideProps,
+} from "lucide-react";
+import { useDesktopIconSvg, type DesktopIconName } from "@/lib/desktop-glyph";
+
+function nodes(svg: string): IconNode {
+  const body = svg.includes("<svg")
+    ? svg.slice(svg.indexOf(">") + 1, svg.lastIndexOf("</svg>"))
+    : svg;
+  return [...body.matchAll(/<([a-z]+)([^>]*?)\/?>/g)].map((element, key) => [
+    element[1] as IconNode[number][0],
+    {
+      key: String(key),
+      ...Object.fromEntries(
+        [...(element[2] ?? "").matchAll(/([a-z-]+)="([^"]*)"/g)].map(
+          (attribute) => [
+            (attribute[1] ?? "").replace(/-([a-z])/g, (dash) =>
+              dash.charAt(1).toUpperCase(),
+            ),
+            attribute[2] ?? "",
+          ],
+        ),
+      ),
+    },
+  ]);
+}
+
+const parsedIcons = new Map<DesktopIconName, LucideIconData>();
+
+function iconNameToKebab(name: DesktopIconName): string {
+  return (
+    name
+      .replace(/([a-z])([A-Z0-9])/g, "$1-$2")
+      .toLowerCase()
+      .match(/\d+[xX]\d+|[A-Z]?[a-z]+|[A-Z]|\d+/g) ?? []
+  ).join("-");
+}
+
+function iconData(
+  name: DesktopIconName,
+  svg: string | undefined,
+): LucideIconData {
+  const cached = parsedIcons.get(name);
+  if (cached) return cached;
+  const data: LucideIconData = {
+    name: iconNameToKebab(name),
+    size: 24,
+    node: svg ? nodes(svg) : [],
+  };
+  if (svg !== undefined) parsedIcons.set(name, data);
+  return data;
+}
+
+function desktopGlyph(name: DesktopIconName): LucideIcon {
+  const Glyph = forwardRef<SVGSVGElement, Omit<LucideProps, "ref">>(
+    function DesktopGlyph(props, ref) {
+      const svg = useDesktopIconSvg(name);
+      return createElement(LucideIconBase, {
+        ...props,
+        ref,
+        icon: iconData(name, svg),
+      });
+    },
+  );
+  Glyph.displayName = name;
+  return Glyph;
+}
 
 /** The desktop drawings as components, for a caller that passes an icon or sets its props. */
 export const Activity = desktopGlyph("Activity");

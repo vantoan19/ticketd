@@ -1,6 +1,7 @@
 //! Shared checkout use and exclusive removal, coordinated outside the checkout.
 
 use std::{
+    collections::HashMap,
     fs::{self, File},
     io::{self, Write},
     path::{Path, PathBuf},
@@ -141,16 +142,92 @@ impl Workspace {
         let Some(root) = self.local_usage_root(&stored)? else {
             return Ok(false);
         };
-        let Some(_terminal_lock) =
-            try_usage_lock(&root, id, TERMINAL_LOCK, fs2::FileExt::try_lock_exclusive)?
-        else {
-            return Ok(true);
+        usage_in_use_at(&root, id)
+    }
+
+    /// Batched advisory check for whether each requested managed worktree is in use.
+    /// Resolves the local usage root once and checks locks/PIDs across worker threads.
+    pub fn managed_worktrees_in_use(&self, ids: &[&str]) -> Result<HashMap<String, bool>, Error> {
+        let mut results = HashMap::with_capacity(ids.len());
+        if ids.is_empty() {
+            return Ok(results);
+        }
+        let root = self.worktree_root_path()?;
+        let canonical_root = match fs::canonicalize(root) {
+            Ok(root) => root,
+            Err(cause) if cause.kind() == io::ErrorKind::NotFound => {
+                for &id in ids {
+                    results.insert(id.to_owned(), false);
+                }
+                return Ok(results);
+            }
+            Err(cause) => return Err(cause.into()),
         };
-        let Some(lock) = try_usage_lock(&root, id, CLAIM_LOCK, fs2::FileExt::try_lock_exclusive)?
-        else {
-            return Ok(true);
-        };
-        child_may_be_live(&lock.directory, ChildCheck::All)
+        let ids_json = serde_json::to_string(ids)?;
+        let mut statement = self.connection.prepare_cached(
+            "SELECT id, path, ready FROM managed_worktrees WHERE id IN (SELECT value FROM json_each(?1))",
+        )?;
+        let rows = statement
+            .query_map([&ids_json], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, bool>(2)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(statement);
+
+        let mut to_check: Vec<(String, Uuid)> = Vec::with_capacity(rows.len());
+        for (id_str, path, ready) in rows {
+            if ready
+                && Path::new(&path).parent() == Some(canonical_root.as_path())
+                && let Ok(uuid) = Uuid::parse_str(&id_str)
+            {
+                to_check.push((id_str, uuid));
+            } else {
+                results.insert(id_str, false);
+            }
+        }
+        for &id in ids {
+            if !results.contains_key(id) && !to_check.iter().any(|(known, _)| known == id) {
+                results.insert(id.to_owned(), false);
+            }
+        }
+
+        match to_check.as_slice() {
+            [] => {}
+            [(id_str, uuid)] => {
+                results.insert(id_str.clone(), usage_in_use_at(&canonical_root, *uuid)?);
+            }
+            items => {
+                let workers = std::thread::available_parallelism()
+                    .map(std::num::NonZeroUsize::get)
+                    .unwrap_or(2)
+                    .clamp(2, 4)
+                    .min(items.len());
+                let chunk_size = items.len().div_ceil(workers);
+                let mut outcomes: Vec<Result<bool, Error>> =
+                    (0..items.len()).map(|_| Ok(false)).collect();
+                let root_ref = canonical_root.as_path();
+                std::thread::scope(|scope| {
+                    for (item_chunk, out_chunk) in items
+                        .chunks(chunk_size)
+                        .zip(outcomes.chunks_mut(chunk_size))
+                    {
+                        scope.spawn(move || {
+                            for ((_, uuid), out) in item_chunk.iter().zip(out_chunk.iter_mut()) {
+                                *out = usage_in_use_at(root_ref, *uuid);
+                            }
+                        });
+                    }
+                });
+                for ((id_str, _), outcome) in to_check.into_iter().zip(outcomes) {
+                    results.insert(id_str, outcome?);
+                }
+            }
+        }
+        Ok(results)
     }
 
     /// Reports whether any claim outside the caller's known running terminal markers
@@ -361,6 +438,18 @@ impl Workspace {
         };
         Ok((stored.worktree.path.parent() == Some(&root)).then_some(root))
     }
+}
+
+fn usage_in_use_at(root: &Path, id: Uuid) -> Result<bool, Error> {
+    let Some(_terminal_lock) =
+        try_usage_lock(root, id, TERMINAL_LOCK, fs2::FileExt::try_lock_exclusive)?
+    else {
+        return Ok(true);
+    };
+    let Some(lock) = try_usage_lock(root, id, CLAIM_LOCK, fs2::FileExt::try_lock_exclusive)? else {
+        return Ok(true);
+    };
+    child_may_be_live(&lock.directory, ChildCheck::All)
 }
 
 fn try_usage_lock(

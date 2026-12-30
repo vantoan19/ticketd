@@ -15,9 +15,10 @@
 //! beside the Workspace as they always have; the list shows them with the points and the
 //! retention below never touches them.
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashSet},
     fs::{self, File},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 use chrono::{DateTime, FixedOffset, Local, SecondsFormat, Utc};
@@ -30,7 +31,9 @@ use crate::{
     Error, Workspace, WorkspaceGuard,
     backup::{PRE_MIGRATION_VERSION_MARKER, Packing, complete_snapshot, save_snapshot_packed},
     backup_archive::{SHARED_FILES_FOLDER, sync_directory},
-    backup_review::{BackupCheck, Ladder, WorkspaceSummary, check_backup, open_backup, summarize},
+    backup_review::{
+        BackupCheck, WorkspaceSummary, check_schema_and_summarize, open_backup, summarize,
+    },
 };
 
 /// How many daily and saved-by-you points are kept; safety copies are kept besides them.
@@ -136,7 +139,7 @@ fn checked_daily_point(
     let today = now.date_naive().to_string();
     let mut points = records(folder)?
         .into_iter()
-        .map(|(_, record)| record)
+        .map(|point| point.record)
         .filter(|record| record.kind == RestorePointKind::Daily && record.local_date == today)
         .peekable();
     Ok(points.peek().is_some().then(|| {
@@ -273,12 +276,59 @@ impl Workspace {
     /// first, with what they cost on disk.
     pub fn restore_points(&self) -> Result<RestorePointList, Error> {
         let folder = self.restore_points_folder()?;
-        let mut points = Vec::new();
-        let mut total_bytes = 0;
-        for (stem, record) in records(&folder)? {
-            let size_bytes = fs::metadata(point_file(&folder, &stem)).map_or(0, |m| m.len());
+        let safety_copies = self.safety_backups()?;
+        let shared_dir = folder.join(SHARED_FILES_FOLDER);
+        let mut shared_result: (HashSet<String>, u64) = (HashSet::new(), 0);
+        let mut scanned: Result<Vec<ScannedPoint>, Error> = Ok(Vec::new());
+        let mut safety_summaries: Vec<Option<WorkspaceSummary>> = vec![None; safety_copies.len()];
+        std::thread::scope(|scope| {
+            let shared_ref = &shared_dir;
+            let shared_out = &mut shared_result;
+            scope.spawn(move || {
+                *shared_out = scan_shared_files(shared_ref);
+            });
+            if safety_copies.len() >= 2 {
+                let workers = crate::attachment_previews::io_worker_count(safety_copies.len());
+                let chunk_size = safety_copies.len().div_ceil(workers);
+                for (copy_chunk, out_chunk) in safety_copies
+                    .chunks(chunk_size)
+                    .zip(safety_summaries.chunks_mut(chunk_size))
+                {
+                    scope.spawn(move || {
+                        for (copy, out) in copy_chunk.iter().zip(out_chunk.iter_mut()) {
+                            *out = summarize_safety_copy(&copy.path);
+                        }
+                    });
+                }
+                scanned = records(&folder);
+            } else if let Some((copy, out)) =
+                safety_copies.first().zip(safety_summaries.first_mut())
+            {
+                let folder_ref = &folder;
+                let scanned_out = &mut scanned;
+                scope.spawn(move || {
+                    *scanned_out = records(folder_ref);
+                });
+                *out = summarize_safety_copy(&copy.path);
+            } else {
+                scanned = records(&folder);
+            }
+        });
+        let (present_files, shared_bytes) = shared_result;
+        let scanned = scanned?;
+        let mut points = Vec::with_capacity(scanned.len() + safety_copies.len());
+        let mut total_bytes = shared_bytes;
+        for ScannedPoint {
+            stem,
+            record,
+            size_bytes,
+        } in scanned
+        {
             total_bytes += size_bytes;
-            let missing = missing_shared_files(&folder, &record);
+            let missing = record
+                .files
+                .iter()
+                .any(|hash| !present_files.contains(hash.as_str()));
             points.push(RestorePoint {
                 path: point_file(&folder, &stem).display().to_string(),
                 kind: record.kind,
@@ -291,16 +341,8 @@ impl Workspace {
                 update_version: None,
             });
         }
-        total_bytes += directory_bytes(&folder.join(SHARED_FILES_FOLDER));
-        for copy in self.safety_backups()? {
+        for (copy, summary) in safety_copies.into_iter().zip(safety_summaries) {
             total_bytes += copy.size_bytes;
-            let summary = Connection::open_with_flags(
-                &copy.path,
-                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-            )
-            .map_err(Error::from)
-            .and_then(|connection| summarize(&connection))
-            .ok();
             points.push(RestorePoint {
                 kind: match copy.kind {
                     crate::SafetyBackupKind::Safety => RestorePointKind::Safety,
@@ -354,9 +396,13 @@ impl Workspace {
             None,
         )?;
         drop(uploads);
-        // The check a restore would make, on the file as saved. A point that fails it is kept
-        // and says so: the person finds out now, not when they need it.
-        let (summary, problem) = match check(&path) {
+        // The schema check and summary run on the file just written and validated above;
+        // read the shared hash list from that same open connection.
+        let CheckedPoint {
+            summary,
+            problem,
+            files,
+        } = match check_and_hashes(&path) {
             Ok(checked) => checked,
             Err(error) => {
                 let _ = fs::remove_file(&path);
@@ -369,7 +415,7 @@ impl Workspace {
             local_date: now.date_naive().to_string(),
             summary,
             problem,
-            files: shared_hashes(&path)?,
+            files,
         };
         let staged = tempfile::Builder::new()
             .prefix(".tmp")
@@ -436,15 +482,56 @@ fn lock(folder: &Path, wait: bool) -> Result<Option<File>, Error> {
     Ok(None)
 }
 
+fn summarize_safety_copy(path: &str) -> Option<WorkspaceSummary> {
+    Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(Error::from)
+    .and_then(|connection| summarize(&connection))
+    .ok()
+}
+
+struct ScannedPoint {
+    stem: String,
+    record: Record,
+    size_bytes: u64,
+}
+
 /// The points in a folder: those with a readable record, and those whose record is there but
 /// cannot be read.
 struct Found {
-    /// (file stem, record), newest first.
-    points: Vec<(String, Record)>,
+    /// Readable points, newest first.
+    points: Vec<ScannedPoint>,
     /// Stems of points whose record is damaged. They were finished once, so they are not
     /// cleared as unfinished and what they need is not pruned; they are not listed, as
     /// nothing is known about them.
     unreadable: BTreeSet<String>,
+}
+
+enum ScanEntry {
+    Skip,
+    Point(ScannedPoint),
+    Unreadable(String),
+}
+
+fn inspect_record(folder: &Path, stem: &str, json_path: &Path) -> Result<ScanEntry, Error> {
+    let Some(size_bytes) = file_size(&point_file(folder, stem))? else {
+        return Ok(ScanEntry::Skip);
+    };
+    Ok(
+        match fs::read(json_path)
+            .map_err(Error::from)
+            .and_then(|bytes| Ok(serde_json::from_slice::<Record>(&bytes)?))
+        {
+            Ok(record) => ScanEntry::Point(ScannedPoint {
+                stem: stem.to_owned(),
+                record,
+                size_bytes,
+            }),
+            Err(_) => ScanEntry::Unreadable(stem.to_owned()),
+        },
+    )
 }
 
 fn scan(folder: &Path) -> Result<Found, Error> {
@@ -458,8 +545,7 @@ fn scan(folder: &Path) -> Result<Found, Error> {
         }
         Err(error) => return Err(io(error)),
     };
-    let mut points = Vec::new();
-    let mut unreadable = BTreeSet::new();
+    let mut candidates: Vec<(String, PathBuf)> = Vec::new();
     for entry in entries {
         let path = entry.map_err(io)?.path();
         let Some(stem) = path
@@ -470,32 +556,101 @@ fn scan(folder: &Path) -> Result<Found, Error> {
         else {
             continue;
         };
-        if !is_file(&point_file(folder, stem))? {
-            continue;
-        }
-        match fs::read(&path)
-            .map_err(Error::from)
-            .and_then(|bytes| Ok(serde_json::from_slice::<Record>(&bytes)?))
-        {
-            Ok(record) => points.push((stem.to_owned(), record)),
-            Err(_) => {
-                unreadable.insert(stem.to_owned());
+        candidates.push((stem.to_owned(), path));
+    }
+    let inspected: Vec<Result<ScanEntry, Error>> = if candidates.len() < 4 {
+        candidates
+            .iter()
+            .map(|(stem, path)| inspect_record(folder, stem, path))
+            .collect()
+    } else {
+        let workers = crate::attachment_previews::io_worker_count(candidates.len());
+        let chunk_size = candidates.len().div_ceil(workers);
+        let mut results: Vec<Option<Result<ScanEntry, Error>>> =
+            (0..candidates.len()).map(|_| None).collect();
+        std::thread::scope(|scope| {
+            for (cand_chunk, out_chunk) in candidates
+                .chunks(chunk_size)
+                .zip(results.chunks_mut(chunk_size))
+            {
+                scope.spawn(move || {
+                    for ((stem, path), out) in cand_chunk.iter().zip(out_chunk.iter_mut()) {
+                        *out = Some(inspect_record(folder, stem, path));
+                    }
+                });
+            }
+        });
+        results.into_iter().flatten().collect()
+    };
+    let mut points = Vec::new();
+    let mut unreadable = BTreeSet::new();
+    for outcome in inspected {
+        match outcome? {
+            ScanEntry::Skip => {}
+            ScanEntry::Point(point) => points.push(point),
+            ScanEntry::Unreadable(stem) => {
+                unreadable.insert(stem);
             }
         }
     }
-    points.sort_by(|a, b| b.1.saved_at.cmp(&a.1.saved_at).then(b.0.cmp(&a.0)));
+    points.sort_by(|a, b| {
+        b.record
+            .saved_at
+            .cmp(&a.record.saved_at)
+            .then(b.stem.cmp(&a.stem))
+    });
     Ok(Found { points, unreadable })
 }
 
-/// The finished points as (file stem, record), newest first. A record that cannot be read
-/// leaves its point out of the list and out of the retention, so it is never deleted.
-fn records(folder: &Path) -> Result<Vec<(String, Record)>, Error> {
+/// The finished points, newest first. A record that cannot be read leaves its point out of
+/// the list and out of the retention, so it is never deleted.
+fn records(folder: &Path) -> Result<Vec<ScannedPoint>, Error> {
     Ok(scan(folder)?.points)
 }
 
 fn missing_shared_files(folder: &Path, record: &Record) -> bool {
     let shared = folder.join(SHARED_FILES_FOLDER);
-    record.files.iter().any(|hash| !shared.join(hash).is_file())
+    if record.files.len() < 16 {
+        return record.files.iter().any(|hash| !shared.join(hash).is_file());
+    }
+    let Ok(entries) = fs::read_dir(&shared) else {
+        return !record.files.is_empty();
+    };
+    let mut present = HashSet::new();
+    for entry in entries.filter_map(Result::ok) {
+        let is_file = match entry.file_type() {
+            Ok(file_type) if file_type.is_file() => true,
+            Ok(file_type) if file_type.is_dir() => false,
+            _ => entry.path().is_file(),
+        };
+        if is_file && let Some(name) = entry.file_name().to_str() {
+            present.insert(name.to_owned());
+        }
+    }
+    record
+        .files
+        .iter()
+        .any(|hash| !present.contains(hash.as_str()))
+}
+
+fn scan_shared_files(folder: &Path) -> (HashSet<String>, u64) {
+    let mut present = HashSet::new();
+    let mut bytes = 0_u64;
+    let Ok(entries) = fs::read_dir(folder) else {
+        return (present, bytes);
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if metadata.is_file() {
+            bytes += metadata.len();
+            if let Some(name) = entry.file_name().to_str() {
+                present.insert(name.to_owned());
+            }
+        }
+    }
+    (present, bytes)
 }
 
 /// Removes what an interrupted save left: staged files and points that were never recorded.
@@ -504,7 +659,7 @@ fn clear_unfinished(folder: &Path) -> Result<(), Error> {
     let finished: BTreeSet<String> = found
         .points
         .into_iter()
-        .map(|(stem, _)| stem)
+        .map(|point| point.stem)
         .chain(found.unreadable)
         .collect();
     for entry in fs::read_dir(folder).map_err(io)? {
@@ -538,27 +693,75 @@ fn prune(folder: &Path) -> Result<(), Error> {
         points: all,
         unreadable,
     } = scan(folder)?;
-    for (stem, _) in all.iter().skip(RESTORE_POINTS_KEPT) {
+    for point in all.iter().skip(RESTORE_POINTS_KEPT) {
         // The record goes first: a point without one is cleared as unfinished.
-        fs::remove_file(record_file(folder, stem)).map_err(io)?;
-        let _ = fs::remove_file(point_file(folder, stem));
+        fs::remove_file(record_file(folder, &point.stem)).map_err(io)?;
+        let _ = fs::remove_file(point_file(folder, &point.stem));
     }
-    let mut needed: BTreeSet<String> = all
+    let mut needed: HashSet<String> = all
         .iter()
         .take(RESTORE_POINTS_KEPT)
-        .flat_map(|(_, record)| record.files.iter().cloned())
+        .flat_map(|point| point.record.files.iter().cloned())
         .collect();
     // A record can parse and still name the wrong files, so every retained point's own
     // verified inventory counts too.
-    let retained = all
+    let retained: Vec<PathBuf> = all
         .iter()
         .take(RESTORE_POINTS_KEPT)
-        .map(|(stem, _)| stem)
-        .chain(&unreadable);
-    for stem in retained {
-        match trusted_shared_hashes(&point_file(folder, stem)) {
-            Ok(hashes) => needed.extend(hashes),
-            Err(_) => return Ok(()),
+        .map(|point| point_file(folder, &point.stem))
+        .chain(unreadable.iter().map(|stem| point_file(folder, stem)))
+        .collect();
+    if retained.len() <= 1 {
+        for path in &retained {
+            match trusted_shared_hashes(path) {
+                Ok(hashes) => needed.extend(hashes),
+                Err(_) => return Ok(()),
+            }
+        }
+    } else {
+        let workers = std::thread::available_parallelism()
+            .map_or(4, |count| count.get().clamp(2, 8))
+            .min(retained.len());
+        let next = AtomicUsize::new(0);
+        let failed = AtomicBool::new(false);
+        let results: Vec<Result<HashSet<String>, ()>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    let retained = &retained;
+                    let next = &next;
+                    let failed = &failed;
+                    scope.spawn(move || {
+                        let mut local = HashSet::new();
+                        while !failed.load(Ordering::Acquire) {
+                            let index = next.fetch_add(1, Ordering::Relaxed);
+                            let Some(path) = retained.get(index) else {
+                                break;
+                            };
+                            match trusted_shared_hashes(path) {
+                                Ok(hashes) => local.extend(hashes),
+                                Err(_) => {
+                                    failed.store(true, Ordering::Release);
+                                    return Err(());
+                                }
+                            }
+                        }
+                        Ok(local)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap_or(Err(())))
+                .collect()
+        });
+        if failed.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        for result in results {
+            match result {
+                Ok(hashes) => needed.extend(hashes),
+                Err(()) => return Ok(()),
+            }
         }
     }
     let Ok(entries) = fs::read_dir(folder.join(SHARED_FILES_FOLDER)) else {
@@ -577,26 +780,47 @@ fn prune(folder: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-/// What restoring this file would find: its summary, or why it cannot be restored.
-fn check(path: &Path) -> Result<(Option<WorkspaceSummary>, Option<String>), Error> {
+struct CheckedPoint {
+    summary: Option<WorkspaceSummary>,
+    problem: Option<String>,
+    files: Vec<String>,
+}
+
+/// Checks required schema objects, summarizes, and reads distinct shared file hashes in one open
+/// for a point whose integrity, foreign keys, FTS5 indexes, and files were just verified.
+fn check_and_hashes(path: &Path) -> Result<CheckedPoint, Error> {
     let connection = open_backup(path)?;
-    Ok(match check_backup(&connection, Ladder::Required)? {
+    let (summary, problem) = match check_schema_and_summarize(&connection)? {
         BackupCheck::Valid { summary, .. } => (Some(summary), None),
         other => (None, other.refusal()),
+    };
+    let files = if crate::backup::table_exists(&connection, "ticketd_backup_files")? {
+        let mut query = connection.prepare("SELECT DISTINCT sha256 FROM ticketd_backup_files")?;
+        query
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<Vec<String>, _>>()?
+    } else {
+        Vec::new()
+    };
+    Ok(CheckedPoint {
+        summary,
+        problem,
+        files,
     })
 }
 
-/// Whether `path` is a file. Only "not there" means no: a path that cannot be read at all
-/// is an error, so that nothing is cleared on the strength of it.
-fn is_file(path: &Path) -> Result<bool, Error> {
+/// The size of `path` when it is a file, or `None` when not there or not a file.
+/// Only "not there" means absent: a path that cannot be read at all is an error,
+/// so that nothing is cleared on the strength of it.
+fn file_size(path: &Path) -> Result<Option<u64>, Error> {
     match fs::metadata(path) {
-        Ok(metadata) => Ok(metadata.is_file()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Ok(metadata) => Ok(metadata.is_file().then_some(metadata.len())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(io(error)),
     }
 }
 
-/// [`is_file`], for a folder.
+/// [`file_size`], for a folder.
 fn is_directory(path: &Path) -> Result<bool, Error> {
     match fs::metadata(path) {
         Ok(metadata) => Ok(metadata.is_dir()),
@@ -605,18 +829,10 @@ fn is_directory(path: &Path) -> Result<bool, Error> {
     }
 }
 
-/// The attachment files a saved point needs, by checksum.
-fn shared_hashes(path: &Path) -> Result<Vec<String>, Error> {
-    read_shared_hashes(path, false)
-}
-
-/// [`shared_hashes`] for a point whose record is lost: its inventory is believed only when it
-/// is the one the container's header vouches for, as a restore checks it.
-fn trusted_shared_hashes(path: &Path) -> Result<Vec<String>, Error> {
-    read_shared_hashes(path, true)
-}
-
-fn read_shared_hashes(path: &Path, verify: bool) -> Result<Vec<String>, Error> {
+/// Reads and verifies the shared attachment file hashes needed by a restore point: its
+/// inventory is believed only when it is the one the container's header vouches for, as a
+/// restore checks it.
+fn trusted_shared_hashes(path: &Path) -> Result<HashSet<String>, Error> {
     let connection = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -624,40 +840,22 @@ fn read_shared_hashes(path: &Path, verify: bool) -> Result<Vec<String>, Error> {
     if !crate::backup::table_exists(&connection, "ticketd_backup_files")? {
         // A packaged point (it has a container header) that lost its inventory is damaged,
         // not empty. One with neither table never held attachment files.
-        if verify && crate::backup::table_exists(&connection, "ticketd_backup_container")? {
+        if crate::backup::table_exists(&connection, "ticketd_backup_container")? {
             return Err(Error::Backup(
                 "the file inventory of a restore point is missing".into(),
             ));
         }
         // The point's own attachment rows are the independent evidence: one that lists an
         // attachment a backup keeps lost its inventory, and may need files nothing else names.
-        if verify && crate::backup_archive::keeps_attachment_files(&connection)? {
+        if crate::backup_archive::keeps_attachment_files(&connection)? {
             return Err(Error::Backup(
                 "a restore point lists attachments but has no file inventory".into(),
             ));
         }
-        return Ok(Vec::new());
+        return Ok(HashSet::new());
     }
-    if verify && !crate::backup_archive::inventory_is_intact(&connection)? {
-        return Err(Error::Backup(
-            "the file inventory of a restore point is incomplete or damaged".into(),
-        ));
-    }
-    let mut query = connection.prepare("SELECT DISTINCT sha256 FROM ticketd_backup_files")?;
-    let hashes = query
-        .query_map([], |row| row.get(0))?
-        .collect::<Result<_, _>>()?;
-    Ok(hashes)
-}
-
-fn directory_bytes(folder: &Path) -> u64 {
-    fs::read_dir(folder).map_or(0, |entries| {
-        entries
-            .filter_map(Result::ok)
-            .filter_map(|entry| entry.metadata().ok())
-            .filter(|metadata| metadata.is_file())
-            .map(|metadata| metadata.len())
-            .sum()
+    crate::backup_archive::verified_inventory_hashes(&connection)?.ok_or_else(|| {
+        Error::Backup("the file inventory of a restore point is incomplete or damaged".into())
     })
 }
 

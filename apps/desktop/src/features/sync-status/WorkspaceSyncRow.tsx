@@ -63,6 +63,9 @@ const KINDS: Record<SyncPendingItem["kind"], string> = {
   record_origin: "Record origin",
   artifact: "Artifact",
   discussion: "Discussion",
+  today_todo: "To-do",
+  today_tick: "To-do tick",
+  review_decision: "Review decision",
 };
 
 type WorkspaceDetails = {

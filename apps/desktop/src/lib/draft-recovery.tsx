@@ -1,17 +1,15 @@
 import {
-  use,
   useCallback,
   useEffect,
   useRef,
   useState,
   type ReactNode,
 } from "react";
-import { z } from "zod";
+import { g } from "@/lib/wire-guard";
 import { draftRetention, type DraftRetention } from "./api/attachments";
 import { invoke, isWorkspaceCode, toFailure } from "./api/bridge-failure";
+import { lazyView } from "@/lib/lazy-view";
 import { countsClient } from "./api/counts";
-import { RecoveryScreen } from "./recovery-screen";
-import { UpgradeScreen } from "./upgrade-screen";
 import {
   isRunning,
   useUpgradeScreen,
@@ -26,16 +24,7 @@ import {
   type WorkspaceState,
   reportWorkspaceFailure,
 } from "./workspace-state";
-import { WorkspaceNoticeContext } from "./workspace-notice-context";
-import { Button } from "@/components/ui/button";
-import { FailureDetails } from "@/components/ui/failure-alert";
-import { PopoverBody, PopoverFooter } from "@/components/ui/popover";
-import { Tooltip } from "@/components/ui/tooltip";
-import { StatusDot } from "@/components/ui/status-dot";
-import {
-  describeFailure,
-  type FailureDescription,
-} from "@/lib/api/describe-failure";
+import { describeFailure } from "@/lib/api/describe-failure";
 import {
   DraftRecoveryContext as Context,
   DraftRecoveryErrorContext as ErrorContext,
@@ -44,6 +33,16 @@ import {
   DraftRecoveryReadyContext as ReadyContext,
   type DraftRecovery,
 } from "./draft-recovery-context";
+
+const LazyCutoverNotice = lazyView(() =>
+  import("./CutoverNotice").then((module) => module.CutoverNotice),
+);
+const LazyRecoveryScreen = lazyView(() =>
+  import("./recovery-screen").then((module) => module.RecoveryScreen),
+);
+const LazyUpgradeScreen = lazyView(() =>
+  import("./upgrade-screen").then((module) => module.UpgradeScreen),
+);
 
 type RecoveryStore = DraftRecovery & {
   has: (owner: string) => boolean;
@@ -330,7 +329,7 @@ function RecoveryHost({ children }: { children: ReactNode }) {
       ) => {
         if (next.has(owner)) {
           if (
-            JSON.stringify(next.read(owner, z.unknown())) ===
+            JSON.stringify(next.read(owner, g.unknown())) ===
             JSON.stringify(payload)
           )
             return;
@@ -359,11 +358,11 @@ function RecoveryHost({ children }: { children: ReactNode }) {
           payload = { brief: raw, details: null, support: "" };
         }
         if (match[1] === "activity") {
-          const old = z
+          const old = g
             .object({
-              brief: z.string().optional(),
-              details: z.string().nullable().optional(),
-              support: z.string().optional(),
+              brief: g.string().optional(),
+              details: g.string().nullable().optional(),
+              support: g.string().optional(),
             })
             .passthrough()
             .parse(typeof payload === "object" ? payload : { brief: raw });
@@ -379,11 +378,11 @@ function RecoveryHost({ children }: { children: ReactNode }) {
               "",
           };
         }
-        const fields = z
+        const fields = g
           .object({
-            body: z.string().optional(),
-            brief: z.string().optional(),
-            details: z.string().nullable().optional(),
+            body: g.string().optional(),
+            brief: g.string().optional(),
+            details: g.string().nullable().optional(),
           })
           .passthrough()
           .parse(payload);
@@ -475,10 +474,10 @@ function RecoveryHost({ children }: { children: ReactNode }) {
     effectiveUpgrade?.state === "failed" &&
     effectiveUpgrade.revision > retriedRevision
   )
-    return <UpgradeScreen upgrade={effectiveUpgrade} onRetry={retryOpen} />;
+    return <LazyUpgradeScreen upgrade={effectiveUpgrade} onRetry={retryOpen} />;
   if (upgradeScreen.shown && effectiveUpgrade && isRunning(effectiveUpgrade))
     return (
-      <UpgradeScreen
+      <LazyUpgradeScreen
         upgrade={effectiveUpgrade}
         leaving={upgradeScreen.leaving}
         onRetry={retryOpen}
@@ -493,7 +492,7 @@ function RecoveryHost({ children }: { children: ReactNode }) {
   )
     return null;
   if (!recovery.ready && failure !== null && upgradeKnown)
-    return <RecoveryScreen reason={failure} onRetry={retryOpen} />;
+    return <LazyRecoveryScreen reason={failure} onRetry={retryOpen} />;
   // The legacy-draft review is workspace-level and lasting, so it takes the
   // workspace band's anatomy at the top of the content panel (see
   // useDraftRecoveryNotices): one 40px line, never a card that pushes the
@@ -506,7 +505,7 @@ function RecoveryHost({ children }: { children: ReactNode }) {
     ? `${failed.title}. Files stay protected.`
     : "Files stay protected until every desktop profile has imported its legacy drafts.";
   const notices = cutoverPending && (
-    <CutoverNotice
+    <LazyCutoverNotice
       failed={failed}
       noticeMessage={noticeMessage}
       onComplete={() => {
@@ -534,60 +533,5 @@ function RecoveryHost({ children }: { children: ReactNode }) {
         </ErrorContext.Provider>
       </GenerationContext.Provider>
     </>
-  );
-}
-
-function CutoverNotice({
-  failed,
-  noticeMessage,
-  onComplete,
-}: {
-  failed: FailureDescription | false;
-  noticeMessage: string;
-  onComplete: () => void;
-}) {
-  const inPopover = use(WorkspaceNoticeContext);
-  if (inPopover) {
-    return (
-      <div
-        role="status"
-        data-slot="workspace-band"
-        data-notice="cutover"
-        className="workspace-band"
-      >
-        <PopoverBody>
-          <p className="workspace-band-message">
-            <StatusDot tone={failed ? "attention" : "neutral"} size={10} />
-            <span>{noticeMessage}</span>
-          </p>
-        </PopoverBody>
-        <PopoverFooter
-          leading={
-            failed && (
-              <FailureDetails details={failed.details} variant="popover" />
-            )
-          }
-          trailing={
-            <Button type="button" size="compact" onClick={onComplete}>
-              All desktop profiles reviewed
-            </Button>
-          }
-        />
-      </div>
-    );
-  }
-  return (
-    <div role="status" data-slot="workspace-band" className="workspace-band">
-      <p className="workspace-band-message">
-        <StatusDot tone={failed ? "attention" : "neutral"} size={10} />
-        <Tooltip content={noticeMessage} overflowOnly>
-          <span>{noticeMessage}</span>
-        </Tooltip>
-      </p>
-      {failed && <FailureDetails details={failed.details} variant="popover" />}
-      <Button type="button" variant="ghost" size="sm" onClick={onComplete}>
-        All desktop profiles reviewed
-      </Button>
-    </div>
   );
 }

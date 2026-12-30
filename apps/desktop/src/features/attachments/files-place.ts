@@ -5,7 +5,9 @@ import type {
 } from "@/lib/api/attachments";
 import type { LibraryTagFilter } from "@/lib/api/library-tag-filter";
 import type { AttachmentStack } from "./attachment-list-entries";
-import { ATTACHMENT_PAGE } from "./use-attachment-search";
+
+/** How many files one "Show 50 more" adds. */
+export const ATTACHMENT_PAGE = 50;
 
 /** Navigation context for a file opened from a stack preview. */
 export interface FilesOpenContactSet {

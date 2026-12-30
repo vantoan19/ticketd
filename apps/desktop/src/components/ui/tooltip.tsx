@@ -3,6 +3,12 @@ import { cn } from "cn";
 import { Tooltip as TooltipPrimitive } from "radix-ui";
 import { Kbd } from "@/components/ui/kbd";
 import { useVisited } from "@/hooks/use-visited";
+import { tooltipAutoFocusIntent } from "./tooltip-focus-intent";
+import {
+  coveredByOverlay,
+  registerTooltipMount,
+  subscribeOverlayChanges,
+} from "./tooltip-overlay-observer";
 
 type Side = "top" | "right" | "bottom" | "left";
 
@@ -46,6 +52,7 @@ function TooltipProvider({
   disableHoverableContent = true,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
+  React.useEffect(trackNavigationKeys, []);
   return (
     <ProviderMounted value={true}>
       <TooltipPrimitive.Provider
@@ -118,21 +125,8 @@ function focusFromNavigation(includeListShortcuts = false) {
   return performance.now() - time < NAVIGATION_WINDOW_MS;
 }
 
-// A label must not open, or outlive the moment, a menu, select or dialog is
-// layered over its trigger. A tooltip inside that overlay is unaffected, and a
-// list always shown in a dialog or pane (a picker) is not an overlay.
-const OVERLAY =
-  '[role="dialog"], [role="alertdialog"], [role="menu"], [data-radix-popper-content-wrapper] [role="listbox"]';
-
 function inDialog(node: Element) {
   return !!node.closest('[role="dialog"], [role="alertdialog"]');
-}
-
-function coveredByOverlay(trigger: Element | null) {
-  if (typeof document === "undefined") return false;
-  return Array.from(document.querySelectorAll(OVERLAY)).some(
-    (overlay) => !trigger || !overlay.contains(trigger),
-  );
 }
 
 /**
@@ -165,6 +159,7 @@ function Tooltip({
   openOnPress = false,
   deferKeyboardFocus = false,
   focusTarget,
+  allowPopoverFocus = false,
   fallbackSide = "top",
 }: {
   content: React.ReactNode;
@@ -172,6 +167,8 @@ function Tooltip({
   side?: Side;
   /** The side outside any TooltipSide region: top for inline items. */
   fallbackSide?: Side;
+  /** Lets a compact list row reveal overflow on keyboard focus within its popover. */
+  allowPopoverFocus?: boolean;
   align?: "start" | "center" | "end";
   children: React.ReactElement;
   /** Keeps the label closed (for example while the control is being dragged). */
@@ -219,16 +216,19 @@ function Tooltip({
     if (!node) setOpen(false);
     trigger.current = node;
   }, []);
-  React.useEffect(trackNavigationKeys, []);
   React.useEffect(() => {
     const anchor = trigger.current;
     if (!anchor || !focusTarget || disabled || empty) return;
     const target = focusTarget(anchor);
     if (!target) return;
     const openFromFocus = () => {
+      const popover = allowPopoverFocus
+        ? target.closest<HTMLElement>('[data-slot="popover-content"]')
+        : null;
+      const fromAutoFocus = tooltipAutoFocusIntent(popover);
       if (
-        focusFromNavigation(true) &&
-        !inDialog(target) &&
+        (fromAutoFocus ?? focusFromNavigation(true)) &&
+        (!inDialog(target) || popover) &&
         !coveredByOverlay(target)
       ) {
         measure(anchor);
@@ -244,15 +244,18 @@ function Tooltip({
       target.removeEventListener("blur", close);
       target.removeEventListener("click", close);
     };
-  }, [disabled, empty, focusTarget, measure]);
+  }, [allowPopoverFocus, disabled, empty, focusTarget, measure]);
+  React.useEffect(() => {
+    if (empty) return;
+    return registerTooltipMount();
+  }, [empty]);
   React.useEffect(() => {
     if (!open) return;
-    const observer = new MutationObserver(() => {
-      if (!trigger.current?.isConnected || coveredByOverlay(trigger.current))
+    return subscribeOverlayChanges(() => {
+      if (!trigger.current?.isConnected || coveredByOverlay(trigger.current)) {
         setOpen(false);
+      }
     });
-    observer.observe(document.body, { childList: true, subtree: true });
-    return () => observer.disconnect();
   }, [open]);
 
   if (empty) return children;

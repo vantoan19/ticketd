@@ -11,7 +11,13 @@ import "../artifacts.css";
 import "./chat-artifacts.css";
 
 /** One saved version in the conversation. It stays on that version. */
-export function ChatArtifactCard({ card }: { card: ArtifactCard }) {
+export function ChatArtifactCard({
+  card,
+  showCover = true,
+}: {
+  card: ArtifactCard;
+  showCover?: boolean;
+}) {
   const open = useOpenArtifact();
   const versions = useRead(artifactVersionsRead, card.artifact_id);
   const version = versions.value?.find((each) => each.id === card.version_id);
@@ -39,7 +45,12 @@ export function ChatArtifactCard({ card }: { card: ArtifactCard }) {
     <button
       type="button"
       className="chat-artifact-card"
-      aria-label={[`Open ${card.title}`, ...facts].join(", ")}
+      aria-label={[
+        card.released
+          ? `Open current version of ${card.title}`
+          : `Open ${card.title}`,
+        ...facts,
+      ].join(", ")}
       onClick={() =>
         open({
           id: card.artifact_id,
@@ -49,20 +60,21 @@ export function ChatArtifactCard({ card }: { card: ArtifactCard }) {
         })
       }
     >
-      {card.artifact_type === "design" && !card.released ? (
-        <DesignCardCover
-          artifactId={card.artifact_id}
-          versionId={card.version_id}
-          fallback={picture}
-        />
-      ) : (
-        <span
-          className="chat-artifact-cover"
-          data-design={card.artifact_type === "design" || undefined}
-        >
-          {picture}
-        </span>
-      )}
+      {showCover &&
+        (card.artifact_type === "design" && !card.released ? (
+          <DesignCardCover
+            artifactId={card.artifact_id}
+            versionId={card.version_id}
+            fallback={picture}
+          />
+        ) : (
+          <span
+            className="chat-artifact-cover"
+            data-design={card.artifact_type === "design" || undefined}
+          >
+            {picture}
+          </span>
+        ))}
       <span className="chat-artifact-line">
         <DesktopIcon name={typeIcons[card.artifact_type]} />
         <span className="chat-artifact-name truncate">{card.title}</span>

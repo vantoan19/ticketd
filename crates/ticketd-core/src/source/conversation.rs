@@ -159,7 +159,7 @@ pub(crate) fn load(
     connection: &Connection,
     ticket_id: &str,
 ) -> Result<Vec<ConversationEntry>, Error> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT kind, entry_id, actor, event, subject, body, url, created_at, edited_at, state_category \
          FROM source_conversation WHERE ticket_id = ?1 ORDER BY position, rowid",
     )?;
@@ -275,17 +275,86 @@ pub(crate) fn present(
     Ok(entries)
 }
 
-/// Makes the stored conversation of `ticket_id` equal `conversation`, and notes
-/// the issue update time it was read at. Entries the source no longer lists are
-/// removed; entries already stored are left as they are. Returns whether
-/// anything changed. Runs inside the caller's refresh transaction.
-pub(crate) fn store(
+fn upsert_entry(
+    connection: &Connection,
+    ticket_id: &str,
+    position: usize,
+    entry: &ConversationEntry,
+) -> Result<(), Error> {
+    let (kind, id) = key(entry);
+    let position = i64::try_from(position).unwrap_or(i64::MAX);
+    match entry {
+        ConversationEntry::Comment {
+            author,
+            body,
+            url,
+            created_at,
+            edited_at,
+            ..
+        } => {
+            connection
+                .prepare_cached(
+                    "INSERT INTO source_conversation (ticket_id, kind, entry_id, position, actor, body, url, created_at, edited_at) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+                     ON CONFLICT(ticket_id, kind, entry_id) DO UPDATE SET position = excluded.position, actor = excluded.actor, \
+                     body = excluded.body, url = excluded.url, created_at = excluded.created_at, edited_at = excluded.edited_at",
+                )?
+                .execute(params![
+                    ticket_id, kind, id, position, author, body, url, created_at, edited_at
+                ])?;
+        }
+        ConversationEntry::Event {
+            event,
+            state_category,
+            actor,
+            subject,
+            created_at,
+            ..
+        } => {
+            connection
+                .prepare_cached(
+                    "INSERT INTO source_conversation (ticket_id, kind, entry_id, position, actor, event, subject, created_at, state_category) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+                     ON CONFLICT(ticket_id, kind, entry_id) DO UPDATE SET position = excluded.position, actor = excluded.actor, \
+                     event = excluded.event, subject = excluded.subject, created_at = excluded.created_at, state_category = excluded.state_category",
+                )?
+                .execute(params![
+                    ticket_id,
+                    kind,
+                    id,
+                    position,
+                    actor,
+                    event,
+                    subject,
+                    created_at,
+                    state_category.map(StateCategory::as_str)
+                ])?;
+        }
+    }
+    Ok(())
+}
+
+/// Makes the stored conversation entries of `ticket_id` equal `conversation`.
+/// Entries the source no longer lists are removed; entries already stored are
+/// left as they are. When `known_empty` is true (a newly inserted ticket),
+/// skips reading existing rows. The caller records `conversation_updated_at`
+/// on `source_sync` in the same transaction. Returns whether anything changed.
+pub(crate) fn store_entries(
     connection: &Connection,
     ticket_id: &str,
     conversation: &Conversation,
-    issue_updated_at: &str,
+    known_empty: bool,
 ) -> Result<bool, Error> {
     let incoming = entries_of(conversation);
+    if known_empty {
+        if incoming.is_empty() {
+            return Ok(false);
+        }
+        for (position, entry) in incoming.iter().enumerate() {
+            upsert_entry(connection, ticket_id, position, entry)?;
+        }
+        return Ok(true);
+    }
     let existing = load(connection, ticket_id)?;
     let before: HashMap<_, (usize, &ConversationEntry)> = existing
         .iter()
@@ -298,84 +367,33 @@ pub(crate) fn store(
             continue;
         }
         changed = true;
-        let (kind, id) = key(entry);
-        let position = i64::try_from(position).unwrap_or(i64::MAX);
-        match entry {
-            ConversationEntry::Comment {
-                author,
-                body,
-                url,
-                created_at,
-                edited_at,
-                ..
-            } => connection.execute(
-                "INSERT INTO source_conversation (ticket_id, kind, entry_id, position, actor, body, url, created_at, edited_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
-                 ON CONFLICT(ticket_id, kind, entry_id) DO UPDATE SET position = excluded.position, actor = excluded.actor, \
-                 body = excluded.body, url = excluded.url, created_at = excluded.created_at, edited_at = excluded.edited_at",
-                params![ticket_id, kind, id, position, author, body, url, created_at, edited_at],
-            )?,
-            ConversationEntry::Event {
-                event,
-                state_category,
-                actor,
-                subject,
-                created_at,
-                ..
-            } => connection.execute(
-                "INSERT INTO source_conversation (ticket_id, kind, entry_id, position, actor, event, subject, created_at, state_category) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
-                 ON CONFLICT(ticket_id, kind, entry_id) DO UPDATE SET position = excluded.position, actor = excluded.actor, \
-                 event = excluded.event, subject = excluded.subject, created_at = excluded.created_at, state_category = excluded.state_category",
-                params![ticket_id, kind, id, position, actor, event, subject, created_at, state_category.map(StateCategory::as_str)],
-            )?,
-        };
+        upsert_entry(connection, ticket_id, position, entry)?;
     }
     let kept: std::collections::HashSet<_> = incoming.iter().map(key).collect();
     for entry in &existing {
         if !kept.contains(&key(entry)) {
             let (kind, id) = key(entry);
-            connection.execute(
-                "DELETE FROM source_conversation WHERE ticket_id = ?1 AND kind = ?2 AND entry_id = ?3",
-                params![ticket_id, kind, id],
-            )?;
+            connection
+                .prepare_cached(
+                    "DELETE FROM source_conversation WHERE ticket_id = ?1 AND kind = ?2 AND entry_id = ?3",
+                )?
+                .execute(params![ticket_id, kind, id])?;
         }
     }
-    connection.execute(
-        "UPDATE source_sync SET conversation_updated_at = ?2 WHERE ticket_id = ?1",
-        params![ticket_id, issue_updated_at],
-    )?;
     Ok(changed)
 }
 
 /// Whether the conversation of an issue observed at `issue_updated_at` must be
-/// read: true for an unknown issue, or an externally owned one whose stored
-/// conversation was not read at that update time. Never true for a ticket that
-/// is no longer externally owned.
-pub(crate) fn needs_reading(
-    connection: &Connection,
-    provider: &str,
-    external_id: &str,
+/// read: true for an externally owned ticket whose stored conversation was not
+/// read at that update time. Never true for a ticket that is no longer
+/// externally owned.
+pub(crate) fn needs_reading_for(
+    authority: Option<&str>,
+    conversation_updated_at: Option<&str>,
     issue_updated_at: &str,
-) -> Result<bool, Error> {
-    let row: Option<(Option<String>, Option<String>)> = connection
-        .prepare_cached(
-            "SELECT o.authority, s.conversation_updated_at FROM external_identities i \
-             LEFT JOIN external_ownership o ON o.ticket_id = i.ticket_id \
-             LEFT JOIN source_sync s ON s.ticket_id = i.ticket_id \
-             WHERE i.provider = ?1 AND i.external_id = ?2",
-        )?
-        .query_row(params![provider, external_id], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })
-        .optional()?;
-    Ok(match row {
-        None => true,
-        Some((authority, marker)) => {
-            authority.as_deref() == Some("external")
-                && (issue_updated_at.is_empty() || marker.as_deref() != Some(issue_updated_at))
-        }
-    })
+) -> bool {
+    authority == Some("external")
+        && (issue_updated_at.is_empty() || conversation_updated_at != Some(issue_updated_at))
 }
 
 impl Workspace {

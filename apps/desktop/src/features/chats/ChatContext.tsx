@@ -817,8 +817,7 @@ export function ChatContext({
 
 /**
  * How full the context window is, hidden in the message box below 80% (Details
- * still shows it). From 80% it shows the share with an amber StatusDot before
- * Stop. It opens the same popover as the header, at its Context group, and
+ * still shows it). From 80% it shows the share in a ring before Stop. It opens the same popover as the header, at its Context group, and
  * closing it returns to the message box.
  */
 export function ContextCount({
@@ -837,19 +836,33 @@ export function ContextCount({
   return (
     <ContextPopover chat={chat} asOf={asOf} returnTo={returnTo} focusContext>
       <PopoverTrigger asChild>
-        <Button
+        <IconButton
           type="button"
-          variant="ghost"
-          size="xs"
+          size="icon-compact"
+          label={words.label}
           data-context-count=""
-          data-full=""
-          aria-label={words.label}
+          tooltipSide="top"
           // The message box keeps focus while the popover opens.
           onMouseDown={(event) => event.preventDefault()}
         >
-          <StatusDot tone="attention" size={6} />
-          {`${words.percent}% context`}
-        </Button>
+          <svg
+            data-context-ring=""
+            viewBox="0 0 16 16"
+            fill="none"
+            strokeWidth={2}
+            aria-hidden
+          >
+            <circle cx={8} cy={8} r={6} />
+            <circle
+              cx={8}
+              cy={8}
+              r={6}
+              pathLength={100}
+              strokeDasharray={`${words.percent} 100`}
+              transform="rotate(-90 8 8)"
+            />
+          </svg>
+        </IconButton>
       </PopoverTrigger>
       {/* Said once when the window passes 80%. */}
       <span className="sr-only" role="status">

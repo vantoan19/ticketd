@@ -1,0 +1,83 @@
+/* Record link: a reference or record in running text. Foreground text with
+   a 1px interactive underline; hover takes the link colour. */
+.ui-record-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  text-align: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--interactive);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.ui-record-link:hover {
+  color: var(--link-foreground);
+}
+.ui-record-link:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-segment);
+}
+.ui-record-link .ui-reference {
+  color: inherit;
+}
+.ui-record-link[data-variant="result"] {
+  text-decoration: none;
+}
+.ui-record-link[data-variant="row"] {
+  min-width: 0;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  text-decoration: none;
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.ui-record-link[data-variant="row"] .ui-reference {
+  flex: none;
+  color: var(--muted-foreground);
+  font-size: var(--text-code);
+}
+.ui-record-link:is([data-variant="row"], [data-variant="context"])
+  [data-slot="record-title"] {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ui-record-link[data-variant="context"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 2px 6px 2px 0;
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-preview-line);
+  text-align: start;
+  text-decoration: none;
+}
+.ui-record-link[data-variant="context"]:hover {
+  color: var(--foreground);
+}
+.ui-record-link[data-variant="context"] .ui-reference {
+  padding: 1px 6px;
+  border-radius: var(--radius);
+  background: var(--well-tray);
+  box-shadow: var(--shadow-tray);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+}
+.ui-record-link[data-gone] {
+  color: var(--muted-foreground);
+  text-decoration: none;
+  cursor: default;
+}

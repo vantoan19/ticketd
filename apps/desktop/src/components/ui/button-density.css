@@ -43,3 +43,24 @@
     min-height: var(--target-coarse);
   }
 }
+
+/* An empty-state start fills its row and leaves the composer ready to edit. */
+.ui-button.ui-button-suggestion {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 36px;
+  padding-inline: 0 8px;
+  gap: 10px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+
+.ui-button-suggestion > svg {
+  color: var(--icon-foreground);
+}
+
+@media (pointer: coarse) {
+  .ui-button.ui-button-suggestion {
+    min-height: var(--target-coarse);
+  }
+}

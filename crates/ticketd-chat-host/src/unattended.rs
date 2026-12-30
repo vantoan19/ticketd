@@ -272,6 +272,7 @@ impl ChatHost {
         };
         let (reply, sent) = oneshot::channel();
         let first = Command::SendUnattended {
+            owner: unattended.clone(),
             text: text.to_owned(),
             reply,
         };

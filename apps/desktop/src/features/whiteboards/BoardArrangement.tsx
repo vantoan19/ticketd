@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 import { ViewportPortal } from "@xyflow/react";
 import type { Group } from "./api";
 import { wells, wire, type Placed } from "./arrange";
@@ -12,7 +12,7 @@ export type Drawing = { from: string; x: number; y: number; to?: string };
  * A board's groups and connectors, on the canvas under its notes. `notes` are
  * where they are drawn now; `lifted` are those being dragged out of a group.
  */
-export function BoardArrangement({
+export const BoardArrangement = memo(function BoardArrangement({
   notes,
   connectors,
   groups,
@@ -112,7 +112,7 @@ export function BoardArrangement({
       </div>
     </ViewportPortal>
   );
-}
+});
 
 /** A group's name, changed where it is read. A press anywhere else ends it. */
 function GroupName({

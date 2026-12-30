@@ -15,8 +15,7 @@ use std::collections::BTreeMap;
 use crate::plan_work::{self, PlanFlow, PlanWork, PlanWorkGroup, PlanWorkSummary};
 use crate::readiness::{self, Readiness};
 use crate::{
-    ChatLinkKind, Error, LatestUpdate, PlanEventChange, Status, Ticket, TicketFilter, TicketPatch,
-    Workspace,
+    ChatLinkKind, Error, LatestUpdate, PlanEventChange, Status, Ticket, TicketPatch, Workspace,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -197,7 +196,7 @@ impl PlanCounts {
 /// A Plan's live tickets by status, keyed like every other count in the interface.
 fn plan_counts(connection: &Connection, id: &str) -> Result<PlanCounts, Error> {
     let mut counts = PlanCounts::default();
-    let mut stmt = connection.prepare(PLAN_COUNTS)?;
+    let mut stmt = connection.prepare_cached(PLAN_COUNTS)?;
     for row in stmt.query_map([id], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?))
     })? {
@@ -206,10 +205,14 @@ fn plan_counts(connection: &Connection, id: &str) -> Result<PlanCounts, Error> {
     }
     Ok(counts)
 }
-fn work_summary(connection: &Connection, plan: &Plan) -> Result<PlanWorkSummary, Error> {
+fn work_summary_and_counts(
+    connection: &Connection,
+    plan: &Plan,
+) -> Result<(PlanCounts, PlanWorkSummary), Error> {
     // Return aggregate facts for the Plan instead of loading ticket bodies or
     // materializing the dependency graph. Even a Plan beyond the Flow window
     // has complete counts and wrap-up eligibility.
+    let mut counts = PlanCounts::default();
     let mut summary = PlanWorkSummary {
         ready: 0,
         blocked: 0,
@@ -217,15 +220,34 @@ fn work_summary(connection: &Connection, plan: &Plan) -> Result<PlanWorkSummary,
         updated_at: None,
         latest_activity_at: crate::plan_activity::latest_activity_at(connection, &plan.id)?,
     };
-    let mut stmt = connection.prepare(&format!(
-        "SELECT t.status, {} AS indicator, NOT EXISTS (
-            SELECT 1 FROM dependencies d JOIN tickets b ON b.id = d.blocker_id
-            WHERE d.dependent_id = t.id AND {} AND (b.trashed = 1 OR b.plan_id = ?1)
-         ) AS only_outside_blockers, count(*), MAX(t.updated_at)
-         FROM tickets t WHERE t.plan_id = ?1 AND t.trashed = 0
-         GROUP BY t.status, indicator, only_outside_blockers",
-        readiness::indicator_sql("t"),
-        readiness::unresolved_sql("b.status"),
+    let has_external_ownership: bool = connection
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM external_ownership LIMIT 1)")?
+        .query_row([], |row| row.get(0))?;
+    let has_dependencies: bool = connection
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM dependencies LIMIT 1)")?
+        .query_row([], |row| row.get(0))?;
+    let only_outside_sql = if has_dependencies {
+        format!(
+            "CASE WHEN t.status = '{}' THEN NOT EXISTS (
+                 SELECT 1 FROM dependencies d JOIN tickets b ON b.id = d.blocker_id
+                 WHERE d.dependent_id = t.id AND {} AND (b.trashed = 1 OR b.plan_id = ?1)
+             ) ELSE 1 END",
+            Status::Todo,
+            readiness::unresolved_sql("b.status"),
+        )
+    } else {
+        "1".to_owned()
+    };
+    let mut stmt = connection.prepare_cached(&format!(
+        "WITH classified AS MATERIALIZED (
+             SELECT t.status, {} AS indicator, {only_outside_sql} AS only_outside_blockers,
+                    t.updated_at
+             FROM tickets t WHERE t.plan_id = ?1 AND t.trashed = 0
+         )
+         SELECT status, indicator, only_outside_blockers, count(*), MAX(updated_at)
+         FROM classified
+         GROUP BY +status, indicator, only_outside_blockers",
+        readiness::indicator_sql_with("t", has_external_ownership, has_dependencies),
     ))?;
     let mut rows = stmt.query([&plan.id])?;
     let mut has_members = false;
@@ -235,6 +257,7 @@ fn work_summary(connection: &Connection, plan: &Plan) -> Result<PlanWorkSummary,
         let indicator: Option<String> = row.get(1)?;
         let group = PlanWorkGroup::of(status, Readiness::from_indicator(indicator.as_deref()));
         let count: u64 = row.get(3)?;
+        counts.add(status, count);
         match group {
             PlanWorkGroup::Ready => summary.ready += count,
             PlanWorkGroup::Blocked => summary.blocked += count,
@@ -244,7 +267,7 @@ fn work_summary(connection: &Connection, plan: &Plan) -> Result<PlanWorkSummary,
         summary.updated_at = summary.updated_at.max(row.get(4)?);
     }
     summary.wrap_up &= has_members;
-    Ok(summary)
+    Ok((counts, summary))
 }
 
 fn member_status_times(
@@ -253,23 +276,33 @@ fn member_status_times(
 ) -> Result<BTreeMap<String, String>, Error> {
     // Creation is recorded for recent tickets. For older ones the oldest
     // surviving history gives the earliest time we can associate with them.
-    let mut stmt = connection.prepare(
-        "WITH creation AS (
+    let mut stmt = connection.prepare_cached(
+        "WITH status_times AS MATERIALIZED (
+            SELECT m.id, m.reference,
+                (SELECT timestamp FROM ticket_history
+                 WHERE ticket_id = m.id AND kind = 'status' AND to_value = m.status
+                   AND from_value <> to_value
+                 ORDER BY timestamp DESC, number DESC LIMIT 1) AS status_at
+            FROM tickets m WHERE m.plan_id = ?1 AND m.trashed = 0
+        ),
+        needs_creation AS MATERIALIZED (
+            SELECT id FROM status_times WHERE status_at IS NULL
+        ),
+        creation AS MATERIALIZED (
             SELECT ticket_id, MIN(at) AS created_at
-            FROM workspace_events WHERE type = 'ticket.created'
+            FROM workspace_events
+            WHERE EXISTS (SELECT 1 FROM needs_creation)
+              AND type = 'ticket.created'
+              AND ticket_id IN (SELECT id FROM needs_creation)
             GROUP BY ticket_id
         )
-        SELECT t.reference, COALESCE(
-            (SELECT timestamp FROM ticket_history
-             WHERE ticket_id = t.id AND kind = 'status' AND to_value = t.status
-               AND from_value <> to_value
-             ORDER BY timestamp DESC, number DESC LIMIT 1),
+        SELECT st.reference, COALESCE(
+            st.status_at,
             creation.created_at,
-            (SELECT timestamp FROM ticket_history WHERE ticket_id = t.id
+            (SELECT timestamp FROM ticket_history WHERE ticket_id = st.id
              ORDER BY timestamp, number LIMIT 1)
         )
-        FROM tickets t LEFT JOIN creation ON creation.ticket_id = t.id
-        WHERE t.plan_id = ?1 AND t.trashed = 0",
+        FROM status_times st LEFT JOIN creation ON creation.ticket_id = st.id",
     )?;
     let rows = stmt.query_map([id], |row| {
         let timestamp = row.get::<_, Option<String>>(1)?;
@@ -540,29 +573,32 @@ impl Workspace {
     /// Read the bounded Flow membership and work from one snapshot. A partial graph
     /// cannot establish dependency depth, so omissions return no work projection.
     pub fn plan_flow(&self, id: &str) -> Result<PlanFlow, Error> {
-        const PAGE: u32 = 50;
-        const LIMIT: u32 = 500;
-        let tickets = self.read(|workspace| {
-            get(&workspace.connection, id)?;
-            let mut tickets = Vec::new();
-            for offset in (0..=LIMIT).step_by(PAGE as usize) {
-                let filter = TicketFilter {
-                    plan: Some(id.into()),
-                    limit: PAGE.min(LIMIT - offset + 1),
-                    offset,
-                    ..TicketFilter::default()
-                };
-                let page = workspace.find_ticket_metadata(&filter, None, true)?;
-                if page.omitted || tickets.len() + page.items.len() > LIMIT as usize {
-                    return Ok(None);
-                }
-                let last = page.items.len() < PAGE as usize;
-                tickets.extend(page.items);
-                if last {
-                    break;
-                }
+        const LIMIT: usize = 500;
+        let tickets = crate::read_scope::run(&self.connection, |tx| {
+            get(tx, id)?;
+            let mut statement = tx.prepare_cached(&format!(
+                "WITH page AS MATERIALIZED (
+                    SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id,
+                           t.plan_id, t.updated_at, t.number, t.project_status_id
+                      FROM tickets t
+                     WHERE t.plan_id = ?1 AND t.trashed = 0
+                     ORDER BY t.number DESC LIMIT 501
+                 )
+                 SELECT {} FROM page t ORDER BY t.number DESC",
+                crate::search::metadata_columns()
+            ))?;
+            let mut items = statement
+                .query_map([id], crate::search::ticket_metadata_from_row)?
+                .collect::<Result<Vec<_>, _>>()?;
+            drop(statement);
+            if items.len() > LIMIT {
+                return Ok(None);
             }
-            Ok(Some(tickets))
+            let omitted = crate::search::hydrate_metadata_details(tx, &mut items)?;
+            if omitted {
+                return Ok(None);
+            }
+            Ok(Some(items))
         })?;
         Ok(tickets.map_or_else(PlanFlow::omitted, plan_work::flow))
     }
@@ -591,20 +627,51 @@ impl Workspace {
     ) -> Result<PlanView, Error> {
         crate::read_scope::run(&self.connection, |tx| {
             let plan = get(tx, id)?;
-            let counts = plan_counts(tx, id)?;
             let bound = limit.map(i64::from).unwrap_or(-1);
-            let mut stmt = tx.prepare("SELECT reference FROM tickets WHERE plan_id = ?1 AND trashed = 0 ORDER BY number LIMIT ?2 OFFSET ?3")?;
-            let references = stmt
-                .query_map(
-                    params![id, if include_members { bound } else { 0 }, offset],
-                    |r| r.get::<_, String>(0),
-                )?
-                .collect::<Result<Vec<_>, _>>()?;
-            drop(stmt);
-            let members = references
-                .into_iter()
-                .map(|reference| self.show_ticket(&reference))
-                .collect::<Result<Vec<_>, _>>()?;
+            let members = if include_members {
+                let presence = crate::hydrate::TablePresence::probe(tx)?;
+                let (meta_cols, activity_join) = crate::hydrate::inlined_meta_sql("t", presence);
+                let mut stmt = tx.prepare_cached(&format!(
+                    "SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, {}, t.number AS local_number, {meta_cols}
+                     FROM tickets t {activity_join}
+                     WHERE t.plan_id = ?1 AND t.trashed = 0
+                     ORDER BY t.number LIMIT ?2 OFFSET ?3",
+                    crate::readiness::indicator_sql_with(
+                        "t",
+                        presence.external_ownership,
+                        presence.dependencies,
+                    )
+                ))?;
+                let pairs = stmt
+                    .query_map(
+                        params![id, bound, offset],
+                        crate::hydrate::listed_ticket_with_meta_from_row,
+                    )?
+                    .collect::<Result<Vec<_>, _>>()?;
+                drop(stmt);
+                let mut rows = Vec::with_capacity(pairs.len());
+                let mut flags = Vec::with_capacity(pairs.len());
+                for (ticket, meta_flags) in pairs {
+                    rows.push(ticket);
+                    flags.push(meta_flags);
+                }
+                crate::hydrate::hydrate_inlined_with_presence(tx, &mut rows, &flags, presence)?;
+                rows
+            } else {
+                Vec::new()
+            };
+            let (counts, work_summary) = if index {
+                let (counts, summary) = work_summary_and_counts(tx, &plan)?;
+                (counts, Some(summary))
+            } else if include_members && limit.is_none() && offset == 0 {
+                let mut counts = PlanCounts::default();
+                for ticket in &members {
+                    counts.add(ticket.status, 1);
+                }
+                (counts, None)
+            } else {
+                (plan_counts(tx, id)?, None)
+            };
             let latest_updates = if overview {
                 let reporting = members.iter().filter(|ticket| {
                     ticket.latest_update.is_some()
@@ -622,13 +689,18 @@ impl Workspace {
             } else {
                 BTreeMap::new()
             };
-            let documents = {
+            let documents = if limit == Some(0) {
+                Vec::new()
+            } else {
                 let sort = if overview {
                     "d.updated_at DESC, d.id"
                 } else {
                     "d.id"
                 };
-                let mut stmt = tx.prepare(&format!("SELECT d.id, {}, d.trashed FROM plan_documents pd JOIN documents d ON d.id = pd.document_id WHERE pd.plan_id = ?1 ORDER BY {sort} LIMIT ?2 OFFSET ?3", crate::documents::HEADING))?;
+                let mut stmt = tx.prepare_cached(&format!(
+                    "SELECT d.id, {}, d.trashed FROM plan_documents pd JOIN documents d ON d.id = pd.document_id WHERE pd.plan_id = ?1 ORDER BY {sort} LIMIT ?2 OFFSET ?3",
+                    crate::documents::HEADING
+                ))?;
                 stmt.query_map(params![id, bound, offset], |row| {
                     Ok(PlanDocument {
                         id: row.get(0)?,
@@ -643,7 +715,6 @@ impl Workspace {
             } else {
                 (BTreeMap::new(), None)
             };
-            let work_summary = index.then(|| work_summary(tx, &plan)).transpose()?;
             Ok(PlanView {
                 plan,
                 members,
@@ -663,7 +734,7 @@ impl Workspace {
             let plan = get(tx, id)?;
             let counts = plan_counts(tx, id)?;
             let mut tickets = {
-                let mut stmt = tx.prepare(&format!("SELECT reference, substr(title, 1, 256), status, length(title) > 256, {} FROM tickets t WHERE plan_id = ?1 AND trashed = 0 ORDER BY number LIMIT 21", crate::statuses::ref_sql("t")))?;
+                let mut stmt = tx.prepare_cached(&format!("SELECT reference, substr(title, 1, 256), status, length(title) > 256, {} FROM tickets t WHERE plan_id = ?1 AND trashed = 0 ORDER BY number LIMIT 21", crate::statuses::ref_sql("t")))?;
                 stmt.query_map([id], |r| {
                     Ok(PlanContextTicket {
                         reference: r.get(0)?,
@@ -676,7 +747,29 @@ impl Workspace {
                 .collect::<Result<Vec<_>, _>>()?
             };
             let mut dependencies = {
-                let mut stmt = tx.prepare("SELECT b.reference, d.reference FROM dependencies x JOIN tickets b ON b.id = x.blocker_id JOIN tickets d ON d.id = x.dependent_id WHERE (b.plan_id = ?1 OR d.plan_id = ?1) AND (b.trashed = 0 OR d.trashed = 0) ORDER BY b.number, d.number LIMIT 21")?;
+                let mut stmt = tx.prepare_cached(
+                    "SELECT blocker_ref, dependent_ref
+                     FROM (
+                         SELECT b.reference AS blocker_ref, d.reference AS dependent_ref,
+                                b.number AS b_num, d.number AS d_num
+                         FROM tickets b
+                         JOIN dependencies x ON x.blocker_id = b.id
+                         JOIN tickets d ON d.id = x.dependent_id
+                         WHERE b.plan_id = ?1
+                           AND (b.trashed = 0 OR d.trashed = 0)
+                         UNION ALL
+                         SELECT b.reference AS blocker_ref, d.reference AS dependent_ref,
+                                b.number AS b_num, d.number AS d_num
+                         FROM tickets d
+                         JOIN dependencies x ON x.dependent_id = d.id
+                         JOIN tickets b ON b.id = x.blocker_id
+                         WHERE d.plan_id = ?1
+                           AND b.plan_id IS NOT ?1
+                           AND (b.trashed = 0 OR d.trashed = 0)
+                     )
+                     ORDER BY b_num, d_num
+                     LIMIT 21",
+                )?;
                 stmt.query_map([id], |r| {
                     Ok(PlanContextDependency {
                         blocker: r.get(0)?,
@@ -686,7 +779,7 @@ impl Workspace {
                 .collect::<Result<Vec<_>, _>>()?
             };
             let mut documents = {
-                let mut stmt = tx.prepare(&format!("SELECT d.id, {}, d.trashed, CASE WHEN ?2 AND d.trashed = 0 THEN substr(d.body, 1, 4096) ELSE NULL END, ?2 AND d.trashed = 0 AND length(d.body) > 4096 FROM plan_documents pd JOIN documents d ON d.id = pd.document_id WHERE pd.plan_id = ?1 ORDER BY d.id LIMIT 21", crate::documents::HEADING))?;
+                let mut stmt = tx.prepare_cached(&format!("SELECT d.id, {}, d.trashed, CASE WHEN ?2 AND d.trashed = 0 THEN substr(d.body, 1, 4096) ELSE NULL END, ?2 AND d.trashed = 0 AND length(d.body) > 4096 FROM plan_documents pd JOIN documents d ON d.id = pd.document_id WHERE pd.plan_id = ?1 ORDER BY d.id LIMIT 21", crate::documents::HEADING))?;
                 stmt.query_map(params![id, bodies], |r| {
                     let doc_id: String = r.get(0)?;
                     Ok(PlanContextDocument {

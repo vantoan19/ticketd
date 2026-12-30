@@ -8,7 +8,8 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import { windowClient } from "@/lib/api/window";
 import {
   syncApi,
@@ -28,6 +29,10 @@ vi.mock("@/lib/api/window", () => ({
 }));
 const api = vi.mocked(syncApi);
 const win = vi.mocked(windowClient);
+
+beforeAll(async () => {
+  await preloadAllLazyViews();
+});
 
 afterEach(() => {
   cleanup();

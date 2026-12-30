@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { faceOf, type FaceKey } from "@/features/agents/faces";
-import "@/features/agents/agents.css";
+import "@/features/agents/agent-face.css";
 
 const ART: Record<FaceKey, { tint: string; art: ReactNode }> = {
   owl: {
@@ -159,7 +159,7 @@ export function AgentFace({
   size = 24,
 }: {
   agent: { id: string; avatar: string };
-  size?: 18 | 20 | 24 | 28 | 48 | 64;
+  size?: 18 | 20 | 24 | 28 | 36 | 48 | 64;
 }) {
   const key = faceOf(agent);
   const face = key && ART[key];

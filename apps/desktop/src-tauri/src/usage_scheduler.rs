@@ -143,8 +143,7 @@ pub(crate) async fn run_scheduler<F, S, R, U>(
     let (initial, mut snapshots) = monitor.snapshot_and_subscribe();
     let mut wake = monitor.subscribe_wake();
     let mut activity = monitor.subscribe_usage_activity();
-    let mut live = host.changed();
-    let mut running = host.running_chat_ids();
+    let mut running_changed = host.running_changed();
     let startup_ready_at = Instant::now() + USAGE_STARTUP_DEFER;
     let mut startup_done = false;
     let mut last_readiness: HashMap<HarnessTarget, (Option<HarnessStatus>, bool)> = HashMap::new();
@@ -162,58 +161,71 @@ pub(crate) async fn run_scheduler<F, S, R, U>(
         );
     }
 
-    loop {
-        focus_wake.borrow_and_update();
-        wake.borrow_and_update();
-        activity.borrow_and_update();
+    let mut deadline: Option<Instant> = None;
+    let mut needs_tick = true;
 
-        // Stay suspended while quitting or restoring so a cancelled Windows installer
-        // handoff (`cancel_quit`) resumes automatic refreshes when woken.
-        let deadline = if host.serving().is_ok() && is_active() {
-            let now = Instant::now();
-            if now >= startup_ready_at {
-                startup_done = true;
-            }
-            let retry_live = chats.sync_live_profiles(&host);
-            let mut next = monitor.tick_due(now, startup_done).await;
-            if !startup_done && monitor.has_ready_usage_targets() {
-                next = Some(next.map_or(startup_ready_at, |cur| cur.min(startup_ready_at)));
-            }
-            if retry_live {
-                let retry_at = now + READINESS_RETRY_DELAY;
-                next = Some(next.map_or(retry_at, |cur| cur.min(retry_at)));
-            }
-            next
-        } else {
-            None
-        };
+    loop {
+        if needs_tick {
+            focus_wake.borrow_and_update();
+            wake.borrow_and_update();
+            activity.borrow_and_update();
+            running_changed.borrow_and_update();
+
+            // Stay suspended while quitting or restoring so a cancelled Windows installer
+            // handoff (`cancel_quit`) resumes automatic refreshes when woken.
+            deadline = if host.serving().is_ok() && is_active() {
+                let now = Instant::now();
+                if now >= startup_ready_at {
+                    startup_done = true;
+                }
+                let retry_live = chats.sync_live_profiles_async(&host).await;
+                let mut next = monitor.tick_due(now, startup_done).await;
+                if !startup_done && monitor.has_ready_usage_targets() {
+                    next = Some(next.map_or(startup_ready_at, |cur| cur.min(startup_ready_at)));
+                }
+                if retry_live {
+                    let retry_at = now + READINESS_RETRY_DELAY;
+                    next = Some(next.map_or(retry_at, |cur| cur.min(retry_at)));
+                }
+                next
+            } else {
+                None
+            };
+            needs_tick = false;
+        }
 
         let received = tokio::select! {
-            () = sleep_until(deadline) => None,
+            () = sleep_until(deadline) => {
+                needs_tick = true;
+                None
+            }
             changed = focus_wake.changed() => {
                 if changed.is_err() {
                     return;
                 }
+                needs_tick = true;
                 None
             }
             changed = wake.changed() => {
                 if changed.is_err() {
                     return;
                 }
+                needs_tick = true;
                 None
             }
             changed = activity.changed() => {
                 if changed.is_err() {
                     return;
                 }
+                needs_tick = true;
                 None
             }
-            changed = live.wait_for(|_| host.running_chat_ids() != running) => {
+            changed = running_changed.changed() => {
                 if changed.is_err() {
                     return;
                 }
-                running = host.running_chat_ids();
                 chats.notify_usage_activity();
+                needs_tick = true;
                 None
             }
             event = snapshots.recv() => Some(event),

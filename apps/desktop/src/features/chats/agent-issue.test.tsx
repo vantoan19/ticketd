@@ -25,8 +25,8 @@ const approval = (more: Partial<PendingRequest> = {}): PendingRequest => ({
   request: "approval",
   title: "Scout wants to run a command",
   options: [
-    { id: "allow", label: "Allow once" },
-    { id: "deny", label: "Deny" },
+    { id: "allow", label: "Allow once", approval_scope: "allow_once" },
+    { id: "deny", label: "Deny", approval_scope: "deny_once" },
   ],
   free_text: false,
   state: "pending",
@@ -61,7 +61,7 @@ test("a choice with a warning is left to the Chat's own view", () => {
     approval({
       options: [
         { id: "always", label: "Always allow", warning: "Runs unasked." },
-        { id: "deny", label: "Deny" },
+        { id: "deny", label: "Deny", approval_scope: "deny_once" },
       ],
     }),
   );

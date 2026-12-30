@@ -25,7 +25,27 @@ pub(crate) fn read_patches(input: &str) -> Vec<ChatFilePatch> {
 
 /// Reads one Claude Code tool call from current or saved history.
 pub fn read_claude_steps(mut evidence: ToolEvidence<'_>) -> Vec<ToolStep> {
-    let input = serde_json::from_str::<Value>(evidence.input).ok();
+    let needs_input = evidence.state == ChatToolState::Failed
+        || matches!(
+            evidence.name,
+            "Bash"
+                | "PowerShell"
+                | "Read"
+                | "LS"
+                | "Grep"
+                | "Glob"
+                | "Edit"
+                | "MultiEdit"
+                | "NotebookEdit"
+                | "Write"
+                | "WebSearch"
+                | "WebFetch"
+        );
+    let input = if needs_input {
+        serde_json::from_str::<Value>(evidence.input).ok()
+    } else {
+        None
+    };
     let value = |name: &str| input.as_ref().and_then(|input| input.get(name));
     let field = |name: &str| value(name).and_then(Value::as_str);
     let number = |name: &str| value(name).and_then(Value::as_i64);

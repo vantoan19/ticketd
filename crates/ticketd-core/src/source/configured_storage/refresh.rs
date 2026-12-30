@@ -15,13 +15,45 @@ use super::{
     failure_of, older_observation, refresh_failure, ticket_for_identity,
 };
 
+/// Preload reconcilable legacy GitHub identities (`external_id` starting with `'@'`)
+/// in one index range query so per-issue checks skip SQLite in O(1) when none exist.
+pub(super) fn preload_unverified_github_identities(
+    connection: &Connection,
+) -> Result<HashMap<String, String>, Error> {
+    let mut statement = connection.prepare_cached(
+        "SELECT t.reference, i.external_id, i.locator, i.url FROM external_identities i
+         JOIN tickets t ON t.id = i.ticket_id
+         WHERE i.provider = ?1 AND i.external_id >= '@' AND i.external_id < 'A'",
+    )?;
+    let rows = statement.query_map([github::PROVIDER], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+        ))
+    })?;
+    let mut preloaded = HashMap::new();
+    for row in rows {
+        let (reference, id, locator, url) = row?;
+        if reconcilable_github_id(&id, &locator, &url).is_some() {
+            preloaded.insert(id, reference);
+        }
+    }
+    Ok(preloaded)
+}
+
 /// A legacy issue and a discovery result may describe the same issue. Hold
 /// imports until a person confirms the host, including for tickets now local.
 /// The issue may have moved while retaining its database ID.
-pub(super) fn unverified_identity_match(
+pub(super) fn unverified_identity_match_preloaded(
     connection: &Connection,
     identity: &ExternalIdentity,
+    preloaded: &HashMap<String, String>,
 ) -> Result<Option<String>, Error> {
+    if preloaded.is_empty() {
+        return Ok(None);
+    }
     let Some(site) =
         github::issue_id_site(&identity.id).filter(|_| identity.provider == github::PROVIDER)
     else {
@@ -29,36 +61,18 @@ pub(super) fn unverified_identity_match(
     };
     let host = github::site_host(site);
     let database_id = identity.id.rsplit(':').next().unwrap_or(&identity.id);
-    let host_only = (host != site).then(|| format!("@{host}:{database_id}"));
-    let mut statement = connection.prepare_cached(
-        "SELECT t.reference, i.external_id, i.locator, i.url FROM external_identities i
-         JOIN tickets t ON t.id = i.ticket_id
-         WHERE i.provider = ?1 AND i.external_id IN (?2, ?3)
-         AND NOT EXISTS (SELECT 1 FROM external_identities WHERE provider = ?1 AND external_id = ?4)",
-    )?;
-    let candidates = statement.query_map(
-        params![
-            github::PROVIDER,
-            format!("@:{database_id}"),
-            host_only,
-            identity.id
-        ],
-        |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-            ))
-        },
-    )?;
-    for candidate in candidates {
-        let (reference, id, locator, url) = candidate?;
-        if reconcilable_github_id(&id, &locator, &url).is_some() {
-            return Ok(Some(reference));
-        }
+    let matched = preloaded.get(&format!("@:{database_id}")).or_else(|| {
+        (host != site)
+            .then(|| format!("@{host}:{database_id}"))
+            .and_then(|key| preloaded.get(&key))
+    });
+    let Some(reference) = matched else {
+        return Ok(None);
+    };
+    if ticket_for_identity(connection, identity)?.is_some() {
+        return Ok(None);
     }
-    Ok(None)
+    Ok(Some(reference.clone()))
 }
 
 fn reconcilable_github_id<'a>(id: &'a str, locator: &str, url: &str) -> Option<&'a str> {
@@ -494,6 +508,7 @@ fn hold_transfers_from_inactive_origins(
     received_at: &dyn Fn() -> Option<String>,
 ) -> Result<HashSet<String>, Error> {
     let mut held = HashSet::new();
+    let router = super::SourceRouter::new(sources);
     for origin in tracked
         .iter()
         .filter(|ticket| ticket.provider == github::PROVIDER)
@@ -501,8 +516,8 @@ fn hold_transfers_from_inactive_origins(
         let Some(destinations) = rechecks.get(&origin.external_id) else {
             continue;
         };
-        if origin
-            .connection(sources)
+        if router
+            .connection(origin)
             .is_some_and(|source| jobs.iter().any(|job| job.saved.id == source.saved.id))
         {
             continue;
@@ -932,8 +947,11 @@ pub(super) fn hold_unverified_identity(
     partition: Option<&String>,
     runs: &mut [ProviderRun],
     failures: &mut Vec<Found>,
+    unverified: &HashMap<String, String>,
 ) -> Result<bool, Error> {
-    let Some(reference) = unverified_identity_match(transaction, &issue.reference.identity)? else {
+    let Some(reference) =
+        unverified_identity_match_preloaded(transaction, &issue.reference.identity, unverified)?
+    else {
         return Ok(false);
     };
     let message = github_host_confirmation(&reference);

@@ -3,11 +3,13 @@ import type { Agent } from "@/features/agents/client";
 import type { Advice } from "@/lib/api/advice";
 import type { MessageReferences } from "@/lib/api/agent-work";
 
+export type HomeAgent = Pick<Agent, "id" | "name" | "avatar">;
+
 /** What the parts of an Agent's Chat read about its Agents. Empty elsewhere. */
 export type AgentChat = {
   agents?: ReadonlyMap<string, Agent> | undefined;
   /** Set in an Agent's Home Chat, whose words need no "To". */
-  homeAgentId?: string | undefined;
+  homeAgent?: HomeAgent | undefined;
   /**
    * What the plus of a new Home Chat offers beside files. `handoff` is called
    * before a choice that opens its own popover, which then keeps the focus.

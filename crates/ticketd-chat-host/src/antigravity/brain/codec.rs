@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde_json::{Map, Value};
 
-use super::paths::{is_valid_conversation_id, open_safe_regular_file};
+use super::paths::{CanonicalRoot, is_valid_conversation_id, open_safe_regular_file_with_metadata};
 
 /// Read buffer size per `read(2)` call while tailing a transcript.
 pub(crate) const CHUNK_BYTES: usize = 512 * 1024;
@@ -50,12 +50,10 @@ impl ByteTailer {
     }
 
     /// Positions the tailer at the current end of `path` without reading historical lines.
-    pub(crate) fn seed_eof(&mut self, root: &Path, path: &Path) {
+    pub(crate) fn seed_eof(&mut self, root: &CanonicalRoot, path: &Path) {
         self.remainder.clear();
         self.dropping_oversized_line = false;
-        if let Some(file) = open_safe_regular_file(root, path)
-            && let Ok(meta) = file.metadata()
-        {
+        if let Some((_, meta)) = open_safe_regular_file_with_metadata(root, path) {
             self.offset = meta.len();
         } else {
             self.offset = 0;
@@ -65,7 +63,14 @@ impl ByteTailer {
     /// Reads newly appended newline-delimited lines from `path`, up to [`MAX_TICK_READ_BYTES`].
     #[cfg(test)]
     pub(crate) fn read_lines(&mut self, root: &Path, path: &Path) -> TailRead {
-        self.read_lines_budgeted(root, path, MAX_TICK_READ_BYTES).0
+        let Some(canonical) = CanonicalRoot::resolve(root) else {
+            return TailRead {
+                file_missing: true,
+                ..TailRead::default()
+            };
+        };
+        self.read_lines_budgeted(&canonical, path, MAX_TICK_READ_BYTES)
+            .0
     }
 
     /// Reads newly appended newline-delimited lines from `path`, up to `max_bytes`, using a
@@ -74,16 +79,12 @@ impl ByteTailer {
     /// Returns `(tail_read, bytes_read)`.
     pub(crate) fn read_lines_budgeted(
         &mut self,
-        root: &Path,
+        root: &CanonicalRoot,
         path: &Path,
         max_bytes: usize,
     ) -> (TailRead, usize) {
         let mut result = TailRead::default();
-        let Some(mut file) = open_safe_regular_file(root, path) else {
-            result.file_missing = true;
-            return (result, 0);
-        };
-        let Ok(meta) = file.metadata() else {
+        let Some((mut file, meta)) = open_safe_regular_file_with_metadata(root, path) else {
             result.file_missing = true;
             return (result, 0);
         };
@@ -106,7 +107,8 @@ impl ByteTailer {
         }
 
         let mut total_read = 0usize;
-        let mut chunk = vec![0u8; CHUNK_BYTES.min(max_bytes)];
+        let remaining = usize::try_from(file_len.saturating_sub(self.offset)).unwrap_or(usize::MAX);
+        let mut chunk = vec![0u8; remaining.min(CHUNK_BYTES).min(max_bytes).max(1)];
         while total_read < max_bytes {
             let budget = max_bytes.saturating_sub(total_read);
             let want = chunk.len().min(budget);
@@ -121,11 +123,12 @@ impl ByteTailer {
             self.consume_bytes(&chunk[..bytes_read], &mut result.lines);
         }
 
-        let latest_len = file
-            .metadata()
-            .map(|latest| latest.len())
-            .unwrap_or(file_len);
-        result.hit_tick_cap = total_read >= max_bytes && self.offset < latest_len;
+        result.hit_tick_cap = total_read >= max_bytes
+            && (self.offset < file_len
+                || file
+                    .metadata()
+                    .map(|latest| latest.len())
+                    .is_ok_and(|latest_len| self.offset < latest_len));
         (result, total_read)
     }
 

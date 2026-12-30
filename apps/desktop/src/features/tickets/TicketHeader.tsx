@@ -1,3 +1,4 @@
+import { TodayMenuItem } from "@/features/today/TodayMenuItem";
 import { useFollow } from "./use-follow";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { TicketAgentHeader } from "./TicketAgent";
@@ -28,7 +29,7 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { PublishDialog } from "./PublishToSource";
+import { LazyPublishDialog as PublishDialog } from "./LazyPublishDialog";
 import { useMarkdownExport } from "@/features/attachments/use-markdown-export";
 import { ticketExportMarkdown } from "@/lib/api/portable-export";
 import { TicketCommandContext } from "@/lib/ticket-command-actions";
@@ -487,6 +488,9 @@ export function TicketHeader({
                       </DropdownMenuLabel>
                     )}
                     <DropdownMenuGroup>
+                      {!ticket.trashed && (
+                        <TodayMenuItem kind="ticket" id={ticket.reference} />
+                      )}
                       <CopyReferenceRow
                         onSelect={() =>
                           void copyFromMenu("Reference", ticket.reference)
@@ -532,7 +536,7 @@ export function TicketHeader({
                                 aria-keyshortcuts={ariaKeyShortcuts(
                                   "ticket-follow",
                                 )}
-                                aria-description="Updates and approvals reach your Inbox"
+                                aria-description="Ticket updates reach your Inbox"
                                 disabled={follow.blocked}
                                 onSelect={() => void follow.toggle()}
                               >
@@ -544,7 +548,7 @@ export function TicketHeader({
                                 <span className="flex min-w-0 flex-col">
                                   {follow.following ? "Unfollow" : "Follow"}
                                   <span className="text-xs/4 text-muted-foreground">
-                                    Updates and approvals reach your Inbox
+                                    Ticket updates reach your Inbox
                                   </span>
                                 </span>
                                 <DropdownMenuShortcut>

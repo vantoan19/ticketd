@@ -82,8 +82,7 @@ export function splitStepPath(path: string) {
   return splitPath(path, 36);
 }
 
-// A search scope that names a place; a glob (one with * ? [ or {) is a pattern.
-export const scopeIsPath = (scope: string) => !/[*?[{]/.test(scope);
+export { scopeIsPath } from "@/features/chats/scope-path";
 
 /**
  * The end of a name that always shows, so its extension survives: the extension

@@ -1,52 +1,79 @@
-import { useContext, useState } from "react";
-import { SettingsNavigation } from "@/lib/settings-navigation";
-import { useSyncStatus } from "@/features/sync/sync-status";
-import { useAgentChecks } from "@/features/chats/harness-store";
-import { useAgentSyncRows } from "./AgentSyncRows";
-import { useBackupsSyncRow } from "./BackupsSyncRow";
-import { useSourceSyncRows } from "./SourceSyncRows";
-import { SyncStatusPopup } from "./SyncStatusPopup";
-import { useWorkspaceSyncRow } from "./WorkspaceSyncRow";
+import { useCallback, useState } from "react";
+import { lazyView } from "@/app/lazy-view";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { IconButton } from "@/components/ui/icon-button";
+import { Popover, PopoverTrigger } from "@/components/ui/popover";
+import { StatusDot } from "@/components/ui/status-dot";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { useVisited } from "@/hooks/use-visited";
+import {
+  useSyncStatusSummary,
+  type SyncStatusSummary,
+} from "./sync-status-summary";
+import "./sync-status-trigger.css";
+
+const LazySyncStatusPopoverContent = lazyView(() =>
+  import("./SyncStatusPopoverContent").then(
+    (module) => module.SyncStatusPopoverContent,
+  ),
+);
 
 export function SidebarSyncStatus() {
   const [open, setOpen] = useState(false);
-  const { openSettings } = useSyncStatus();
-  const openSettingsPage = useContext(SettingsNavigation);
-  const workspaceSync = useWorkspaceSyncRow(open);
-  const backups = useBackupsSyncRow(open);
-  const sourceRows = useSourceSyncRows();
-  const agents = useAgentSyncRows(open);
-  const { checks, checkAgain } = useAgentChecks({ readOnShow: false });
+  const opened = useVisited(open);
+  const [openSummary, setOpenSummary] = useState<SyncStatusSummary | null>(
+    null,
+  );
+  const narrow = useIsMobile();
+  const closedSummary = useSyncStatusSummary();
+  const summary = open && openSummary ? openSummary : closedSummary;
+  const preload = useCallback(() => {
+    void LazySyncStatusPopoverContent.preload({ speculative: true }).catch(
+      () => {},
+    );
+  }, []);
+  const handleSummary = useCallback((next: SyncStatusSummary | null) => {
+    setOpenSummary((prev) => {
+      if (prev === next) return prev;
+      if (
+        prev &&
+        next &&
+        prev.label === next.label &&
+        prev.tone === next.tone &&
+        prev.busy === next.busy
+      )
+        return prev;
+      return next;
+    });
+  }, []);
+  const close = useCallback(() => setOpen(false), []);
   return (
-    <SyncStatusPopup
-      onOpenChange={setOpen}
-      groups={[
-        { id: "workspace", label: "Workspace", rows: [workspaceSync, backups] },
-        ...(sourceRows.length
-          ? [{ id: "sources", label: "Ticket sources", rows: sourceRows }]
-          : []),
-        ...(agents.length
-          ? [
-              {
-                id: "agents",
-                label: "Agents",
-                rows: agents,
-                action: {
-                  label: checks.forcing ? "Refreshing…" : "Force refresh",
-                  onClick: checkAgain,
-                  disabled: checks.forcing,
-                },
-              },
-            ]
-          : []),
-      ]}
-      links={[
-        { label: "Sync settings", onClick: () => openSettings() },
-        {
-          label: "Manage connections",
-          onClick: () => openSettingsPage?.("ticket-sources"),
-        },
-      ]}
-    />
+    <Popover open={open} onOpenChange={setOpen} modal={narrow}>
+      <PopoverTrigger asChild>
+        <IconButton
+          data-sync-status-trigger=""
+          data-sidebar-dismiss="false"
+          size="icon-compact"
+          label={`Sync status: ${summary.label}`}
+          onPointerEnter={preload}
+          onFocus={preload}
+        >
+          <span
+            className="sync-status-glyph"
+            data-spinning={summary.busy || undefined}
+          >
+            <DesktopIcon name="RefreshCw" />
+          </span>
+          <StatusDot tone={summary.tone} size={6} />
+        </IconButton>
+      </PopoverTrigger>
+      {opened && (
+        <LazySyncStatusPopoverContent
+          narrow={narrow}
+          onClose={close}
+          onSummary={handleSummary}
+        />
+      )}
+    </Popover>
   );
 }

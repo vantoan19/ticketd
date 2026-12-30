@@ -873,6 +873,7 @@ fn the_upkeep_keeps_a_run_whose_chat_has_unsaved_journal_history() {
     let (_dir, mut workspace) = workspace();
     let automation = triage(&mut workspace);
     let (run, chat) = needing_attention(&mut workspace);
+    workspace.dismiss_automation_run(&run.id).unwrap();
     let mut journal = ticketd_core::ChatJournal::open(&workspace, 1024 * 1024).unwrap();
     journal
         .accept(ticketd_core::ChatObservationBatch::new(
@@ -1072,8 +1073,63 @@ fn a_run_that_needs_attention_is_counted_and_enters_the_inbox_for_its_ticket() {
 
     // Looking at the run, or at the inbox entry, is not acting on it.
     workspace.set_inbox_read(&[entry.id], true).unwrap();
+    let entry = workspace.inbox_attention().unwrap().entries.remove(0);
+    assert!(entry.read && entry.run_needs_you);
     assert!(workspace.automation_run(&run.id).unwrap().needs_you);
     assert_eq!(needing_you(&workspace), 1);
+}
+
+#[test]
+fn an_unfinished_run_without_a_ticket_stays_in_inbox_attention_until_dismissed() {
+    let (_dir, mut workspace) = workspace();
+    let automation = triage(&mut workspace);
+    workspace
+        .update_automation(
+            &automation.id,
+            AutomationDefinition {
+                trigger: Some(Trigger::ByHand),
+                ..automation.definition
+            },
+        )
+        .unwrap();
+    let queued = workspace.run_automation_now(&automation.id).unwrap();
+    let started = workspace.start_automation_runs(1).unwrap().remove(0);
+    assert_eq!(started.id, queued.id);
+    assert!(started.ticket.is_none());
+    workspace
+        .end_running_automation_runs(&[], "ticketd closed")
+        .unwrap();
+
+    let entry = workspace.inbox_attention().unwrap().entries.remove(0);
+    assert_eq!(entry.from_value, started.id);
+    assert_eq!(entry.title, "Triage");
+    assert!(entry.reference.is_empty());
+    assert!(entry.run_needs_you);
+    let expired = (chrono::DateTime::parse_from_rfc3339(&started.created_at).unwrap()
+        + chrono::Duration::days(91))
+    .to_rfc3339();
+    workspace.upkeep(Some(&expired)).unwrap();
+    assert!(workspace.inbox_attention().unwrap().entries[0].run_needs_you);
+    workspace.set_inbox_read(&[entry.id], true).unwrap();
+    assert!(workspace.inbox_attention().unwrap().entries[0].run_needs_you);
+    workspace
+        .set_run_attention_dismissed(&started.id, true)
+        .unwrap();
+    assert!(!workspace.inbox_attention().unwrap().entries[0].run_needs_you);
+    assert!(
+        workspace
+            .run_automation_again_if_waiting(&started.id)
+            .is_err()
+    );
+    assert!(
+        workspace
+            .set_run_attention_dismissed(&started.id, false)
+            .unwrap()
+            .needs_you
+    );
+    workspace.dismiss_automation_run(&started.id).unwrap();
+    workspace.upkeep(Some(&expired)).unwrap();
+    assert!(workspace.inbox_attention().unwrap().entries.is_empty());
 }
 
 #[test]
@@ -1093,7 +1149,35 @@ fn a_run_that_completed_or_is_still_going_does_not_need_you() {
 }
 
 #[test]
-fn a_run_the_person_stopped_or_ticketd_left_behind_needs_them_too() {
+fn deleting_an_automation_clears_its_unfinished_run_from_inbox_attention() {
+    let (_dir, mut workspace) = workspace();
+    let automation = triage(&mut workspace);
+    let (run, _chat) = on_agent_step(&mut workspace);
+    assert_eq!(run.automation_id, automation.id);
+    workspace
+        .end_running_automation_runs(&[], "ticketd closed")
+        .unwrap();
+    assert!(
+        workspace
+            .inbox_attention()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|entry| { entry.from_value == run.id && entry.run_needs_you })
+    );
+    workspace.delete_automation(&automation.id).unwrap();
+    assert!(
+        !workspace
+            .inbox_attention()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|entry| { entry.from_value == run.id && entry.run_needs_you })
+    );
+}
+
+#[test]
+fn only_a_run_ticketd_left_behind_needs_the_person() {
     let (_dir, mut workspace) = workspace();
     let automation = triage(&mut workspace);
     let (stopped, _chat) = on_agent_step(&mut workspace);
@@ -1102,19 +1186,19 @@ fn a_run_the_person_stopped_or_ticketd_left_behind_needs_them_too() {
     workspace
         .end_running_automation_runs(&[], "closed")
         .unwrap();
-    let (turned_off, _chat) = on_agent_step(&mut workspace);
+    let (_turned_off, _chat) = on_agent_step(&mut workspace);
     workspace
         .stop_and_turn_off_automation(&automation.id)
         .unwrap();
 
-    assert_eq!(needing_you(&workspace), 3);
+    assert_eq!(needing_you(&workspace), 1);
     let inbox = workspace.inbox(10, 0).unwrap();
     assert_eq!(
         inbox
             .iter()
             .map(|entry| &entry.from_value)
             .collect::<Vec<_>>(),
-        [&turned_off.id, &left.id, &stopped.id]
+        [&left.id]
     );
 }
 
@@ -1770,6 +1854,7 @@ fn a_chat_that_was_taken_over_is_kept_when_its_run_is_removed_after_90_days() {
     let (run, chat) = needing_attention(&mut workspace);
     workspace.take_over_automation_run(&chat, true).unwrap();
     let (dismissed, owned) = needing_attention(&mut workspace);
+    workspace.dismiss_automation_run(&dismissed.id).unwrap();
     let created = chrono::DateTime::parse_from_rfc3339(&dismissed.created_at).unwrap();
 
     workspace
@@ -1924,6 +2009,24 @@ fn run_summaries_and_running_runs_say_what_the_full_runs_say() {
         .unwrap();
     workspace.delete_automation(&other.id).unwrap();
 
+    let active = workspace
+        .automation_run_summaries(&AutomationRunScope::Active, 100, 0)
+        .unwrap();
+    assert!(
+        active
+            .iter()
+            .any(|run| run.status == AutomationRunStatus::Queued)
+    );
+    assert!(
+        active
+            .iter()
+            .any(|run| run.status == AutomationRunStatus::Running)
+    );
+    assert!(active.iter().all(|run| matches!(
+        run.status,
+        AutomationRunStatus::Queued | AutomationRunStatus::Running
+    )));
+
     let scopes = [
         AutomationRunScope::All,
         AutomationRunScope::Automation(automation.id.clone()),
@@ -1932,6 +2035,7 @@ fn run_summaries_and_running_runs_say_what_the_full_runs_say() {
     for scope in &scopes {
         let full = match scope {
             AutomationRunScope::All => workspace.all_automation_runs(),
+            AutomationRunScope::Active => unreachable!(),
             AutomationRunScope::Automation(id) => workspace.automation_runs(id),
             AutomationRunScope::Ticket(reference) => workspace.ticket_automation_runs(reference),
         }

@@ -190,13 +190,14 @@ pub(crate) fn shell_step(
     command: &str,
     facts: CommandFacts<'_>,
 ) -> ToolStep {
-    let shell = step_kind::shell(command);
+    let analysis = step_kind::analyze_shell(command);
+    let shell = analysis.shell;
     let working_directory = match (facts.working_directory, shell.folder) {
         (_, Some(cd)) if cd.starts_with(['/', '~']) => Some(cd),
         (Some(cwd), Some(cd)) => Some(format!("{}/{cd}", cwd.trim_end_matches('/'))),
         (cwd, cd) => cd.or(cwd.map(str::to_owned)),
     };
-    let ticketd_calls = step_kind::ticketd_calls(command);
+    let ticketd_calls = analysis.ticketd_calls;
     let search = shell.kind == Kind::Search;
     // grep and rg exit 1 when they find nothing.
     let no_match_exit = search && facts.exit_code == Some(1);
@@ -273,7 +274,7 @@ pub(crate) fn shell_step(
         }
     };
     let display = if ticketd_calls.is_some() {
-        step_kind::unwrapped(command)
+        analysis.unwrapped
     } else {
         shell.command
     };

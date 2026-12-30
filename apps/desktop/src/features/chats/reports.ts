@@ -69,7 +69,7 @@ export function currentStep(steps: PlanStep[]): string | undefined {
   return now ? (now.active_label ?? now.text) : undefined;
 }
 
-/** "3 files changed · +53 −7 · 1 not confirmed". Unconfirmed edits stay out of the totals. */
+/** Changed-file label, confirmation status, and totals from confirmed edits. */
 export function filesSummary(files: ChangedFile[]) {
   const confirmed = files.filter((file) => file.confirmed);
   const counted = confirmed.filter(

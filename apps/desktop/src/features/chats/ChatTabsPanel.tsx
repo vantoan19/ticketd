@@ -1,5 +1,8 @@
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import "@/features/chats/chats.css";
 import {
+  memo,
+  Suspense,
   useContext,
   useCallback,
   useEffect,
@@ -47,7 +50,7 @@ import {
 } from "@/features/tabs/MainObjectTabsPanel";
 import { ReadsContext } from "@/lib/workspace-reads/reads-context";
 import { TabsPanel, type TabsPanelItem } from "@/features/tabs/TabsPanel";
-import { RecordTabStage } from "@/features/tabs/RecordTabStage";
+import { LazyRecordTabStage as RecordTabStage } from "@/features/tabs/LazyRecordTabStage";
 import { ArtifactTabIcon } from "@/features/artifacts/chat/ArtifactTabIcon";
 import { pinned } from "@/features/artifacts/chat/pinned-tab";
 import { isEditablePanelTarget } from "@/features/tabs/tab-targets";
@@ -146,7 +149,7 @@ function diskPathForTab(tab: OwnerTab, folder?: string): string | undefined {
  * output, background task logs, interactive Terminals, and an optional
  * beside-Chat ticket tab.
  */
-export function ChatTabsPanel({
+export const ChatTabsPanel = memo(function ChatTabsPanel({
   open,
   snapshot,
   store,
@@ -352,8 +355,17 @@ export function ChatTabsPanel({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, expanded, activeKey, besideReference]);
 
+  const activeFileTab =
+    activeKey && activeKey !== TICKET_TAB_KEY
+      ? (tabState.open.find((tab) => tab.key === activeKey) ?? tabState.open[0])
+      : undefined;
+
+  const showGitInspector =
+    open && activeKey !== TICKET_TAB_KEY && activeFileTab?.kind === "diff";
+
   const gitRefreshToken = useMemo(() => {
-    const { files } = conversationFiles(snapshot.items);
+    if (!showGitInspector) return "";
+    const { files } = conversationFiles(snapshot.items, false);
     return [
       snapshot.items.length,
       chat.activity,
@@ -362,12 +374,7 @@ export function ChatTabsPanel({
           `${reportId}:${file.open_path}:${file.added_lines ?? ""}:${file.removed_lines ?? ""}`,
       ),
     ].join("|");
-  }, [snapshot.items, chat.activity]);
-
-  const activeFileTab =
-    activeKey && activeKey !== TICKET_TAB_KEY
-      ? (tabState.open.find((tab) => tab.key === activeKey) ?? tabState.open[0])
-      : undefined;
+  }, [showGitInspector, snapshot.items, chat.activity]);
 
   const saveCurrentScroll = useCallback(() => {
     if (!activeKey || !stageRef.current) return;
@@ -484,6 +491,7 @@ export function ChatTabsPanel({
   return (
     <TooltipLayer container={expanded ? panelEl : null}>
       <TabsPanel
+        presentation="chat"
         panelRef={setPanelEl}
         onKeyDown={handlePanelKeyDown}
         open={open}
@@ -538,7 +546,7 @@ export function ChatTabsPanel({
           data-chat-file-preview=""
           onScrollCapture={saveCurrentScroll}
         >
-          {activeKey !== TICKET_TAB_KEY && activeFileTab?.kind === "diff" && (
+          {showGitInspector && (
             <ChatGitInspectorBar chat={chat} refreshToken={gitRefreshToken} />
           )}
           {activeKey === TICKET_TAB_KEY && besideTicket && (
@@ -598,32 +606,34 @@ export function ChatTabsPanel({
                       onClose={() => store.close(tab.key)}
                     />
                   ) : tab.kind === "record" ? (
-                    <RecordTabStage
-                      recordKind={tab.recordKind}
-                      id={tab.id}
-                      reference={tab.reference}
-                      title={tab.title}
-                      active={isTabActive}
-                      preview={tab.preview}
-                      projects={recordContext?.projects ?? []}
-                      plans={recordContext?.plans ?? []}
-                      onKeepPreview={() => store.keep(tab.key)}
-                      onOpenRecordTab={(target, options) =>
-                        store.open(
-                          toChatRecordTarget(target),
-                          options?.keep ? { keep: true } : undefined,
-                        )
-                      }
-                      onPromoteRecord={recordContext?.onPromoteRecord}
-                      onUpdateTitle={(title) =>
-                        store.update(tab.key, retitled(title))
-                      }
-                      onCloseTab={() => store.close(tab.key)}
-                      version={tab.version}
-                      onVersion={(version) =>
-                        store.update(tab.key, pinned(version))
-                      }
-                    />
+                    <Suspense fallback={null}>
+                      <RecordTabStage
+                        recordKind={tab.recordKind}
+                        id={tab.id}
+                        reference={tab.reference}
+                        title={tab.title}
+                        active={isTabActive}
+                        preview={tab.preview}
+                        projects={recordContext?.projects ?? []}
+                        plans={recordContext?.plans ?? []}
+                        onKeepPreview={() => store.keep(tab.key)}
+                        onOpenRecordTab={(target, options) =>
+                          store.open(
+                            toChatRecordTarget(target),
+                            options?.keep ? { keep: true } : undefined,
+                          )
+                        }
+                        onPromoteRecord={recordContext?.onPromoteRecord}
+                        onUpdateTitle={(title) =>
+                          store.update(tab.key, retitled(title))
+                        }
+                        onCloseTab={() => store.close(tab.key)}
+                        version={tab.version}
+                        onVersion={(version) =>
+                          store.update(tab.key, pinned(version))
+                        }
+                      />
+                    </Suspense>
                   ) : (
                     <ChatFileStage
                       chatId={chat.id}
@@ -659,4 +669,4 @@ export function ChatTabsPanel({
       </TabsPanel>
     </TooltipLayer>
   );
-}
+});

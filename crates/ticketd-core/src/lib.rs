@@ -253,8 +253,10 @@ pub use session::{WorkspaceGuard, WorkspaceSession};
 mod tag_filters;
 pub use tag_filters::LibraryTagFilter;
 mod tags;
+pub use tags::{TicketTagGroupLookup, TicketTagGroupMember};
 mod ticket_documents;
 mod ticket_tag_group_organizing;
+pub mod today;
 pub use ticket_tag_group_organizing::RemovedTicketTagGroup;
 mod scoped_tags;
 pub use scoped_tags::TagCollection;
@@ -293,7 +295,7 @@ mod history;
 mod readiness;
 pub use counts::{SidebarCounts, StatusCounts, TicketPeekCounts};
 mod inbox;
-pub use inbox::{InboxAttention, InboxEntry, ReminderState, ReviewState};
+pub use inbox::{InboxAttention, InboxEntry, ReminderState, ReviewCycle, ReviewState};
 #[cfg(all(feature = "perf-lab", not(debug_assertions), not(ticketd_perf_lab)))]
 compile_error!(
     "the `perf-lab` feature cannot be enabled in a release build without `--cfg ticketd_perf_lab`"
@@ -513,7 +515,7 @@ pub enum Error {
     )]
     InstructionTargetChanged,
     #[error(
-        "unknown instructions topic '{0}'; use tickets, updates, documents, files, evidence, plans or whiteboards"
+        "unknown instructions topic '{0}'; use tickets, updates, documents, files, evidence, plans, whiteboards or today"
     )]
     UnknownInstructionTopic(String),
     #[error("unknown instruction mode '{0}'; use append or replace")]
@@ -632,6 +634,10 @@ pub enum Error {
     LegacyEffortWorkspace,
     #[error("request ID was already used for different content: {0}")]
     RequestConflict(String),
+    #[error("Today: {0}")]
+    InvalidToday(String),
+    #[error("the item changed since that action")]
+    TodayUndoChanged,
     #[error("request ID must not be empty")]
     EmptyRequestId,
     #[error("request serialization error: {0}")]
@@ -1340,14 +1346,17 @@ impl OpenTrace {
     }
 }
 
-fn wait_for_migration_lock(deadline: Instant) -> Result<(), Error> {
-    if Instant::now() >= deadline {
+fn wait_for_migration_lock(deadline: Instant, backoff_ms: &mut u64) -> Result<(), Error> {
+    let now = Instant::now();
+    if now >= deadline {
         return Err(Error::Backup(
             "workspace is in use and cannot be migrated; close other ticketd operations and retry"
                 .into(),
         ));
     }
-    std::thread::sleep(Duration::from_millis(25));
+    let sleep = Duration::from_millis(*backoff_ms).min(deadline.saturating_duration_since(now));
+    std::thread::sleep(sleep);
+    *backoff_ms = (*backoff_ms * 2).min(25);
     Ok(())
 }
 
@@ -1408,6 +1417,9 @@ pub struct Workspace {
     connection: Connection,
     chat_write_budget: Option<write_scope::ChatWriteBudget>,
     keys: keys::Keys,
+    acting_local_person: bool,
+    clean_upload_watermark: Option<sync::engine::CleanUploadWatermark>,
+    clean_attachment_sync: Option<sync::attachments::CleanAttachmentSyncEntry>,
     _lock: std::fs::File,
 }
 
@@ -1442,10 +1454,13 @@ impl Workspace {
         path: &Path,
         guard: &MigrationGuard,
     ) -> WorkspaceUpgradeCheck {
-        if !path.exists() {
-            return WorkspaceUpgradeCheck::None;
-        }
-        let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let resolved = match std::fs::canonicalize(path) {
+            Ok(resolved) => resolved,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return WorkspaceUpgradeCheck::None;
+            }
+            Err(_) => path.to_path_buf(),
+        };
         let lock_path = workspace_lock::lock_path(&resolved);
         if lock_path.exists()
             && let Ok(lock) = std::fs::OpenOptions::new()
@@ -1682,94 +1697,118 @@ impl Workspace {
             flags.remove(OpenFlags::SQLITE_OPEN_CREATE);
         }
         use fs2::FileExt;
-        let resolved = if path.exists() {
-            Some(path.canonicalize()?)
-        } else {
-            None
+        let resolved = match path.canonicalize() {
+            Ok(resolved) => Some(resolved),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
         };
         let path = resolved.as_deref().unwrap_or(path);
+        let open_lock = || match resolved.as_deref() {
+            Some(resolved) => workspace_lock::lock_file_resolved(resolved),
+            None => workspace_lock::lock_file(path),
+        };
         let migrating = Instant::now() + migration_wait;
+        let mut migration_backoff_ms = 2u64;
+        let mut exclusive_backoff_ms = 2u64;
         // Starts when exclusive use is first refused, and anew after each
         // wait for a migration: that one was not an open Workspace.
         let mut open_elsewhere: Option<Instant> = None;
         // While this open waits for exclusive use, warm sessions elsewhere are asked to
         // let go (ADR 0016).
         let mut release: Option<session::ReleaseRequest> = None;
+        let mut try_fast_create = create && resolved.is_none();
         loop {
-            let lock = workspace_lock::lock_file(path)?;
-            if let Err(error) = FileExt::try_lock_shared(&lock) {
-                if error.raw_os_error() != fs2::lock_contended_error().raw_os_error() {
-                    return Err(error.into());
-                }
-                // Only a migration or a restore holds the lock exclusively.
-                open_elsewhere = None;
-                trace.begin_migration_wait();
-                tell(UpgradeState::Waiting);
-                wait_for_migration_lock(migrating)?;
-                continue;
-            }
-            trace.finish_migration_wait();
-            // Another process waits for warm sessions to let go; opening now would
-            // hold it off.
-            if release.is_none() && session::release_requested(path) {
-                drop(lock);
-                wait_for_migration_lock(migrating)?;
-                continue;
-            }
-            if restore::pending(path) {
-                drop(lock);
-                let recovery_lock = workspace_lock::lock_file(path)?;
-                if let Err(error) = FileExt::try_lock_exclusive(&recovery_lock) {
+            let skip_shared = std::mem::replace(&mut try_fast_create, false)
+                && !restore::pending(path)
+                && !session::release_requested(path);
+            if !skip_shared {
+                let lock = open_lock()?;
+                if let Err(error) = FileExt::try_lock_shared(&lock) {
                     if error.raw_os_error() != fs2::lock_contended_error().raw_os_error() {
                         return Err(error.into());
                     }
-                    if release.is_none() {
-                        release = Some(session::ReleaseRequest::new(path)?);
-                    }
-                    trace.begin_exclusive_wait();
-                    wait_for_migration_lock(
-                        *open_elsewhere
-                            .get_or_insert_with(|| Instant::now() + open_workspaces_wait),
-                    )?;
+                    // Only a migration or a restore holds the lock exclusively.
+                    open_elsewhere = None;
+                    exclusive_backoff_ms = 2;
+                    trace.begin_migration_wait();
+                    tell(UpgradeState::Waiting);
+                    wait_for_migration_lock(migrating, &mut migration_backoff_ms)?;
                     continue;
                 }
-                trace.finish_exclusive_wait();
-                release = None;
-                restore::recover(path)?;
-                continue;
-            }
-            let connection = Connection::open_with_flags(path, flags)?;
-            crate::workspace_storage::configure(&connection)?;
-            let (version, needs_upgrade) = crate::workspace_storage::format_state(&connection)?;
-            if version > 0 && needs_upgrade {
-                migration_guard.check(path, version)?;
-                trace.note_upgrade_needed(version);
-                tell(UpgradeState::NeedsUpgrade);
-            }
-            if !needs_upgrade {
-                connection.pragma_update(None, "foreign_keys", "ON")?;
-                if last.get().is_some() {
-                    tell(UpgradeState::Done);
+                trace.finish_migration_wait();
+                migration_backoff_ms = 2;
+                // Another process waits for warm sessions to let go; opening now would
+                // hold it off.
+                if release.is_none() && session::release_requested(path) {
+                    drop(lock);
+                    wait_for_migration_lock(migrating, &mut migration_backoff_ms)?;
+                    continue;
                 }
-                if let Err(error) = keys.tidy(&connection) {
-                    tracing::warn!(
-                        error_kind = error.kind().code(),
-                        "could not retry pending keychain cleanup"
-                    );
+                if restore::pending(path) {
+                    drop(lock);
+                    let recovery_lock = open_lock()?;
+                    if let Err(error) = FileExt::try_lock_exclusive(&recovery_lock) {
+                        if error.raw_os_error() != fs2::lock_contended_error().raw_os_error() {
+                            return Err(error.into());
+                        }
+                        if release.is_none() {
+                            release = Some(session::ReleaseRequest::new(path)?);
+                        }
+                        trace.begin_exclusive_wait();
+                        wait_for_migration_lock(
+                            *open_elsewhere
+                                .get_or_insert_with(|| Instant::now() + open_workspaces_wait),
+                            &mut exclusive_backoff_ms,
+                        )?;
+                        continue;
+                    }
+                    trace.finish_exclusive_wait();
+                    exclusive_backoff_ms = 2;
+                    release = None;
+                    restore::recover(path)?;
+                    continue;
                 }
-                return Ok(Self {
-                    connection,
-                    keys,
-                    chat_write_budget: None,
-                    _lock: lock,
-                });
+                let connection = Connection::open_with_flags(path, flags)?;
+                crate::workspace_storage::configure(&connection)?;
+                let (version, needs_upgrade) = crate::workspace_storage::format_state(&connection)?;
+                if version > 0 && needs_upgrade {
+                    migration_guard.check(path, version)?;
+                    trace.note_upgrade_needed(version);
+                    tell(UpgradeState::NeedsUpgrade);
+                }
+                if !needs_upgrade {
+                    connection.pragma_update(None, "foreign_keys", "ON")?;
+                    if last.get().is_some() {
+                        tell(UpgradeState::Done);
+                    }
+                    if let Err(error) = keys.tidy(&connection) {
+                        tracing::warn!(
+                            error_kind = error.kind().code(),
+                            "could not retry pending keychain cleanup"
+                        );
+                    }
+                    return Ok(Self {
+                        connection,
+                        keys,
+                        chat_write_budget: None,
+                        acting_local_person: false,
+                        clean_upload_watermark: None,
+                        clean_attachment_sync: None,
+                        _lock: lock,
+                    });
+                }
+                drop(connection);
+                drop(lock);
             }
-            drop(connection);
-            drop(lock);
-            let lock = workspace_lock::lock_file(path)?;
+            let lock = open_lock()?;
             if let Err(error) = FileExt::try_lock_exclusive(&lock) {
                 if error.raw_os_error() != fs2::lock_contended_error().raw_os_error() {
                     return Err(error.into());
+                }
+                if skip_shared {
+                    // Another process is creating or holding the workspace; fall back to
+                    // the shared-lock pass so wait accounting and observer states match.
+                    continue;
                 }
                 if release.is_none() {
                     release = Some(session::ReleaseRequest::new(path)?);
@@ -1777,29 +1816,40 @@ impl Workspace {
                 trace.begin_exclusive_wait();
                 wait_for_migration_lock(
                     *open_elsewhere.get_or_insert_with(|| Instant::now() + open_workspaces_wait),
+                    &mut exclusive_backoff_ms,
                 )?;
                 continue;
             }
             trace.finish_exclusive_wait();
+            exclusive_backoff_ms = 2;
             release = None;
+            if restore::pending(path) {
+                restore::recover(path)?;
+                continue;
+            }
+            let brand_new = create
+                && matches!(
+                    path.symlink_metadata(),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound
+                )
+                && path
+                    .parent()
+                    .is_none_or(|parent| parent.as_os_str().is_empty() || parent.is_dir());
+            if brand_new {
+                trace.initialized = true;
+                session::remove_wal_files(path)?;
+                crate::workspace_storage::clone_empty_workspace(path, flags)?;
+                continue;
+            }
             let mut connection = Connection::open_with_flags(path, flags)?;
             crate::workspace_storage::configure(&connection)?;
-            let version: i64 =
-                connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-            let legacy: bool = connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'efforts')",
-                [], |row| row.get(0),
-            )?;
-            if legacy {
-                return Err(Error::LegacyEffortWorkspace);
-            }
-            let needs_upgrade =
-                crate::workspace_storage::SCHEMA.needs_upgrade(&connection, version)?;
+            let (version, needs_upgrade) = crate::workspace_storage::format_state(&connection)?;
             if version == 0 && format::is_empty_database(&connection)? {
                 trace.initialized = true;
                 drop(connection);
                 session::remove_wal_files(path)?;
                 crate::workspace_storage::clone_empty_workspace(path, flags)?;
+                continue;
             } else if needs_upgrade {
                 if version > 0 {
                     migration_guard.check(path, version)?;
@@ -1878,8 +1928,8 @@ impl Workspace {
 
     pub fn ticket_history(&self, reference: &str) -> Result<Vec<HistoryEntry>, Error> {
         self.read(|_| {
-            let ticket = self.show_ticket(reference)?;
-            history::read(&self.connection, &ticket.id)
+            let id = relationships::id(&self.connection, reference)?;
+            history::read(&self.connection, &id)
         })
     }
 
@@ -1913,10 +1963,8 @@ impl Workspace {
             } else {
                 None
             };
-            tx.execute(
-                "UPDATE activities SET supporting_document_id = ?1 WHERE id = ?2",
-                rusqlite::params![document_id, activity.id],
-            )?;
+            tx.prepare_cached("UPDATE activities SET supporting_document_id = ?1 WHERE id = ?2")?
+                .execute(rusqlite::params![document_id, activity.id])?;
             inbox::record(tx, &ticket, "activity", &activity.id, brief, agent)?;
             chats::auto_link::record_ticket_write(
                 tx,
@@ -1978,15 +2026,33 @@ impl Workspace {
         reference: &str,
         review_number: i64,
     ) -> Result<Option<LatestUpdate>, Error> {
+        use rusqlite::OptionalExtension as _;
         self.read(|_| {
-            let ticket = self.show_ticket(reference)?;
-            if ticket.trashed
-                || ticket.status != Status::InReview
-                || ticket.status_history_number != Some(review_number)
+            let (id, trashed, status, status_history_number): (
+                String,
+                bool,
+                String,
+                Option<i64>,
+            ) = self
+                .connection
+                .prepare_cached(
+                    "SELECT t.id, t.trashed, t.status,
+                            (SELECT MAX(number) FROM ticket_history WHERE ticket_id = t.id AND kind = 'status')
+                     FROM tickets t WHERE t.reference = ?1",
+                )?
+                .query_row([reference], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                })
+                .optional()?
+                .ok_or_else(|| Error::NotFound(reference.into()))?;
+            let status: Status = status.parse()?;
+            if trashed
+                || status != Status::InReview
+                || status_history_number != Some(review_number)
             {
                 return Ok(None);
             }
-            activities::inbox_review_report(&self.connection, &ticket.id, review_number)
+            activities::inbox_review_report(&self.connection, &id, review_number)
         })
     }
 
@@ -2002,8 +2068,8 @@ impl Workspace {
         offset: u32,
     ) -> Result<Vec<ActivityFeedEntry>, Error> {
         self.read(|_| {
-            let ticket = self.show_ticket(reference)?;
-            activities::feed(&self.connection, &ticket.id, limit, offset)
+            let id = relationships::id(&self.connection, reference)?;
+            activities::feed(&self.connection, &id, limit, offset)
         })
     }
 
@@ -2029,8 +2095,8 @@ impl Workspace {
 
     pub fn activity(&self, reference: &str, id: &str) -> Result<Activity, Error> {
         self.read(|_| {
-            let ticket = self.show_ticket(reference)?;
-            activities::get(&self.connection, &ticket.id, id)
+            let ticket_id = relationships::id(&self.connection, reference)?;
+            activities::get(&self.connection, &ticket_id, id)
         })
     }
 
@@ -2041,8 +2107,8 @@ impl Workspace {
         offset: u32,
     ) -> Result<Vec<Activity>, Error> {
         self.read(|_| {
-            let ticket = self.show_ticket(reference)?;
-            activities::read(&self.connection, &ticket.id, limit, offset)
+            let id = relationships::id(&self.connection, reference)?;
+            activities::read(&self.connection, &id, limit, offset)
         })
     }
 
@@ -2056,14 +2122,28 @@ impl Workspace {
 
     fn list_by_trash(&self, trashed: bool) -> Result<Vec<Ticket>, Error> {
         read_scope::run(&self.connection, |connection| {
+            let presence = hydrate::TablePresence::probe(connection)?;
+            let (meta_cols, activity_join) = hydrate::inlined_meta_sql("t", presence);
             let mut statement = connection.prepare_cached(&format!(
-                "SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, {}, t.number AS local_number FROM tickets t WHERE +t.trashed = ?1 ORDER BY t.number DESC",
-                readiness::indicator_sql("t")
+                "SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, {}, t.number AS local_number, {meta_cols} \
+                   FROM tickets t {activity_join} WHERE +t.trashed = ?1 ORDER BY t.number DESC",
+                readiness::indicator_sql_with(
+                    "t",
+                    presence.external_ownership,
+                    presence.dependencies,
+                )
             ))?;
-            let mut tickets = statement
-                .query_map([trashed], listed_ticket_from_row)?
+            let pairs = statement
+                .query_map([trashed], hydrate::listed_ticket_with_meta_from_row)?
                 .collect::<Result<Vec<_>, _>>()?;
-            hydrate::hydrate(connection, &mut tickets)?;
+            drop(statement);
+            let mut tickets = Vec::with_capacity(pairs.len());
+            let mut flags = Vec::with_capacity(pairs.len());
+            for (ticket, meta_flags) in pairs {
+                tickets.push(ticket);
+                flags.push(meta_flags);
+            }
+            hydrate::hydrate_inlined_with_presence(connection, &mut tickets, &flags, presence)?;
             Ok(tickets)
         })
     }
@@ -2083,6 +2163,31 @@ impl Workspace {
     pub fn show_ticket(&self, reference: &str) -> Result<Ticket, Error> {
         read_scope::run(&self.connection, |connection| {
             read_ticket(connection, reference)
+        })
+    }
+
+    /// Trashed state for each existing reference in `refs`, in a single cached query.
+    /// Missing references are absent from the returned map.
+    pub fn ticket_trashed_by_references<'a>(
+        &self,
+        refs: impl IntoIterator<Item = &'a str>,
+    ) -> Result<std::collections::HashMap<String, bool>, Error> {
+        let mut unique: Vec<&str> = refs.into_iter().collect();
+        if unique.is_empty() {
+            return Ok(std::collections::HashMap::new());
+        }
+        unique.sort_unstable();
+        unique.dedup();
+        let refs_json = serde_json::to_string(&unique)?;
+        read_scope::run(&self.connection, |connection| {
+            let mut stmt = connection.prepare_cached(
+                "SELECT reference, trashed FROM tickets
+                  WHERE reference IN (SELECT value FROM json_each(?1))",
+            )?;
+            let found = stmt
+                .query_map([refs_json], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            Ok(found)
         })
     }
 }

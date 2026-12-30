@@ -19,7 +19,8 @@ import type {
   ViewResponse,
 } from "@/features/chats/client";
 import { changeHeld, changePending } from "@/features/chats/composer-settings";
-import { scopeIsPath } from "@/features/chats/files";
+import { needsYou } from "@/features/chats/chat-status";
+import { scopeIsPath } from "@/features/chats/scope-path";
 import {
   count,
   exploredCounts,
@@ -31,6 +32,31 @@ import { firstSentence } from "@/lib/plain-text";
 import { keepUnchanged } from "@/lib/workspace-reads";
 
 export { keepUnchanged };
+
+/** Lineage of `applyChange(..., { kind: "text" })` arrays so `turns()` can update a streaming response in O(1). */
+const textDeltaFrom = new WeakMap<
+  TranscriptItem[],
+  { root: TranscriptItem[]; index: number }
+>();
+
+/**
+ * The base `items` array for a sequence of pure streaming text deltas.
+ * Pure `applyChange(..., { kind: "text" })` updates return the same root.
+ */
+export function textDeltaRoot(items: TranscriptItem[]): TranscriptItem[] {
+  return textDeltaFrom.get(items)?.root ?? items;
+}
+
+/** Lineage of `turns()` arrays produced by the O(1) streaming text-delta fast path. */
+const partsDeltaFrom = new WeakMap<TranscriptPart[], TranscriptPart[]>();
+
+/**
+ * The base `parts` array for a sequence of pure streaming text deltas.
+ * Structural changes (new items, turn transitions, sub-agent updates) start a new root.
+ */
+export function partsDeltaRoot(parts: TranscriptPart[]): TranscriptPart[] {
+  return partsDeltaFrom.get(parts) ?? parts;
+}
 
 /**
  * Applies one change-log entry to the snapshot it follows. Returns "resync"
@@ -65,26 +91,32 @@ export function applyChange(
       ],
     };
   }
-  if (change.kind === "text")
-    return {
-      ...snapshot,
-      cursor,
-      items: snapshot.items.map((item) =>
-        item.id === change.item_id && item.kind === "response"
-          ? { ...item, text: item.text + change.text }
-          : item,
-      ),
-    };
-  const known = snapshot.items.some((item) => item.id === change.item.id);
-  return {
-    ...snapshot,
-    cursor,
-    items: known
-      ? snapshot.items.map((item) =>
-          item.id === change.item.id ? change.item : item,
-        )
-      : [...snapshot.items, change.item],
-  };
+  if (change.kind === "text") {
+    for (let i = snapshot.items.length - 1; i >= 0; i--) {
+      const item = snapshot.items[i];
+      if (item && item.id === change.item_id) {
+        if (item.kind !== "response") return { ...snapshot, cursor };
+        const items = snapshot.items.slice();
+        items[i] = { ...item, text: item.text + change.text };
+        const previous = textDeltaFrom.get(snapshot.items);
+        textDeltaFrom.set(items, {
+          root:
+            previous && previous.index === i ? previous.root : snapshot.items,
+          index: i,
+        });
+        return { ...snapshot, cursor, items };
+      }
+    }
+    return { ...snapshot, cursor };
+  }
+  for (let i = snapshot.items.length - 1; i >= 0; i--) {
+    if (snapshot.items[i]?.id === change.item.id) {
+      const items = snapshot.items.slice();
+      items[i] = change.item;
+      return { ...snapshot, cursor, items };
+    }
+  }
+  return { ...snapshot, cursor, items: [...snapshot.items, change.item] };
 }
 
 /**
@@ -289,7 +321,7 @@ export const diffstat = (added: number, removed: number) =>
 
 export type StepWords = {
   /**
-   * The row's words in order; `code` ones are targets, shown in mono. A `path` is a
+   * The row's words in order; `code` ones are targets. A `path` is a
    * file or folder (its folder muted, its name in ink); the `command` of a command
    * with no description is one muted line.
    */
@@ -369,6 +401,7 @@ export function commandLine(command: string): string {
 export function stepWords(
   step: ViewStep,
   name: RecordName = () => undefined,
+  chatFolder?: string,
 ): StepWords {
   const state = step.state ?? "done";
   const targets = step.targets ?? [];
@@ -423,7 +456,13 @@ export function stepWords(
     // The harness's own account of the command; opened, the row shows what ran.
     parts = [{ text: step.description }];
   } else if (step.kind === "other" && targets.length === 0) {
-    parts = [{ text: step.target }];
+    parts = [
+      {
+        text: /^[\w.:-]+$/.test(step.target)
+          ? `${verb} ${step.target}`
+          : step.target,
+      },
+    ];
   } else if (step.kind === "run" && step.variant === "script") {
     parts = [
       { text: `${verb} a` },
@@ -502,7 +541,7 @@ export function stepWords(
         ? `Exit ${step.exit_code}`
         : "",
     step.timed_out ? "" : took,
-    step.folder ? `in ${step.folder}` : "",
+    step.folder && step.folder !== chatFolder ? `in ${step.folder}` : "",
     single ? targetLines(single) : "",
   ]
     .filter(Boolean)
@@ -534,6 +573,7 @@ const exploring = (step: ViewStep) =>
 
 export function mergeSteps(steps: ViewStep[]): ViewStep[] {
   const rows: ViewStep[] = [];
+  let owned = false;
   for (const step of steps) {
     const last = rows.at(-1);
     const explore =
@@ -554,16 +594,34 @@ export function mergeSteps(steps: ViewStep[]): ViewStep[] {
           Boolean(last.timed_out) === Boolean(step.timed_out)));
     if (!last || !same) {
       rows.push(step);
+      owned = false;
       continue;
     }
     // A merged row opens to its targets, so no one step's output comes with it.
-    const merged: ViewStep = { ...last };
-    if (step.sourceKeys)
-      merged.sourceKeys = [...(last.sourceKeys ?? []), ...step.sourceKeys];
-    delete merged.output;
-    delete merged.full_output;
-    delete merged.result;
-    delete merged.truncated;
+    let merged: ViewStep;
+    if (owned) {
+      merged = last;
+    } else {
+      merged = { ...last };
+      if (last.targets) merged.targets = last.targets.slice();
+      if (last.sourceKeys) merged.sourceKeys = last.sourceKeys.slice();
+      if (last.explored) {
+        merged.explored = {
+          files: last.explored.files.slice(),
+          searches: last.explored.searches.slice(),
+        };
+      }
+      delete merged.output;
+      delete merged.full_output;
+      delete merged.result;
+      delete merged.truncated;
+      rows[rows.length - 1] = merged;
+      owned = true;
+    }
+    if (step.sourceKeys) {
+      if (merged.sourceKeys) merged.sourceKeys.push(...step.sourceKeys);
+      else merged.sourceKeys = step.sourceKeys.slice();
+    }
     if (last.omitted_files || step.omitted_files) {
       merged.omitted_files = {
         count:
@@ -574,34 +632,33 @@ export function mergeSteps(steps: ViewStep[]): ViewStep[] {
               (step.omitted_files?.count ?? 0),
       };
     }
-    const targets = [...(last.targets ?? []), ...(step.targets ?? [])];
-    if (explore) {
-      // What each kind named, so the opened row lists files apart from searches.
-      const kindOf = (each: ViewStep) => ({
-        files: each.kind === "read" ? (each.targets ?? []) : [],
-        searches: each.kind === "search" ? (each.targets ?? []) : [],
-      });
-      const before = last.explored ?? kindOf(last);
-      const next = kindOf(step);
-      rows[rows.length - 1] = {
-        ...merged,
-        targets,
-        no_matches: false,
-        explored: {
-          files: [...before.files, ...next.files],
-          searches: [...before.searches, ...next.searches],
-        },
+    if (explore && !merged.explored) {
+      merged.explored = {
+        files: merged.kind === "read" ? (merged.targets?.slice() ?? []) : [],
+        searches:
+          merged.kind === "search" ? (merged.targets?.slice() ?? []) : [],
       };
+    }
+    if (step.targets && step.targets.length > 0) {
+      if (merged.targets) merged.targets.push(...step.targets);
+      else merged.targets = step.targets.slice();
+    } else if (!merged.targets) {
+      merged.targets = [];
+    }
+    if (explore && merged.explored) {
+      // What each kind named, so the opened row lists files apart from searches.
+      if (step.kind === "read" && step.targets) {
+        merged.explored.files.push(...step.targets);
+      } else if (step.kind === "search" && step.targets) {
+        merged.explored.searches.push(...step.targets);
+      }
+      merged.no_matches = false;
       continue;
     }
-    rows[rows.length - 1] = {
-      ...merged,
-      targets,
-      no_matches: Boolean(last.no_matches && step.no_matches),
-      // Diffstats add up only when every merged step has one.
-      added_lines: sum(last.added_lines, step.added_lines),
-      removed_lines: sum(last.removed_lines, step.removed_lines),
-    };
+    merged.no_matches = Boolean(last.no_matches && step.no_matches);
+    // Diffstats add up only when every merged step has one.
+    merged.added_lines = sum(last.added_lines, step.added_lines);
+    merged.removed_lines = sum(last.removed_lines, step.removed_lines);
   }
   return rows;
 }
@@ -1004,6 +1061,25 @@ function savedConnectorStep(item: TranscriptItem): boolean {
   );
 }
 
+type StreamingTurnsCache = {
+  root: TranscriptItem[];
+  items: TranscriptItem[];
+  streamingIndex: number;
+  lastTurnPartIndex: number;
+  lastRowIndex: number;
+  lastBlockIndex: number;
+  activity: ChatState["activity"];
+  problem: ChatState["problem"];
+  turn_running: ChatState["turn_running"] | undefined;
+  background_tasks: ChatState["background_tasks"] | undefined;
+  has_composer: ChatState["has_composer"] | undefined;
+  agent: SubAgentWords | undefined;
+  parts: TranscriptPart[];
+};
+
+const streamingTurnsCache: StreamingTurnsCache[] = [];
+const STREAMING_CACHE_MAX = 4;
+
 /**
  * The transcript as turns: each runs from your message through the turn's end, and
  * a steer starts a new segment of the same turn. Messages, session dividers and
@@ -1017,6 +1093,75 @@ export function turns(
   now = Date.now(),
   agent?: SubAgentWords,
 ): TranscriptPart[] {
+  const hasComposer = (chat as Partial<Pick<ChatState, "has_composer">>)
+    .has_composer;
+  const delta = textDeltaFrom.get(items);
+  // O(1) fast path for streaming text chunks on the trailing live turn's response:
+  // updates only the streaming progress row while keeping exact object identity for
+  // every historical turn, earlier row, and completed stretch.
+  for (let i = streamingTurnsCache.length - 1; i >= 0; i--) {
+    const entry = streamingTurnsCache[i]!;
+    if (
+      entry.activity !== chat.activity ||
+      entry.problem !== chat.problem ||
+      entry.turn_running !== chat.turn_running ||
+      entry.background_tasks !== chat.background_tasks ||
+      entry.has_composer !== hasComposer ||
+      entry.agent !== agent
+    ) {
+      continue;
+    }
+    if (entry.items === items) {
+      return entry.parts;
+    }
+    if (
+      delta &&
+      entry.root === delta.root &&
+      entry.streamingIndex === delta.index
+    ) {
+      const nextItem = items[delta.index];
+      const prevPart = entry.parts[entry.lastTurnPartIndex];
+      if (prevPart?.kind === "turn") {
+        const prevTurn = prevPart.turn;
+        const prevRow = prevTurn.rows[entry.lastRowIndex];
+        if (
+          nextItem?.kind === "response" &&
+          prevRow?.kind === "progress" &&
+          nextItem.id === prevRow.item.id &&
+          nextItem.turn_id === prevRow.item.turn_id &&
+          nextItem.state === prevRow.item.state &&
+          nextItem.owner === prevRow.item.owner
+        ) {
+          const nextRow: Extract<TurnRow, { kind: "progress" }> = {
+            kind: "progress",
+            key: nextItem.id,
+            item: nextItem,
+          };
+          const nextRows = prevTurn.rows.slice();
+          nextRows[entry.lastRowIndex] = nextRow;
+          const nextBlocks = prevTurn.blocks.slice();
+          nextBlocks[entry.lastBlockIndex] = nextRow;
+          const nextTurn: Turn = {
+            ...prevTurn,
+            rows: nextRows,
+            blocks: nextBlocks,
+          };
+          const nextParts = entry.parts.slice();
+          nextParts[entry.lastTurnPartIndex] = {
+            kind: "turn",
+            turn: nextTurn,
+          };
+          partsDeltaFrom.set(
+            nextParts,
+            partsDeltaFrom.get(entry.parts) ?? entry.parts,
+          );
+          entry.items = items;
+          entry.parts = nextParts;
+          return nextParts;
+        }
+      }
+    }
+  }
   const launched = new Set<string>();
   for (const task of chat.background_tasks ?? [])
     if (task.tool_id) launched.add(task.tool_id);
@@ -1249,6 +1394,53 @@ export function turns(
     return [...startedBy, { kind: "turn", turn }];
   });
   if (!agent) sayHowItEnded(built, chat);
+  const lastTurnPartIndex = built.length - 1;
+  const lastPart = built[lastTurnPartIndex];
+  if (
+    lastPart?.kind === "turn" &&
+    lastPart.turn.live &&
+    !lastPart.turn.unconfirmed &&
+    !lastPart.turn.marker &&
+    lastPart.turn.final === undefined
+  ) {
+    const lastRowIndex = lastPart.turn.rows.length - 1;
+    const lastRow = lastPart.turn.rows[lastRowIndex];
+    const lastBlockIndex = lastPart.turn.blocks.length - 1;
+    const lastBlock = lastPart.turn.blocks[lastBlockIndex];
+    if (lastRow?.kind === "progress" && lastBlock === lastRow) {
+      const streamingIndex = items.lastIndexOf(lastRow.item);
+      if (streamingIndex >= 0) {
+        const root =
+          delta && delta.index === streamingIndex ? delta.root : items;
+        const nextEntry: StreamingTurnsCache = {
+          root,
+          items,
+          streamingIndex,
+          lastTurnPartIndex,
+          lastRowIndex,
+          lastBlockIndex,
+          activity: chat.activity,
+          problem: chat.problem,
+          turn_running: chat.turn_running,
+          background_tasks: chat.background_tasks,
+          has_composer: hasComposer,
+          agent,
+          parts: built,
+        };
+        const existingIndex = streamingTurnsCache.findIndex(
+          (entry) => entry.root === root && entry.agent === agent,
+        );
+        if (existingIndex >= 0) {
+          streamingTurnsCache[existingIndex] = nextEntry;
+        } else {
+          if (streamingTurnsCache.length >= STREAMING_CACHE_MAX) {
+            streamingTurnsCache.shift();
+          }
+          streamingTurnsCache.push(nextEntry);
+        }
+      }
+    }
+  }
   return built;
 }
 
@@ -1349,6 +1541,7 @@ export function turnStatus(
   chat: Pick<ChatState, "activity" | "problem"> &
     Partial<Pick<ChatState, "turn_running" | "sub_agents">>,
   items: TranscriptItem[],
+  parts?: readonly TranscriptPart[],
 ) {
   // Work goes on after the reply: said once, never each sub-agent's start or end.
   if (isLive(chat) && chat.turn_running === false && chat.sub_agents) {
@@ -1357,7 +1550,10 @@ export function turnStatus(
   }
   if (chat.activity === "working") return "Working";
   if (chat.activity === "waiting") return "Waiting for you";
-  const last = lastOf(turns(items, chat), (part) => part.kind === "turn");
+  const last = lastOf(
+    parts ?? turns(items, chat),
+    (part) => part.kind === "turn",
+  );
   return last?.kind === "turn" ? last.turn.label : "";
 }
 
@@ -1463,12 +1659,7 @@ export function contextLabel(chat: ChatState) {
     .join(", ");
 }
 
-/** Waits for the person: approval, question, a block, or a failure not yet seen. */
-export const needsYou = (status: ChatStatus) =>
-  status.rank === "approval" ||
-  status.rank === "question" ||
-  status.rank === "blocked" ||
-  status.rank === "failed";
+export { needsYou };
 
 /** The row's one emphasis (title weight 500): it waits, or holds something unseen. */
 export const emphasised = (status: ChatStatus) =>
@@ -1666,19 +1857,44 @@ export function composerControls(
 /** A request item whose `state` is `pending`: it waits in the activity dock. */
 export type PendingRequest = Extract<TranscriptItem, { kind: "request" }>;
 
-/**
- * Harnesses do not emit a semantic kind enum on request options (and providers
- * like Antigravity use opaque IDs such as `provider-option-9` for "Deny always").
- * Classify destructive/deny options by ID or label so they stay isolated on the
- * bottom-left edge while original 1–9 keyboard indices stay untouched.
- */
-export function isDenyOption(
-  option: PendingRequest["options"][number],
-): boolean {
+export type IndexedOption = {
+  option: PendingRequest["options"][number];
+  index: number;
+};
+
+export function isDenyOption(option: IndexedOption["option"]): boolean {
   return (
-    option.id === "deny" ||
-    /^(deny|reject|decline|cancel)\b/i.test(option.label.trim())
+    option.approval_scope === "deny_once" ||
+    option.approval_scope === "deny_always"
   );
+}
+
+/** An unambiguous one-time action and any additional grants, keeping provider shortcuts. */
+export function splitApprovalOptions(options: IndexedOption[]) {
+  const onceChoices = options.filter(
+    ({ option }) => option.approval_scope === "allow_once",
+  );
+  const denyChoices = options.filter(({ option }) => isDenyOption(option));
+  const [once] = onceChoices;
+  const [deny] = denyChoices;
+  if (
+    !once ||
+    onceChoices.length > 1 ||
+    denyChoices.length > 1 ||
+    deny?.option.approval_scope === "deny_always" ||
+    (deny && deny.index > 0 && deny.index < options.length - 1) ||
+    options.some(
+      ({ option }) =>
+        !option.approval_scope || option.warning || option.description,
+    )
+  ) {
+    return null;
+  }
+  return {
+    once,
+    deny,
+    more: options.filter((item) => item !== once && item !== deny),
+  };
 }
 
 /**
@@ -1691,9 +1907,10 @@ export function isPlainApproval(request: PendingRequest) {
     !request.ticketd?.length &&
     !request.connector_approval &&
     !request.owner &&
-    request.options.length > 0 &&
     request.options.length <= 3 &&
-    !request.options.some((option) => option.warning || option.description)
+    splitApprovalOptions(
+      request.options.map((option, index) => ({ option, index })),
+    ) !== null
   );
 }
 
@@ -2146,18 +2363,7 @@ export const chatCount = (n: number) => count(n, "Chat");
 export const sentence = (text: string) =>
   /[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`;
 
-/**
- * What quitting stops, as the subject of a sentence:
- * "1 Chat and 2 runs are", "1 run is". `one` is whether "it" or "them" follows.
- */
-export function stoppingText(chats: number, runs: number) {
-  const parts = [
-    chats > 0 ? chatCount(chats) : "",
-    runs > 0 ? count(runs, "run") : "",
-  ].filter(Boolean);
-  const one = chats + runs === 1;
-  return { subject: `${parts.join(" and ")} ${one ? "is" : "are"}`, one };
-}
+export { stoppingText } from "@/features/chats/stopping-text";
 
 const ESC = String.fromCharCode(27);
 const BEL = String.fromCharCode(7);
@@ -2231,13 +2437,67 @@ export const firstLinks = (links: LinkedRecord[], all: boolean) =>
   all || links.length <= 7 ? links : links.slice(0, 6);
 
 /** The word naming a Chat's rank, for one-line summaries such as a ticket's Chats line. */
-export const statusLabel = (status: ChatStatus) => status.label ?? status.word;
+export { statusLabel } from "@/features/chats/status-label";
+
+type MainItemsCache = {
+  hasOwner: boolean;
+  result: TranscriptItem[];
+  sourceToFiltered: Map<number, number> | null;
+};
+
+const mainItemsCache = new WeakMap<TranscriptItem[], MainItemsCache>();
 
 /** The main agent's own items: everything no sub-agent owns. */
-export const mainItems = (items: TranscriptItem[]) =>
-  items.some((item) => item.owner)
-    ? items.filter((item) => !item.owner)
-    : items;
+export const mainItems = (items: TranscriptItem[]) => {
+  const delta = textDeltaFrom.get(items);
+  if (delta) {
+    const cached = mainItemsCache.get(delta.root);
+    if (cached) {
+      if (!cached.hasOwner) return items;
+      const item = items[delta.index];
+      if (item?.owner) return cached.result;
+      const filteredIndex = cached.sourceToFiltered?.get(delta.index);
+      if (filteredIndex !== undefined && item) {
+        const next = cached.result.slice();
+        next[filteredIndex] = item;
+        textDeltaFrom.set(next, { root: cached.result, index: filteredIndex });
+        return next;
+      }
+    }
+  }
+  const existing = mainItemsCache.get(items);
+  if (existing) return existing.result;
+  let hasOwner = false;
+  for (let i = 0; i < items.length; i++) {
+    if (items[i]!.owner) {
+      hasOwner = true;
+      break;
+    }
+  }
+  if (!hasOwner) {
+    mainItemsCache.set(items, {
+      hasOwner: false,
+      result: items,
+      sourceToFiltered: null,
+    });
+    return items;
+  }
+  const filtered: TranscriptItem[] = [];
+  const sourceToFiltered = new Map<number, number>();
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
+    if (!item.owner) {
+      sourceToFiltered.set(i, filtered.length);
+      filtered.push(item);
+    }
+  }
+  mainItemsCache.set(items, {
+    hasOwner: true,
+    result: filtered,
+    sourceToFiltered,
+  });
+  return filtered;
+};
 
 /** How a sub-agent run reads aloud and in a row's suffix, by its status. */
 const SUB_AGENT_STATE_WORDS = {

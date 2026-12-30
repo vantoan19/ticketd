@@ -226,6 +226,38 @@ impl CodexAdapter {
         executable: &Path,
         cancel: Option<&mut tokio::sync::oneshot::Receiver<()>>,
     ) -> Result<Option<Value>, CodexSignIn> {
+        if cancel.is_none() {
+            let key = warm::WarmKey {
+                executable: executable.to_path_buf(),
+                home: self.home.clone(),
+                experimental: self.home.is_some(),
+            };
+            let outcome = self
+                .warm
+                .run(
+                    key,
+                    Options::default(),
+                    || {
+                        self.account_server(executable)
+                            .map_err(|error| error.to_string())
+                    },
+                    |server, _init| async move {
+                        match tokio::time::timeout(crate::CHECK_TIMEOUT, server.read_account())
+                            .await
+                        {
+                            Ok(Some(reply)) => warm::OpOutcome::Ok(reply),
+                            Ok(None) => warm::OpOutcome::TransportLost(
+                                "Codex did not answer account/read".into(),
+                            ),
+                            Err(_) => warm::OpOutcome::TransportLost(
+                                "Codex account probe timed out".into(),
+                            ),
+                        }
+                    },
+                )
+                .await;
+            return Ok(outcome.ok().map(|(reply, _)| reply));
+        }
         let Ok(io) = self.account_server(executable) else {
             return Ok(None);
         };
@@ -421,25 +453,45 @@ impl CodexAdapter {
     async fn usage(&self, executable: &Path, expected: Option<&str>) -> HarnessUsage {
         // Readiness already checks the version. This probe discards stderr because
         // the harness may write account details to it.
-        match spawn_configured(
-            executable,
-            ARGUMENTS,
-            Serving::Nothing,
-            self.harness(),
-            None,
-            |command| {
-                configure_home(command, self.home.as_deref());
-                command.stderr(Stdio::null());
-            },
-        ) {
-            Ok(io) => match expected {
-                Some(expected) => {
-                    runtime::probe_profile_usage(io, Options::default(), expected).await
-                }
-                None => runtime::probe_usage(io, Options::default()).await,
-            },
-            Err(_) => HarnessUsage::empty(UsageState::Unavailable),
-        }
+        let key = warm::WarmKey {
+            executable: executable.to_path_buf(),
+            home: self.home.clone(),
+            experimental: expected.is_some(),
+        };
+        let expected_owned = expected.map(str::to_owned);
+        let outcome = self
+            .warm
+            .run(
+                key,
+                Options::default(),
+                || {
+                    self.account_server(executable)
+                        .map_err(|error| error.to_string())
+                },
+                |server, _init| {
+                    let expected = expected_owned.clone();
+                    async move {
+                        match tokio::time::timeout(
+                            crate::CHECK_TIMEOUT,
+                            runtime::read_login_and_usage(&server, expected.as_deref()),
+                        )
+                        .await
+                        {
+                            Ok(Some((_, usage))) => warm::OpOutcome::Ok(usage),
+                            Ok(None) => warm::OpOutcome::TransportLost(
+                                "Codex did not answer account/read".into(),
+                            ),
+                            Err(_) => {
+                                warm::OpOutcome::TransportLost("Codex usage probe timed out".into())
+                            }
+                        }
+                    }
+                },
+            )
+            .await;
+        outcome
+            .map(|(usage, _)| usage)
+            .unwrap_or_else(|_| HarnessUsage::empty(UsageState::Unavailable))
     }
 
     fn candidates(&self) -> (Option<PathBuf>, Option<PathBuf>) {

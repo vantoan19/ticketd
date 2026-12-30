@@ -2,134 +2,75 @@ import { invoke } from "@/lib/api/bridge-failure";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
-import { lazySchema } from "@/lib/api/lazy-schema";
-import { z } from "zod";
-import type { BackupInspection as WireBackupInspection } from "./bindings/BackupInspection";
+import { g, type Infer } from "@/lib/wire-guard";
 import type { WorkspaceInfo as WireWorkspaceInfo } from "./bindings/WorkspaceInfo";
 import type { WorkspaceSummary as WireWorkspaceSummary } from "./bindings/WorkspaceSummary";
 import type { ValidatedWire } from "./validated-wire";
+import type { BackupInspection, ProjectFavicon } from "./workspace-lazy";
 
-const workspaceInfoSchema = lazySchema(() =>
-  z.object({
-    path: z.string(),
-    tickets: z.number(),
-    documents: z.number(),
-    projects: z.number(),
-    active_plans: z.number(),
-    size_bytes: z.number(),
-    format_version: z.number(),
-  }),
-);
+export type { BackupInspection, ProjectFavicon };
+
+const workspaceInfoSchema = g.object({
+  path: g.string(),
+  tickets: g.number(),
+  documents: g.number(),
+  projects: g.number(),
+  active_plans: g.number(),
+  size_bytes: g.number(),
+  format_version: g.number(),
+});
 export type WorkspaceInfo = ValidatedWire<
   typeof workspaceInfoSchema,
   WireWorkspaceInfo
 >;
 
-const projectIconSchema = lazySchema(() =>
-  z
-    .object({
-      mime: z.enum([
-        "image/svg+xml",
-        "image/png",
-        "image/x-icon",
-        "image/jpeg",
-        "image/webp",
-        "image/gif",
-      ]),
-      bytes: z.array(z.number().int().min(0).max(255)),
-    })
-    .nullable(),
-);
-export type ProjectFavicon = NonNullable<z.infer<typeof projectIconSchema>>;
-
-const workspaceSummarySchema = lazySchema(() =>
-  z.object({
-    last_change: z.string().nullable(),
-    tickets: z.number(),
-    documents: z.number(),
-    activities: z.number(),
-    evidence: z.number(),
-    projects: z.number(),
-    plans: z.number(),
-  }),
-);
+const workspaceSummarySchema = g.object({
+  last_change: g.string().nullable(),
+  tickets: g.number(),
+  documents: g.number(),
+  activities: g.number(),
+  evidence: g.number(),
+  projects: g.number(),
+  plans: g.number(),
+});
 export type WorkspaceSummary = ValidatedWire<
   typeof workspaceSummarySchema,
   WireWorkspaceSummary
 >;
 
-const backupInspectionSchema = lazySchema(() =>
-  z.object({
-    path: z.string(),
-    current: workspaceSummarySchema,
-    attachment_content: z
-      .object({
-        container_version: z.number().nullable(),
-        local_snapshots: z.number(),
-        retained_files: z.number(),
-        retained_bytes: z.number(),
-        remote_references: z.number(),
-        remote_bytes_included: z.boolean().optional(),
-        remote_access_verified: z.boolean().optional(),
-      })
-      .optional(),
-    check: z.discriminatedUnion("status", [
-      z.object({
-        status: z.literal("valid"),
-        format_version: z.number(),
-        summary: workspaceSummarySchema,
-      }),
-      z.object({
-        status: z.literal("newer_format"),
-        backup_version: z.number(),
-        supported_version: z.number(),
-      }),
-      z.object({ status: z.literal("not_ticketd") }),
-      z.object({
-        status: z.literal("missing_tables"),
-        tables: z.array(z.string()),
-      }),
-      z.object({ status: z.literal("current_workspace") }),
-      z.object({ status: z.literal("damaged"), reason: z.string() }),
-    ]),
-  }),
-);
-export type BackupInspection = ValidatedWire<
-  typeof backupInspectionSchema,
-  WireBackupInspection
->;
+const restorePointSchema = g.object({
+  path: g.string(),
+  kind: g.enum(["daily", "manual", "safety", "pre_migration"]),
+  saved_at: g.string(),
+  size_bytes: g.number(),
+  summary: workspaceSummarySchema.nullable(),
+  problem: g.string().nullable(),
+  update_version: g.string().optional(),
+});
+export type RestorePoint = Infer<typeof restorePointSchema>;
 
-const restorePointSchema = lazySchema(() =>
-  z.object({
-    path: z.string(),
-    kind: z.enum(["daily", "manual", "safety", "pre_migration"]),
-    saved_at: z.string(),
-    size_bytes: z.number(),
-    summary: workspaceSummarySchema.nullable(),
-    problem: z.string().nullable(),
-    update_version: z.string().optional(),
-  }),
-);
-export type RestorePoint = z.infer<typeof restorePointSchema>;
+const restorePointListSchema = g.object({
+  points: g.array(restorePointSchema),
+  total_bytes: g.number(),
+});
+export type RestorePointList = Infer<typeof restorePointListSchema>;
 
-const restorePointListSchema = lazySchema(() =>
-  z.object({
-    points: z.array(restorePointSchema),
-    total_bytes: z.number(),
-  }),
-);
-export type RestorePointList = z.infer<typeof restorePointListSchema>;
-
-const dailyRestorePointStatusSchema = lazySchema(() =>
-  z.object({
-    revision: z.number().int().nonnegative(),
-    running: z.boolean(),
-    failure: z.object({ code: z.string(), message: z.string() }).nullable(),
-  }),
-);
-export type DailyRestorePointStatus = z.infer<
+const dailyRestorePointStatusSchema = g.object({
+  revision: g.number().int().nonnegative(),
+  running: g.boolean(),
+  failure: g.object({ code: g.string(), message: g.string() }).nullable(),
+});
+export type DailyRestorePointStatus = Infer<
   typeof dailyRestorePointStatusSchema
 >;
+
+let loadingLazy: Promise<typeof import("./workspace-lazy")> | null = null;
+function loadLazy() {
+  return (loadingLazy ??= import("./workspace-lazy").catch((err: unknown) => {
+    loadingLazy = null;
+    throw err;
+  }));
+}
 
 export const workspaceClient = {
   async info() {
@@ -137,7 +78,7 @@ export const workspaceClient = {
   },
   /** Where the workspace file is, read without opening it. */
   async location() {
-    return z.string().parse(await invoke("workspace_location"));
+    return g.string().parse(await invoke("workspace_location"));
   },
   /** Opens a native save dialog; resolves to null when it is cancelled. */
   async chooseSavePath(options: {
@@ -176,9 +117,12 @@ export const workspaceClient = {
   },
   /** Checks a backup and summarizes it beside this workspace; changes nothing. */
   async inspectBackup(path: string) {
-    return backupInspectionSchema.parse(
-      await invoke("inspect_backup", { path }),
-    );
+    const raw = invoke("inspect_backup", { path });
+    const [{ workspaceLazyClient }, reply] = await Promise.all([
+      loadLazy(),
+      raw,
+    ]);
+    return workspaceLazyClient.parseBackupInspection(reply);
   },
   /**
    * The daily restore points and the copies saved before a restore or an update, newest
@@ -208,7 +152,12 @@ export const workspaceClient = {
   },
   /** The favicon a Project's folder ships, probed now; null when it has none. */
   async projectIcon(id: string) {
-    return projectIconSchema.parse(await invoke("project_icon", { id }));
+    const raw = invoke("project_icon", { id });
+    const [{ workspaceLazyClient }, reply] = await Promise.all([
+      loadLazy(),
+      raw,
+    ]);
+    return workspaceLazyClient.parseProjectIcon(reply);
   },
   /** Opens an https link in the default browser. */
   async openLink(url: string) {

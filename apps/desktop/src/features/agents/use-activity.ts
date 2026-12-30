@@ -1,35 +1,12 @@
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import { agentActivity, type AgentActivity } from "@/features/agents/activity";
-import {
-  agentChatsRead,
-  agentsRead,
-  agentWorkRead,
-} from "@/features/agents/reads";
-import { useChatFeature, useChatList } from "@/features/chats/use-chats";
+import { useAgentReads } from "@/features/agents/use-agent-reads";
+import { useChatList } from "@/features/chats/chat-contexts";
 import { useAgentChecks } from "@/features/chats/harness-store";
-import { skip, useRead } from "@/lib/workspace-reads";
+
+export { useAgentReads } from "@/features/agents/use-agent-reads";
 
 const NONE: ReadonlyMap<string, AgentActivity> = new Map();
-
-/** The saved Agents, their Chats and what they were asked, kept current as Chats change. */
-export function useAgentReads() {
-  const agents = useRead(agentsRead, null);
-  // Nobody to look up: a Workspace without Agents asks for nothing more.
-  const asked = agents.value?.length ? null : skip;
-  const agentChats = useRead(agentChatsRead, asked);
-  const work = useRead(agentWorkRead, asked);
-
-  // A question's state and an Agent's Chats follow Chat events, not Workspace writes.
-  const { revision } = useChatFeature();
-  const { retry: retryChats } = agentChats;
-  const { retry: retryWork } = work;
-  useEffect(() => {
-    if (!revision) return;
-    void retryChats();
-    void retryWork();
-  }, [revision, retryChats, retryWork]);
-  return { agents, agentChats, work };
-}
 
 /** The saved Agents with what each is doing now. */
 export function useAgentActivity() {

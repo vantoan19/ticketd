@@ -5,6 +5,7 @@ import {
   type ComponentProps,
   type RefObject,
 } from "react";
+import { useSteady } from "@/lib/steady";
 import { openChatTab, startChatTab } from "@/features/chats/chat-tab";
 import { useChatClient } from "@/features/chats/client";
 import { draftOf } from "@/features/chats/drafts";
@@ -94,10 +95,34 @@ export function useBoardTabs({
     () => draft?.snapshot().notes ?? NONE_GOING,
   );
   /** Opens a Chat beside the board and puts the caret in its message box. */
-  const openChat = (chatId: string, title: string) => {
+  const openChat = useSteady((chatId: string, title: string) => {
     openChatTab(store, chatId, title);
     layout.openPanel();
-  };
+  });
+  /** A ticket or Document, in the Tabs' preview slot. */
+  const openRecord = useSteady(
+    (record: {
+      kind: "ticket" | "document";
+      record_id: string;
+      label: string;
+      title: string;
+    }) => {
+      if (record.kind === "document")
+        openDocumentInMainObjectTab(store, record.record_id, {
+          title: record.title,
+        });
+      else
+        store.open({
+          kind: "record",
+          recordKind: "ticket",
+          id: record.label,
+          reference: record.label,
+          // As every ticket tab: named by its reference.
+          title: record.label,
+        });
+      layout.openPanel();
+    },
+  );
   const statusLine = useStatusLine();
   const share = (ids: readonly string[]) => {
     let chatId = current?.chatId;
@@ -131,28 +156,7 @@ export function useBoardTabs({
     expanded: layout.expanded,
     rememberFocus: layout.rememberFocus,
     controls,
-    /** A ticket or Document, in the Tabs' preview slot. */
-    openRecord: (record: {
-      kind: "ticket" | "document";
-      record_id: string;
-      label: string;
-      title: string;
-    }) => {
-      if (record.kind === "document")
-        openDocumentInMainObjectTab(store, record.record_id, {
-          title: record.title,
-        });
-      else
-        store.open({
-          kind: "record",
-          recordKind: "ticket",
-          id: record.label,
-          reference: record.label,
-          // As every ticket tab: named by its reference.
-          title: record.label,
-        });
-      layout.openPanel();
-    },
+    openRecord,
     startChat: () => {
       startChatTab(client, store);
       layout.openPanel();

@@ -9,10 +9,15 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import * as stories from "./Tickets.stories";
 
 const { FilteredList } = composeStories(stories);
+
+beforeAll(async () => {
+  await preloadAllLazyViews();
+}, 30_000);
 
 afterEach(() => {
   cleanup();

@@ -8,6 +8,7 @@ import {
 } from "@/components/ui/desktop-icon";
 import { Expand, Presence } from "@/components/ui/motion";
 import { arrival, departure, glide } from "@/components/ui/row-motion";
+import "./timeline.css";
 import "./density.css";
 
 type ItemProps = Omit<React.ComponentProps<typeof m.li>, "children">;

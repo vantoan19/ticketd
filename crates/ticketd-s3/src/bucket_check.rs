@@ -92,9 +92,19 @@ pub(super) fn run(client: &S3Client<'_>, prefix: &str) -> Result<(), BucketCheck
     if !(200..300).contains(&head.status) {
         return Err(head_failure(client, &head));
     }
-    versioning_is_on(client)?;
     let probe = format!("{prefix}{PROBE}");
-    can_list_uploads(client, &probe)?;
+    let (versioning, list_uploads) = std::thread::scope(|scope| {
+        let versioning = scope.spawn(|| versioning_is_on(client));
+        let list_uploads = can_list_uploads(client, &probe);
+        let versioning = versioning.join().unwrap_or_else(|_| {
+            Err(BucketCheckError::Storage(RemoteError::Other(
+                "bucket versioning check panicked".into(),
+            )))
+        });
+        (versioning, list_uploads)
+    });
+    versioning?;
+    list_uploads?;
     refuses_a_second_create(client, &probe)?;
     refuses_a_mismatched_update(client, &probe)?;
     read_back(client, &probe, None, GET_OBJECT)?;

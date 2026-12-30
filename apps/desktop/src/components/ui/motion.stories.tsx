@@ -114,5 +114,15 @@ export const Disclosure: Story = {
     "intent-crossfade",
   ],
 };
-export const Pending: Story = { args: { pending: true } };
+export const Pending: Story = {
+  args: { pending: true },
+  parameters: {
+    docs: {
+      description: {
+        story:
+          "The moving band keeps the Reviewing label readable on light and dark paper. With reduced motion, the label stays still.",
+      },
+    },
+  },
+};
 export const ChangeStage: Story = { render: () => <Stages /> };

@@ -1,5 +1,5 @@
+import { TodayMenuItem } from "@/features/today/TodayMenuItem";
 import type { ReactNode } from "react";
-import { ArchiveRestore, ArrowUpRight } from "@/lib/icons";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useMenuParts } from "@/components/ui/menu-parts";
 
@@ -8,6 +8,7 @@ import { useMenuParts } from "@/components/ui/menu-parts";
  * Plan header has no Open, and a card has no inline Rename.
  */
 export type PlanActions = {
+  todayId?: string;
   onOpen?: () => void;
   onOpenGraph?: () => void;
   /** Rows the surface adds to the first group, such as "Filter and display…". */
@@ -33,9 +34,10 @@ export function PlanActionRows({ actions }: { actions: PlanActions }) {
   const second = actions.rename || actions.linkDocument || actions.startChat;
   return (
     <>
+      {actions.todayId && <TodayMenuItem kind="plan" id={actions.todayId} />}
       {actions.onOpen && (
         <Item onSelect={actions.onOpen}>
-          <ArrowUpRight aria-hidden />
+          <DesktopIcon name="ArrowUpRight" size={14} />
           Open
           <Shortcut>↵</Shortcut>
         </Item>
@@ -86,7 +88,7 @@ export function PlanActionRows({ actions }: { actions: PlanActions }) {
           onSelect={actions.archive.run}
         >
           {actions.archive.archived ? (
-            <ArchiveRestore aria-hidden />
+            <DesktopIcon name="ArchiveArrowUp" size={14} />
           ) : (
             <DesktopIcon name="Archive" size={14} />
           )}

@@ -14,6 +14,35 @@ pub struct SidebarCounts {
     pub runs_needing_you: u32,
 }
 
+fn sidebar_counts_sql(has_ext: bool, has_deps: bool) -> &'static str {
+    static SQL: [std::sync::OnceLock<String>; 4] = [
+        std::sync::OnceLock::new(),
+        std::sync::OnceLock::new(),
+        std::sync::OnceLock::new(),
+        std::sync::OnceLock::new(),
+    ];
+    let index = (usize::from(has_ext) << 1) | usize::from(has_deps);
+    SQL[index].get_or_init(|| {
+        let ready = readiness::ready_sql_with("t", has_ext, has_deps);
+        let needs_you = crate::automation_runs::NEEDS_YOU;
+        format!(
+            "SELECT \
+           (SELECT COUNT(*) FROM inbox_entries i WHERE i.person = ?1 AND i.read = 0
+             AND NOT (i.kind = 'status' AND i.to_value = 'In review' AND (
+               julianday(i.timestamp) < julianday('now', '-7 days')
+               OR EXISTS (SELECT 1 FROM workspace_events e
+                 JOIN ticket_history h ON h.number = json_extract(e.current, '$._inbox_review[0]')
+                 JOIN inbox_review_decisions d ON d.id = COALESCE(h.origin_id, i.ticket_id || ':' || h.number)
+                 WHERE e.ticket_id = i.ticket_id AND e.type = 'ticket.status_changed'
+                   AND json_extract(e.current, '$._inbox_review[1]') = i.id AND d.dismissed = 1)
+             ))), \
+           (SELECT COUNT(*) FROM tickets t WHERE {ready}), \
+           (SELECT COUNT(*) FROM tickets WHERE trashed = 0 AND status = 'In progress'), (SELECT COUNT(*) FROM tickets WHERE trashed = 0), \
+           (SELECT COUNT(*) FROM automation_runs WHERE {needs_you})"
+        )
+    })
+}
+
 impl Workspace {
     /// Count unread inbox entries plus Ready and In progress tickets in one read.
     ///
@@ -21,29 +50,25 @@ impl Workspace {
     /// prerequisite, where only Done satisfies one, and not held by their source. Trashed
     /// tickets are excluded from both ticket counts.
     pub fn sidebar_counts(&self) -> Result<SidebarCounts, Error> {
-        let ready = readiness::ready_sql("t");
-        let needs_you = crate::automation_runs::NEEDS_YOU;
-        let counts = self.connection.prepare_cached(
-            &format!(
-                "SELECT \
-               (SELECT COUNT(*) FROM inbox_entries WHERE person = ?1 AND read = 0), \
-               (SELECT COUNT(*) FROM tickets t WHERE {ready}), \
-               (SELECT COUNT(*) FROM tickets WHERE trashed = 0 AND status = 'In progress'), (SELECT COUNT(*) FROM tickets WHERE trashed = 0), \
-               (SELECT COUNT(*) FROM automation_runs WHERE {needs_you})"
-            ),
-        )?.query_row(
-            [crate::inbox::LOCAL_PERSON],
-            |row| {
-                Ok(SidebarCounts {
-                    unread_inbox: row.get(0)?,
-                    ready: row.get(1)?,
-                    in_progress: row.get(2)?,
-                    total: row.get(3)?,
-                    runs_needing_you: row.get(4)?,
-                })
-            },
-        )?;
-        Ok(counts)
+        crate::read_scope::run(&self.connection, |connection| {
+            let (has_ext, has_deps): (bool, bool) = connection
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM external_ownership), EXISTS(SELECT 1 FROM dependencies)",
+                )?
+                .query_row([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            let counts = connection
+                .prepare_cached(sidebar_counts_sql(has_ext, has_deps))?
+                .query_row([crate::inbox::LOCAL_PERSON], |row| {
+                    Ok(SidebarCounts {
+                        unread_inbox: row.get(0)?,
+                        ready: row.get(1)?,
+                        in_progress: row.get(2)?,
+                        total: row.get(3)?,
+                        runs_needing_you: row.get(4)?,
+                    })
+                })?;
+            Ok(counts)
+        })
     }
 }
 

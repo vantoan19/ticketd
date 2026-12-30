@@ -70,14 +70,19 @@ async fn process_request(
             offset,
             limit,
         } => {
-            let trimmed_id = terminal_id.trim();
-            match registry.read_agent_output_paged_for_owners(
-                trimmed_id,
-                &allowed_owners,
-                offset,
-                limit,
-            ) {
-                Ok(page) => {
+            let trimmed_id = terminal_id.trim().to_owned();
+            let registry = Arc::clone(registry);
+            let read_result = tokio::task::spawn_blocking(move || {
+                registry.read_agent_output_paged_for_owners(
+                    &trimmed_id,
+                    &allowed_owners,
+                    offset,
+                    limit,
+                )
+            })
+            .await;
+            match read_result {
+                Ok(Ok(page)) => {
                     tracing::debug!(
                         chat_id = %chat_id,
                         action = "read",
@@ -89,16 +94,17 @@ async fn process_request(
                     );
                     reply(page)
                 }
-                Err(failure) => {
+                Ok(Err(failure)) => {
                     tracing::debug!(
                         chat_id = %chat_id,
                         action = "read",
-                        terminal_id = %trimmed_id,
+                        terminal_id = %terminal_id.trim(),
                         error_kind = %failure.code,
                         "denied terminal IPC read"
                     );
                     AppReply::error(failure.code, failure.message)
                 }
+                Err(_) => ipc_error("internal_error", "Could not read terminal output."),
             }
         }
     })

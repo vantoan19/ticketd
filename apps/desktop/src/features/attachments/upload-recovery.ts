@@ -1,10 +1,10 @@
 import { z } from "zod";
+import { attachments } from "@/lib/api/attachments";
 import {
   attachmentUploadDestinationSchema,
-  attachmentSchema,
-  attachments,
+  attachmentZodSchema as attachmentSchema,
   driveDestinationSchema,
-} from "@/lib/api/attachments";
+} from "@/lib/api/attachments-schemas";
 
 const recordSchema = z.object({
   requestId: z.string(),

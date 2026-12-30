@@ -10,7 +10,8 @@ import {
   within,
 } from "@testing-library/react";
 import { renderWithReads as render } from "@/test/render-with-reads";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import { invoke } from "@tauri-apps/api/core";
 import { hostFailure, syncStatus } from "@/features/sync/sync-fixtures";
 import { SyncStatusContext } from "@/features/sync/sync-status";
@@ -28,6 +29,10 @@ import {
   useInboxTriage,
 } from "@/features/tickets/inbox-triage-context";
 import { deferred } from "@/lib/workspace-reads/test-support";
+
+beforeAll(async () => {
+  await preloadAllLazyViews();
+});
 
 const hours = (n: number) => new Date(Date.now() - n * 3600000).toISOString();
 
@@ -424,7 +429,7 @@ test("a replaced file and a record too large to sync are worded as what they are
   ).toBeTruthy();
 });
 
-test("sync entries sit among Updates by time and mark only shown unread entries", async () => {
+test("conflicts need action above time-ordered updates and mark only shown unread entries", async () => {
   ordinary = [
     {
       id: 1,
@@ -444,9 +449,9 @@ test("sync entries sit among Updates by time and mark only shown unread entries"
     .getAllByRole("listitem")
     .map((item) => item.querySelector(".inbox-title")?.textContent);
   expect(titles).toEqual([
+    "Rate-limit failed login attempts",
     "Add a login audit log",
     "Ordinary",
-    "Rate-limit failed login attempts",
     "A Drive file could not be read",
   ]);
   expect(screen.getByText(/^Needs review/)).toBeTruthy();

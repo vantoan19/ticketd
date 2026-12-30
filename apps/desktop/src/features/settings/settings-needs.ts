@@ -3,9 +3,9 @@ import type { SourceEntry, SourceStatus } from "@/lib/api/sources";
 import type { SyncStatus } from "@/lib/sync-api";
 import type { UpdateSnapshot } from "@/features/updates/client";
 import {
-  statusRow,
+  syncNeedLabel,
   workspaceSyncNeedsReview,
-} from "@/features/sync/sync-recovery";
+} from "@/features/sync/sync-recovery-state";
 import { sourceRows } from "@/features/settings/sources/source-rows";
 import type { SettingsSectionId } from "@/features/settings/settings-sections";
 
@@ -101,7 +101,7 @@ export function deriveNeeds(input: NeedInputs): Need[] {
     needs.push({
       kind: "sync",
       page: "workspace-sync",
-      mark: statusRow(input.sync, 0).label,
+      mark: syncNeedLabel(input.sync),
       opens: true,
     });
   if (input.needsSetup["command-line"])

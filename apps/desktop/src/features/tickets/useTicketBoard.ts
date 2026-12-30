@@ -469,6 +469,27 @@ function readColumn(
   };
 }
 
+function sameBoardColumn(a: BoardColumn, b: BoardColumn): boolean {
+  return (
+    a.id === b.id &&
+    a.status === b.status &&
+    a.name === b.name &&
+    a.color === b.color &&
+    a.hideWhenEmpty === b.hideWhenEmpty &&
+    a.unmapped === b.unmapped &&
+    a.total === b.total &&
+    a.hasNextPage === b.hasNextPage &&
+    a.paging === b.paging &&
+    a.loading === b.loading &&
+    a.error === b.error &&
+    a.current === b.current &&
+    a.failed === b.failed &&
+    (a.tickets === b.tickets ||
+      (a.tickets.length === b.tickets.length &&
+        a.tickets.every((item, index) => item === b.tickets[index])))
+  );
+}
+
 /** A read column as the Board shows it. */
 function shownColumn(column: ColumnRead): BoardColumn {
   return {
@@ -598,16 +619,27 @@ export function useTicketBoard(
   );
   if (advancedTracker !== freshTracker) setFreshTracker(advancedTracker);
 
-  const displayed = useMemo(
-    () =>
-      applyColumnPatches(
-        rawColumns,
-        patches,
-        baseSignature,
-        Boolean(requestFilter.sort),
-      ),
-    [rawColumns, patches, baseSignature, requestFilter],
+  const nextDisplayed = applyColumnPatches(
+    rawColumns,
+    patches,
+    baseSignature,
+    Boolean(requestFilter.sort),
   );
+  // Keep unchanged column objects and the outer array referentially stable across renders.
+  const [stableDisplayed, setStableDisplayed] =
+    useState<BoardColumn[]>(nextDisplayed);
+  let displayed = stableDisplayed;
+  const stabilized = nextDisplayed.map((column, index) => {
+    const prev = stableDisplayed[index];
+    return prev && sameBoardColumn(prev, column) ? prev : column;
+  });
+  const displayedChanged =
+    stabilized.length !== stableDisplayed.length ||
+    stabilized.some((column, index) => column !== stableDisplayed[index]);
+  if (displayedChanged) {
+    displayed = stabilized;
+    setStableDisplayed(stabilized);
+  }
 
   const latestRef = useRef({
     rawColumns,

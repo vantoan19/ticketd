@@ -11,7 +11,7 @@ use ticketd_core::{
 
 use super::{
     AttachmentInput, ChatFailure, Chats, Created, LinkKind, LinkRef, NewChatInput, Outcome,
-    blocking, failed, managed_chat_folders,
+    RESTORING_WORKSPACE, blocking, failed, lock, managed_chat_folders,
 };
 use crate::chat_view::WORK_ON_LEAD;
 
@@ -92,6 +92,7 @@ pub(super) enum Follows {
     Ticket {
         ticket_id: String,
         agent_id: String,
+        expected_status: Option<ticketd_core::Status>,
     },
 }
 
@@ -102,6 +103,26 @@ pub(super) enum Follows {
 pub struct StartTicketInput {
     pub reference: String,
     pub agent_id: String,
+}
+
+pub(super) fn ticket_start_admission(
+    ticket: String,
+    agent: String,
+    chat: String,
+    expected_status: Option<ticketd_core::Status>,
+) -> ticketd_chat_host::StartAdmission {
+    Box::new(move |workspace| {
+        let started = workspace.chat(&chat)?;
+        if started.archived
+            || started.trashed
+            || workspace.agent(&agent)?.runs_with.harness.as_str() != started.harness
+        {
+            return Err(ticketd_core::Error::InvalidToday(
+                "The ticket start is no longer available.".into(),
+            ));
+        }
+        workspace.check_ticket_start(&ticket, Some(&chat), None, Some(&agent), expected_status)
+    })
 }
 
 /// The record a new discussion is on.
@@ -156,7 +177,7 @@ impl Chats {
         })
         .await
         .map_err(|error| failed(error.to_string()))??;
-        self.create_following(new, Some(follows)).await
+        self.create_following(new, Some(follows), None).await
     }
 
     /// Starts an Agent on a ticket, in a Chat of its own with the ticket linked. One
@@ -164,13 +185,20 @@ impl Chats {
     /// gone out, starting again answers with it and sends what is missing.
     pub async fn start_on_ticket(self: &Arc<Self>, input: StartTicketInput) -> Outcome<Created> {
         let _one_at_a_time = self.ticket_starts.lock().await;
-        let host = self.host()?;
+        let host = self.host_async().await?;
         let chats = Arc::clone(self);
         let (new, follows, last) = blocking(move || -> Outcome<_> {
             let workspace = chats.workspace()?;
             let ticket = workspace.show_ticket(&input.reference)?;
             if ticket.trashed {
                 return Err(failed(format!("{} is in Trash", ticket.reference)));
+            }
+            if ticket
+                .prerequisites
+                .iter()
+                .any(|item| !item.trashed && item.unresolved)
+            {
+                return Err(failed("The ticket has open blockers."));
             }
             let agent = workspace.agent(&input.agent_id)?;
             let harness = agent.runs_with.harness.as_str().to_owned();
@@ -209,6 +237,7 @@ impl Chats {
             let follows = Follows::Ticket {
                 ticket_id: ticket.id,
                 agent_id: agent.id,
+                expected_status: Some(ticket.status),
             };
             Ok((new, follows, last))
         })
@@ -222,14 +251,36 @@ impl Chats {
                 });
             }
             if last.first_message != FirstMessage::Sent {
-                self.finish_start(&host, &last, new).await?;
+                if let Follows::Ticket {
+                    ticket_id,
+                    agent_id,
+                    expected_status,
+                } = &follows
+                {
+                    self.finish_start(&host, &last, new, ticket_id, agent_id, *expected_status)
+                        .await?;
+                }
                 return Ok(Created {
                     chat_id: last.chat_id,
                     send_error: None,
                 });
             }
         }
-        self.create_following(new, Some(follows)).await
+        if let Follows::Ticket {
+            ticket_id,
+            agent_id,
+            expected_status,
+        } = &follows
+        {
+            self.workspace()?.check_ticket_start(
+                ticket_id,
+                None,
+                None,
+                Some(agent_id),
+                *expected_status,
+            )?;
+        }
+        self.create_following(new, Some(follows), None).await
     }
 
     /// Sends what an earlier start of this Chat could not, with the Agent's model and
@@ -239,32 +290,50 @@ impl Chats {
         host: &ChatHost,
         last: &TicketStart,
         now: NewChatInput,
+        ticket: &str,
+        agent: &str,
+        expected_status: Option<ticketd_core::Status>,
     ) -> Outcome<()> {
-        let chat = self.workspace()?.chat(&last.chat_id)?;
-        if chat.folder_managed {
-            std::fs::create_dir_all(&chat.execution_folder)
-                .map_err(|error| failed(format!("could not create the Chat's folder: {error}")))?;
-        }
+        let chats = Arc::clone(self);
+        let chat_id = last.chat_id.clone();
+        let chat_id = blocking(move || -> Outcome<String> {
+            let chat = chats.workspace()?.chat(&chat_id)?;
+            if chat.folder_managed {
+                std::fs::create_dir_all(&chat.execution_folder).map_err(|error| {
+                    failed(format!("could not create the Chat's folder: {error}"))
+                })?;
+            }
+            Ok(chat.id)
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))??;
         let settings = StartSettings {
             model: now.model,
             ..StartSettings::default()
         };
-        host.prepare_first_send(&chat.id, settings)
+        host.prepare_first_send(&chat_id, settings)
             .await
             .map_err(ChatFailure::from)?;
+        let admission = ticket_start_admission(
+            ticket.to_owned(),
+            agent.to_owned(),
+            chat_id.clone(),
+            expected_status,
+        );
         if last.first_message == FirstMessage::Queued {
-            match host.resume_queue(&chat.id).await {
+            match host.resume_start_queue(&chat_id, admission).await {
                 // A Chat that is working takes its queue itself: a second click got here
                 // while the first one's message was being handed over.
                 Ok(()) | Err(HostError::Working) => {}
                 Err(error) => return Err(error.into()),
             }
         } else {
-            host.send(
-                &chat.id,
-                Some(&last.request_id),
+            host.send_start(
+                &chat_id,
+                &last.request_id,
                 &now.message,
-                SendMode::Auto,
+                Vec::new(),
+                admission,
             )
             .await
             .map_err(ChatFailure::from)?;
@@ -276,13 +345,13 @@ impl Chats {
     /// discussion's Chat, then gives the Chat the question like any other input.
     /// Repeating `request_id` cannot send it twice.
     pub async fn request_agent(self: &Arc<Self>, send: AgentSend) -> Outcome<AgentRequest> {
-        let host = self.host()?;
+        let host = self.host_async().await?;
         // An earlier Stop is saved first, so that it cannot take this request with it.
         self.advice(host.clone()).save_stops().await?;
         let chats = Arc::clone(self);
         let question = send.question.clone();
         let request_id = send.request_id.clone();
-        let request = blocking(move || -> Outcome<_> {
+        let (mut request, queue_paused) = blocking(move || -> Outcome<_> {
             let mut workspace = chats.workspace()?;
             let agent = workspace.agent(&send.agent_id)?;
             let harness = agent.runs_with.harness.as_str().to_owned();
@@ -363,22 +432,35 @@ impl Chats {
                 )?,
             };
             let chat = workspace.chat(&request.chat_id)?;
+            drop(workspace);
             if chat.folder_managed {
                 std::fs::create_dir_all(&chat.execution_folder).map_err(|error| {
                     failed(format!("could not create the Chat's folder: {error}"))
                 })?;
             }
-            Ok(request)
+            Ok((request, chat.queue_paused))
         })
         .await
         .map_err(|error| failed(error.to_string()))??;
-        host.send(
-            &request.chat_id,
-            Some(&request_id),
-            &question,
-            SendMode::Auto,
-        )
-        .await?;
+        let message = host
+            .send(
+                &request.chat_id,
+                Some(&request_id),
+                &question,
+                SendMode::Auto,
+            )
+            .await?;
+        if request.answer_entry_id.is_some() || request.state == AgentRequestState::Stopped {
+            return Ok(request);
+        }
+        if request.message_id.is_none()
+            && request.state == AgentRequestState::Waiting
+            && message.queued
+        {
+            request.message_id = Some(message.id);
+            request.paused = queue_paused;
+            return Ok(request);
+        }
         let chats = Arc::clone(self);
         blocking(move || chats.agent_request(&request.discussion_id, &request_id))
             .await
@@ -394,9 +476,9 @@ impl Chats {
     }
 
     /// Stop one request: publication is revoked before anything is cancelled.
-    pub async fn stop_agent_request(&self, request_id: &str) -> Outcome<AgentRequest> {
+    pub async fn stop_agent_request(self: &Arc<Self>, request_id: &str) -> Outcome<AgentRequest> {
         Ok(self
-            .advice(self.host()?)
+            .advice(self.host_async().await?)
             .stop_agent_request(request_id)
             .await?)
     }
@@ -404,18 +486,50 @@ impl Chats {
     /// Mark read the Chats whose latest outcome these discussions show.
     pub async fn discussions_seen(self: &Arc<Self>, discussion_ids: Vec<String>) -> Outcome<()> {
         let chats = Arc::clone(self);
-        let shown = blocking(move || -> Outcome<Vec<String>> {
-            let workspace = chats.workspace()?;
+        let (host, changed) = blocking(move || -> Outcome<(Option<ChatHost>, Vec<String>)> {
+            let mut workspace = chats.workspace()?;
             let mut shown = Vec::new();
+            let mut seen = std::collections::HashSet::new();
             for id in &discussion_ids {
-                shown.extend(workspace.chats_shown_by_discussion(id)?);
+                for chat_id in workspace.chats_shown_by_discussion(id)? {
+                    if seen.insert(chat_id.clone()) {
+                        shown.push(chat_id);
+                    }
+                }
             }
-            Ok(shown)
+            if shown.is_empty() {
+                return Ok((None, Vec::new()));
+            }
+            let host = match chats.started_host() {
+                Some(host) => {
+                    if lock(&chats.restore_state).replacing {
+                        return Err(failed(RESTORING_WORKSPACE));
+                    }
+                    host
+                }
+                None => {
+                    drop(workspace);
+                    let host = chats.host()?;
+                    workspace = chats.workspace()?;
+                    host
+                }
+            };
+            let mut changed = Vec::new();
+            for chat_id in shown {
+                let updated = chats
+                    .write_explicit_seen(&chat_id, || workspace.try_mark_chat_seen(&chat_id))?;
+                if updated.is_some() {
+                    changed.push(chat_id);
+                }
+            }
+            Ok((Some(host), changed))
         })
         .await
         .map_err(|error| failed(error.to_string()))??;
-        for chat_id in shown {
-            self.mark_read(&chat_id).await?;
+        if let Some(host) = host {
+            for chat_id in changed {
+                host.notify_changed(&chat_id).await?;
+            }
         }
         Ok(())
     }

@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider";
 import { DraftRecoveryProvider } from "@/lib/draft-recovery";
 import {
@@ -46,7 +47,10 @@ window.ResizeObserver = class {
   disconnect() {}
 };
 beforeAll(async () => {
-  await import("@/features/markdown/MarkdownEditor");
+  await Promise.all([
+    import("@/features/markdown/MarkdownEditor"),
+    preloadAllLazyViews(),
+  ]);
 });
 afterEach(() => {
   cleanup();

@@ -60,6 +60,8 @@ pub fn started() {
 /// How long after a ticket changes its Automation may start. Passes are cheap: with
 /// nothing new in the event log, one reads each cursor and writes nothing.
 const TICK: Duration = Duration::from_secs(5);
+/// Coalesces bursts of workspace-wide change notifications before running a pass.
+const WORKSPACE_WAKE_DEBOUNCE: Duration = Duration::from_millis(200);
 
 /// The one Automation runner of this process, so that the loop and the commands that
 /// end runs reach the same one. It is created when the desktop starts, before any command
@@ -178,8 +180,11 @@ pub(crate) async fn run(runner: AutomationRunner) {
     let first = runner.clone();
     let _ = tauri::async_runtime::spawn_blocking(move || first.start_up()).await;
     let _ = STARTED.set(());
-    let mut seen = 0;
+    let mut wakes = crate::wake::CHANGED.subscribe();
     loop {
+        // Observe the current wake state before `pass()` so any change signaled
+        // during the pass wakes the next wait immediately.
+        wakes.borrow_and_update();
         let busy = {
             let runner = runner.clone();
             // Host recovery and the pass use SQLite: keep both off the async threads.
@@ -189,12 +194,12 @@ pub(crate) async fn run(runner: AutomationRunner) {
                 .unwrap_or(true)
         };
         let wait = if busy { TICK } else { crate::wake::IDLE };
-        seen = tauri::async_runtime::spawn_blocking(move || {
-            crate::wake::CHANGED.wait(&mut seen, wait);
-            seen
-        })
-        .await
-        .unwrap_or(seen);
+        if matches!(
+            tokio::time::timeout(wait, wakes.changed()).await,
+            Ok(Ok(()))
+        ) {
+            tokio::time::sleep(WORKSPACE_WAKE_DEBOUNCE).await;
+        }
     }
 }
 

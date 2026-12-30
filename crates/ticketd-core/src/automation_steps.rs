@@ -23,11 +23,8 @@ struct Fields {
 }
 
 /// The ticket's status as a person reads it: its Project's name for it, else the kind.
-fn status_word(ticket: &crate::Ticket) -> String {
-    ticket
-        .project_status
-        .as_ref()
-        .map_or_else(|| ticket.status.to_string(), |own| own.name.clone())
+fn status_word(status: Status, project_status: Option<&crate::ProjectStatusRef>) -> String {
+    project_status.map_or_else(|| status.to_string(), |own| own.name.clone())
 }
 
 /// `text` with each field reference replaced by its value. Anything else in double
@@ -79,11 +76,31 @@ pub struct AutomationNotification {
 }
 
 impl Workspace {
+    fn ticket_text_fields(&self, reference: &str) -> Result<(String, String, String), Error> {
+        let row: Option<(String, String, String, Option<crate::ProjectStatusRef>)> = self
+            .connection
+            .prepare_cached(&format!(
+                "SELECT t.reference, t.title, t.status, {} FROM tickets t WHERE t.reference = ?1",
+                statuses::ref_sql("t")
+            ))?
+            .query_row([reference], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
+            .optional()?;
+        let (reference, title, status, project_status) =
+            row.ok_or_else(|| Error::NotFound(reference.to_owned()))?;
+        Ok((
+            reference,
+            title,
+            status_word(status.parse()?, project_status.as_ref()),
+        ))
+    }
+
     fn run_fields(&self, run: &AutomationRun) -> Result<Fields, Error> {
         let Some(ticket) = &run.ticket else {
             return Ok(Fields::default());
         };
-        let ticket = self.show_ticket(&ticket.reference)?;
+        let (reference, title, status) = self.ticket_text_fields(&ticket.reference)?;
         let values = run.event.as_ref().and_then(|event| match event.kind {
             WorkspaceEventType::TicketTagAdded => event.current.as_ref(),
             WorkspaceEventType::TicketTagRemoved => event.previous.as_ref(),
@@ -94,9 +111,9 @@ impl Workspace {
             | WorkspaceEventType::TicketAssigned => None,
         });
         Ok(Fields {
-            status: status_word(&ticket),
-            reference: ticket.reference,
-            title: ticket.title,
+            status,
+            reference,
+            title,
             tag: values
                 .and_then(|values| values["tag"].as_str())
                 .unwrap_or_default()
@@ -164,7 +181,12 @@ impl Workspace {
         let (kind, id) = match status {
             Some(id) => {
                 let kind = statuses::kind_of(&self.connection, id)?.unwrap_or(kind);
-                let project = self.show_ticket(reference)?.project_id;
+                let project: Option<String> = self
+                    .connection
+                    .prepare_cached("SELECT project_id FROM tickets WHERE reference = ?1")?
+                    .query_row([reference], |row| row.get(0))
+                    .optional()?
+                    .ok_or_else(|| Error::NotFound(reference.to_owned()))?;
                 let carried =
                     statuses::carried(&self.connection, Some(id), project.as_deref(), kind)?;
                 (kind, carried)
@@ -192,24 +214,56 @@ impl Workspace {
         let Some(ticket) = &run.ticket else {
             return Err(Error::AutomationRun("the run has no ticket".into()));
         };
-        let ticket = self.show_ticket(&ticket.reference)?;
+        let row: Option<(
+            String,
+            String,
+            Option<String>,
+            Option<crate::ProjectStatusRef>,
+        )> = self
+            .connection
+            .prepare_cached(&format!(
+                "SELECT t.id, t.status, t.project_id, {} FROM tickets t WHERE t.reference = ?1",
+                statuses::ref_sql("t")
+            ))?
+            .query_row([&ticket.reference], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
+            .optional()?;
+        let (ticket_id, status_text, project_id, project_status) =
+            row.ok_or_else(|| Error::NotFound(ticket.reference.clone()))?;
+        let ticket_status: Status = status_text.parse()?;
+        let tags: Option<std::collections::HashSet<String>> = if checks
+            .iter()
+            .any(|check| matches!(check, Check::Tag { .. }))
+        {
+            let mut stmt = self
+                .connection
+                .prepare_cached("SELECT tag_name FROM ticket_tags WHERE ticket_id = ?1")?;
+            let found = stmt
+                .query_map([&ticket_id], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            Some(found)
+        } else {
+            None
+        };
         Ok(checks.iter().all(|check| match check {
-            Check::Tag { tag, has } => ticket.tags.contains(tag) == *has,
+            Check::Tag { tag, has } => tags.as_ref().is_some_and(|tags| tags.contains(tag)) == *has,
             // A check with nothing chosen passes nothing; such an If cannot be
             // switched on, so this is only what a definition from elsewhere gets.
             Check::Status {
                 status,
-                project_status,
+                project_status: wanted_status,
                 is,
-            } => match project_status {
-                Some(id) => {
-                    (ticket.project_status.as_ref().map(|shown| &shown.id) == Some(id)) == *is
-                }
-                None => status.is_some_and(|status| (ticket.status == status) == *is),
+            } => match wanted_status {
+                Some(id) => (project_status.as_ref().map(|shown| &shown.id) == Some(id)) == *is,
+                None => status.is_some_and(|status| (ticket_status == status) == *is),
             },
-            Check::Project { project_id, is } => project_id
+            Check::Project {
+                project_id: wanted_project,
+                is,
+            } => wanted_project
                 .as_ref()
-                .is_some_and(|project| (ticket.project_id == *project) == *is),
+                .is_some_and(|project| (project_id == *project) == *is),
         }))
     }
 
@@ -250,24 +304,26 @@ impl Workspace {
         if !has_ticket {
             return Ok(Some(resolve(text, &Fields::default())));
         }
-        let recent: Option<String> = self
+        let recent: Option<(String, String, String, Option<crate::ProjectStatusRef>)> = self
             .connection
-            .query_row(
-                "SELECT reference FROM tickets WHERE trashed = 0 ORDER BY updated_at DESC, rowid DESC LIMIT 1",
-                [],
-                |row| row.get(0),
-            )
+            .prepare_cached(&format!(
+                "SELECT t.reference, t.title, t.status, {} FROM tickets t
+                  WHERE t.trashed = 0 ORDER BY t.updated_at DESC, t.rowid DESC LIMIT 1",
+                statuses::ref_sql("t")
+            ))?
+            .query_row([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
             .optional()?;
-        let Some(reference) = recent else {
+        let Some((reference, title, status, project_status)) = recent else {
             return Ok(None);
         };
-        let ticket = self.show_ticket(&reference)?;
         Ok(Some(resolve(
             text,
             &Fields {
-                status: status_word(&ticket),
-                reference: ticket.reference,
-                title: ticket.title,
+                status: status_word(status.parse()?, project_status.as_ref()),
+                reference,
+                title,
                 tag: tag.unwrap_or_default().to_owned(),
             },
         )))

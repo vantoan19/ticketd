@@ -2,7 +2,7 @@
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Spinner } from "@/components/ui/spinner";
-import { useChatRequests } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/chat-contexts";
 import {
   useStartAgent,
   useStarting,

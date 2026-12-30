@@ -9,7 +9,8 @@ import {
   within,
 } from "@testing-library/react";
 import { useEffect } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import {
   useStatusLine,
@@ -23,6 +24,10 @@ import { UpdatePrompt } from "./UpdatePrompt";
 vi.mock("@/lib/api/workspace", () => ({
   workspaceClient: { openLink: vi.fn() },
 }));
+
+beforeAll(async () => {
+  await preloadAllLazyViews();
+});
 
 beforeEach(() => {
   vi.mocked(workspaceClient.openLink).mockResolvedValue(undefined);

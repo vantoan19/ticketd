@@ -1,3 +1,4 @@
+import { TodayMenuItem } from "@/features/today/TodayMenuItem";
 import { noteChatsRead } from "./api";
 import { chord } from "./chord";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -9,6 +10,7 @@ import { skip, useRead } from "@/lib/workspace-reads";
 
 /** A board's card. Scratchpad is permanent: no rename. */
 export function CardMenuRows({
+  todayId,
   onOpen,
   onRename,
   onCopy,
@@ -17,6 +19,7 @@ export function CardMenuRows({
   onOpen: () => void;
   onRename?: (() => void) | undefined;
   onCopy: () => void;
+  todayId?: string;
   onTrash?: (() => void) | undefined;
 }) {
   const { Item, Separator } = useMenuParts();
@@ -38,6 +41,7 @@ export function CardMenuRows({
         <DesktopIcon name="Link2" size={14} />
         Copy link
       </Item>
+      {todayId && <TodayMenuItem kind="whiteboard" id={todayId} />}
       {onTrash && <TrashRows onTrash={onTrash} />}
     </>
   );
@@ -68,6 +72,7 @@ function TrashRows({
 
 /** The open board's ⋯. */
 export function BoardMenuRows({
+  todayId,
   onRename,
   onSelectAll,
   onCopy,
@@ -76,6 +81,7 @@ export function BoardMenuRows({
   onRename?: (() => void) | undefined;
   onSelectAll: () => void;
   onCopy: () => void;
+  todayId?: string;
   onTrash?: (() => void) | undefined;
 }) {
   const { Item, Shortcut } = useMenuParts();
@@ -97,6 +103,7 @@ export function BoardMenuRows({
         <DesktopIcon name="Link2" size={14} />
         Copy link
       </Item>
+      {todayId && <TodayMenuItem kind="whiteboard" id={todayId} />}
       {onTrash && <TrashRows onTrash={onTrash} />}
     </>
   );

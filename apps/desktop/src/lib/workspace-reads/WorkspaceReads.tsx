@@ -10,6 +10,7 @@ import {
 } from "./change-signal";
 import { createReads } from "./engine";
 import { ReadsContext } from "./reads-context";
+import { runReplaceResets } from "./replace-hooks";
 
 /**
  * The root of workspace reads. It owns the cache and the change signal (the
@@ -29,7 +30,10 @@ export function WorkspaceReads({
   const [polled] = useState(() => pollWorkspaceChanges());
   const source = signal ?? polled;
   const moved = useCallback((replaced = false) => {
-    if (replaced) setScope(Symbol());
+    if (replaced) {
+      runReplaceResets();
+      setScope(Symbol());
+    }
     setVersion((value) => value + 1);
   }, []);
   const [reads] = useState(() => createReads(source, moved));

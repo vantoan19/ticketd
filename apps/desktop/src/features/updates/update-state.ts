@@ -4,7 +4,7 @@ import {
   useContext,
   type ReactNode,
 } from "react";
-import { Download, RotateCw } from "@/lib/icons";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import type { FloatingPromptTone } from "@/components/ui/floating-prompt-card";
 import type { UpdateInfo, UpdateSnapshot } from "./client";
 import { workspaceClient } from "@/lib/api/workspace";
@@ -81,7 +81,10 @@ export function useUpdateNotice(): UpdatePromptModel | undefined {
         primaryAction: {
           label: "Restart",
           what: "open the restart dialog",
-          icon: createElement(RotateCw, { "aria-hidden": true }),
+          icon: createElement(DesktopIcon, {
+            name: "RotateCw",
+            size: "inherit",
+          }),
           run: () => updates.openRestart(snapshot.update),
         },
         onDismiss: dismiss(snapshot.update.version),
@@ -95,7 +98,10 @@ export function useUpdateNotice(): UpdatePromptModel | undefined {
         primaryAction: {
           label: "Download .deb",
           what: "open the download",
-          icon: createElement(Download, { "aria-hidden": true }),
+          icon: createElement(DesktopIcon, {
+            name: "Download",
+            size: "inherit",
+          }),
           run: () => workspaceClient.openLink(snapshot.update.release_url),
         },
         onDismiss: dismiss(snapshot.update.version),
@@ -114,7 +120,10 @@ export function useUpdateNotice(): UpdatePromptModel | undefined {
         primaryAction: {
           label: "Download",
           what: "open the download",
-          icon: createElement(Download, { "aria-hidden": true }),
+          icon: createElement(DesktopIcon, {
+            name: "Download",
+            size: "inherit",
+          }),
           run: () => workspaceClient.openLink(snapshot.update.release_url),
         },
         onDismiss: dismiss(snapshot.update.version),

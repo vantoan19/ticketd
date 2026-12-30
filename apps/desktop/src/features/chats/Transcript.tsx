@@ -1,3 +1,4 @@
+import { Card } from "@/components/ui/card";
 import {
   ConnectorReceipt,
   type ConnectorReceiptEntry,
@@ -116,6 +117,7 @@ import {
   ChatWorkspaceImages,
 } from "./ChatTranscriptMedia";
 import { ChatGitCommitCards } from "./ChatGitCommitCard";
+import "./chat-results.css";
 import { draftOf } from "./drafts";
 import { openFileLineTarget, type OpenChatFile } from "./chat-file-tabs";
 import { type TabTarget } from "@/features/tabs/owner-tabs";
@@ -161,6 +163,8 @@ import {
   isLive,
   turnRuns,
   lastOf,
+  partsDeltaRoot,
+  textDeltaRoot,
   recordNamer,
   type RecordName,
   type TranscriptPart,
@@ -201,9 +205,12 @@ import {
 import { Presence, Appear, Shimmer } from "@/components/ui/motion";
 import {
   anchorGroup,
+  ReadingContext,
   useReading,
+  type Reading,
 } from "@/features/chats/use-transcript-scroll";
 import { useNow } from "@/features/chats/use-now";
+import { stretchWords } from "@/features/chats/stretch";
 import {
   ChatSearchContext,
   useChatSearchMarks,
@@ -246,6 +253,9 @@ export type TranscriptActions = {
 };
 
 const noop = () => {};
+const EMPTY_TRANSCRIPT_REQUESTS: readonly TranscriptItem[] = [];
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+const EMPTY_QUEUE: ChatState["queue"] = [];
 
 const DELIVERY_CAPTION = {
   // Saved here is not the same as received there.
@@ -359,7 +369,7 @@ function SentPlainText({
 }
 
 /** A sent message's own words: its quotes as quotes, its mentions as links. */
-function SentText({ text }: { text: string }) {
+const SentText = memo(function SentText({ text }: { text: string }) {
   const { links, trashed } = useContext(SentLinksContext);
   const { preview, open } = useContext(ChatFilesContext);
   const openFileLine = useCallback<FileLineOpenHandler>(
@@ -397,7 +407,7 @@ function SentText({ text }: { text: string }) {
       )}
     </>
   );
-}
+});
 
 export function SentAttachment({
   file,
@@ -443,6 +453,114 @@ export function SentAttachment({
   );
 }
 
+type ClampObserverEntry = {
+  clampLines: number;
+  onResult: (long: boolean) => void;
+};
+
+const clampEntries = new Map<HTMLElement, ClampObserverEntry>();
+let clampObserver: ResizeObserver | null = null;
+let clampObserverCtor: typeof ResizeObserver | null = null;
+
+function measureClampedBatch(targets: Iterable<HTMLElement>) {
+  const needsUnclamp: Array<{
+    box: HTMLElement;
+    entry: ClampObserverEntry;
+    line: number;
+    clientHeight: number;
+    clamped: string | null;
+    full: number;
+  }> = [];
+
+  for (const box of targets) {
+    const entry = clampEntries.get(box);
+    if (!entry) continue;
+    const style = getComputedStyle(box);
+    const line = parseFloat(style.lineHeight);
+    const clientHeight = box.clientHeight;
+    if (
+      line > 0 &&
+      clientHeight > 0 &&
+      clientHeight < (entry.clampLines - 0.5) * line &&
+      box.scrollHeight <= clientHeight + 2
+    ) {
+      entry.onResult(Math.round(clientHeight / line) > entry.clampLines);
+      continue;
+    }
+    needsUnclamp.push({
+      box,
+      entry,
+      line,
+      clientHeight,
+      clamped: box.getAttribute("data-clamped"),
+      full: 0,
+    });
+  }
+
+  if (needsUnclamp.length === 0) return;
+
+  // Phase 1: remove data-clamped from all boxes needing unclamped measurement.
+  for (const item of needsUnclamp) {
+    item.box.removeAttribute("data-clamped");
+  }
+  // Phase 2: read scrollHeight for all boxes in one layout pass.
+  for (const item of needsUnclamp) {
+    item.full = item.box.scrollHeight;
+  }
+  // Phase 3: restore data-clamped on all boxes.
+  for (const item of needsUnclamp) {
+    if (item.clamped !== null) {
+      item.box.setAttribute("data-clamped", item.clamped);
+    }
+  }
+  for (const item of needsUnclamp) {
+    const lines =
+      item.line > 0
+        ? Math.round(item.full / item.line)
+        : item.full > item.clientHeight + 1
+          ? Infinity
+          : 1;
+    item.entry.onResult(lines > item.entry.clampLines);
+  }
+}
+
+function observeClampedBox(
+  box: HTMLElement,
+  clampLines: number,
+  onResult: (long: boolean) => void,
+): (() => void) | undefined {
+  if (typeof ResizeObserver === "undefined") return undefined;
+  if (!clampObserver || clampObserverCtor !== ResizeObserver) {
+    clampObserver?.disconnect();
+    clampObserverCtor = ResizeObserver;
+    clampObserver = new ResizeObserver((entries) => {
+      if (entries.length === 0) {
+        measureClampedBatch(clampEntries.keys());
+        return;
+      }
+      const targets: HTMLElement[] = [];
+      for (const entry of entries) {
+        if (entry.target instanceof HTMLElement) targets.push(entry.target);
+      }
+      measureClampedBatch(targets);
+    });
+    for (const existing of clampEntries.keys()) {
+      clampObserver.observe(existing);
+    }
+  }
+  clampEntries.set(box, { clampLines, onResult });
+  clampObserver.observe(box);
+  return () => {
+    clampEntries.delete(box);
+    clampObserver?.unobserve(box);
+    if (clampEntries.size === 0) {
+      clampObserver?.disconnect();
+      clampObserver = null;
+      clampObserverCtor = null;
+    }
+  };
+}
+
 /**
  * Your message, exactly as sent, on the right. Past four lines it folds behind
  * Show more. Copy shows beside it on hover or focus; the turn's time is on its
@@ -470,8 +588,8 @@ function UserMessage({
   );
   const shared = notes?.get(item.id);
   const asked = useAskedAgent(item.id);
-  const { homeAgentId, paused } = useAgentChat();
-  const named = asked && asked.id !== homeAgentId ? asked : undefined;
+  const { homeAgent, paused } = useAgentChat();
+  const named = asked && asked.id !== homeAgent?.id ? asked : undefined;
   const canSendNow = useCanSendQueued(chat);
   // An unsent message is still in the queue: its actions act on it there, so
   // nothing is ever sent twice.
@@ -513,12 +631,8 @@ function UserMessage({
   useLayoutEffect(() => {
     const box = text.current;
     if (!box || more) return;
-    const measure = () => setLong(renderedLines(box) > 8);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(box);
-    return () => observer.disconnect();
+    setLong(renderedLines(box, 8) > 8);
+    return observeClampedBox(box, 8, setLong);
   }, [item.text, more]);
   return (
     <div className="chat-you-part">
@@ -641,14 +755,14 @@ function UserMessage({
 const Response = memo(function Response({
   item,
   harness,
-  save,
+  onSave,
   showAuthor = true,
   artifactCards,
 }: {
   item: ItemOf<"response">;
   harness: string;
   /** Set on a turn's final response: its menu offers Save as Document. */
-  save?: () => void;
+  onSave?: ((item: ItemOf<"response">) => void) | undefined;
   /** False when the turn's summary line already displays the harness/agent name. */
   showAuthor?: boolean;
   artifactCards?: boolean;
@@ -664,7 +778,7 @@ const Response = memo(function Response({
   return (
     <div className="chat-turn">
       <Arrives id={item.id} className="flex flex-col">
-        <ResponseMenu item={item} save={save}>
+        <ResponseMenu item={item} onSave={onSave}>
           {showAuthor && !subAgent && (
             <span className="chat-reply-author">{harness}</span>
           )}
@@ -698,11 +812,11 @@ const ChatQuoteContext = createContext<{
  */
 function ResponseMenu({
   item,
-  save,
+  onSave,
   children,
 }: {
   item: ItemOf<"response">;
-  save: (() => void) | undefined;
+  onSave: ((item: ItemOf<"response">) => void) | undefined;
   children: ReactNode;
 }) {
   const { chatId } = useContext(ChatFilesContext);
@@ -745,8 +859,8 @@ function ResponseMenu({
             <ContextMenuItem onSelect={() => copy("response", item.text)}>
               <Copy aria-hidden /> Copy response
             </ContextMenuItem>
-            {save && (
-              <ContextMenuItem onSelect={save}>
+            {onSave && (
+              <ContextMenuItem onSelect={() => onSave(item)}>
                 <FilePlus2 aria-hidden /> Save as Document
               </ContextMenuItem>
             )}
@@ -799,7 +913,7 @@ function ReplyActions({
           })
       : undefined;
   // An Agent's own Chat keeps an answer's actions behind one control.
-  if (agent.discussion || agent.homeAgentId) {
+  if (agent.discussion || agent.homeAgent) {
     const { results } = agent;
     const menu = (
       <AgentReplyMenu
@@ -824,12 +938,7 @@ function ReplyActions({
   }
   return (
     <div className="turn-actions-bar" data-quiet={latest ? undefined : ""}>
-      <CopyButton
-        text={item.text}
-        label="Copy response"
-        caption="Copy"
-        icon={<DesktopIcon name="Copy" size={12} />}
-      />
+      <CopyButton text={item.text} label="Copy response" />
       {beside && (
         <Button
           variant="ghost"
@@ -840,21 +949,17 @@ function ReplyActions({
         </Button>
       )}
       {!readOnly && (
-        <Button
-          variant="ghost"
-          size="compact-caption"
-          aria-label="Save as Document"
+        <IconButton
+          label="Save as Document"
           onClick={() => actions.saveAsDocument(item)}
         >
           <FilePlus2 aria-hidden />
-          <span className="chat-turn-save-label">Save as Document</span>
-          <span className="chat-turn-save-compact">Save Document</span>
-        </Button>
+        </IconButton>
       )}
       {quote && (
-        <Button variant="ghost" size="compact-caption" onClick={quote}>
-          <MessageSquare aria-hidden /> Quote
-        </Button>
+        <IconButton label="Quote" onClick={quote}>
+          <MessageSquare aria-hidden />
+        </IconButton>
       )}
     </div>
   );
@@ -929,15 +1034,15 @@ function StepDetail({
   const client = useChatClient();
   const webLink = useWebLinkNavigation();
   const targets = step.targets ?? [];
-  const words = stepWords(step);
   // Opened, a command shows exactly what ran.
   const command = step.kind === "run" ? step.command : undefined;
   const {
     chatId,
-    folder,
+    folderPath,
     output: readOutput,
     preview,
   } = useContext(ChatFilesContext);
+  const { detail } = stepWords(step, undefined, folderPath);
   const [failure, setFailure] = useState("");
   const files = opensFiles(step) || (step.explored?.files.length ?? 0) > 0;
   const diff = step.kind === "edit" || step.kind === "create";
@@ -998,20 +1103,14 @@ function StepDetail({
       ? targets.filter((target) => target.text !== primaryDiffPath)
       : targets;
   const output = whole && whole.toolId === toolId ? whole.text : step.output;
-  // A command says where it ran: its own folder, or the Chat's.
-  const detail =
-    command && !step.folder && folder
-      ? [words.detail, `in ${folder}`].filter(Boolean).join(" · ")
-      : words.detail;
   return (
-    <div className="chat-steplist" id={command ? undefined : id}>
+    <div className="chat-steplist" data-step-detail="" id={id}>
       {command ? (
-        // Remounted when the whole output arrives, so it opens at its last line again.
         <OutputBox
-          key={output === step.output ? "end" : "whole"}
-          id={id}
+          id={`${id}-output`}
           command={command}
           output={output}
+          details={detail}
           onOpen={
             preview &&
             ((content, opener) =>
@@ -1070,11 +1169,15 @@ function StepDetail({
           {loadedDiff && primaryDiffPath && preview && (
             <div className="step-detail-box">
               <div className="step-detail-head">
-                <span className="step-detail-path">{primaryDiffPath}</span>
+                <Tooltip content={primaryDiffPath}>
+                  <bdo className="step-detail-path" dir="ltr" tabIndex={0}>
+                    {primaryDiffPath}
+                  </bdo>
+                </Tooltip>
                 <Button
                   type="button"
                   variant="ghost"
-                  size="xs"
+                  size="compact-caption"
                   onClick={(event) =>
                     preview(
                       {
@@ -1093,7 +1196,11 @@ function StepDetail({
                 </Button>
               </div>
               <div className="step-inline-diff">
-                <InlineDiffView diff={loadedDiff} />
+                <InlineDiffView
+                  diff={loadedDiff}
+                  showFileHeaders={false}
+                  variant="chat"
+                />
               </div>
             </div>
           )}
@@ -1181,7 +1288,7 @@ function StepDetail({
           {failure}
         </p>
       )}
-      {detail && <p className="chat-fine">{detail}</p>}
+      {!command && detail && <p className="chat-fine">{detail}</p>}
       {step.result && <p className="chat-fine">{step.result}</p>}
       {step.truncated && (
         <p className="chat-fine">
@@ -1254,7 +1361,12 @@ export const StepRow = memo(function StepRow({
           ],
         }
       : step;
-  const words = stepWords(namedStep, useRecordName());
+  const {
+    chatId,
+    folderPath,
+    preview: openFile,
+  } = useContext(ChatFilesContext);
+  const words = stepWords(namedStep, useRecordName(), folderPath);
   const running = live && step.state === "running";
   // MOTION-8: a step that finishes in view starts at its running verb's width,
   // then eases to its own, so the name after it neither jumps nor leaves a gap.
@@ -1282,7 +1394,6 @@ export const StepRow = memo(function StepRow({
   const task = useStepTask(
     step.sourceKeys?.[0]?.endsWith(":0") ? step.toolId : undefined,
   );
-  const { chatId, preview: openFile } = useContext(ChatFilesContext);
   const detail =
     !task &&
     (Boolean(step.explored) ||
@@ -1294,8 +1405,7 @@ export const StepRow = memo(function StepRow({
       Boolean(step.omitted_files && step.targets?.length) ||
       Boolean(
         words.detail ||
-        (step.result &&
-          (call?.recovery || step.ticketd?.[0]?.connector !== "linear")) ||
+        (step.result && (call?.recovery || call?.connector !== "linear")) ||
         step.truncated,
       ));
   const diffExpandable =
@@ -1422,6 +1532,12 @@ export const StepRow = memo(function StepRow({
     <button
       type="button"
       className="chat-steps"
+      data-step-row=""
+      data-connector-step={call?.connector ? "" : undefined}
+      data-step-account={
+        running && step.kind === "run" && step.description ? "" : undefined
+      }
+      data-step-failed={step.state === "failed" ? "" : undefined}
       {...anchor}
       data-chat-search={step.sourceKeys?.[0]}
       data-running={running ? "" : undefined}
@@ -1430,7 +1546,7 @@ export const StepRow = memo(function StepRow({
       aria-label={words.label}
       aria-describedby={decision ? described : undefined}
       onClick={(event) => {
-        reading.keep(event.currentTarget);
+        reading.keep(event.currentTarget, open ? undefined : id);
         setOpen(!open);
       }}
     >
@@ -1444,6 +1560,9 @@ export const StepRow = memo(function StepRow({
   ) : (
     <div
       className="chat-steps"
+      data-step-row=""
+      data-connector-step={call?.connector ? "" : undefined}
+      data-step-failed={step.state === "failed" ? "" : undefined}
       {...anchor}
       data-chat-search={step.sourceKeys?.[0]}
       data-running={running ? "" : undefined}
@@ -1460,7 +1579,7 @@ export const StepRow = memo(function StepRow({
           aria-controls={open ? id : undefined}
           aria-label={`Preview ${words.label}`}
           onClick={(event) => {
-            reading.keep(event.currentTarget);
+            reading.keep(event.currentTarget, open ? undefined : id);
             setOpen(!open);
           }}
         >
@@ -1568,7 +1687,11 @@ function RecordStep({
       break;
   }
   return (
-    <div className="chat-steps" data-anchor={anchor} data-chat-search={anchor}>
+    <div
+      className="chat-steps chat-record-step"
+      data-anchor={anchor}
+      data-chat-search={anchor}
+    >
       <RowLine icon={icon}>{words}</RowLine>
     </div>
   );
@@ -1664,7 +1787,7 @@ function Warnings({
         aria-expanded={shown}
         aria-controls={shown ? id : undefined}
         onClick={(event) => {
-          reading.keep(event.currentTarget);
+          reading.keep(event.currentTarget, shown ? undefined : id);
           setOpen(!open);
         }}
       >
@@ -1690,7 +1813,7 @@ function Warnings({
   );
 }
 
-function Row({
+const Row = memo(function Row({
   row,
   harness,
   readOnly,
@@ -1762,7 +1885,7 @@ function Row({
         />
       );
   }
-}
+});
 
 /**
  * A stretch of a turn's work, between two progress notes. While it is in progress
@@ -1771,7 +1894,7 @@ function Row({
  * Then it folds to one muted row, which opens to its steps. A stretch that was
  * already done when it first showed starts folded; the person's own toggle wins.
  */
-function StretchView({
+const StretchView = memo(function StretchView({
   stretch,
   chatId,
   harness,
@@ -1783,6 +1906,10 @@ function StretchView({
   hideAuthor = false,
   revealed,
   found,
+  beforeCurrent,
+  pinResults,
+  resultsOnly,
+  onInspect,
 }: {
   stretch: Stretch;
   chatId: string;
@@ -1797,10 +1924,34 @@ function StretchView({
   /** Counts the times the turn's records row asked for its changes to be shown. */
   revealed: number;
   found?: boolean | undefined;
+  beforeCurrent?: ReactNode;
+  pinResults: boolean;
+  resultsOnly: boolean;
+  onInspect: (key: string) => void;
 }) {
   const prefix = `${chatId}:stretch:`;
   const stretchKey = prefix + stretch.key;
-  const members = stretch.rows.flatMap((row) =>
+  const running = stretch.ongoing
+    ? stretch.rows.findIndex(
+        (row) => row.kind === "step" && row.step.state === "running",
+      )
+    : -1;
+  const [inspectedCurrent, setInspectedCurrent] = useState<string>();
+  const inspectedIndex = stretch.rows.findIndex(
+    (row) => row.key === inspectedCurrent,
+  );
+  // Keep the partition that mounts an inspected Step in place through settlement.
+  // The open output can keep its focus and internal scroll when later Steps arrive.
+  const current =
+    inspectedIndex >= 0 && (running < 0 || inspectedIndex < running)
+      ? inspectedIndex
+      : running;
+  const currentKey = stretch.rows[current]?.key;
+  const partitioned = current > 1 && (!always || inspectedIndex >= 0);
+  const previous = partitioned ? stretch.rows.slice(0, current) : stretch.rows;
+  const label = partitioned ? stretchWords(previous) : stretch.label;
+  const [summary, failures] = label.split(/ · (?=\d+ failed$)/);
+  const members = previous.flatMap((row) =>
     row.kind === "step" ? (row.step.sourceKeys ?? [row.key]) : [row.key],
   );
   const [toggled, setToggled] = useState(() => savedToggle(prefix, members));
@@ -1812,6 +1963,36 @@ function StretchView({
     setToggled(toggles.get(stretchKey));
   }, [revealed, stretchKey]);
   const reading = useReading();
+  const [inspected, setInspected] = useState(false);
+  const stretchReading = useMemo<Reading>(
+    () => ({
+      ...reading,
+      keep(element, openedId) {
+        if (openedId) {
+          setInspected(true);
+          if (currentKey) {
+            setInspectedCurrent((key) => key ?? currentKey);
+            onInspect(stretch.key);
+          }
+        }
+        reading.keep(element, openedId);
+      },
+    }),
+    [reading, currentKey, onInspect, stretch.key],
+  );
+  const currentReading = useMemo<Reading>(
+    () => ({
+      ...reading,
+      keep(element, openedId) {
+        if (openedId && currentKey) {
+          setInspectedCurrent((key) => key ?? currentKey);
+          onInspect(stretch.key);
+        }
+        reading.keep(element, openedId);
+      },
+    }),
+    [reading, currentKey, onInspect, stretch.key],
+  );
   const part = useRef<HTMLDivElement>(null);
   const rowButton = useRef<HTMLButtonElement>(null);
   const bodyId = useId();
@@ -1819,13 +2000,17 @@ function StretchView({
   const kept = useKeptOpen(!stretch.ongoing, part, inView);
   // Shown bare (steps only) while it is the work going on, or kept after it ends in
   // view, so the row does not appear above steps someone is reading.
-  const bare = always || (toggled === undefined && kept);
-  const open = bare || (toggled ?? defaultOpen) || found;
+  const bare =
+    always || (!partitioned && toggled === undefined && (kept || pinResults));
+  // A new running Step can add a work line above the Steps already in use.
+  const open =
+    bare || (toggled ?? (defaultOpen || (partitioned && inspected))) || found;
   const toggle = () => {
     toggles.set(stretchKey, !open);
     setToggled(!open);
     // The row stays where the reader clicked it.
-    if (rowButton.current) reading.keep(rowButton.current);
+    if (rowButton.current)
+      reading.keep(rowButton.current, open ? undefined : bodyId);
     // Collapsing with focus inside leaves focus on the row.
     if (open) rowButton.current?.focus();
   };
@@ -1834,7 +2019,7 @@ function StretchView({
   const only = stretch.rows.length === 1 ? stretch.rows[0] : undefined;
   const explored =
     only?.kind === "step" && only.step.explored ? only.step : undefined;
-  const rows = stretch.rows.map((row) => (
+  const renderRow = (row: TurnRow) => (
     <Row
       key={row.key}
       row={row}
@@ -1844,10 +2029,23 @@ function StretchView({
       live={live}
       hideAuthor={hideAuthor}
     />
-  ));
-  return (
+  );
+  const results = beforeCurrent && (
+    <ReadingContext value={currentReading}>{beforeCurrent}</ReadingContext>
+  );
+  const rows = (
+    <ReadingContext value={stretchReading}>
+      {previous.map((row, index) => (
+        <Fragment key={row.key}>
+          {!partitioned && index === current && results}
+          {!resultsOnly && renderRow(row)}
+        </Fragment>
+      ))}
+    </ReadingContext>
+  );
+  const view = (
     <div ref={part} className="chat-stretch">
-      {!bare && (
+      {!bare && !resultsOnly && (
         <button
           ref={rowButton}
           id={rowId}
@@ -1856,9 +2054,11 @@ function StretchView({
           {...anchorGroup("stretch", members)}
           aria-expanded={open}
           aria-controls={open ? bodyId : undefined}
+          aria-label={label}
           onClick={toggle}
         >
-          <span>{stretch.label}</span>
+          <span>{summary}</span>
+          {failures && <span className="chat-turn-failed"> · {failures}</span>}
           {open ? (
             <ChevronDown size={14} aria-hidden />
           ) : (
@@ -1868,13 +2068,19 @@ function StretchView({
       )}
       {open &&
         (bare ? (
-          <div className="chat-turn-rows">{rows}</div>
+          <div
+            className="chat-turn-rows"
+            data-step-group={always && !stretch.ongoing ? "" : undefined}
+          >
+            {rows}
+          </div>
         ) : (
           <div
             id={bodyId}
             className="chat-turn-rows chat-stretch-steps"
-            role="group"
-            aria-labelledby={rowId}
+            data-step-group=""
+            role={resultsOnly ? undefined : "group"}
+            aria-labelledby={resultsOnly ? undefined : rowId}
           >
             {explored && !found ? (
               <StepDetail
@@ -1887,9 +2093,23 @@ function StretchView({
             )}
           </div>
         ))}
+      {partitioned && !resultsOnly && (
+        <div className="chat-turn-rows chat-current-steps">
+          <ReadingContext value={currentReading}>
+            {stretch.rows.slice(current).map(renderRow)}
+          </ReadingContext>
+        </div>
+      )}
     </div>
   );
-}
+  // Keep the Stretch mounted when live results move ahead of it.
+  return (
+    <>
+      {partitioned && results}
+      {(!resultsOnly || !partitioned) && view}
+    </>
+  );
+});
 
 /**
  * What a folded turn keeps visible under its work line, in order: receipts,
@@ -2049,7 +2269,7 @@ const TurnView = memo(function TurnView({
   recoveryActions,
 }: {
   turn: Turn;
-  chat: ChatState;
+  chat: Pick<ChatState, "id" | "folder" | "activity">;
   chatId: string;
   harness: string;
   readOnly: boolean;
@@ -2080,6 +2300,10 @@ const TurnView = memo(function TurnView({
   const [toggled, setToggled] = useState(() =>
     savedToggle(`${chatId}:`, turn.ids),
   );
+  const [commitInspection, setCommitInspection] = useState<{
+    stretch: string;
+    openCards: readonly string[];
+  }>();
   const reading = useReading();
   const part = useRef<HTMLDivElement>(null);
   const rowButton = useRef<HTMLButtonElement>(null);
@@ -2131,19 +2355,31 @@ const TurnView = memo(function TurnView({
   const showFoldButton = !alwaysOpen && !summaryOnly && !turn.live && folds;
   const useMainSummary = !inSubAgent && !turn.live;
   const showSummaryStatic =
-    !showFoldButton && useMainSummary && (summaryOnly || Boolean(turn.started));
-  const summaryLineShowsAuthor =
-    useMainSummary && (showFoldButton || showSummaryStatic);
+    !showFoldButton &&
+    useMainSummary &&
+    (summaryOnly || turn.unconfirmed || Boolean(turn.marker));
+  const summaryLineShowsAuthor = !inSubAgent;
+  const replyTime =
+    useMainSummary &&
+    !showFoldButton &&
+    !showSummaryStatic &&
+    Boolean(turn.started);
   const open =
     !showFoldButton ||
     Boolean(searched) ||
-    (toggled ?? (density === "verbose" || turn.unconfirmed || kept));
+    (toggled ??
+      (density === "verbose" ||
+        turn.unconfirmed ||
+        kept ||
+        commitInspection !== undefined));
   const toggle = () => {
     const next = !open;
+    if (!next) setCommitInspection(undefined);
     toggles.set(key, next);
     setToggled(next);
     // The row stays where the reader clicked it.
-    if (rowButton.current) reading.keep(rowButton.current);
+    if (rowButton.current)
+      reading.keep(rowButton.current, next ? bodyId : undefined);
     // Collapsing with focus inside leaves focus on the row.
     if (!next) rowButton.current?.focus();
   };
@@ -2159,6 +2395,136 @@ const TurnView = memo(function TurnView({
       live={rowLive}
       hideAuthor={summaryLineShowsAuthor}
     />
+  );
+  const openCommitDiff = useCallback(
+    (target: { path: string; title: string; toolId?: string }) => {
+      if (!actions.openPreview) return;
+      const title = target.title.split(/[/\\]/).at(-1) || target.title;
+      actions.openPreview({
+        kind: "diff",
+        path: target.path,
+        title,
+        ...(target.toolId !== undefined ? { toolId: target.toolId } : {}),
+      });
+    },
+    [actions],
+  );
+  const artifactCards = (
+    <TurnArtifactCards
+      chatId={chatId}
+      saves={turn.saves}
+      response={turn.final?.text}
+    />
+  );
+  const [inspectedStretch, setInspectedStretch] = useState<string>();
+  const inspectedResultsStretch =
+    open && commitInspection
+      ? turn.blocks.find(
+          (block) =>
+            block.kind === "stretch" && block.key === commitInspection.stretch,
+        )
+      : undefined;
+  const resultsStretch =
+    inspectedResultsStretch ??
+    (turn.live
+      ? (turn.blocks.find(
+          (block) =>
+            block.kind === "stretch" &&
+            block.ongoing &&
+            block.rows.some(
+              (row) =>
+                row.kind === "step" &&
+                row.step.state === "running" &&
+                rowVisible(row),
+            ),
+        ) ??
+        turn.blocks.find(
+          (block) => block.kind === "stretch" && block.key === inspectedStretch,
+        ))
+      : undefined);
+  const resultsBeforeWork = resultsStretch !== undefined;
+  const showWorkRows = !summaryOnly && open;
+  const commitCards = (
+    <ChatGitCommitCards
+      chat={chat}
+      turn={turn}
+      {...(actions.openPreview !== undefined && {
+        onOpenDiff: openCommitDiff,
+      })}
+      {...(resultsStretch !== undefined && {
+        onDisclosureChange: (key, expanded) => {
+          setCommitInspection((inspection) => {
+            if (!expanded && !inspection) return undefined;
+            const openCards = inspection?.openCards ?? [];
+            return {
+              stretch: inspection?.stretch ?? resultsStretch.key,
+              openCards: expanded
+                ? [...openCards, key]
+                : openCards.filter((card) => card !== key),
+            };
+          });
+        },
+      })}
+    />
+  );
+  const settledChanges = (
+    <>
+      {!turn.live &&
+        turn.files &&
+        turn.files.state !== "running" &&
+        turn.files.files.length > 0 && (
+          <div className="chat-changed" data-anchor={turn.files.id}>
+            <FilesSummary
+              item={turn.files}
+              commandEdits={turn.commandEdits ?? false}
+              onOpen={actions.openFile}
+              onPreview={actions.openPreview}
+            />
+          </div>
+        )}
+      {!turn.live && turn.changes.length > 0 && (
+        <div className="chat-changed" {...anchorGroup("changes", turn.ids)}>
+          {/* Never folded; "N more" opens the fold, where each is a step row. */}
+          <ReceiptRow
+            changes={turn.changes}
+            turnKey={turn.key}
+            onMore={() => {
+              // Each change is a step row, inside the stretch that holds it: open those too.
+              for (const block of turn.blocks)
+                if (
+                  block.kind === "stretch" &&
+                  block.rows.some((each) => each.kind === "record")
+                )
+                  toggles.set(`${chatId}:stretch:${block.key}`, true);
+              setRevealed((count) => count + 1);
+              if (!open) toggle();
+            }}
+          />
+        </div>
+      )}
+    </>
+  );
+  // While a commit is inspected, append the rest of the settled results to the
+  // same card. After the commit closes and focus leaves, it moves below the reply.
+  const resultCard = (
+    <Card
+      data-chat-results=""
+      role="group"
+      aria-label="Turn results"
+      onBlur={(event) => {
+        if (
+          commitInspection?.openCards.length === 0 &&
+          !event.currentTarget.contains(event.relatedTarget)
+        ) {
+          setCommitInspection(undefined);
+        }
+      }}
+    >
+      {artifactCards}
+      {resultsBeforeWork && commitCards}
+      {settledChanges}
+      {!resultsBeforeWork && commitCards}
+    </Card>
   );
   const blockView = (block: (typeof turn.blocks)[number]) =>
     block.kind === "stretch" ? (
@@ -2178,6 +2544,10 @@ const TurnView = memo(function TurnView({
           hideAuthor={summaryLineShowsAuthor}
           revealed={revealed}
           found={searched?.stretch === block.key}
+          beforeCurrent={block === resultsStretch ? resultCard : undefined}
+          pinResults={block === inspectedResultsStretch}
+          resultsOnly={!showWorkRows}
+          onInspect={setInspectedStretch}
         />
       ) : null
     ) : rowVisible(block) ? (
@@ -2201,6 +2571,11 @@ const TurnView = memo(function TurnView({
     else runs.push({ kind, blocks: [block] });
   }
   const blocks = runs.map((run) => {
+    if (!showWorkRows) {
+      return run.blocks.map((block) =>
+        block === inspectedResultsStretch ? blockView(block) : null,
+      );
+    }
     const rows = run.blocks.flatMap((block) =>
       block.kind === "stretch" ? block.rows : [block],
     );
@@ -2245,22 +2620,8 @@ const TurnView = memo(function TurnView({
     }
     return { subAgentCount: states.size, failedSubAgentCount: failed };
   }, [turn.rows]);
-  const openCommitDiff = useCallback(
-    (target: { path: string; title: string; toolId?: string }) => {
-      if (!actions.openPreview) return;
-      const title = target.title.split(/[/\\]/).at(-1) || target.title;
-      actions.openPreview({
-        kind: "diff",
-        path: target.path,
-        title,
-        ...(target.toolId !== undefined ? { toolId: target.toolId } : {}),
-      });
-    },
-    [actions],
-  );
   const keptRows = visibleRows.filter(keeps);
   const hasKeptWork = keptRows.length > 0;
-  // A turn that shows nothing of its work (only its answer) still shows the main summary line when timed.
   const work =
     showFoldButton ||
     showSummaryStatic ||
@@ -2319,6 +2680,27 @@ const TurnView = memo(function TurnView({
       )}
     </span>
   );
+  const workLabel =
+    showFoldButton && useMainSummary && !turn.marker
+      ? stretchWords(visibleRows.filter((row) => !keeps(row)))
+      : "";
+  const [summaryDescription, failedSteps] =
+    workLabel.split(/ · (?=\d+ failed$)/);
+  const failedCount =
+    (failedSteps ? Number.parseInt(failedSteps, 10) : 0) + failedSubAgentCount;
+  const showsDescription = Boolean(
+    summaryDescription && summaryDescription !== "Worked",
+  );
+  const failedLabel = failedCount > 0 ? ` · ${failedCount} failed` : "";
+  const workDetails = [
+    harness,
+    mainSummaryBase,
+    stepCount > 0 && `${stepCount} ${stepCount === 1 ? "step" : "steps"}`,
+    subAgentCount > 0 &&
+      `${subAgentCount} ${subAgentCount === 1 ? "sub-agent" : "sub-agents"}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     // One unit includes work, the response, changes, and its action row.
     <div
@@ -2359,9 +2741,26 @@ const TurnView = memo(function TurnView({
                   aria-describedby={
                     !useMainSummary && stepCount > 0 ? stepCountId : undefined
                   }
+                  aria-label={
+                    showsDescription
+                      ? `${summaryDescription}${failedLabel}`
+                      : undefined
+                  }
+                  aria-description={
+                    showsDescription && !open ? workDetails : undefined
+                  }
                   onClick={toggle}
                 >
-                  {summaryWords}
+                  {showsDescription && !open ? (
+                    <>
+                      <span>{summaryDescription}</span>
+                      {failedLabel && (
+                        <span className="chat-turn-failed">{failedLabel}</span>
+                      )}
+                    </>
+                  ) : (
+                    summaryWords
+                  )}
                   {open ? (
                     <ChevronDown size={13} aria-hidden />
                   ) : (
@@ -2379,7 +2778,7 @@ const TurnView = memo(function TurnView({
               <TurnTime turn={turn} />
             </div>
           )}
-          {!summaryOnly && open ? (
+          {(showWorkRows || inspectedResultsStretch) && (
             <div
               id={showFoldButton ? bodyId : undefined}
               className="chat-turn-rows"
@@ -2389,17 +2788,15 @@ const TurnView = memo(function TurnView({
             >
               {blocks}
             </div>
-          ) : (
-            // Collapsed (or in Summary mode), answered questions, notes, and running work stay visible beneath the line.
-            hasKeptWork && (
-              <KeptRows
-                rows={keptRows}
-                chatId={chatId}
-                searched={Boolean(searched)}
-              >
-                {row}
-              </KeptRows>
-            )
+          )}
+          {!showWorkRows && hasKeptWork && (
+            <KeptRows
+              rows={keptRows}
+              chatId={chatId}
+              searched={Boolean(searched)}
+            >
+              {row}
+            </KeptRows>
           )}
         </div>
       )}
@@ -2440,9 +2837,7 @@ const TurnView = memo(function TurnView({
             artifactCards
             harness={harness}
             showAuthor={!summaryLineShowsAuthor}
-            {...(!readOnly && {
-              save: () => actions.saveAsDocument(turn.final!),
-            })}
+            onSave={readOnly ? undefined : actions.saveAsDocument}
           />
         </div>
       )}
@@ -2450,13 +2845,6 @@ const TurnView = memo(function TurnView({
       {discussion && turn.final && turn.marker?.reason === "failed" && (
         <p className="agent-cut-line">The answer stops here.</p>
       )}
-      <TurnArtifactCards
-        chatId={chatId}
-        saves={turn.saves}
-        response={turn.final?.text}
-      />
-      {/* Below the response, in order: the stop marker, then #367's changed
-          files row, then #364's records row. */}
       {turn.marker && (
         <div data-anchor={turn.marker.id}>
           <StopMarker
@@ -2466,51 +2854,29 @@ const TurnView = memo(function TurnView({
           />
         </div>
       )}
-      {!turn.live && turn.files && (
-        <div className="chat-changed" data-anchor={turn.files.id}>
-          <FilesSummary
-            item={turn.files}
-            commandEdits={turn.commandEdits ?? false}
-            onOpen={actions.openFile}
-            onPreview={actions.openPreview}
-          />
-        </div>
-      )}
-      {!turn.live && turn.changes.length > 0 && (
-        <div className="chat-changed" {...anchorGroup("changes", turn.ids)}>
-          {/* Never folded; "N more" opens the fold, where each is a step row. */}
-          <ReceiptRow
-            changes={turn.changes}
-            turnKey={turn.key}
-            onMore={() => {
-              // Each change is a step row, inside the stretch that holds it: open those too.
-              for (const block of turn.blocks)
-                if (
-                  block.kind === "stretch" &&
-                  block.rows.some((each) => each.kind === "record")
-                )
-                  toggles.set(`${chatId}:stretch:${block.key}`, true);
-              setRevealed((count) => count + 1);
-              if (!open) toggle();
-            }}
-          />
-        </div>
-      )}
+      {!resultsBeforeWork && resultCard}
       {outsideChanges && <ConnectorReceipt {...outsideChanges} />}
-      <ChatGitCommitCards
-        chat={chat}
-        turn={turn}
-        {...(actions.openPreview !== undefined && {
-          onOpenDiff: openCommitDiff,
-        })}
-      />
-      {turn.final && (
-        <ReplyActions
-          item={turn.final}
-          readOnly={readOnly}
-          actions={actions}
-          latest={isLatestAnswer}
-        />
+      {replyTime && !answering ? (
+        <div className="chat-turn-end">
+          {turn.final && (
+            <ReplyActions
+              item={turn.final}
+              readOnly={readOnly}
+              actions={actions}
+              latest={isLatestAnswer}
+            />
+          )}
+          <TurnTime turn={turn} />
+        </div>
+      ) : (
+        turn.final && (
+          <ReplyActions
+            item={turn.final}
+            readOnly={readOnly}
+            actions={actions}
+            latest={isLatestAnswer}
+          />
+        )
       )}
     </div>
   );
@@ -2624,7 +2990,7 @@ const Item = memo(function Item({
           <Response
             item={item}
             harness={harness}
-            {...(!readOnly && { save: () => actions.saveAsDocument(item) })}
+            onSave={readOnly ? undefined : actions.saveAsDocument}
           />
           <ReplyActions
             item={item}
@@ -2899,7 +3265,7 @@ export function EarlierMessages({
  * It counts the replies that arrived since then. From the keyboard it also moves
  * focus to the message box.
  */
-export function JumpToLatest({
+export const JumpToLatest = memo(function JumpToLatest({
   shown,
   items,
   onJump,
@@ -2910,13 +3276,19 @@ export function JumpToLatest({
 }) {
   // The last reply read is the one that was last while the reader followed.
   // Earlier history loads above it, so it does not count.
-  const replies = items.filter((item) => item.kind === "response");
-  const last = replies.at(-1)?.id;
+  const itemsRoot = textDeltaRoot(items);
+  const last = useMemo(
+    () => lastOf(itemsRoot, (item) => item.kind === "response")?.id,
+    [itemsRoot],
+  );
   const [read, setRead] = useState(last);
   if (!shown && read !== last) setRead(last);
-  const index = replies.findIndex((item) => item.id === read);
-  const unread =
-    index < 0 && read !== undefined ? 0 : replies.length - 1 - index;
+  const unread = useMemo(() => {
+    if (!shown) return 0;
+    const replies = itemsRoot.filter((item) => item.kind === "response");
+    const index = replies.findIndex((item) => item.id === read);
+    return index < 0 && read !== undefined ? 0 : replies.length - 1 - index;
+  }, [shown, itemsRoot, read]);
   return (
     <div
       className="chat-jump"
@@ -2946,7 +3318,7 @@ export function JumpToLatest({
       </Presence>
     </div>
   );
-}
+});
 
 const excerpt = (text: string) =>
   text.length > 60 ? `${text.slice(0, 60)}…` : text;
@@ -2958,7 +3330,7 @@ const excerpt = (text: string) =>
  * messages that can be included have a checkbox.
  * `newFrom` is the first item that arrived while the reader was away.
  */
-export function Transcript({
+export const Transcript = memo(function Transcript({
   chat,
   items,
   parts,
@@ -2973,6 +3345,7 @@ export function Transcript({
   lead,
   trail,
   workingName,
+  requestVisible = false,
   readOnly: readOnlyView = false,
   alwaysOpenTurns = false,
   partsId,
@@ -2998,6 +3371,8 @@ export function Transcript({
   trail?: ReactNode;
   /** The saved Agent the running turn answers, named on its working line. */
   workingName?: string | undefined;
+  /** The surrounding Chat already shows the active request. */
+  requestVisible?: boolean;
   /** Set while picking history; holds the chosen message ids. */
   picked?: ReadonlySet<string> | undefined;
   pickDisabled?: boolean;
@@ -3007,7 +3382,11 @@ export function Transcript({
   contentRef?: (element: HTMLDivElement | null) => void;
 }) {
   const harness = chat.harness.name;
-  const recoveryActions = useMemo(() => recoveryActionsByTurn(parts), [parts]);
+  const structuralParts = partsDeltaRoot(parts);
+  const recoveryActions = useMemo(
+    () => recoveryActionsByTurn(structuralParts),
+    [structuralParts],
+  );
   const readOnly = readOnlyView || chat.retention === "trashed";
   const client = useChatClient();
   const searchable = useRef<HTMLDivElement>(null);
@@ -3021,16 +3400,9 @@ export function Transcript({
   const { jump } = useReading();
   const selectedMatch = useChatSearchMarks(searchable, parts, jump);
   const chatId = chat.id;
-  const needsConnectorNames = items.some(
-    (item) =>
-      item.kind === "steps" &&
-      item.steps.some((step) =>
-        step.ticketd?.[0]?.connector?.startsWith("plugin:"),
-      ),
-  );
-  const connectorNames = useInstalledConnectorNames(
-    chatId,
-    needsConnectorNames,
+  const gitChat = useMemo<Pick<ChatState, "id" | "folder" | "activity">>(
+    () => ({ id: chat.id, folder: chat.folder, activity: chat.activity }),
+    [chat.id, chat.folder, chat.activity],
   );
   const folder = chat.folder.name;
   const folderPath = chat.folder.path;
@@ -3058,36 +3430,49 @@ export function Transcript({
   );
   // Every chat change brings new arrays; the value moves only when the links
   // read differently, so the rows reading them are not drawn again.
-  const linksKey = JSON.stringify({
-    links: chat.links,
-    trashed: chat.trashed_links,
-  });
+  const linksKey = useMemo(
+    () =>
+      JSON.stringify({
+        links: chat.links,
+        trashed: chat.trashed_links,
+      }),
+    [chat.links, chat.trashed_links],
+  );
   const sentLinks = useMemo(
     () => JSON.parse(linksKey) as { links: LinkedRecord[]; trashed: string[] },
     [linksKey],
   );
   const visible = useContext(ChatPresentationVisible);
+  const arrivalKeys = useMemo(
+    () =>
+      structuralParts.flatMap((part) => {
+        if (part.kind !== "turn")
+          return part.kind === "item" ? [part.item.id] : [];
+        const receipt = connectorReceipt(part.turn);
+        return [
+          ...part.turn.rows.map((row) => row.key),
+          ...(part.turn.final ? [part.turn.final.id] : []),
+          ...(receipt
+            ? [receipt.id, ...receipt.rows.map((row) => row.id)]
+            : []),
+        ];
+      }),
+    [structuralParts],
+  );
   const arrivals = useArrivals(
     chat.id,
-    parts.flatMap((part) => {
-      if (part.kind !== "turn")
-        return part.kind === "item" ? [part.item.id] : [];
-      const receipt = connectorReceipt(part.turn);
-      return [
-        ...part.turn.rows.map((row) => row.key),
-        ...(part.turn.final ? [part.turn.final.id] : []),
-        ...(receipt ? [receipt.id, ...receipt.rows.map((row) => row.id)] : []),
-      ];
-    }),
+    arrivalKeys,
     chat.catching_up || !visible,
   );
   // Only sub-agents run after the reply: the strip is the live signal, not a working line.
   const turnOn = turnRuns(chat);
   const working = chat.activity === "working" && turnOn;
   const opening = working && Boolean(chat.opening);
+  const rawWaiting = steersAwaitingRead(items, working);
+  const waitingKey = rawWaiting.size > 0 ? [...rawWaiting].join("\0") : "";
   const waiting = useMemo(
-    () => steersAwaitingRead(items, working),
-    [items, working],
+    () => (waitingKey ? new Set(waitingKey.split("\0")) : EMPTY_STRING_SET),
+    [waitingKey],
   );
   const {
     queue,
@@ -3095,29 +3480,81 @@ export function Transcript({
     steering,
     editable_message_ids: editableList,
   } = chat;
-  const shared = useSharedNotes(
-    client,
-    chat.id,
-    items
-      .filter((item) => item.kind === "user")
-      .map((item) => item.id)
-      .join(),
+  const queueKey = useMemo(
+    () => (queue.length > 0 ? JSON.stringify(queue) : ""),
+    [queue],
   );
+  const stableQueue = useMemo(
+    () =>
+      queueKey ? (JSON.parse(queueKey) as ChatState["queue"]) : EMPTY_QUEUE,
+    [queueKey],
+  );
+  const {
+    available: steeringAvailable,
+    images_refused: steeringImagesRefused,
+    effect: steeringEffect,
+    interrupts_tools: steeringInterruptsTools,
+  } = steering;
+  const stableSteering = useMemo<ChatState["steering"]>(
+    () => ({
+      available: steeringAvailable,
+      ...(steeringImagesRefused !== undefined && {
+        images_refused: steeringImagesRefused,
+      }),
+      ...(steeringEffect !== undefined && { effect: steeringEffect }),
+      ...(steeringInterruptsTools !== undefined && {
+        interrupts_tools: steeringInterruptsTools,
+      }),
+    }),
+    [
+      steeringAvailable,
+      steeringImagesRefused,
+      steeringEffect,
+      steeringInterruptsTools,
+    ],
+  );
+  const itemsRoot = textDeltaRoot(items);
+  const needsConnectorNames = useMemo(
+    () =>
+      itemsRoot.some(
+        (item) =>
+          item.kind === "steps" &&
+          item.steps.some((step) =>
+            step.ticketd?.[0]?.connector?.startsWith("plugin:"),
+          ),
+      ),
+    [itemsRoot],
+  );
+  const connectorNames = useInstalledConnectorNames(
+    chatId,
+    needsConnectorNames,
+  );
+  const userIds = useMemo(
+    () =>
+      itemsRoot
+        .filter((item) => item.kind === "user")
+        .map((item) => item.id)
+        .join(),
+    [itemsRoot],
+  );
+  const shared = useSharedNotes(client, chat.id, userIds);
   const notes = useMemo(
     () => new Map(shared?.map((each) => [each.message_id, each.notes])),
     [shared],
   );
+  const editableKey =
+    readOnly || !editableList?.length ? "" : editableList.join("\0");
   const editable = useMemo(
-    () => (readOnly ? new Set<string>() : new Set(editableList ?? [])),
-    [editableList, readOnly],
+    () => (editableKey ? new Set(editableKey.split("\0")) : EMPTY_STRING_SET),
+    [editableKey],
   );
   const userMessages = useMemo(
     () => ({
       opening,
       waiting,
       harness,
-      interruptsTools: steering.interrupts_tools === true,
-      chat: { queue, activity, steering },
+      interruptsTools: steeringInterruptsTools === true,
+      chat: { queue: stableQueue, activity, steering: stableSteering },
       notes,
       editable,
       ...(onEditMessage && !readOnly && { onEditMessage }),
@@ -3126,9 +3563,10 @@ export function Transcript({
       opening,
       waiting,
       harness,
-      queue,
+      steeringInterruptsTools,
+      stableQueue,
       activity,
-      steering,
+      stableSteering,
       editable,
       onEditMessage,
       readOnly,
@@ -3136,7 +3574,9 @@ export function Transcript({
     ],
   );
   const subAgentBranch = useMemo(
-    () => agentBranches(chat.sub_agents, requests ?? []).branchOf,
+    () =>
+      agentBranches(chat.sub_agents, requests ?? EMPTY_TRANSCRIPT_REQUESTS)
+        .branchOf,
     [chat.sub_agents, requests],
   );
   const besideBoard = useContext(BoardChatContext);
@@ -3227,9 +3667,6 @@ export function Transcript({
       }),
   );
   const empty = items.length === 0 && !chat.catching_up && !isLive(chat);
-  const asking = items.some(
-    (item) => item.kind === "request" && item.state === "pending",
-  );
   const lastAnswerPart = lastOf(
     parts,
     (part) =>
@@ -3306,7 +3743,7 @@ export function Transcript({
                             {marker}
                             <TurnView
                               turn={part.turn}
-                              chat={chat}
+                              chat={gitChat}
                               chatId={chat.id}
                               harness={harness}
                               readOnly={readOnly}
@@ -3370,10 +3807,7 @@ export function Transcript({
                     {chat.catching_up ? (
                       <WorkingLine label="Catching up…" />
                     ) : chat.activity === "waiting" && turnOn ? (
-                      // The dock already shows the request; the slot keeps its height.
-                      chat.has_composer && asking ? (
-                        <WorkingSlot />
-                      ) : (
+                      !requestVisible && (
                         <WorkingLine label="Waiting for you" spinner={false} />
                       )
                     ) : working && chat.stopping ? (
@@ -3437,4 +3871,4 @@ export function Transcript({
       {transcript}
     </ConnectorNamesContext>
   );
-}
+});

@@ -184,8 +184,8 @@ export function ChatGitInspectorBar({
               <Button
                 ref={commitToggleRef}
                 type="button"
-                variant={drawerOpen ? "secondary" : "outline"}
-                size="compact-caption"
+                variant="secondary"
+                size="control"
                 aria-expanded={drawerOpen}
                 aria-controls={drawerOpen ? drawerId : undefined}
                 onClick={toggleDrawer}
@@ -197,8 +197,8 @@ export function ChatGitInspectorBar({
             {status.pr_url && status.ahead > 0 && (
               <Button
                 type="button"
-                variant="outline"
-                size="compact"
+                variant="secondary"
+                size="control"
                 disabled={openingPr}
                 onClick={() => void handleOpenPr()}
               >

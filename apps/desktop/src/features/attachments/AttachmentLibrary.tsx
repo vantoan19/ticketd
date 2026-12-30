@@ -46,7 +46,7 @@ import {
 import type { AttachmentPreviewCommands } from "./AttachmentPreview";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { useStatusLine } from "@/components/ui/use-status-line";
-import { emptyCopy } from "@/lib/empty-copy";
+import { emptyCopy } from "@/lib/empty-copy-views";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { setPreference, usePreferences } from "@/lib/preferences";
 import { useVisible, useWrote, Visibility } from "@/lib/workspace-reads";
@@ -143,6 +143,20 @@ type Selection = {
 
 /** From here on, Current work is too long for names over two lines. */
 const CROWDED_FILES = 100;
+
+const EMPTY_STORAGE_CHECKS: ReadonlySet<string> = new Set();
+
+function sameStringSet(
+  a: ReadonlySet<string>,
+  b: ReadonlySet<string>,
+): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const item of a) {
+    if (!b.has(item)) return false;
+  }
+  return true;
+}
 
 export function AttachmentLibrary({
   active = true,
@@ -628,16 +642,17 @@ function Library({
       })) ?? [],
     [matches, openedHere],
   );
-  const flattenedSearchStacks = new Map<string, AttachmentStack>();
-  const searchWorkEntries = searchEntries.flatMap<AttachmentListEntry>(
-    (entry) => {
+  const { flattenedSearchStacks, searchWorkEntries } = useMemo(() => {
+    const flattened = new Map<string, AttachmentStack>();
+    const entries = searchEntries.flatMap<AttachmentListEntry>((entry) => {
       if ((!tagFilter && fileType === "all") || entry.files.length >= 4)
         return [entry];
       for (const { attachment } of entry.files)
-        flattenedSearchStacks.set(attachment.id, entry);
+        flattened.set(attachment.id, entry);
       return [...entry.files];
-    },
-  );
+    });
+    return { flattenedSearchStacks: flattened, searchWorkEntries: entries };
+  }, [searchEntries, tagFilter, fileType]);
   const searchTotal = matches
     ? matches.names_count + matches.work_count
     : undefined;
@@ -728,20 +743,38 @@ function Library({
           !hasSearchFiles &&
           files.length === 0 &&
           answered.search.trim() === "");
-  const visibleFiles: (AttachmentSearchResult | AttachmentBrowseRow)[] =
-    showCurrent
-      ? groupedByTag
-        ? [
-            ...current.groups.flatMap(({ files }) => files),
-            ...current.finished.rows,
-            ...current.unused.rows,
-          ]
-        : current.visibleFiles
-      : showBrowse
-        ? browseFiles
-        : matches
-          ? [...searchNames, ...searchEntries.flatMap((entry) => entry.files)]
-          : files;
+  const visibleFiles = useMemo<
+    (AttachmentSearchResult | AttachmentBrowseRow)[]
+  >(
+    () =>
+      showCurrent
+        ? groupedByTag
+          ? [
+              ...current.groups.flatMap(({ files }) => files),
+              ...current.finished.rows,
+              ...current.unused.rows,
+            ]
+          : current.visibleFiles
+        : showBrowse
+          ? browseFiles
+          : matches
+            ? [...searchNames, ...searchEntries.flatMap((entry) => entry.files)]
+            : files,
+    [
+      showCurrent,
+      groupedByTag,
+      current.groups,
+      current.finished.rows,
+      current.unused.rows,
+      current.visibleFiles,
+      showBrowse,
+      browseFiles,
+      matches,
+      searchNames,
+      searchEntries,
+      files,
+    ],
+  );
   const tagDisplay = useLibraryTagDisplay(
     "files",
     readNavigator &&
@@ -754,20 +787,29 @@ function Library({
               open && stacks.some(({ has_tags }) => has_tags),
           ))),
   );
-  const tagSections = groupedByTag
-    ? groupLibraryRows(
-        visibleFiles,
-        (row) => row.attachment.id,
-        tagDisplay.vocabulary?.tags.map(({ name }) => name) ?? [],
-      )
-    : null;
-  const tagOccurrences = tagSections?.groups.flatMap(({ key, items }) =>
-    current.folds.isOpen(key)
-      ? items.map((row) => ({
-          row,
-          id: tagOccurrence(key, row.attachment.id),
-        }))
-      : [],
+  const tagVocabulary = tagDisplay.vocabulary?.tags;
+  const tagSections = useMemo(
+    () =>
+      groupedByTag
+        ? groupLibraryRows(
+            visibleFiles,
+            (row) => row.attachment.id,
+            tagVocabulary?.map(({ name }) => name) ?? [],
+          )
+        : null,
+    [groupedByTag, visibleFiles, tagVocabulary],
+  );
+  const tagOccurrences = useMemo(
+    () =>
+      tagSections?.groups.flatMap(({ key, items }) =>
+        current.folds.isOpen(key)
+          ? items.map((row) => ({
+              row,
+              id: tagOccurrence(key, row.attachment.id),
+            }))
+          : [],
+      ),
+    [tagSections, current.folds],
   );
   const previewSet = contactSet
     ? sheetRows
@@ -792,57 +834,107 @@ function Library({
   // pending home read resolves for the file that opened it.
   if (viewer && !viewer.files && previewSet && selected?.id === viewer.file.id)
     setViewer({ ...viewer, files: browseFilesFor(viewer.file) });
-  let availabilityIds: string[];
-  if (tagOccurrences) {
-    availabilityIds = localAttachmentIds(tagOccurrences.map(({ row }) => row));
-  } else if (showCurrent) {
-    availabilityIds = attachmentEntryAvailabilityIds(
-      [
-        ...current.groups.flatMap(({ open, shown }) => (open ? shown : [])),
-        ...(current.finished.open ? current.finishedEntries : []),
-        ...(current.unused.open ? current.unused.rows : []),
-      ],
-      current.folds.isOpen,
-    );
-  } else if (showRecent && sort === "added") {
-    availabilityIds = attachmentEntryAvailabilityIds(
-      recentGroups.flatMap(({ entries }) => entries),
-      current.folds.isOpen,
-    );
-  } else if (searching && matches) {
-    availabilityIds = attachmentEntryAvailabilityIds(
-      [...searchNames, ...searchWorkEntries],
-      searchFolds.isOpen,
-    );
-  } else {
-    availabilityIds = localAttachmentIds(visibleFiles);
-  }
+  const availabilityIds = useMemo(() => {
+    if (tagOccurrences) {
+      return localAttachmentIds(tagOccurrences.map(({ row }) => row));
+    }
+    if (showCurrent) {
+      return attachmentEntryAvailabilityIds(
+        [
+          ...current.groups.flatMap(({ open, shown }) => (open ? shown : [])),
+          ...(current.finished.open ? current.finishedEntries : []),
+          ...(current.unused.open ? current.unused.rows : []),
+        ],
+        current.folds.isOpen,
+      );
+    }
+    if (showRecent && sort === "added") {
+      return attachmentEntryAvailabilityIds(
+        recentGroups.flatMap(({ entries }) => entries),
+        current.folds.isOpen,
+      );
+    }
+    if (searching && matches) {
+      return attachmentEntryAvailabilityIds(
+        [...searchNames, ...searchWorkEntries],
+        searchFolds.isOpen,
+      );
+    }
+    return localAttachmentIds(visibleFiles);
+  }, [
+    tagOccurrences,
+    showCurrent,
+    current.groups,
+    current.finished.open,
+    current.finishedEntries,
+    current.unused.open,
+    current.unused.rows,
+    current.folds,
+    showRecent,
+    sort,
+    recentGroups,
+    searching,
+    matches,
+    searchNames,
+    searchWorkEntries,
+    searchFolds,
+    visibleFiles,
+  ]);
   const availability = useAvailability(availabilityIds, listShown);
   const thumbnailStorage = (id: string) =>
     availability.hereFor(id) ? THUMBNAIL_HERE : THUMBNAIL_AWAY;
-  const storageChecks = new Set(
-    availabilityIds.filter((id) => !availability.currentFor(id)),
-  );
+  const rawStorageChecks = useMemo<ReadonlySet<string>>(() => {
+    const pending = availabilityIds.filter(
+      (id) => !availability.currentFor(id),
+    );
+    return pending.length === 0 ? EMPTY_STORAGE_CHECKS : new Set(pending);
+  }, [availabilityIds, availability]);
+  const [stableStorageChecks, setStableStorageChecks] =
+    useState<ReadonlySet<string>>(EMPTY_STORAGE_CHECKS);
+  const storageChecks = sameStringSet(stableStorageChecks, rawStorageChecks)
+    ? stableStorageChecks
+    : rawStorageChecks;
+  if (storageChecks !== stableStorageChecks) {
+    setStableStorageChecks(storageChecks);
+  }
   const storageFailure = availability.failedRead();
-  const visibleIds = tagSections
-    ? tagSections.groups.flatMap(({ key, items }) => [
-        `group:${key}`,
-        ...(current.folds.isOpen(key)
-          ? items.map(({ attachment }) => tagOccurrence(key, attachment.id))
-          : []),
-      ])
-    : showCurrent
-      ? current.visibleIds
-      : showRecent && sort === "added"
-        ? recentGroups.flatMap(({ entries }) =>
-            attachmentEntryIds(entries, current.folds.isOpen),
-          )
-        : searching && matches
-          ? attachmentEntryIds(
-              [...searchNames, ...searchWorkEntries],
-              searchFolds.isOpen,
-            )
-          : visibleFiles.map(({ attachment }) => attachment.id);
+  const visibleIds = useMemo(
+    () =>
+      tagSections
+        ? tagSections.groups.flatMap(({ key, items }) => [
+            `group:${key}`,
+            ...(current.folds.isOpen(key)
+              ? items.map(({ attachment }) => tagOccurrence(key, attachment.id))
+              : []),
+          ])
+        : showCurrent
+          ? current.visibleIds
+          : showRecent && sort === "added"
+            ? recentGroups.flatMap(({ entries }) =>
+                attachmentEntryIds(entries, current.folds.isOpen),
+              )
+            : searching && matches
+              ? attachmentEntryIds(
+                  [...searchNames, ...searchWorkEntries],
+                  searchFolds.isOpen,
+                )
+              : visibleFiles.map(({ attachment }) => attachment.id),
+    [
+      tagSections,
+      current.folds,
+      current.visibleIds,
+      showCurrent,
+      showRecent,
+      sort,
+      recentGroups,
+      searching,
+      matches,
+      searchNames,
+      searchWorkEntries,
+      searchFolds,
+      visibleFiles,
+    ],
+  );
   const selectedRow = selected?.id;
   const stackFallback =
     chosenFile?.stackId ??
@@ -1799,8 +1891,16 @@ function Library({
                   ? `Moved ${moved[0]?.display_name ?? "1 file"} to quarantine`
                   : `Moved ${moved.length} files to quarantine`,
               undo: async () => {
-                for (const file of moved)
-                  await attachments.restore(file.id, crypto.randomUUID());
+                const RESTORE_BATCH = 8;
+                for (let i = 0; i < moved.length; i += RESTORE_BATCH) {
+                  await Promise.all(
+                    moved
+                      .slice(i, i + RESTORE_BATCH)
+                      .map((file) =>
+                        attachments.restore(file.id, crypto.randomUUID()),
+                      ),
+                  );
+                }
                 changed();
               },
             })

@@ -1,4 +1,4 @@
-import { CircleX, MessageSquareWarning } from "@/lib/icons";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { PullRequestAttention } from "./use-pull-request-attention";
 import "@/components/ui/surface-roles/tickets-pull-request-attention.css";
@@ -22,8 +22,8 @@ export function PullRequestAttentionFlag({
   attention: PullRequestAttention;
   labelClassName?: string;
 }) {
-  const Icon =
-    attention.kind === "checks_failed" ? CircleX : MessageSquareWarning;
+  const iconName =
+    attention.kind === "checks_failed" ? "CircleX" : "MessageSquareWarning";
   return (
     <Tooltip content={attention.description} focusTarget={ticketButton}>
       <span
@@ -31,7 +31,9 @@ export function PullRequestAttentionFlag({
         data-pr-attention={attention.kind}
         aria-hidden="true"
       >
-        <Icon size={13} className="ticket-pr-attention-icon shrink-0" />
+        <span className="ticket-pr-attention-icon inline-flex shrink-0">
+          <DesktopIcon name={iconName} size={13} />
+        </span>
         <span className={labelClassName}>{attention.label}</span>
       </span>
     </Tooltip>

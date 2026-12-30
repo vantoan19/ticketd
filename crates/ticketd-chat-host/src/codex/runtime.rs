@@ -10,16 +10,17 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use ticketd_core::ChatAttachmentContent;
-use tokio::time::timeout;
+use tokio::sync::{Notify, mpsc};
+use tokio::time::{sleep_until, timeout};
 
 use crate::{
     ADAPTER_CLOSE_TIMEOUT, Capabilities, CloseOutcome, DispatchOutcome, EventKind, EventStream,
     HarnessOptions, HarnessRuntime, HarnessUsage, InteractionResponse, InterruptOutcome,
     InterruptRequest, LoginState, NativeSubAgentId, OpenRequest, OpenedRuntime, Problem,
-    ProblemKind, PromptAdmission, ProviderDetail, Refusal, RespondOutcome, RuntimeGeneration,
-    SendSubAgentRequest, SessionStart, SettingChange, SettingOutcome, StopBackgroundTaskOutcome,
-    StopBackgroundTaskRequest, StopSubAgentOutcome, StopSubAgentRequest, Submission,
-    SubmissionKind, UsageState,
+    ProblemKind, PromptAdmission, ProviderDetail, Refusal, RespondOutcome, RuntimeEvent,
+    RuntimeGeneration, SendSubAgentRequest, SessionStart, SettingChange, SettingOutcome,
+    StopBackgroundTaskOutcome, StopBackgroundTaskRequest, StopSubAgentOutcome, StopSubAgentRequest,
+    Submission, SubmissionKind, UsageState,
 };
 
 use crate::attachment_input::AttachmentFiles;
@@ -75,10 +76,11 @@ pub(super) struct ProfileBinding {
 struct CodexPeer {
     session: Session,
     account_updates: u64,
-    login_completions: Option<tokio::sync::mpsc::Sender<(String, bool)>>,
+    login_completions: Option<mpsc::Sender<(String, bool)>>,
     /// Set for a thread that can call the ticketd CLI as its own tool.
     ticket_tool: Option<Arc<TicketTool>>,
     attachment_files: Vec<AttachmentFiles>,
+    tool_flush_wake: Arc<Notify>,
 }
 
 impl Peer for CodexPeer {
@@ -132,7 +134,18 @@ impl Peer for CodexPeer {
                 {
                     let _ = completions.try_send((id.to_owned(), success));
                 }
-                self.session.notification(&method, &params)
+                let check_flush = method == "item/commandExecution/outputDelta";
+                let prev_due = check_flush
+                    .then(|| self.session.next_coalesced_flush())
+                    .flatten();
+                let events = self.session.notification(&method, &params);
+                if check_flush
+                    && let Some(next_due) = self.session.next_coalesced_flush()
+                    && prev_due.is_none_or(|prev| next_due < prev)
+                {
+                    self.tool_flush_wake.notify_one();
+                }
+                events
             }
             Incoming::UnknownReply { id } => {
                 vec![unknown("reply to an unknown request", &json!({"id": id}))]
@@ -151,6 +164,10 @@ impl Peer for CodexPeer {
         (events, None)
     }
 
+    fn retain_on_loss(&mut self, events: &mut Vec<EventKind>) {
+        events.extend(self.session.flush_coalesced_tools(true));
+    }
+
     fn disconnected(&mut self) {
         if let Some(tool) = self.ticket_tool.take() {
             tool.close();
@@ -158,6 +175,7 @@ impl Peer for CodexPeer {
         self.attachment_files.clear();
         self.login_completions = None;
         self.session.disconnected();
+        self.tool_flush_wake.notify_one();
     }
 }
 
@@ -207,8 +225,8 @@ impl AppServer {
         self.rpc.close_on_drop();
     }
 
-    pub(super) fn login_completions(&self) -> tokio::sync::mpsc::Receiver<(String, bool)> {
-        let (send, receive) = tokio::sync::mpsc::channel(4);
+    pub(super) fn login_completions(&self) -> mpsc::Receiver<(String, bool)> {
+        let (send, receive) = mpsc::channel(4);
         self.rpc.state().peer.login_completions = Some(send);
         receive
     }
@@ -218,9 +236,13 @@ impl AppServer {
         generation: RuntimeGeneration,
         options: Options,
     ) -> (Arc<Self>, EventStream) {
-        let (rpc, events, _) = Connection::start(
+        let tool_flush_wake = Arc::new(Notify::new());
+        let (rpc, events, sender) = Connection::start(
             io,
-            CodexPeer::default(),
+            CodexPeer {
+                tool_flush_wake: Arc::clone(&tool_flush_wake),
+                ..Default::default()
+            },
             generation,
             json_rpc::Options {
                 harness: &ticketd_core::harnesses::CODEX,
@@ -230,6 +252,11 @@ impl AppServer {
         );
         let this = Arc::new(Self { rpc, options });
         this.rpc.state().peer.session.background.reconcile = this.options.reconcile_terminals;
+        tokio::spawn(flush_coalesced_tools_loop(
+            Arc::clone(&this.rpc),
+            sender,
+            tool_flush_wake,
+        ));
         (this, events)
     }
 
@@ -278,7 +305,7 @@ impl AppServer {
         }
     }
 
-    async fn read_account(&self) -> Option<Value> {
+    pub(super) async fn read_account(&self) -> Option<Value> {
         match self
             .request("account/read", json!({"refreshToken": false}))
             .await
@@ -816,14 +843,17 @@ pub(super) async fn read_login_and_usage(
 
 /// No session or turn is needed to read an account's usage. Check the account
 /// again after the rate-limit request, which takes a network round trip.
+#[cfg(test)]
 pub(super) async fn probe_usage(io: Io, options: Options) -> HarnessUsage {
     read_usage(io, options, None).await
 }
 
+#[cfg(test)]
 pub(super) async fn probe_profile_usage(io: Io, options: Options, expected: &str) -> HarnessUsage {
     read_usage(io, options, Some(expected)).await
 }
 
+#[cfg(test)]
 async fn read_usage(io: Io, options: Options, expected: Option<&str>) -> HarnessUsage {
     let (connection, _events) = AppServer::start(io, RuntimeGeneration(0), options);
     let read = async {
@@ -989,6 +1019,86 @@ struct CodexRuntime {
     connection: Arc<AppServer>,
     /// Whether the effective capabilities include steering.
     steering: bool,
+}
+
+/// Flushes coalesced live command output once its throttle interval elapses.
+/// Sleeps on `wake` with no timer armed whenever no tool has dirty coalesced output,
+/// so idle Codex sessions perform zero wakeups.
+async fn flush_coalesced_tools_loop(
+    rpc: Arc<Connection<CodexPeer>>,
+    events: mpsc::Sender<RuntimeEvent>,
+    wake: Arc<Notify>,
+) {
+    let generation = rpc.generation();
+    loop {
+        let mut channel_full = false;
+        let next_due = {
+            let mut state = rpc.state();
+            if state.is_closed() {
+                break;
+            }
+            // Reserve permits and enqueue while holding `rpc.state()` so
+            // `ToolUpdated { Running }` can never overtake a subsequent
+            // `item/completed`, `turn/completed`, or disconnect emitted under
+            // the same lock.
+            while state.peer.session.has_due_coalesced_tool(false) {
+                match events.try_reserve() {
+                    Ok(permit) => {
+                        if let Some(kind) = state.peer.session.take_next_due_coalesced_tool(false) {
+                            permit.send(RuntimeEvent { generation, kind });
+                        }
+                    }
+                    Err(mpsc::error::TrySendError::Closed(())) => return,
+                    Err(mpsc::error::TrySendError::Full(())) => {
+                        channel_full = true;
+                        break;
+                    }
+                }
+            }
+            state.peer.session.next_coalesced_flush()
+        };
+        if channel_full {
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = wake.notified() => {
+                        if rpc.state().is_closed() {
+                            return;
+                        }
+                    }
+                    result = events.reserve() => {
+                        let Ok(permit) = result else {
+                            return;
+                        };
+                        let mut state = rpc.state();
+                        if state.is_closed() {
+                            return;
+                        }
+                        if let Some(kind) = state.peer.session.take_next_due_coalesced_tool(false) {
+                            permit.send(RuntimeEvent { generation, kind });
+                        }
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        match next_due {
+            Some(due) => {
+                tokio::select! {
+                    _ = sleep_until(due) => {}
+                    _ = wake.notified() => {}
+                    _ = events.closed() => break,
+                }
+            }
+            None => {
+                tokio::select! {
+                    _ = wake.notified() => {}
+                    _ = events.closed() => break,
+                }
+            }
+        }
+    }
 }
 
 fn text_input(text: &str) -> Value {
@@ -1511,5 +1621,93 @@ mod tests {
                 app_server.exit(0);
             }
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn coalesced_live_tool_output_flushes_after_interval_when_output_pauses() {
+        let (mut app_server, io) = crate::scripted::pipes();
+        let (connection, mut events) =
+            AppServer::start(io, RuntimeGeneration(1), Options::default());
+        app_server
+            .send(
+                "{\"method\":\"item/started\",\"params\":{\"turnId\":\"turn-1\",\"item\":{\"id\":\"cmd-1\",\"type\":\"commandExecution\",\"command\":\"echo hi\",\"status\":\"inProgress\"}}}\n",
+            )
+            .await;
+        let started = events.recv().await.expect("started event");
+        assert!(matches!(started.kind, EventKind::ToolUpdated { .. }));
+
+        let first_chunk = "a".repeat(9 * 1024);
+        let first_frame = json!({
+            "method": "item/commandExecution/outputDelta",
+            "params": {"turnId": "turn-1", "itemId": "cmd-1", "delta": first_chunk},
+        });
+        app_server.send(&format!("{first_frame}\n")).await;
+        let emitted = events.recv().await.expect("first output snapshot");
+        assert!(matches!(
+            emitted.kind,
+            EventKind::ToolUpdated {
+                output: Some(ref text),
+                ..
+            } if text == &first_chunk
+        ));
+
+        let second_frame = json!({
+            "method": "item/commandExecution/outputDelta",
+            "params": {"turnId": "turn-1", "itemId": "cmd-1", "delta": "TAIL"},
+        });
+        app_server.send(&format!("{second_frame}\n")).await;
+        for _ in 0..32 {
+            if connection
+                .rpc
+                .state()
+                .peer
+                .session
+                .next_coalesced_flush()
+                .is_some()
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            connection
+                .rpc
+                .state()
+                .peer
+                .session
+                .next_coalesced_flush()
+                .is_some(),
+            "second chunk should be marked dirty for coalesced flush"
+        );
+        assert!(events.try_recv().is_err(), "second chunk should coalesce");
+
+        tokio::time::advance(Duration::from_millis(100)).await;
+        let flushed = timeout(Duration::from_secs(1), events.recv())
+            .await
+            .expect("coalesced output should flush without further deltas")
+            .expect("flushed event");
+        assert!(matches!(
+            flushed.kind,
+            EventKind::ToolUpdated {
+                output: Some(ref text),
+                ..
+            } if text.ends_with("TAIL")
+        ));
+        assert!(
+            connection
+                .rpc
+                .state()
+                .peer
+                .session
+                .next_coalesced_flush()
+                .is_none(),
+            "dirty state should clear after flush"
+        );
+
+        let close = connection.close();
+        let (_, ()) = tokio::join!(close, async {
+            assert!(app_server.stdin_closed().await);
+            app_server.exit(0);
+        });
     }
 }

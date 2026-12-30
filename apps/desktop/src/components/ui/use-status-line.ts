@@ -28,6 +28,9 @@ export type StatusLineMessage = {
   action?: StatusLineAction;
   secondaryAction?: StatusLineAction;
   undo?: () => unknown;
+  keyboardUndo?: boolean;
+  /** A send uses the line's pausable clock and stays reachable until it expires or is undone. */
+  deferred?: { ms: number; expire: () => void; cancel: () => void };
   /** Moves keyboard focus to the action, for a failure the person must answer. */
   focusAction?: boolean;
   /** Called when the person closes the line (its × or Escape). */

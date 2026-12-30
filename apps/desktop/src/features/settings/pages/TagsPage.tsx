@@ -24,7 +24,7 @@ import {
 } from "@/features/settings/tags/TicketTagGroupEditDialog";
 import { AddTagPopover } from "@/features/settings/tags/AddTagPopover";
 import { TagMoveMenu } from "@/features/settings/tags/TagMoveMenu";
-import { emptyCopy } from "@/lib/empty-copy";
+import { emptyCopy } from "@/lib/empty-copy-views";
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
 import {
   ticketTagVocabularyRead,

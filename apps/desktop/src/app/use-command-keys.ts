@@ -1,7 +1,9 @@
 import { useEffect, useEffectEvent } from "react";
-import { matchesShortcut, SHORTCUTS, type Shortcut } from "@/lib/shortcuts";
+import { matchesShortcut, SEQUENCE_SHORTCUTS } from "@/lib/shortcuts";
 
 export type GoTo =
+  | "today"
+  | "progress"
   | "inbox"
   | "all"
   | "ready"
@@ -20,6 +22,8 @@ const destinations: Record<string, GoTo> = {
   "go-inbox": "inbox",
   "go-all": "all",
   "go-ready": "ready",
+  "go-progress": "progress",
+  "go-today": "today",
   "go-chats": "chats",
   "go-documents": "documents",
   "go-whiteboards": "whiteboards",
@@ -102,12 +106,9 @@ export function useCommandKeys(
         return;
       }
       const key = event.key.toUpperCase();
-      const sequences = (SHORTCUTS as readonly Shortcut[]).filter(
-        (entry) => entry.sequences,
-      );
       if (pending) {
         reset();
-        const match = sequences.find((entry) =>
+        const match = SEQUENCE_SHORTCUTS.find((entry) =>
           entry.sequences?.some((sequence) => sequence[1]?.[0] === key),
         );
         const destination = match && destinations[match.id];
@@ -118,7 +119,7 @@ export function useCommandKeys(
         }
       }
       if (
-        sequences.some((entry) =>
+        SEQUENCE_SHORTCUTS.some((entry) =>
           entry.sequences?.some((sequence) => sequence[0]?.[0] === key),
         )
       ) {

@@ -535,6 +535,12 @@ export const automationsClient = {
       .array(listedRunSchema)
       .parse(await invoke("automation_run_list_all"));
   },
+  /** Queued and running Automations on this desktop. */
+  async activeRuns(): Promise<ListedRun[]> {
+    return z
+      .array(listedRunSchema)
+      .parse(await invoke("automation_run_list_all", { activeOnly: true }));
+  },
   /**
    * A step's text with its fields filled in from the most recent ticket, and
    * `tag` for the tag from the event. null while the Workspace has no ticket.
@@ -569,12 +575,14 @@ export const automationsClient = {
     id: string,
     requestId: string,
     reviewed?: readonly AutomationConnectorEffect[],
+    mustNeedYou?: boolean,
   ): Promise<AutomationRunAgain> {
     return runAgainSchema.parse(
       await invokeStructured("automation_run_again", {
         id,
         requestId,
         ...(reviewed && { reviewed }),
+        ...(mustNeedYou && { mustNeedYou }),
       }),
     );
   },
@@ -583,8 +591,11 @@ export const automationsClient = {
     await invoke("automation_run_now", { id: automationId });
   },
   /** The person wants nothing more from a run that needs attention. */
-  async dismissRun(id: string): Promise<void> {
-    await invoke("automation_run_dismiss", { id });
+  async dismissRun(id: string, undo?: boolean): Promise<void> {
+    await invoke("automation_run_dismiss", {
+      id,
+      ...(undo !== undefined && { undo }),
+    });
   },
   /** The run the person took over through this Chat; null for any other Chat. */
   async takenOverIn(chatId: string): Promise<TicketRun | null> {

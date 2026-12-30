@@ -1,3 +1,26 @@
+.file-thumb {
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: var(--shadow-border-base);
+}
+.file-thumb[data-size="row"] {
+  border-radius: var(--radius-segment);
+}
+.file-thumb[data-image] {
+  background: repeating-conic-gradient(
+      var(--accent) 0 25%,
+      var(--surface) 0 50%
+    )
+    0 0 / 8px 8px;
+}
+.file-thumb svg {
+  color: var(--muted-foreground);
+}
+.file-thumb[data-size="navigator"],
+.file-thumb[data-size="stack"] {
+  border-radius: var(--radius-segment);
+}
+
 /* AttachmentThumbnail: a recessed tile holding the image or the family glyph.
    `icon` 36px (rail, pickers), `row` 24px (cleanup and pickers), `tile` 96×72 (Chat). */
 .file-thumb {

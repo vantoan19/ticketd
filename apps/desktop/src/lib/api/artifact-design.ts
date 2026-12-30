@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { invoke } from "@/lib/api/bridge-failure";
 import { lazySchema } from "@/lib/api/lazy-schema";
-import { attachments, htmlPreviewSessionSchema } from "./attachments";
+import { attachments } from "./attachments";
+import { htmlPreviewSessionSchema } from "./attachments-schemas";
 import type { ArtifactDesignStatus as WireDesignStatus } from "./bindings/ArtifactDesignStatus";
 import type { ValidatedWire } from "./validated-wire";
 

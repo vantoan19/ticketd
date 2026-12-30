@@ -765,38 +765,36 @@ pub async fn quick_capture_submit(
     app: AppHandle,
     input: QuickCaptureSubmitInput,
 ) -> Result<QuickCaptureSubmitResult, BridgeFailure> {
-    let decoded_images: Vec<(String, String, Vec<u8>)> = input
-        .images
-        .iter()
-        .enumerate()
-        .map(|(index, img)| {
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(&img.data_base64)
-                .map_err(|_| BridgeFailure::plain("Could not decode image payload"))?;
-            let key = img
-                .id
-                .as_deref()
-                .map(str::trim)
-                .filter(|id| !id.is_empty())
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("{}-img-{index}", input.request_id));
-            Ok((key, img.filename.clone(), bytes))
-        })
-        .collect::<Result<Vec<_>, BridgeFailure>>()?;
-
-    let input_for_task = input.clone();
-    let (mut result, queued) = tauri::async_runtime::spawn_blocking(move || {
-        crate::open_workspace()
-            .and_then(|mut workspace| {
-                persist_capture(&mut workspace, &input_for_task, &decoded_images)
+    let open_after = input.open_after;
+    let body_for_notification = input.body.clone();
+    let (mut result, queued) = crate::command_dispatch::blocking(move || {
+        let decoded_images: Vec<(String, String, Vec<u8>)> = input
+            .images
+            .iter()
+            .enumerate()
+            .map(|(index, img)| {
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(&img.data_base64)
+                    .map_err(|_| BridgeFailure::plain("Could not decode image payload"))?;
+                let key = img
+                    .id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("{}-img-{index}", input.request_id));
+                Ok((key, img.filename.clone(), bytes))
             })
+            .collect::<Result<Vec<_>, BridgeFailure>>()?;
+        crate::open_workspace()
+            .and_then(|mut workspace| persist_capture(&mut workspace, &input, &decoded_images))
             .map_err(BridgeFailure::from)
     })
     .await
     .map_err(BridgeFailure::from)??;
 
     if !queued.is_empty() {
-        match crate::quick_capture_uploads::enqueue(&app, queued) {
+        match crate::quick_capture_uploads::enqueue(&app, queued).await {
             Ok(()) => {
                 result.queued_for_drive = true;
             }
@@ -819,19 +817,19 @@ pub async fn quick_capture_submit(
         record_kind = ?result.kind,
         attachment_count = result.attachment_count,
         queued_for_drive = result.queued_for_drive,
-        open_after = input.open_after,
+        open_after,
         "quick capture submitted"
     );
 
     hide_window(&app);
     if let Some(id) = &result.note_id {
-        if input.open_after {
+        if open_after {
             open_note(&app, id.clone());
         } else {
-            notify_note_saved(&app, id, &input.body);
+            notify_note_saved(&app, id, &body_for_notification);
             let _ = app.emit_to("main", NOTE_CAPTURED_EVENT, id);
         }
-    } else if input.open_after {
+    } else if open_after {
         crate::tray::show_main_window(&app);
         match (&result.reference, &result.document_id) {
             (Some(reference), _) => {

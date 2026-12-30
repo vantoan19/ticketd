@@ -3579,17 +3579,19 @@ fn synced_connector_requests_need_local_consent_and_removals_revoke_it() {
 
     let (kind, id) = (RemoteKind::AutomationAgent, agent.id.as_str());
     let (_, remote) = desks.remote_text(kind, id);
-    assert!(remote.contains("\nformat: 22\n"), "{remote}");
+    assert!(remote.contains("\nformat: 24\n"), "{remote}");
     assert!(remote.contains("connector_requests:\n"), "{remote}");
     assert!(remote.contains(connector));
     assert!(!remote.contains(description));
-    // A preview wrote connector requests before Workspace statuses took format 21.
-    let preview = remote.replacen("format: 22", "format: 21", 1);
-    assert_eq!(
-        SyncRecord::parse(&preview).unwrap().to_markdown(),
-        SyncRecord::parse(&remote).unwrap().to_markdown(),
-    );
-    assert!(SyncRecord::parse(&preview.replacen("format: 21", "format: 20", 1)).is_err());
+    // Preview builds used both numbers before Workspace statuses and Today landed.
+    for format in [21, 22] {
+        let preview = remote.replacen("format: 24", &format!("format: {format}"), 1);
+        assert_eq!(
+            SyncRecord::parse(&preview).unwrap().to_markdown(),
+            SyncRecord::parse(&remote).unwrap().to_markdown(),
+        );
+    }
+    assert!(SyncRecord::parse(&remote.replacen("format: 24", "format: 20", 1)).is_err());
     assert!(
         desks.workspaces[1]
             .automation_connector_choices(id)
@@ -3698,7 +3700,7 @@ fn synced_connector_requests_need_local_consent_and_removals_revoke_it() {
 
     // An older reader must hold its local edit and leave the remote bytes untouched.
     let (_, remote) = desks.remote_text(kind, id);
-    let newer = remote.replacen("format: 22", "format: 999", 1);
+    let newer = remote.replacen("format: 24", "format: 999", 1);
     desks.hand_edit(kind, id, &newer);
     assert_eq!(desks.sync(1).skipped, 1);
     desks.workspaces[1]

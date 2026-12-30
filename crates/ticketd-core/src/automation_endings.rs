@@ -4,13 +4,15 @@
 //! answered, and which Chats had agents working. `end` writes in the caller's
 //! transaction.
 
+use std::collections::{BTreeMap, HashMap};
+
 use rusqlite::{Connection, params};
 
 use crate::Error;
 use crate::automation_run_machine::RunEnd;
-use crate::automation_runs::{AutomationRunStatus, DISMISSED, NOW, announce, named};
+use crate::automation_runs::{AutomationRunStatus, DISMISSED, NOW, announce_runs, named};
 
-/// Why a run the person stopped needs attention, and why its step did not finish.
+/// Why a run the person stopped did not finish.
 const STOPPED: &str = "You stopped this run.";
 /// Why the step a run was on did not finish when the person took its Chat over.
 const TAKEN_OVER: &str = "You took this run over.";
@@ -48,6 +50,7 @@ enum StepFate {
 }
 
 /// Whether a run that ended asks for the person.
+#[derive(Clone, Copy)]
 enum Reaction {
     /// It needs them until they act on it, and its ticket's inbox says so.
     Announce,
@@ -86,9 +89,9 @@ fn decide(status: AutomationRunStatus, cause: Cause) -> Option<Ending> {
             step: StepFate::Recorded,
             ..needs_attention(reason, Reaction::Announce)
         }),
-        (Cause::Stopped, Queued | Running) => Some(needs_attention(STOPPED, Reaction::Announce)),
+        (Cause::Stopped, Queued | Running) => Some(needs_attention(STOPPED, Reaction::Answered)),
         (Cause::TurnedOff, Queued | Running) => {
-            Some(needs_attention(TURNED_OFF, Reaction::Announce))
+            Some(needs_attention(TURNED_OFF, Reaction::Answered))
         }
         (Cause::Deleted, Queued | Running) => Some(needs_attention(DELETED, Reaction::Answered)),
         (Cause::Abandoned(reason), Running) => Some(needs_attention(reason, Reaction::Announce)),
@@ -123,8 +126,8 @@ pub(crate) struct Ended {
 /// once per run, and the answered runs are updated together.
 #[derive(Default)]
 struct Reactions {
-    /// Some run that ended needs the person, so the inbox says so.
-    announce: bool,
+    /// Runs that ended needing the person, so their ticket's inbox says so.
+    announce: Vec<String>,
     /// Runs that ended already answered.
     answered: Vec<String>,
 }
@@ -132,29 +135,49 @@ struct Reactions {
 impl Reactions {
     fn add(&mut self, run_id: &str, reaction: Reaction) {
         match reaction {
-            Reaction::Announce => self.announce = true,
+            Reaction::Announce => self.announce.push(run_id.to_owned()),
             Reaction::Answered => self.answered.push(run_id.to_owned()),
             Reaction::Quiet => {}
         }
     }
 
     fn apply(self, connection: &Connection) -> Result<(), Error> {
-        if self.announce {
-            announce(connection)?;
+        if !self.announce.is_empty() {
+            announce_runs(connection, &self.announce)?;
         }
         if !self.answered.is_empty() {
             let ids = serde_json::to_string(&self.answered)?;
-            connection.execute(
-                "UPDATE automation_runs SET attention_cleared = ?2 WHERE attention_cleared = 0 AND id IN (SELECT value FROM json_each(?1))",
-                params![ids, DISMISSED],
-            )?;
-            connection.execute(
-                "UPDATE inbox_entries SET read = 1 WHERE kind = 'automation_run' AND read = 0 AND from_value IN (SELECT value FROM json_each(?1))",
-                [ids],
-            )?;
+            connection
+                .prepare_cached(
+                    "UPDATE automation_runs SET attention_cleared = ?2
+                     WHERE attention_cleared = 0 AND id IN (SELECT value FROM json_each(?1))",
+                )?
+                .execute(params![&ids, DISMISSED])?;
+            connection
+                .prepare_cached(
+                    "UPDATE inbox_entries SET read = 1
+                     WHERE kind = 'automation_run' AND read = 0 AND from_value IN (SELECT value FROM json_each(?1))",
+                )?
+                .execute([&ids])?;
         }
         Ok(())
     }
+}
+
+/// Stop and Turn off used to ask for attention. Keep the run and its history.
+pub(crate) fn clear_deliberate_stops(connection: &Connection) -> Result<(), Error> {
+    let mut statement = connection.prepare(
+        "SELECT id FROM automation_runs WHERE status = 'needs_attention'
+         AND attention_cleared = 0 AND reason IN (?1, ?2, ?3)",
+    )?;
+    let answered = statement
+        .query_map(params![STOPPED, TURNED_OFF, DELETED], |row| row.get(0))?
+        .collect::<Result<Vec<String>, _>>()?;
+    Reactions {
+        announce: Vec::new(),
+        answered,
+    }
+    .apply(connection)
 }
 
 /// Ends the run `run_id` for `cause`, or returns `None` and changes nothing when the
@@ -233,15 +256,119 @@ pub(crate) fn end_each(
     ids: &[String],
     cause: Cause,
 ) -> Result<(usize, Vec<String>), Error> {
-    let mut count = 0;
-    let mut chats = Vec::new();
-    let mut reactions = Reactions::default();
-    for id in ids {
-        if let Some(ended) = end_without_reacting(connection, id, cause, &mut reactions)? {
-            count += 1;
-            chats.extend(ended.chats);
+    match ids {
+        [] => return Ok((0, Vec::new())),
+        [id] => {
+            return Ok(end(connection, id, cause)?
+                .map_or_else(|| (0, Vec::new()), |ended| (1, ended.chats)));
+        }
+        _ => {}
+    }
+
+    let ids_json = serde_json::to_string(ids)?;
+    let mut statuses: HashMap<String, String> = HashMap::with_capacity(ids.len());
+    {
+        let mut statement = connection.prepare_cached(
+            "SELECT id, status FROM automation_runs WHERE id IN (SELECT value FROM json_each(?1))",
+        )?;
+        for row in statement.query_map([&ids_json], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })? {
+            let (id, status) = row?;
+            statuses.insert(id, status);
         }
     }
+
+    let mut reactions = Reactions::default();
+    let mut decided: Vec<(&str, Ending)> = Vec::new();
+    for id in ids {
+        let Some(status) = statuses.get(id.as_str()) else {
+            return Err(Error::AutomationRunNotFound(id.clone()));
+        };
+        let Some(ending) = decide(named(status.clone())?, cause) else {
+            continue;
+        };
+        statuses.insert(id.clone(), ending.status.as_str().to_owned());
+        reactions.add(id, ending.reaction);
+        decided.push((id.as_str(), ending));
+    }
+
+    if decided.is_empty() {
+        return Ok((0, Vec::new()));
+    }
+
+    let decided_ids: Vec<&str> = decided.iter().map(|(id, _)| *id).collect();
+    let decided_json = serde_json::to_string(&decided_ids)?;
+    let mut chats_by_run: HashMap<String, Vec<String>> = HashMap::new();
+    {
+        let mut statement = connection.prepare_cached(
+            "SELECT run_id, chat_id FROM automation_run_steps
+             WHERE run_id IN (SELECT value FROM json_each(?1))
+               AND status = 'running' AND chat_id IS NOT NULL",
+        )?;
+        for row in statement.query_map([&decided_json], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })? {
+            let (run_id, chat_id) = row?;
+            chats_by_run.entry(run_id).or_default().push(chat_id);
+        }
+    }
+
+    let mut chats = Vec::new();
+    for &(run_id, _) in &decided {
+        if let Some(run_chats) = chats_by_run.remove(run_id) {
+            chats.extend(run_chats);
+        }
+    }
+
+    let mut step_fails_by_reason: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    let mut run_updates_by_outcome: BTreeMap<(&'static str, Option<String>), Vec<&str>> =
+        BTreeMap::new();
+    let count = decided.len();
+    for (run_id, ending) in decided {
+        if let StepFate::Fails(reason) = ending.step {
+            step_fails_by_reason.entry(reason).or_default().push(run_id);
+        }
+        run_updates_by_outcome
+            .entry((ending.status.as_str(), ending.reason))
+            .or_default()
+            .push(run_id);
+    }
+
+    if !step_fails_by_reason.is_empty() {
+        let sql = format!(
+            "UPDATE automation_run_steps SET status = 'failed', reason = ?2, ended_at = {NOW}
+             WHERE run_id IN (SELECT value FROM json_each(?1)) AND status = 'running'"
+        );
+        let mut statement = connection.prepare_cached(&sql)?;
+        for (reason, run_ids) in step_fails_by_reason {
+            let run_ids_json = serde_json::to_string(&run_ids)?;
+            statement.execute(params![run_ids_json, reason])?;
+        }
+    }
+
+    let run_sql = match cause {
+        Cause::TakenOver => format!(
+            "UPDATE automation_runs SET status = ?2, reason = ?3, ended_at = COALESCE(ended_at, {NOW})
+             WHERE id IN (SELECT value FROM json_each(?1))"
+        ),
+        Cause::Path(_)
+        | Cause::Stopped
+        | Cause::TurnedOff
+        | Cause::Deleted
+        | Cause::Abandoned(_) => format!(
+            "UPDATE automation_runs SET status = ?2, reason = ?3, ended_at = {NOW}
+             WHERE id IN (SELECT value FROM json_each(?1))"
+        ),
+    };
+    {
+        let mut statement = connection.prepare_cached(&run_sql)?;
+        for ((status, reason), run_ids) in run_updates_by_outcome {
+            let run_ids_json = serde_json::to_string(&run_ids)?;
+            statement.execute(params![run_ids_json, status, reason])?;
+        }
+    }
+
     reactions.apply(connection)?;
     Ok((count, chats))
 }

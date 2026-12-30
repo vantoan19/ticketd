@@ -85,7 +85,11 @@ export function TaskLeaf({
       {persistent ? (
         <span className="rail-row-meta">Monitoring</span>
       ) : outcome ? (
-        <span className="rail-row-meta" data-outcome="">
+        <span
+          className="rail-row-meta"
+          data-outcome=""
+          data-tone={task.state === "failed" ? "error" : undefined}
+        >
           {outcome}
         </span>
       ) : (

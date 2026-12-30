@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import {
   act,
   cleanup,
@@ -9,6 +9,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import { WorkspaceSidebar } from "@/components/layout/WorkspaceSidebar";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { plansClient } from "@/lib/api/plans";
@@ -31,6 +32,10 @@ vi.mock("@/lib/api/inbox", () => ({ inboxClient: { setRead } }));
 vi.mock("@/lib/api/plans", () => ({
   plansClient: { activeCounts: vi.fn(async () => ({})) },
 }));
+
+beforeAll(async () => {
+  await preloadAllLazyViews();
+});
 
 // It is drawn whenever the sidebar itself is, so it counts those draws.
 const drawn = vi.hoisted(() => vi.fn(() => null));

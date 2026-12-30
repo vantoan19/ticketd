@@ -1,5 +1,8 @@
 import { connectorCallSummarySchema } from "@/lib/api/connector-call";
-import { projectStatusRefSchema } from "@/lib/api/project-status-ref";
+import {
+  projectStatusRefZodSchema as projectStatusRefSchema,
+  retentionZodSchema,
+} from "@/lib/api/zod-shared";
 import type { ContinueChatInput } from "@/lib/api/bindings/ContinueChatInput";
 import type { StartTicketInput } from "@/lib/api/bindings/StartTicketInput";
 import type { ChatAgents, ContextAsk } from "@/features/chats/recipient";
@@ -22,17 +25,40 @@ import type { TargetCatalogView as WireTargetCatalogView } from "@/lib/api/bindi
 import type { TargetUsageView as WireTargetUsageView } from "@/lib/api/bindings/TargetUsageView";
 import type { TurnOriginView as WireOrigin } from "@/lib/api/bindings/TurnOriginView";
 import type { Word as WireWord } from "@/lib/api/bindings/Word";
-import { createContext, useContext } from "react";
 import { z } from "zod";
 import { guideSourceSchema } from "@/features/instructions/guide-source";
-import { attachmentSchema } from "@/lib/api/attachments";
-import type { ChatFailureCode } from "@/lib/api/bridge-failure";
+import { attachmentZodSchema as attachmentSchema } from "@/lib/api/attachments-schemas";
 import type { ChatHistoryChange as WireChatHistoryChange } from "@/lib/api/bindings/ChatHistoryChange";
 import type { ValidatedWire } from "@/lib/api/validated-wire";
 import type { TicketAgent } from "@/features/chats/ticket-agents";
 import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
-import type { ChatOverview } from "./chat-overview";
-export type { ChatOverview } from "./chat-overview";
+import {
+  ChatClientContext,
+  ChatError,
+  openRequestSchema,
+  retentionSchema,
+  unavailableChatClient,
+  useChatClient,
+  type ChatOverview,
+  type OpenRequest,
+  type Retention,
+  type Stopping,
+  type Unsubscribe,
+} from "./client-core";
+
+export {
+  ChatClientContext,
+  ChatError,
+  openRequestSchema,
+  retentionSchema,
+  unavailableChatClient,
+  useChatClient,
+  type ChatOverview,
+  type OpenRequest,
+  type Retention,
+  type Stopping,
+  type Unsubscribe,
+};
 
 /**
  * What the desktop host tells the Chat screens, and what they may ask of it.
@@ -40,9 +66,6 @@ export type { ChatOverview } from "./chat-overview";
  * into these shapes, and every value crossing the bridge is parsed by a schema
  * below before a component reads it.
  */
-
-export const retentionSchema = z.enum(["active", "archived", "trashed"]);
-export type Retention = z.infer<typeof retentionSchema>;
 
 /** Observed activity (spec 21.3). Saved history never implies `working`. */
 export const activitySchema = z.enum([
@@ -208,6 +231,8 @@ export const chatStatusSchema = z.object({
   /** The word naming the rank, for one-line summaries: Idle after a reply says "Done". */
   label: z.string().nullish(),
   detail: z.string().nullish(),
+  attention_turn: z.string().optional(),
+  can_continue: z.boolean().optional(),
 });
 export type ChatStatus = z.infer<typeof chatStatusSchema>;
 
@@ -260,6 +285,19 @@ export const chatSummarySchema = z.object({
   model: z.string().nullish(),
   turn_running: z.boolean().optional(),
   tracked_main_turn: z.boolean().optional(),
+  today_todo_id: z.string().optional(),
+  today_answer: z
+    .object({
+      turn: z.string(),
+      ended_at: z.string(),
+      background_failed: z.boolean(),
+    })
+    .optional(),
+  planning: z.boolean().optional(),
+  started_agent_name: z.string().nullish(),
+  first_ticket_title: z.string().nullish(),
+  turn_started_at: z.string().nullish(),
+  continue_at: z.string().nullish(),
   legacy_ticket_request: z.enum(["approval", "question"]).nullish(),
   first_ticket: z.string().nullish(),
   project: projectRefSchema.nullish(),
@@ -267,7 +305,7 @@ export const chatSummarySchema = z.object({
   tickets: z
     .array(z.object({ reference: z.string(), status: z.string() }))
     .default([]),
-  retention: retentionSchema,
+  retention: retentionZodSchema,
   activity: activitySchema,
   /** A live approval or question, or a delivery the person must decide about. */
   needs_you: z.boolean(),
@@ -586,6 +624,15 @@ const requestOptionSchema = z.object({
   label: z.string(),
   description: z.string().nullish(),
   warning: z.string().nullish(),
+  approval_scope: z
+    .enum([
+      "allow_once",
+      "allow_for_session",
+      "allow_always",
+      "deny_once",
+      "deny_always",
+    ])
+    .optional(),
 });
 
 /** One part of a question that has several, or that allows several answers. */
@@ -1336,7 +1383,7 @@ export const chatStateSchema = z.object({
       z.object({
         id: z.string(),
         title: z.string(),
-        retention: retentionSchema,
+        retention: retentionZodSchema,
       }),
     ),
     /** The git branch checked out there, read by the host; absent outside a repository. */
@@ -1348,7 +1395,7 @@ export const chatStateSchema = z.object({
       .nullish(),
     project: projectRefSchema.nullish(),
   }),
-  retention: retentionSchema,
+  retention: retentionZodSchema,
   activity: activitySchema,
   problem: problemSchema.nullish(),
   storage_problem: problemSchema.nullish(),
@@ -1590,13 +1637,6 @@ export const folderFileSchema = z.object({
 });
 export type FolderFile = z.infer<typeof folderFileSchema>;
 
-/** A click on a Chat's system notification: open it under its own list. */
-export const openRequestSchema = z.object({
-  chat_id: z.string(),
-  retention: retentionSchema,
-});
-export type OpenRequest = z.infer<typeof openRequestSchema>;
-
 /**
  * A created Chat. `send_error` says why its first message was not saved: the
  * Chat exists, so the interface opens it with the unsent text in its composer.
@@ -1639,33 +1679,6 @@ export type HistorySelection =
   | { kind: "last_messages"; count: number }
   | { kind: "all" }
   | { kind: "picked"; ids: string[] };
-export type Unsubscribe = () => void;
-
-/**
- * What quitting would stop: Chats working or waiting, and
- * Automation runs that are going. A run's own Chat counts as its run.
- */
-export interface Stopping {
-  chats: number;
-  runs: number;
-}
-
-/**
- * A command the host couldn't complete. `stale` means the request, turn or runtime it
- * named is no longer current; the view shows the current state instead. `gone`
- * means the file it named is no longer there. `contact_lost` leaves the delivery
- * of an answer unknown. `unconfirmed`: a background task's Stop was asked for and did
- * not confirm.
- */
-export class ChatError extends Error {
-  constructor(
-    readonly code: ChatFailureCode,
-    message: string,
-    readonly preparedWorktree?: PreparedWorktree,
-  ) {
-    super(message);
-  }
-}
 
 export type DocumentSelection =
   | (Pick<ItemOf<"response">, "kind" | "text"> & {
@@ -1864,6 +1877,13 @@ export interface ChatClient {
     /** Whiteboard notes that go with it, as they are now. */
     notes?: string[],
   ): Promise<void>;
+  /** Reuse the exact saved input and its attachments for the failed turn. */
+  retryMessage?(
+    id: string,
+    turnId: string,
+    messageId: string,
+    attachmentIds: readonly string[],
+  ): Promise<void>;
   /** The notes each message shared. Refetch on `revision`. */
   sharedNotes?(id: string): Promise<ChatSharedNotes[]>;
   /** Who this Chat can address and which of its inputs were addressed. */
@@ -1945,7 +1965,7 @@ export interface ChatClient {
   resolveUncertain(
     id: string,
     messageId: string,
-    decision: "resend" | "discard",
+    decision: "resend" | "discard" | "undo_discard",
   ): Promise<void>;
   /** Re-probes whatever blocked the Chat. */
   checkAgain(id: string): Promise<void>;
@@ -2014,6 +2034,12 @@ export interface ChatClient {
   suggestions(folder: string | null, linked: string[]): Promise<Suggestion[]>;
   /** Mark as read clears an unseen outcome, never a live request. */
   markRead(id: string): Promise<void>;
+  dismissTurnAttention?(
+    id: string,
+    turnId: string,
+    undo?: boolean,
+  ): Promise<void>;
+  continueInterrupted?(id: string, turnId: string): Promise<void>;
   /** The last turn reads as unseen until the Chat is next opened. */
   markUnread(id: string): Promise<void>;
   /** The person had the transcript in view through `itemId`; kept with the Chat. */
@@ -2028,27 +2054,3 @@ export interface ChatClient {
   onQuitRequested(listener: (stopping: Stopping) => void): Unsubscribe;
   answerQuit(quit: boolean): Promise<void>;
 }
-
-/**
- * Stands in until the host commands are wired.
- */
-export const unavailableChatClient: ChatClient = new Proxy({} as ChatClient, {
-  get: (_, method: string) => {
-    if (
-      method === "subscribeOverview" ||
-      method === "onQuitRequested" ||
-      method === "onOpenRequested" ||
-      method === "onHarnessReadiness" ||
-      method === "onHarnessSnapshot"
-    )
-      return () => () => {};
-    return async () => {
-      throw new ChatError("failed", "Chat is not available in this build.");
-    };
-  },
-});
-
-export const ChatClientContext = createContext<ChatClient>(
-  unavailableChatClient,
-);
-export const useChatClient = () => useContext(ChatClientContext);

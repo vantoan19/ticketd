@@ -1,6 +1,6 @@
 //! Desktop endpoint discovery shared by the app channel and extension reviews.
 //!
-//! See ADR 0054 for terminal ownership and ADR 0074 for caller authentication.
+//! See ADR 0054 for terminal ownership and ADR 0078 for caller authentication.
 
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};

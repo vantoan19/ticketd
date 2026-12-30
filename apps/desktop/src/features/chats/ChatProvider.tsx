@@ -1,34 +1,31 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Power } from "@/lib/icons";
-import { DialogShell } from "@/components/ui/dialog-shell";
+import { lazyView } from "@/app/lazy-view";
 import {
   useChatClient,
   type ChatOverview,
   type OpenRequest,
   type Stopping,
-} from "@/features/chats/client";
-import { keepUnchanged, stoppingText } from "@/features/chats/model";
+} from "@/features/chats/client-core";
+import { keepUnchanged } from "@/lib/workspace-reads";
 import {
   ChatFeatureContext,
   ChatOverviewContext,
   ChatRequestsContext,
   NO_CHAT_OVERVIEW,
   TicketAgentDigestContext,
-} from "@/features/chats/use-chats";
-import { discardChatDrafts } from "@/features/chats/drafts";
+} from "@/features/chats/chat-contexts";
+import { discardLoadedChatDrafts } from "@/features/chats/draft-discard";
 import { SelectionAddToChat } from "@/features/chats/SelectionAddToChat";
 import { SelectionContextMenu } from "@/features/chats/SelectionContextMenu";
 import type { ChatRequest } from "@/features/chats/ticket-chat";
 import { OwnerEndingProvider } from "@/features/tabs/owner-ending";
 import { usePreferences } from "@/lib/preferences";
-import "@/features/chats/chats.css";
-import "@/features/chats/ticket-chats.css";
 
-function quitText({ chats, runs }: Stopping) {
-  const { subject, one } = stoppingText(chats, runs);
-  const them = one ? "it" : "them";
-  return `${subject} still working. Quitting stops ${them}. Closing the window instead keeps ${them} running.`;
-}
+const LazyChatQuitDialog = lazyView(() =>
+  import("@/features/chats/ChatQuitDialog").then(
+    (module) => module.ChatQuitDialog,
+  ),
+);
 
 /**
  * Shares Chat navigation, counts from the host, and the confirmation shown
@@ -50,12 +47,17 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   } | null>(null);
   const { notifyChats } = usePreferences();
   const [quitting, setQuitting] = useState<Stopping | null>(null);
+  const [lastQuitting, setLastQuitting] = useState<Stopping | null>(null);
 
   useEffect(() => {
     const stopQuit = client.onQuitRequested((stopping) => {
       // Nothing is working: there is nothing to confirm.
       if (stopping.chats + stopping.runs === 0) void client.answerQuit(true);
-      else setQuitting(stopping);
+      else {
+        void LazyChatQuitDialog.preload().catch(() => {});
+        setLastQuitting(stopping);
+        setQuitting(stopping);
+      }
     });
     return stopQuit;
   }, [client]);
@@ -112,7 +114,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       chatRequest,
       replaceWorkspace: () => {
         currentWorkspace.current += 1;
-        discardChatDrafts(client);
+        discardLoadedChatDrafts(client);
         setOverview(NO_CHAT_OVERVIEW);
         setWorkspaceGeneration(currentWorkspace.current);
         setOpenRequest(null);
@@ -146,27 +148,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             </TicketAgentDigestContext>
             <SelectionAddToChat />
             <SelectionContextMenu />
-            <DialogShell
-              open={quitting !== null}
-              onOpenChange={(open) => {
-                if (!open) answerQuit(false);
-              }}
-              size="sm"
-              title="Quit ticketd?"
-              primaryLabel="Quit"
-              primaryIcon={<Power />}
-              primaryVariant="destructive"
-              blockedReason={null}
-              onSubmit={() => answerQuit(true)}
-            >
-              {quitting && (
-                <p className="chat-dialog-text">{quitText(quitting)}</p>
-              )}
-              <p className="chat-fine">
-                History and queued messages are kept. Nothing restarts by itself
-                next time.
-              </p>
-            </DialogShell>
+            {lastQuitting && (
+              <LazyChatQuitDialog
+                open={quitting !== null}
+                quitting={lastQuitting}
+                onAnswer={answerQuit}
+              />
+            )}
           </ChatFeatureContext>
         </ChatRequestsContext>
       </ChatOverviewContext>

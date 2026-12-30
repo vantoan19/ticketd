@@ -82,11 +82,11 @@ impl FromSql for AssignedAgent {
 /// was read to [`derive_handles`].
 pub(crate) fn ref_sql(row: &str) -> String {
     format!(
-        "(SELECT json_object('id', {row}.assigned_agent_id, 'name', COALESCE(aa.name, ''), \
+        "CASE WHEN {row}.assigned_agent_id IS NOT NULL THEN \
+         (SELECT json_object('id', {row}.assigned_agent_id, 'name', COALESCE(aa.name, ''), \
          'handle', COALESCE(aa.handle, ''), 'avatar', COALESCE(aa.avatar, ''), \
          'available', json(iif(aa.trashed = 0, 'true', 'false'))) \
-         FROM (SELECT 1) LEFT JOIN automation_agents aa ON aa.id = {row}.assigned_agent_id \
-         WHERE {row}.assigned_agent_id IS NOT NULL)"
+         FROM (SELECT 1) LEFT JOIN automation_agents aa ON aa.id = {row}.assigned_agent_id) END"
     )
 }
 
@@ -160,9 +160,9 @@ pub(crate) fn resolve_for_filter(connection: &Connection, text: &str) -> Result<
     let wanted = text.trim().to_lowercase();
     let handle = wanted.trim_start_matches('@');
     // A name that several saved Agents have is ambiguous, not a removed Agent's.
-    if agents::read_agents(connection)?
+    if agents::summaries(connection)?
         .iter()
-        .any(|agent| agent.name.to_lowercase() == wanted || agent.handle == handle)
+        .any(|(_, name, saved_handle)| name.to_lowercase() == wanted || saved_handle == handle)
     {
         return Err(unsaved);
     }
@@ -203,33 +203,32 @@ pub(crate) fn resolve(
     ticket_id: &str,
     text: &str,
 ) -> Result<String, Error> {
-    let saved = agents::read_agents(connection)?;
-    if saved.iter().any(|agent| agent.id == text) {
+    if agents::exists(connection, text)? {
         return Ok(text.to_owned());
     }
+    let saved = agents::summaries(connection)?;
     let wanted = text.trim().to_lowercase();
     let handle = wanted.trim_start_matches('@');
     let matches: Vec<_> = saved
         .iter()
-        .filter(|agent| agent.name.to_lowercase() == wanted || agent.handle == handle)
+        .filter(|(_, name, saved_handle)| name.to_lowercase() == wanted || saved_handle == handle)
         .collect();
-    let list = |agents: &[&agents::Agent]| {
+    let list = |agents: &[&(String, String, String)]| {
         agents
             .iter()
-            .map(|agent| format!("{} (@{}, {})", agent.name, agent.handle, agent.id))
+            .map(|(id, name, handle)| format!("{name} (@{handle}, {id})"))
             .collect::<Vec<_>>()
             .join("; ")
     };
     match matches[..] {
-        [agent] => Ok(agent.id.clone()),
+        [(id, _, _)] => Ok(id.clone()),
         [] => {
             let held = connection
-                .query_row(
+                .prepare_cached(
                     "SELECT 1 FROM ticket_history WHERE ticket_id = ?1 AND kind = 'assigned_agent'
                        AND ?2 IN (from_value, to_value)",
-                    [ticket_id, text],
-                    |_| Ok(()),
-                )
+                )?
+                .query_row([ticket_id, text], |_| Ok(()))
                 .optional()?;
             if held.is_some() {
                 return Ok(text.to_owned());

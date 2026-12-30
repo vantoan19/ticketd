@@ -1,4 +1,10 @@
-use std::{ffi::OsString, fs::OpenOptions, path::PathBuf, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    ffi::OsString,
+    fs::OpenOptions,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use chrono::{DateTime, Utc};
 use rusqlite::{
@@ -11,7 +17,7 @@ use super::{
 };
 use crate::Error;
 
-fn path(workspace: &Connection) -> Result<PathBuf, Error> {
+pub(super) fn path(workspace: &Connection) -> Result<PathBuf, Error> {
     let path = workspace
         .path()
         .filter(|path| !path.is_empty())
@@ -21,6 +27,12 @@ fn path(workspace: &Connection) -> Result<PathBuf, Error> {
     let mut path = OsString::from(path);
     path.push(".pull-requests");
     Ok(PathBuf::from(path))
+}
+
+pub(super) fn open_initialized_path(path: &Path) -> Result<Connection, Error> {
+    let cache = Connection::open(path)?;
+    cache.busy_timeout(Duration::from_secs(5))?;
+    Ok(cache)
 }
 
 pub(super) fn open_existing(workspace: &Connection) -> Result<Option<Connection>, Error> {
@@ -133,6 +145,17 @@ impl CredentialState {
     }
 }
 
+fn credential_key(workspace: &str, fingerprint: [u8; 32]) -> [u8; 32] {
+    // The fingerprint proves the local CLI selected the very credential that
+    // read the PR. Scope its persisted form to this Workspace and use case.
+    Sha256::new()
+        .chain_update(b"ticketd pull request observations\0")
+        .chain_update(workspace)
+        .chain_update(fingerprint)
+        .finalize()
+        .into()
+}
+
 pub(super) struct Account {
     cache: Connection,
     key: [u8; 32],
@@ -140,50 +163,76 @@ pub(super) struct Account {
 
 impl Account {
     pub(super) fn new(cache: Connection, workspace: String, fingerprint: [u8; 32]) -> Self {
-        // The fingerprint proves the local CLI selected the very credential that
-        // read the PR. Scope its persisted form to this Workspace and use case.
-        let key = Sha256::new()
-            .chain_update(b"ticketd pull request observations\0")
-            .chain_update(workspace)
-            .chain_update(fingerprint)
-            .finalize()
-            .into();
+        let key = credential_key(&workspace, fingerprint);
         Self { cache, key }
+    }
+
+    fn as_ref(&self) -> AccountRef<'_> {
+        AccountRef {
+            cache: &self.cache,
+            key: self.key,
+        }
+    }
+
+    pub(super) fn read<'a>(
+        &self,
+        keys: impl IntoIterator<Item = &'a GithubPullRequest>,
+        login: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<CachedWatch>, Error> {
+        self.as_ref().read(keys, login, now)
+    }
+}
+
+pub(super) struct AccountRef<'a> {
+    cache: &'a Connection,
+    key: [u8; 32],
+}
+
+impl<'a> AccountRef<'a> {
+    pub(super) fn new(cache: &'a Connection, workspace: &str, fingerprint: [u8; 32]) -> Self {
+        Self {
+            cache,
+            key: credential_key(workspace, fingerprint),
+        }
     }
 
     // Plan and reserve an attempt against one snapshot before contacting GitHub.
     pub(super) fn plan_attempt(&self) -> Result<Transaction<'_>, Error> {
         Ok(Transaction::new_unchecked(
-            &self.cache,
+            self.cache,
             TransactionBehavior::Immediate,
         )?)
     }
 
     pub(super) fn reserve_attempt(&self, started: DateTime<Utc>) -> Result<Attempt, Error> {
-        let order = self.cache.query_row(
-            "UPDATE pull_request_attempt_sequence SET last_order = last_order + 1
-             WHERE id = 1 RETURNING last_order",
-            [],
-            |row| row.get(0),
-        )?;
+        let order = self
+            .cache
+            .prepare_cached(
+                "UPDATE pull_request_attempt_sequence SET last_order = last_order + 1
+                 WHERE id = 1 RETURNING last_order",
+            )?
+            .query_row([], |row| row.get(0))?;
         Ok(Attempt { order, started })
     }
 
     pub(super) fn credential_state(&self) -> Result<CredentialState, Error> {
-        let has_state = self.cache.query_row(
-            "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'pull_request_credential_state')",
-            [],
-            |row| row.get(0),
-        )?;
+        let has_state: bool = self
+            .cache
+            .prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'pull_request_credential_state')",
+            )?
+            .query_row([], |row| row.get(0))?;
         let (verified, retry, verification_retry): (Option<i64>, Option<i64>, Option<i64>) =
             if has_state {
                 self.cache
-                    .query_row(
+                    .prepare_cached(
                         "SELECT verified_at, retry_at, verification_retry_at
-                     FROM pull_request_credential_state WHERE credential = ?1",
-                        params![self.key],
-                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                    )
+                         FROM pull_request_credential_state WHERE credential = ?1",
+                    )?
+                    .query_row(params![self.key], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    })
                     .optional()?
                     .unwrap_or_default()
             } else {
@@ -192,7 +241,7 @@ impl Account {
         // An older cache can establish recovery with a successful later observation.
         let (revoked_through, revoked_at) = self
             .cache
-            .query_row(
+            .prepare_cached(
                 "SELECT revoked.*, attempt_started >= COALESCE(?2, 0) AND (
                     ?2 IS NOT NULL OR NOT EXISTS (
                       SELECT 1 FROM pull_request_observations
@@ -200,17 +249,16 @@ impl Account {
                     )
                   ) AS active
                  FROM pull_request_revocations AS revoked WHERE credential = ?1",
-                params![self.key, verified],
-                |row| {
-                    let order = row.get("attempt_started")?;
-                    let time = if row.get("active")? {
-                        attempted_at(row, order)?
-                    } else {
-                        None
-                    };
-                    Ok((Some(order), time))
-                },
-            )
+            )?
+            .query_row(params![self.key, verified], |row| {
+                let order = row.get("attempt_started")?;
+                let time = if row.get("active")? {
+                    attempted_at(row, order)?
+                } else {
+                    None
+                };
+                Ok((Some(order), time))
+            })
             .optional()?
             .unwrap_or_default();
         Ok(CredentialState {
@@ -221,21 +269,31 @@ impl Account {
         })
     }
 
-    pub(super) fn read<'a>(
+    pub(super) fn read<'b>(
         &self,
-        keys: impl IntoIterator<Item = &'a GithubPullRequest>,
+        keys: impl IntoIterator<Item = &'b GithubPullRequest>,
         login: Option<&str>,
         now: DateTime<Utc>,
     ) -> Result<Vec<CachedWatch>, Error> {
-        crate::read_scope::run(&self.cache, |_| {
+        let keys: Vec<&'b GithubPullRequest> = keys.into_iter().collect();
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        crate::read_scope::run(self.cache, |_| {
             let state = self.credential_state()?;
+            if state.revoked_at.is_some() {
+                return Ok(keys.iter().map(|_| revoked_watch(login)).collect());
+            }
             let hold = state.hold(now);
+            let mut batch = self.get_many(keys.iter().copied(), login)?;
+            let mut seen = HashSet::with_capacity(keys.len());
             keys.into_iter()
                 .map(|key| {
-                    if state.revoked_at.is_some() {
-                        return Ok(revoked_watch(login));
-                    }
-                    let mut cached = self.get(key, login)?;
+                    let mut cached = if seen.insert(key) {
+                        batch.remove(key).unwrap_or_default()
+                    } else {
+                        self.get(key, login)?
+                    };
                     match &hold {
                         Some(GithubPullRequestProblem::RateLimited {
                             retry_at: Some(retry),
@@ -269,7 +327,7 @@ impl Account {
         watches: &mut [(GithubPullRequest, CachedWatch)],
         login: Option<&str>,
     ) -> Result<bool, Error> {
-        crate::read_scope::run(&self.cache, |_| {
+        crate::read_scope::run(self.cache, |_| {
             let state = self.credential_state()?;
             if state.revoked_at.is_some() {
                 for (_, cached) in watches {
@@ -279,14 +337,24 @@ impl Account {
             }
             if state.revoked_through.is_some() {
                 let sign_in = sign_in_problem(login);
-                for (key, cached) in watches {
-                    let signed_out = cached.problem.as_ref() == Some(&sign_in);
-                    if cached.attempt_order.is_none() && !signed_out {
-                        continue;
-                    }
-                    let latest = self.get(key, login)?;
-                    if signed_out || cached.attempt_order != latest.attempt_order {
-                        *cached = latest;
+                let to_check: Vec<usize> = watches
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, (_, cached))| {
+                        let signed_out = cached.problem.as_ref() == Some(&sign_in);
+                        (cached.attempt_order.is_some() || signed_out).then_some(index)
+                    })
+                    .collect();
+                if !to_check.is_empty() {
+                    let mut batch =
+                        self.get_many(to_check.iter().map(|&idx| &watches[idx].0), login)?;
+                    for index in to_check {
+                        let (key, cached) = &mut watches[index];
+                        let signed_out = cached.problem.as_ref() == Some(&sign_in);
+                        let latest = batch.remove(key).unwrap_or_default();
+                        if signed_out || cached.attempt_order != latest.attempt_order {
+                            *cached = latest;
+                        }
                     }
                 }
             }
@@ -299,34 +367,37 @@ impl Account {
         retry: Option<DateTime<Utc>>,
         verification_retry: Option<DateTime<Utc>>,
     ) -> Result<bool, Error> {
-        let rows = self.cache.execute(
-            "INSERT INTO pull_request_credential_state (credential, retry_at, verification_retry_at)
-             VALUES (?1, ?2, ?3)
-             ON CONFLICT(credential) DO UPDATE SET
-               retry_at = CASE WHEN ?2 IS NULL THEN retry_at
-                 ELSE MAX(COALESCE(retry_at, ?2), ?2) END,
-               verification_retry_at = CASE WHEN ?3 IS NULL THEN verification_retry_at
-                 ELSE MAX(COALESCE(verification_retry_at, ?3), ?3) END
-             WHERE (?2 IS NOT NULL AND (retry_at IS NULL OR ?2 > retry_at))
-                OR (?3 IS NOT NULL AND (verification_retry_at IS NULL OR ?3 > verification_retry_at))",
-            params![
+        let rows = self
+            .cache
+            .prepare_cached(
+                "INSERT INTO pull_request_credential_state (credential, retry_at, verification_retry_at)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(credential) DO UPDATE SET
+                   retry_at = CASE WHEN ?2 IS NULL THEN retry_at
+                     ELSE MAX(COALESCE(retry_at, ?2), ?2) END,
+                   verification_retry_at = CASE WHEN ?3 IS NULL THEN verification_retry_at
+                     ELSE MAX(COALESCE(verification_retry_at, ?3), ?3) END
+                 WHERE (?2 IS NOT NULL AND (retry_at IS NULL OR ?2 > retry_at))
+                    OR (?3 IS NOT NULL AND (verification_retry_at IS NULL OR ?3 > verification_retry_at))",
+            )?
+            .execute(params![
                 self.key,
                 retry.map(|time| time.timestamp_micros()),
                 verification_retry.map(|time| time.timestamp_micros()),
-            ],
-        )?;
+            ])?;
         Ok(rows != 0)
     }
 
     pub(super) fn remember_verification(&self, attempt: Attempt) -> Result<bool, Error> {
         let transaction = self.plan_attempt()?;
         let previous = self.credential_state()?;
-        self.cache.execute(
-            "INSERT INTO pull_request_credential_state (credential, verified_at) VALUES (?1, ?2)
-             ON CONFLICT(credential) DO UPDATE SET verified_at = excluded.verified_at
-             WHERE excluded.verified_at > COALESCE(verified_at, 0)",
-            params![self.key, attempt.order],
-        )?;
+        self.cache
+            .prepare_cached(
+                "INSERT INTO pull_request_credential_state (credential, verified_at) VALUES (?1, ?2)
+                 ON CONFLICT(credential) DO UPDATE SET verified_at = excluded.verified_at
+                 WHERE excluded.verified_at > COALESCE(verified_at, 0)",
+            )?
+            .execute(params![self.key, attempt.order])?;
         transaction.commit()?;
         Ok(previous.revoked_at.is_some()
             && previous
@@ -341,22 +412,21 @@ impl Account {
     ) -> Result<CachedWatch, Error> {
         let snapshot = self
             .cache
-            .query_row(
+            .prepare_cached(
                 "SELECT * FROM pull_request_observations
               WHERE credential = ?1 AND repository = ?2 AND number = ?3
                 AND attempt_started > COALESCE(
                   (SELECT attempt_started FROM pull_request_revocations WHERE credential = ?1), 0
                 )",
-                params![self.key, pr.repository, pr.number],
-                |row| {
-                    let order = row.get("attempt_started")?;
-                    Ok((
-                        row.get::<_, String>("observation")?,
-                        order,
-                        attempted_at(row, order)?,
-                    ))
-                },
-            )
+            )?
+            .query_row(params![self.key, pr.repository, pr.number], |row| {
+                let order = row.get("attempt_started")?;
+                Ok((
+                    row.get::<_, String>("observation")?,
+                    order,
+                    attempted_at(row, order)?,
+                ))
+            })
             .optional()?;
         let Some((text, order, attempted)) = snapshot else {
             return Ok(CachedWatch::default());
@@ -375,6 +445,68 @@ impl Account {
         Ok(cached)
     }
 
+    pub(super) fn get_many<'b>(
+        &self,
+        prs: impl IntoIterator<Item = &'b GithubPullRequest>,
+        login: Option<&str>,
+    ) -> Result<HashMap<GithubPullRequest, CachedWatch>, Error> {
+        let keys: Vec<(&str, u32)> = prs
+            .into_iter()
+            .map(|pr| (pr.repository.as_str(), pr.number))
+            .collect();
+        if keys.is_empty() {
+            return Ok(HashMap::new());
+        }
+        if keys.len() == 1 {
+            let pr = GithubPullRequest {
+                repository: keys[0].0.to_owned(),
+                number: keys[0].1,
+            };
+            let cached = self.get(&pr, login)?;
+            let mut results = HashMap::with_capacity(1);
+            results.insert(pr, cached);
+            return Ok(results);
+        }
+        let payload = serde_json::to_string(&keys)?;
+        let mut statement = self.cache.prepare_cached(
+            "WITH revoked(cutoff) AS (
+                 SELECT COALESCE(
+                     (SELECT attempt_started FROM pull_request_revocations WHERE credential = ?1),
+                     0
+                 )
+             )
+             SELECT o.*
+             FROM json_each(?2) AS req
+             JOIN pull_request_observations AS o
+               ON o.credential = ?1
+              AND o.repository = json_extract(req.value, '$[0]')
+              AND o.number = json_extract(req.value, '$[1]')
+             WHERE o.attempt_started > (SELECT cutoff FROM revoked)",
+        )?;
+        let mut rows = statement.query(params![self.key, payload])?;
+        let mut results = HashMap::with_capacity(keys.len());
+        while let Some(row) = rows.next()? {
+            let repository: String = row.get("repository")?;
+            let number: u32 = row.get("number")?;
+            let text: String = row.get("observation")?;
+            let order: i64 = row.get("attempt_started")?;
+            let attempted = attempted_at(row, order)?;
+            let mut cached: CachedWatch = serde_json::from_str(&text)?;
+            cached.attempt_order = Some(order);
+            cached.attempted_at = attempted;
+            if login.is_some_and(|login| {
+                !cached
+                    .login
+                    .as_deref()
+                    .is_some_and(|verified| login.eq_ignore_ascii_case(verified))
+            }) {
+                continue;
+            }
+            results.insert(GithubPullRequest { repository, number }, cached);
+        }
+        Ok(results)
+    }
+
     pub(super) fn put(
         &self,
         pr: &GithubPullRequest,
@@ -382,26 +514,28 @@ impl Account {
         attempt: Attempt,
     ) -> Result<bool, Error> {
         let observation = serde_json::to_string(cached)?;
-        let rows = self.cache.execute(
-            "INSERT INTO pull_request_observations
-                (credential, repository, number, attempt_started, observation, attempted_at)
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6
-              WHERE ?4 > COALESCE(
-                  (SELECT attempt_started FROM pull_request_revocations WHERE credential = ?1), 0
-              )
-             ON CONFLICT(credential, repository, number) DO UPDATE
-                 SET attempt_started = excluded.attempt_started, observation = excluded.observation,
-                     attempted_at = excluded.attempted_at
-               WHERE excluded.attempt_started >= pull_request_observations.attempt_started",
-            params![
+        let rows = self
+            .cache
+            .prepare_cached(
+                "INSERT INTO pull_request_observations
+                    (credential, repository, number, attempt_started, observation, attempted_at)
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6
+                  WHERE ?4 > COALESCE(
+                      (SELECT attempt_started FROM pull_request_revocations WHERE credential = ?1), 0
+                  )
+                 ON CONFLICT(credential, repository, number) DO UPDATE
+                     SET attempt_started = excluded.attempt_started, observation = excluded.observation,
+                         attempted_at = excluded.attempted_at
+                   WHERE excluded.attempt_started >= pull_request_observations.attempt_started",
+            )?
+            .execute(params![
                 self.key,
                 pr.repository,
                 pr.number,
                 attempt.order,
                 observation,
                 attempt.started.timestamp_micros(),
-            ],
-        )?;
+            ])?;
         Ok(rows != 0)
     }
 
@@ -409,23 +543,27 @@ impl Account {
         let transaction = self.cache.unchecked_transaction()?;
         // A PR request can return a 401 after its own account verification.
         // Only a strictly newer verification can supersede that 401.
-        let revoked = transaction.execute(
-            "INSERT INTO pull_request_revocations (credential, attempt_started, attempted_at)
-             SELECT ?1, ?2, ?3 WHERE ?2 >= COALESCE((
-                 SELECT verified_at FROM pull_request_credential_state WHERE credential = ?1
-             ), 0)
-             ON CONFLICT(credential) DO UPDATE SET attempt_started = excluded.attempt_started,
-                 attempted_at = excluded.attempted_at
-               WHERE excluded.attempt_started > pull_request_revocations.attempt_started",
-            params![self.key, attempt.order, attempt.started.timestamp_micros()],
-        )?;
+        let revoked = transaction
+            .prepare_cached(
+                "INSERT INTO pull_request_revocations (credential, attempt_started, attempted_at)
+                 SELECT ?1, ?2, ?3 WHERE ?2 >= COALESCE((
+                     SELECT verified_at FROM pull_request_credential_state WHERE credential = ?1
+                 ), 0)
+                 ON CONFLICT(credential) DO UPDATE SET attempt_started = excluded.attempt_started,
+                     attempted_at = excluded.attempted_at
+                   WHERE excluded.attempt_started > pull_request_revocations.attempt_started",
+            )?
+            .execute(params![
+                self.key,
+                attempt.order,
+                attempt.started.timestamp_micros()
+            ])?;
         if revoked != 0 {
             // A later hold can update an old observation's attempt order, but
             // cannot keep the underlying observation alive through revocation.
-            transaction.execute(
-                "DELETE FROM pull_request_observations WHERE credential = ?1",
-                params![self.key],
-            )?;
+            transaction
+                .prepare_cached("DELETE FROM pull_request_observations WHERE credential = ?1")?
+                .execute(params![self.key])?;
         }
         transaction.commit()?;
         Ok(revoked != 0)

@@ -7,23 +7,35 @@ pub(crate) const STORAGE: Storage = Storage {
         Moves,
     )
     .legacy_export_order(12)],
-    migrations: &[Migration {
-        id: "instructions.whiteboards-topic",
-        requires: &[],
-        apply: |transaction| allow_whiteboards_role(transaction),
-        tables: &[],
-    }],
+    migrations: &[
+        Migration {
+            id: "instructions.whiteboards-topic",
+            requires: &[],
+            apply: |transaction| allow_whiteboards_role(transaction),
+            tables: &[],
+        },
+        Migration {
+            id: "instructions.today-topic",
+            requires: &["instructions.whiteboards-topic"],
+            apply: |tx| widen_document_roles(tx, "'whiteboards'))", "'whiteboards', 'today'))"),
+            tables: &[],
+        },
+    ],
 };
 
 /// SQLite cannot alter a CHECK, so the role list is widened where the schema
 /// keeps it, as its documentation describes for loosening a constraint.
 fn allow_whiteboards_role(connection: &Connection) -> Result<(), Error> {
+    widen_document_roles(connection, "'plans'))", "'plans', 'whiteboards'))")
+}
+
+fn widen_document_roles(connection: &Connection, old: &str, new: &str) -> Result<(), Error> {
     let version: i64 = connection.pragma_query_value(None, "schema_version", |row| row.get(0))?;
     connection.execute_batch("PRAGMA writable_schema = ON")?;
     let changed = connection.execute(
-        "UPDATE sqlite_schema SET sql = replace(sql, '''plans''))', '''plans'', ''whiteboards''))')
-         WHERE type = 'table' AND name = 'documents' AND instr(sql, '''plans''))') > 0",
-        [],
+        "UPDATE sqlite_schema SET sql = replace(sql, ?1, ?2)
+         WHERE type = 'table' AND name = 'documents' AND instr(sql, ?1) > 0",
+        params![old, new],
     );
     connection.pragma_update(None, "schema_version", version + 1)?;
     connection.execute_batch("PRAGMA writable_schema = RESET")?;
@@ -55,10 +67,11 @@ pub enum InstructionTopic {
     Evidence,
     Plans,
     Whiteboards,
+    Today,
 }
 
 impl InstructionTopic {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Tickets,
         Self::Updates,
         Self::Documents,
@@ -66,6 +79,7 @@ impl InstructionTopic {
         Self::Evidence,
         Self::Plans,
         Self::Whiteboards,
+        Self::Today,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -77,6 +91,7 @@ impl InstructionTopic {
             Self::Evidence => "evidence",
             Self::Plans => "plans",
             Self::Whiteboards => "whiteboards",
+            Self::Today => "today",
         }
     }
 
@@ -89,6 +104,7 @@ impl InstructionTopic {
             Self::Evidence => "Instructions for evidence",
             Self::Plans => "Instructions for Plans",
             Self::Whiteboards => "Instructions for Whiteboards",
+            Self::Today => "Instructions for Today",
         }
     }
 
@@ -111,6 +127,9 @@ impl InstructionTopic {
             }
             Self::Plans => {
                 "- One Plan per feature, with its spec as a Document.\n- Break work into tickets an agent can finish in a day.\n- Mark what blocks what."
+            }
+            Self::Today => {
+                "- Plan around the person’s priorities and available time.\n- Ask when the order is unclear.\n- Confirm what actually changed on the list."
             }
             Self::Whiteboards => {
                 "- One thought per note, in a few lines.\n- Add notes beside what is there; rewrite or trash a note only when asked.\n- Tag with the Workspace's existing tags."
@@ -778,35 +797,69 @@ fn workflow_guide_outline(connection: &Connection) -> Result<String, Error> {
 impl Workspace {
     /// The Settings list and selection, from one snapshot.
     pub fn instructions(&self) -> Result<WorkspaceInstructions, Error> {
+        static WORKSPACE_GUIDES_SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        static WORKSPACE_TOPICS_SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
         self.read(|workspace| {
-            let (active_guide_id, trashed_guide_id): (Option<String>, Option<String>) =
-                workspace.connection.query_row(
+            let (active_guide_id, trashed_guide_id): (Option<String>, Option<String>) = workspace
+                .connection
+                .prepare_cached(
                     "SELECT active_guide_id, trashed_guide_id FROM workspace_instructions WHERE id = ?1",
-                    [SETTINGS_ID],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )?;
-            let columns = summary_columns();
-            let mut statement = workspace.connection.prepare(&format!(
-                "SELECT {columns} FROM documents d WHERE d.role = 'workflow_guide' AND d.trashed = 0 ORDER BY lower(d.title), d.id"
-            ))?;
-            let guides = statement
-                .query_map([], |row| summary_from_row(row, None))?
-                .collect::<Result<_, _>>()?;
+                )?
+                .query_row([SETTINGS_ID], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            let guides_sql = WORKSPACE_GUIDES_SQL.get_or_init(|| {
+                let columns = summary_columns();
+                format!(
+                    "SELECT {columns} FROM documents d WHERE d.role = 'workflow_guide' AND d.trashed = 0 ORDER BY lower(d.title), d.id"
+                )
+            });
+            let guides = {
+                let mut statement = workspace.connection.prepare_cached(guides_sql)?;
+                statement
+                    .query_map([], |row| summary_from_row(row, None))?
+                    .collect::<Result<_, _>>()?
+            };
             let trashed_guide = trashed_guide_id
                 .map(|id| workspace.document_row(&id))
                 .transpose()?;
-            let mut topics = Vec::new();
-            for topic in InstructionTopic::ALL {
-                if let Some(id) = topic_document_id(&workspace.connection, topic)? {
-                    let document = workspace.show_document(&id)?;
-                    topics.push(TopicInstructions {
-                        topic,
-                        document: workspace.document_row(&id)?,
-                        trashed: document.trashed,
-                        first_line: crate::derive_heading(&document.body).unwrap_or_default(),
-                    });
+            let topics_sql = WORKSPACE_TOPICS_SQL.get_or_init(|| {
+                let columns = summary_columns();
+                format!(
+                    "SELECT {columns}, d.trashed AS doc_trashed
+                     FROM documents d
+                     WHERE d.role IS NOT NULL
+                       AND d.role <> 'workflow_guide'
+                       AND d.project_id IS NULL"
+                )
+            });
+            let mut ws_topics: std::collections::HashMap<
+                InstructionTopic,
+                (DocumentSummary, bool, String),
+            > = std::collections::HashMap::new();
+            {
+                let mut statement = workspace.connection.prepare_cached(topics_sql)?;
+                let mut rows = statement.query([])?;
+                while let Some(row) = rows.next()? {
+                    let summary = summary_from_row(row, None)?;
+                    if let Some(DocumentRole::Instructions(topic)) = summary.role {
+                        let body: String = row.get(3)?;
+                        let trashed: bool = row.get("doc_trashed")?;
+                        let first_line = crate::derive_heading(&body).unwrap_or_default();
+                        ws_topics.insert(topic, (summary, trashed, first_line));
+                    }
                 }
             }
+            let topics = InstructionTopic::ALL
+                .into_iter()
+                .filter_map(|topic| {
+                    let (document, trashed, first_line) = ws_topics.remove(&topic)?;
+                    Some(TopicInstructions {
+                        topic,
+                        document,
+                        trashed,
+                        first_line,
+                    })
+                })
+                .collect();
             Ok(WorkspaceInstructions {
                 guides,
                 active_guide_id,
@@ -818,6 +871,7 @@ impl Workspace {
 
     /// One Project's Workflow guide choice, effective guide, and all topic slots, from one snapshot.
     pub fn project_instructions(&self, project_id: &str) -> Result<ProjectInstructions, Error> {
+        static PROJECT_TOPICS_SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
         self.read(|workspace| {
             let settings = project_guide_settings(&workspace.connection, project_id)?;
             let (effective_guide_id, _) = select_guide(
@@ -831,42 +885,81 @@ impl Workspace {
             let effective_guide = effective_guide_id
                 .map(|id| workspace.document_row(&id))
                 .transpose()?;
+            let mut ws_topics: std::collections::HashMap<InstructionTopic, Option<String>> =
+                std::collections::HashMap::new();
+            {
+                let mut stmt = workspace.connection.prepare_cached(
+                    "SELECT role, body
+                     FROM documents
+                     WHERE role IS NOT NULL
+                       AND role <> 'workflow_guide'
+                       AND project_id IS NULL
+                       AND trashed = 0",
+                )?;
+                let mut rows = stmt.query([])?;
+                while let Some(row) = rows.next()? {
+                    let role: DocumentRole = row.get(0)?;
+                    if let DocumentRole::Instructions(topic) = role {
+                        let body: String = row.get(1)?;
+                        ws_topics.insert(topic, crate::derive_heading(&body));
+                    }
+                }
+            }
+            let project_topics_sql = PROJECT_TOPICS_SQL.get_or_init(|| {
+                let columns = summary_columns();
+                format!(
+                    "SELECT {columns}, d.trashed AS doc_trashed
+                     FROM documents d
+                     WHERE d.project_id = ?1
+                       AND d.project_id IS NOT NULL
+                       AND d.role IS NOT NULL
+                       AND d.role <> 'workflow_guide'"
+                )
+            });
+            let mut project_topics: std::collections::HashMap<
+                InstructionTopic,
+                (DocumentSummary, bool, String),
+            > = std::collections::HashMap::new();
+            {
+                let mut stmt = workspace.connection.prepare_cached(project_topics_sql)?;
+                let mut rows = stmt.query([project_id])?;
+                while let Some(row) = rows.next()? {
+                    let summary = summary_from_row(row, None)?;
+                    if let Some(DocumentRole::Instructions(topic)) = summary.role {
+                        let body: String = row.get(3)?;
+                        let trashed: bool = row.get("doc_trashed")?;
+                        let first_line = crate::derive_heading(&body).unwrap_or_default();
+                        project_topics.insert(topic, (summary, trashed, first_line));
+                    }
+                }
+            }
             let mut topics = Vec::with_capacity(InstructionTopic::ALL.len());
             for topic in InstructionTopic::ALL {
-                let workspace_doc = topic_document_id(&workspace.connection, topic)?
-                    .map(|id| workspace.show_document(&id))
-                    .transpose()?
-                    .filter(|document| !document.trashed);
-                let workspace_has_instructions = workspace_doc.is_some();
-                let workspace_first_line = workspace_doc
-                    .as_ref()
-                    .and_then(|document| crate::derive_heading(&document.body));
-                let slot =
-                    match scoped_topic_document_id(&workspace.connection, Some(project_id), topic)?
-                    {
-                        Some(id) => {
-                            let document = workspace.show_document(&id)?;
-                            ProjectTopicSlot {
-                                topic,
-                                document: Some(workspace.document_row(&id)?),
-                                instruction_mode: document.instruction_mode,
-                                trashed: document.trashed,
-                                first_line: crate::derive_heading(&document.body)
-                                    .unwrap_or_default(),
-                                workspace_has_instructions,
-                                workspace_first_line,
-                            }
-                        }
-                        None => ProjectTopicSlot {
-                            topic,
-                            document: None,
-                            instruction_mode: None,
-                            trashed: false,
-                            first_line: String::new(),
-                            workspace_has_instructions,
-                            workspace_first_line,
-                        },
+                let (workspace_has_instructions, workspace_first_line) =
+                    match ws_topics.remove(&topic) {
+                        Some(first_line) => (true, first_line),
+                        None => (false, None),
                     };
+                let slot = match project_topics.remove(&topic) {
+                    Some((document, trashed, first_line)) => ProjectTopicSlot {
+                        topic,
+                        instruction_mode: document.instruction_mode,
+                        document: Some(document),
+                        trashed,
+                        first_line,
+                        workspace_has_instructions,
+                        workspace_first_line,
+                    },
+                    None => ProjectTopicSlot {
+                        topic,
+                        document: None,
+                        instruction_mode: None,
+                        trashed: false,
+                        first_line: String::new(),
+                        workspace_has_instructions,
+                        workspace_first_line,
+                    },
+                };
                 topics.push(slot);
             }
             Ok(ProjectInstructions {
@@ -888,24 +981,30 @@ impl Workspace {
         include_archived: bool,
     ) -> Result<Vec<ProjectInstructionsSummary>, Error> {
         self.read(|workspace| {
-            let mut statement = workspace.connection.prepare(
+            let mut statement = workspace.connection.prepare_cached(
                 "SELECT p.id,
                         p.name,
                         p.archived,
                         p.workflow_guide_mode,
                         p.workflow_guide_id,
-                        (SELECT coalesce(nullif(trim(d.title), ''), 'Untitled guide')
-                         FROM documents d WHERE d.id = p.workflow_guide_id),
+                        CASE WHEN g.id IS NOT NULL
+                             THEN coalesce(nullif(trim(g.title), ''), 'Untitled guide')
+                        END,
                         p.trashed_workflow_guide_id IS NOT NULL,
-                        (SELECT count(*) FROM documents d
-                         WHERE d.project_id = p.id
-                           AND d.role IS NOT NULL AND d.role <> 'workflow_guide'
-                           AND d.trashed = 0),
-                        (SELECT count(*) FROM documents d
-                         WHERE d.project_id = p.id
-                           AND d.role IS NOT NULL AND d.role <> 'workflow_guide'
-                           AND d.trashed = 1)
+                        COALESCE(t.topic_count, 0),
+                        COALESCE(t.trashed_topic_count, 0)
                  FROM projects p
+                 LEFT JOIN documents g ON g.id = p.workflow_guide_id
+                 LEFT JOIN (
+                     SELECT project_id,
+                            SUM(CASE WHEN trashed = 0 THEN 1 ELSE 0 END) AS topic_count,
+                            SUM(CASE WHEN trashed = 1 THEN 1 ELSE 0 END) AS trashed_topic_count
+                     FROM documents
+                     WHERE project_id IS NOT NULL
+                       AND role IS NOT NULL
+                       AND role <> 'workflow_guide'
+                     GROUP BY project_id
+                 ) t ON t.project_id = p.id
                  WHERE (?1 OR p.archived = 0)
                  ORDER BY p.name, p.id",
             )?;
@@ -1179,17 +1278,35 @@ impl Workspace {
         self.read(|workspace| {
             let (guide_id, source, workspace_id) =
                 selected_guide_on(&workspace.connection, project_id)?;
-            let load = |id: &str| workspace.show_document(id);
-            let workspace_guide = workspace_id.as_deref().map(load).transpose()?;
-            let workspace_guide_title = workspace_guide
-                .as_ref()
-                .map(|guide| guide_display_title(guide.title.as_deref()));
-            let guide = if guide_id == workspace_id {
-                workspace_guide
+            let (guide, workspace_guide_title) = if guide_id == workspace_id {
+                let workspace_guide = workspace_id
+                    .as_deref()
+                    .map(|id| workspace.show_document(id))
+                    .transpose()?;
+                let workspace_guide_title = workspace_guide
+                    .as_ref()
+                    .map(|guide| guide_display_title(guide.title.as_deref()));
+                (workspace_guide, workspace_guide_title)
             } else {
-                guide_id.as_deref().map(load).transpose()?
-            }
-            .filter(|document| {
+                let workspace_guide_title = match workspace_id.as_deref() {
+                    Some(id) => {
+                        let title = workspace
+                            .connection
+                            .prepare_cached("SELECT title FROM documents WHERE id = ?1")?
+                            .query_row([id], |row| row.get::<_, Option<String>>(0))
+                            .optional()?
+                            .ok_or_else(|| Error::DocumentNotFound(id.to_owned()))?;
+                        Some(guide_display_title(title.as_deref()))
+                    }
+                    None => None,
+                };
+                let guide = guide_id
+                    .as_deref()
+                    .map(|id| workspace.show_document(id))
+                    .transpose()?;
+                (guide, workspace_guide_title)
+            };
+            let guide = guide.filter(|document| {
                 !document.trashed && document.role == Some(DocumentRole::WorkflowGuide)
             });
             Ok(EffectiveWorkflowGuide {

@@ -297,6 +297,10 @@ pub(crate) struct ChatWriteBudget {
 }
 
 impl ChatWriteBudget {
+    fn set_busy_timeout(self, connection: &Connection) -> Result<(), Error> {
+        Ok(connection.busy_timeout(self.wait.min(self.remaining()?))?)
+    }
+
     fn remaining(self) -> Result<Duration, Error> {
         self.deadline
             .checked_duration_since(Instant::now())
@@ -320,7 +324,7 @@ pub(crate) fn run_chat<T>(
     operation: impl FnOnce(&Connection) -> Result<T, Error>,
 ) -> Result<T, Error> {
     let transaction = if let Some(budget) = budget {
-        connection.busy_timeout(budget.wait.min(budget.remaining()?))?;
+        budget.set_busy_timeout(connection)?;
         let transaction = begin_immediate(connection)?;
         // A contender can release the lock just as the busy wait expires.
         budget.remaining()?;
@@ -456,10 +460,10 @@ fn finish_savepoint<T>(
 }
 
 fn leave<T>(connection: &Connection, open: Open, result: Result<T, Error>) -> Result<T, Error> {
-    // A write may create a ticket and then fill it in; it counts as one creation. A write
-    // that logged no event has nothing to fold.
+    // A write may create a ticket and then fill it in; it counts as one creation. Folding
+    // requires at least a `ticket.created` plus one follow-up event after `open.head`.
     let result = result.and_then(|value| {
-        if events::head(connection)? != open.head {
+        if events::head(connection)? >= open.head.saturating_add(2) {
             events::fold_into_creation(connection, open.head)?;
         }
         Ok(value)
@@ -505,9 +509,19 @@ impl Workspace {
         &mut self,
         operation: impl FnOnce(&mut Self) -> Result<T, Error>,
     ) -> Result<T, Error> {
+        let budget = self.chat_write_budget;
+        if let Some(budget) = budget {
+            budget.set_busy_timeout(&self.connection)?;
+        }
         self.connection.execute_batch("BEGIN IMMEDIATE")?;
         let tx_guard = begin_outer_transaction(&self.connection);
-        let result = operation(self);
+        let result = (|| {
+            // SQLite can acquire the write lock as the busy wait expires.
+            if let Some(budget) = budget {
+                budget.remaining()?;
+            }
+            operation(self)
+        })();
         match result {
             Ok(value) => {
                 if let Err(error) = self.connection.execute_batch("COMMIT") {

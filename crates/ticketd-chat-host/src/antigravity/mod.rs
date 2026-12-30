@@ -343,14 +343,45 @@ impl HarnessAdapter for Antigravity {
                 };
             }
         };
-        let login = usage::probe_login_status(&executable).await;
-        let usage = match login {
-            crate::LoginState::SignedIn => Some(usage::probe_usage(&executable, &version).await),
-            crate::LoginState::SignedOut => Some(HarnessUsage::empty(UsageState::SignedOut)),
-            crate::LoginState::NonSubscription => {
-                Some(HarnessUsage::empty(UsageState::NotReported))
-            }
-            crate::LoginState::Unknown => None,
+        let (login, usage) = if usage::supports_usage_command(&version) {
+            let login_fut = usage::probe_login_status(&executable);
+            let usage_fut = usage::probe_usage(&executable, &version);
+            tokio::pin!(login_fut);
+            tokio::pin!(usage_fut);
+            let mut usage_ready: Option<HarnessUsage> = None;
+            let login = loop {
+                tokio::select! {
+                    login = &mut login_fut => break login,
+                    usage = &mut usage_fut, if usage_ready.is_none() => {
+                        usage_ready = Some(usage);
+                    }
+                }
+            };
+            let usage = match login {
+                crate::LoginState::SignedIn => Some(match usage_ready {
+                    Some(usage) => usage,
+                    None => usage_fut.await,
+                }),
+                crate::LoginState::SignedOut => Some(HarnessUsage::empty(UsageState::SignedOut)),
+                crate::LoginState::NonSubscription => {
+                    Some(HarnessUsage::empty(UsageState::NotReported))
+                }
+                crate::LoginState::Unknown => None,
+            };
+            (login, usage)
+        } else {
+            let login = usage::probe_login_status(&executable).await;
+            let usage = match login {
+                crate::LoginState::SignedIn => {
+                    Some(usage::probe_usage(&executable, &version).await)
+                }
+                crate::LoginState::SignedOut => Some(HarnessUsage::empty(UsageState::SignedOut)),
+                crate::LoginState::NonSubscription => {
+                    Some(HarnessUsage::empty(UsageState::NotReported))
+                }
+                crate::LoginState::Unknown => None,
+            };
+            (login, usage)
         };
         crate::TargetProbe {
             inspection: Inspection::Installed {

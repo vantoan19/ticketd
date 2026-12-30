@@ -41,6 +41,10 @@ impl Store {
         Self::new(self.folder.join(".agent-plugins"))
     }
 
+    pub(crate) fn folder(&self) -> &Path {
+        &self.folder
+    }
+
     pub(crate) fn registry_dir(&self) -> io::Result<PathBuf> {
         fs::create_dir_all(&self.folder)?;
         self.folder.canonicalize()

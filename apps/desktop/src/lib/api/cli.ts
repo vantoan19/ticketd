@@ -1,29 +1,29 @@
 import { invoke } from "@/lib/api/bridge-failure";
 import { lazySchema } from "@/lib/api/lazy-schema";
-import { z } from "zod";
+import { g, type Infer } from "@/lib/wire-guard";
 
 /** A `ticketd` that comes first on PATH but is not this app's copy and does not match it. */
 const otherCliSchema = lazySchema(() =>
-  z.object({ path: z.string(), version: z.string().nullable() }),
+  g.object({ path: g.string(), version: g.string().nullable() }),
 );
 
 const cliStatusSchema = lazySchema(() =>
-  z.object({
-    found: z.boolean(),
-    on_path: z.boolean(),
-    path: z.string().nullable(),
-    version: z.string().nullable(),
-    version_matches: z.boolean().nullable(),
-    workspace_path: z.string().nullable(),
-    workspace_matches: z.boolean().nullable(),
-    app_version: z.string(),
-    app_workspace_path: z.string().nullable(),
-    suggested_directory: z.string(),
-    bundled: z
+  g.object({
+    found: g.boolean(),
+    on_path: g.boolean(),
+    path: g.string().nullable(),
+    version: g.string().nullable(),
+    version_matches: g.boolean().nullable(),
+    workspace_path: g.string().nullable(),
+    workspace_matches: g.boolean().nullable(),
+    app_version: g.string(),
+    app_workspace_path: g.string().nullable(),
+    suggested_directory: g.string(),
+    bundled: g
       .object({
-        platform: z.enum(["macos", "linux", "windows"]),
-        installed: z.boolean(),
-        needs_repair: z.boolean().optional(),
+        platform: g.enum(["macos", "linux", "windows"]),
+        installed: g.boolean(),
+        needs_repair: g.boolean().optional(),
         in_the_way: otherCliSchema.nullable(),
       })
       .optional(),
@@ -31,18 +31,18 @@ const cliStatusSchema = lazySchema(() =>
 );
 
 const installationSchema = lazySchema(() =>
-  z.object({
+  g.object({
     /** `declined`: the administrator password was declined and nothing changed;
      * `directory` is then the folder that needs no password. */
-    outcome: z.enum(["installed", "declined"]),
-    directory: z.string(),
-    next_step: z.enum(["add_to_path", "restart_terminals"]).nullable(),
+    outcome: g.enum(["installed", "declined"]),
+    directory: g.string(),
+    next_step: g.enum(["add_to_path", "restart_terminals"]).nullable(),
   }),
 );
 
-export type CliStatus = z.infer<typeof cliStatusSchema>;
-export type OtherCli = z.infer<typeof otherCliSchema>;
-export type CliInstallation = z.infer<typeof installationSchema>;
+export type CliStatus = Infer<typeof cliStatusSchema>;
+export type OtherCli = Infer<typeof otherCliSchema>;
+export type CliInstallation = Infer<typeof installationSchema>;
 
 export const cliClient = {
   /** Looks for `ticketd` on the user's PATH and checks it against this app. */

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 
 const source = readFileSync(
-  new URL("./TicketWorkspaceView.tsx", import.meta.url),
+  new URL("./SplitTicketWorkspace.tsx", import.meta.url),
   "utf8",
 );
 

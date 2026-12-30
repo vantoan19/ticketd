@@ -117,12 +117,6 @@ pub(crate) fn migrate(tx: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
-/// Explicit-link mentions plus plain-text Ticket reference mentions resolved when read, so a reference to a
-/// ticket created later appears, and the context graph and link lists always agree.
-/// Explicit ticket-to-Document references (the `ticket_documents` table) join them with the
-/// an empty passage (there is no text to quote) and `explicit` set.
-const DOCUMENT_MENTIONS: &str = "(SELECT source_id, target_id, passage, 0 AS explicit FROM context_mentions UNION SELECT n.source_id, t.id, n.passage, 0 FROM numeric_mentions n JOIN tickets t ON t.reference = n.reference WHERE n.activity = 0 UNION SELECT ticket_id, document_id, '', 1 FROM ticket_documents)";
-
 /// Target-first `FROM` clause for non-activity Ticket links pointing to one Document (`doc_id`),
 /// binding `tickets` under `ticket_alias`.
 ///
@@ -224,15 +218,64 @@ impl References {
             Self::Numbered => "SELECT id FROM tickets WHERE 'T-' || number = ?1",
         };
         Ok(tx
-            .query_row(sql, [reference], |row| row.get(0))
+            .prepare_cached(sql)?
+            .query_row([reference], |row| row.get(0))
             .optional()?)
     }
 }
 
+/// Whether `body` can possibly produce any ticket reference (`T-XX1`), `ticketd://` link,
+/// embedded attachment, or text artifact link after CommonMark decoding.
+/// Per CommonMark §2.4, only ASCII punctuation can be backslash-escaped, so `T-` can only
+/// appear via escaping as `T\-` and a `ticketd://` destination must still contain literal
+/// `ticketd` unless decoded from an HTML entity (`&`).
+fn may_contain_links_or_refs(body: &str) -> bool {
+    let has_entity = body.contains('&');
+    let has_escaped_link = body.contains('\\') && body.contains("ticketd");
+    let has_uri = body.contains("ticketd://") || has_escaped_link;
+    let has_ref = body.contains("T-") || body.contains("T\\-");
+    has_ref || has_uri || has_entity
+}
+
+/// Single-statement probe checking whether `id` currently has any indexed link, mention,
+/// attachment, or text artifact rows that need cleanup when saving plain text.
+/// Falls back to `true` if an early migration runs before all derived tables exist.
+fn has_any_indexed_links(tx: &Connection, id: &str, activity: bool) -> Result<bool, Error> {
+    let sql = if activity {
+        "SELECT EXISTS (SELECT 1 FROM embedded_attachments WHERE source_id = ?1)
+             OR EXISTS (SELECT 1 FROM artifact_references
+                         WHERE owner_kind IN ('ticket','plan','document','activity','plan_update','evidence','plan_evidence')
+                           AND owner_id = ?1 AND via = 'text')
+             OR EXISTS (SELECT 1 FROM numeric_mentions WHERE source_id = ?1 AND activity = 1)
+             OR EXISTS (SELECT 1 FROM backlink_passages WHERE source_id = ?1 AND activity = 1)
+             OR EXISTS (SELECT 1 FROM activity_mentions WHERE activity_id = ?1)"
+    } else {
+        "SELECT EXISTS (SELECT 1 FROM embedded_attachments WHERE source_id = ?1)
+             OR EXISTS (SELECT 1 FROM artifact_references
+                         WHERE owner_kind IN ('ticket','plan','document','activity','plan_update','evidence','plan_evidence')
+                           AND owner_id = ?1 AND via = 'text')
+             OR EXISTS (SELECT 1 FROM numeric_mentions WHERE source_id = ?1 AND activity = 0)
+             OR EXISTS (SELECT 1 FROM backlink_passages WHERE source_id = ?1 AND activity = 0)
+             OR EXISTS (SELECT 1 FROM context_mentions WHERE source_id = ?1)"
+    };
+    match tx.prepare_cached(sql) {
+        Ok(mut stmt) => Ok(stmt.query_row([id], |row| row.get(0))?),
+        Err(
+            rusqlite::Error::SqlInputError {
+                msg: ref message, ..
+            }
+            | rusqlite::Error::SqliteFailure(_, Some(ref message)),
+        ) if message.contains("no such table") => Ok(true),
+        Err(error) => Err(error.into()),
+    }
+}
+
 pub(crate) fn index_body(tx: &Connection, id: &str, body: &str) -> Result<(), Error> {
+    if !may_contain_links_or_refs(body) && !has_any_indexed_links(tx, id, false)? {
+        return Ok(());
+    }
     crate::embedded_attachments::index(tx, id, body)?;
-    index_numbers(tx, id, body, false)?;
-    index_text(tx, id, body, false, References::Stored)
+    index_mentions(tx, id, body, false, true, References::Stored, false)
 }
 
 /// Indexes a ticket or Document body for the migration steps that run before ticket references
@@ -244,7 +287,7 @@ pub(crate) fn index_body_before_references(
     id: &str,
     body: &str,
 ) -> Result<(), Error> {
-    index_text(tx, id, body, false, References::Numbered)
+    index_mentions(tx, id, body, false, false, References::Numbered, false)
 }
 
 /// [`index_body_before_references`] for an Activity brief.
@@ -253,89 +296,198 @@ pub(crate) fn index_activity_before_references(
     id: &str,
     body: &str,
 ) -> Result<(), Error> {
-    index_activity_text(tx, id, body, References::Numbered)
+    index_mentions(tx, id, body, true, false, References::Numbered, false)
 }
 
 pub(crate) fn index_external_body(tx: &Connection, id: &str, body: &str) -> Result<(), Error> {
+    if !may_contain_links_or_refs(body) && !has_any_indexed_links(tx, id, false)? {
+        return Ok(());
+    }
     crate::embedded_attachments::index_external(tx, id, body)?;
-    index_numbers(tx, id, body, false)?;
-    index_text(tx, id, body, false, References::Stored)
+    index_mentions(tx, id, body, false, true, References::Stored, false)
 }
 
 pub(crate) fn index_activity(tx: &Connection, id: &str, body: &str) -> Result<(), Error> {
+    if !may_contain_links_or_refs(body) && !has_any_indexed_links(tx, id, true)? {
+        return Ok(());
+    }
     crate::embedded_attachments::index(tx, id, body)?;
-    index_activity_mentions(tx, id, body)
+    index_mentions(tx, id, body, true, true, References::Stored, false)
+}
+
+/// Fast path for a brand-new Activity that has no prior indexed rows: returns in zero SQL
+/// queries when `brief` cannot contain any ticket reference, `ticketd://` link, entity, or escape.
+pub(crate) fn index_new_activity(
+    tx: &Connection,
+    id: &str,
+    _ticket_id: &str,
+    brief: &str,
+) -> Result<(), Error> {
+    if !may_contain_links_or_refs(brief) {
+        return Ok(());
+    }
+    let has_entity = brief.contains('&');
+    let has_escaped_link = brief.contains('\\') && brief.contains("ticketd");
+    if has_entity
+        || has_escaped_link
+        || brief.contains("ticketd://attachment/")
+        || brief.contains("ticketd://artifact/")
+    {
+        crate::embedded_attachments::index(tx, id, brief)?;
+    }
+    index_mentions(tx, id, brief, true, true, References::Stored, true)
 }
 
 /// A brief received from another device stays readable when its file links cannot resolve here.
 pub(crate) fn index_external_activity(tx: &Connection, id: &str, body: &str) -> Result<(), Error> {
+    if !may_contain_links_or_refs(body) && !has_any_indexed_links(tx, id, true)? {
+        return Ok(());
+    }
     crate::embedded_attachments::index_external(tx, id, body)?;
-    index_activity_mentions(tx, id, body)
+    index_mentions(tx, id, body, true, true, References::Stored, false)
 }
 
-fn index_activity_mentions(tx: &Connection, id: &str, body: &str) -> Result<(), Error> {
-    index_numbers(tx, id, body, true)?;
-    index_activity_text(tx, id, body, References::Stored)
+struct ParsedMentions {
+    runs: Vec<(String, std::ops::Range<usize>)>,
+    links: Vec<(String, usize)>,
+    activity_text_events: Vec<(String, std::ops::Range<usize>)>,
 }
 
-fn index_activity_text(
-    tx: &Connection,
-    id: &str,
+/// Collects decoded text runs containing `T-`, `ticketd://` link destinations with byte starts,
+/// and (when indexing an Activity) non-link/non-code text spans in a single `Parser::new` pass.
+fn parse_mentions(
     body: &str,
-    references: References,
-) -> Result<(), Error> {
-    index_text(tx, id, body, true, references)?;
-    // Backlinks recognize visible ticket references even in link text and
-    // decoded Markdown runs; retain those established references here too.
-    for (text, range) in crate::backlinks::text_runs(body) {
-        for (at, len) in ticket_references(&text) {
-            if let Some(target) = references.ticket_id(tx, &text[at..at + len])? {
-                let offset = body[range.clone()]
-                    .find(&text[at..at + len])
-                    .map_or(range.start, |n| range.start + n);
-                tx.execute("INSERT OR IGNORE INTO activity_mentions (activity_id, target_id, passage) VALUES (?1, ?2, ?3)", params![id, target, passage(body, offset)])?;
+    collect_runs: bool,
+    collect_links: bool,
+    collect_activity_text: bool,
+) -> ParsedMentions {
+    let mut parsed = ParsedMentions {
+        runs: Vec::new(),
+        links: Vec::new(),
+        activity_text_events: Vec::new(),
+    };
+    if !collect_runs && !collect_links && !collect_activity_text {
+        return parsed;
+    }
+    let mut buf = String::new();
+    let mut current_span: Option<std::ops::Range<usize>> = None;
+    let mut in_link = false;
+    let mut in_code = false;
+    for (event, range) in Parser::new(body).into_offset_iter() {
+        if let Event::Text(text) = &event
+            && !in_code
+        {
+            if collect_activity_text && !in_link && text.contains("T-") {
+                parsed
+                    .activity_text_events
+                    .push((text.to_string(), range.clone()));
+            }
+            if collect_runs {
+                if let Some(span) = &mut current_span {
+                    buf.push_str(text);
+                    span.end = range.end;
+                } else {
+                    buf.clear();
+                    buf.push_str(text);
+                    current_span = Some(range);
+                }
+            }
+            continue;
+        }
+        if collect_runs && let Some(span) = current_span.take() {
+            if buf.contains("T-") {
+                parsed.runs.push((std::mem::take(&mut buf), span));
+            } else {
+                buf.clear();
             }
         }
-    }
-    Ok(())
-}
-
-fn index_numbers(tx: &Connection, id: &str, body: &str, activity: bool) -> Result<(), Error> {
-    tx.execute(
-        "DELETE FROM numeric_mentions WHERE source_id = ?1 AND activity = ?2",
-        params![id, activity],
-    )?;
-    let runs = crate::backlinks::text_runs(body);
-    crate::backlinks::index(tx, id, body, activity, &runs)?;
-    for (text, range) in runs {
-        for (at, len) in ticket_references(&text) {
-            let reference = &text[at..at + len];
-            let offset = body[range.clone()]
-                .find(reference)
-                .map_or(range.start, |n| range.start + n);
-            tx.execute("INSERT OR IGNORE INTO numeric_mentions(source_id, activity, reference, passage) VALUES (?1, ?2, ?3, ?4)", params![id, activity, reference, passage(body, offset)])?;
+        match event {
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                in_link = true;
+                if collect_links && dest_url.starts_with("ticketd://") {
+                    parsed.links.push((dest_url.into_string(), range.start));
+                }
+            }
+            Event::End(TagEnd::Link) => in_link = false,
+            Event::Start(Tag::CodeBlock(_)) => in_code = true,
+            Event::End(TagEnd::CodeBlock) => in_code = false,
+            _ => {}
         }
     }
-    for (event, range) in Parser::new(body).into_offset_iter() {
-        if let Event::Start(Tag::Link { dest_url, .. }) = event
-            && let Some(reference) = dest_url
-                .strip_prefix("ticketd://ticket/")
-                .filter(|reference| is_ticket_reference(reference))
-        {
-            tx.execute("INSERT OR IGNORE INTO numeric_mentions(source_id, activity, reference, passage) VALUES (?1, ?2, ?3, ?4)", params![id, activity, reference, passage(body, range.start)])?;
-        }
+    if collect_runs
+        && let Some(span) = current_span
+        && buf.contains("T-")
+    {
+        parsed.runs.push((buf, span));
     }
-    Ok(())
+    parsed
 }
 
-fn index_text(
+fn index_mentions(
     tx: &Connection,
     id: &str,
     body: &str,
     activity: bool,
+    include_numbers: bool,
     references: References,
+    is_new: bool,
 ) -> Result<(), Error> {
-    let (delete, insert) = if activity {
+    let has_ref_marker = body.contains("T-") || body.contains("T\\-");
+    let has_entity = body.contains('&');
+    let has_escaped_link = body.contains('\\') && body.contains("ticketd");
+    let need_number_runs = include_numbers && (has_ref_marker || has_entity);
+    let need_number_links =
+        include_numbers && (body.contains("ticketd://ticket/") || has_entity || has_escaped_link);
+    let need_text_pass = body.contains("ticketd://")
+        || has_entity
+        || has_escaped_link
+        || (activity && has_ref_marker);
+    let need_activity_runs = activity && (has_ref_marker || has_entity);
+
+    let parsed = parse_mentions(
+        body,
+        need_number_runs || need_activity_runs,
+        need_number_links || need_text_pass,
+        activity && need_text_pass,
+    );
+
+    if include_numbers {
+        if !is_new {
+            tx.prepare_cached(
+                "DELETE FROM numeric_mentions WHERE source_id = ?1 AND activity = ?2",
+            )?
+            .execute(params![id, activity])?;
+        }
+        if !is_new || !parsed.runs.is_empty() {
+            crate::backlinks::index(tx, id, body, activity, &parsed.runs)?;
+        }
+        if !parsed.runs.is_empty() || (need_number_links && !parsed.links.is_empty()) {
+            let mut insert = tx.prepare_cached(
+                "INSERT OR IGNORE INTO numeric_mentions(source_id, activity, reference, passage) VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for (text, range) in &parsed.runs {
+                for (at, len) in ticket_references(text) {
+                    let reference = &text[at..at + len];
+                    let offset = body[range.clone()]
+                        .find(reference)
+                        .map_or(range.start, |n| range.start + n);
+                    insert.execute(params![id, activity, reference, passage(body, offset)])?;
+                }
+            }
+            if need_number_links {
+                for (dest_url, start) in &parsed.links {
+                    if let Some(reference) = dest_url
+                        .strip_prefix("ticketd://ticket/")
+                        .filter(|reference| is_ticket_reference(reference))
+                    {
+                        insert.execute(params![id, activity, reference, passage(body, *start)])?;
+                    }
+                }
+            }
+        }
+    }
+
+    let (delete, insert_sql) = if activity {
         (
             "DELETE FROM activity_mentions WHERE activity_id = ?1",
             "INSERT OR IGNORE INTO activity_mentions (activity_id, target_id, passage) VALUES (?1, ?2, ?3)",
@@ -346,45 +498,60 @@ fn index_text(
             "INSERT OR IGNORE INTO context_mentions (source_id, target_id, passage) VALUES (?1, ?2, ?3)",
         )
     };
-    tx.execute(delete, [id])?;
-    let mut in_link = false;
-    let mut in_code = false;
-    for (event, range) in Parser::new(body).into_offset_iter() {
-        match &event {
-            Event::Start(Tag::Link { .. }) => in_link = true,
-            Event::End(TagEnd::Link) => in_link = false,
-            Event::Start(Tag::CodeBlock(_)) => in_code = true,
-            Event::End(TagEnd::CodeBlock) => in_code = false,
-            Event::Text(text) if activity && !in_link && !in_code => {
-                for (at, len) in ticket_references(text) {
-                    if let Some(target) = references.ticket_id(tx, &text[at..at + len])? {
-                        let at = body[range.clone()]
-                            .find(&text[at..at + len])
-                            .map_or(range.start, |offset| range.start + offset);
-                        tx.execute(insert, params![id, target, passage(body, at)])?;
-                    }
+    if !is_new {
+        tx.prepare_cached(delete)?.execute([id])?;
+    }
+    if !need_text_pass && !need_activity_runs {
+        return Ok(());
+    }
+    let has_text_work =
+        need_text_pass && (!parsed.activity_text_events.is_empty() || !parsed.links.is_empty());
+    let has_activity_run_work = need_activity_runs && !parsed.runs.is_empty();
+    if !has_text_work && !has_activity_run_work {
+        return Ok(());
+    }
+    let mut insert = tx.prepare_cached(insert_sql)?;
+    if need_text_pass {
+        for (text, range) in &parsed.activity_text_events {
+            for (at, len) in ticket_references(text) {
+                if let Some(target) = references.ticket_id(tx, &text[at..at + len])? {
+                    let at = body[range.clone()]
+                        .find(&text[at..at + len])
+                        .map_or(range.start, |offset| range.start + offset);
+                    insert.execute(params![id, target, passage(body, at)])?;
                 }
             }
-            _ => {}
         }
-        if let Event::Start(Tag::Link { dest_url, .. }) = event {
+        for (dest_url, start) in &parsed.links {
             let target = if let Some(document) = dest_url.strip_prefix("ticketd://document/") {
-                tx.query_row("SELECT id FROM documents WHERE id = ?1", [document], |r| {
-                    r.get::<_, String>(0)
-                })
-                .optional()?
+                tx.prepare_cached("SELECT id FROM documents WHERE id = ?1")?
+                    .query_row([document], |r| r.get::<_, String>(0))
+                    .optional()?
             } else if let Some(reference) = dest_url.strip_prefix("ticketd://ticket/") {
                 references.ticket_id(tx, reference)?
             } else if let Some(plan) = dest_url.strip_prefix("ticketd://plan/") {
-                tx.query_row("SELECT id FROM plans WHERE id = ?1", [plan], |r| {
-                    r.get::<_, String>(0)
-                })
-                .optional()?
+                tx.prepare_cached("SELECT id FROM plans WHERE id = ?1")?
+                    .query_row([plan], |r| r.get::<_, String>(0))
+                    .optional()?
             } else {
                 None
             };
             if let Some(target) = target {
-                tx.execute(insert, params![id, target, passage(body, range.start)])?;
+                insert.execute(params![id, target, passage(body, *start)])?;
+            }
+        }
+    }
+    if need_activity_runs {
+        // Backlinks recognize visible ticket references even in link text and
+        // decoded Markdown runs; retain those established references here too.
+        for (text, range) in &parsed.runs {
+            for (at, len) in ticket_references(text) {
+                if let Some(target) = references.ticket_id(tx, &text[at..at + len])? {
+                    let offset = body[range.clone()]
+                        .find(&text[at..at + len])
+                        .map_or(range.start, |n| range.start + n);
+                    insert.execute(params![id, target, passage(body, offset)])?;
+                }
             }
         }
     }
@@ -398,12 +565,97 @@ pub(crate) const HEADING_OPTIONS: pulldown_cmark::Options =
         .union(pulldown_cmark::Options::ENABLE_TASKLISTS)
         .union(pulldown_cmark::Options::ENABLE_YAML_STYLE_METADATA_BLOCKS);
 
-/// The first plain-text line of Markdown: markers, emphasis and link syntax removed, whitespace
-/// collapsed, at most 120 characters. A leading byte order mark and YAML front matter are not
-/// part of the text. This is the one rule for a Document's derived heading.
-pub fn derive_heading(markdown: &str) -> Option<String> {
-    const MAX: usize = 120;
-    let markdown = markdown.strip_prefix('\u{feff}').unwrap_or(markdown);
+const HEADING_MAX: usize = 120;
+
+fn finalize_heading(collapsed: String) -> String {
+    if collapsed.chars().count() <= HEADING_MAX {
+        return collapsed;
+    }
+    let cut: String = collapsed.chars().take(HEADING_MAX - 1).collect();
+    format!("{}…", cut.trim_end())
+}
+
+/// Sound zero-parser fast path for plain ATX headings and plain paragraph first lines.
+/// Returns `Some(result)` when the output is guaranteed identical to `derive_heading_pulldown`,
+/// or `None` to fall back to `pulldown_cmark`.
+fn try_plain_heading(markdown: &str) -> Option<Option<String>> {
+    let mut rest = markdown;
+    let first_line = loop {
+        if rest.is_empty() {
+            return Some(None);
+        }
+        let (raw, after) = match rest.find('\n') {
+            Some(pos) => (&rest[..pos], &rest[pos + 1..]),
+            None => (rest, ""),
+        };
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
+        if !line.bytes().all(|b| b == b' ' || b == b'\t') {
+            break line;
+        }
+        rest = after;
+    };
+    // Indented code blocks start at 4 spaces or a tab.
+    let indent = first_line.bytes().take_while(|&b| b == b' ').count();
+    if indent >= 4 || first_line.as_bytes().get(indent) == Some(&b'\t') {
+        return None;
+    }
+    let trimmed = &first_line[indent..];
+    let content = if trimmed.starts_with('#') {
+        let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
+        if !(1..=6).contains(&hashes) {
+            return None;
+        }
+        let after = &trimmed[hashes..];
+        if !matches!(after.as_bytes().first(), Some(b' ' | b'\t')) {
+            return None;
+        }
+        let heading = after.trim_matches([' ', '\t']);
+        // Bail on empty headings or trailing `#` sequences that CommonMark strips.
+        if heading.is_empty() || heading.ends_with('#') {
+            return None;
+        }
+        heading
+    } else {
+        // Bail on block-level constructs (lists, blockquotes, thematic breaks, fences, HTML,
+        // link definitions, YAML front matter, ordered lists, tables, etc.).
+        let first = *trimmed.as_bytes().first()?;
+        if matches!(
+            first,
+            b'-' | b'+' | b'*' | b'>' | b'=' | b'_' | b'`' | b'~' | b'<' | b'[' | b'|' | b':' | b'0'
+                ..=b'9'
+        ) {
+            return None;
+        }
+        trimmed.trim_matches([' ', '\t'])
+    };
+    // Bail on inline Markdown syntax, HTML entities/tags, escapes, or control chars (NUL/CR).
+    if content.bytes().any(|b| {
+        matches!(
+            b,
+            b'*' | b'_' | b'~' | b'`' | b'[' | b']' | b'<' | b'>' | b'\\' | b'&' | b'!'
+        ) || (b < 0x20 && b != b'\t')
+    }) {
+        return None;
+    }
+    let needs_collapse = content.chars().any(|c| c.is_whitespace() && c != ' ')
+        || content.contains("  ")
+        || content.starts_with(' ')
+        || content.ends_with(' ');
+    let collapsed = if needs_collapse {
+        let collapsed = content.split_whitespace().collect::<Vec<_>>().join(" ");
+        if collapsed.is_empty() {
+            return None;
+        }
+        collapsed
+    } else if content.is_empty() {
+        return None;
+    } else {
+        content.to_owned()
+    };
+    Some(Some(finalize_heading(collapsed)))
+}
+
+fn derive_heading_pulldown(markdown: &str) -> Option<String> {
     let mut line = String::new();
     let mut found = None;
     let mut in_metadata = false;
@@ -437,12 +689,18 @@ pub fn derive_heading(markdown: &str) -> Option<String> {
             _ => {}
         }
     }
-    let collapsed = found?;
-    if collapsed.chars().count() <= MAX {
-        return Some(collapsed);
+    found.map(finalize_heading)
+}
+
+/// The first plain-text line of Markdown: markers, emphasis and link syntax removed, whitespace
+/// collapsed, at most 120 characters. A leading byte order mark and YAML front matter are not
+/// part of the text. This is the one rule for a Document's derived heading.
+pub fn derive_heading(markdown: &str) -> Option<String> {
+    let markdown = markdown.strip_prefix('\u{feff}').unwrap_or(markdown);
+    if let Some(result) = try_plain_heading(markdown) {
+        return result;
     }
-    let cut: String = collapsed.chars().take(MAX - 1).collect();
-    Some(format!("{}…", cut.trim_end()))
+    derive_heading_pulldown(markdown)
 }
 
 /// A heading for Activity details taken from the update's brief: its first sentence, at most
@@ -474,27 +732,28 @@ pub fn derive_brief_heading(markdown: &str) -> Option<String> {
     Some(format!("{}…", cut.trim_end()))
 }
 
+fn borrow_text_arg<'a>(
+    ctx: &'a rusqlite::functions::Context<'_>,
+) -> rusqlite::Result<Option<&'a str>> {
+    match ctx.get_raw(0) {
+        rusqlite::types::ValueRef::Null => Ok(None),
+        value => Ok(Some(value.as_str().map_err(rusqlite::Error::from)?)),
+    }
+}
+
 pub(crate) fn register_heading_function(connection: &Connection) -> Result<(), Error> {
     use rusqlite::functions::FunctionFlags;
     connection.create_scalar_function(
         "ticketd_brief_heading",
         1,
         FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
-        |ctx| {
-            Ok(ctx
-                .get::<Option<String>>(0)?
-                .and_then(|text| derive_brief_heading(&text)))
-        },
+        |ctx| Ok(borrow_text_arg(ctx)?.and_then(derive_brief_heading)),
     )?;
     connection.create_scalar_function(
         "ticketd_heading",
         1,
         FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
-        |ctx| {
-            Ok(ctx
-                .get::<Option<String>>(0)?
-                .and_then(|text| derive_heading(&text)))
-        },
+        |ctx| Ok(borrow_text_arg(ctx)?.and_then(derive_heading)),
     )?;
     Ok(())
 }
@@ -511,11 +770,8 @@ impl Workspace {
     pub fn context_link_markdown(&self, reference: &str) -> Result<String, Error> {
         self.read(|_| {
             if reference.starts_with("T-") {
-                let ticket = self.show_ticket(reference)?;
-                return Ok(format!(
-                    "[{}](ticketd://ticket/{})",
-                    ticket.reference, ticket.reference
-                ));
+                crate::relationships::id(&self.connection, reference)?;
+                return Ok(format!("[{reference}](ticketd://ticket/{reference})"));
             }
             let kind: Option<String> = self
                 .connection
@@ -591,18 +847,67 @@ impl Workspace {
         } else {
             id.to_owned()
         };
-        let exists: bool = self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM entities WHERE id = ?1)",
-            [id],
-            |r| r.get(0),
-        )?;
+        let exists: bool = self
+            .connection
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM entities WHERE id = ?1)")?
+            .query_row([id], |r| r.get(0))?;
         if !exists {
             return Err(Error::NotFound(id.to_owned()));
         }
-        let column = if outgoing { "source_id" } else { "target_id" };
         let origin = crate::provenance::projection(crate::provenance::Kind::Document, "t.id", "NULL");
         let link_origin = crate::provenance::projection(crate::provenance::Kind::DocumentLink, "t.id", "s.id");
-        let mut statement = self.connection.prepare(&format!("SELECT m.source_id, m.target_id, s.kind, t.kind, m.passage, COALESCE((SELECT reference FROM tickets WHERE id = s.id), (SELECT {h} FROM documents d WHERE d.id = s.id), (SELECT name FROM plans WHERE id = s.id), s.id), COALESCE((SELECT reference FROM tickets WHERE id = t.id), (SELECT {h} FROM documents d WHERE d.id = t.id), (SELECT name FROM plans WHERE id = t.id), t.id), m.activity_id , COALESCE((SELECT trashed FROM documents WHERE id = s.id), (SELECT trashed FROM tickets WHERE id = s.id), 0), COALESCE((SELECT trashed FROM documents WHERE id = t.id), (SELECT trashed FROM tickets WHERE id = t.id), 0), m.explicit, {origin}, CASE WHEN m.explicit THEN {link_origin} END, (SELECT created_at FROM documents WHERE id = t.id) FROM (SELECT source_id, target_id, passage, NULL AS activity_id, explicit FROM {mentions} UNION ALL SELECT a.ticket_id, m.target_id, m.passage, m.activity_id, 0 FROM activity_mentions m JOIN activities a ON a.id = m.activity_id) m JOIN entities s ON s.id = m.source_id JOIN entities t ON t.id = m.target_id WHERE m.{column} = ?1 ORDER BY m.source_id, m.target_id, m.passage LIMIT ?2 OFFSET ?3", h = crate::documents::HEADING, mentions = DOCUMENT_MENTIONS))?;
+        let mentions_union = if outgoing {
+            "SELECT source_id, target_id, passage, NULL AS activity_id, 0 AS explicit \
+               FROM context_mentions WHERE source_id = ?1 \
+             UNION \
+             SELECT n.source_id, t.id, n.passage, NULL AS activity_id, 0 AS explicit \
+               FROM numeric_mentions n JOIN tickets t ON t.reference = n.reference \
+              WHERE n.activity = 0 AND n.source_id = ?1 \
+             UNION \
+             SELECT ticket_id, document_id, '', NULL AS activity_id, 1 AS explicit \
+               FROM ticket_documents WHERE ticket_id = ?1 \
+             UNION ALL \
+             SELECT a.ticket_id, m.target_id, m.passage, m.activity_id, 0 AS explicit \
+               FROM activity_mentions m JOIN activities a ON a.id = m.activity_id \
+              WHERE a.ticket_id = ?1"
+        } else {
+            "SELECT source_id, target_id, passage, NULL AS activity_id, 0 AS explicit \
+               FROM context_mentions WHERE target_id = ?1 \
+             UNION \
+             SELECT n.source_id, t.id, n.passage, NULL AS activity_id, 0 AS explicit \
+               FROM tickets t JOIN numeric_mentions n ON n.reference = t.reference \
+              WHERE n.activity = 0 AND t.id = ?1 \
+             UNION \
+             SELECT ticket_id, document_id, '', NULL AS activity_id, 1 AS explicit \
+               FROM ticket_documents WHERE document_id = ?1 \
+             UNION ALL \
+             SELECT a.ticket_id, m.target_id, m.passage, m.activity_id, 0 AS explicit \
+               FROM activity_mentions m JOIN activities a ON a.id = m.activity_id \
+              WHERE m.target_id = ?1"
+        };
+        let mut statement = self.connection.prepare_cached(&format!(
+            "WITH page AS MATERIALIZED ( \
+                 SELECT m.source_id, m.target_id, m.passage, m.activity_id, m.explicit \
+                   FROM ({mentions_union}) m \
+                   JOIN entities s ON s.id = m.source_id \
+                   JOIN entities t ON t.id = m.target_id \
+                  ORDER BY m.source_id, m.target_id, m.passage \
+                  LIMIT ?2 OFFSET ?3 \
+             ) \
+             SELECT m.source_id, m.target_id, s.kind, t.kind, m.passage, \
+                    COALESCE((SELECT reference FROM tickets WHERE id = s.id), (SELECT {h} FROM documents d WHERE d.id = s.id), (SELECT name FROM plans WHERE id = s.id), s.id), \
+                    COALESCE((SELECT reference FROM tickets WHERE id = t.id), (SELECT {h} FROM documents d WHERE d.id = t.id), (SELECT name FROM plans WHERE id = t.id), t.id), \
+                    m.activity_id, \
+                    COALESCE((SELECT trashed FROM documents WHERE id = s.id), (SELECT trashed FROM tickets WHERE id = s.id), 0), \
+                    COALESCE((SELECT trashed FROM documents WHERE id = t.id), (SELECT trashed FROM tickets WHERE id = t.id), 0), \
+                    m.explicit, {origin}, CASE WHEN m.explicit THEN {link_origin} END, \
+                    (SELECT created_at FROM documents WHERE id = t.id) \
+               FROM page m \
+               JOIN entities s ON s.id = m.source_id \
+               JOIN entities t ON t.id = m.target_id \
+              ORDER BY m.source_id, m.target_id, m.passage",
+            h = crate::documents::HEADING
+        ))?;
         let links = statement
             .query_map(params![id, limit.clamp(1, 100), offset], |r| {
                 Ok(ContextLink {
@@ -680,7 +985,7 @@ impl Workspace {
     ) -> Result<Vec<DocumentBacklink>, Error> {
         self.read(|_| {
             self.show_document(id)?;
-            let mut statement = self.connection.prepare(
+            let mut statement = self.connection.prepare_cached(
                 "SELECT t.reference, t.title, m.passage, t.trashed \
              FROM context_mentions m \
              CROSS JOIN tickets t ON t.id = m.source_id \
@@ -705,3 +1010,138 @@ impl Workspace {
 #[cfg(test)]
 #[path = "document_links_tests.rs"]
 pub(crate) mod query_plan_tests;
+
+#[cfg(test)]
+mod heading_fast_path_tests {
+    use super::{derive_heading, derive_heading_pulldown};
+
+    #[test]
+    fn plain_heading_fast_path_matches_pulldown_cmark() {
+        let long_ascii = format!("# {} tail", "word ".repeat(30));
+        let long_unicode = format!("{} — 日本語テスト", "é".repeat(118));
+        let cases = [
+            "",
+            "   \n\t\n  ",
+            "\u{feff}# Simple Heading\n\nBody text",
+            "\u{feff}   \n\nPlain first line\nSecond line",
+            "# Heading with   multiple   spaces\tand tabs",
+            "### Level 3 heading\r\nBody",
+            "###### Level 6 heading",
+            "####### Seven hashes is paragraph",
+            "#NoSpaceIsParagraph",
+            "# ",
+            "# ###",
+            "# Heading with closing ###",
+            "# Heading with #42 inside",
+            "# Heading with **bold** and *italic*",
+            "# Heading with `code` and ~strike~",
+            "# Heading with [link](https://example.com)",
+            "# Heading with ![alt](img.png)",
+            "# Heading with &amp; entity",
+            "# Heading with \\* escape",
+            "# Heading with <span>html</span>",
+            "   Indented 3 spaces",
+            "    Indented 4 spaces\n    second line",
+            "\tTab indented\n\tsecond line",
+            "---\ntitle: Front matter\n---\n\n# Real heading",
+            "---",
+            "***",
+            "___",
+            "> Blockquote heading",
+            "- Bullet list item",
+            "+ Plus list item",
+            "* Star list item",
+            "1. Ordered list item",
+            "1) Ordered paren list item",
+            "```rust\nfn main() {}\n```",
+            "~~~\ncode\n~~~",
+            "Setext heading\n===",
+            "Setext h2\n---",
+            "Trailing spaces  \nnext line",
+            "Line with\0nul byte",
+            "Line with\rbare cr",
+            "\u{00a0}\nSecond line after nbsp",
+            "Cafe\u{00a0}latte",
+            "Plain sentence with punctuation: (ok), 'single', \"double\", -- dashes.",
+            long_ascii.as_str(),
+            long_unicode.as_str(),
+        ];
+        for input in cases {
+            let expected = derive_heading_pulldown(input.strip_prefix('\u{feff}').unwrap_or(input));
+            assert_eq!(
+                derive_heading(input),
+                expected,
+                "mismatch for input {input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn plain_body_fast_path_preserves_escapes_entities_reference_links_and_cleanup() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = crate::Workspace::open(dir.path().join("links.sqlite3")).unwrap();
+        let target = workspace.create_ticket("Target").unwrap();
+        let doc = workspace
+            .create_document(Some("Spec"), "Document body")
+            .unwrap();
+        let source = workspace.create_ticket("Source").unwrap();
+
+        // Plain prose (including literal "ticketd" and Markdown brackets) stays clean.
+        workspace
+            .change_ticket(
+                &source.reference,
+                crate::TicketPatch {
+                    body: Some("Optimize ticketd [plain] retry loop".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(
+            workspace
+                .context_links(&source.id, 10, 0)
+                .unwrap()
+                .is_empty()
+        );
+
+        // CommonMark backslash-escaped ticket reference and reference-style link still index.
+        let escaped_ref = target.reference.replace("T-", "T\\-");
+        let body_with_links = format!(
+            "Follow {escaped_ref} and [the spec][s].\n\n[s]: ticketd\\://document/{}",
+            doc.id
+        );
+        workspace
+            .change_ticket(
+                &source.reference,
+                crate::TicketPatch {
+                    body: Some(body_with_links),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let links = workspace.context_links(&source.id, 10, 0).unwrap();
+        assert_eq!(links.len(), 2);
+
+        // Editing back to plain text must still clean up all previously indexed links.
+        workspace
+            .change_ticket(
+                &source.reference,
+                crate::TicketPatch {
+                    body: Some("Plain replacement text".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(
+            workspace
+                .context_links(&source.id, 10, 0)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            workspace
+                .backlinks(&target.reference, 10, 0)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}

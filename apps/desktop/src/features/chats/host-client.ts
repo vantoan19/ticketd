@@ -1,83 +1,22 @@
-import { projectStatusRefSchema } from "@/lib/api/project-status-ref";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { open, save } from "@tauri-apps/plugin-dialog";
-import { z } from "zod";
-import { rawBytes } from "@/lib/api/attachments";
 import { chatFailureCodes } from "@/lib/api/bridge-failure";
 import type { BridgeCommand } from "@/lib/api/bridge-commands";
-import { sectionSchema } from "@/lib/api/agent-requests";
-import { ticketAgentsSchema } from "@/features/chats/ticket-agents";
+import { projectStatusRefSchema } from "@/lib/api/project-status-ref";
+import { g, type GuardLike } from "@/lib/wire-guard";
 import { chatOverviewSchema } from "@/features/chats/chat-overview";
+import { ticketAgentsSchema } from "@/features/chats/ticket-agents";
 import {
   ChatError,
-  attentionChatsSchema,
-  backgroundTaskOutputSchema,
-  chatAttachmentPreviewSchema,
-  chatChangeSchema,
-  chatFileDiffSchema,
-  chatGitCommitResultSchema,
-  chatGitStatusSchema,
-  chatImageSource,
-  chatSnapshotSchema,
-  chatSummarySchema,
-  sharedNotesSchema,
-  createdChatSchema,
-  codexAccountSchema,
-  codexSignInOutcomeSchema,
-  codexSignInProgressSchema,
-  folderFileSchema,
-  harnessInfoSchema,
-  harnessOptionsSchema,
-  harnessSkillSchema,
-  harnessSnapshotSchema,
-  harnessStatusSchema,
-  harnessReadinessSchema,
-  linkedRecordSchema,
-  settingChangeSchema,
   openRequestSchema,
-  suggestionSchema,
-  type ChatChange,
-  type ChatClient,
-  type LinkedRecord,
-  projectRefSchema,
-  worktreeBranchChoicesSchema,
-  worktreeFolderSchema,
+  retentionSchema,
+  stoppingSchema,
+} from "@/features/chats/client-core";
+import type {
+  AttentionChats,
+  ChatClient,
+  HarnessInfo,
 } from "@/features/chats/client";
-import { projectSchema } from "@/lib/api/client";
-import { typedReference } from "@/features/tickets/ticket-references";
-import {
-  CaptureError,
-  captureChatAttachment,
-} from "@/features/chats/composer-attachments";
-
-/** The fields of `show_ticket`'s reply a linked ticket needs. */
-const exactTicketSchema = z.object({
-  id: z.string(),
-  reference: z.string(),
-  title: z.string(),
-  status: z.string(),
-  project_status: projectStatusRefSchema.optional(),
-  trashed: z.boolean(),
-});
-
-/**
- * An exactly typed reference is what was asked for, so its ticket leads the
- * results, once. A ticket in the trash is not offered.
- */
-function referenceFirst(
-  found: LinkedRecord[],
-  exact: z.infer<typeof exactTicketSchema> | null,
-): LinkedRecord[] {
-  if (!exact || exact.trashed) return found;
-  const { id, reference, title, status } = exact;
-  return [
-    { kind: "ticket", id, reference, title, status },
-    ...found.filter(
-      (record) => !(record.kind === "ticket" && record.id === id),
-    ),
-  ];
-}
 
 /**
  * What the client needs from the desktop shell. Tests supply their own, so the
@@ -99,38 +38,6 @@ export type HostBridge = {
   saveFile(name: string): Promise<string | null>;
 };
 
-const agentChoiceSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  handle: z.string(),
-});
-
-const followedChatSchema = z.object({
-  chat_id: z.string(),
-  title: z.string(),
-  agent_name: z.string(),
-});
-
-const chatAgentsSchema = z.object({
-  follows: followedChatSchema.nullish(),
-  followed_by: z.array(followedChatSchema).optional(),
-  choices: z.array(agentChoiceSchema),
-  elsewhere: z
-    .array(agentChoiceSchema.extend({ reason: z.string() }))
-    .optional(),
-  answering: agentChoiceSchema.nullish(),
-  skipped: z
-    .array(z.object({ message_id: z.string(), excluded: z.array(z.string()) }))
-    .optional(),
-  inputs: z.array(
-    z.object({
-      message_id: z.string(),
-      agent_id: z.string(),
-      agent_name: z.string(),
-    }),
-  ),
-});
-
 export function tauriBridge(): HostBridge {
   return {
     invoke,
@@ -142,62 +49,401 @@ export function tauriBridge(): HostBridge {
       return channel;
     },
     async pickFolder() {
+      const { open } = await import("@tauri-apps/plugin-dialog");
       const picked = await open({ directory: true, multiple: false });
       return typeof picked === "string" ? picked : null;
     },
-    saveFile: (name) =>
-      save({ title: "Save Chat attachment", defaultPath: name }),
+    async saveFile(name) {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      return save({ title: "Save Chat attachment", defaultPath: name });
+    },
   };
 }
 
-const failureSchema = z.object({
-  code: z.union([
-    z.enum(chatFailureCodes),
-    z.string().transform(() => "unrecognized" as const),
+const bootFailureSchema = g.object({
+  code: g.union([
+    g.enum(chatFailureCodes),
+    g.string().transform(() => "unrecognized" as const),
   ]),
-  message: z.string(),
-  prepared_worktree: worktreeFolderSchema
-    .pick({ id: true, path: true })
-    .optional(),
+  message: g.string(),
+  prepared_worktree: g.object({ id: g.uuid(), path: g.string() }).optional(),
 });
-const invalidAttachment = z.object({
-  code: z.literal("invalid_attachment"),
-  message: z.string(),
-});
-const droppedFilesSchema = z.tuple([
-  z.object({ id: z.uuid(), names: z.array(z.string()) }),
-  z.object({ x: z.number(), y: z.number() }),
+
+const bootGoneSchema = g.enum(["trashed", "deleted"]);
+
+const bootRecordChangeSchema = g.discriminatedUnion("kind", [
+  g.object({
+    kind: g.literal("status"),
+    reference: g.string(),
+    title: g.string(),
+    from: g.string(),
+    to: g.string(),
+    from_project_status: projectStatusRefSchema.optional(),
+    to_project_status: projectStatusRefSchema.optional(),
+    gone: bootGoneSchema.nullish(),
+  }),
+  g.object({
+    kind: g.literal("update"),
+    reference: g.string(),
+    excerpt: g.string(),
+    gone: bootGoneSchema.nullish(),
+  }),
+  g.object({
+    kind: g.literal("document"),
+    document_id: g.string(),
+    title: g.string(),
+    gone: bootGoneSchema.nullish(),
+  }),
+  g.object({
+    kind: g.literal("notes_added"),
+    board_id: g.string(),
+    note_ids: g.array(g.string()),
+    beside: g.boolean(),
+    gone: bootGoneSchema.nullish(),
+  }),
+  g.object({
+    kind: g.literal("notes_rewritten"),
+    board_id: g.string(),
+    notes: g.array(
+      g.object({
+        id: g.string(),
+        before: g.string(),
+        after: g.string(),
+        mark: g.object({
+          author: g.string().nullable(),
+          chat_id: g.string().nullable(),
+        }),
+      }),
+    ),
+    gone: bootGoneSchema.nullish(),
+  }),
 ]);
-const capturedAttachmentSchema = z.object({
-  name: z.string(),
-  dataUrl: z.string(),
-});
-const stoppingSchema = z.object({
-  chats: z.number().int().nonnegative(),
-  runs: z.number().int().nonnegative(),
-});
-const openedSchema = z.object({
-  subscription: z.number().int(),
-  snapshot: chatSnapshotSchema,
+
+const bootChatSummarySchema = g.object({
+  id: g.string(),
+  title: g.string(),
+  harness_id: g.string().nullish(),
+  harness_name: g.string(),
+  folder_name: g.string().nullish(),
+  model: g.string().nullish(),
+  turn_running: g.boolean().optional(),
+  tracked_main_turn: g.boolean().optional(),
+  today_todo_id: g.string().optional(),
+  today_answer: g
+    .object({
+      turn: g.string(),
+      ended_at: g.string(),
+      background_failed: g.boolean(),
+    })
+    .optional(),
+  planning: g.boolean().optional(),
+  started_agent_name: g.string().nullish(),
+  first_ticket_title: g.string().nullish(),
+  turn_started_at: g.string().nullish(),
+  continue_at: g.string().nullish(),
+  legacy_ticket_request: g.enum(["approval", "question"]).nullish(),
+  first_ticket: g.string().nullish(),
+  project: g.object({ id: g.string(), title: g.string() }).nullish(),
+  tickets: g
+    .array(g.object({ reference: g.string(), status: g.string() }))
+    .default([]),
+  retention: retentionSchema,
+  activity: g.enum(["idle", "working", "waiting", "interrupted", "failed"]),
+  needs_you: g.boolean(),
+  problem: g
+    .enum([
+      "not_installed",
+      "incompatible",
+      "unavailable",
+      "probe_failed",
+      "not_signed_in",
+      "not_subscription",
+      "sign_in_unknown",
+      "usage_limit",
+      "sandbox_unavailable",
+      "uncertain_delivery",
+      "folder_missing",
+      "history_lost",
+      "session_in_use",
+      "stop_unconfirmed",
+      "failed",
+    ])
+    .nullish(),
+  problem_past: g.boolean().nullish(),
+  interruption: g.enum(["stopped", "quit", "unconfirmed"]).nullish(),
+  first_change: bootRecordChangeSchema.nullish(),
+  preview: g.string().nullish(),
+  created_at: g.string(),
+  updated_at: g.string(),
+  status: g.object({
+    rank: g.enum([
+      "approval",
+      "question",
+      "blocked",
+      "working",
+      "failed",
+      "monitoring",
+      "done",
+      "idle",
+    ]),
+    unseen: g.boolean(),
+    word: g.string(),
+    label: g.string().nullish(),
+    detail: g.string().nullish(),
+    attention_turn: g.string().optional(),
+    can_continue: g.boolean().optional(),
+  }),
+  quiet_tasks: g.number().int().nonnegative().optional(),
+  current_step: g.string().optional(),
+  limit_resets_at: g.number().optional(),
+  muted: g.boolean(),
+  sub_agent: g
+    .object({
+      id: g.string(),
+      title: g.string(),
+      status: g.enum(["running", "completed", "failed", "stopped", "lost"]),
+    })
+    .optional(),
+  pinned: g.boolean().optional(),
 });
 
-/** A view that never claims its feed is dropped once this many changes wait. */
-const UNCLAIMED_LIMIT = 1000;
+const bootAttentionChatsSchema = g.object({
+  active: g.array(bootChatSummarySchema),
+  archived: g.array(bootChatSummarySchema),
+});
 
-type Feed = {
-  key: string | AbortSignal;
-  /** Absent until the backend has named the feed. */
-  subscription?: number;
-  /** Changes that arrived before a listener was attached. */
-  waiting: ChatChange[];
-  listener?: (change: ChatChange) => void;
-  /** The last sequence number handed on. */
-  last: number;
-  closed: boolean;
-  removeAbortListener?: () => void;
-};
+const bootHarnessInfoSchema = g.object({
+  id: g.string(),
+  name: g.string(),
+  mark_id: g.string(),
+  supports_profiles: g.boolean(),
+  editing_agent_aliases: g.array(g.string()),
+  unattended: g
+    .object({
+      commands: g.enum(["allowlist_or_any", "off_or_any"]),
+      reads: g.enum(["independent", "requires_commands"]),
+      edits_in_step_folder_only: g.boolean(),
+      tool_note: g.string().nullable(),
+      native_turn_limit: g.boolean(),
+    })
+    .nullable(),
+  permissions: g.array(
+    g.object({
+      id: g.string(),
+      label: g.string(),
+      description: g.string().nullable(),
+      semantics: g.enum([
+        "own_settings",
+        "ask",
+        "accept_edits",
+        "read_only",
+        "full_access",
+      ]),
+      availability: g.enum(["adapter", "native"]),
+      is_default: g.boolean(),
+    }),
+  ),
+});
 
-/** The Chat screens' client over the desktop backend, which owns all execution. */
+type RequiredChatClient = Required<ChatClient>;
+
+type SyncSubscriptionKey = {
+  [K in keyof ChatClient]-?: NonNullable<ChatClient[K]> extends (
+    ...args: never[]
+  ) => () => void
+    ? K
+    : never;
+}[keyof ChatClient];
+
+type AsyncChatMethodKey = {
+  [K in keyof ChatClient]-?: NonNullable<ChatClient[K]> extends (
+    ...args: never[]
+  ) => Promise<unknown>
+    ? K
+    : never;
+}[keyof ChatClient];
+
+const LAZY_SYNC_SUBSCRIPTIONS = [
+  "onHarnessSnapshot",
+  "onHarnessReadiness",
+  "onDroppedFiles",
+] as const satisfies readonly SyncSubscriptionKey[];
+
+const LAZY_ASYNC_METHODS = [
+  "listChats",
+  "harnesses",
+  "harnessSnapshots",
+  "refreshHarnessTarget",
+  "trackCodexAccounts",
+  "codexAccounts",
+  "codexDefaultAccount",
+  "setCodexDefaultAccount",
+  "removeCodexAccount",
+  "retryCodexCleanup",
+  "pendingCodexCleanup",
+  "codexAccountReady",
+  "signInToCodex",
+  "cancelCodexSignIn",
+  "harnessOptions",
+  "harnessSkills",
+  "pickFolder",
+  "listProjectFolders",
+  "projectFolder",
+  "folderProject",
+  "worktreeBranchChoices",
+  "worktreeFolders",
+  "folderUse",
+  "createChat",
+  "branchFromMessage",
+  "openChat",
+  "loadEarlier",
+  "send",
+  "agents",
+  "continueChat",
+  "startTicketAgent",
+  "previewContext",
+  "captureAttachment",
+  "captureDroppedFile",
+  "attachmentPreview",
+  "exportAttachment",
+  "queue",
+  "sharedNotes",
+  "folderFiles",
+  "removeQueued",
+  "reorderQueued",
+  "editQueued",
+  "checkQueueEdits",
+  "confirmQueueEdit",
+  "resumeQueue",
+  "sendQueuedNow",
+  "stop",
+  "stopSubAgent",
+  "stopBackgroundTask",
+  "backgroundTaskOutput",
+  "sendSubAgent",
+  "answer",
+  "resolveUncertain",
+  "checkAgain",
+  "scheduleContinue",
+  "cancelContinue",
+  "setFolder",
+  "rename",
+  "archive",
+  "unarchive",
+  "trash",
+  "restore",
+  "searchRecords",
+  "addLink",
+  "removeLink",
+  "setSubAgentTicketLink",
+  "resume",
+  "changeSetting",
+  "openFile",
+  "readLocalImage",
+  "fileDiff",
+  "stepOutput",
+  "openFolder",
+  "gitStatus",
+  "gitCommit",
+  "gitOpenPr",
+  "saveAsDocument",
+  "suggestions",
+  "markRead",
+  "markUnread",
+  "readThrough",
+  "setMuted",
+  "setPinned",
+] as const satisfies readonly AsyncChatMethodKey[];
+
+type LazySyncSubscriptionKey = (typeof LAZY_SYNC_SUBSCRIPTIONS)[number];
+type LazyAsyncMethodKey = (typeof LAZY_ASYNC_METHODS)[number];
+type EagerChatMethodKey = Exclude<
+  keyof ChatClient,
+  LazySyncSubscriptionKey | LazyAsyncMethodKey
+>;
+
+function buildLazySyncSubscriptions(
+  getFullSync: () => ChatClient | null,
+  loadFull: () => Promise<ChatClient>,
+): Pick<RequiredChatClient, LazySyncSubscriptionKey> {
+  const subs = {} as Pick<RequiredChatClient, LazySyncSubscriptionKey>;
+  for (const prop of LAZY_SYNC_SUBSCRIPTIONS) {
+    subs[prop] = ((...args: unknown[]) => {
+      const sync = getFullSync();
+      if (sync) {
+        const fn = sync[prop] as
+          ((...callArgs: unknown[]) => () => void) | undefined;
+        return fn ? fn(...args) : () => {};
+      }
+      let cancelled = false;
+      let unsubscribe: (() => void) | undefined;
+      void loadFull().then(
+        (full) => {
+          if (cancelled) return;
+          const fn = full[prop] as
+            ((...callArgs: unknown[]) => () => void) | undefined;
+          unsubscribe = fn?.(...args);
+        },
+        (error: unknown) => {
+          console.error(`Failed to load chat client for ${prop}:`, error);
+        },
+      );
+      return () => {
+        cancelled = true;
+        unsubscribe?.();
+      };
+    }) as never;
+  }
+  return subs;
+}
+
+function buildLazyAsyncMethods(
+  getFullSync: () => ChatClient | null,
+  loadFull: () => Promise<ChatClient>,
+): Pick<RequiredChatClient, LazyAsyncMethodKey> {
+  const methods = {} as Pick<RequiredChatClient, LazyAsyncMethodKey>;
+  for (const prop of LAZY_ASYNC_METHODS) {
+    methods[prop] = ((...args: unknown[]) => {
+      const sync = getFullSync();
+      if (sync) {
+        const fn = sync[prop] as (...callArgs: unknown[]) => unknown;
+        return fn(...args);
+      }
+      return loadFull().then((full) => {
+        const fn = full[prop] as (...callArgs: unknown[]) => unknown;
+        return fn(...args);
+      });
+    }) as never;
+  }
+  return methods;
+}
+
+let fullHostModule: typeof import("./host-client-full") | null = null;
+let loadingFullHostModule: Promise<typeof import("./host-client-full")> | null =
+  null;
+
+function loadFullHostModule(): Promise<typeof import("./host-client-full")> {
+  if (fullHostModule) return Promise.resolve(fullHostModule);
+  return (loadingFullHostModule ??= import("./host-client-full")
+    .then((module) => {
+      fullHostModule = module;
+      return module;
+    })
+    .catch((error: unknown) => {
+      loadingFullHostModule = null;
+      throw error;
+    }));
+}
+
+export function preloadFullHostChatClient(): Promise<void> {
+  return loadFullHostModule().then(() => {});
+}
+
+/**
+ * The Chat screens' client over the desktop backend, which owns all execution.
+ * Implements the boot/overview/attention/catalog methods directly and
+ * dynamically loads the full schema-validated client on first call to any other method.
+ */
 export function createHostChatClient(
   bridge: HostBridge = tauriBridge(),
 ): ChatClient {
@@ -205,7 +451,7 @@ export function createHostChatClient(
     try {
       return await bridge.invoke(command, args);
     } catch (reason) {
-      const failure = failureSchema.safeParse(reason);
+      const failure = bootFailureSchema.safeParse(reason);
       throw failure.success
         ? new ChatError(
             failure.data.code,
@@ -214,7 +460,6 @@ export function createHostChatClient(
           )
         : new ChatError(
             "failed",
-            // Internal: the page describes it; the text is for Details.
             reason instanceof Error ? reason.message : "The Chat host failed.",
           );
     }
@@ -225,11 +470,9 @@ export function createHostChatClient(
   ) => {
     await call(command, args);
   };
-  const listProjects = async () =>
-    z.array(projectSchema).parse(await call("list_projects"));
   function subscribeTo<T>(
     event: string,
-    schema: z.ZodType<T>,
+    schema: GuardLike<T>,
     listener: (value: T) => void,
   ) {
     let stopped = false;
@@ -246,563 +489,97 @@ export function createHostChatClient(
     };
   }
 
-  /** Each open view has its own feed. Readers without a signal use the Chat ID. */
-  const feeds = new Map<Feed["key"], Feed>();
-  function close(feed: Feed) {
-    if (feed.closed) return;
-    if (feeds.get(feed.key) === feed) feeds.delete(feed.key);
-    feed.closed = true;
-    feed.waiting = [];
-    feed.removeAbortListener?.();
-    if (feed.subscription !== undefined)
-      void bridge
-        .invoke("chat_close", { subscription: feed.subscription })
-        .catch(() => {});
-  }
-  /** Ends the feed with the one entry that makes the view read a new snapshot. */
-  function resync(feed: Feed) {
-    const listener = feed.listener;
-    close(feed);
-    listener?.({ seq: feed.last + 1, kind: "resync" });
-  }
-  function receive(feed: Feed, message: unknown) {
-    // An update's changes come as one array, so the view draws once for them.
-    if (Array.isArray(message)) {
-      for (const each of message) receive(feed, each);
-      return;
+  let resolvedFull: ChatClient | null = null;
+  let loadingFull: Promise<ChatClient> | null = null;
+  function getFullSync(): ChatClient | null {
+    if (resolvedFull) return resolvedFull;
+    if (fullHostModule) {
+      resolvedFull = fullHostModule.createFullHostChatClient(bridge);
+      return resolvedFull;
     }
-    if (feed.closed) return;
-    const change = chatChangeSchema.safeParse(message);
-    // An entry the view cannot read is a gap; never guess at what it said.
-    if (!change.success) return resync(feed);
-    if (feed.listener) {
-      feed.last = change.data.seq;
-      return feed.listener(change.data);
+    return null;
+  }
+  function loadFull(): Promise<ChatClient> {
+    const sync = getFullSync();
+    if (sync) return Promise.resolve(sync);
+    if (!loadingFull) {
+      loadingFull = loadFullHostModule()
+        .then((module) => {
+          resolvedFull ??= module.createFullHostChatClient(bridge);
+          return resolvedFull;
+        })
+        .catch((error: unknown) => {
+          loadingFull = null;
+          throw error;
+        });
     }
-    feed.waiting.push(change.data);
-    if (feed.waiting.length > UNCLAIMED_LIMIT) close(feed);
+    return loadingFull;
   }
 
-  return {
+  const eager: Pick<RequiredChatClient, EagerChatMethodKey> = {
     overview: async () => chatOverviewSchema.parse(await call("chat_overview")),
     subscribeOverview: (listener) =>
       subscribeTo("chat-overview", chatOverviewSchema, listener),
-    listChats: async (scope) =>
-      z.array(chatSummarySchema).parse(await call("chat_list", { scope })),
-    listAttentionChats: async () =>
-      attentionChatsSchema.parse(await call("chat_list_attention")),
-    harnesses: async (force, readinessOnly) =>
-      z
-        .array(harnessStatusSchema)
-        .parse(
-          await call(
-            "chat_harnesses",
-            force ? { force } : readinessOnly ? { readinessOnly } : undefined,
-          ),
-        ),
-    harnessSnapshots: async () =>
-      z
-        .array(harnessSnapshotSchema)
-        .parse(await call("chat_harness_snapshots")),
-    onHarnessSnapshot: (listener) =>
-      subscribeTo("chat-harness-snapshot", harnessSnapshotSchema, listener),
-    refreshHarnessTarget: async (harnessId, options) =>
-      harnessSnapshotSchema.parse(
-        await call("chat_refresh_harness_target", {
-          harnessId,
-          ...(options?.accountId && { accountId: options.accountId }),
-          ...(options?.force !== undefined && { force: options.force }),
-          ...(options?.withUsage !== undefined && {
-            withUsage: options.withUsage,
-          }),
-        }),
-      ),
-    onHarnessReadiness: (listener) =>
-      subscribeTo("chat-harness-readiness", harnessReadinessSchema, listener),
-    trackCodexAccounts: async (accountIds) =>
-      z
-        .array(harnessReadinessSchema)
-        .parse(await call("codex_track_accounts", { accountIds })),
-    codexAccounts: async () =>
-      z.array(codexAccountSchema).parse(await call("codex_accounts")),
-    codexDefaultAccount: async () =>
-      z
-        .string()
-        .uuid()
-        .nullable()
-        .parse(await call("codex_default_account")),
-    setCodexDefaultAccount: async (accountId) => {
-      await run("codex_set_default_account", { accountId });
-    },
-    removeCodexAccount: async (accountId) => {
-      await run("codex_remove_account", { accountId });
-    },
-    retryCodexCleanup: async (accountId) => {
-      await run("codex_retry_cleanup", { accountId });
-    },
-    pendingCodexCleanup: async () =>
-      z.array(z.uuid()).parse(await call("codex_pending_cleanup")),
-    codexAccountReady: async (accountId) =>
-      z
-        .boolean()
-        .nullable()
-        .parse(await call("codex_account_ready", { accountId })),
-    signInToCodex: async (
-      attempt,
-      onProgress,
-      name,
-      accountId,
-      restoreChatId,
-    ) => {
-      const progress = bridge.channel((message) => {
-        const decoded = codexSignInProgressSchema.safeParse(message);
-        if (decoded.success) onProgress(decoded.data);
-      });
-      return codexSignInOutcomeSchema.parse(
-        await call("codex_sign_in", {
-          attempt,
-          progress,
-          ...(name && { name }),
-          ...(accountId && { accountId }),
-          ...(restoreChatId && { restoreChatId }),
-        }),
-      );
-    },
-    cancelCodexSignIn: async (attempt) => {
-      await run("codex_cancel_sign_in", { attempt });
-    },
-    harnessCatalog: async () =>
-      z.array(harnessInfoSchema).parse(await call("chat_harness_catalog")),
-    harnessOptions: async (harnessId, codexAccountId, force) =>
-      harnessOptionsSchema.parse(
-        await call("chat_harness_options", {
-          harnessId,
-          ...(codexAccountId && { codexAccountId }),
-          ...(force && { force }),
-        }),
-      ),
-    harnessSkills: async (harnessId, folder, codexAccountId) =>
-      z.array(harnessSkillSchema).parse(
-        await call("chat_harness_skills", {
-          harnessId,
-          folder,
-          ...(codexAccountId && { codexAccountId }),
-        }),
-      ),
-    pickFolder: () => bridge.pickFolder(),
-    listProjectFolders: async () =>
-      (await listProjects())
-        .filter((project) => !project.archived)
-        .flatMap(({ id, name, paths }) => {
-          const project = { id, title: name };
-          return paths.filter(Boolean).map((path) => ({ project, path }));
-        }),
-    projectFolder: async (projectId) =>
-      (await listProjects()).find(
-        (project) => project.id === projectId && !project.archived,
-      )?.path || null,
-    folderProject: async (path) =>
-      projectRefSchema
-        .nullable()
-        .parse(await call("chat_folder_project", { path })),
-    worktreeBranchChoices: async (path) =>
-      worktreeBranchChoicesSchema
-        .nullable()
-        .parse(await call("chat_worktree_branch_choices", { path })),
-    worktreeFolders: async () =>
-      z.array(worktreeFolderSchema).parse(await call("chat_worktree_folders")),
-    folderUse: async (path) =>
-      z
-        .number()
-        .int()
-        .nonnegative()
-        .parse(await call("chat_folder_use", { path })),
-    createChat: async (input) =>
-      createdChatSchema.parse(await call("chat_create", { input })),
-    branchFromMessage: async (input) =>
-      createdChatSchema.parse(
-        await call("chat_branch_from_message", { input }),
-      ),
-    async openChat(id, signal, history) {
-      const key = signal ?? id;
-      const feed: Feed = { key, waiting: [], last: 0, closed: false };
-      const changes = bridge.channel((message) => receive(feed, message));
-      let opened;
-      try {
-        opened = openedSchema.parse(
-          await call("chat_open", {
-            chatId: id,
-            ...(history && { historyStart: history.start }),
-            changes,
-          }),
-        );
-      } catch (reason) {
-        feed.closed = true;
-        throw reason;
-      }
-      feed.subscription = opened.subscription;
-      feed.last = opened.snapshot.cursor;
-      if (feed.closed) {
-        // Dropped while opening; the subscriber finds no feed and opens again.
-        void bridge
-          .invoke("chat_close", { subscription: opened.subscription })
-          .catch(() => {});
-      } else if (signal?.aborted) {
-        close(feed);
-      } else {
-        const earlier = feeds.get(key);
-        if (earlier) close(earlier);
-        feeds.set(key, feed);
-        if (signal) {
-          const cancel = () => close(feed);
-          signal.addEventListener("abort", cancel, { once: true });
-          feed.removeAbortListener = () =>
-            signal.removeEventListener("abort", cancel);
-        }
-      }
-      return opened.snapshot;
-    },
-    async loadEarlier(id, before, signal) {
-      const feed = feeds.get(signal);
-      if (feed?.subscription === undefined || feed.closed || !feed.listener)
-        throw new Error("This Chat view has closed.");
-      await run("chat_earlier", {
+    listAttentionChats: async (): Promise<AttentionChats> =>
+      bootAttentionChatsSchema.parse(await call("chat_list_attention")),
+    harnessCatalog: async (): Promise<HarnessInfo[]> =>
+      g.array(bootHarnessInfoSchema).parse(await call("chat_harness_catalog")),
+    retryMessage: (id, turnId, messageId, attachmentIds) =>
+      run("chat_retry_message", {
         chatId: id,
-        before,
-        subscription: feed.subscription,
-      });
-    },
-    subscribe(id, cursor, listener, signal) {
-      const key = signal ?? id;
-      const feed = feeds.get(key);
-      if (!feed || feed.closed || feed.listener || feed.last !== cursor) {
-        // No feed follows that snapshot: the view opens the Chat again.
-        let current = true;
-        queueMicrotask(() => {
-          if (current) listener({ seq: cursor + 1, kind: "resync" });
-        });
-        return () => {
-          current = false;
-        };
-      }
-      feed.listener = listener;
-      for (const change of feed.waiting.splice(0)) {
-        if (feed.closed) break;
-        feed.last = change.seq;
-        listener(change);
-      }
-      return () => {
-        delete feed.listener;
-        close(feed);
-      };
-    },
-    send: (
-      id,
-      text,
-      links = [],
-      attachments,
-      queueEdit,
-      recipient,
-      excluded,
-      notes,
-    ) =>
-      run("chat_send", {
-        chatId: id,
-        text,
-        queue: false,
-        links,
-        ...(attachments && { attachments }),
-        ...(queueEdit && { queueEdit }),
-        ...(recipient && { recipient }),
-        ...(excluded?.length && { excluded }),
-        ...(notes?.length && { notes }),
+        turnId,
+        messageId,
+        attachmentIds,
       }),
-    agents: async (chatId) =>
-      chatAgentsSchema.parse(await call("chat_agents", { chatId })),
-    continueChat: async (input) =>
-      createdChatSchema.parse(await call("chat_continue", { input })),
-    startTicketAgent: async (input) =>
-      createdChatSchema.parse(await call("chat_start_on_ticket", { input })),
-    previewContext: async ({
-      chatId,
-      home,
-      recipient,
-      continues,
-      text,
-      links,
-    }) =>
-      z.array(sectionSchema).parse(
-        await call("chat_context_preview", {
-          ...(chatId && { chatId }),
-          ...(home && { home }),
-          ...(recipient && { recipient }),
-          ...(continues && { continues }),
-          text,
-          links,
-        }),
-      ),
-    async captureAttachment(file) {
-      const limit = z
-        .number()
-        .int()
-        .positive()
-        .parse(await bridge.invoke("attachment_upload_limit"));
-      return captureChatAttachment(file, limit, async (attachment) => {
-        let reply: unknown;
-        try {
-          reply = await bridge.invoke("chat_capture_attachment", {
-            attachment,
-          });
-        } catch (reason) {
-          const failure = invalidAttachment.safeParse(reason);
-          if (failure.success) throw new CaptureError(failure.data.message);
-          throw reason;
-        }
-        return z.string().parse(reply);
-      });
-    },
-    onDroppedFiles: (listener) =>
-      subscribeTo(
-        "chat-files-dropped",
-        droppedFilesSchema,
-        ([batch, position]) => listener({ ...batch, position }),
-      ),
-    async captureDroppedFile(batch, index) {
-      try {
-        return capturedAttachmentSchema.parse(
-          await bridge.invoke("chat_capture_dropped_file", { batch, index }),
-        );
-      } catch (reason) {
-        const failure = invalidAttachment.safeParse(reason);
-        if (failure.success) throw new CaptureError(failure.data.message);
-        throw reason;
-      }
-    },
-    async attachmentPreview(chatId, attachmentId) {
-      const args = { chatId, attachmentId };
-      const preview = chatAttachmentPreviewSchema.parse(
-        await call("chat_attachment_preview", args),
-      );
-      if (preview.kind !== "pdf") return preview;
-      return {
-        kind: "pdf",
-        bytes: rawBytes(await call("chat_attachment_pdf", args), "PDF"),
-      };
-    },
-    async exportAttachment(id, file) {
-      const destination = await bridge.saveFile(file.name);
-      if (destination)
-        await run("chat_export_attachment", {
-          chatId: id,
-          id: file.id,
-          destination,
-        });
-    },
-    queue: (
-      id,
-      text,
-      links = [],
-      attachments,
-      queueEdit,
-      recipient,
-      excluded,
-      notes,
-    ) =>
-      run("chat_send", {
-        chatId: id,
-        text,
-        queue: true,
-        links,
-        ...(attachments && { attachments }),
-        ...(queueEdit && { queueEdit }),
-        ...(recipient && { recipient }),
-        ...(excluded?.length && { excluded }),
-        ...(notes?.length && { notes }),
-      }),
-    sharedNotes: async (chatId) =>
-      z
-        .array(sharedNotesSchema)
-        .parse(await call("chat_shared_notes", { chatId })),
     linkedTo: async (link) =>
-      z.array(chatSummarySchema).parse(await call("chat_linked_to", { link })),
+      g
+        .array(bootChatSummarySchema)
+        .parse(await call("chat_linked_to", { link })),
     ticketAgents: async (ticketId) =>
       ticketAgentsSchema.parse(await call("chat_ticket_agents", { ticketId })),
     dismissTicketWork: (id) => run("chat_dismiss_ticket_work", { id }),
-    folderFiles: async (folder, query) =>
-      z
-        .array(folderFileSchema)
-        .parse(await call("chat_files", { path: folder, query })),
-    removeQueued: (id, queuedId) =>
-      run("chat_remove_queued", { chatId: id, queuedId }),
-    reorderQueued: (id, expectedOrder, order) =>
-      run("chat_reorder_queued", { chatId: id, expectedOrder, order }),
-    editQueued: async (id, queuedId) =>
-      z
-        .object({
-          text: z.string(),
-          attachments: z.array(
-            z.object({ name: z.string(), dataUrl: z.string() }),
-          ),
-        })
-        .parse(
-          await call("chat_remove_queued", {
-            chatId: id,
-            queuedId,
-            edit: true,
-          }),
-        ),
-    checkQueueEdits: async (id, saves, removals) =>
-      z
-        .object({ saved: z.array(z.string()), removed: z.array(z.string()) })
-        .parse(
-          await call("chat_check_queue_edits", { chatId: id, saves, removals }),
-        ),
-    confirmQueueEdit: async (id, queuedId, transferId) =>
-      z.boolean().parse(
-        await call("chat_confirm_queue_edit", {
-          chatId: id,
-          queuedId,
-          transferId,
-        }),
-      ),
-    resumeQueue: (id) => run("chat_resume_queue", { chatId: id }),
-    sendQueuedNow: (id, queuedId) =>
-      run("chat_send_queued_now", { chatId: id, queuedId }),
-    stop: (id) => run("chat_stop", { chatId: id }),
-    stopSubAgent: (id, subAgent) =>
-      run("chat_stop_sub_agent", { chatId: id, subAgent }),
-    stopBackgroundTask: (id, task) =>
-      run("chat_stop_background_task", { chatId: id, taskId: task }),
-    backgroundTaskOutput: async (id, task, offset) =>
-      backgroundTaskOutputSchema.parse(
-        await call("chat_background_task_output", {
-          chatId: id,
-          taskId: task,
-          offset: offset ?? null,
-        }),
-      ),
-    sendSubAgent: (id, subAgent, text) =>
-      run("chat_send_sub_agent", { chatId: id, subAgent, text }),
-    answer: (id, requestId, answer) =>
-      run("chat_answer", { chatId: id, requestId, answer }),
-    resolveUncertain: (id, messageId, decision) =>
-      run("chat_resolve_uncertain", { chatId: id, messageId, decision }),
-    checkAgain: (id) => run("chat_check_again", { chatId: id }),
-    scheduleContinue: (id, continueAt) =>
-      run("chat_schedule_continue", { chatId: id, continueAt }),
-    cancelContinue: (id) => run("chat_cancel_continue", { chatId: id }),
-    setFolder: (id, path) => run("chat_set_folder", { chatId: id, path }),
-    rename: (id, title) => run("chat_rename", { chatId: id, title }),
-    archive: (id) =>
-      run("chat_set_retention", { chatId: id, retention: "archive" }),
-    unarchive: (id) =>
-      run("chat_set_retention", { chatId: id, retention: "unarchive" }),
-    trash: (id) =>
-      run("chat_set_retention", { chatId: id, retention: "trash" }),
-    restore: (id) =>
-      run("chat_set_retention", { chatId: id, retention: "restore" }),
-    searchRecords: async (query) => {
-      const text = query.trim();
-      const [found, exact] = await Promise.all([
-        call("chat_search_records", { query }).then((reply) =>
-          z.array(linkedRecordSchema).parse(reply),
-        ),
-        // The host's search matches names, not references (CH-47); a typed
-        // reference such as T-FV1 is looked up as well, as ticket pickers do.
-        typedReference.test(text)
-          ? call("show_ticket", { reference: text.toUpperCase() }).then(
-              (reply) => exactTicketSchema.parse(reply),
-              () => null,
-            )
-          : null,
-      ]);
-      return referenceFirst(found, exact);
-    },
-    addLink: (id, link) =>
-      run("chat_set_link", { chatId: id, link, present: true }),
-    removeLink: (id, link) =>
-      run("chat_set_link", { chatId: id, link, present: false }),
-    setSubAgentTicketLink: (chatId, subAgentId, ticketId, present) =>
-      run("chat_set_sub_agent_ticket_link", {
-        chatId,
-        subAgentId,
-        ticketId,
-        present,
+    dismissTurnAttention: (id, turnId, undo) =>
+      run("chat_dismiss_turn_attention", {
+        chatId: id,
+        turnId,
+        ...(undo !== undefined && { undo }),
       }),
-    resume: (id, history) => run("chat_resume", { chatId: id, history }),
-    changeSetting: async (id, setting, value) =>
-      settingChangeSchema.parse(
-        await call("chat_change_setting", { chatId: id, setting, value }),
-      ),
-    openFile: (id, path) => run("chat_open_file", { chatId: id, path }),
-    readLocalImage: async (id, path) =>
-      chatImageSource.parse(
-        await call("chat_read_local_image", { chatId: id, path }),
-      ),
-    fileDiff: async (id, path, toolId) =>
-      chatFileDiffSchema.parse(
-        await call("chat_file_diff", {
-          chatId: id,
-          path,
-          ...(toolId !== undefined && { toolId }),
-        }),
-      ),
-    stepOutput: async (id, toolId) =>
-      z
-        .string()
-        .nullable()
-        .parse(await call("chat_step_output", { chatId: id, toolId })),
-    openFolder: (id) => run("chat_open_folder", { chatId: id }),
-    gitStatus: async (id) =>
-      chatGitStatusSchema.parse(await call("chat_git_status", { chatId: id })),
-    gitCommit: async (id, message) =>
-      chatGitCommitResultSchema.parse(
-        await call("chat_git_commit", { chatId: id, message }),
-      ),
-    gitOpenPr: async (id, branch) =>
-      z.string().parse(
-        await call("chat_git_open_pr", {
-          chatId: id,
-          ...(branch !== undefined && { branch }),
-        }),
-      ),
-    saveAsDocument: async (id, itemId, title, selection) =>
-      z.string().parse(
-        await call("chat_save_as_document", {
-          chatId: id,
-          itemId,
-          title,
-          selection:
-            selection.kind === "response"
-              ? {
-                  kind: selection.kind,
-                  text: selection.text,
-                  ...(selection.sourceIds && {
-                    source_ids: [...selection.sourceIds],
-                  }),
-                }
-              : {
-                  kind: selection.kind,
-                  steps: selection.steps,
-                  explanation: selection.explanation,
-                },
-        }),
-      ),
-    suggestions: async (folder, linked) =>
-      z
-        .array(suggestionSchema)
-        .parse(await call("chat_suggestions", { folder, linked })),
-    markRead: (id) => run("chat_mark_read", { chatId: id }),
-    markUnread: (id) => run("chat_mark_unread", { chatId: id }),
-    readThrough: (id, itemId) =>
-      run("chat_read_through", { chatId: id, itemId }),
-    setMuted: (id, muted) => run("chat_set_muted", { chatId: id, muted }),
-    setPinned: (id, pinned) => run("chat_set_pinned", { chatId: id, pinned }),
-    setNotify: (enabled) => run("chat_set_notify", { enabled }),
+    continueInterrupted: (id, turnId) =>
+      run("chat_continue_interrupted", { chatId: id, turnId }),
     onOpenRequested: (listener) =>
       subscribeTo("chat-open-requested", openRequestSchema, listener),
     onQuitRequested: (listener) =>
       subscribeTo("chat-quit-requested", stoppingSchema, listener),
     answerQuit: (quit) => run("chat_answer_quit", { quit }),
+    setNotify: (enabled) => run("chat_set_notify", { enabled }),
+    subscribe: (id, cursor, listener, signal) => {
+      const sync = getFullSync();
+      if (sync) {
+        return sync.subscribe(id, cursor, listener, signal);
+      }
+      let cancelled = false;
+      let unsubscribe: (() => void) | undefined;
+      void loadFull().then(
+        (full) => {
+          if (cancelled) return;
+          unsubscribe = full.subscribe(id, cursor, listener, signal);
+        },
+        (error: unknown) => {
+          console.error("Failed to load chat client for subscribe:", error);
+        },
+      );
+      return () => {
+        cancelled = true;
+        unsubscribe?.();
+      };
+    },
   };
+
+  const client: RequiredChatClient = {
+    ...buildLazySyncSubscriptions(getFullSync, loadFull),
+    ...buildLazyAsyncMethods(getFullSync, loadFull),
+    ...eager,
+  };
+
+  return client;
 }

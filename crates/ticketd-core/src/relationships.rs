@@ -15,6 +15,8 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[
     .legacy_export_order(43),
 ]);
 
+use std::collections::{HashMap, HashSet};
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -45,52 +47,6 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
-pub(crate) fn prerequisites(
-    connection: &Connection,
-    ticket_id: &str,
-    limit: Option<u32>,
-) -> Result<Vec<Prerequisite>, Error> {
-    // A bounded projection follows the adjacency index before sorting its small
-    // result. Sorting all neighbors before LIMIT would defeat the read budget.
-    let order = if limit.is_some() {
-        "dependencies.blocker_id"
-    } else {
-        "tickets.number"
-    };
-    let mut statement = connection.prepare_cached(&format!("SELECT reference, title, status, trashed, tickets.number, {} FROM dependencies JOIN tickets ON tickets.id = dependencies.blocker_id WHERE dependencies.dependent_id = ?1 ORDER BY {order} LIMIT ?2", crate::statuses::ref_sql("tickets")))?;
-    let mut prerequisites = statement
-        .query_map(
-            params![ticket_id, limit.map(i64::from).unwrap_or(-1)],
-            |row| {
-                let status: String = row.get(2)?;
-                let status: Status = status.parse().map_err(|e| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        2,
-                        rusqlite::types::Type::Text,
-                        Box::new(e),
-                    )
-                })?;
-                Ok((
-                    Prerequisite {
-                        reference: row.get::<_, String>(0)?,
-                        title: row.get(1)?,
-                        trashed: row.get(3)?,
-                        project_status: row.get(5)?,
-                        unresolved: crate::readiness::unresolved(status),
-                        status,
-                    },
-                    row.get::<_, i64>(4)?,
-                ))
-            },
-        )?
-        .collect::<Result<Vec<_>, _>>()?;
-    prerequisites.sort_by_key(|(_, number)| *number);
-    Ok(prerequisites
-        .into_iter()
-        .map(|(blocker, _)| blocker)
-        .collect())
-}
-
 /// Whether `to` can be reached from `from` by following dependencies from a
 /// blocker to its dependents, as if the optional `excluding` edge (blocker id,
 /// dependent id) did not exist. Adding a dependency from `to` to `from` would
@@ -103,17 +59,20 @@ pub(crate) fn reaches(
 ) -> Result<bool, Error> {
     // Ticket ids are never empty, so an empty pair excludes nothing.
     let (excluded_blocker, excluded_dependent) = excluding.unwrap_or(("", ""));
-    Ok(connection.query_row(
-        "WITH RECURSIVE reachable(id) AS (\
-           SELECT dependent_id FROM dependencies \
-             WHERE blocker_id = ?1 AND NOT (blocker_id = ?3 AND dependent_id = ?4) \
-           UNION \
-           SELECT d.dependent_id FROM dependencies d JOIN reachable ON d.blocker_id = reachable.id \
-             WHERE NOT (d.blocker_id = ?3 AND d.dependent_id = ?4)) \
-         SELECT EXISTS(SELECT 1 FROM reachable WHERE id = ?2)",
-        params![from, to, excluded_blocker, excluded_dependent],
-        |row| row.get(0),
-    )?)
+    Ok(connection
+        .prepare_cached(
+            "WITH RECURSIVE reachable(id) AS (\
+               SELECT dependent_id FROM dependencies \
+                 WHERE blocker_id = ?1 AND NOT (blocker_id = ?3 AND dependent_id = ?4) \
+               UNION \
+               SELECT d.dependent_id FROM dependencies d JOIN reachable ON d.blocker_id = reachable.id \
+                 WHERE NOT (d.blocker_id = ?3 AND d.dependent_id = ?4)) \
+             SELECT EXISTS(SELECT 1 FROM reachable WHERE id = ?2)",
+        )?
+        .query_row(
+            params![from, to, excluded_blocker, excluded_dependent],
+            |row| row.get(0),
+        )?)
 }
 
 /// Reference chain `from -> ... -> to` following blocker-to-dependent edges,
@@ -156,11 +115,16 @@ fn chain(connection: &Connection, from: &str, to: &str) -> Result<Vec<String>, E
 
 pub(crate) fn id(connection: &Connection, reference: &str) -> Result<String, Error> {
     connection
-        .query_row(
-            "SELECT id FROM tickets WHERE reference = ?1",
-            [reference],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT id FROM tickets WHERE reference = ?1")?
+        .query_row([reference], |row| row.get(0))
+        .optional()?
+        .ok_or_else(|| Error::NotFound(reference.into()))
+}
+
+fn id_and_trashed(connection: &Connection, reference: &str) -> Result<(String, bool), Error> {
+    connection
+        .prepare_cached("SELECT id, trashed FROM tickets WHERE reference = ?1")?
+        .query_row([reference], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?
         .ok_or_else(|| Error::NotFound(reference.into()))
 }
@@ -196,15 +160,18 @@ pub(crate) fn add_dependency(
     dependent: &str,
     agent: Option<&str>,
 ) -> Result<(), Error> {
-    let blocker_id = tx.even_if_trashed(blocker)?;
-    let dependent_id = tx.even_if_trashed(dependent)?;
-    tx.ensure_editable(&blocker_id)?;
-    tx.ensure_editable(&dependent_id)?;
-    let cycle = reaches(tx, &dependent_id, &blocker_id, None)?;
+    let (blocker_id, blocker_trashed) = id_and_trashed(tx, blocker)?;
+    let (dependent_id, dependent_trashed) = id_and_trashed(tx, dependent)?;
+    if blocker_trashed {
+        return Err(Error::Trashed(blocker.into()));
+    }
+    if dependent_trashed {
+        return Err(Error::Trashed(dependent.into()));
+    }
     if blocker_id == dependent_id {
         return Err(Error::DependencySelf(blocker.into()));
     }
-    if cycle {
+    if reaches(tx, &dependent_id, &blocker_id, None)? {
         let path = chain(tx, &dependent_id, &blocker_id)?;
         let between = path.get(1..path.len().saturating_sub(1)).unwrap_or(&[]);
         let detail = if between.is_empty() {
@@ -221,13 +188,264 @@ pub(crate) fn add_dependency(
             detail,
         });
     }
-    let changed = tx.execute(
-        "INSERT OR IGNORE INTO dependencies (blocker_id, dependent_id) VALUES (?1, ?2)",
-        params![blocker_id, dependent_id],
-    )?;
+    let changed = tx
+        .prepare_cached(
+            "INSERT OR IGNORE INTO dependencies (blocker_id, dependent_id) VALUES (?1, ?2)",
+        )?
+        .execute(params![blocker_id, dependent_id])?;
     if changed != 0 {
         history::record(tx, &dependent_id, "dependency", "", blocker, agent)?;
         history::record(tx, &blocker_id, "relationship:blocks", "", dependent, agent)?;
+    }
+    Ok(())
+}
+
+fn resolve_blocker_refs(
+    tx: &Connection,
+    refs: &[&str],
+) -> Result<HashMap<String, (String, bool)>, Error> {
+    if refs.is_empty() {
+        return Ok(HashMap::new());
+    }
+    if refs.len() == 1 {
+        let mut map = HashMap::with_capacity(1);
+        if let Some((id, trashed)) = tx
+            .prepare_cached("SELECT id, trashed FROM tickets WHERE reference = ?1")?
+            .query_row([refs[0]], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+            })
+            .optional()?
+        {
+            map.insert(refs[0].to_owned(), (id, trashed));
+        }
+        return Ok(map);
+    }
+    let refs_json = serde_json::to_string(refs)?;
+    let mut stmt = tx.prepare_cached(
+        "SELECT reference, id, trashed FROM tickets
+          WHERE reference IN (SELECT value FROM json_each(?1))",
+    )?;
+    let map = stmt
+        .query_map([refs_json], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                (row.get::<_, String>(1)?, row.get::<_, bool>(2)?),
+            ))
+        })?
+        .collect::<Result<HashMap<_, _>, _>>()?;
+    Ok(map)
+}
+
+fn reachable_from(tx: &Connection, from: &str) -> Result<HashSet<String>, Error> {
+    let mut direct_stmt =
+        tx.prepare_cached("SELECT dependent_id FROM dependencies WHERE blocker_id = ?1")?;
+    let mut direct_rows = direct_stmt.query([from])?;
+    let has_direct = direct_rows.next()?.is_some();
+    drop(direct_rows);
+    drop(direct_stmt);
+    if !has_direct {
+        return Ok(HashSet::new());
+    }
+    let mut stmt = tx.prepare_cached(
+        "WITH RECURSIVE reachable(id) AS (
+             SELECT dependent_id FROM dependencies WHERE blocker_id = ?1
+             UNION
+             SELECT d.dependent_id FROM dependencies d JOIN reachable ON d.blocker_id = reachable.id
+         )
+         SELECT id FROM reachable",
+    )?;
+    let reachable = stmt
+        .query_map([from], |row| row.get::<_, String>(0))?
+        .collect::<Result<HashSet<_>, _>>()?;
+    Ok(reachable)
+}
+
+fn record_dependency_history(
+    tx: &WriteScope<'_>,
+    dependent: (&str, &str),
+    blocker: (&str, &str),
+    agent: Option<&str>,
+    adding: bool,
+    record_inbox: bool,
+) -> Result<(), Error> {
+    let (dependent_ref, dependent_id) = dependent;
+    let (blocker_ref, blocker_id) = blocker;
+    let (from_dep, to_dep, from_blk, to_blk) = if adding {
+        ("", blocker_ref, "", dependent_ref)
+    } else {
+        (blocker_ref, "", dependent_ref, "")
+    };
+    if record_inbox {
+        history::record(tx, dependent_id, "dependency", from_dep, to_dep, agent)?;
+        history::record(
+            tx,
+            blocker_id,
+            "relationship:blocks",
+            from_blk,
+            to_blk,
+            agent,
+        )?;
+    } else {
+        let clean = history::clean_agent(agent);
+        history::insert(tx, dependent_id, "dependency", from_dep, to_dep, clean)?;
+        history::insert(
+            tx,
+            blocker_id,
+            "relationship:blocks",
+            from_blk,
+            to_blk,
+            clean,
+        )?;
+    }
+    Ok(())
+}
+
+/// Batch-add blockers for an already-verified editable dependent ticket.
+///
+/// Resolves all distinct blocker references in one query and computes the set of
+/// tickets reachable from `dependent` at most once (invariant across valid incoming
+/// edges `B -> D`), preserving exact input-order error precedence.
+pub(crate) fn add_dependencies_for(
+    tx: &WriteScope<'_>,
+    dependent: (&str, &str),
+    blockers: &[String],
+    names: &ticket_change::Names,
+    agent: Option<&str>,
+    deadline: &ticket_change::Deadline,
+    record_inbox: bool,
+) -> Result<(), Error> {
+    if blockers.is_empty() {
+        return Ok(());
+    }
+    deadline.check()?;
+    let (dependent_ref, dependent_id) = dependent;
+    let mut resolved: Vec<Result<String, Error>> = Vec::with_capacity(blockers.len());
+    let mut unique_refs: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for raw in blockers {
+        match ticket_change::resolve(names, raw) {
+            Ok(reference) => {
+                if seen.insert(reference.clone()) {
+                    unique_refs.push(reference.clone());
+                }
+                resolved.push(Ok(reference));
+            }
+            Err(error) => {
+                resolved.push(Err(error));
+                break;
+            }
+        }
+    }
+    let ref_slices: Vec<&str> = unique_refs.iter().map(String::as_str).collect();
+    let found = resolve_blocker_refs(tx, &ref_slices)?;
+    let mut reachable: Option<HashSet<String>> = None;
+    for entry in resolved {
+        deadline.check()?;
+        let blocker = entry?;
+        let (blocker_id, blocker_trashed) = found
+            .get(&blocker)
+            .ok_or_else(|| Error::NotFound(blocker.clone()))?;
+        if *blocker_trashed {
+            return Err(Error::Trashed(blocker));
+        }
+        if blocker_id == dependent_id {
+            return Err(Error::DependencySelf(blocker));
+        }
+        if reachable.is_none() {
+            reachable = Some(reachable_from(tx, dependent_id)?);
+        }
+        if reachable
+            .as_ref()
+            .is_some_and(|set| set.contains(blocker_id.as_str()))
+        {
+            let path = chain(tx, dependent_id, blocker_id)?;
+            let between = path.get(1..path.len().saturating_sub(1)).unwrap_or(&[]);
+            let detail = if between.is_empty() {
+                format!("{dependent_ref} already blocks {blocker}.")
+            } else {
+                format!(
+                    "{dependent_ref} already reaches {blocker} through {}.",
+                    between.join(" → ")
+                )
+            };
+            return Err(Error::DependencyCycle {
+                blocker,
+                dependent: dependent_ref.to_owned(),
+                detail,
+            });
+        }
+        let changed = tx
+            .prepare_cached(
+                "INSERT OR IGNORE INTO dependencies (blocker_id, dependent_id) VALUES (?1, ?2)",
+            )?
+            .execute(params![blocker_id, dependent_id])?;
+        if changed != 0 {
+            record_dependency_history(
+                tx,
+                (dependent_ref, dependent_id),
+                (&blocker, blocker_id),
+                agent,
+                true,
+                record_inbox,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Batch-remove blockers for an already-verified editable dependent ticket.
+pub(crate) fn remove_dependencies_for(
+    tx: &WriteScope<'_>,
+    dependent: (&str, &str),
+    blockers: &[String],
+    names: &ticket_change::Names,
+    agent: Option<&str>,
+    deadline: &ticket_change::Deadline,
+    record_inbox: bool,
+) -> Result<(), Error> {
+    if blockers.is_empty() {
+        return Ok(());
+    }
+    deadline.check()?;
+    let (dependent_ref, dependent_id) = dependent;
+    let mut resolved: Vec<Result<String, Error>> = Vec::with_capacity(blockers.len());
+    let mut unique_refs: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for raw in blockers {
+        match ticket_change::resolve(names, raw) {
+            Ok(reference) => {
+                if seen.insert(reference.clone()) {
+                    unique_refs.push(reference.clone());
+                }
+                resolved.push(Ok(reference));
+            }
+            Err(error) => {
+                resolved.push(Err(error));
+                break;
+            }
+        }
+    }
+    let ref_slices: Vec<&str> = unique_refs.iter().map(String::as_str).collect();
+    let found = resolve_blocker_refs(tx, &ref_slices)?;
+    for entry in resolved {
+        deadline.check()?;
+        let blocker = entry?;
+        let (blocker_id, _) = found
+            .get(&blocker)
+            .ok_or_else(|| Error::NotFound(blocker.clone()))?;
+        let changed = tx
+            .prepare_cached("DELETE FROM dependencies WHERE blocker_id = ?1 AND dependent_id = ?2")?
+            .execute(params![blocker_id, dependent_id])?;
+        if changed != 0 {
+            record_dependency_history(
+                tx,
+                (dependent_ref, dependent_id),
+                (&blocker, blocker_id),
+                agent,
+                false,
+                record_inbox,
+            )?;
+        }
     }
     Ok(())
 }
@@ -239,13 +457,14 @@ pub(crate) fn remove_dependency(
     dependent: &str,
     agent: Option<&str>,
 ) -> Result<(), Error> {
-    let blocker_id = tx.even_if_trashed(blocker)?;
-    let dependent_id = tx.even_if_trashed(dependent)?;
-    tx.ensure_either_editable(&blocker_id, &dependent_id)?;
-    let changed = tx.execute(
-        "DELETE FROM dependencies WHERE blocker_id = ?1 AND dependent_id = ?2",
-        params![blocker_id, dependent_id],
-    )?;
+    let (blocker_id, blocker_trashed) = id_and_trashed(tx, blocker)?;
+    let (dependent_id, dependent_trashed) = id_and_trashed(tx, dependent)?;
+    if blocker_trashed && dependent_trashed {
+        return Err(Error::Trashed(dependent.into()));
+    }
+    let changed = tx
+        .prepare_cached("DELETE FROM dependencies WHERE blocker_id = ?1 AND dependent_id = ?2")?
+        .execute(params![blocker_id, dependent_id])?;
     if changed != 0 {
         history::record(tx, &dependent_id, "dependency", blocker, "", agent)?;
         history::record(tx, &blocker_id, "relationship:blocks", dependent, "", agent)?;
@@ -291,17 +510,21 @@ impl Workspace {
         add: bool,
     ) -> Result<Ticket, Error> {
         write_scope::run(&self.connection, |tx| {
-            let source_id = tx.even_if_trashed(source)?;
-            let target_id = tx.even_if_trashed(target)?;
+            let (source_id, source_trashed) = id_and_trashed(tx, source)?;
+            let (target_id, target_trashed) = id_and_trashed(tx, target)?;
             if source_id == target_id {
                 return Err(Error::RelationshipSelfLink);
             }
             if add {
-                tx.ensure_editable(&source_id)?;
-                tx.ensure_editable(&target_id)?;
-            } else {
+                if source_trashed {
+                    return Err(Error::Trashed(source.into()));
+                }
+                if target_trashed {
+                    return Err(Error::Trashed(target.into()));
+                }
+            } else if source_trashed && target_trashed {
                 // Either visible endpoint may detach a relationship to a trashed ticket.
-                tx.ensure_either_editable(&source_id, &target_id)?;
+                return Err(Error::Trashed(target.into()));
             }
             let (first, second) = if kind == RelationshipKind::Related && source_id > target_id {
                 (&target_id, &source_id)
@@ -313,9 +536,11 @@ impl Workspace {
                 RelationshipKind::Discovered => "discovered",
             };
             let changed = if add {
-                tx.execute("INSERT OR IGNORE INTO contextual_relationships(kind,source_id,target_id) VALUES (?1,?2,?3)", params![kind_name,first,second])?
+                tx.prepare_cached("INSERT OR IGNORE INTO contextual_relationships(kind,source_id,target_id) VALUES (?1,?2,?3)")?
+                    .execute(params![kind_name, first, second])?
             } else {
-                tx.execute("DELETE FROM contextual_relationships WHERE kind=?1 AND source_id=?2 AND target_id=?3", params![kind_name,first,second])?
+                tx.prepare_cached("DELETE FROM contextual_relationships WHERE kind=?1 AND source_id=?2 AND target_id=?3")?
+                    .execute(params![kind_name, first, second])?
             };
             if changed != 0 {
                 let (from_target, to_target) = if add { ("", target) } else { (target, "") };

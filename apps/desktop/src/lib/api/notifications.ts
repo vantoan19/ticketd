@@ -1,19 +1,16 @@
 import { invoke } from "@/lib/api/bridge-failure";
-import { lazySchema } from "@/lib/api/lazy-schema";
 import { onAction, sendNotification } from "@tauri-apps/plugin-notification";
-import { z } from "zod";
+import { g, type Infer } from "@/lib/wire-guard";
 
-const permissionSchema = lazySchema(() =>
-  z.object({
-    state: z.enum(["allowed", "not_asked", "blocked"]),
-    /** False where the system cannot say; the state is then a plain "allowed". */
-    reported: z.boolean(),
-    /** Whether the system has notification settings to open. */
-    settings: z.boolean(),
-  }),
-);
+const permissionSchema = g.object({
+  state: g.enum(["allowed", "not_asked", "blocked"]),
+  /** False where the system cannot say; the state is then a plain "allowed". */
+  reported: g.boolean(),
+  /** Whether the system has notification settings to open. */
+  settings: g.boolean(),
+});
 
-export type NotificationPermission = z.infer<typeof permissionSchema>;
+export type NotificationPermission = Infer<typeof permissionSchema>;
 export type NotificationPermissionState = NotificationPermission["state"];
 
 export const notificationClient = {

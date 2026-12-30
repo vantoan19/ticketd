@@ -32,16 +32,15 @@ pub struct ListedAgent {
 pub fn automation_agent_list() -> Result<Vec<ListedAgent>, String> {
     open_workspace()
         .and_then(|workspace| {
-            workspace
+            let mut usage = workspace.automation_agent_usage()?;
+            Ok(workspace
                 .automation_agents()?
                 .into_iter()
-                .map(|agent| {
-                    Ok(ListedAgent {
-                        used_by: workspace.automations_using_agent(&agent.id)?,
-                        agent,
-                    })
+                .map(|agent| ListedAgent {
+                    used_by: usage.remove(&agent.id).unwrap_or_default(),
+                    agent,
                 })
-                .collect()
+                .collect())
         })
         .map_err(|error| error.to_string())
 }
@@ -241,13 +240,19 @@ pub fn automation_run_list(
     run_page(AutomationRunScope::Automation(automation_id), limit, offset)
 }
 
-/// The runs of every Automation on this device, newest first.
+/// The runs of every Automation on this device, optionally restricted to active runs.
 #[tauri::command]
 pub fn automation_run_list_all(
     limit: Option<u32>,
     offset: Option<u32>,
+    active_only: Option<bool>,
 ) -> Result<Vec<ListedRun>, String> {
-    run_page(AutomationRunScope::All, limit, offset)
+    let scope = if active_only.unwrap_or(false) {
+        AutomationRunScope::Active
+    } else {
+        AutomationRunScope::All
+    };
+    run_page(scope, limit, offset)
 }
 
 /// The runs that acted on a ticket, newest first.
@@ -329,14 +334,20 @@ pub fn automation_run_again(
     id: String,
     request_id: uuid::Uuid,
     reviewed: Option<Vec<ticketd_core::connector_calls::AutomationConnectorEffect>>,
+    must_need_you: Option<bool>,
 ) -> Result<AutomationRunAgain, crate::BridgeFailure> {
     open_workspace()
         .and_then(|mut workspace| {
-            workspace.run_automation_again_with_receipt(
-                &id,
-                reviewed.as_deref().unwrap_or(&[]),
-                Some(request_id),
-            )
+            let reviewed = reviewed.as_deref().unwrap_or(&[]);
+            if must_need_you.unwrap_or(false) {
+                workspace.run_automation_again_with_receipt_if_waiting(
+                    &id,
+                    reviewed,
+                    Some(request_id),
+                )
+            } else {
+                workspace.run_automation_again_with_receipt(&id, reviewed, Some(request_id))
+            }
         })
         .map_err(Into::into)
 }
@@ -352,9 +363,12 @@ pub fn automation_run_now(id: String) -> Result<AutomationRun, String> {
 
 /// The person wants nothing more from a run that needs attention.
 #[tauri::command]
-pub fn automation_run_dismiss(id: String) -> Result<AutomationRun, String> {
+pub fn automation_run_dismiss(id: String, undo: Option<bool>) -> Result<AutomationRun, String> {
     open_workspace()
-        .and_then(|mut workspace| workspace.dismiss_automation_run(&id))
+        .and_then(|mut workspace| match undo {
+            Some(undo) => workspace.set_run_attention_dismissed(&id, !undo),
+            None => workspace.dismiss_automation_run(&id),
+        })
         .map_err(|error| error.to_string())
 }
 
@@ -452,6 +466,6 @@ command_family![
     automation_stop_and_turn_off,
     automation_runs_at_once: blocking,
     set_automation_runs_at_once: blocking,
-    start_at_login,
-    set_start_at_login,
+    start_at_login: blocking,
+    set_start_at_login: blocking,
 ];

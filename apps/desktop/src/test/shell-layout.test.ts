@@ -79,7 +79,11 @@ it("the stacked panes follow the settled narrow state, not a container query", (
 });
 
 it("Progress stays visible under forced colours", () => {
-  expect(css).toMatch(
+  const progressCss = readFileSync(
+    join(__dirname, "..", "components/ui/progress.css"),
+    "utf8",
+  );
+  expect(progressCss).toMatch(
     /@media [(]forced-colors: active[)] [{][^]*?[.]ui-progress [{][^}]*border: 1px solid CanvasText;/,
   );
 });
@@ -99,7 +103,7 @@ it("the window never scrolls and only the list rows scroll under a fixed header"
 
 it("a path shortens in its middle first, then at its end, always with an ellipsis", () => {
   const paths = readFileSync(
-    join(__dirname, "..", "components/ui/patterns.css"),
+    join(__dirname, "..", "components/ui/path-text.css"),
     "utf8",
   );
   const block = (selector: string) =>

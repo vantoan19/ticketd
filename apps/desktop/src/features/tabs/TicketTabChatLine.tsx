@@ -2,7 +2,10 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Spinner } from "@/components/ui/spinner";
 import { ChatStatus } from "@/features/chats/ChatStatus";
 import { statusLabel } from "@/features/chats/model";
-import { useChatRequests, useLinkedChats } from "@/features/chats/use-chats";
+import {
+  useChatRequests,
+  useLinkedChats,
+} from "@/features/chats/chat-contexts";
 import { topChat } from "@/features/chats/use-ticket-chats";
 
 /**

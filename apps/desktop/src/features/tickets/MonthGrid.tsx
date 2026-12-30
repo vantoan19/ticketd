@@ -4,14 +4,8 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { PopoverFooter } from "@/components/ui/popover-footer";
-import {
-  formatDay,
-  STORED_DAYS,
-  localToday,
-  monthDays,
-  weekdayHeads,
-  weekStart,
-} from "./fields";
+import { formatDay, STORED_DAYS, localToday, weekStart } from "./fields";
+import { monthDays, weekdayHeads } from "./fields-editor";
 
 const STEPS: Record<string, number> = {
   ArrowLeft: -1,

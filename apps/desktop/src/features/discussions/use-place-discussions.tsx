@@ -3,7 +3,7 @@
  * written, pins on a preview, and coming back to a discussion. The surface says what
  * the places are in (a File, or one version of an Artifact) and draws its own panel.
  */
-import { useEffect, useRef, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,8 @@ import {
   type FileLocator,
 } from "@/lib/api/discussions";
 import { agentRequests, type AskTarget } from "@/lib/api/agent-requests";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { ChatFeatureContext } from "@/features/chats/use-chats";
+import { useVisible } from "@/lib/workspace-reads";
 import { AskComposer } from "./AskComposer";
 import { type PanelView } from "./DiscussionPanel";
 import { unlessSent, useKept } from "./kept";
@@ -99,11 +100,14 @@ export function usePlaceDiscussions({
   places?: PreviewPlaceKind | null | undefined;
 }) {
   const { sourceId, shown, onScreen, moved, askAbout } = subject;
-  // Also moves when an Agent's Chat does, so pickup is shown as it happens.
-  const { revision } = useChatFeature();
+  const visible = useVisible();
   const [ownOpen, setOwnOpen] = useState(false);
   const open = control?.open ?? ownOpen;
   const setOpen = control?.setOpen ?? setOwnOpen;
+  // Also moves when an Agent's Chat does, so pickup is shown as it happens.
+  // Skip subscribing while closed or hidden so live Chat streaming never redraws idle surfaces.
+  const revision =
+    sourceId && open && visible ? use(ChatFeatureContext).revision : 0;
   // Words typed about one File are never sent to another.
   const [draft, setDraft] = useKept(subject.keptKey, "");
   const extra = useReferences(subject.keptKey, subject.references);

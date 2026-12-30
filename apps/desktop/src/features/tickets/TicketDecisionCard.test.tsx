@@ -388,23 +388,25 @@ test("a delayed Undo reply leaves the newer review decision visible", async () =
   const reviewCard = within(
     await screen.findByRole("region", { name: "Ready for review" }),
   );
-  fireEvent.click(reviewCard.getByRole("button", { name: "Send back" }));
+  fireEvent.click(reviewCard.getByRole("button", { name: "Ask for a change" }));
   fireEvent.change(
     reviewCard.getByRole("textbox", { name: "What needs to change?" }),
     { target: { value: "Feedback for the new review." } },
   );
-  fireEvent.click(reviewCard.getByRole("button", { name: "Send back" }));
-  await screen.findByRole("region", { name: "Sent back" });
+  fireEvent.click(reviewCard.getByRole("button", { name: "Ask for a change" }));
+  await screen.findByRole("region", { name: "Change requested" });
   holdRefresh = true;
   try {
     await act(async () => finishUndo());
     const newerDecision = within(
-      screen.getByRole("region", { name: "Sent back" }),
+      screen.getByRole("region", { name: "Change requested" }),
     );
     expect(
       newerDecision.getByText("Feedback for the new review."),
     ).toBeTruthy();
-    expect(screen.getByText("Sent T-KQ1 back to In progress")).toBeTruthy();
+    expect(
+      screen.getByText("Asked for a change on T-KQ1 · In progress"),
+    ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
   } finally {
     await act(async () => finishRefresh());
@@ -786,7 +788,7 @@ Notify the team.`);
   expect(card.queryByRole("heading", { name: "Open checks" })).toBeNull();
   expect(card.getByText("Notify the team.")).toBeTruthy();
   expect(card.getByRole("button", { name: "Move to Done" })).toBeTruthy();
-  expect(card.getByRole("button", { name: "Send back" })).toBeTruthy();
+  expect(card.getByRole("button", { name: "Ask for a change" })).toBeTruthy();
   expect(card.getByRole("button", { name: "Acceptance 1 of 2" })).toBeTruthy();
 
   const trigger = await card.findByRole("button", { name: "Evidence 4" });
@@ -845,7 +847,7 @@ test("an explicit open check remains visible without evidence", async () => {
   );
   expect(card.queryByRole("button", { name: /^Evidence/ })).toBeNull();
   expect(card.getByText("Implemented the rail.")).toBeTruthy();
-  expect(card.getByRole("button", { name: "Send back" })).toBeTruthy();
+  expect(card.getByRole("button", { name: "Ask for a change" })).toBeTruthy();
 });
 
 test("ordinary report prose and checklist items do not become open checks", async () => {
@@ -909,10 +911,9 @@ test.each([
       "disabled",
       false,
     );
-    expect(card.getByRole("button", { name: "Send back" })).toHaveProperty(
-      "disabled",
-      false,
-    );
+    expect(
+      card.getByRole("button", { name: "Ask for a change" }),
+    ).toHaveProperty("disabled", false);
     expect(document.querySelectorAll(".ticket-decision-card")).toHaveLength(1);
     const worker = card.getByRole("region", {
       name: state === "working" ? "Working" : "Interrupted",
@@ -1254,7 +1255,9 @@ test("the pending approval keeps the exact command and opens the recorded outcom
             request: "approval",
             title: "Codex wants to run",
             command,
-            options: [{ id: "once", label: "Allow once" }],
+            options: [
+              { id: "once", label: "Allow once", approval_scope: "allow_once" },
+            ],
             free_text: false,
             state: "pending",
           },
@@ -1392,7 +1395,7 @@ test("a GitHub-owned review opens at its source", async () => {
     card.getByRole("link", { name: "Open on GitHub" }).getAttribute("href"),
   ).toBe(url);
   expect(card.queryByRole("button", { name: "Move to Done" })).toBeNull();
-  fireEvent.click(card.getByRole("button", { name: "Send back" }));
+  fireEvent.click(card.getByRole("button", { name: "Ask for a change" }));
   expect(await card.findByText("Not posted to GitHub")).toBeTruthy();
 });
 
@@ -1486,7 +1489,7 @@ test("Move to Done stays the main button while blockers are open, and says so", 
   ).toBeNull();
 });
 
-test("Send back keeps its draft after Escape and reopening, then sends and offers Undo", async () => {
+test("Ask for a change keeps its draft after Escape and reopening, then sends and offers Undo", async () => {
   const select = vi.fn();
   const queued = [ticket, { ...review, reference: "T-KQ2" }];
   const view = open(select, queued);
@@ -1502,14 +1505,16 @@ test("Send back keeps its draft after Escape and reopening, then sends and offer
   expect(screen.getByText("Moves the ticket to In progress")).toBeTruthy();
   fireEvent.change(field, { target: { value: "Handle a narrow window." } });
   fireEvent.keyDown(field, { key: "Escape" });
-  const sendBack = screen.getByRole("button", { name: "Send back" });
+  const sendBack = screen.getByRole("button", { name: "Ask for a change" });
   expect(document.activeElement).toBe(sendBack);
   expect(
     screen.queryByRole("textbox", { name: "What needs to change?" }),
   ).toBeNull();
   view.unmount();
   open(select, queued);
-  fireEvent.click(await screen.findByRole("button", { name: "Send back" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Ask for a change" }),
+  );
   const reopened = await screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "What needs to change?",
   });
@@ -1518,7 +1523,7 @@ test("Send back keeps its draft after Escape and reopening, then sends and offer
     key: "Enter",
     [isMacPlatform() ? "metaKey" : "ctrlKey"]: true,
   });
-  const sent = await screen.findByRole("region", { name: "Sent back" });
+  const sent = await screen.findByRole("region", { name: "Change requested" });
   expect(
     within(sent).getByText("This review has no credited Chat."),
   ).toBeTruthy();
@@ -1527,7 +1532,9 @@ test("Send back keeps its draft after Escape and reopening, then sends and offer
     within(sent).getByRole("link", { name: "Next to review" }),
   );
   expect(select).not.toHaveBeenCalled();
-  expect(screen.getByText("Sent T-KQ1 back to In progress")).toBeTruthy();
+  expect(
+    screen.getByText("Asked for a change on T-KQ1 · In progress"),
+  ).toBeTruthy();
   const send = bridge.invoke.mock.calls.find(
     ([command]) => command === "send_back",
   );
@@ -1548,13 +1555,15 @@ test("Send back keeps its draft after Escape and reopening, then sends and offer
   });
 });
 
-test("Next to review keeps focus when motion resumes after a keyboard Send back", async () => {
+test("Next to review keeps focus when motion resumes after a keyboard Ask for a change", async () => {
   const queued = [ticket, { ...review, reference: "T-KQ2" }];
   const select = vi.fn();
   const restore = applyTokens({ ...rootTokens, ...instantTokens });
   try {
     const view = open(select, queued);
-    fireEvent.click(await screen.findByRole("button", { name: "Send back" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Ask for a change" }),
+    );
     const field = await screen.findByRole("textbox", {
       name: "What needs to change?",
     });
@@ -1576,20 +1585,22 @@ test("Next to review keeps focus when motion resumes after a keyboard Send back"
   }
 });
 
-test("a failed Send back keeps the draft and Retry repeats the same write", async () => {
+test("a failed Ask for a change keeps the draft and Retry repeats the same write", async () => {
   writeFailure = "failed";
   open();
-  fireEvent.click(await screen.findByRole("button", { name: "Send back" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Ask for a change" }),
+  );
   const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "What needs to change?",
   });
   fireEvent.change(field, { target: { value: "Add one more example." } });
-  fireEvent.click(screen.getByRole("button", { name: "Send back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Ask for a change" }));
   const retry = await screen.findByRole("button", { name: "Retry" });
   expect(field.value).toBe("Add one more example.");
   writeFailure = null;
   fireEvent.click(retry);
-  await screen.findByRole("region", { name: "Sent back" });
+  await screen.findByRole("region", { name: "Change requested" });
   const writes = bridge.invoke.mock.calls.filter(
     ([command]) => command === "send_back",
   );
@@ -1597,7 +1608,7 @@ test("a failed Send back keeps the draft and Retry repeats the same write", asyn
   expect(writes[0]).toEqual(writes[1]);
 });
 
-test("Retry keeps the original review queue when a committed Send back note only adds whitespace", async () => {
+test("Retry keeps the original review queue when a committed Ask for a change note only adds whitespace", async () => {
   const earlier = { ...review, reference: "T-KQ2" };
   const later = { ...review, reference: "T-KQ3" };
   const originalQueue = [earlier, review, later];
@@ -1614,16 +1625,18 @@ test("Retry keeps the original review queue when a committed Send back note only
     throw { code: "failed", message: "The reply was lost." };
   });
   render(ticketView(vi.fn(), originalQueue, readQueue));
-  fireEvent.click(await screen.findByRole("button", { name: "Send back" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Ask for a change" }),
+  );
   const field = screen.getByRole("textbox", { name: "What needs to change?" });
   fireEvent.change(field, { target: { value: "Add one more example." } });
-  fireEvent.click(screen.getByRole("button", { name: "Send back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Ask for a change" }));
   const retry = await screen.findByRole("button", { name: "Retry" });
   fireEvent.change(field, { target: { value: "Add one more example. " } });
   fireEvent.click(retry);
 
   const decision = within(
-    await screen.findByRole("region", { name: "Sent back" }),
+    await screen.findByRole("region", { name: "Change requested" }),
   );
   expect(
     decision.getByRole("link", { name: "Next to review" }).getAttribute("href"),
@@ -1636,20 +1649,22 @@ test("Retry keeps the original review queue when a committed Send back note only
   expect(readQueue).toHaveBeenCalledTimes(1);
 });
 
-test("Retry sends the edited Send back draft with a new request ID", async () => {
+test("Retry sends the edited Ask for a change draft with a new request ID", async () => {
   writeFailure = "failed";
   open();
-  fireEvent.click(await screen.findByRole("button", { name: "Send back" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Ask for a change" }),
+  );
   const field = screen.getByRole("textbox", { name: "What needs to change?" });
   fireEvent.change(field, { target: { value: "First reason" } });
-  fireEvent.click(screen.getByRole("button", { name: "Send back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Ask for a change" }));
   const retry = await screen.findByRole("button", { name: "Retry" });
   fireEvent.change(field, { target: { value: "Revised reason" } });
 
   writeFailure = null;
   fireEvent.click(retry);
   const decision = within(
-    await screen.findByRole("region", { name: "Sent back" }),
+    await screen.findByRole("region", { name: "Change requested" }),
   );
   expect(decision.getByText("Revised reason")).toBeTruthy();
   const writes = bridge.invoke.mock.calls.filter(
@@ -1660,15 +1675,17 @@ test("Retry sends the edited Send back draft with a new request ID", async () =>
   expect(writes[1]?.[1].requestId).not.toBe(writes[0]?.[1].requestId);
 });
 
-test("Retry does not send the older saved Send back note when the edited draft cannot be saved", async () => {
+test("Retry does not send the older saved Ask for a change note when the edited draft cannot be saved", async () => {
   writeFailure = "failed";
   open();
-  fireEvent.click(await screen.findByRole("button", { name: "Send back" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Ask for a change" }),
+  );
   const field = screen.getByRole<HTMLTextAreaElement>("textbox", {
     name: "What needs to change?",
   });
   fireEvent.change(field, { target: { value: "First reason" } });
-  fireEvent.click(screen.getByRole("button", { name: "Send back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Ask for a change" }));
   const retry = await screen.findByRole("button", { name: "Retry" });
 
   const storage = vi
@@ -1681,7 +1698,7 @@ test("Retry does not send the older saved Send back note when the edited draft c
     writeFailure = null;
     fireEvent.click(retry);
     expect(
-      await screen.findByText(/Couldn't save the Send back note/),
+      await screen.findByText(/Couldn't save the Ask for a change note/),
     ).toBeTruthy();
     expect(field.value).toBe("Revised reason");
     expect(ticket.status).toBe("In review");
@@ -1693,7 +1710,7 @@ test("Retry does not send the older saved Send back note when the edited draft c
   }
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   const decision = within(
-    await screen.findByRole("region", { name: "Sent back" }),
+    await screen.findByRole("region", { name: "Change requested" }),
   );
   expect(decision.getByText("Revised reason")).toBeTruthy();
   const writes = bridge.invoke.mock.calls.filter(
@@ -1704,26 +1721,28 @@ test("Retry does not send the older saved Send back note when the edited draft c
   expect(writes[1]?.[1].requestId).not.toBe(writes[0]?.[1].requestId);
 });
 
-test("Send back refreshes a ticket that left review without posting its draft", async () => {
+test("Ask for a change refreshes a ticket that left review without posting its draft", async () => {
   open();
-  fireEvent.click(await screen.findByRole("button", { name: "Send back" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Ask for a change" }),
+  );
   const field = await screen.findByRole("textbox", {
     name: "What needs to change?",
   });
   fireEvent.change(field, { target: { value: "Use a shorter title." } });
   ticket = { ...ticket, status: "In progress" };
-  fireEvent.click(screen.getByRole("button", { name: "Send back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Ask for a change" }));
   const latest = await screen.findByRole("region", { name: "Latest update" });
   expect(within(latest).getByText("Implemented the rail.")).toBeTruthy();
-  expect(screen.queryByRole("region", { name: "Sent back" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Change requested" })).toBeNull();
 });
 
-test.each(["Move to Done", "Send back"])(
+test.each(["Move to Done", "Ask for a change"])(
   "%s does not decide a newer review the person did not see",
   async (action) => {
     open();
     const button = await screen.findByRole("button", { name: action });
-    if (action === "Send back") {
+    if (action === "Ask for a change") {
       fireEvent.click(button);
       fireEvent.change(
         screen.getByRole("textbox", { name: "What needs to change?" }),
@@ -1740,7 +1759,7 @@ test.each(["Move to Done", "Send back"])(
   },
 );
 
-test("a saved Send back note can be submitted in a new review with a new request", async () => {
+test("a saved Ask for a change note can be submitted in a new review with a new request", async () => {
   ticket = { ...review, status_history_number: 10 };
   const brief = "Please verify keyboard focus.";
   localStorage.setItem(
@@ -1748,14 +1767,16 @@ test("a saved Send back note can be submitted in a new review with a new request
     JSON.stringify({ brief, requestId: "first-review", reviewNumber: 7 }),
   );
   open();
-  fireEvent.click(await screen.findByRole("button", { name: "Send back" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Ask for a change" }),
+  );
   expect(
     screen.getByRole<HTMLTextAreaElement>("textbox", {
       name: "What needs to change?",
     }).value,
   ).toBe(brief);
-  fireEvent.click(screen.getByRole("button", { name: "Send back" }));
-  await screen.findByRole("region", { name: "Sent back" });
+  fireEvent.click(screen.getByRole("button", { name: "Ask for a change" }));
+  await screen.findByRole("region", { name: "Change requested" });
   const write = bridge.invoke.mock.calls.find(
     ([command]) => command === "send_back",
   );
@@ -1763,7 +1784,7 @@ test("a saved Send back note can be submitted in a new review with a new request
   expect(write?.[1].requestId).not.toBe("first-review");
 });
 
-test("Retry does not show an older Send back as a decision in the current review", async () => {
+test("Retry does not show an older Ask for a change as a decision in the current review", async () => {
   const invoke = bridge.invoke.getMockImplementation()!;
   const replay = vi.fn();
   const receipts = new Map<string, Ticket>();
@@ -1780,12 +1801,14 @@ test("Retry does not show an older Send back as a decision in the current review
     throw { code: "failed", message: "Reply interrupted after commit." };
   });
   open();
-  fireEvent.click(await screen.findByRole("button", { name: "Send back" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Ask for a change" }),
+  );
   fireEvent.change(
     screen.getByRole("textbox", { name: "What needs to change?" }),
     { target: { value: "Feedback for the previous review." } },
   );
-  fireEvent.click(screen.getByRole("button", { name: "Send back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Ask for a change" }));
   fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
   expect(await screen.findByText(/It changed elsewhere/)).toBeTruthy();
   const writes = bridge.invoke.mock.calls.filter(
@@ -1800,8 +1823,10 @@ test("Retry does not show an older Send back as a decision in the current review
   });
   expect(writes[1]).toEqual(writes[0]);
   expect(replay).toHaveBeenCalledExactlyOnceWith(writes[0]?.[1]);
-  expect(screen.queryByText("Sent T-KQ1 back to In progress")).toBeNull();
-  expect(screen.queryByRole("region", { name: "Sent back" })).toBeNull();
+  expect(
+    screen.queryByText("Asked for a change on T-KQ1 · In progress"),
+  ).toBeNull();
+  expect(screen.queryByRole("region", { name: "Change requested" })).toBeNull();
   expect(ticket.status).toBe("In review");
 });
 
@@ -1821,7 +1846,7 @@ test.each(["add menu", "blockers popover"])(
       ],
     };
     open();
-    await screen.findByRole("button", { name: "Send back" });
+    await screen.findByRole("button", { name: "Ask for a change" });
     if (surface === "add menu") {
       fireEvent.keyDown(
         screen.getByRole("button", { name: "Add ticket property" }),
@@ -1852,7 +1877,7 @@ test.each(["add menu", "blockers popover"])(
   },
 );
 
-test("Send back retries a failed Chat handoff without writing the review again", async () => {
+test("Ask for a change retries a failed Chat handoff without writing the review again", async () => {
   const invoke = bridge.invoke.getMockImplementation()!;
   const statusRead = vi
     .fn()
@@ -1889,16 +1914,20 @@ test("Send back retries a failed Chat handoff without writing the review again",
   });
 
   open(vi.fn());
-  fireEvent.click(await screen.findByRole("button", { name: "Send back" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Ask for a change" }),
+  );
   fireEvent.change(
     screen.getByRole("textbox", { name: "What needs to change?" }),
     {
       target: { value: "Handle a narrow window." },
     },
   );
-  fireEvent.click(screen.getByRole("button", { name: "Send back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Ask for a change" }));
 
-  const card = within(await screen.findByRole("region", { name: "Sent back" }));
+  const card = within(
+    await screen.findByRole("region", { name: "Change requested" }),
+  );
   expect(card.getByRole("alert").textContent).toContain("Chat needs attention");
   expect(card.getByText("Handle a narrow window.")).toBeTruthy();
   const retry = card.getByRole("button", { name: "Retry Chat handoff" });
@@ -1943,12 +1972,14 @@ test("Undo restores the review when Chat delivery cannot be confirmed", async ()
       : response;
   });
   open();
-  fireEvent.click(await screen.findByRole("button", { name: "Send back" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Ask for a change" }),
+  );
   fireEvent.change(
     screen.getByRole("textbox", { name: "What needs to change?" }),
     { target: { value: "Handle a narrow window." } },
   );
-  fireEvent.click(screen.getByRole("button", { name: "Send back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Ask for a change" }));
   fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
 
   expect(
@@ -2079,7 +2110,7 @@ test("InspectingChatId suppresses TicketAgentHeader cue only when state belongs 
   ).toBeTruthy();
 });
 
-test("Decision card footer keeps both full and compact 1/2 acceptance labels and carries meta into Send back", async () => {
+test("Decision card footer keeps both full and compact 1/2 acceptance labels and carries meta into Ask for a change", async () => {
   open();
   const card = within(
     await screen.findByRole("region", { name: "Ready for review" }),
@@ -2097,7 +2128,7 @@ test("Decision card footer keeps both full and compact 1/2 acceptance labels and
     acceptanceBtn.querySelector(".ticket-acceptance-short")?.textContent,
   ).toBe("1/2");
 
-  fireEvent.click(card.getByRole("button", { name: "Send back" }));
+  fireEvent.click(card.getByRole("button", { name: "Ask for a change" }));
   const sendBackAcceptance = await card.findByRole("button", {
     name: "Acceptance 1 of 2",
   });
@@ -2109,6 +2140,6 @@ test("Decision card footer keeps both full and compact 1/2 acceptance labels and
   fireEvent.change(reason, { target: { value: "Check the retry." } });
   fireEvent.keyDown(reason, { key: "Escape" });
   expect(document.activeElement).toBe(
-    card.getByRole("button", { name: "Send back" }),
+    card.getByRole("button", { name: "Ask for a change" }),
   );
 });

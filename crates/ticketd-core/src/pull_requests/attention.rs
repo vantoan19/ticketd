@@ -55,18 +55,18 @@ impl Workspace {
         if candidates.is_empty() {
             return Ok(Vec::new());
         }
+        let Some(cache) = cache::open_existing(&self.connection)? else {
+            return Ok(Vec::new());
+        };
         let workspace_id = embedded_attachments::workspace_id(&self.connection)?;
         let mut rows = BTreeMap::new();
         let mut contributing_credentials = Vec::new();
         for (pin, pull_requests) in &candidates {
-            let Some(cache) = cache::open_existing(&self.connection)? else {
-                break;
-            };
             let pin = pin.as_deref();
             let Ok((_, fingerprint)) = github.pull_request_credential(pin) else {
                 continue;
             };
-            let account = cache::Account::new(cache, workspace_id.clone(), fingerprint);
+            let account = cache::AccountRef::new(&cache, &workspace_id, fingerprint);
             let credential = account.credential_state()?;
             if credential.revoked_at.is_some()
                 || credential.hold(now).is_some()
@@ -76,9 +76,10 @@ impl Workspace {
             {
                 continue;
             }
+            let mut cached_by_key = account.get_many(pull_requests.keys(), pin)?;
             let mut contributes = false;
             for (key, tickets) in pull_requests {
-                let cached = account.get(key, pin)?;
+                let cached = cached_by_key.remove(key).unwrap_or_default();
                 let Some(observation) = cached.observation else {
                     continue;
                 };
@@ -145,7 +146,7 @@ impl Workspace {
     }
 
     fn pull_request_attention_candidates(&self, references: &str) -> Result<Candidates, Error> {
-        let mut statement = self.connection.prepare(
+        let mut statement = self.connection.prepare_cached(
             "SELECT ticket.reference, pin.login, evidence.value
              FROM tickets AS ticket JOIN evidence ON evidence.ticket_id = ticket.id
              LEFT JOIN github_project_logins AS pin

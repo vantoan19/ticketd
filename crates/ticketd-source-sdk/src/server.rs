@@ -4,6 +4,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
     thread,
 };
@@ -193,13 +194,19 @@ pub struct RequestContext<'a> {
     send_progress: &'a dyn Fn(u32, Option<u32>) -> io::Result<()>,
 }
 
-impl RequestContext<'_> {
+impl<'a> RequestContext<'a> {
     pub fn connection_id(&self) -> &str {
         self.connection_id
     }
 
     pub fn is_canceled(&self) -> bool {
         self.canceled.load(Ordering::Acquire)
+    }
+
+    /// The shared cancellation flag for scoped worker threads that cannot borrow
+    /// the non-`Sync` progress callback.
+    pub fn canceled_flag(&self) -> &'a AtomicBool {
+        self.canceled
     }
 
     /// Report work completed inside this request. Use counts the user can
@@ -242,6 +249,9 @@ pub fn serve(
         writer: Mutex::new(writer),
         active: Mutex::new(None),
     });
+    // Declare `worker` before `_cancel_on_exit` so on exit cancellation is
+    // signaled first and the channel is dropped next, waking an idle worker.
+    let mut worker: Option<mpsc::Sender<Work>> = None;
     let _cancel_on_exit = CancelOnExit(&session);
     let mut negotiated = false;
     let mut line = Vec::new();
@@ -326,7 +336,7 @@ pub fn serve(
                         }),
                     })?;
                 } else if negotiated {
-                    session.start(id, call, Arc::clone(&extension))?;
+                    session.start(id, call, &extension, &mut worker)?;
                 } else {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
@@ -373,6 +383,12 @@ struct Active {
     canceled: Arc<AtomicBool>,
 }
 
+struct Work {
+    id: u64,
+    call: Call<'static>,
+    canceled: Arc<AtomicBool>,
+}
+
 struct Session<W> {
     writer: Mutex<W>,
     active: Mutex<Option<Active>>,
@@ -383,7 +399,8 @@ impl<W: Write + Send + 'static> Session<W> {
         self: &Arc<Self>,
         id: u64,
         call: Call<'static>,
-        extension: Arc<impl Extension>,
+        extension: &Arc<impl Extension>,
+        worker: &mut Option<mpsc::Sender<Work>>,
     ) -> io::Result<()> {
         let mut active = self
             .active
@@ -395,63 +412,77 @@ impl<W: Write + Send + 'static> Session<W> {
                 "source requests must be serial",
             ));
         }
+        let sender = match worker {
+            Some(sender) => sender,
+            None => {
+                let (sender, receiver) = mpsc::channel::<Work>();
+                let session = Arc::clone(self);
+                let extension = Arc::clone(extension);
+                thread::Builder::new().spawn(move || {
+                    while let Ok(Work { id, call, canceled }) = receiver.recv() {
+                        let send_progress = |completed, total| {
+                            session.write(&ProgressNotification {
+                                jsonrpc: JsonRpc::V2,
+                                method: ProgressMethod::Progress,
+                                params: ProgressParams {
+                                    id,
+                                    completed,
+                                    total,
+                                },
+                            })
+                        };
+                        let result = dispatch(&*extension, call, &canceled, &send_progress);
+                        // Hold the slot until the terminal response is written. The next
+                        // request can arrive immediately after the host reads the response.
+                        if let Ok(mut active) = session.active.lock() {
+                            let response = if canceled.load(Ordering::Acquire) {
+                                session.failure(
+                                    id,
+                                    RpcError {
+                                        code: REQUEST_CANCELED,
+                                        message: "request canceled".into(),
+                                        data: None,
+                                    },
+                                )
+                            } else {
+                                match result {
+                                    Ok(result) => session.write(&Success {
+                                        jsonrpc: JsonRpc::V2,
+                                        id,
+                                        result,
+                                    }),
+                                    Err(error) => session.failure(id, error.into_rpc()),
+                                }
+                            };
+                            if response
+                                .as_ref()
+                                .is_err_and(|error| error.kind() == io::ErrorKind::InvalidData)
+                            {
+                                let _ = session.failure(
+                                    id,
+                                    ExtensionError::new(
+                                        ErrorCode::Protocol,
+                                        "the source result exceeds the protocol line limit",
+                                    )
+                                    .into_rpc(),
+                                );
+                            }
+                            *active = None;
+                        }
+                    }
+                })?;
+                worker.insert(sender)
+            }
+        };
         let canceled = Arc::new(AtomicBool::new(false));
         *active = Some(Active {
             id,
             canceled: Arc::clone(&canceled),
         });
-        let session = Arc::clone(self);
-        thread::Builder::new().spawn(move || {
-            let send_progress = |completed, total| {
-                session.write(&ProgressNotification {
-                    jsonrpc: JsonRpc::V2,
-                    method: ProgressMethod::Progress,
-                    params: ProgressParams {
-                        id,
-                        completed,
-                        total,
-                    },
-                })
-            };
-            let result = dispatch(&*extension, call, &canceled, &send_progress);
-            // Hold the slot until the terminal response is written. The next
-            // request can arrive immediately after the host reads the response.
-            if let Ok(mut active) = session.active.lock() {
-                let response = if canceled.load(Ordering::Acquire) {
-                    session.failure(
-                        id,
-                        RpcError {
-                            code: REQUEST_CANCELED,
-                            message: "request canceled".into(),
-                            data: None,
-                        },
-                    )
-                } else {
-                    match result {
-                        Ok(result) => session.write(&Success {
-                            jsonrpc: JsonRpc::V2,
-                            id,
-                            result,
-                        }),
-                        Err(error) => session.failure(id, error.into_rpc()),
-                    }
-                };
-                if response
-                    .as_ref()
-                    .is_err_and(|error| error.kind() == io::ErrorKind::InvalidData)
-                {
-                    let _ = session.failure(
-                        id,
-                        ExtensionError::new(
-                            ErrorCode::Protocol,
-                            "the source result exceeds the protocol line limit",
-                        )
-                        .into_rpc(),
-                    );
-                }
-                *active = None;
-            }
-        })?;
+        if sender.send(Work { id, call, canceled }).is_err() {
+            *active = None;
+            return Err(io::Error::other("the source worker stopped"));
+        }
         Ok(())
     }
 

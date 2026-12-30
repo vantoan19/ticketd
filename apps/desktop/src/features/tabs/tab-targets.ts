@@ -1,6 +1,11 @@
-import { z } from "zod";
 import type { PreviewTarget } from "@/features/attachments/use-attachment-preview";
 import { attachmentSchema } from "@/lib/api/attachments";
+import {
+  g,
+  type Guard,
+  type GuardBase,
+  type GuardLike,
+} from "@/lib/wire-guard";
 
 /**
  * The tab shapes a Chat and a ticket/Plan share (ADR 0054 vocabulary):
@@ -104,54 +109,54 @@ export function createBrowserTarget(options?: {
 
 // Persisted tabs are device-local and may be stale or hand-edited: an optional
 // field of the wrong type is dropped rather than discarding the whole tab.
-const optional = <T extends z.ZodType>(schema: T) =>
+const optional = <Out, In>(schema: Guard<Out, In>) =>
   schema.optional().catch(undefined);
-const nonEmpty = z.string().min(1);
-const title = z.string();
+const nonEmpty = g.string().min(1);
+const title = g.string();
 
-const previewTargetSchema: z.ZodType<PreviewTarget> = z.union([
-  z.object({ uri: nonEmpty }),
-  z.object({ id: nonEmpty, initial: optional(attachmentSchema) }),
+const previewTargetSchema: GuardBase<PreviewTarget, unknown> = g.union([
+  g.object({ uri: nonEmpty }),
+  g.object({ id: nonEmpty, initial: optional(attachmentSchema) }),
 ]);
 
-export const attachmentTabSchema = z.object({
-  kind: z.literal("attachment"),
+export const attachmentTabSchema = g.object({
+  kind: g.literal("attachment"),
   title,
   target: previewTargetSchema,
 });
 
-export const recordTabSchema = z.object({
-  kind: z.literal("record"),
+export const recordTabSchema = g.object({
+  kind: g.literal("record"),
   title,
-  recordKind: z.enum(["ticket", "plan", "document", "artifact"]),
+  recordKind: g.enum(["ticket", "plan", "document", "artifact"]),
   id: nonEmpty,
-  reference: optional(z.string()),
-  version: optional(z.string()),
+  reference: optional(g.string()),
+  version: optional(g.string()),
 });
 
-export const terminalTabSchema = z.object({
-  kind: z.literal("terminal"),
+export const terminalTabSchema = g.object({
+  kind: g.literal("terminal"),
   title,
   terminalId: nonEmpty,
-  lastTerminalId: optional(z.string().min(1)),
-  folderOverride: optional(z.string()),
-  cwd: optional(z.string()),
-  shellName: optional(z.string()),
-  hiddenFromAgents: optional(z.boolean()),
+  lastTerminalId: optional(g.string().min(1)),
+  folderOverride: optional(g.string()),
+  cwd: optional(g.string()),
+  shellName: optional(g.string()),
+  hiddenFromAgents: optional(g.boolean()),
 });
 
-export const browserTabSchema = z.object({
-  kind: z.literal("browser"),
+export const browserTabSchema = g.object({
+  kind: g.literal("browser"),
   title,
   browserId: nonEmpty,
-  url: z.string(),
+  url: g.string(),
 });
 
-export const finiteNumber = optional(z.number().finite());
+export const finiteNumber = optional(g.number().finite());
 
 /** Parses one persisted entry with `schema`; `null` drops it. */
 export function parsePersistedTab<T>(
-  schema: z.ZodType<T>,
+  schema: GuardLike<T>,
   raw: unknown,
 ): T | null {
   const parsed = schema.safeParse(raw);

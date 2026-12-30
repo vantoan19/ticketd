@@ -1,7 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { Ticket } from "@/lib/api/client";
-import { listenForPullRequestObservations } from "@/lib/api/github-pull-requests";
-import { readTicketPullRequestAttention } from "@/lib/api/github-pull-request-attention";
+import {
+  listenForPullRequestObservations,
+  readTicketPullRequestAttention,
+} from "@/lib/api/github-pull-request-attention";
 import { read, skip, useRead, useVisible } from "@/lib/workspace-reads";
 
 export type PullRequestAttention = {
@@ -11,6 +19,50 @@ export type PullRequestAttention = {
 };
 
 const empty: ReadonlyMap<string, PullRequestAttention> = new Map();
+
+let accountCheckEpoch = 0;
+type EpochSubscriber = { notify: () => void; active: boolean };
+const epochSubscribers = new Set<EpochSubscriber>();
+
+function handleAccountRecheck() {
+  accountCheckEpoch += 1;
+  for (const subscriber of epochSubscribers) {
+    if (subscriber.active) subscriber.notify();
+  }
+}
+
+function handleVisibilityChange() {
+  if (document.visibilityState === "visible") {
+    handleAccountRecheck();
+  }
+}
+
+function addAccountRecheckListener(subscriber: EpochSubscriber): () => void {
+  if (epochSubscribers.size === 0 && typeof window !== "undefined") {
+    window.addEventListener("focus", handleAccountRecheck);
+    window.addEventListener(
+      "ticketd:recheck-pull-requests",
+      handleAccountRecheck,
+    );
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+  }
+  epochSubscribers.add(subscriber);
+  return () => {
+    epochSubscribers.delete(subscriber);
+    if (epochSubscribers.size === 0 && typeof window !== "undefined") {
+      window.removeEventListener("focus", handleAccountRecheck);
+      window.removeEventListener(
+        "ticketd:recheck-pull-requests",
+        handleAccountRecheck,
+      );
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    }
+  };
+}
+
+function readAccountCheckEpoch() {
+  return accountCheckEpoch;
+}
 
 /** `check` is the account check it was read after: an earlier one's flags are not reused. */
 const attentionRead = read({
@@ -45,12 +97,15 @@ export function usePullRequestAttention(
     [tickets],
   );
   const active = visible && scope !== "[]";
-  const [accountCheck, setAccountCheck] = useState({ active, version: 0 });
-  const accountVersion = accountCheck.version;
-  // A hidden view cannot carry its previous account check into the next render.
-  if (accountCheck.active !== active) {
-    setAccountCheck({ active, version: accountVersion + 1 });
-  }
+  const subscribeEpoch = useCallback(
+    (notify: () => void) => addAccountRecheckListener({ notify, active }),
+    [active],
+  );
+  const accountVersion = useSyncExternalStore(
+    subscribeEpoch,
+    readAccountCheckEpoch,
+    readAccountCheckEpoch,
+  );
   const { value: rows, retry } = useRead(
     attentionRead,
     active ? { scope, check: accountVersion } : skip,
@@ -71,21 +126,9 @@ export function usePullRequestAttention(
         else unlisten = unsubscribe;
       })
       .catch(() => {});
-    const recheckAccount = () =>
-      setAccountCheck((current) => ({
-        ...current,
-        version: current.version + 1,
-      }));
-    window.addEventListener("focus", recheckAccount);
-    window.addEventListener("ticketd:recheck-pull-requests", recheckAccount);
     return () => {
       stopped = true;
       unlisten?.();
-      window.removeEventListener("focus", recheckAccount);
-      window.removeEventListener(
-        "ticketd:recheck-pull-requests",
-        recheckAccount,
-      );
     };
   }, [active, retry]);
 

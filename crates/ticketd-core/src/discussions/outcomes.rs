@@ -2,10 +2,15 @@
 //! as its destination and keyed by the action ID, so it is also the receipt of the write:
 //! it outlives request bookkeeping and travels with the discussion.
 
+use std::collections::{HashMap, HashSet};
+
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
-use super::{Discussion, DiscussionSourceKind, ensure_writable, find, get};
+use super::{
+    COLUMNS, Discussion, DiscussionEntry, DiscussionSourceKind, ENTRY_COLUMNS, LazySourceView,
+    discussion_row, ensure_writable, entry_row, find, lazy_view, load_text_source,
+};
 use crate::format::{ChangeToken::Moves, Storage, Table, add_column_if_missing, named::Migration};
 use crate::{Error, Ticket, TicketPatch, Workspace, read_scope};
 
@@ -254,6 +259,26 @@ pub(super) fn of_discussion(
     outcomes_where(conn, "o.discussion_id = ?1", discussion_id)
 }
 
+pub(super) fn of_discussions(
+    conn: &Connection,
+    ids_json: &str,
+) -> Result<HashMap<String, Vec<DiscussionOutcome>>, Error> {
+    let mut statement = conn.prepare_cached(&format!(
+        "{} WHERE o.discussion_id IN (SELECT value FROM json_each(?1)) ORDER BY o.discussion_id, o.created_at, o.id",
+        select()
+    ))?;
+    let mut grouped: HashMap<String, Vec<DiscussionOutcome>> = HashMap::new();
+    let mut rows = statement.query([ids_json])?;
+    while let Some(row) = rows.next()? {
+        let outcome = outcome_row(row)?;
+        grouped
+            .entry(outcome.discussion_id.clone())
+            .or_default()
+            .push(outcome);
+    }
+    Ok(grouped)
+}
+
 fn by_action(conn: &Connection, action_id: &str) -> Result<Option<DiscussionOutcome>, Error> {
     Ok(conn
         .query_row(
@@ -395,65 +420,287 @@ impl Workspace {
         &self,
         reference: &str,
     ) -> Result<Vec<TicketDiscussionOrigin>, Error> {
-        let ticket = self.show_ticket(reference)?;
         read_scope::run(&self.connection, |conn| {
-            outcomes_where(conn, "o.kind = 'ticket' AND o.target_id = ?1", &ticket.id)?
-                .into_iter()
-                .filter_map(|outcome| match get(conn, &outcome.discussion_id) {
+            let ticket_id = crate::relationships::id(conn, reference)?;
+            let outcomes =
+                outcomes_where(conn, "o.kind = 'ticket' AND o.target_id = ?1", &ticket_id)?;
+            if outcomes.is_empty() {
+                return Ok(Vec::new());
+            }
+
+            let mut unique_ids: Vec<&str> = Vec::with_capacity(outcomes.len());
+            let mut id_counts: HashMap<&str, usize> = HashMap::with_capacity(outcomes.len());
+            for outcome in &outcomes {
+                let count = id_counts.entry(outcome.discussion_id.as_str()).or_insert(0);
+                if *count == 0 {
+                    unique_ids.push(outcome.discussion_id.as_str());
+                }
+                *count += 1;
+            }
+            let ids_json = serde_json::to_string(&unique_ids)?;
+
+            // 1. Batch-load candidate discussions.
+            let mut raw_discussions: HashMap<String, Discussion> = {
+                let mut stmt = conn.prepare_cached(&format!(
+                    "SELECT {COLUMNS} FROM discussions d
+                     WHERE d.id IN (SELECT value FROM json_each(?1))"
+                ))?;
+                let mut map = HashMap::with_capacity(unique_ids.len());
+                let mut rows = stmt.query([&ids_json])?;
+                while let Some(row) = rows.next()? {
+                    let discussion = discussion_row(row)?;
+                    map.insert(discussion.id.clone(), discussion);
+                }
+                map
+            };
+
+            // 2. Batch-load first discussion_entries via window function.
+            let mut first_entries: HashMap<String, DiscussionEntry> = {
+                let mut stmt = conn.prepare_cached(&format!(
+                    "SELECT {ENTRY_COLUMNS}
+                       FROM (
+                           SELECT {ENTRY_COLUMNS},
+                                  ROW_NUMBER() OVER (
+                                      PARTITION BY discussion_id ORDER BY created_at, id
+                                  ) AS rn
+                             FROM discussion_entries
+                            WHERE discussion_id IN (SELECT value FROM json_each(?1))
+                       )
+                      WHERE rn = 1"
+                ))?;
+                let mut map = HashMap::with_capacity(unique_ids.len());
+                let mut rows = stmt.query([&ids_json])?;
+                while let Some(row) = rows.next()? {
+                    let entry = entry_row(row)?;
+                    map.insert(entry.discussion_id.clone(), entry);
+                }
+                map
+            };
+
+            // 3. Batch-load outcomes for all candidate discussions.
+            let mut all_outcomes = of_discussions(conn, &ids_json)?;
+
+            let needs_anchors = raw_discussions.values().any(|discussion| {
+                matches!(
+                    discussion.source.kind,
+                    DiscussionSourceKind::Attachment | DiscussionSourceKind::Artifact
+                )
+            });
+            let mut file_anchors: HashMap<String, (String, String)> = if needs_anchors {
+                let mut stmt = conn.prepare_cached(
+                    "SELECT discussion_id, pinned, original
+                       FROM discussion_file_anchors
+                      WHERE discussion_id IN (SELECT value FROM json_each(?1))",
+                )?;
+                let mut map = HashMap::new();
+                let mut rows = stmt.query([&ids_json])?;
+                while let Some(row) = rows.next()? {
+                    map.insert(row.get(0)?, (row.get(1)?, row.get(2)?));
+                }
+                map
+            } else {
+                HashMap::new()
+            };
+
+            let mut source_views: HashMap<(&'static str, String), Option<LazySourceView>> =
+                HashMap::new();
+            let mut completed: HashMap<String, Option<Discussion>> =
+                HashMap::with_capacity(unique_ids.len());
+            let mut doc_ids: HashSet<String> = HashSet::new();
+            let mut ticket_ids: HashSet<String> = HashSet::new();
+            let mut plan_ids: HashSet<String> = HashSet::new();
+            let mut artifact_ids: HashSet<String> = HashSet::new();
+
+            for &disc_id in &unique_ids {
+                let Some(mut discussion) = raw_discussions.remove(disc_id) else {
+                    return Err(Error::DiscussionNotFound(disc_id.to_owned()));
+                };
+                let source_key = (
+                    discussion.source.kind.as_str(),
+                    discussion.source.id.clone(),
+                );
+                if !source_views.contains_key(&source_key) {
                     // Sync can bring the ticket before the record it was discussed on;
                     // the link shows once that record is here.
-                    Err(
-                        Error::DocumentNotFound(_) | Error::NotFound(_) | Error::PlanNotFound(_),
-                    ) => None,
-                    found => Some(found.map(|discussion| (outcome, discussion))),
-                })
-                .map(|found| {
-                    let (outcome, discussion) = found?;
-                    let source_title = match discussion.source.kind {
-                        DiscussionSourceKind::Document => conn.query_row(
-                            &format!(
-                                "SELECT {} FROM documents d WHERE d.id = ?1",
-                                crate::documents::HEADING
-                            ),
-                            [&discussion.source.id],
-                            |row| row.get(0),
-                        )?,
-                        DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate => conn
-                            .query_row(
-                            "SELECT reference || ' ' || title FROM tickets WHERE id = ?1",
-                            [discussion.source.ticket_id()],
-                            |row| row.get(0),
-                        )?,
-                        // The name that was reviewed, which outlives the File.
-                        DiscussionSourceKind::Attachment => discussion
+                    let loaded = match lazy_view(conn, &discussion.source) {
+                        Err(
+                            Error::DocumentNotFound(_)
+                            | Error::NotFound(_)
+                            | Error::PlanNotFound(_),
+                        ) => None,
+                        other => Some(other?),
+                    };
+                    source_views.insert(source_key.clone(), loaded);
+                }
+                let Some(view) = source_views.get_mut(&source_key).and_then(Option::as_mut) else {
+                    completed.insert(disc_id.to_owned(), None);
+                    continue;
+                };
+                match view {
+                    LazySourceView::Text(cached) => {
+                        if let Some(anchor) = &discussion.anchor {
+                            let text = match cached {
+                                Some(text) => text,
+                                None => cached.insert(load_text_source(conn, &discussion.source)?),
+                            };
+                            discussion.anchor_state = text.locate(anchor);
+                        }
+                    }
+                    LazySourceView::File(file) => {
+                        let stored = file_anchors.remove(&discussion.id);
+                        file.complete_with_anchor(conn, &mut discussion, stored)?;
+                    }
+                    LazySourceView::Artifact(artifact) => {
+                        let stored = file_anchors.remove(&discussion.id);
+                        artifact.complete_with_anchor(conn, &mut discussion, stored)?;
+                    }
+                    LazySourceView::Plan => {}
+                }
+                discussion.first_entry = first_entries.remove(&discussion.id);
+                discussion.outcomes = all_outcomes.remove(&discussion.id).unwrap_or_default();
+
+                match discussion.source.kind {
+                    DiscussionSourceKind::Document => {
+                        doc_ids.insert(discussion.source.id.clone());
+                    }
+                    DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate => {
+                        if let Some(tid) = discussion.source.ticket_id() {
+                            ticket_ids.insert(tid.to_owned());
+                        }
+                    }
+                    DiscussionSourceKind::Plan => {
+                        plan_ids.insert(discussion.source.id.clone());
+                    }
+                    DiscussionSourceKind::Artifact => {
+                        artifact_ids.insert(discussion.source.id.clone());
+                    }
+                    DiscussionSourceKind::Attachment => {}
+                }
+                completed.insert(disc_id.to_owned(), Some(discussion));
+            }
+
+            let doc_titles: HashMap<String, String> = if doc_ids.is_empty() {
+                HashMap::new()
+            } else {
+                let json = serde_json::to_string(&doc_ids.iter().collect::<Vec<_>>())?;
+                let mut stmt = conn.prepare_cached(&format!(
+                    "SELECT d.id, {} FROM documents d WHERE d.id IN (SELECT value FROM json_each(?1))",
+                    crate::documents::HEADING
+                ))?;
+                stmt.query_map([&json], |row| Ok((row.get(0)?, row.get(1)?)))?
+                    .collect::<Result<_, _>>()?
+            };
+
+            let ticket_meta: HashMap<String, (String, String)> = if ticket_ids.is_empty() {
+                HashMap::new()
+            } else {
+                let json = serde_json::to_string(&ticket_ids.iter().collect::<Vec<_>>())?;
+                let mut stmt = conn.prepare_cached(
+                    "SELECT id, reference, reference || ' ' || title
+                       FROM tickets
+                      WHERE id IN (SELECT value FROM json_each(?1))",
+                )?;
+                stmt.query_map([&json], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?
+                    .collect::<Result<_, _>>()?
+            };
+
+            let plan_titles: HashMap<String, String> = if plan_ids.is_empty() {
+                HashMap::new()
+            } else {
+                let json = serde_json::to_string(&plan_ids.iter().collect::<Vec<_>>())?;
+                let mut stmt = conn.prepare_cached(
+                    "SELECT id, name FROM plans WHERE id IN (SELECT value FROM json_each(?1))",
+                )?;
+                stmt.query_map([&json], |row| Ok((row.get(0)?, row.get(1)?)))?
+                    .collect::<Result<_, _>>()?
+            };
+
+            let artifact_titles: HashMap<String, String> = if artifact_ids.is_empty() {
+                HashMap::new()
+            } else {
+                let json = serde_json::to_string(&artifact_ids.iter().collect::<Vec<_>>())?;
+                let mut stmt = conn.prepare_cached(
+                    "SELECT id, title FROM artifacts WHERE id IN (SELECT value FROM json_each(?1))",
+                )?;
+                stmt.query_map([&json], |row| Ok((row.get(0)?, row.get(1)?)))?
+                    .collect::<Result<_, _>>()?
+            };
+
+            let mut remaining: HashMap<String, usize> = id_counts
+                .into_iter()
+                .map(|(k, v)| (k.to_owned(), v))
+                .collect();
+            let mut origins = Vec::with_capacity(outcomes.len());
+            for outcome in outcomes {
+                let left = remaining
+                    .get_mut(&outcome.discussion_id)
+                    .map(|count| {
+                        *count = count.saturating_sub(1);
+                        *count
+                    })
+                    .unwrap_or(0);
+                let discussion = if left == 0 {
+                    completed.remove(&outcome.discussion_id).flatten()
+                } else {
+                    completed
+                        .get(&outcome.discussion_id)
+                        .and_then(Option::as_ref)
+                        .cloned()
+                };
+                let Some(discussion) = discussion else {
+                    continue;
+                };
+                let (source_title, source_ticket_reference) = match discussion.source.kind {
+                    DiscussionSourceKind::Document => {
+                        let title = doc_titles
+                            .get(&discussion.source.id)
+                            .cloned()
+                            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+                        (title, None)
+                    }
+                    DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate => {
+                        let (reference, title) = discussion
+                            .source
+                            .ticket_id()
+                            .and_then(|tid| ticket_meta.get(tid))
+                            .cloned()
+                            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+                        (title, Some(reference))
+                    }
+                    // The name that was reviewed, which outlives the File.
+                    DiscussionSourceKind::Attachment => (
+                        discussion
                             .file
                             .as_ref()
                             .map(|file| file.pinned.filename.clone())
                             .unwrap_or_default(),
-                        DiscussionSourceKind::Plan => {
-                            crate::plans::get(conn, &discussion.source.id)?.name
-                        }
-                        // The reviewed File's name while the Artifact is not here.
-                        DiscussionSourceKind::Artifact => conn
-                            .query_row(
-                                "SELECT title FROM artifacts WHERE id = ?1",
-                                [&discussion.source.id],
-                                |row| row.get(0),
-                            )
-                            .optional()?
+                        None,
+                    ),
+                    DiscussionSourceKind::Plan => {
+                        let title = plan_titles
+                            .get(&discussion.source.id)
+                            .cloned()
+                            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+                        (title, None)
+                    }
+                    // The reviewed File's name while the Artifact is not here.
+                    DiscussionSourceKind::Artifact => {
+                        let title = artifact_titles
+                            .get(&discussion.source.id)
+                            .cloned()
                             .or_else(|| discussion.file.as_ref().map(|f| f.pinned.filename.clone()))
-                            .unwrap_or_default(),
-                    };
-                    let source_ticket_reference =
-                        self.discussion_ticket_reference(&discussion.source)?;
-                    Ok(TicketDiscussionOrigin {
-                        source_ticket_reference,
-                        outcome,
-                        discussion,
-                        source_title,
-                    })
-                })
-                .collect()
+                            .unwrap_or_default();
+                        (title, None)
+                    }
+                };
+                origins.push(TicketDiscussionOrigin {
+                    source_ticket_reference,
+                    outcome,
+                    discussion,
+                    source_title,
+                });
+            }
+            Ok(origins)
         })
     }
 }

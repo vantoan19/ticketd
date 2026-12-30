@@ -20,8 +20,8 @@ use ticketd_core::{
     },
     sync::{
         AttachmentAvailability, AttachmentDownload, MAX_FILE_BYTES, S3Binding, SetupOptions,
-        SyncChoice, SyncConflict, SyncConnection, SyncDevice, SyncItem, SyncNotice, SyncProvider,
-        SyncRecovery, SyncResolution, SyncSettings, SyncStatus, SyncUploadProgress,
+        SyncChoice, SyncConflict, SyncDevice, SyncItem, SyncNotice, SyncProvider, SyncRecovery,
+        SyncResolution, SyncSettings, SyncStatus, SyncUploadProgress,
         remote::{RemoteError, RemoteKey, RemoteKind, RemoteRevision, RemoteStorage},
     },
 };
@@ -38,7 +38,7 @@ pub struct SyncHost {
     pub started: Instant,
 }
 
-fn transport() -> &'static GoogleTransport {
+pub(crate) fn shared_google_transport() -> &'static GoogleTransport {
     static TRANSPORT: OnceLock<GoogleTransport> = OnceLock::new();
     TRANSPORT.get_or_init(GoogleTransport::default)
 }
@@ -57,7 +57,7 @@ fn drive(connection_id: &str) -> Arc<DriveRemote<'static>> {
     let remote = Arc::new(DriveRemote::new(
         connection_id,
         &PlatformCredentialStore,
-        transport(),
+        shared_google_transport(),
     ));
     *kept = Some((connection_id.to_owned(), Arc::clone(&remote)));
     remote
@@ -226,51 +226,152 @@ fn label(record: &SyncRecord) -> String {
         .unwrap_or_default()
 }
 
-/// A value that is another record's GUID reads as that record's label.
-fn named(workspace: &Workspace, value: &str) -> String {
-    let guid = value.len() == 36
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
-    if guid {
-        for kind in SyncKind::ALL {
-            if let Ok(record) = workspace.export_sync_record(kind, value) {
-                return label(&record);
-            }
+/// Per-call memoization of sync record display lookups so conflict lists, conflict
+/// details, and local version lists do not repeat `export_sync_record` queries for
+/// the same GUIDs.
+struct SyncNameCache<'a> {
+    workspace: &'a Workspace,
+    project_statuses: std::collections::HashMap<String, Option<String>>,
+    named_records: std::collections::HashMap<String, String>,
+    ticket_fields: std::collections::HashMap<String, String>,
+    field_options: std::collections::HashMap<String, Option<String>>,
+}
+
+fn hinted_sync_kind(field: &str) -> Option<SyncKind> {
+    let field = field.rsplit_once(':').map_or(field, |(_, name)| name);
+    match field {
+        "project" => Some(SyncKind::Project),
+        "parent" | "duplicate_of" | "blocked_by" | "blocks" | "related" | "discovered"
+        | "ticket_id" | "tickets" => Some(SyncKind::Ticket),
+        "plan" => Some(SyncKind::Plan),
+        "document" | "documents" | "spec" => Some(SyncKind::Document),
+        "status"
+        | "project_status"
+        | "from_status_id"
+        | "to_status_id"
+        | "duplicate_restore_project_status" => Some(SyncKind::ProjectStatus),
+        "assigned_agent" | "agent" => Some(SyncKind::AutomationAgent),
+        "board" => Some(SyncKind::Board),
+        "field" => Some(SyncKind::TicketField),
+        _ => None,
+    }
+}
+
+impl<'a> SyncNameCache<'a> {
+    fn new(workspace: &'a Workspace) -> Self {
+        Self {
+            workspace,
+            project_statuses: std::collections::HashMap::new(),
+            named_records: std::collections::HashMap::new(),
+            ticket_fields: std::collections::HashMap::new(),
+            field_options: std::collections::HashMap::new(),
         }
     }
-    value.to_owned()
-}
 
-fn display(workspace: &Workspace, value: Option<&SyncValue>) -> String {
-    match value {
-        None => String::new(),
-        Some(SyncValue::Text(text)) => named(workspace, text),
-        Some(SyncValue::Flag(flag)) => if *flag { "Yes" } else { "No" }.into(),
-        Some(SyncValue::Number(number)) => number.clone(),
-        Some(SyncValue::Set(members)) => members
-            .iter()
-            .map(|member| named(workspace, member))
-            .collect::<Vec<_>>()
-            .join(", "),
+    /// A value that is another record's GUID reads as that record's label.
+    fn named(&mut self, value: &str, hint: Option<SyncKind>) -> String {
+        let guid = value.len() == 36
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
+        if !guid {
+            return value.to_owned();
+        }
+        if let Some(cached) = self.named_records.get(value) {
+            return cached.clone();
+        }
+        let mut resolved = None;
+        if let Some(kind) = hint
+            && let Ok(record) = self.workspace.export_sync_record(kind, value)
+        {
+            resolved = Some(label(&record));
+        }
+        let resolved = resolved.unwrap_or_else(|| {
+            for kind in SyncKind::ALL {
+                if Some(kind) == hint {
+                    continue;
+                }
+                if let Ok(record) = self.workspace.export_sync_record(kind, value) {
+                    return label(&record);
+                }
+            }
+            value.to_owned()
+        });
+        self.named_records
+            .insert(value.to_owned(), resolved.clone());
+        resolved
     }
-}
 
-/// A status with a Project's status reads as that status's name, or as its kind while
-/// the status has not arrived.
-fn status_name(workspace: &Workspace, values: &std::collections::BTreeSet<String>) -> String {
-    let part = |prefix: &str| values.iter().find_map(|value| value.strip_prefix(prefix));
-    part("Project status ")
-        .and_then(|id| project_status_name(workspace, id))
-        .or_else(|| part("Status ").map(str::to_owned))
-        .unwrap_or_default()
-}
+    fn display(&mut self, field: &str, value: Option<&SyncValue>) -> String {
+        let hint = hinted_sync_kind(field);
+        match value {
+            None => String::new(),
+            Some(SyncValue::Text(text)) => self.named(text, hint),
+            Some(SyncValue::Flag(flag)) => if *flag { "Yes" } else { "No" }.into(),
+            Some(SyncValue::Number(number)) => number.clone(),
+            Some(SyncValue::Set(members)) => members
+                .iter()
+                .map(|member| self.named(member, hint))
+                .collect::<Vec<_>>()
+                .join(", "),
+        }
+    }
 
-fn project_status_name(workspace: &Workspace, id: &str) -> Option<String> {
-    let record = workspace
-        .export_sync_record(SyncKind::ProjectStatus, id)
-        .ok()?;
-    Some(text(&record, "name"))
+    /// A status with a Project's status reads as that status's name, or as its kind while
+    /// the status has not arrived.
+    fn status_name(&mut self, values: &std::collections::BTreeSet<String>) -> String {
+        let part = |prefix: &str| values.iter().find_map(|value| value.strip_prefix(prefix));
+        part("Project status ")
+            .and_then(|id| self.project_status_name(id))
+            .or_else(|| part("Status ").map(str::to_owned))
+            .unwrap_or_default()
+    }
+
+    fn project_status_name(&mut self, id: &str) -> Option<String> {
+        if let Some(cached) = self.project_statuses.get(id) {
+            return cached.clone();
+        }
+        let name = self
+            .workspace
+            .export_sync_record(SyncKind::ProjectStatus, id)
+            .ok()
+            .map(|record| text(&record, "name"));
+        self.project_statuses.insert(id.to_owned(), name.clone());
+        name
+    }
+
+    fn ticket_field_name(&mut self, id: &str) -> String {
+        if let Some(cached) = self.ticket_fields.get(id) {
+            return cached.clone();
+        }
+        let name = self
+            .workspace
+            .export_sync_record(SyncKind::TicketField, id)
+            .ok()
+            .and_then(|record| match record.fields.get("name") {
+                Some(SyncValue::Text(name)) => Some(name.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| "Field".into());
+        self.ticket_fields.insert(id.to_owned(), name.clone());
+        name
+    }
+
+    fn field_option_name(&mut self, id: &str) -> Option<String> {
+        if let Some(cached) = self.field_options.get(id) {
+            return cached.clone();
+        }
+        let name = self
+            .workspace
+            .export_sync_record(SyncKind::TicketFieldOption, id)
+            .ok()
+            .and_then(|record| match record.fields.get("name") {
+                Some(SyncValue::Text(name)) => Some(name.clone()),
+                _ => None,
+            });
+        self.field_options.insert(id.to_owned(), name.clone());
+        name
+    }
 }
 
 fn tag_icon_display(value: &SyncValue) -> (String, Option<String>) {
@@ -427,17 +528,21 @@ fn section(record: &SyncRecord, field: &str) -> Option<Section> {
 }
 
 fn tag_group_labels(
-    workspace: &Workspace,
+    names: &mut SyncNameCache<'_>,
     fields: &[ticketd_core::sync::SyncConflictField],
+    vocabulary: &mut Option<ticketd_core::TicketTagVocabulary>,
 ) -> Result<std::collections::BTreeMap<String, String>, Error> {
-    let mut labels = ticket_field_labels(workspace, fields);
+    let mut labels = ticket_field_labels(names, fields);
     if !fields
         .iter()
         .any(|field| field.ticket_tag_group_id().is_some())
     {
         return Ok(labels);
     }
-    let vocabulary = workspace.ticket_tag_vocabulary()?;
+    let vocabulary = match vocabulary {
+        Some(vocabulary) => vocabulary,
+        None => vocabulary.insert(names.workspace.ticket_tag_vocabulary()?),
+    };
     labels.extend(fields.iter().filter_map(|field| {
         let group_id = field.ticket_tag_group_id()?;
         let name = vocabulary
@@ -452,47 +557,36 @@ fn tag_group_labels(
 
 /// A field's value is reviewed under the field's name, not its ID.
 fn ticket_field_labels(
-    workspace: &Workspace,
+    names: &mut SyncNameCache<'_>,
     fields: &[ticketd_core::sync::SyncConflictField],
 ) -> std::collections::BTreeMap<String, String> {
     fields
         .iter()
         .filter_map(|field| {
             let id = field.field.strip_prefix("field_")?;
-            let name = workspace
-                .export_sync_record(SyncKind::TicketField, id)
-                .ok()
-                .and_then(|record| match record.fields.get("name") {
-                    Some(SyncValue::Text(name)) => Some(name.clone()),
-                    _ => None,
-                })
-                .unwrap_or_else(|| "Field".into());
+            let name = names.ticket_field_name(id);
             Some((field.field.clone(), name))
         })
         .collect()
 }
 
 /// A choice field's value is reviewed by its options' names; `None` for another value.
-fn option_names(workspace: &Workspace, field: &str, value: Option<&SyncValue>) -> Option<String> {
+fn option_names(
+    names: &mut SyncNameCache<'_>,
+    field: &str,
+    value: Option<&SyncValue>,
+) -> Option<String> {
     field.strip_prefix("field_")?;
     let members: Vec<&String> = match value? {
         SyncValue::Text(member) => vec![member],
         SyncValue::Set(members) => members.iter().collect(),
         _ => return None,
     };
-    let names: Vec<_> = members
+    let resolved: Vec<_> = members
         .into_iter()
-        .filter_map(|id| {
-            let record = workspace
-                .export_sync_record(SyncKind::TicketFieldOption, id)
-                .ok()?;
-            match record.fields.get("name") {
-                Some(SyncValue::Text(name)) => Some(name.clone()),
-                _ => None,
-            }
-        })
+        .filter_map(|id| names.field_option_name(id))
         .collect();
-    (!names.is_empty()).then(|| names.join(", "))
+    (!resolved.is_empty()).then(|| resolved.join(", "))
 }
 
 fn conflict_title(
@@ -510,16 +604,29 @@ fn conflict_title(
 }
 
 fn conflicts(workspace: &Workspace) -> Result<Vec<ConflictSummary>, Error> {
+    let mut vocabulary = None;
+    let mut names = SyncNameCache::new(workspace);
     workspace
         .sync_conflicts()?
         .into_iter()
         .map(|conflict| {
-            let record = workspace.export_sync_record(conflict.kind, &conflict.id)?;
+            let needs_record = conflict.kind == SyncKind::Document
+                || conflict
+                    .fields
+                    .iter()
+                    .any(|field| field.field.contains(':'));
+            let record = needs_record
+                .then(|| workspace.export_sync_record(conflict.kind, &conflict.id))
+                .transpose()?;
             // The list names what changed: a section is named by its kind, once.
             let mut fields: Vec<String> = Vec::new();
-            let field_labels = tag_group_labels(workspace, &conflict.fields)?;
+            let field_labels = tag_group_labels(&mut names, &conflict.fields, &mut vocabulary)?;
             for field in conflict.fields {
-                let name = match section(&record, &field.field).map(|section| section.kind) {
+                let kind = record
+                    .as_ref()
+                    .and_then(|record| section(record, &field.field))
+                    .map(|section| section.kind);
+                let name = match kind {
                     Some(SyncPartKind::Activity) => "activity".to_owned(),
                     Some(SyncPartKind::Evidence) => "implementation_evidence".to_owned(),
                     Some(SyncPartKind::PlanEvent) => "plan_event".to_owned(),
@@ -536,11 +643,15 @@ fn conflicts(workspace: &Workspace) -> Result<Vec<ConflictSummary>, Error> {
                     fields.push(name);
                 }
             }
+            let title = match record.as_ref() {
+                Some(record) => conflict_title(workspace, record, conflict.title)?,
+                None => conflict.title,
+            };
             Ok(ConflictSummary {
                 kind: conflict.kind,
                 id: conflict.id,
                 reference: conflict.reference,
-                title: conflict_title(workspace, &record, conflict.title)?,
+                title,
                 fields,
                 field_labels,
                 detected_at: conflict.detected_at,
@@ -566,7 +677,9 @@ fn conflict(
         fields,
     } = workspace.sync_conflict(kind, id)?;
     let record = workspace.export_sync_record(kind, &id)?;
-    let labels = tag_group_labels(workspace, &fields)?;
+    let mut vocabulary = None;
+    let mut names = SyncNameCache::new(workspace);
+    let labels = tag_group_labels(&mut names, &fields, &mut vocabulary)?;
     Ok(Conflict {
         kind,
         id,
@@ -579,15 +692,15 @@ fn conflict(
             .into_iter()
             .map(|field| {
                 let label = labels.get(&field.field);
-                let display = |value: Option<&SyncValue>| {
+                let mut display = |value: Option<&SyncValue>| {
                     if let Some(value) = value
                         && kind == SyncKind::TicketTagAppearance
                         && field.field == "icon"
                     {
                         return tag_icon_display(value);
                     }
-                    if let Some(names) = option_names(workspace, &field.field, value) {
-                        return (names, None);
+                    if let Some(option_text) = option_names(&mut names, &field.field, value) {
+                        return (option_text, None);
                     }
                     let text = match (label, value) {
                         (Some(group), None) => format!("No {}", group.to_lowercase()),
@@ -622,9 +735,9 @@ fn conflict(
                             ) if mode == "replace" => "Replace Workspace".into(),
                             (SyncKind::Document, "instruction_mode", None) => "Add to Workspace".into(),
                             (SyncKind::Ticket, "status", Some(SyncValue::Set(values))) => {
-                                status_name(workspace, values)
+                                names.status_name(values)
                             }
-                            _ => display(workspace, value),
+                            _ => names.display(&field.field, value),
                         },
                     };
                     (text, None)
@@ -860,13 +973,6 @@ impl Content {
         self.status == other.status && self.project_status == other.project_status
     }
 
-    fn fields(self) -> Vec<(&'static str, String)> {
-        let mut fields = vec![("title", self.title)];
-        fields.extend(self.status.map(|status| ("status", status)));
-        fields.push(("body", self.body));
-        fields
-    }
-
     fn saved(version: Version, defaults: &Defaults) -> Self {
         Self {
             title: version.title.unwrap_or_default(),
@@ -877,41 +983,192 @@ impl Content {
         .shown(defaults)
     }
 
+    fn needs_status_names(&self, current: &Self) -> bool {
+        self.status.is_some()
+            && current.status.is_some()
+            && !self.same_status(current)
+            && (self.project_status.is_some() || current.project_status.is_some())
+    }
+
     /// The fields whose value is not the one `current` has, with both values.
-    fn differences(self, current: Self, workspace: &Workspace) -> Vec<VersionField> {
-        let same_status = self.same_status(&current);
-        let name = |content: &Self| {
-            content
-                .project_status
-                .as_deref()
-                .and_then(|id| project_status_name(workspace, id))
-        };
-        let names = (name(&self), name(&current));
-        self.fields()
-            .into_iter()
-            .zip(current.fields())
-            .filter(|(earlier, current)| {
-                if earlier.0 == "status" {
-                    !same_status
-                } else {
-                    earlier.1 != current.1
-                }
-            })
-            .map(|((field, mut value), (_, mut current))| {
-                if field == "status" {
-                    value = names.0.clone().unwrap_or(value);
-                    current = names.1.clone().unwrap_or(current);
-                }
-                VersionField {
-                    field,
-                    value,
-                    current,
-                }
-            })
-            .collect()
+    fn differences(self, current: &Self, names: &mut SyncNameCache<'_>) -> Vec<VersionField> {
+        self.differences_with(current, |id| names.project_status_name(id))
+    }
+
+    fn differences_with(
+        self,
+        current: &Self,
+        mut resolve_status: impl FnMut(&str) -> Option<String>,
+    ) -> Vec<VersionField> {
+        let same_status = self.same_status(current);
+        let mut fields = Vec::new();
+        if self.title != current.title {
+            fields.push(VersionField {
+                field: "title",
+                value: self.title,
+                current: current.title.clone(),
+            });
+        }
+        if let (Some(earlier_status), Some(current_status)) = (self.status, current.status.as_ref())
+            && !same_status
+        {
+            let earlier_name = self.project_status.as_deref().and_then(&mut resolve_status);
+            let current_name = current.project_status.as_deref().and_then(resolve_status);
+            fields.push(VersionField {
+                field: "status",
+                value: earlier_name.unwrap_or(earlier_status),
+                current: current_name.unwrap_or_else(|| current_status.clone()),
+            });
+        }
+        if self.body != current.body {
+            fields.push(VersionField {
+                field: "body",
+                value: self.body,
+                current: current.body.clone(),
+            });
+        }
+        fields
     }
 }
 
+struct RemoteTarget<'a> {
+    kind: RecordKind,
+    id: &'a str,
+    storage: &'a str,
+}
+
+fn remote_versions(
+    bound: &Binding,
+    target: RemoteTarget<'_>,
+    defaults: &Defaults,
+    current: &Content,
+    kept: Vec<Content>,
+) -> Outcome<Vec<VersionEntry>> {
+    let mut revisions = match bound
+        .remote
+        .revisions(&bound.folder, &remote_key(target.kind, target.id))
+    {
+        Ok(revisions) => revisions,
+        // Never uploaded: the storage has no versions of it.
+        Err(RemoteError::NotFound) => return Ok(Vec::new()),
+        Err(error) => {
+            return rejected(&format!(
+                "Could not load versions from {}: {error}",
+                target.storage
+            ));
+        }
+    };
+    // The storage lists oldest first. Its newest version is left out only when
+    // it is what this desktop holds now: a file changed elsewhere and not
+    // yet downloaded here is a version to compare and restore like the rest.
+    // ponytail: only the newest revision is read; an older one that equals
+    // the current content is listed and shows as unchanged when selected.
+    revisions.reverse();
+    if let Some(newest) = revisions.first()
+        && !newest.version.is_empty()
+        && newest.version.len() <= 1024
+    {
+        let held = stored_content(
+            bound,
+            target.kind,
+            target.id,
+            target.storage,
+            newest,
+            defaults,
+        )
+        .is_ok_and(|content| content == *current);
+        if held {
+            revisions.remove(0);
+        }
+    }
+    // A version this desktop holds is also what the storage got when it uploaded
+    // it: that revision is the same version, so it is listed once, as this desktop's.
+    let revisions = unheld(
+        bound,
+        target.kind,
+        target.id,
+        target.storage,
+        revisions,
+        kept,
+        defaults,
+    );
+    // ponytail: who wrote a revision and what it changed would cost a download
+    // each; fetch them if the Drive list needs more than times.
+    Ok(revisions
+        .into_iter()
+        .map(|revision| VersionEntry {
+            id: revision.version,
+            timestamp: revision.modified,
+            device: None,
+            changed: Vec::new(),
+            oldest: false,
+        })
+        .collect())
+}
+
+fn local_versions(
+    workspace: &Workspace,
+    kind: RecordKind,
+    id: &str,
+    record: &SyncRecord,
+    defaults: &Defaults,
+    current: &Content,
+) -> Outcome<Vec<VersionEntry>> {
+    let reference = match kind {
+        RecordKind::Ticket => text(record, "ref"),
+        RecordKind::Document => id.to_owned(),
+    };
+    let saved = workspace.versions_with_content(kind, &reference)?;
+    let mut names = SyncNameCache::new(workspace);
+    // The core says when and by whom each version was replaced. The list shows
+    // when and by whom it came to be, which is what replaced the version before it.
+    let meta: Vec<(String, String, Option<String>)> = saved
+        .iter()
+        .map(|version| {
+            (
+                version.id.to_string(),
+                version.replaced_at.clone(),
+                version.device.clone(),
+            )
+        })
+        .collect();
+    saved
+        .into_iter()
+        .enumerate()
+        .map(|(index, version)| {
+            // A row names what selecting it shows: where the version differs from now.
+            let changed = Content::saved(version, defaults)
+                .differences(current, &mut names)
+                .into_iter()
+                .map(|difference| difference.field.to_owned())
+                .collect();
+            let (id, replaced_at, _) = &meta[index];
+            Ok(match meta.get(index + 1) {
+                Some((_, made_at, made_device)) => VersionEntry {
+                    id: id.clone(),
+                    timestamp: made_at.clone(),
+                    device: made_device.clone(),
+                    changed,
+                    oldest: false,
+                },
+                // The oldest kept version: no earlier change is known, so neither
+                // is the desktop it came from. A Document knows when it was
+                // created; a ticket only when this version ended.
+                None => VersionEntry {
+                    id: id.clone(),
+                    timestamp: Some(text(record, "created_at"))
+                        .filter(|created| !created.is_empty())
+                        .unwrap_or_else(|| replaced_at.clone()),
+                    device: None,
+                    changed,
+                    oldest: true,
+                },
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
 fn versions(
     workspace: &Workspace,
     bound: Option<&Binding>,
@@ -922,97 +1179,22 @@ fn versions(
     // Also what rejects an id that is not a record of this kind.
     let record = workspace.export_sync_record(sync_kind(kind), id)?;
     let defaults = defaults(workspace, &record);
+    let current = Content::of(kind, &record, &defaults);
     if let Some(storage) = source.storage() {
         // Without sync there is simply nothing earlier.
         let Some(bound) = bound else {
             return Ok(Vec::new());
         };
-        let mut revisions = match bound.remote.revisions(&bound.folder, &remote_key(kind, id)) {
-            Ok(revisions) => revisions,
-            // Never uploaded: the storage has no versions of it.
-            Err(RemoteError::NotFound) => return Ok(Vec::new()),
-            Err(error) => {
-                return rejected(&format!("Could not load versions from {storage}: {error}"));
-            }
-        };
-        // The storage lists oldest first. Its newest version is left out only when
-        // it is what this desktop holds now: a file changed elsewhere and not
-        // yet downloaded here is a version to compare and restore like the rest.
-        // ponytail: only the newest revision is read; an older one that equals
-        // the current content is listed and shows as unchanged when selected.
-        revisions.reverse();
-        if let Some(newest) = revisions.first() {
-            let held = version_content(
-                workspace,
-                Some(bound),
-                kind,
-                id,
-                source,
-                &newest.version,
-                &defaults,
-            )
-            .is_ok_and(|content| content == Content::of(kind, &record, &defaults));
-            if held {
-                revisions.remove(0);
-            }
-        }
-        // A version this desktop holds is also what the storage got when it uploaded
-        // it: that revision is the same version, so it is listed once, as this desktop's.
-        let kept = kept_here(workspace, kind, id, &record)?;
-        let revisions = unheld(bound, kind, id, storage, revisions, kept, &defaults);
-        // ponytail: who wrote a revision and what it changed would cost a download
-        // each; fetch them if the Drive list needs more than times.
-        return Ok(revisions
-            .into_iter()
-            .map(|revision| VersionEntry {
-                id: revision.version,
-                timestamp: revision.modified,
-                device: None,
-                changed: Vec::new(),
-                oldest: false,
-            })
-            .collect());
+        let kept = kept_here(workspace, kind, id, &record, &defaults)?;
+        return remote_versions(
+            bound,
+            RemoteTarget { kind, id, storage },
+            &defaults,
+            &current,
+            kept,
+        );
     }
-    let reference = match kind {
-        RecordKind::Ticket => text(&record, "ref"),
-        RecordKind::Document => id.to_owned(),
-    };
-    let saved = workspace.versions(kind, &reference)?;
-    // The core says when and by whom each version was replaced. The list shows
-    // when and by whom it came to be, which is what replaced the version before it.
-    saved
-        .iter()
-        .enumerate()
-        .map(|(index, version)| {
-            // A row names what selecting it shows: where the version differs from now.
-            let changed = Content::saved(workspace.version(version.id)?, &defaults)
-                .differences(Content::of(kind, &record, &defaults), workspace)
-                .into_iter()
-                .map(|difference| difference.field.to_owned())
-                .collect();
-            Ok(match saved.get(index + 1) {
-                Some(made_by) => VersionEntry {
-                    id: version.id.to_string(),
-                    timestamp: made_by.replaced_at.clone(),
-                    device: made_by.device.clone(),
-                    changed,
-                    oldest: false,
-                },
-                // The oldest kept version: no earlier change is known, so neither
-                // is the desktop it came from. A Document knows when it was
-                // created; a ticket only when this version ended.
-                None => VersionEntry {
-                    id: version.id.to_string(),
-                    timestamp: Some(text(&record, "created_at"))
-                        .filter(|created| !created.is_empty())
-                        .unwrap_or_else(|| version.replaced_at.clone()),
-                    device: None,
-                    changed,
-                    oldest: true,
-                },
-            })
-        })
-        .collect()
+    local_versions(workspace, kind, id, &record, &defaults, &current)
 }
 
 /// The content of each version this desktop keeps of a record.
@@ -1021,17 +1203,17 @@ fn kept_here(
     kind: RecordKind,
     id: &str,
     record: &SyncRecord,
+    defaults: &Defaults,
 ) -> Result<Vec<Content>, Error> {
     let reference = match kind {
         RecordKind::Ticket => text(record, "ref"),
         RecordKind::Document => id.to_owned(),
     };
-    let defaults = defaults(workspace, record);
-    workspace
-        .versions(kind, &reference)?
-        .iter()
-        .map(|version| Ok(Content::saved(workspace.version(version.id)?, &defaults)))
-        .collect()
+    Ok(workspace
+        .versions_with_content(kind, &reference)?
+        .into_iter()
+        .map(|version| Content::saved(version, defaults))
+        .collect())
 }
 
 /// How many of the storage's revisions History reads to tell which are kept here.
@@ -1052,30 +1234,120 @@ fn unheld(
     mut kept: Vec<Content>,
     defaults: &Defaults,
 ) -> Vec<RemoteRevision> {
-    let mut read = 0;
-    revisions
-        .into_iter()
-        .filter(|revision| {
-            if kept.is_empty() || read >= MATCHED_REVISIONS {
-                return true;
-            }
-            read += 1;
+    let mut output = Vec::with_capacity(revisions.len());
+    let mut iter = revisions.into_iter();
+    let mut read = 0usize;
+    while !kept.is_empty() && read < MATCHED_REVISIONS {
+        // Because `wave_size <= kept.len()`, matching cannot empty `kept` in fewer
+        // than `wave_size` revisions, so fetching the wave concurrently never issues
+        // extra downloads beyond the sequential minimum or `MATCHED_REVISIONS`.
+        let wave_size = kept.len().min(4).min(MATCHED_REVISIONS - read);
+        let wave: Vec<RemoteRevision> = iter.by_ref().take(wave_size).collect();
+        if wave.is_empty() {
+            break;
+        }
+        read += wave.len();
+        let results: Vec<Outcome<Content>> = if wave.len() == 1 {
+            vec![stored_content(bound, kind, id, storage, &wave[0], defaults)]
+        } else {
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = wave
+                    .iter()
+                    .map(|revision| {
+                        scope.spawn(move || {
+                            stored_content(bound, kind, id, storage, revision, defaults)
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|handle| {
+                        handle
+                            .join()
+                            .unwrap_or_else(|_| rejected("Could not load version"))
+                    })
+                    .collect()
+            })
+        };
+        for (revision, result) in wave.into_iter().zip(results) {
             // A revision that cannot be read is listed; opening it says why.
-            let Ok(content) = stored_content(bound, kind, id, storage, revision, defaults) else {
-                return true;
+            let Ok(content) = result else {
+                output.push(revision);
+                continue;
             };
             match kept.iter().position(|held| *held == content) {
                 Some(index) => {
                     kept.swap_remove(index);
-                    false
                 }
-                None => true,
+                None => {
+                    output.push(revision);
+                }
             }
-        })
-        .collect()
+        }
+    }
+    output.extend(iter);
+    output
+}
+
+fn local_version_content(
+    workspace: &Workspace,
+    kind: RecordKind,
+    id: &str,
+    version: &str,
+    defaults: &Defaults,
+) -> Outcome<Content> {
+    let missing = || rejected("This version is no longer available");
+    let Ok(number) = version.parse::<i64>() else {
+        return missing();
+    };
+    let saved = workspace.version(number)?;
+    if saved.kind != kind || saved.record_id != id {
+        return missing();
+    }
+    Ok(Content::saved(saved, defaults))
+}
+
+fn remote_version_content(
+    bound: Option<&Binding>,
+    target: RemoteTarget<'_>,
+    version: &str,
+    defaults: &Defaults,
+) -> Outcome<Content> {
+    let missing = || rejected("This version is no longer available");
+    let Some(bound) = bound else {
+        return rejected("Sync is not connected");
+    };
+    // S3's VersionIds run to 1024 bytes; the storage says whether this one exists.
+    if version.is_empty() || version.len() > 1024 {
+        return missing();
+    }
+    let unloaded = |error: RemoteError| {
+        BridgeFailure::plain(&format!(
+            "Could not load this version from {}: {error}",
+            target.storage
+        ))
+    };
+    let key = remote_key(target.kind, target.id);
+    // The storage says how large a version is before any of it is read.
+    let revisions = bound
+        .remote
+        .revisions(&bound.folder, &key)
+        .map_err(unloaded)?;
+    let Some(revision) = revisions.iter().find(|known| known.version == version) else {
+        return missing();
+    };
+    stored_content(
+        bound,
+        target.kind,
+        target.id,
+        target.storage,
+        revision,
+        defaults,
+    )
 }
 
 /// The content of one earlier version, wherever it is kept.
+#[cfg(test)]
 fn version_content(
     workspace: &Workspace,
     bound: Option<&Binding>,
@@ -1085,42 +1357,10 @@ fn version_content(
     version: &str,
     defaults: &Defaults,
 ) -> Outcome<Content> {
-    let missing = || rejected("This version is no longer available");
-    match source {
-        Source::Local => {
-            let Ok(number) = version.parse::<i64>() else {
-                return missing();
-            };
-            let saved = workspace.version(number)?;
-            if saved.kind != kind || saved.record_id != id {
-                return missing();
-            }
-            Ok(Content::saved(saved, defaults))
-        }
-        Source::Drive | Source::S3 => {
-            let storage = source.storage().unwrap_or_default();
-            let Some(bound) = bound else {
-                return rejected("Sync is not connected");
-            };
-            // S3's VersionIds run to 1024 bytes; the storage says whether this one exists.
-            if version.is_empty() || version.len() > 1024 {
-                return missing();
-            }
-            let unloaded = |error: RemoteError| {
-                BridgeFailure::plain(&format!(
-                    "Could not load this version from {storage}: {error}"
-                ))
-            };
-            let key = remote_key(kind, id);
-            // The storage says how large a version is before any of it is read.
-            let revisions = bound
-                .remote
-                .revisions(&bound.folder, &key)
-                .map_err(unloaded)?;
-            let Some(revision) = revisions.iter().find(|known| known.version == version) else {
-                return missing();
-            };
-            stored_content(bound, kind, id, storage, revision, defaults)
+    match source.storage() {
+        None => local_version_content(workspace, kind, id, version, defaults),
+        Some(storage) => {
+            remote_version_content(bound, RemoteTarget { kind, id, storage }, version, defaults)
         }
     }
 }
@@ -1165,6 +1405,7 @@ fn stored_content(
     Ok(Content::of(kind, &record, defaults))
 }
 
+#[cfg(test)]
 fn version_detail(
     workspace: &Workspace,
     bound: Option<&Binding>,
@@ -1177,15 +1418,70 @@ fn version_detail(
     let defaults = defaults(workspace, &record);
     let current = Content::of(kind, &record, &defaults);
     let earlier = version_content(workspace, bound, kind, id, source, version, &defaults)?;
+    let mut names = SyncNameCache::new(workspace);
     Ok(VersionDetail {
-        fields: earlier.differences(current, workspace),
+        fields: earlier.differences(&current, &mut names),
     })
+}
+
+struct RestoreInput<'a> {
+    kind: RecordKind,
+    id: &'a str,
+    record_ref: &'a str,
+    source: Source,
+    version: &'a str,
+    earlier: Content,
+    request_id: &'a str,
+}
+
+fn apply_restore(workspace: &mut Workspace, input: RestoreInput<'_>) -> Outcome<()> {
+    let request = match (input.source, input.kind) {
+        (Source::Local, _) => match input.version.parse() {
+            Ok(id) => WriteRequest::RestoreVersion { id },
+            Err(_) => return rejected("This version is no longer available"),
+        },
+        (Source::Drive | Source::S3, RecordKind::Ticket) => {
+            let reference = input.record_ref.to_owned();
+            // Duplicate needs its canonical ticket and is set by its own workflow.
+            let status = input
+                .earlier
+                .status
+                .and_then(|status| status.parse::<Status>().ok())
+                .filter(|status| *status != Status::Duplicate);
+            let project_status = match (status, &input.earlier.project_status) {
+                (Some(kind), Some(id)) => workspace.carried_project_status(&reference, id, kind)?,
+                _ => None,
+            };
+            WriteRequest::ChangeTicket {
+                reference,
+                patch: TicketPatch {
+                    title: Some(input.earlier.title),
+                    body: Some(input.earlier.body),
+                    status: status.filter(|_| project_status.is_none()),
+                    project_status,
+                    ..Default::default()
+                },
+            }
+        }
+        (Source::Drive | Source::S3, RecordKind::Document) => WriteRequest::ChangeDocument {
+            id: input.id.to_owned(),
+            patch: DocumentPatch {
+                title: Some(Some(input.earlier.title).filter(|title| !title.is_empty())),
+                body: Some(input.earlier.body),
+                summary: None,
+                expected_updated_at: None,
+            },
+        },
+    };
+    workspace.write(Some(input.request_id), request)?;
+    Ok(())
 }
 
 /// Makes an earlier version's title, text and status current again as an
 /// ordinary edit, so what it replaces becomes a version too. Trash is left as
 /// it is. A version kept here is restored by the core; one read from the storage is
 /// written as the edit it amounts to.
+#[cfg(test)]
 fn restore(
     workspace: &mut Workspace,
     bound: Option<&Binding>,
@@ -1199,45 +1495,19 @@ fn restore(
     let record = workspace.export_sync_record(sync_kind(kind), id)?;
     let defaults = defaults(workspace, &record);
     let earlier = version_content(workspace, bound, kind, id, source, version, &defaults)?;
-    let request = match (source, kind) {
-        (Source::Local, _) => match version.parse() {
-            Ok(id) => WriteRequest::RestoreVersion { id },
-            Err(_) => return rejected("This version is no longer available"),
+    let record_ref = text(&record, "ref");
+    apply_restore(
+        workspace,
+        RestoreInput {
+            kind,
+            id,
+            record_ref: &record_ref,
+            source,
+            version,
+            earlier,
+            request_id,
         },
-        (Source::Drive | Source::S3, RecordKind::Ticket) => {
-            let reference = text(&record, "ref");
-            // Duplicate needs its canonical ticket and is set by its own workflow.
-            let status = earlier
-                .status
-                .and_then(|status| status.parse::<Status>().ok())
-                .filter(|status| *status != Status::Duplicate);
-            let project_status = match (status, &earlier.project_status) {
-                (Some(kind), Some(id)) => workspace.carried_project_status(&reference, id, kind)?,
-                _ => None,
-            };
-            WriteRequest::ChangeTicket {
-                reference,
-                patch: TicketPatch {
-                    title: Some(earlier.title),
-                    body: Some(earlier.body),
-                    status: status.filter(|_| project_status.is_none()),
-                    project_status,
-                    ..Default::default()
-                },
-            }
-        }
-        (Source::Drive | Source::S3, RecordKind::Document) => WriteRequest::ChangeDocument {
-            id: id.to_owned(),
-            patch: DocumentPatch {
-                title: Some(Some(earlier.title).filter(|title| !title.is_empty())),
-                body: Some(earlier.body),
-                summary: None,
-                expected_updated_at: None,
-            },
-        },
-    };
-    workspace.write(Some(request_id), request)?;
-    Ok(())
+    )
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -1259,8 +1529,9 @@ pub fn sync_conflict(
     kind: SyncKind,
     id: String,
 ) -> Outcome<Conflict> {
-    let bound = host.scheduler.binding()?;
-    Ok(conflict(&*open_workspace()?, kind, &id, bound.as_ref())?)
+    let mut workspace = open_workspace()?;
+    let bound = host.scheduler.binding_in(&mut workspace)?;
+    Ok(conflict(&workspace, kind, &id, bound.as_ref())?)
 }
 
 #[tauri::command]
@@ -1294,8 +1565,36 @@ pub fn record_versions(
     id: String,
     source: Source,
 ) -> Outcome<Vec<VersionEntry>> {
-    let bound = host.scheduler.binding()?;
-    versions(&*open_workspace()?, bound.as_ref(), kind, &id, source)
+    if let Some(storage) = source.storage() {
+        let (bound, defaults, current, kept) = {
+            let mut workspace = open_workspace()?;
+            let bound = host.scheduler.binding_in(&mut workspace)?;
+            let record = workspace.export_sync_record(sync_kind(kind), &id)?;
+            let defaults = defaults(&workspace, &record);
+            let current = Content::of(kind, &record, &defaults);
+            let Some(bound) = bound else {
+                return Ok(Vec::new());
+            };
+            let kept = kept_here(&workspace, kind, &id, &record, &defaults)?;
+            (bound, defaults, current, kept)
+        };
+        return remote_versions(
+            &bound,
+            RemoteTarget {
+                kind,
+                id: &id,
+                storage,
+            },
+            &defaults,
+            &current,
+            kept,
+        );
+    }
+    let workspace = open_workspace()?;
+    let record = workspace.export_sync_record(sync_kind(kind), &id)?;
+    let defaults = defaults(&workspace, &record);
+    let current = Content::of(kind, &record, &defaults);
+    local_versions(&workspace, kind, &id, &record, &defaults, &current)
 }
 
 #[tauri::command]
@@ -1306,15 +1605,43 @@ pub fn record_version(
     source: Source,
     version: String,
 ) -> Outcome<VersionDetail> {
-    let bound = host.scheduler.binding()?;
-    version_detail(
-        &*open_workspace()?,
-        bound.as_ref(),
-        kind,
-        &id,
-        source,
-        &version,
-    )
+    if let Some(storage) = source.storage() {
+        let (bound, defaults, current) = {
+            let mut workspace = open_workspace()?;
+            let bound = host.scheduler.binding_in(&mut workspace)?;
+            let record = workspace.export_sync_record(sync_kind(kind), &id)?;
+            let defaults = defaults(&workspace, &record);
+            let current = Content::of(kind, &record, &defaults);
+            (bound, defaults, current)
+        };
+        let earlier = remote_version_content(
+            bound.as_ref(),
+            RemoteTarget {
+                kind,
+                id: &id,
+                storage,
+            },
+            &version,
+            &defaults,
+        )?;
+        let fields = if earlier.needs_status_names(&current) {
+            let workspace = open_workspace()?;
+            let mut names = SyncNameCache::new(&workspace);
+            earlier.differences(&current, &mut names)
+        } else {
+            earlier.differences_with(&current, |_| None)
+        };
+        return Ok(VersionDetail { fields });
+    }
+    let workspace = open_workspace()?;
+    let record = workspace.export_sync_record(sync_kind(kind), &id)?;
+    let defaults = defaults(&workspace, &record);
+    let current = Content::of(kind, &record, &defaults);
+    let earlier = local_version_content(&workspace, kind, &id, &version, &defaults)?;
+    let mut names = SyncNameCache::new(&workspace);
+    Ok(VersionDetail {
+        fields: earlier.differences(&current, &mut names),
+    })
 }
 
 #[tauri::command]
@@ -1326,15 +1653,55 @@ pub fn restore_record_version(
     version: String,
     request_id: String,
 ) -> Outcome<()> {
-    let bound = host.scheduler.binding()?;
-    restore(
-        &mut *open_workspace()?,
-        bound.as_ref(),
-        kind,
-        &id,
-        source,
-        &version,
-        &request_id,
+    check_request_id(&request_id)?;
+    if let Some(storage) = source.storage() {
+        let (bound, record_ref, defaults) = {
+            let mut workspace = open_workspace()?;
+            let bound = host.scheduler.binding_in(&mut workspace)?;
+            let record = workspace.export_sync_record(sync_kind(kind), &id)?;
+            let defaults = defaults(&workspace, &record);
+            (bound, text(&record, "ref"), defaults)
+        };
+        let earlier = remote_version_content(
+            bound.as_ref(),
+            RemoteTarget {
+                kind,
+                id: &id,
+                storage,
+            },
+            &version,
+            &defaults,
+        )?;
+        let mut workspace = open_workspace()?;
+        return apply_restore(
+            &mut workspace,
+            RestoreInput {
+                kind,
+                id: &id,
+                record_ref: &record_ref,
+                source,
+                version: &version,
+                earlier,
+                request_id: &request_id,
+            },
+        );
+    }
+    let mut workspace = open_workspace()?;
+    let record = workspace.export_sync_record(sync_kind(kind), &id)?;
+    let defaults = defaults(&workspace, &record);
+    let earlier = local_version_content(&workspace, kind, &id, &version, &defaults)?;
+    let record_ref = text(&record, "ref");
+    apply_restore(
+        &mut workspace,
+        RestoreInput {
+            kind,
+            id: &id,
+            record_ref: &record_ref,
+            source,
+            version: &version,
+            earlier,
+            request_id: &request_id,
+        },
     )
 }
 
@@ -1373,7 +1740,7 @@ fn sign_in(app: &tauri::AppHandle) -> Outcome<(String, String)> {
         .map_err(|_| failed("could not open the system browser to sign in to Google Drive"))?;
     let signed_in = session
         .finish(
-            transport(),
+            shared_google_transport(),
             &PlatformCredentialStore,
             &AtomicBool::new(false),
         )
@@ -1443,9 +1810,49 @@ fn read_desktop_status(scheduler: &Scheduler) -> Outcome<DesktopSyncStatus> {
     })
 }
 
+struct StatusSnapshot {
+    status: DesktopSyncStatus,
+    fingerprint: Option<ticketd_core::sync::SyncStatusFingerprint>,
+}
+
+fn read_desktop_status_if_changed(
+    scheduler: &Scheduler,
+    idle_and_quiet: bool,
+    shown_fp: Option<&ticketd_core::sync::SyncStatusFingerprint>,
+) -> Outcome<Option<StatusSnapshot>> {
+    let workspace = open_workspace()?;
+    let (status, fingerprint) = workspace.read(|workspace| {
+        if idle_and_quiet {
+            let fp = workspace.sync_status_fingerprint()?;
+            if fp.is_some() && fp.as_ref() == shown_fp {
+                return Ok((None, fp));
+            }
+            let status = workspace.sync_status()?;
+            return Ok((Some(status), fp));
+        }
+        let status = workspace.sync_status()?;
+        let fp = workspace.sync_status_fingerprint()?;
+        Ok((Some(status), fp))
+    })?;
+    let Some(status) = status else {
+        return Ok(None);
+    };
+    let pass = scheduler.pass_status();
+    Ok(Some(StatusSnapshot {
+        status: DesktopSyncStatus {
+            status,
+            syncing: pass.running,
+            upload_progress: pass.upload_progress,
+        },
+        fingerprint,
+    }))
+}
+
 /// Tells the interface the sync status each time it changes, so no view polls it.
-/// It is read when something may have changed it (a local change, a sync command,
-/// a run), every two seconds while connected, and otherwise at the idle fallback.
+/// It wakes reactively via `wake::CHANGED` on local changes, sync commands, and
+/// pass transitions, polling every two seconds only while a sync pass, upload,
+/// first sync, or attachment download is active, and sleeping until `wake::IDLE`
+/// while idle.
 pub fn publish_status(app: tauri::AppHandle, scheduler: Arc<Scheduler>) {
     use tauri::Emitter;
     let spawned = std::thread::Builder::new()
@@ -1453,20 +1860,42 @@ pub fn publish_status(app: tauri::AppHandle, scheduler: Arc<Scheduler>) {
         .spawn(move || {
             let mut seen = 0;
             let mut shown: Option<DesktopSyncStatus> = None;
+            let mut shown_fp: Option<ticketd_core::sync::SyncStatusFingerprint> = None;
             loop {
+                let pass = scheduler.pass_status();
+                let idle_and_quiet = shown.as_ref().is_some_and(|current| {
+                    !pass.running
+                        && pass.upload_progress.is_none()
+                        && !current.syncing
+                        && current.upload_progress.is_none()
+                        && current.status.attachment_downloads.count == 0
+                        && current.status.first_sync.is_none()
+                });
                 // A failed read keeps what is shown; the next one tries again.
-                if let Ok(status) = read_desktop_status(&scheduler)
-                    && shown.as_ref() != Some(&status)
+                if let Ok(Some(StatusSnapshot {
+                    status,
+                    fingerprint,
+                })) =
+                    read_desktop_status_if_changed(&scheduler, idle_and_quiet, shown_fp.as_ref())
                 {
-                    if let Err(error) = app.emit(STATUS_EVENT, &status) {
-                        tracing::warn!(%error, "could not send the sync status");
+                    shown_fp = fingerprint;
+                    if shown.as_ref() != Some(&status) {
+                        if let Err(error) = app.emit(STATUS_EVENT, &status) {
+                            tracing::warn!(%error, "could not send the sync status");
+                        }
+                        shown = Some(status);
                     }
-                    shown = Some(status);
                 }
-                let connected = shown
-                    .as_ref()
-                    .is_some_and(|status| status.status.connection != SyncConnection::NotConnected);
-                let wait = if connected {
+                let latest_pass = scheduler.pass_status();
+                let active = latest_pass.running
+                    || latest_pass.upload_progress.is_some()
+                    || shown.as_ref().is_none_or(|current| {
+                        current.syncing
+                            || current.upload_progress.is_some()
+                            || current.status.attachment_downloads.count > 0
+                            || current.status.first_sync.is_some()
+                    });
+                let wait = if active {
                     STATUS_READ
                 } else {
                     crate::wake::IDLE
@@ -1762,10 +2191,11 @@ pub fn attachment_availability(ids: Vec<String>) -> Outcome<Vec<AttachmentAvaila
 #[tauri::command]
 pub fn download_attachment(host: tauri::State<'_, SyncHost>, id: String) -> Outcome<()> {
     check_attachment_ids(std::slice::from_ref(&id))?;
-    let Some(bound) = host.scheduler.binding()? else {
+    let mut workspace = open_workspace()?;
+    let Some(bound) = host.scheduler.binding_in(&mut workspace)? else {
         return rejected("Sync is not connected");
     };
-    Ok(open_workspace()?.download_attachment(bound.remote.as_ref(), &id)?)
+    Ok(workspace.download_attachment(bound.remote.as_ref(), &id)?)
 }
 
 #[tauri::command]
@@ -1775,10 +2205,11 @@ pub fn download_attachment_revision(
     revision: String,
 ) -> Outcome<()> {
     check_attachment_ids(&[id.clone(), revision.clone()])?;
-    let Some(bound) = host.scheduler.binding()? else {
+    let mut workspace = open_workspace()?;
+    let Some(bound) = host.scheduler.binding_in(&mut workspace)? else {
         return rejected("Sync is not connected");
     };
-    Ok(open_workspace()?.download_attachment_revision(bound.remote.as_ref(), &id, &revision)?)
+    Ok(workspace.download_attachment_revision(bound.remote.as_ref(), &id, &revision)?)
 }
 
 /// Fetches the Files of one version that are not on this computer, then answers with the
@@ -1789,8 +2220,8 @@ pub fn artifact_download(
     id: String,
     version_id: String,
 ) -> Outcome<ArtifactView> {
-    let bound = host.scheduler.binding()?;
     let mut workspace = open_workspace()?;
+    let bound = host.scheduler.binding_in(&mut workspace)?;
     if let Some(bound) = bound {
         workspace.download_artifact(bound.remote.as_ref(), &id, Some(&version_id))?;
     }

@@ -146,7 +146,7 @@ function renderInstructions(...initial: TopicDocument[]) {
   return { openDocument };
 }
 
-test("shows seven topics with their first line, reading timing, or Restore", async () => {
+test("shows all topics with their first line, reading timing, or Restore", async () => {
   renderInstructions(ticketInstructions, updateInstructions);
   const section = within(
     screen.getByRole("region", { name: "For specific work" }),
@@ -165,6 +165,7 @@ test("shows seven topics with their first line, reading timing, or Restore", asy
     "EvidenceWhen agents record branches, pull requests and checksAdd",
     "PlansWhen agents break work into a PlanAdd",
     "WhiteboardsWhen agents read or change WhiteboardsAdd",
+    "TodayWhen agents help you plan your dayAdd",
   ]);
   expect(
     section.getByRole("button", { name: "Open instructions for tickets" }),

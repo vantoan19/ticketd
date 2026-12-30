@@ -878,8 +878,10 @@ impl HarnessMonitor {
         with_usage: bool,
     ) -> HarnessSnapshot {
         let token = force.then(|| self.state().force_token());
-        self.check_installation(target.harness_id).await;
-        let snapshot = self.wait_for_readiness(target, token, with_usage).await;
+        let checked_fp = self.check_installation_fingerprint(target.harness_id).await;
+        let snapshot = self
+            .wait_for_readiness(target, token, with_usage, checked_fp)
+            .await;
         self.maybe_read_usage_after_readiness(target, snapshot, force, with_usage)
             .await
     }
@@ -914,8 +916,8 @@ impl HarnessMonitor {
     /// calls and refreshing `PATH` once per forced batch.
     pub async fn probe_system_harnesses(self: &Arc<Self>, force: bool) -> Vec<HarnessSnapshot> {
         if !force {
-            self.check_installations().await;
-            return self.probe_system_targets(None).await;
+            let checked_fps = self.check_installations_fingerprints().await;
+            return self.probe_system_targets(None, &checked_fps).await;
         }
         let batch = {
             let mut state = self.state();
@@ -929,8 +931,8 @@ impl HarnessMonitor {
             .get_or_init(|| async {
                 let token = self.state().force_token();
                 self.locator.refresh_path_async().await;
-                self.check_installations().await;
-                self.probe_system_targets(Some(token)).await
+                let checked_fps = self.check_installations_fingerprints().await;
+                self.probe_system_targets(Some(token), &checked_fps).await
             })
             .await
             .clone();
@@ -941,14 +943,16 @@ impl HarnessMonitor {
     async fn probe_system_targets(
         self: &Arc<Self>,
         token: Option<Arc<()>>,
+        checked_fps: &HashMap<&'static str, u64>,
     ) -> Vec<HarnessSnapshot> {
         let mut set = tokio::task::JoinSet::new();
         for (index, &id) in self.order.iter().enumerate() {
             let monitor = Arc::clone(self);
             let token = token.clone();
+            let prefetched_fp = checked_fps.get(id).copied();
             set.spawn(async move {
                 let snap = monitor
-                    .wait_for_readiness(HarnessTarget::system(id), token, false)
+                    .wait_for_readiness(HarnessTarget::system(id), token, false, prefetched_fp)
                     .await;
                 (index, snap)
             });
@@ -968,6 +972,7 @@ impl HarnessMonitor {
         target: HarnessTarget,
         force: Option<Arc<()>>,
         with_usage: bool,
+        mut prefetched_fp: Option<u64>,
     ) -> HarnessSnapshot {
         let Some(adapter) = self.adapter(target.harness_id) else {
             let mut state = self.state();
@@ -1048,9 +1053,16 @@ impl HarnessMonitor {
                     let monitor = Arc::clone(self);
                     let adapter = Arc::clone(&adapter);
                     let force_clone = force.clone();
+                    let worker_fp = prefetched_fp.take();
                     tokio::spawn(async move {
                         monitor
-                            .run_readiness_worker(target, adapter, generation, force_clone)
+                            .run_readiness_worker(
+                                target,
+                                adapter,
+                                generation,
+                                force_clone,
+                                worker_fp,
+                            )
                             .await;
                     });
                     receiver
@@ -1062,6 +1074,7 @@ impl HarnessMonitor {
                 return snapshot;
             }
             // Invalidation dropped the obsolete sender; retry against the new generation.
+            prefetched_fp = None;
         }
     }
 
@@ -1090,7 +1103,7 @@ impl HarnessMonitor {
         let monitor = Arc::clone(self);
         tokio::spawn(async move {
             monitor
-                .run_readiness_worker(target, adapter, generation, force_token)
+                .run_readiness_worker(target, adapter, generation, force_token, None)
                 .await;
         });
     }
@@ -1101,11 +1114,18 @@ impl HarnessMonitor {
         adapter: Arc<dyn HarnessAdapter>,
         generation: u64,
         mut force: Option<Arc<()>>,
+        mut prefetched_fp: Option<u64>,
     ) {
         let mut drop_guard = ActivityOnDrop::new(self.probe_activity.clone(), self.wake.clone());
         loop {
             let (probe, fp_before) = self
-                .execute_readiness_probe(target, &adapter, generation, force.as_ref())
+                .execute_readiness_probe(
+                    target,
+                    &adapter,
+                    generation,
+                    force.as_ref(),
+                    prefetched_fp.take(),
+                )
                 .await;
             let observed_identity =
                 InstallationIdentity::observe_async(&probe.inspection, fp_before).await;
@@ -1395,14 +1415,19 @@ impl HarnessMonitor {
         adapter: &Arc<dyn HarnessAdapter>,
         generation: u64,
         force: Option<&Arc<()>>,
+        prefetched_fp: Option<u64>,
     ) -> (TargetProbe, Option<u64>) {
         if adapter.combines_readiness_and_usage() {
-            let fp_check = Arc::clone(adapter);
-            let fp_before =
-                tokio::task::spawn_blocking(move || fp_check.installation_fingerprint())
-                    .await
-                    .ok()
-                    .flatten();
+            let fp_before = match prefetched_fp {
+                Some(fp) => Some(fp),
+                None => {
+                    let fp_check = Arc::clone(adapter);
+                    tokio::task::spawn_blocking(move || fp_check.installation_fingerprint())
+                        .await
+                        .ok()
+                        .flatten()
+                }
+            };
             let probe = adapter.probe_target(target).await;
             let fp_check = Arc::clone(adapter);
             let fp_after = tokio::task::spawn_blocking(move || fp_check.installation_fingerprint())
@@ -1426,7 +1451,12 @@ impl HarnessMonitor {
 
         if adapter.supports_profiles()
             && let Some((checks, fp)) = self
-                .shared_installations(target.harness_id, force, Some((target, generation)))
+                .shared_installations(
+                    target.harness_id,
+                    force,
+                    Some((target, generation)),
+                    prefetched_fp,
+                )
                 .await
         {
             let mut inspection = if target.profile_id.is_some() {
@@ -1461,49 +1491,108 @@ impl HarnessMonitor {
     }
 
     pub async fn check_installations(&self) {
-        let tracked: Vec<(&'static str, InstallationIdentity)> = self
-            .state()
-            .last_installations
-            .iter()
-            .map(|(&id, identity)| (id, identity.clone()))
-            .collect();
-        for (id, expected) in tracked {
-            self.check_installation_expected(id, expected).await;
+        let _ = self.check_installations_fingerprints().await;
+    }
+
+    async fn check_installations_fingerprints(&self) -> HashMap<&'static str, u64> {
+        let tracked: Vec<(&'static str, InstallationIdentity, Arc<dyn HarnessAdapter>)> = {
+            let state = self.state();
+            state
+                .last_installations
+                .iter()
+                .filter_map(|(&id, identity)| {
+                    self.adapters
+                        .get(id)
+                        .map(|adapter| (id, identity.clone(), Arc::clone(adapter)))
+                })
+                .collect()
+        };
+        if tracked.is_empty() {
+            return HashMap::new();
         }
+        let results = tokio::task::spawn_blocking(move || {
+            tracked
+                .into_iter()
+                .map(|(id, expected, adapter)| {
+                    let current_fp = adapter.installation_fingerprint();
+                    let replaced = if expected.fingerprint != current_fp {
+                        true
+                    } else if expected.fingerprint.is_none() {
+                        expected
+                            .path
+                            .as_deref()
+                            .and_then(InstallationIdentity::file)
+                            != expected.file
+                    } else {
+                        false
+                    };
+                    (id, expected, current_fp, replaced)
+                })
+                .collect::<Vec<_>>()
+        })
+        .await
+        .unwrap_or_default();
+        let mut fingerprints = HashMap::new();
+        let mut woke = false;
+        let mut advanced = Vec::new();
+        {
+            let mut state = self.state();
+            let now = Instant::now();
+            for (id, expected, current_fp, replaced) in results {
+                if let Some(fp) = current_fp {
+                    fingerprints.insert(id, fp);
+                }
+                if replaced && state.last_installations.get(id) == Some(&expected) {
+                    state.installations.remove(id);
+                    state.last_installations.remove(id);
+                    if let Some(seq) =
+                        state.reset_harness_entries(id, None, None, &self.snapshots, now)
+                    {
+                        advanced.push((id, seq));
+                    }
+                    woke = true;
+                }
+            }
+        }
+        for (id, seq) in advanced {
+            self.locator.advance_picker_metadata_seq(id, seq);
+        }
+        if woke {
+            self.notify_wake();
+        }
+        fingerprints
     }
 
     pub async fn check_installation(&self, harness_id: &'static str) {
-        let expected = self.state().last_installations.get(harness_id).cloned();
-        if let Some(expected) = expected {
-            self.check_installation_expected(harness_id, expected).await;
-        }
+        let _ = self.check_installation_fingerprint(harness_id).await;
+    }
+
+    async fn check_installation_fingerprint(&self, harness_id: &'static str) -> Option<u64> {
+        let expected = self.state().last_installations.get(harness_id).cloned()?;
+        self.check_installation_expected(harness_id, expected).await
     }
 
     async fn check_installation_expected(
         &self,
         harness_id: &'static str,
         expected: InstallationIdentity,
-    ) {
-        let Some(adapter) = self.adapter(harness_id) else {
-            return;
-        };
+    ) -> Option<u64> {
+        let adapter = self.adapter(harness_id)?;
         let fp_check = Arc::clone(&adapter);
-        let current_fp = tokio::task::spawn_blocking(move || fp_check.installation_fingerprint())
-            .await
-            .ok()
-            .flatten();
-        let replaced = if expected.fingerprint != current_fp {
-            true
-        } else if expected.fingerprint.is_none() {
-            let check = expected.clone();
-            tokio::task::spawn_blocking(move || {
+        let check = expected.clone();
+        let (current_fp, replaced) = tokio::task::spawn_blocking(move || {
+            let current_fp = fp_check.installation_fingerprint();
+            let replaced = if check.fingerprint != current_fp {
+                true
+            } else if check.fingerprint.is_none() {
                 check.path.as_deref().and_then(InstallationIdentity::file) != check.file
-            })
-            .await
-            .unwrap_or(false)
-        } else {
-            false
-        };
+            } else {
+                false
+            };
+            (current_fp, replaced)
+        })
+        .await
+        .unwrap_or((None, false));
         if replaced {
             let mut state = self.state();
             if state.last_installations.get(harness_id) == Some(&expected) {
@@ -1523,6 +1612,7 @@ impl HarnessMonitor {
                 self.notify_wake();
             }
         }
+        current_fp
     }
 
     pub async fn installations(
@@ -1530,9 +1620,9 @@ impl HarnessMonitor {
         harness_id: &'static str,
         force: bool,
     ) -> Option<Installations> {
-        self.check_installation(harness_id).await;
+        let checked_fp = self.check_installation_fingerprint(harness_id).await;
         let token = force.then(|| self.state().force_token());
-        self.shared_installations(harness_id, token.as_ref(), None)
+        self.shared_installations(harness_id, token.as_ref(), None, checked_fp)
             .await
             .map(|(checks, _)| checks)
     }
@@ -1542,6 +1632,7 @@ impl HarnessMonitor {
         harness_id: &'static str,
         force: Option<&Arc<()>>,
         caller: Option<(HarnessTarget, u64)>,
+        prefetched_fp: Option<u64>,
     ) -> Option<(Installations, Option<u64>)> {
         let adapter = self.adapter(harness_id)?;
         let (check_id, cell) = {
@@ -1586,12 +1677,16 @@ impl HarnessMonitor {
 
         let obs = cell
             .get_or_init(|| async {
-                let fp_check = Arc::clone(&adapter);
-                let fp_before =
-                    tokio::task::spawn_blocking(move || fp_check.installation_fingerprint())
-                        .await
-                        .ok()
-                        .flatten();
+                let fp_before = match prefetched_fp {
+                    Some(fp) => Some(fp),
+                    None => {
+                        let fp_check = Arc::clone(&adapter);
+                        tokio::task::spawn_blocking(move || fp_check.installation_fingerprint())
+                            .await
+                            .ok()
+                            .flatten()
+                    }
+                };
                 let mut inspection = adapter.inspect_installation().await;
                 let fp_check = Arc::clone(&adapter);
                 let fp_after =
@@ -2532,9 +2627,27 @@ impl HarnessMonitor {
             return;
         }
         let path_changed = self.locator.refresh_path_async().await;
+        let found_missing: HashSet<&'static str> = if path_changed {
+            missing.iter().copied().collect()
+        } else {
+            let mut set = tokio::task::JoinSet::new();
+            for &id in &missing {
+                let locator = Arc::clone(&self.locator);
+                set.spawn(
+                    async move { (id, locator.find_harness_by_key_async(id).await.is_some()) },
+                );
+            }
+            let mut found = HashSet::new();
+            while let Some(res) = set.join_next().await {
+                if let Ok((id, true)) = res {
+                    found.insert(id);
+                }
+            }
+            found
+        };
         let mut invalidated = false;
         for id in missing {
-            if !path_changed && self.locator.find_harness_by_key_async(id).await.is_none() {
+            if !found_missing.contains(id) {
                 continue;
             }
             let reset_seq = {
@@ -2572,16 +2685,10 @@ impl HarnessMonitor {
     /// Advances due readiness checks (and usage polls when `allow_usage` is true)
     /// and returns the next wake deadline.
     pub async fn tick_due(self: &Arc<Self>, now: Instant, allow_usage: bool) -> Option<Instant> {
-        self.check_installations().await;
-        let mut catalogs = HashMap::new();
-        for &id in &self.order {
-            if let Some(adapter) = self.adapter(id)
-                && adapter.supports_profiles()
-            {
-                let catalog = read_usage_profiles_async(adapter).await;
-                catalogs.insert(id, catalog);
-            }
-        }
+        let (checked_fps, catalogs) = tokio::join!(
+            self.check_installations_fingerprints(),
+            self.read_all_usage_profiles()
+        );
 
         let mut next: Option<Instant> = None;
         let mut ready_usage_targets = Vec::new();
@@ -2660,9 +2767,16 @@ impl HarnessMonitor {
                                 });
                                 let monitor = Arc::clone(self);
                                 let adapter = Arc::clone(&adapter);
+                                let prefetched_fp = checked_fps.get(id).copied();
                                 tokio::spawn(async move {
                                     monitor
-                                        .run_readiness_worker(target, adapter, generation, None)
+                                        .run_readiness_worker(
+                                            target,
+                                            adapter,
+                                            generation,
+                                            None,
+                                            prefetched_fp,
+                                        )
                                         .await;
                                 });
                             }
@@ -2754,27 +2868,39 @@ impl HarnessMonitor {
         let mut recheck_missing = HashSet::new();
         if !missing.is_empty() {
             let path_changed = self.locator.refresh_path_async().await;
-            for id in missing {
-                if path_changed || self.locator.find_harness_by_key_async(id).await.is_some() {
-                    recheck_missing.insert(id);
+            if path_changed {
+                recheck_missing.extend(missing);
+            } else {
+                let mut set = tokio::task::JoinSet::new();
+                for id in missing {
+                    let locator = Arc::clone(&self.locator);
+                    set.spawn(async move {
+                        (id, locator.find_harness_by_key_async(id).await.is_some())
+                    });
+                }
+                while let Some(res) = set.join_next().await {
+                    if let Ok((id, true)) = res {
+                        recheck_missing.insert(id);
+                    }
                 }
             }
         }
-        self.check_installations().await;
+        let (checked_fps, catalogs) = tokio::join!(
+            self.check_installations_fingerprints(),
+            self.read_all_usage_profiles()
+        );
 
         let mut targets = Vec::new();
         for &id in &self.order {
-            let Some(adapter) = self.adapter(id) else {
+            if !self.adapters.contains_key(id) {
                 continue;
-            };
+            }
             let system = HarnessTarget::system(id);
             if self.needs_focus_recheck(system, recheck_missing.contains(id)) {
                 targets.push(system);
             }
-            if adapter.supports_profiles()
-                && let Some((profiles, _)) = read_usage_profiles_async(adapter).await
-            {
-                for profile_id in profiles {
+            if let Some(Some((profiles, _))) = catalogs.get(id) {
+                for &profile_id in profiles {
                     let target = HarnessTarget::profile(id, profile_id);
                     if self.needs_focus_recheck(target, recheck_missing.contains(id)) {
                         targets.push(target);
@@ -2787,7 +2913,12 @@ impl HarnessMonitor {
         for target in targets {
             let monitor = Arc::clone(self);
             let token = Arc::clone(&token);
-            set.spawn(async move { monitor.wait_for_readiness(target, Some(token), false).await });
+            let prefetched_fp = checked_fps.get(target.harness_id).copied();
+            set.spawn(async move {
+                monitor
+                    .wait_for_readiness(target, Some(token), false, prefetched_fp)
+                    .await
+            });
         }
         let mut results = Vec::new();
         while let Some(res) = set.join_next().await {
@@ -2832,15 +2963,15 @@ impl HarnessMonitor {
             .get_or_init(|| async {
                 let token = self.state().force_token();
                 self.locator.refresh_path_async().await;
-                self.check_installations().await;
+                let (checked_fps, catalogs) = tokio::join!(
+                    self.check_installations_fingerprints(),
+                    self.read_all_usage_profiles()
+                );
                 let mut targets = Vec::new();
                 for &id in &self.order {
                     targets.push(HarnessTarget::system(id));
-                    if let Some(adapter) = self.adapter(id)
-                        && adapter.supports_profiles()
-                        && let Some((profiles, _)) = read_usage_profiles_async(adapter).await
-                    {
-                        for profile_id in profiles {
+                    if let Some(Some((profiles, _))) = catalogs.get(id) {
+                        for &profile_id in profiles {
                             targets.push(HarnessTarget::profile(id, profile_id));
                         }
                     }
@@ -2867,8 +2998,11 @@ impl HarnessMonitor {
                 for target in targets {
                     let monitor = Arc::clone(self);
                     let token = Arc::clone(&token);
+                    let prefetched_fp = checked_fps.get(target.harness_id).copied();
                     set.spawn(async move {
-                        let snap = monitor.wait_for_readiness(target, Some(token), true).await;
+                        let snap = monitor
+                            .wait_for_readiness(target, Some(token), true, prefetched_fp)
+                            .await;
                         monitor
                             .maybe_read_usage_after_readiness(target, snap, true, true)
                             .await
@@ -2928,6 +3062,26 @@ impl HarnessMonitor {
         if let Some(adapter) = self.adapter(target.harness_id) {
             adapter.evict_target(target).await;
         }
+    }
+
+    async fn read_all_usage_profiles(
+        &self,
+    ) -> HashMap<&'static str, Option<(Vec<Uuid>, Option<Uuid>)>> {
+        let mut set = tokio::task::JoinSet::new();
+        for &id in &self.order {
+            if let Some(adapter) = self.adapter(id)
+                && adapter.supports_profiles()
+            {
+                set.spawn(async move { (id, read_usage_profiles_async(adapter).await) });
+            }
+        }
+        let mut catalogs = HashMap::new();
+        while let Some(res) = set.join_next().await {
+            if let Ok((id, catalog)) = res {
+                catalogs.insert(id, catalog);
+            }
+        }
+        catalogs
     }
 }
 

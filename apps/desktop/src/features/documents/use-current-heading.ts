@@ -41,16 +41,80 @@ export function useCurrentHeading(
   }, []);
   useEffect(() => {
     if (!scroller || headings.length === 0) return;
-    const measure = () => {
+    const elements: (HTMLElement | null)[] = headings.map((heading) =>
+      headingElement(scroller, heading.id),
+    );
+    let cached: { id: string; top: number }[] | null = null;
+    let cachedMonotonic = true;
+    let cachedScrollHeight = -1;
+
+    const resolveElement = (index: number): HTMLElement | null => {
+      let element = elements[index] ?? null;
+      if (!element || !element.isConnected) {
+        element = headingElement(scroller, headings[index]!.id);
+        elements[index] = element;
+      }
+      return element;
+    };
+
+    const rebuildCache = () => {
       const top = scroller.getBoundingClientRect().top;
-      const offsets = headings.map((heading) => {
-        const element = headingElement(scroller, heading.id);
-        return element && !element.closest("[hidden]")
-          ? element.getBoundingClientRect().top - top
-          : Number.POSITIVE_INFINITY;
-      });
-      const index = currentHeading(offsets, READING_LINE);
-      const id = index === null ? null : (headings[index]?.id ?? null);
+      const scrollTop = scroller.scrollTop;
+      const next: { id: string; top: number }[] = [];
+      let monotonic = true;
+      let previousTop = Number.NEGATIVE_INFINITY;
+      for (let i = 0; i < headings.length; i++) {
+        const element = resolveElement(i);
+        if (!element || element.closest("[hidden]")) continue;
+        const offset = element.getBoundingClientRect().top - top + scrollTop;
+        if (offset < previousTop) monotonic = false;
+        previousTop = offset;
+        next.push({ id: headings[i]!.id, top: offset });
+      }
+      cached = next;
+      cachedMonotonic = monotonic;
+      cachedScrollHeight = scroller.scrollHeight;
+    };
+
+    const measure = () => {
+      let id: string | null;
+      // Use cached content-space offsets + binary search when real layout exists;
+      // fall back to live DOM measurement in jsdom where layout heights are 0.
+      if (scroller.scrollHeight > 0 && scroller.clientHeight > 0) {
+        if (cached === null || scroller.scrollHeight !== cachedScrollHeight) {
+          rebuildCache();
+        }
+        const entries = cached!;
+        const threshold = scroller.scrollTop + READING_LINE;
+        if (entries.length === 0) {
+          id = headings[0]?.id ?? null;
+        } else if (cachedMonotonic) {
+          let lo = 0;
+          let hi = entries.length;
+          while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            if (entries[mid]!.top <= threshold) lo = mid + 1;
+            else hi = mid;
+          }
+          id = lo > 0 ? entries[lo - 1]!.id : (headings[0]?.id ?? null);
+        } else {
+          let found: string | null = headings[0]?.id ?? null;
+          for (const entry of entries) {
+            if (entry.top <= threshold) found = entry.id;
+          }
+          id = found;
+        }
+      } else {
+        const top = scroller.getBoundingClientRect().top;
+        const offsets = headings.map((_, i) => {
+          const element = resolveElement(i);
+          return element && !element.closest("[hidden]")
+            ? element.getBoundingClientRect().top - top
+            : Number.POSITIVE_INFINITY;
+        });
+        const index = currentHeading(offsets, READING_LINE);
+        id = index === null ? null : (headings[index]?.id ?? null);
+      }
       setLive(id);
       if (held.current !== null && held.current === id) endJump();
     };
@@ -59,26 +123,41 @@ export function useCurrentHeading(
       measure();
     };
     measure();
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(() => {
+        cached = null;
+        if (scroller.scrollHeight > 0 && scroller.clientHeight > 0) measure();
+      });
+      observer.observe(scroller);
+      if (scroller.firstElementChild) {
+        observer.observe(scroller.firstElementChild);
+      }
+    }
     scroller.addEventListener("scroll", measure, { passive: true });
     scroller.addEventListener("scrollend", release);
     for (const type of ["wheel", "touchstart", "keydown", "pointerdown"])
       scroller.addEventListener(type, release, { passive: true });
     return () => {
+      observer?.disconnect();
       scroller.removeEventListener("scroll", measure);
       scroller.removeEventListener("scrollend", release);
       for (const type of ["wheel", "touchstart", "keydown", "pointerdown"])
         scroller.removeEventListener(type, release);
     };
   }, [scroller, headings, folded, introFolded, endJump]);
-  const goTo = (id: string) => {
-    if (!scroller) return;
-    held.current = id;
-    setChosen(id);
-    headingElement(scroller, id)?.scrollIntoView({
-      block: "start",
-      behavior: readingScrollBehavior(),
-    });
-  };
+  const goTo = useCallback(
+    (id: string) => {
+      if (!scroller) return;
+      held.current = id;
+      setChosen(id);
+      headingElement(scroller, id)?.scrollIntoView({
+        block: "start",
+        behavior: readingScrollBehavior(),
+      });
+    },
+    [scroller],
+  );
   const current = chosen ?? live;
   return {
     current: headings.some((heading) => heading.id === current)

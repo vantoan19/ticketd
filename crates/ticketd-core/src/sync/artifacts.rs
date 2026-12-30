@@ -7,10 +7,12 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs::{self, File},
+    io::{Cursor, Read},
 };
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::{
     SyncNoticeKind,
@@ -122,32 +124,62 @@ fn replace_links(
     fields: &BTreeMap<String, SyncValue>,
 ) -> Result<(), Error> {
     let wanted = links(fields)?;
-    for held in held_links(connection, artifact_id)? {
-        if !wanted.iter().any(|link| {
-            (&link.owner_kind, &link.owner_id, &link.version_id)
-                == (&held.owner_kind, &held.owner_id, &held.version_id)
-        }) {
-            connection.execute(
-                "DELETE FROM artifact_references WHERE via = 'link' AND artifact_id = ?1
-                     AND owner_kind = ?2 AND owner_id = ?3 AND version_id = ?4",
-                params![artifact_id, held.owner_kind, held.owner_id, held.version_id],
-            )?;
+    let wanted_keys: HashSet<(&str, &str, &str)> = wanted
+        .iter()
+        .map(|link| {
+            (
+                link.owner_kind.as_str(),
+                link.owner_id.as_str(),
+                link.version_id.as_str(),
+            )
+        })
+        .collect();
+    let held = held_links(connection, artifact_id)?;
+    let mut delete_statement = None;
+    for link in &held {
+        if !wanted_keys.contains(&(
+            link.owner_kind.as_str(),
+            link.owner_id.as_str(),
+            link.version_id.as_str(),
+        )) {
+            let statement = match &mut delete_statement {
+                Some(statement) => statement,
+                None => delete_statement.insert(connection.prepare_cached(
+                    "DELETE FROM artifact_references WHERE via = 'link' AND artifact_id = ?1
+                         AND owner_kind = ?2 AND owner_id = ?3 AND version_id = ?4",
+                )?),
+            };
+            statement.execute(params![
+                artifact_id,
+                link.owner_kind,
+                link.owner_id,
+                link.version_id
+            ])?;
         }
     }
-    for link in wanted {
-        connection.execute(
+    drop(delete_statement);
+    if !wanted.is_empty() {
+        let mut insert_statement = connection.prepare_cached(
             "INSERT INTO artifact_references(owner_kind, owner_id, artifact_id, version_id, via, origin)
              VALUES (?1, ?2, ?3, ?4, 'link', ?5)
              ON CONFLICT(owner_kind, owner_id, artifact_id, version_id, via)
              DO UPDATE SET origin = excluded.origin WHERE origin IS NOT excluded.origin",
-            params![link.owner_kind, link.owner_id, artifact_id, link.version_id, link.origin],
         )?;
+        for link in wanted {
+            insert_statement.execute(params![
+                link.owner_kind,
+                link.owner_id,
+                artifact_id,
+                link.version_id,
+                link.origin
+            ])?;
+        }
     }
     Ok(())
 }
 
 fn held_links(connection: &Connection, artifact_id: &str) -> Result<Vec<Link>, Error> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT owner_kind, owner_id, version_id, origin FROM artifact_references
          WHERE via = 'link' AND artifact_id = ?1",
     )?;
@@ -247,22 +279,38 @@ fn release_parts(record: &SyncRecord) -> impl Iterator<Item = &SyncPart> {
 
 /// The versions with every predecessor before the versions that follow it.
 fn ordered(versions: Vec<ArtifactVersion>) -> Result<Vec<ArtifactVersion>, Error> {
-    let mut pending = versions;
-    let mut placed: HashSet<String> = HashSet::new();
-    let mut ordered = Vec::with_capacity(pending.len());
-    while !pending.is_empty() {
-        let (ready, rest): (Vec<_>, Vec<_>) = pending.into_iter().partition(|version| {
-            version
-                .predecessor_id
-                .as_ref()
-                .is_none_or(|predecessor| placed.contains(predecessor))
-        });
-        if ready.is_empty() {
-            return Err(bad("a version follows one that the file does not hold"));
+    let total = versions.len();
+    let mut slots: Vec<Option<ArtifactVersion>> = versions.into_iter().map(Some).collect();
+    let mut wave: Vec<usize> = Vec::new();
+    let mut children: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, slot) in slots.iter().enumerate() {
+        if let Some(version) = slot {
+            match &version.predecessor_id {
+                None => wave.push(index),
+                Some(predecessor) => {
+                    children.entry(predecessor.clone()).or_default().push(index);
+                }
+            }
         }
-        placed.extend(ready.iter().map(|version| version.id.clone()));
-        ordered.extend(ready);
-        pending = rest;
+    }
+    let mut ordered = Vec::with_capacity(total);
+    while !wave.is_empty() {
+        let mut next_wave = Vec::new();
+        for index in wave {
+            if let Some(version) = slots[index].take() {
+                if let Some(dependents) = children.remove(&version.id) {
+                    next_wave.extend(dependents);
+                }
+                ordered.push(version);
+            }
+        }
+        if next_wave.len() > 1 {
+            next_wave.sort_unstable();
+        }
+        wave = next_wave;
+    }
+    if ordered.len() != total {
+        return Err(bad("a version follows one that the file does not hold"));
     }
     Ok(ordered)
 }
@@ -306,7 +354,7 @@ pub(crate) fn validate(record: &SyncRecord) -> Result<(), Error> {
 }
 
 fn strings(connection: &Connection, sql: &str, id: &str) -> Result<Vec<String>, Error> {
-    let mut statement = connection.prepare(sql)?;
+    let mut statement = connection.prepare_cached(sql)?;
     Ok(statement
         .query_map([id], |row| row.get(0))?
         .collect::<Result<_, _>>()?)
@@ -322,23 +370,22 @@ pub(crate) fn read(connection: &Connection, id: &str) -> Result<Option<SyncRecor
 pub(crate) fn read_rows(connection: &Connection, id: &str) -> Result<Option<SyncRecord>, Error> {
     let Some((title, summary, artifact_type, origin, alternative_of, archived, favorite)) =
         connection
-            .query_row(
+            .prepare_cached(
                 "SELECT title, summary, type, origin, alternative_of_id, archived,
                     EXISTS(SELECT 1 FROM artifact_favorites WHERE artifact_id = ?1)
              FROM artifacts WHERE id = ?1",
-                [id],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, Option<String>>(4)?,
-                        row.get::<_, bool>(5)?,
-                        row.get::<_, bool>(6)?,
-                    ))
-                },
-            )
+            )?
+            .query_row([id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, bool>(5)?,
+                    row.get::<_, bool>(6)?,
+                ))
+            })
             .optional()?
     else {
         return Ok(None);
@@ -381,20 +428,14 @@ pub(crate) fn read_rows(connection: &Connection, id: &str) -> Result<Option<Sync
     )?
     .into_iter()
     .collect();
-    let mut parts = strings(
-        connection,
-        "SELECT id FROM artifact_versions WHERE artifact_id = ?1",
-        id,
-    )?
-    .iter()
-    .map(|version| {
-        version_part(
-            &artifacts::read_version(connection, id, version)?,
-            aside.contains(version),
-        )
-    })
-    .collect::<Result<Vec<_>, _>>()?;
-    let mut statement = connection.prepare(
+    let mut parts = artifacts::read_all_versions(connection, id)?
+        .into_iter()
+        .map(|version| {
+            let kept_aside = aside.contains(&version.id);
+            version_part(&version, kept_aside)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut statement = connection.prepare_cached(
         "SELECT id, chosen_id, contenders, seen, origin FROM artifact_choices
          WHERE artifact_id = ?1",
     )?;
@@ -429,7 +470,7 @@ pub(crate) fn read_rows(connection: &Connection, id: &str) -> Result<Option<Sync
             fields,
         });
     }
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT a.id, a.version_id, a.origin FROM artifact_acceptances a
          JOIN artifact_versions v ON v.id = a.version_id WHERE v.artifact_id = ?1",
     )?;
@@ -454,8 +495,9 @@ pub(crate) fn read_rows(connection: &Connection, id: &str) -> Result<Option<Sync
             fields,
         });
     }
-    let mut statement = connection
-        .prepare("SELECT id, version_id, origin FROM artifact_releases WHERE artifact_id = ?1")?;
+    let mut statement = connection.prepare_cached(
+        "SELECT id, version_id, origin FROM artifact_releases WHERE artifact_id = ?1",
+    )?;
     let releases = statement
         .query_map([id], |row| {
             Ok((
@@ -494,35 +536,58 @@ pub(crate) fn apply(
     connection: &Connection,
     record: &SyncRecord,
 ) -> Result<Vec<MissingTarget>, Error> {
-    let missing = missing_files(connection, record)?;
+    let parsed_versions = versions(record)?;
+    let released = release_parts(record)
+        .map(|part| required(part, "version"))
+        .collect::<Result<HashSet<_>, _>>()?;
+    let missing = missing_files_for(connection, &parsed_versions, &released)?;
     if missing.is_empty() {
-        apply_rows(connection, record)?;
+        apply_rows_with(connection, record, parsed_versions, &released)?;
         grouping::sync::apply(connection, record)?;
     }
     Ok(missing)
 }
 
 /// The Files its versions name that are not known here. A released version records its own.
-fn missing_files(
+fn missing_files_for(
     connection: &Connection,
-    record: &SyncRecord,
+    parsed_versions: &[ArtifactVersion],
+    released: &HashSet<&str>,
 ) -> Result<Vec<MissingTarget>, Error> {
-    let released = release_parts(record)
-        .map(|part| required(part, "version"))
-        .collect::<Result<HashSet<_>, _>>()?;
-    let mut known =
-        connection.prepare_cached("SELECT EXISTS(SELECT 1 FROM attachments WHERE id = ?1)")?;
-    let mut missing = BTreeSet::new();
-    for version in versions(record)? {
+    let mut needed = BTreeSet::new();
+    for version in parsed_versions {
         if released.contains(version.id.as_str()) {
             continue;
         }
-        for member in version.members {
-            if !known.query_row([&member.file_id], |row| row.get(0))? {
-                missing.insert(member.file_id);
-            }
+        for member in &version.members {
+            needed.insert(member.file_id.as_str());
         }
     }
+    if needed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let missing: Vec<String> = if needed.len() == 1 {
+        let Some(&id) = needed.iter().next() else {
+            return Ok(Vec::new());
+        };
+        let exists: bool = connection
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM attachments WHERE id = ?1)")?
+            .query_row([id], |row| row.get(0))?;
+        if exists {
+            Vec::new()
+        } else {
+            vec![id.to_owned()]
+        }
+    } else {
+        let ids: Vec<&str> = needed.into_iter().collect();
+        let mut statement = connection.prepare_cached(
+            "SELECT ids.value FROM json_each(?1) AS ids
+             WHERE NOT EXISTS (SELECT 1 FROM attachments WHERE id = ids.value)",
+        )?;
+        statement
+            .query_map([serde_json::to_string(&ids)?], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()?
+    };
     Ok(missing
         .into_iter()
         .map(|id| MissingTarget {
@@ -533,21 +598,36 @@ fn missing_files(
 }
 
 pub(crate) fn apply_rows(connection: &Connection, record: &SyncRecord) -> Result<(), Error> {
-    let versions = ordered(versions(record)?)?;
+    let parsed_versions = versions(record)?;
+    let released = release_parts(record)
+        .map(|part| required(part, "version"))
+        .collect::<Result<HashSet<_>, _>>()?;
+    apply_rows_with(connection, record, parsed_versions, &released)
+}
+
+fn apply_rows_with(
+    connection: &Connection,
+    record: &SyncRecord,
+    parsed_versions: Vec<ArtifactVersion>,
+    released: &HashSet<&str>,
+) -> Result<(), Error> {
+    let versions = ordered(parsed_versions)?;
     let get = |name| text(&record.fields, name);
     let root = versions
         .first()
         .ok_or_else(|| bad("an Artifact needs a version"))?;
-    connection.execute(
-        "INSERT INTO artifacts(id, title, summary, type, origin, current_version_id, alternative_of_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-         ON CONFLICT(id) DO UPDATE SET title = excluded.title, summary = excluded.summary,
-             type = excluded.type, origin = excluded.origin,
-             alternative_of_id = excluded.alternative_of_id
-         WHERE title IS NOT excluded.title OR summary IS NOT excluded.summary
-             OR type IS NOT excluded.type OR origin IS NOT excluded.origin
-             OR alternative_of_id IS NOT excluded.alternative_of_id",
-        params![
+    connection
+        .prepare_cached(
+            "INSERT INTO artifacts(id, title, summary, type, origin, current_version_id, alternative_of_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(id) DO UPDATE SET title = excluded.title, summary = excluded.summary,
+                 type = excluded.type, origin = excluded.origin,
+                 alternative_of_id = excluded.alternative_of_id
+             WHERE title IS NOT excluded.title OR summary IS NOT excluded.summary
+                 OR type IS NOT excluded.type OR origin IS NOT excluded.origin
+                 OR alternative_of_id IS NOT excluded.alternative_of_id",
+        )?
+        .execute(params![
             record.id,
             get("title"),
             get("summary"),
@@ -555,40 +635,49 @@ pub(crate) fn apply_rows(connection: &Connection, record: &SyncRecord) -> Result
             get("origin"),
             root.id,
             get("alternative_of")
-        ],
-    )?;
+        ])?;
     let flag = |name| record.fields.get(name) == Some(&SyncValue::Flag(true));
-    connection.execute(
-        "UPDATE artifacts SET archived = ?2 WHERE id = ?1 AND archived IS NOT ?2",
-        params![record.id, flag("archived")],
-    )?;
-    connection.execute(
-        if flag("favorite") {
+    connection
+        .prepare_cached("UPDATE artifacts SET archived = ?2 WHERE id = ?1 AND archived IS NOT ?2")?
+        .execute(params![record.id, flag("archived")])?;
+    connection
+        .prepare_cached(if flag("favorite") {
             "INSERT OR IGNORE INTO artifact_favorites(artifact_id) VALUES (?1)"
         } else {
             "DELETE FROM artifact_favorites WHERE artifact_id = ?1"
-        },
-        [&record.id],
-    )?;
+        })?
+        .execute([&record.id])?;
     replace_tags(connection, &record.id, &record.fields)?;
     replace_links(connection, &record.id, &record.fields)?;
-    let released = release_parts(record)
-        .map(|part| required(part, "version"))
-        .collect::<Result<HashSet<_>, _>>()?;
+    let mut existing_owners: HashMap<String, String> = if versions.len() == 1 {
+        let mut owners = HashMap::with_capacity(1);
+        if let Some(owner) = connection
+            .prepare_cached("SELECT artifact_id FROM artifact_versions WHERE id = ?1")?
+            .query_row([&versions[0].id], |row| row.get::<_, String>(0))
+            .optional()?
+        {
+            owners.insert(versions[0].id.clone(), owner);
+        }
+        owners
+    } else {
+        let version_ids: Vec<&str> = versions.iter().map(|version| version.id.as_str()).collect();
+        let mut statement = connection.prepare_cached(
+            "SELECT v.id, v.artifact_id FROM json_each(?1) ids
+             JOIN artifact_versions v ON v.id = ids.value",
+        )?;
+        statement
+            .query_map([serde_json::to_string(&version_ids)?], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<Result<HashMap<_, _>, _>>()?
+    };
     for version in &versions {
         if released.contains(version.id.as_str()) {
             for member in &version.members {
                 record_purged_file(connection, member)?;
             }
         }
-        let owner: Option<String> = connection
-            .query_row(
-                "SELECT artifact_id FROM artifact_versions WHERE id = ?1",
-                [&version.id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        match owner {
+        match existing_owners.remove(&version.id) {
             None => {
                 artifacts::insert_version(connection, &record.id, version)?;
                 await_payloads(connection, version)?;
@@ -599,64 +688,91 @@ pub(crate) fn apply_rows(connection: &Connection, record: &SyncRecord) -> Result
             Some(_) => return Err(bad("a version already belongs to another Artifact")),
         }
     }
+    let mut kept_aside_stmt = None;
     for part in &record.parts {
         if part.kind == SyncPartKind::ArtifactVersion
             && part.fields.get("kept_aside") == Some(&SyncValue::Flag(true))
         {
-            connection.execute(
-                "INSERT OR IGNORE INTO artifact_kept_aside(version_id, artifact_id)
-                 VALUES (?1, ?2)",
-                params![part.id, record.id],
-            )?;
+            let statement = match &mut kept_aside_stmt {
+                Some(statement) => statement,
+                None => kept_aside_stmt.insert(connection.prepare_cached(
+                    "INSERT OR IGNORE INTO artifact_kept_aside(version_id, artifact_id)
+                     VALUES (?1, ?2)",
+                )?),
+            };
+            statement.execute(params![part.id, record.id])?;
         }
     }
+    drop(kept_aside_stmt);
+    let mut choice_stmt = None;
     for part in choice_parts(record) {
-        connection.execute(
-            "INSERT OR IGNORE INTO artifact_choices(id, artifact_id, chosen_id, contenders, seen, origin)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                part.id,
-                record.id,
-                required(part, "chosen")?,
-                serde_json::to_string(&set(part, "contenders"))?,
-                serde_json::to_string(&set(part, "seen"))?,
-                required(part, "origin")?
-            ],
-        )?;
+        let statement = match &mut choice_stmt {
+            Some(statement) => statement,
+            None => choice_stmt.insert(connection.prepare_cached(
+                "INSERT OR IGNORE INTO artifact_choices(id, artifact_id, chosen_id, contenders, seen, origin)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?),
+        };
+        statement.execute(params![
+            part.id,
+            record.id,
+            required(part, "chosen")?,
+            serde_json::to_string(&set(part, "contenders"))?,
+            serde_json::to_string(&set(part, "seen"))?,
+            required(part, "origin")?
+        ])?;
     }
+    drop(choice_stmt);
     // Every version is in place by now. Two acceptances of one version are both kept.
+    let mut acceptance_stmt = None;
     for part in acceptance_parts(record) {
-        connection.execute(
-            "INSERT OR IGNORE INTO artifact_acceptances(id, version_id, origin) VALUES (?1, ?2, ?3)",
-            params![part.id, required(part, "version")?, required(part, "origin")?],
-        )?;
+        let statement = match &mut acceptance_stmt {
+            Some(statement) => statement,
+            None => acceptance_stmt.insert(connection.prepare_cached(
+                "INSERT OR IGNORE INTO artifact_acceptances(id, version_id, origin) VALUES (?1, ?2, ?3)",
+            )?),
+        };
+        statement.execute(params![
+            part.id,
+            required(part, "version")?,
+            required(part, "origin")?
+        ])?;
     }
+    drop(acceptance_stmt);
     // A release is only ever added, so a desktop that still holds the version cannot
     // undo one.
+    let mut release_stmt = None;
     for part in release_parts(record) {
-        connection.execute(
-            "INSERT OR IGNORE INTO artifact_releases(id, artifact_id, version_id, origin)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![
-                part.id,
-                record.id,
-                required(part, "version")?,
-                required(part, "origin")?
-            ],
-        )?;
+        let statement = match &mut release_stmt {
+            Some(statement) => statement,
+            None => release_stmt.insert(connection.prepare_cached(
+                "INSERT OR IGNORE INTO artifact_releases(id, artifact_id, version_id, origin)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )?),
+        };
+        statement.execute(params![
+            part.id,
+            record.id,
+            required(part, "version")?,
+            required(part, "origin")?
+        ])?;
     }
+    drop(release_stmt);
     artifact_heads::settle(connection, &record.id)
 }
 
 /// Remember that these contents have yet to reach this desktop, until
 /// [`Workspace::settle_awaited_payloads`] finds them stored.
 fn await_payloads(connection: &Connection, version: &ArtifactVersion) -> Result<(), Error> {
+    if version.members.is_empty() {
+        return Ok(());
+    }
+    let mut statement = connection.prepare_cached(
+        "INSERT OR IGNORE INTO artifact_awaited_payloads(payload_id, attachment_id, filename)
+         VALUES (?1, ?2, ?3)",
+    )?;
     for member in &version.members {
-        connection.execute(
-            "INSERT OR IGNORE INTO artifact_awaited_payloads(payload_id, attachment_id, filename)
-             VALUES (?1, ?2, ?3)",
-            params![member.payload_id, member.file_id, member.filename],
-        )?;
+        statement.execute(params![member.payload_id, member.file_id, member.filename])?;
     }
     Ok(())
 }
@@ -664,17 +780,18 @@ fn await_payloads(connection: &Connection, version: &ArtifactVersion) -> Result<
 /// A released version's File can have been purged before it ever reached sync storage.
 /// The version still needs a File to name, so it is recorded as what it is: purged.
 fn record_purged_file(connection: &Connection, member: &ArtifactMember) -> Result<(), Error> {
-    connection.execute(
-        "INSERT INTO attachments(id, display_name, original_filename, size_bytes, kind, locator, quarantined, purge_state)
-         VALUES (?1, ?2, ?2, ?3, 'local_snapshot', ?4, 1, 'purged')
-         ON CONFLICT(id) DO NOTHING",
-        params![
+    connection
+        .prepare_cached(
+            "INSERT INTO attachments(id, display_name, original_filename, size_bytes, kind, locator, quarantined, purge_state)
+             VALUES (?1, ?2, ?2, ?3, 'local_snapshot', ?4, 1, 'purged')
+             ON CONFLICT(id) DO NOTHING",
+        )?
+        .execute(params![
             member.file_id,
             member.filename,
             member.size_bytes,
             artifacts::locator(&member.file_id, &member.file_id, &member.filename)
-        ],
-    )?;
+        ])?;
     Ok(())
 }
 
@@ -688,30 +805,46 @@ fn replace_tags(
         Some(SyncValue::Set(tags)) => tags.clone(),
         _ => BTreeSet::new(),
     };
-    for tag in strings(
+    let held: HashSet<String> = strings(
         connection,
         "SELECT tag_name FROM artifact_tags WHERE artifact_id = ?1",
         artifact_id,
-    )? {
-        if !wanted.contains(&tag) {
-            connection.execute(
-                "DELETE FROM artifact_tags WHERE artifact_id = ?1 AND tag_name = ?2",
-                params![artifact_id, tag],
-            )?;
+    )?
+    .into_iter()
+    .collect();
+    let mut delete_stmt = None;
+    for tag in &held {
+        if !wanted.contains(tag) {
+            let statement = match &mut delete_stmt {
+                Some(statement) => statement,
+                None => delete_stmt.insert(connection.prepare_cached(
+                    "DELETE FROM artifact_tags WHERE artifact_id = ?1 AND tag_name = ?2",
+                )?),
+            };
+            statement.execute(params![artifact_id, tag])?;
         }
     }
+    drop(delete_stmt);
+    let mut insert_stmt = None;
     for tag in wanted {
+        if held.contains(&tag) {
+            continue;
+        }
         tags::ensure_name(connection, &tag)?;
-        connection.execute(
-            "INSERT OR IGNORE INTO artifact_tags(artifact_id, tag_name) VALUES (?1, ?2)",
-            params![artifact_id, tag],
-        )?;
+        let statement = match &mut insert_stmt {
+            Some(statement) => statement,
+            None => insert_stmt.insert(connection.prepare_cached(
+                "INSERT OR IGNORE INTO artifact_tags(artifact_id, tag_name) VALUES (?1, ?2)",
+            )?),
+        };
+        statement.execute(params![artifact_id, tag])?;
     }
     Ok(())
 }
 
 /// The payloads the storage is known to hold.
 pub(crate) struct StoredPayloads {
+    published_files: BTreeSet<String>,
     ids: BTreeSet<String>,
     /// Whether all raw files were listed. A run's own listing leaves them out where it can.
     complete: bool,
@@ -733,13 +866,29 @@ pub(crate) fn stored_payloads(
     workspace: &Workspace,
     listing: &[RemoteFile],
 ) -> Result<StoredPayloads, Error> {
-    let (_, ids) = workspace.published_attachments()?;
+    let (published_files, ids) = workspace.published_attachments()?;
     let mut stored = StoredPayloads {
+        published_files,
         ids,
         complete: false,
     };
     stored.add(listing);
     Ok(stored)
+}
+
+/// Build [`StoredPayloads`] directly from an already-parsed run manifest without re-reading SQLite.
+pub(super) fn stored_payloads_from_manifest(
+    manifest: &super::attachments::Manifest,
+    listing: &[RemoteFile],
+) -> StoredPayloads {
+    let (published_files, ids) = super::attachments::published_from_manifest(manifest);
+    let mut stored = StoredPayloads {
+        published_files,
+        ids,
+        complete: false,
+    };
+    stored.add(listing);
+    stored
 }
 
 /// Names the notice that a version's stored contents could not be fetched.
@@ -752,7 +901,7 @@ fn members(
     connection: &Connection,
     artifact_id: Option<&str>,
 ) -> Result<Vec<ArtifactMember>, Error> {
-    let mut statement = connection.prepare(concat!(
+    let mut statement = connection.prepare_cached(concat!(
         "SELECT DISTINCT m.attachment_id, m.payload_id, m.filename, m.size_bytes, m.sha256
          FROM artifact_members m JOIN artifact_versions v ON v.id = m.version_id
          WHERE (?1 IS NULL OR v.artifact_id = ?1) AND v.id NOT IN (",
@@ -784,57 +933,181 @@ pub(crate) fn upload_payloads(
     artifact_id: &str,
     stored: &mut StoredPayloads,
 ) -> Result<bool, Error> {
-    let (files, _) = workspace.published_attachments()?;
     let root = workspace.attachment_directory()?;
     let mut complete = true;
     let mut wanted = members(&workspace.connection, Some(artifact_id))?;
     let removed = grouping::sync::removed_members(&workspace.connection, artifact_id)?;
     let held = removed.is_empty();
     wanted.extend(removed);
+    let mut seen = HashSet::new();
+    let mut missing = Vec::new();
     for member in wanted {
         // Another desktop lists an Artifact's members by the Files the manifest names.
-        if !files.contains(&member.file_id) {
+        if !stored.published_files.contains(&member.file_id) {
             complete = false;
             continue;
         }
-        if stored.ids.contains(&member.payload_id) {
+        if stored.ids.contains(&member.payload_id) || !seen.insert(member.payload_id.clone()) {
             continue;
         }
+        missing.push(member);
+    }
+    enum UploadOutcome {
+        Uploaded,
+        MissingLocal,
+    }
+    const IN_MEMORY_UPLOAD_LIMIT: u64 = 16 * 1024 * 1024;
+    let upload_one = |member: &ArtifactMember| -> Result<UploadOutcome, Error> {
         let path = root.join(artifacts::locator(
             &member.file_id,
             &member.payload_id,
             &member.filename,
         ));
-        let source = File::open(&path).ok().and_then(|mut file| {
-            (digest(&mut file).ok()? == (member.sha256.clone(), member.size_bytes)).then_some(file)
-        });
-        let Some(mut source) = source else {
-            // Before it counts as missing, every raw file is listed, once a run.
-            if !stored.complete {
-                stored.add(&remote.list(folder)?);
-                stored.complete = true;
-            }
-            if stored.ids.contains(&member.payload_id) {
-                continue;
-            }
-            notify(
-                &workspace.connection,
-                &format!("artifact-payload:{artifact_id}:{}", member.payload_id),
-                &SyncNoticeKind::UnreadableFile {
-                    path: format!("artifacts/{}", member.filename),
-                    reason: "its stored bytes are missing or changed on this desktop".into(),
-                },
-            )?;
-            complete = false;
-            continue;
+        let Ok(mut file) = File::open(&path) else {
+            return Ok(UploadOutcome::MissingLocal);
         };
-        let key = RemoteKey::new(RemoteKind::Attachment, &member.payload_id);
-        match remote.write(folder, &key, &member.filename, None, &mut source) {
-            // Already there, from an interrupted run or another desktop.
-            Ok(_) | Err(RemoteError::PreconditionFailed { current: Some(_) }) => {}
-            Err(error) => return Err(error.into()),
+        let Ok(metadata) = file.metadata() else {
+            return Ok(UploadOutcome::MissingLocal);
+        };
+        if metadata.len() != member.size_bytes {
+            return Ok(UploadOutcome::MissingLocal);
         }
-        stored.ids.insert(member.payload_id);
+        let key = RemoteKey::new(RemoteKind::Attachment, &member.payload_id);
+        let precomputed = Some((member.sha256.as_str(), member.size_bytes));
+        let mut computed = None;
+        let result = if member.size_bytes <= IN_MEMORY_UPLOAD_LIMIT {
+            let mut body = Vec::with_capacity(member.size_bytes as usize);
+            if (&mut file)
+                .take(IN_MEMORY_UPLOAD_LIMIT + 1)
+                .read_to_end(&mut body)
+                .is_err()
+                || body.len() as u64 != member.size_bytes
+            {
+                return Ok(UploadOutcome::MissingLocal);
+            }
+            let hash: String = Sha256::digest(&body)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            if hash != member.sha256 {
+                return Ok(UploadOutcome::MissingLocal);
+            }
+            let mut cursor = Cursor::new(body);
+            remote.write_with_digest(
+                folder,
+                &key,
+                &member.filename,
+                None,
+                &mut cursor,
+                precomputed,
+                &mut computed,
+            )
+        } else {
+            if digest(&mut file).ok().as_ref() != Some(&(member.sha256.clone(), member.size_bytes))
+            {
+                return Ok(UploadOutcome::MissingLocal);
+            }
+            remote.write_with_digest(
+                folder,
+                &key,
+                &member.filename,
+                None,
+                &mut file,
+                precomputed,
+                &mut computed,
+            )
+        };
+        match result {
+            // Already there, from an interrupted run or another desktop.
+            Ok(_) | Err(RemoteError::PreconditionFailed { current: Some(_) }) => {
+                Ok(UploadOutcome::Uploaded)
+            }
+            Err(error) => Err(error.into()),
+        }
+    };
+    let outcomes: Vec<Option<Result<UploadOutcome, Error>>> = if missing.len() <= 1 {
+        missing
+            .iter()
+            .map(|member| Some(upload_one(member)))
+            .collect()
+    } else {
+        const MAX_WORKERS: usize = 4;
+        type PayloadUploadSlot = std::sync::Mutex<Option<Result<UploadOutcome, Error>>>;
+        let workers = missing.len().min(MAX_WORKERS);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let failed = std::sync::atomic::AtomicBool::new(false);
+        let results: Vec<PayloadUploadSlot> = (0..missing.len())
+            .map(|_| std::sync::Mutex::new(None))
+            .collect();
+        let run_worker = || {
+            loop {
+                if failed.load(std::sync::atomic::Ordering::Acquire) {
+                    break;
+                }
+                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(member) = missing.get(index) else {
+                    break;
+                };
+                let outcome = upload_one(member);
+                if outcome.is_err() {
+                    failed.store(true, std::sync::atomic::Ordering::Release);
+                }
+                *results[index]
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(outcome);
+            }
+        };
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(workers.saturating_sub(1));
+            for _ in 1..workers {
+                handles.push(scope.spawn(run_worker));
+            }
+            run_worker();
+            for handle in handles {
+                if handle.join().is_err() {
+                    return Err(Error::Sync(
+                        "An artifact payload upload worker stopped unexpectedly.".into(),
+                    ));
+                }
+            }
+            Ok::<_, Error>(())
+        })?;
+        results
+            .into_iter()
+            .map(|slot| {
+                slot.into_inner()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            })
+            .collect()
+    };
+    for (member, outcome) in missing.into_iter().zip(outcomes) {
+        let Some(outcome) = outcome else {
+            break;
+        };
+        match outcome? {
+            UploadOutcome::Uploaded => {
+                stored.ids.insert(member.payload_id);
+            }
+            UploadOutcome::MissingLocal => {
+                // Before it counts as missing, every raw file is listed, once a run.
+                if !stored.complete {
+                    stored.add(&remote.list(folder)?);
+                    stored.complete = true;
+                }
+                if stored.ids.contains(&member.payload_id) {
+                    continue;
+                }
+                notify(
+                    &workspace.connection,
+                    &format!("artifact-payload:{artifact_id}:{}", member.payload_id),
+                    &SyncNoticeKind::UnreadableFile {
+                        path: format!("artifacts/{}", member.filename),
+                        reason: "its stored bytes are missing or changed on this desktop".into(),
+                    },
+                )?;
+                complete = false;
+            }
+        }
     }
     Ok(complete || !held)
 }
@@ -844,54 +1117,98 @@ impl Workspace {
     /// that they were skipped. From then on a backup needs them.
     pub(super) fn settle_awaited_payloads(&self) -> Result<(), Error> {
         let root = self.attachment_directory()?;
-        let mut statement = self
-            .connection
-            .prepare("SELECT payload_id, attachment_id, filename FROM artifact_awaited_payloads")?;
-        let awaited = statement
-            .query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        for (payload_id, file_id, filename) in awaited {
-            if root
-                .join(artifacts::locator(&file_id, &payload_id, &filename))
-                .is_file()
-            {
-                self.connection.execute(
-                    "DELETE FROM artifact_awaited_payloads WHERE payload_id = ?1",
-                    [payload_id],
-                )?;
+        let awaited = {
+            let mut statement = self.connection.prepare_cached(
+                "SELECT payload_id, attachment_id, filename FROM artifact_awaited_payloads",
+            )?;
+            statement
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let settled_awaited: Vec<String> = awaited
+            .into_iter()
+            .filter_map(|(payload_id, file_id, filename)| {
+                root.join(artifacts::locator(&file_id, &payload_id, &filename))
+                    .is_file()
+                    .then_some(payload_id)
+            })
+            .collect();
+        let reported = {
+            let mut statement = self.connection.prepare_cached(
+                "SELECT cause FROM sync_notices WHERE cause >= 'artifact-download:' AND cause < 'artifact-download;'",
+            )?;
+            statement
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let mut settled_causes: Vec<String> = Vec::new();
+        if !reported.is_empty() {
+            let payload_ids: Vec<&str> = reported
+                .iter()
+                .filter_map(|cause| cause.strip_prefix("artifact-download:"))
+                .collect();
+            if !payload_ids.is_empty() {
+                let mut statement = self.connection.prepare_cached(concat!(
+                    "SELECT DISTINCT m.attachment_id, m.payload_id, m.filename
+                     FROM json_each(?1) ids
+                     JOIN artifact_members m ON m.payload_id = ids.value
+                     JOIN artifact_versions v ON v.id = m.version_id
+                     WHERE v.id NOT IN (",
+                    artifacts::release::released_versions!(),
+                    ")"
+                ))?;
+                let matched = statement
+                    .query_map([serde_json::to_string(&payload_ids)?], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                        ))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?;
+                let mut seen = HashSet::new();
+                for (file_id, payload_id, filename) in matched {
+                    if root
+                        .join(artifacts::locator(&file_id, &payload_id, &filename))
+                        .is_file()
+                        && seen.insert(payload_id.clone())
+                    {
+                        settled_causes.push(skipped_cause(&payload_id));
+                    }
+                }
             }
         }
-        let reported = self
-            .connection
-            .prepare("SELECT cause FROM sync_notices WHERE cause LIKE 'artifact-download:%'")?
-            .query_map([], |row| row.get(0))?
-            .collect::<Result<HashSet<String>, _>>()?;
-        if reported.is_empty() {
+        if settled_awaited.is_empty() && settled_causes.is_empty() {
             return Ok(());
         }
-        for member in members(&self.connection, None)? {
-            let cause = skipped_cause(&member.payload_id);
-            if reported.contains(&cause)
-                && root
-                    .join(artifacts::locator(
-                        &member.file_id,
-                        &member.payload_id,
-                        &member.filename,
-                    ))
-                    .is_file()
-            {
-                self.connection
-                    .execute("DELETE FROM sync_notices WHERE cause = ?1", [cause])?;
-                touch(&self.connection)?;
+        crate::write_scope::run(&self.connection, |tx| {
+            if !settled_awaited.is_empty() {
+                let mut delete = tx.prepare_cached(
+                    "DELETE FROM artifact_awaited_payloads WHERE payload_id = ?1",
+                )?;
+                for payload_id in &settled_awaited {
+                    delete.execute([payload_id])?;
+                }
             }
-        }
-        Ok(())
+            if !settled_causes.is_empty() {
+                let mut delete = tx.prepare_cached("DELETE FROM sync_notices WHERE cause = ?1")?;
+                let mut deleted_any = false;
+                for cause in &settled_causes {
+                    deleted_any |= delete.execute([cause])? > 0;
+                }
+                drop(delete);
+                if deleted_any {
+                    touch(tx)?;
+                }
+            }
+            Ok(())
+        })
     }
 
     /// Fetch the member payloads this desktop is missing. One that is absent from the
@@ -950,59 +1267,142 @@ impl Workspace {
             .map(|file| (file.key.id, file.version))
             .collect();
         fs::create_dir_all(&root)?;
-        for (payload_id, member) in missing {
+        enum MemberOutcome {
+            Ready(tempfile::TempDir),
+            Unavailable,
+            Fatal(Error),
+        }
+        let download_one = |payload_id: &str,
+                            member: &ArtifactMember,
+                            version: Option<&str>|
+         -> Result<MemberOutcome, Error> {
+            let Some(version) = version else {
+                return Ok(MemberOutcome::Unavailable);
+            };
             let stage = tempfile::Builder::new()
                 .prefix(".upload-")
                 .tempdir_in(&root)?;
             let bytes = stage.path().join("bytes");
             fs::create_dir(&bytes)?;
             let staged = bytes.join(&member.filename);
-            let fetched = match listed.get(&payload_id) {
-                Some(version) => {
-                    let key = RemoteKey::new(RemoteKind::Attachment, &payload_id);
-                    let mut output = File::create(&staged)?;
-                    match remote.download(folder, &key, version, &mut output) {
-                        Ok(()) => {
-                            output.sync_all()?;
-                            drop(output);
-                            digest(&mut File::open(&staged)?)?
-                                == (member.sha256.clone(), member.size_bytes)
-                        }
-                        Err(RemoteError::NotFound | RemoteError::Other(_)) => false,
-                        Err(error) => return Err(error.into()),
+            let key = RemoteKey::new(RemoteKind::Attachment, payload_id);
+            let mut output = super::attachments::HashingWriter::new(File::create(&staged)?);
+            match remote.download(folder, &key, version, &mut output) {
+                Ok(()) => {
+                    let (file, sha256, received) = output.finish()?;
+                    drop(file);
+                    if (sha256, received) == (member.sha256.clone(), member.size_bytes) {
+                        Ok(MemberOutcome::Ready(stage))
+                    } else {
+                        Ok(MemberOutcome::Unavailable)
                     }
                 }
-                None => false,
-            };
-            if !fetched {
-                notify(
-                    &self.connection,
-                    &skipped_cause(&payload_id),
-                    &SyncNoticeKind::UnreadableFile {
-                        path: format!("artifacts/{}", member.filename),
-                        reason: "the version's stored contents could not be fetched".into(),
-                    },
-                )?;
-                continue;
+                Err(RemoteError::NotFound | RemoteError::Other(_)) => {
+                    Ok(MemberOutcome::Unavailable)
+                }
+                Err(error) => Ok(MemberOutcome::Fatal(error.into())),
             }
-            attachments::sync_directory(&bytes)?;
-            attachments::sync_directory(stage.path())?;
-            let _lock = attachments::lock_uploads(&root)?;
-            let directory = root.join(attachment_revisions::payload_directory(
-                &member.file_id,
-                &payload_id,
-            ));
-            let target = directory.join("bytes");
-            if !directory.exists() {
-                fs::rename(stage.path(), &directory)?;
-                attachments::sync_directory(&root)?;
-            } else {
-                // The File's folder can already hold other names.
-                fs::create_dir_all(&target)?;
-                fs::rename(&staged, target.join(&member.filename))?;
-                attachments::sync_directory(&target)?;
+        };
+        let missing: Vec<(String, ArtifactMember)> = missing.into_iter().collect();
+        let mut first_fatal = None;
+        for chunk in missing.chunks(16) {
+            let outcomes: Vec<(&String, &ArtifactMember, Result<MemberOutcome, Error>)> =
+                if chunk.len() == 1 {
+                    let (payload_id, member) = &chunk[0];
+                    let version = listed.get(payload_id).map(String::as_str);
+                    vec![(
+                        payload_id,
+                        member,
+                        download_one(payload_id, member, version),
+                    )]
+                } else {
+                    let workers = 4.min(chunk.len());
+                    let next = std::sync::atomic::AtomicUsize::new(0);
+                    let stop = std::sync::atomic::AtomicBool::new(false);
+                    let results = std::sync::Mutex::new(Vec::with_capacity(chunk.len()));
+                    std::thread::scope(|scope| {
+                        for _ in 0..workers {
+                            let next = &next;
+                            let stop = &stop;
+                            let results = &results;
+                            let listed = &listed;
+                            scope.spawn(move || {
+                                while !stop.load(std::sync::atomic::Ordering::Acquire) {
+                                    let index =
+                                        next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                    let Some((payload_id, member)) = chunk.get(index) else {
+                                        break;
+                                    };
+                                    let version = listed.get(payload_id).map(String::as_str);
+                                    let outcome = download_one(payload_id, member, version);
+                                    if matches!(outcome, Ok(MemberOutcome::Fatal(_)) | Err(_)) {
+                                        stop.store(true, std::sync::atomic::Ordering::Release);
+                                    }
+                                    results
+                                        .lock()
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                        .push((payload_id, member, outcome));
+                                }
+                            });
+                        }
+                    });
+                    results.into_inner().unwrap_or_default()
+                };
+            let mut ready = Vec::new();
+            for (payload_id, member, outcome) in outcomes {
+                match outcome {
+                    Ok(MemberOutcome::Ready(stage)) => ready.push((member, stage)),
+                    Ok(MemberOutcome::Unavailable) => {
+                        notify(
+                            &self.connection,
+                            &skipped_cause(payload_id),
+                            &SyncNoticeKind::UnreadableFile {
+                                path: format!("artifacts/{}", member.filename),
+                                reason: "the version's stored contents could not be fetched".into(),
+                            },
+                        )?;
+                    }
+                    Ok(MemberOutcome::Fatal(error)) | Err(error) => {
+                        first_fatal.get_or_insert(error);
+                    }
+                }
             }
-            touch(&self.connection)?;
+            if !ready.is_empty() {
+                for (_, stage) in &ready {
+                    attachments::sync_directory(&stage.path().join("bytes"))?;
+                    attachments::sync_directory(stage.path())?;
+                }
+                let _lock = attachments::lock_uploads(&root)?;
+                let mut synced_root = false;
+                let mut synced_targets = HashSet::new();
+                for (member, stage) in ready {
+                    let directory = root.join(attachment_revisions::payload_directory(
+                        &member.file_id,
+                        &member.payload_id,
+                    ));
+                    let target = directory.join("bytes");
+                    let staged = stage.path().join("bytes").join(&member.filename);
+                    if !directory.exists() {
+                        fs::rename(stage.path(), &directory)?;
+                        synced_root = true;
+                    } else {
+                        // The File's folder can already hold other names.
+                        fs::create_dir_all(&target)?;
+                        fs::rename(&staged, target.join(&member.filename))?;
+                        synced_targets.insert(target);
+                    }
+                }
+                if synced_root {
+                    attachments::sync_directory(&root)?;
+                }
+                for target in synced_targets {
+                    attachments::sync_directory(&target)?;
+                }
+                touch(&self.connection)?;
+            }
+            if let Some(error) = first_fatal {
+                return Err(error);
+            }
         }
         self.settle_awaited_payloads()
     }

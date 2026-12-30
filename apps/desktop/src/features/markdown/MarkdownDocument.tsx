@@ -3,8 +3,10 @@ import {
   cloneElement,
   Fragment,
   isValidElement,
+  memo,
   createContext,
   createElement,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -38,6 +40,7 @@ import {
   WhiteboardNavigation,
 } from "@/features/documents/navigation";
 import { documents } from "@/features/documents/api";
+import { lookupDocumentTrashed } from "./trashed-document-cache";
 import {
   isHttpWebUrl,
   useWebLinkNavigation,
@@ -63,7 +66,11 @@ import { MermaidDiagram } from "./MermaidDiagram";
 import { AttachmentLink } from "@/features/attachments/AttachmentLink";
 import { AttachmentCardLink } from "./AttachmentCardLink";
 import { cardGaps, cardLinks } from "./attachment-cards";
-import { attachmentOrder, type PlaceMentions } from "./attachment-order";
+import {
+  attachmentOrder,
+  type PlaceMention,
+  type PlaceMentions,
+} from "./attachment-order";
 import { AttachmentPlace } from "@/features/attachments/attachment-place";
 import { CopyButton } from "@/components/ui/copy-button";
 import {
@@ -297,9 +304,11 @@ const TaskControl = createContext<{ name: string; toggle: () => void } | null>(
 const AttachmentCards = createContext(false);
 type RenderImage = (source: string, alt: string) => ReactNode;
 const UnattachedImage = createContext<RenderImage | undefined>(undefined);
-const AttachmentReplacement = createContext<
-  (node: ExtraProps["node"], uri: string) => ReferenceReplacement | undefined
->(() => undefined);
+const NOOP_REPLACEMENT = (): ReferenceReplacement | undefined => undefined;
+const AttachmentReplacement =
+  createContext<
+    (node: ExtraProps["node"], uri: string) => ReferenceReplacement | undefined
+  >(NOOP_REPLACEMENT);
 const remarkPlugins = [remarkGfm, references, htmlAsText, boldOnly];
 const urlTransform = (url: string) =>
   url.startsWith("ticketd:") ? url : defaultUrlTransform(url);
@@ -673,6 +682,13 @@ const TicketNavigation = createContext<{
   revision: number | undefined;
 }>({ select: undefined, revision: undefined });
 
+function documentTrashed(
+  id: string,
+  revision: number | undefined,
+): Promise<boolean> {
+  return lookupDocumentTrashed(id, revision, (docId) => documents.show(docId));
+}
+
 /** Says so when a linked Document is in the Trash, as a linked ticket does. */
 function TrashedMark({
   id,
@@ -684,14 +700,9 @@ function TrashedMark({
   const [trashed, setTrashed] = useState(false);
   useEffect(() => {
     let active = true;
-    void Promise.resolve(documents.show(id)).then(
-      (document) => {
-        if (active) setTrashed(document?.trashed === true);
-      },
-      () => {
-        if (active) setTrashed(false);
-      },
-    );
+    void documentTrashed(id, revision).then((value) => {
+      if (active) setTrashed(value);
+    });
     return () => {
       active = false;
     };
@@ -1517,7 +1528,278 @@ function hideFolded(
   }
 }
 
-export function MarkdownDocument({
+function readPlaceMentions(mentions: PlaceMentions) {
+  return mentions.current;
+}
+
+type StreamingBlock = {
+  start: number;
+  text: string;
+};
+
+const REFERENCE_DEF_RE = /^[ \t]*\[[^\]]+\]:/m;
+const MULTILINE_HTML_RE =
+  /<!--|<\/?(?:pre|script|style|textarea)\b|<\?|<!\[CDATA\[/i;
+const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const FENCE_CLOSE_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+const LIST_ITEM_RE = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
+const PROOF_PARAGRAPH_HINT_RE =
+  /!\[|ticketd:\/\/attachment\/|\.pdf(?:[?#)\s]|$)/i;
+const PROOF_START_RE = /^[ \t]*(?:!|\[|<)/;
+const ZERO_CHUNK_STARTS: readonly number[] = [0];
+
+/**
+ * Splits a streaming Markdown document at safe top-level blank-line boundaries
+ * (outside fenced code blocks, loose lists, blockquotes, tables, and adjacent
+ * proof/attachment-card paragraphs) so completed blocks stay memoized while
+ * only the active tail block re-parses.
+ */
+function splitStreamingBlocks(
+  source: string,
+  keepProofParagraphsTogether: boolean,
+): StreamingBlock[] {
+  const blocks: StreamingBlock[] = [];
+  let fence: { char: string; len: number } | null = null;
+  let blockStart = 0;
+  let blockNonBlank = false;
+  let blankRunStart = -1;
+  let blockHasList = false;
+  let blockHasBlockquote = false;
+  let blockHasTable = false;
+  let blockHasProofHint = false;
+
+  let pos = 0;
+  const length = source.length;
+  while (pos < length) {
+    const lineStart = pos;
+    let lineEnd = pos;
+    while (
+      lineEnd < length &&
+      source.charCodeAt(lineEnd) !== 10 &&
+      source.charCodeAt(lineEnd) !== 13
+    ) {
+      lineEnd += 1;
+    }
+    const lineContent = source.slice(lineStart, lineEnd);
+    let nextPos = lineEnd;
+    if (nextPos < length) {
+      if (
+        source.charCodeAt(nextPos) === 13 &&
+        source.charCodeAt(nextPos + 1) === 10
+      ) {
+        nextPos += 2;
+      } else {
+        nextPos += 1;
+      }
+    }
+    pos = nextPos;
+
+    if (fence !== null) {
+      const close = FENCE_CLOSE_RE.exec(lineContent);
+      const marker = close?.[1];
+      if (marker && marker[0] === fence.char && marker.length >= fence.len) {
+        fence = null;
+      }
+      blockNonBlank = true;
+      blankRunStart = -1;
+      continue;
+    }
+
+    const isBlank = /^[ \t]*$/.test(lineContent);
+    if (isBlank) {
+      if (blockNonBlank && blankRunStart < 0) {
+        blankRunStart = lineStart;
+      }
+      continue;
+    }
+
+    if (blankRunStart >= 0 && blockNonBlank) {
+      const indentedContinuation = /^(?: {2,}|\t)/.test(lineContent);
+      const continuesList =
+        blockHasList &&
+        (LIST_ITEM_RE.test(lineContent) || /^[ \t]/.test(lineContent));
+      const continuesBlockquote =
+        blockHasBlockquote && /^ {0,3}>/.test(lineContent);
+      const continuesTable = blockHasTable && /^ {0,3}\|/.test(lineContent);
+      const continuesProofGroup =
+        keepProofParagraphsTogether &&
+        blockHasProofHint &&
+        (PROOF_START_RE.test(lineContent) ||
+          PROOF_PARAGRAPH_HINT_RE.test(lineContent));
+
+      if (
+        !indentedContinuation &&
+        !continuesList &&
+        !continuesBlockquote &&
+        !continuesTable &&
+        !continuesProofGroup
+      ) {
+        blocks.push({
+          start: blockStart,
+          text: source.slice(blockStart, blankRunStart),
+        });
+        blockStart = lineStart;
+        blockHasList = false;
+        blockHasBlockquote = false;
+        blockHasTable = false;
+        blockHasProofHint = false;
+      }
+    }
+
+    blockNonBlank = true;
+    blankRunStart = -1;
+
+    const openFence = FENCE_OPEN_RE.exec(lineContent);
+    const fenceMarker = openFence?.[1];
+    const fenceInfo = openFence?.[2] ?? "";
+    if (fenceMarker && !(fenceMarker[0] === "`" && fenceInfo.includes("`"))) {
+      fence = { char: fenceMarker[0]!, len: fenceMarker.length };
+      continue;
+    }
+
+    if (LIST_ITEM_RE.test(lineContent)) blockHasList = true;
+    if (/^ {0,3}>/.test(lineContent)) blockHasBlockquote = true;
+    if (/^ {0,3}\|/.test(lineContent)) blockHasTable = true;
+    if (
+      keepProofParagraphsTogether &&
+      PROOF_PARAGRAPH_HINT_RE.test(lineContent)
+    ) {
+      blockHasProofHint = true;
+    }
+  }
+
+  if (blockStart < length) {
+    const tailEnd =
+      fence === null && blankRunStart >= 0 ? blankRunStart : length;
+    blocks.push({
+      start: blockStart,
+      text: source.slice(blockStart, tailEnd),
+    });
+  }
+  return blocks;
+}
+
+function shiftChunkStarts(
+  starts: readonly number[],
+  blockStart: number,
+  blockLength: number,
+): readonly number[] | undefined {
+  const blockEnd = blockStart + blockLength;
+  let hasBeforeOrAtStart = false;
+  let shifted: number[] | undefined;
+  for (let i = 0; i < starts.length; i += 1) {
+    const start = starts[i]!;
+    if (start <= blockStart) {
+      hasBeforeOrAtStart = true;
+    } else if (start < blockEnd) {
+      if (!shifted) shifted = hasBeforeOrAtStart ? [0] : [];
+      shifted.push(start - blockStart);
+    } else {
+      break;
+    }
+  }
+  if (!shifted) return hasBeforeOrAtStart ? ZERO_CHUNK_STARTS : undefined;
+  return shifted;
+}
+
+function sameNumberList(
+  a: readonly number[] | undefined,
+  b: readonly number[] | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+type MarkdownBlockProps = {
+  text: string;
+  chunkStarts: readonly number[] | undefined;
+  mentions: PlaceMentions;
+  groupProofs: boolean;
+  attachmentCards: boolean;
+  scopedImages: boolean;
+};
+
+const MarkdownBlock = memo(
+  function MarkdownBlock({
+    text,
+    chunkStarts,
+    mentions,
+    groupProofs,
+    attachmentCards,
+    scopedImages,
+  }: MarkdownBlockProps) {
+    return (
+      <MarkdownSource.Provider value={text}>
+        <ReactMarkdown
+          remarkPlugins={
+            chunkStarts?.length
+              ? [...remarkPlugins, [chunkFade, chunkStarts]]
+              : remarkPlugins
+          }
+          rehypePlugins={[
+            [attachmentOrder, mentions],
+            ...(groupProofs ? [groupProofBlocks] : []),
+            ...(attachmentCards ? [cardGaps] : []),
+          ]}
+          urlTransform={scopedImages ? scopedImageUrl : urlTransform}
+          components={components}
+        >
+          {text}
+        </ReactMarkdown>
+      </MarkdownSource.Provider>
+    );
+  },
+  (prev, next) =>
+    prev.text === next.text &&
+    prev.mentions === next.mentions &&
+    prev.groupProofs === next.groupProofs &&
+    prev.attachmentCards === next.attachmentCards &&
+    prev.scopedImages === next.scopedImages &&
+    sameNumberList(prev.chunkStarts, next.chunkStarts),
+);
+
+const BLOCK_MENTIONS = new WeakMap<PlaceMentions, Map<number, PlaceMentions>>();
+
+function getBlockMentions(root: PlaceMentions, start: number): PlaceMentions {
+  let store = BLOCK_MENTIONS.get(root);
+  if (!store) {
+    store = new Map();
+    BLOCK_MENTIONS.set(root, store);
+  }
+  let existing = store.get(start);
+  if (!existing) {
+    existing = { current: [] };
+    store.set(start, existing);
+  }
+  return existing;
+}
+
+function readBlockMentions(
+  root: PlaceMentions,
+  starts: readonly number[],
+): PlaceMention[] {
+  const store = BLOCK_MENTIONS.get(root);
+  if (!store) return [];
+  const found: PlaceMention[] = [];
+  const seen = new Set<string>();
+  for (const start of starts) {
+    const slot = store.get(start);
+    if (!slot) continue;
+    for (const item of slot.current) {
+      if (!seen.has(item.uri)) {
+        seen.add(item.uri);
+        found.push(item);
+      }
+    }
+  }
+  return found;
+}
+
+export const MarkdownDocument = memo(function MarkdownDocument({
   source,
   select,
   revision,
@@ -1598,67 +1880,118 @@ export function MarkdownDocument({
   useLayoutEffect(() => {
     currentSource.current = source;
   }, [source]);
-  async function changeTaskMarker(
-    start: number,
-    end: number,
-    checked: boolean,
-  ) {
-    if (!onChange || currentSource.current !== source) return;
-    const next =
-      source.slice(0, start) + (checked ? "x" : " ") + source.slice(end);
-    try {
-      await onChange(next, new AbortController().signal);
-    } catch {
-      statusLine.show({
-        tone: "error",
-        message: "Couldn't change checklist item",
-      });
-    }
-  }
-  function replacement(node: ExtraProps["node"], uri: string) {
-    const start = node?.position?.start.offset;
-    const end = node?.position?.end.offset;
-    if (!onChange || start === undefined || end === undefined) return undefined;
-    return async (
-      file: Attachment,
-      _requestId: string,
-      signal: AbortSignal,
-    ) => {
-      const nextUri = await attachments.uri(file.id);
-      signal.throwIfAborted();
-      replacementHistory.current ??= `undo:attachment-replacement:${crypto.randomUUID()}`;
-      await recovery.put(
-        replacementHistory.current,
-        null,
-        [source, `[File](${nextUri})`],
-        "undo",
-      );
-      signal.throwIfAborted();
-      if (currentSource.current !== source)
-        throw new Error(
-          "The content changed while choosing a replacement. Close the preview and select the reference again.",
+  const changeTaskMarker = useCallback(
+    async (start: number, end: number, checked: boolean) => {
+      if (!onChange || currentSource.current !== source) return;
+      const next =
+        source.slice(0, start) + (checked ? "x" : " ") + source.slice(end);
+      try {
+        await onChange(next, new AbortController().signal);
+      } catch {
+        statusLine.show({
+          tone: "error",
+          message: "Couldn't change checklist item",
+        });
+      }
+    },
+    [onChange, source, statusLine],
+  );
+  const replacement = useCallback(
+    (node: ExtraProps["node"], uri: string) => {
+      const start = node?.position?.start.offset;
+      const end = node?.position?.end.offset;
+      if (!onChange || start === undefined || end === undefined)
+        return undefined;
+      const snapshot = source;
+      return async (
+        file: Attachment,
+        _requestId: string,
+        signal: AbortSignal,
+      ) => {
+        const nextUri = await attachments.uri(file.id);
+        signal.throwIfAborted();
+        replacementHistory.current ??= `undo:attachment-replacement:${crypto.randomUUID()}`;
+        await recovery.put(
+          replacementHistory.current,
+          null,
+          [snapshot, `[File](${nextUri})`],
+          "undo",
         );
-      await onChange(
-        source.slice(0, start) +
-          replaceDestination(source.slice(start, end), uri, nextUri) +
-          source.slice(end),
-        signal,
-      );
-    };
-  }
+        signal.throwIfAborted();
+        if (currentSource.current !== snapshot)
+          throw new Error(
+            "The content changed while choosing a replacement. Close the preview and select the reference again.",
+          );
+        await onChange(
+          snapshot.slice(0, start) +
+            replaceDestination(snapshot.slice(start, end), uri, nextUri) +
+            snapshot.slice(end),
+          signal,
+        );
+      };
+    },
+    [onChange, recovery, source],
+  );
+  const replacementValue = onChange ? replacement : NOOP_REPLACEMENT;
   // The files this text links or shows, in reading order, noted while it parses.
   const [mentions] = useState<PlaceMentions>(() => ({ current: [] }));
-  const place = () =>
-    mentions.current.map(({ uri, node }) => ({
+  const streamingBlockStarts = useRef<readonly number[] | null>(null);
+  const place = useCallback(() => {
+    const starts = streamingBlockStarts.current;
+    const list = starts
+      ? readBlockMentions(mentions, starts)
+      : readPlaceMentions(mentions);
+    return list.map(({ uri, node }) => ({
       uri,
-      replace: replacement(node, uri),
+      replace: replacementValue(node, uri),
     }));
+  }, [mentions, replacementValue]);
   // Parsing is the cost (about 70 ms at 50 kB): cache the text and fade marks.
   // What a block needs besides its text reaches it through the providers below.
   const scopedImages = renderUnattachedImage !== undefined;
   const groupProofs = richMedia || renderProofGroup !== undefined;
-  const rendered = useMemo(
-    () => (
+  const canSplitStreaming = Boolean(
+    chunkStarts?.length &&
+    !headings &&
+    !ranges &&
+    !changed &&
+    !onChange &&
+    !mention &&
+    !source.includes("[^") &&
+    !REFERENCE_DEF_RE.test(source) &&
+    !MULTILINE_HTML_RE.test(source),
+  );
+  const streamingBlocks = useMemo(
+    () =>
+      canSplitStreaming
+        ? splitStreamingBlocks(source, groupProofs || attachmentCards)
+        : null,
+    [canSplitStreaming, source, groupProofs, attachmentCards],
+  );
+  useLayoutEffect(() => {
+    streamingBlockStarts.current = streamingBlocks
+      ? streamingBlocks.map((block) => block.start)
+      : null;
+  }, [streamingBlocks]);
+  const rendered = useMemo(() => {
+    if (streamingBlocks && chunkStarts?.length) {
+      return streamingBlocks.map((block) => (
+        <MarkdownBlock
+          key={block.start}
+          text={block.text}
+          chunkStarts={shiftChunkStarts(
+            chunkStarts,
+            block.start,
+            block.text.length,
+          )}
+          mentions={getBlockMentions(mentions, block.start)}
+          groupProofs={groupProofs}
+          attachmentCards={attachmentCards}
+          scopedImages={scopedImages}
+        />
+      ));
+    }
+    return (
       <ReactMarkdown
         remarkPlugins={
           chunkStarts?.length
@@ -1677,18 +2010,18 @@ export function MarkdownDocument({
       >
         {source}
       </ReactMarkdown>
-    ),
-    [
-      source,
-      chunkStarts,
-      mentions,
-      groupProofs,
-      attachmentCards,
-      ranges,
-      changed,
-      scopedImages,
-    ],
-  );
+    );
+  }, [
+    streamingBlocks,
+    source,
+    chunkStarts,
+    mentions,
+    groupProofs,
+    attachmentCards,
+    ranges,
+    changed,
+    scopedImages,
+  ]);
   const anchors = useMemo(
     () => headings && new Map(headings.map((h) => [h.offset, h])),
     [headings],
@@ -1698,33 +2031,45 @@ export function MarkdownDocument({
     if (root.current && headings)
       hideFolded(root.current, headings, folding?.folded, folding?.introFolded);
   }, [rendered, headings, folding?.folded, folding?.introFolded]);
+  const ticketNavigation = useMemo(
+    () => ({ select, revision }),
+    [select, revision],
+  );
+  const taskMarker = useMemo(
+    () => (onChange ? changeTaskMarker : null),
+    [onChange, changeTaskMarker],
+  );
+  const ticketCardOptions = useMemo(
+    () => ({
+      enabled: entityCards,
+      render: renderTicketCard,
+      artifact: renderArtifactCard,
+    }),
+    [entityCards, renderTicketCard, renderArtifactCard],
+  );
+  const visualActions = useMemo(
+    () => ({ onSendToChat, onOpenVisualPreview }),
+    [onSendToChat, onOpenVisualPreview],
+  );
   return (
     <div className="markdown-document" ref={root}>
-      <TicketNavigation.Provider value={{ select, revision }}>
+      <TicketNavigation.Provider value={ticketNavigation}>
         <MentionTarget.Provider value={mention ?? null}>
           <HeadingAnchors.Provider value={anchors ?? null}>
             <Folding.Provider value={folding ?? null}>
               <MarkdownSource.Provider value={source}>
-                <AttachmentReplacement.Provider value={replacement}>
+                <AttachmentReplacement.Provider value={replacementValue}>
                   <AttachmentCards.Provider value={attachmentCards}>
                     <AttachmentPlace.Provider value={place}>
                       <BlockRangeRenderer.Provider value={renderRange ?? null}>
-                        <ChangeTaskMarker.Provider
-                          value={onChange ? changeTaskMarker : null}
-                        >
+                        <ChangeTaskMarker.Provider value={taskMarker}>
                           <FileLineOpener.Provider
                             value={onOpenFileLine ?? null}
                           >
                             <TicketCardOptions.Provider
-                              value={{
-                                enabled: entityCards,
-                                render: renderTicketCard,
-                                artifact: renderArtifactCard,
-                              }}
+                              value={ticketCardOptions}
                             >
-                              <VisualActions.Provider
-                                value={{ onSendToChat, onOpenVisualPreview }}
-                              >
+                              <VisualActions.Provider value={visualActions}>
                                 <RichMediaRenderer.Provider
                                   value={renderProofGroup}
                                 >
@@ -1751,4 +2096,4 @@ export function MarkdownDocument({
       </TicketNavigation.Provider>
     </div>
   );
-}
+});

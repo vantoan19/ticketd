@@ -1078,7 +1078,7 @@ fn finish(db: &Connection, id: &str, end: &Terminal) -> Result<(), Error> {
     crate::chats::observe(
         db,
         &chat_id,
-        ChatObservation::Tool {
+        &ChatObservation::Tool {
             tool_id: format!("ticketd:connector:{id}"),
             turn_id: Some(turn_id),
             owner: ChatOwner::Main,
@@ -1134,7 +1134,7 @@ fn recover(db: &Connection, restored: bool) -> Result<(), Error> {
             crate::chats::observe(
                 db,
                 &chat_id,
-                ChatObservation::InteractionResolved {
+                &ChatObservation::InteractionResolved {
                     interaction_id,
                     state: crate::ChatInteractionState::Expired,
                     response: None,

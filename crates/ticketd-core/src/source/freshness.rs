@@ -457,14 +457,14 @@ impl Workspace {
 
     fn read_source_statuses(&self) -> Result<Vec<SourceStatus>, Error> {
         let sources = super::refresh_sources_configuration(&self.connection)?;
+        let router = configured_storage::SourceRouter::new(&sources);
         let (mut statement, jobs) = configured_storage::status_catalog(&self.connection, &sources)?;
         let mut counts = std::collections::HashMap::<(String, Option<String>), (u32, u32)>::new();
         for ticket in configured_storage::tracked(&self.connection, None)? {
-            let id = ticket
-                .connection(&sources)
-                .map(|source| source.saved.id.clone());
+            let id = router
+                .connection(&ticket)
+                .map(|source| source.saved.id.as_str());
             let public_id = id
-                .as_deref()
                 .and_then(configured_storage::public_connection_id)
                 .map(str::to_owned);
             let count = counts.entry((ticket.provider, public_id)).or_default();
@@ -525,42 +525,33 @@ impl Workspace {
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
+        let source_providers: HashSet<&str> = sources
+            .iter()
+            .map(|source| source.saved.provider.as_str())
+            .collect();
         rows.retain(|status| {
             status.connection_id.is_some()
                 || configured_storage::is_aggregate_source(&status.provider)
                 || status.tracked_tickets > 0
-                || !sources
-                    .iter()
-                    .any(|source| source.saved.provider == status.provider)
+                || !source_providers.contains(status.provider.as_str())
         });
         Ok(rows)
     }
 
     pub(super) fn source_schedule(&self) -> Result<Vec<ScheduledConnection>, Error> {
         self.read(|workspace| {
-            let connection = &workspace.connection;
-            let mut jobs = super::refresh_sources_configuration(connection)?
-                .into_iter()
-                .map(|job| job.saved.id)
-                .collect::<Vec<_>>();
-            jobs.extend(configured_storage::pending_reconciliation_jobs(connection)?);
-            jobs.into_iter()
-                .map(|job| {
-                    let (queries, id) = status_queries(&job);
-                    let (hold, last_success): (Option<i64>, Option<String>) = connection
-                        .prepare_cached(queries.timing)?
-                        .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
-                        .optional()?
-                        .unwrap_or_default();
-                    Ok(ScheduledConnection {
-                        id: job,
+            Ok(
+                configured_storage::scheduled_connection_timings(&workspace.connection)?
+                    .into_iter()
+                    .map(|(id, hold, last_success)| ScheduledConnection {
+                        id,
                         hold_until: hold.and_then(|time| u64::try_from(time).ok()).unwrap_or(0),
                         last_success_millis: last_success
                             .and_then(|time| DateTime::parse_from_rfc3339(&time).ok())
                             .and_then(|time| u64::try_from(time.timestamp_millis()).ok()),
                     })
-                })
-                .collect()
+                    .collect(),
+            )
         })
     }
 

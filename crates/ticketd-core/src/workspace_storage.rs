@@ -24,17 +24,82 @@ pub(crate) fn configure(connection: &Connection) -> Result<(), Error> {
 /// Check the file before trusting any application rows, using the same format
 /// checks for ordinary opens and short-lived connector authorization checks.
 pub(crate) fn format_state(connection: &Connection) -> Result<(i64, bool), Error> {
-    if crate::backup::table_exists(connection, "ticketd_backup_container")?
-        || crate::backup::table_exists(connection, "ticketd_backup_files")?
-    {
+    let probe = probe_open_state(connection)?;
+    if probe.is_backup_container {
         return Err(Error::Backup("this is an attachment backup container; restore it with `ticketd restore-workspace <backup>` or Settings › Backups & export".into()));
     }
-    let version = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    let legacy = crate::backup::table_exists(connection, "efforts")?;
-    if legacy {
+    if probe.is_legacy_effort {
         return Err(Error::LegacyEffortWorkspace);
     }
-    Ok((version, SCHEMA.needs_upgrade(connection, version)?))
+    let version = probe.version;
+    let needs_upgrade = SCHEMA.needs_upgrade_with_applied(
+        connection,
+        version,
+        probe.applied_migrations.as_deref(),
+    )?;
+    Ok((version, needs_upgrade))
+}
+
+struct OpenProbe {
+    version: i64,
+    is_backup_container: bool,
+    is_legacy_effort: bool,
+    applied_migrations: Option<Vec<String>>,
+}
+
+fn probe_open_state(connection: &Connection) -> Result<OpenProbe, Error> {
+    let fast = connection.prepare_cached(
+        "SELECT (SELECT user_version FROM pragma_user_version),
+                COALESCE(MAX(CASE WHEN name IN ('ticketd_backup_container', 'ticketd_backup_files') THEN 1 ELSE 0 END), 0),
+                COALESCE(MAX(CASE WHEN name = 'efforts' THEN 1 ELSE 0 END), 0),
+                (SELECT json_group_array(id) FROM workspace_migrations)
+           FROM sqlite_master
+          WHERE type = 'table'
+            AND name IN ('ticketd_backup_container', 'ticketd_backup_files', 'efforts')",
+    );
+    match fast {
+        Ok(mut stmt) => {
+            let (version, is_backup_container, is_legacy_effort, applied_json): (
+                i64,
+                bool,
+                bool,
+                String,
+            ) = stmt.query_row([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })?;
+            let applied_migrations: Vec<String> = serde_json::from_str(&applied_json)?;
+            Ok(OpenProbe {
+                version,
+                is_backup_container,
+                is_legacy_effort,
+                applied_migrations: Some(applied_migrations),
+            })
+        }
+        Err(
+            rusqlite::Error::SqlInputError {
+                msg: ref message, ..
+            }
+            | rusqlite::Error::SqliteFailure(_, Some(ref message)),
+        ) if message.contains("no such table") || message.contains("no such column") => {
+            let (version, is_backup_container, is_legacy_effort) = connection
+                .prepare_cached(
+                    "SELECT (SELECT user_version FROM pragma_user_version),
+                            COALESCE(MAX(CASE WHEN name IN ('ticketd_backup_container', 'ticketd_backup_files') THEN 1 ELSE 0 END), 0),
+                            COALESCE(MAX(CASE WHEN name = 'efforts' THEN 1 ELSE 0 END), 0)
+                       FROM sqlite_master
+                      WHERE type = 'table'
+                        AND name IN ('ticketd_backup_container', 'ticketd_backup_files', 'efforts')",
+                )?
+                .query_row([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+            Ok(OpenProbe {
+                version,
+                is_backup_container,
+                is_legacy_effort,
+                applied_migrations: None,
+            })
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// A short-lived connection for checking saved authority. Keeps the Workspace
@@ -176,6 +241,7 @@ const RECORDS: &[Storage] = &[
     crate::sync::ticket_tags::STORAGE,
     crate::tags::STORAGE,
     crate::ticket_documents::STORAGE,
+    crate::today::STORAGE,
     crate::ticket_tag_group_organizing::STORAGE,
     crate::ticket_tag_groups::STORAGE,
     crate::ticket_tag_moves::undo_guards::STORAGE,
@@ -183,18 +249,23 @@ const RECORDS: &[Storage] = &[
     crate::versions::STORAGE,
 ];
 
-pub(crate) static SCHEMA: Schema = Schema {
-    steps: &legacy::LADDER,
-    storage: RECORDS,
-    register_migration_functions: crate::document_links::register_heading_function,
-};
+pub(crate) static SCHEMA: Schema = Schema::new(
+    &legacy::LADDER,
+    RECORDS,
+    crate::document_links::register_heading_function,
+);
 
 pub(crate) fn clone_empty_workspace(
     path: &std::path::Path,
     flags: rusqlite::OpenFlags,
 ) -> Result<(), Error> {
-    SCHEMA.clone_empty_workspace(path)?;
-    refresh_cloned_workspace_identity(path, flags)
+    if matches!(
+        SCHEMA.clone_empty_workspace(path)?,
+        crate::format::EmptyWorkspaceInit::Cloned
+    ) {
+        refresh_cloned_workspace_identity(path, flags)?;
+    }
+    Ok(())
 }
 
 #[cfg(feature = "test-schema")]

@@ -14,10 +14,12 @@ import {
 import { useLatchedWorkspaceChange } from "@/lib/workspace-change";
 import { useVisible } from "@/lib/workspace-reads";
 
+import { ATTACHMENT_PAGE } from "./files-place";
+
+export { ATTACHMENT_PAGE };
+
 /** Typing settles this long before the search is sent. */
 const SEARCH_DELAY_MS = 150;
-/** How many files one "Show 50 more" adds. */
-export const ATTACHMENT_PAGE = 50;
 
 /**
  * A pasted ticketd link ("<ticketd://attachment/{workspace}/{id}>") searches

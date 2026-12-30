@@ -446,9 +446,29 @@ enum HeadFile {
 fn head_file(root: &Path, name: &str) -> Result<HeadFile, Error> {
     // ls-tree can read a checkout's HEAD from inside its .git directory. Only a
     // Chat folder inside an actual worktree has a baseline scoped to the folder.
-    let context = read_git(root)
+    // Spawn both read-only lookups concurrently; both outputs are tiny (a few bytes
+    // for rev-parse and at most one tree entry for ls-tree).
+    let context_child = read_git(root)
         .args(["rev-parse", "--is-inside-work-tree"])
-        .output()?;
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let tree_child = read_git(root)
+        .args([
+            "--literal-pathspecs",
+            "ls-tree",
+            "-l",
+            "-z",
+            "HEAD",
+            "--",
+            name,
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let context = context_child.wait_with_output();
+    let tree = tree_child.and_then(|child| child.wait_with_output());
+    let context = context?;
     if !context.status.success() {
         if context.stderr.starts_with(b"fatal: not a git repository") {
             return Ok(HeadFile::NoWorktree);
@@ -462,17 +482,7 @@ fn head_file(root: &Path, name: &str) -> Result<HeadFile, Error> {
     }
     // Read Git objects, never git-diff's working tree input. This keeps existing
     // checkout attributes, filters and custom diff commands out of the byte read.
-    let tree = read_git(root)
-        .args([
-            "--literal-pathspecs",
-            "ls-tree",
-            "-l",
-            "-z",
-            "HEAD",
-            "--",
-            name,
-        ])
-        .output()?;
+    let tree = tree?;
     if !tree.status.success() {
         let reason = String::from_utf8_lossy(&tree.stderr);
         if reason.starts_with("fatal: Not a valid object name HEAD") {
@@ -536,6 +546,10 @@ fn head_file(root: &Path, name: &str) -> Result<HeadFile, Error> {
     Ok(HeadFile::Tracked(bytes))
 }
 
+const DIFF_BINARY_PROBE_BYTES: usize = 8000;
+const DIFF_CONTEXT_LINES: usize = 3;
+const MAX_MYERS_EDIT_DISTANCE: usize = 512;
+
 fn diff_bytes(
     name: &str,
     before: Option<&[u8]>,
@@ -551,6 +565,358 @@ fn diff_bytes(
     if before == after {
         return read_patch(name, "");
     }
+    let change = match (before, after) {
+        (None, Some(_)) => Some(ChatFileDiffKind::Added),
+        (Some(_), None) => Some(ChatFileDiffKind::Deleted),
+        _ => None,
+    };
+    let is_binary_prefix =
+        |bytes: &[u8]| bytes[..bytes.len().min(DIFF_BINARY_PROBE_BYTES)].contains(&0);
+    if before.is_some_and(is_binary_prefix) || after.is_some_and(is_binary_prefix) {
+        return Ok(ChatFileDiff {
+            path: name.to_owned(),
+            binary: true,
+            baseline_missing: false,
+            change,
+            hunks: Vec::new(),
+        });
+    }
+    let has_later_nul = |bytes: &[u8]| bytes.contains(&0);
+    if !before.is_some_and(has_later_nul)
+        && !after.is_some_and(has_later_nul)
+        && let (Ok(before_text), Ok(after_text)) = (
+            before.map_or(Ok(""), std::str::from_utf8),
+            after.map_or(Ok(""), std::str::from_utf8),
+        )
+        && let Some(diff) = diff_text_in_process(name, before_text, after_text, change)?
+    {
+        return Ok(diff);
+    }
+    diff_bytes_git(name, before, after, change)
+}
+
+#[derive(Clone, Copy)]
+enum DiffOp {
+    Equal(usize),
+    Remove(usize),
+    Add(usize),
+}
+
+fn diff_line(kind: ChatDiffLineKind, raw: &str) -> ChatDiffLine {
+    match raw.strip_suffix('\n') {
+        Some(text) => ChatDiffLine {
+            kind,
+            text: text.to_owned(),
+            no_newline: false,
+        },
+        None => ChatDiffLine {
+            kind,
+            text: raw.to_owned(),
+            no_newline: true,
+        },
+    }
+}
+
+fn diff_text_in_process(
+    name: &str,
+    before_text: &str,
+    after_text: &str,
+    change: Option<ChatFileDiffKind>,
+) -> Result<Option<ChatFileDiff>, Error> {
+    let before_lines: Vec<&str> = before_text.split_inclusive('\n').collect();
+    let after_lines: Vec<&str> = after_text.split_inclusive('\n').collect();
+
+    if before_lines.is_empty() && after_lines.is_empty() {
+        return Ok(Some(ChatFileDiff {
+            path: name.to_owned(),
+            binary: false,
+            baseline_missing: false,
+            change,
+            hunks: Vec::new(),
+        }));
+    }
+
+    let prefix = before_lines
+        .iter()
+        .zip(after_lines.iter())
+        .take_while(|(left, right)| left == right)
+        .count();
+    let mut suffix = 0;
+    while prefix + suffix < before_lines.len()
+        && prefix + suffix < after_lines.len()
+        && before_lines[before_lines.len() - 1 - suffix]
+            == after_lines[after_lines.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+
+    let old_mid = &before_lines[prefix..before_lines.len() - suffix];
+    let new_mid = &after_lines[prefix..after_lines.len() - suffix];
+    let Some(mut mid_ops) = myers_diff_ops(old_mid, new_mid, prefix, prefix) else {
+        return Ok(None);
+    };
+
+    // Match unified diff ordering: within each contiguous change run, removals precede additions.
+    normalize_change_runs(&mut mid_ops);
+
+    let mut ops = Vec::with_capacity(prefix + mid_ops.len() + suffix);
+    for idx in 0..prefix {
+        ops.push(DiffOp::Equal(idx));
+    }
+    ops.extend(mid_ops);
+    let old_suffix_start = before_lines.len() - suffix;
+    for offset in 0..suffix {
+        ops.push(DiffOp::Equal(old_suffix_start + offset));
+    }
+
+    let hunks = build_unified_hunks(&ops, &before_lines, &after_lines)?;
+    Ok(Some(ChatFileDiff {
+        path: name.to_owned(),
+        binary: false,
+        baseline_missing: false,
+        change,
+        hunks,
+    }))
+}
+
+fn myers_diff_ops(
+    a: &[&str],
+    b: &[&str],
+    old_offset: usize,
+    new_offset: usize,
+) -> Option<Vec<DiffOp>> {
+    let n = a.len();
+    let m = b.len();
+    if n == 0 {
+        return Some((0..m).map(|j| DiffOp::Add(new_offset + j)).collect());
+    }
+    if m == 0 {
+        return Some((0..n).map(|i| DiffOp::Remove(old_offset + i)).collect());
+    }
+    let max_d = MAX_MYERS_EDIT_DISTANCE.min(n + m);
+    let v_offset = max_d + 1;
+    let mut v = vec![0usize; 2 * max_d + 3];
+    let mut trace: Vec<Vec<u32>> = Vec::new();
+    let mut found_d: Option<usize> = None;
+
+    'search: for d in 0..=max_d {
+        let d_isize = d as isize;
+        let mut k = -d_isize;
+        while k <= d_isize {
+            let k_idx = (k + v_offset as isize) as usize;
+            let mut x = if k == -d_isize || (k != d_isize && v[k_idx - 1] < v[k_idx + 1]) {
+                v[k_idx + 1]
+            } else {
+                v[k_idx - 1] + 1
+            };
+            let mut y = usize::try_from(x as isize - k).ok()?;
+            while x < n && y < m && a[x] == b[y] {
+                x += 1;
+                y += 1;
+            }
+            v[k_idx] = x;
+            if x >= n && y >= m {
+                found_d = Some(d);
+                break 'search;
+            }
+            k += 2;
+        }
+        let slice = &v[v_offset - d..=v_offset + d];
+        let mut snapshot = Vec::with_capacity(slice.len());
+        for &val in slice {
+            snapshot.push(u32::try_from(val).ok()?);
+        }
+        trace.push(snapshot);
+    }
+
+    let final_d = found_d?;
+    let mut ops = Vec::with_capacity(n + m);
+    let mut x = n;
+    let mut y = m;
+    for d in (1..=final_d).rev() {
+        let prev_v = trace.get(d - 1)?;
+        let prev_offset = (d - 1) as isize;
+        let d_isize = d as isize;
+        let k = x as isize - y as isize;
+        let prev_k = if k == -d_isize
+            || (k != d_isize
+                && prev_v[(k - 1 + prev_offset) as usize] < prev_v[(k + 1 + prev_offset) as usize])
+        {
+            k + 1
+        } else {
+            k - 1
+        };
+        let prev_x = prev_v[(prev_k + prev_offset) as usize] as usize;
+        let prev_y = usize::try_from(prev_x as isize - prev_k).ok()?;
+        while x > prev_x && y > prev_y {
+            x -= 1;
+            y -= 1;
+            ops.push(DiffOp::Equal(old_offset + x));
+        }
+        if x == prev_x {
+            y -= 1;
+            ops.push(DiffOp::Add(new_offset + y));
+        } else {
+            x -= 1;
+            ops.push(DiffOp::Remove(old_offset + x));
+        }
+    }
+    while x > 0 && y > 0 {
+        x -= 1;
+        y -= 1;
+        ops.push(DiffOp::Equal(old_offset + x));
+    }
+    ops.reverse();
+    Some(ops)
+}
+
+fn normalize_change_runs(ops: &mut [DiffOp]) {
+    let mut index = 0;
+    while index < ops.len() {
+        if matches!(ops[index], DiffOp::Equal(_)) {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < ops.len() && !matches!(ops[index], DiffOp::Equal(_)) {
+            index += 1;
+        }
+        let run = &mut ops[start..index];
+        let mut ordered = Vec::with_capacity(run.len());
+        for &op in run.iter() {
+            if matches!(op, DiffOp::Remove(_)) {
+                ordered.push(op);
+            }
+        }
+        for &op in run.iter() {
+            if matches!(op, DiffOp::Add(_)) {
+                ordered.push(op);
+            }
+        }
+        run.copy_from_slice(&ordered);
+    }
+}
+
+fn build_unified_hunks(
+    ops: &[DiffOp],
+    before_lines: &[&str],
+    after_lines: &[&str],
+) -> Result<Vec<ChatDiffHunk>, Error> {
+    let mut change_runs: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i < ops.len() {
+        if matches!(ops[i], DiffOp::Equal(_)) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < ops.len() && !matches!(ops[i], DiffOp::Equal(_)) {
+            i += 1;
+        }
+        change_runs.push((start, i));
+    }
+    if change_runs.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut hunk_ranges: Vec<(usize, usize)> = Vec::new();
+    let mut group_start = change_runs[0].0.saturating_sub(DIFF_CONTEXT_LINES);
+    let mut group_end = (change_runs[0].1 + DIFF_CONTEXT_LINES).min(ops.len());
+    for &(run_start, run_end) in &change_runs[1..] {
+        let candidate_start = run_start.saturating_sub(DIFF_CONTEXT_LINES);
+        if candidate_start <= group_end {
+            group_end = (run_end + DIFF_CONTEXT_LINES).min(ops.len());
+        } else {
+            hunk_ranges.push((group_start, group_end));
+            group_start = candidate_start;
+            group_end = (run_end + DIFF_CONTEXT_LINES).min(ops.len());
+        }
+    }
+    hunk_ranges.push((group_start, group_end));
+
+    let too_many = || invalid("This diff has too many lines to preview.");
+    let mut hunks = Vec::with_capacity(hunk_ranges.len());
+    let mut records = 0usize;
+    let mut op_cursor = 0usize;
+    let mut old_cursor = 0usize;
+    let mut new_cursor = 0usize;
+
+    for (hunk_start, hunk_end) in hunk_ranges {
+        while op_cursor < hunk_start {
+            match ops[op_cursor] {
+                DiffOp::Equal(_) => {
+                    old_cursor += 1;
+                    new_cursor += 1;
+                }
+                DiffOp::Remove(_) => old_cursor += 1,
+                DiffOp::Add(_) => new_cursor += 1,
+            }
+            op_cursor += 1;
+        }
+        let hunk_old_start_0 = old_cursor;
+        let hunk_new_start_0 = new_cursor;
+        let mut old_count = 0u32;
+        let mut new_count = 0u32;
+        let mut lines = Vec::with_capacity(hunk_end - hunk_start);
+        records += 1;
+        if records > DIFF_RECORDS {
+            return Err(too_many());
+        }
+        while op_cursor < hunk_end {
+            match ops[op_cursor] {
+                DiffOp::Equal(old_idx) => {
+                    lines.push(diff_line(ChatDiffLineKind::Context, before_lines[old_idx]));
+                    old_count += 1;
+                    new_count += 1;
+                    old_cursor += 1;
+                    new_cursor += 1;
+                }
+                DiffOp::Remove(old_idx) => {
+                    lines.push(diff_line(ChatDiffLineKind::Remove, before_lines[old_idx]));
+                    old_count += 1;
+                    old_cursor += 1;
+                }
+                DiffOp::Add(new_idx) => {
+                    lines.push(diff_line(ChatDiffLineKind::Add, after_lines[new_idx]));
+                    new_count += 1;
+                    new_cursor += 1;
+                }
+            }
+            records += 1;
+            if records > DIFF_RECORDS {
+                return Err(too_many());
+            }
+            op_cursor += 1;
+        }
+        let old_start = u32::try_from(if old_count == 0 {
+            hunk_old_start_0
+        } else {
+            hunk_old_start_0 + 1
+        })
+        .map_err(|_| too_many())?;
+        let new_start = u32::try_from(if new_count == 0 {
+            hunk_new_start_0
+        } else {
+            hunk_new_start_0 + 1
+        })
+        .map_err(|_| too_many())?;
+        hunks.push(ChatDiffHunk {
+            old_start,
+            old_count,
+            new_start,
+            new_count,
+            lines,
+        });
+    }
+    Ok(hunks)
+}
+
+fn diff_bytes_git(
+    name: &str,
+    before: Option<&[u8]>,
+    after: Option<&[u8]>,
+    change: Option<ChatFileDiffKind>,
+) -> Result<ChatFileDiff, Error> {
     // This Git invocation sees only private, bounded copies. Compare against a null
     // device for an addition or deletion so the hunk carries the right zero range.
     let copies = tempfile::tempdir()?;
@@ -598,11 +964,7 @@ fn diff_bytes(
             hunks: Vec::new(),
         },
     };
-    diff.change = match (before, after) {
-        (None, Some(_)) => Some(ChatFileDiffKind::Added),
-        (Some(_), None) => Some(ChatFileDiffKind::Deleted),
-        _ => None,
-    };
+    diff.change = change;
     Ok(diff)
 }
 

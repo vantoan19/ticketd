@@ -1,6 +1,5 @@
 import { MainObjectOpeners } from "@/features/artifacts/chat/MainObjectOpeners";
 import { useInboxTriage } from "./inbox-triage-context";
-import { InboxTriageCard } from "./InboxTriageCard";
 import { TicketAgentSession } from "./TicketAgent";
 import {
   DiscussionColumn,
@@ -23,25 +22,34 @@ import { Kbd } from "@/components/ui/kbd";
 import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
 import {
   MainObjectDocumentNavigationProvider,
-  MainObjectOwnerKeyContext,
-  MainObjectTabsPanel,
-  clampTabsPanelWidth,
-  mainObjectKey,
-  openBrowserTab,
   openDocumentInMainObjectTab,
   useActiveTabDocumentId,
-  useContainerWidth,
+  type MainObjectDocumentOpener,
+} from "@/features/tabs/document-tab-opener";
+import { LazyMainObjectTabsPanel } from "@/features/tabs/LazyMainObjectTabsPanel";
+import {
   useMainObjectPanelState,
   useMainObjectTabs,
   type MainObjectAttachmentOpener,
-  type MainObjectDocumentOpener,
+} from "@/features/tabs/main-object-tabs-context";
+import { openBrowserTab } from "@/features/tabs/open-browser-tab";
+import {
+  MainObjectOwnerKeyContext,
   type RecordClickOptions,
-} from "@/features/tabs";
+} from "@/features/tabs/record-tab-navigation";
+import {
+  clampTabsPanelWidth,
+  mainObjectKey,
+} from "@/features/tabs/tabs-storage";
+import { useContainerWidth } from "@/features/tabs/use-container-width";
 import { WebLinkNavigationProvider } from "@/features/tabs/web-link-routing";
 import { RECORD_INSPECTOR_MIN_WIDTH } from "@/features/tabs/tabs-storage";
 import { useRecordTabsLayout } from "@/features/tabs/use-record-tabs-layout";
 import { TicketHeader } from "@/features/tickets/TicketHeader";
+import "@/features/chats/chat-shell.css";
+import "@/features/chats/ticket-chats.css";
 import "@/features/tabs/record-tab.css";
+import "./TicketDetails.css";
 import { useBackLayer } from "@/lib/back-layers";
 import { attachQuietScroll } from "./detail-scroll";
 import {
@@ -60,7 +68,14 @@ import type {
   TicketListPosition,
 } from "@/features/tickets/useTicketWorkspace";
 import type { Plan } from "@/lib/api/plans";
-import { TicketPage } from "@/features/tickets/TicketPage";
+import { lazyView } from "@/app/lazy-view";
+import { LazyTicketPage } from "./LazyTicketPage";
+
+export { LazyTicketPage };
+
+const LazyInboxTriageCard = lazyView(() =>
+  import("./InboxTriageCard").then((module) => module.InboxTriageCard),
+);
 import type { ReadReviewQueue } from "./use-ticket-review-decision";
 import { usePageSwap } from "./use-page-swap";
 import { useNarrowPane } from "./useNarrowPane";
@@ -70,6 +85,8 @@ type InboxTarget = { reference: string; id: string; key: number };
 
 /** Hidden pages kept besides the selected one; any page holding a draft is kept too. */
 const RECENT_PAGES = 3;
+const ACTIVE_TITLE_SELECTOR =
+  ".detail-content:not([hidden], [data-leaving]) .editor-title, .detail-content:not([hidden], [data-leaving]) .detail-title";
 
 /** Two ways to arrive at a note (the Inbox, a backlink); the later one wins. */
 function newest(
@@ -294,6 +311,7 @@ export function TicketDetails({
     return attachQuietScroll(scrollerNode);
   }, [scrollerNode]);
   const place = useContext(ReadingPlaceContext);
+  const titleBottomRef = useRef(0);
   const narrow = useNarrowPane(pane, RECORD_INSPECTOR_MIN_WIDTH, true);
   const [discussionColumn, setDiscussionColumn] =
     useState<HTMLDivElement | null>(null);
@@ -397,6 +415,56 @@ export function TicketDetails({
   // session and the triage card sit above the pages and read it from here.
   const record = useTicket(selected);
   const ticket = record.value ?? undefined;
+  const ticketId = ticket?.id;
+  const ticketTitle = ticket?.title;
+  useLayoutEffect(() => {
+    void ticketId;
+    void ticketTitle;
+    if (!scrollerNode || !selected || hidden || leaving) {
+      titleBottomRef.current = 0;
+      return;
+    }
+    let observedTitle: HTMLElement | null = null;
+    let resizeObserver: ResizeObserver | null = null;
+    let mutationObserver: MutationObserver | null = null;
+    const measure = () => {
+      const title = scrollerNode.querySelector<HTMLElement>(
+        ACTIVE_TITLE_SELECTOR,
+      );
+      if (title !== observedTitle) {
+        if (observedTitle) resizeObserver?.unobserve(observedTitle);
+        observedTitle = title;
+        if (observedTitle) resizeObserver?.observe(observedTitle);
+      }
+      titleBottomRef.current = title
+        ? title.getBoundingClientRect().bottom -
+          scrollerNode.getBoundingClientRect().top +
+          scrollerNode.scrollTop
+        : 0;
+      if (observedTitle && mutationObserver) {
+        mutationObserver.disconnect();
+        mutationObserver = null;
+      }
+    };
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(measure);
+      resizeObserver.observe(scrollerNode);
+    }
+    measure();
+    if (!observedTitle && typeof MutationObserver !== "undefined") {
+      mutationObserver = new MutationObserver(measure);
+      mutationObserver.observe(scrollerNode, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["hidden", "data-leaving"],
+      });
+    }
+    return () => {
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
+    };
+  }, [selected, scrollerNode, ticketId, ticketTitle, hidden, leaving]);
   useMentionReadiness({
     selected,
     mention,
@@ -497,20 +565,14 @@ export function TicketDetails({
                       ref={setScroller}
                       className="detail-scroll q-scroll"
                       onScroll={(event) => {
-                        const scroller = event.currentTarget;
-                        const title = scroller.querySelector<HTMLElement>(
-                          ".detail-content:not([hidden], [data-leaving]) .editor-title, .detail-content:not([hidden], [data-leaving]) .detail-title",
-                        );
-                        const titleBottom = title
-                          ? title.getBoundingClientRect().bottom -
-                            scroller.getBoundingClientRect().top +
-                            scroller.scrollTop
-                          : 0;
+                        const target = event.currentTarget;
                         setScrolledReference(
-                          scroller.scrollTop > titleBottom ? selected : null,
+                          target.scrollTop > titleBottomRef.current
+                            ? selected
+                            : null,
                         );
                         if (selected)
-                          place?.remember(selected, scroller.scrollTop);
+                          place?.remember(selected, target.scrollTop);
                       }}
                     >
                       {agentLoading && (
@@ -522,7 +584,9 @@ export function TicketDetails({
                           Loading agent context.
                         </span>
                       )}
-                      <InboxTriageCard />
+                      {triage?.selection?.kind === "entry" && (
+                        <LazyInboxTriageCard />
+                      )}
                       {selected === null && !triage?.selection && (
                         <EmptyState
                           size="hint"
@@ -597,7 +661,7 @@ export function TicketDetails({
           />
         )}
         {ticketMainActive && selected && ticketTabStore && (
-          <MainObjectTabsPanel
+          <LazyMainObjectTabsPanel
             owner={{
               kind: "ticket",
               id: selected,
@@ -705,7 +769,7 @@ const OpenedPage = memo(function OpenedPage({
 }) {
   return (
     <OpenTicket reference={reference} seed={seed} hidden={hidden}>
-      <TicketPage
+      <LazyTicketPage
         active={active}
         reading={reading}
         openFromPeek={openFromPeek}

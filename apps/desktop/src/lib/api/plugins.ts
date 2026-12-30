@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { g } from "@/lib/wire-guard";
 import type { BrowserConnectorPrompt as WireBrowserPrompt } from "@/lib/api/bindings/BrowserConnectorPrompt";
 import type { ConnectorDirectoryEntry } from "@/lib/api/bindings/ConnectorDirectoryEntry";
 import type { ConnectorToolSetting as WireToolSetting } from "@/lib/api/bindings/ConnectorToolSetting";
@@ -213,7 +214,7 @@ export const pluginsClient = {
   async programSourceSignIns(
     connectorId: string,
   ): Promise<PluginSignInChoice[]> {
-    return z
+    return g
       .array(pluginSignInChoiceSchema)
       .parse(await invoke("list_program_source_sign_ins", { connectorId }));
   },

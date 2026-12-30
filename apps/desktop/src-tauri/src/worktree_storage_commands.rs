@@ -6,8 +6,8 @@ use serde::Serialize;
 use tauri::State;
 use tauri_plugin_opener::OpenerExt;
 use ticketd_core::{
-    ManagedWorktree, WorktreeAvailability, WorktreeRemovalOutcome, WorktreeRemovalPreview,
-    WorktreeStorageMeasurement,
+    ManagedWorktree, Workspace, WorktreeAvailability, WorktreeRemovalOutcome,
+    WorktreeRemovalPreview, WorktreeStorageMeasurement,
 };
 use uuid::Uuid;
 
@@ -64,22 +64,39 @@ pub struct StorageWorktreeRemovalPreview {
 pub async fn worktree_storage_list() -> Result<Vec<StorageWorktree>, BridgeFailure> {
     blocking(|| {
         let workspace = open_workspace()?;
+        let worktrees = workspace.managed_worktrees()?;
+        if worktrees.is_empty() {
+            return Ok(Vec::new());
+        }
         let projects: HashMap<_, _> = workspace
             .list_projects()?
             .into_iter()
             .map(|project| (project.id, (project.name, project.archived)))
             .collect();
-        Ok(workspace
-            .managed_worktrees()?
+        let available_ids: Vec<String> = worktrees
+            .iter()
+            .filter(|worktree| worktree.availability == WorktreeAvailability::Available)
+            .map(|worktree| worktree.id.to_string())
+            .collect();
+        let available_id_refs: Vec<&str> = available_ids.iter().map(String::as_str).collect();
+        let in_use_by_id = if available_id_refs.is_empty() {
+            HashMap::new()
+        } else {
+            workspace
+                .managed_worktrees_in_use(&available_id_refs)
+                .unwrap_or_default()
+        };
+        Ok(worktrees
             .into_iter()
             .map(|worktree| {
                 let project = projects.get(&worktree.project_id);
+                let in_use = if worktree.availability == WorktreeAvailability::Available {
+                    in_use_by_id.get(&worktree.id.to_string()).copied()
+                } else {
+                    None
+                };
                 StorageWorktree {
-                    in_use: if worktree.availability == WorktreeAvailability::Available {
-                        workspace.managed_worktree_in_use(worktree.id).ok()
-                    } else {
-                        None
-                    },
+                    in_use,
                     project_name: project.map(|(name, _)| name.clone()),
                     project_archived: project.is_some_and(|(_, archived)| *archived),
                     worktree,
@@ -91,17 +108,128 @@ pub async fn worktree_storage_list() -> Result<Vec<StorageWorktree>, BridgeFailu
     .map_err(BridgeFailure::from)?
 }
 
+fn clone_measurement(measurement: &WorktreeStorageMeasurement) -> WorktreeStorageMeasurement {
+    WorktreeStorageMeasurement {
+        size_bytes: measurement.size_bytes,
+        size_complete: measurement.size_complete,
+        last_file_edit: measurement.last_file_edit,
+        edit_complete: measurement.edit_complete,
+    }
+}
+
 #[tauri::command]
 pub async fn worktree_storage_measure(
     ids: Vec<Uuid>,
 ) -> Result<Vec<StorageMeasurement>, BridgeFailure> {
     blocking(move || {
-        ids.into_iter()
-            .map(|id| {
-                let measurement = open_workspace()?.measure_managed_worktree(id)?;
-                Ok(StorageMeasurement { id, measurement })
-            })
-            .collect()
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut unique = Vec::with_capacity(ids.len());
+        let mut index_by_id: HashMap<Uuid, usize> = HashMap::with_capacity(ids.len());
+        for &id in &ids {
+            if let std::collections::hash_map::Entry::Vacant(entry) = index_by_id.entry(id) {
+                entry.insert(unique.len());
+                unique.push(id);
+            }
+        }
+        // Phase 1: short checkout to collect currently available worktree paths, then drop.
+        let available_paths = {
+            let workspace = open_workspace()?;
+            workspace.available_managed_worktree_paths(&unique)?
+        };
+        if available_paths.is_empty() {
+            return Ok(ids
+                .into_iter()
+                .map(|id| StorageMeasurement {
+                    id,
+                    measurement: None,
+                })
+                .collect());
+        }
+        let to_measure: Vec<(usize, Uuid, PathBuf)> = unique
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, &id)| available_paths.get(&id).map(|path| (idx, id, path.clone())))
+            .collect();
+
+        // Phase 2: parallel filesystem measurement with zero WorkspaceGuards held.
+        let raw_measurements: Vec<(usize, Uuid, PathBuf, WorktreeStorageMeasurement)> =
+            if to_measure.len() == 1 {
+                let (idx, id, path) = to_measure
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| BridgeFailure::plain("Worktree measurement entry missing."))?;
+                let measurement = Workspace::measure_managed_worktree_path(&path);
+                vec![(idx, id, path, measurement)]
+            } else {
+                let worker_count = to_measure.len().min(4);
+                let next = std::sync::atomic::AtomicUsize::new(0);
+                let worker_outputs = std::thread::scope(|scope| {
+                    let to_measure_ref = &to_measure;
+                    let handles: Vec<_> = (0..worker_count)
+                        .map(|_| {
+                            scope.spawn(|| {
+                                let mut local = Vec::new();
+                                loop {
+                                    let slot =
+                                        next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                    let Some((idx, id, path)) = to_measure_ref.get(slot) else {
+                                        break;
+                                    };
+                                    let measurement =
+                                        Workspace::measure_managed_worktree_path(path);
+                                    local.push((*idx, *id, path.clone(), measurement));
+                                }
+                                local
+                            })
+                        })
+                        .collect();
+                    handles
+                        .into_iter()
+                        .map(|handle| {
+                            handle.join().map_err(|_| {
+                                BridgeFailure::plain(
+                                    "Measuring worktree storage stopped unexpectedly.",
+                                )
+                            })
+                        })
+                        .collect::<Result<Vec<_>, BridgeFailure>>()
+                })?;
+                worker_outputs.into_iter().flatten().collect()
+            };
+
+        // Phase 3: short checkout to re-verify each measured ID is still Available at its path.
+        let measured_ids: Vec<Uuid> = raw_measurements.iter().map(|(_, id, _, _)| *id).collect();
+        let still_available = {
+            let workspace = open_workspace()?;
+            workspace.available_managed_worktree_paths(&measured_ids)?
+        };
+        let mut measured: Vec<Option<WorktreeStorageMeasurement>> =
+            (0..unique.len()).map(|_| None).collect();
+        for (idx, id, path, measurement) in raw_measurements {
+            if still_available.get(&id) == Some(&path) {
+                measured[idx] = Some(measurement);
+            }
+        }
+        if unique.len() == ids.len() {
+            Ok(unique
+                .into_iter()
+                .zip(measured)
+                .map(|(id, measurement)| StorageMeasurement { id, measurement })
+                .collect())
+        } else {
+            Ok(ids
+                .into_iter()
+                .map(|id| {
+                    let measurement = index_by_id
+                        .get(&id)
+                        .and_then(|&idx| measured.get(idx))
+                        .and_then(|entry| entry.as_ref().map(clone_measurement));
+                    StorageMeasurement { id, measurement }
+                })
+                .collect())
+        }
     })
     .await
     .map_err(BridgeFailure::from)?

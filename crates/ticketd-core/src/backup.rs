@@ -8,6 +8,7 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
 
 use std::{
     borrow::BorrowMut,
+    collections::HashMap,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -15,7 +16,7 @@ use std::{
 use crate::{
     ChatJournalCutoff, Error, SettledChatJournalCutoff, UpgradeState, Workspace,
     backup_archive::{ExternalFiles, Meter, linked_store, pack, pack_external},
-    backup_review::{BackupCheck, Ladder, check_backup},
+    backup_review::{BackupCheck, Ladder, check_backup_into, check_backup_metered},
 };
 use rusqlite::{Connection, backup::Backup};
 use serde::{Deserialize, Serialize};
@@ -36,6 +37,14 @@ pub(crate) fn copy(source: &Connection, destination: &mut Connection) -> Result<
     copy_metered(source, destination, None, false)
 }
 
+/// [`copy`] for an immutable source and private destination where no concurrent writer exists.
+pub(crate) fn copy_exclusive(
+    source: &Connection,
+    destination: &mut Connection,
+) -> Result<(), Error> {
+    copy_metered(source, destination, None, true)
+}
+
 /// [`copy`], counting the database bytes copied into `meter`. The pause between small steps lets
 /// other connections write meanwhile; `exclusive` is for a caller that holds the Workspace
 /// exclusively, so nothing can write and the copy runs in large steps without pausing.
@@ -48,7 +57,7 @@ fn copy_metered(
     let (pages_per_step, pause) = if exclusive {
         (2000, Duration::ZERO)
     } else {
-        (100, Duration::from_millis(25))
+        (250, Duration::from_millis(2))
     };
     let page_size = database_page_size(source)?;
     let backup = Backup::new(source, destination)?;
@@ -77,11 +86,11 @@ fn database_page_size(connection: &Connection) -> Result<u64, Error> {
 }
 
 pub(crate) fn table_exists(connection: &Connection, table: &str) -> Result<bool, Error> {
-    Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
-        [table],
-        |r| r.get(0),
-    )?)
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+        )?
+        .query_row([table], |r| r.get(0))?)
 }
 
 /// The schema objects a Workspace of this format version has but `connection` lacks:
@@ -107,18 +116,28 @@ pub(crate) const PRE_MIGRATION_MARKER: &str = ".pre-migration-";
 /// Between a pre-migration copy's identifier and the version of ticketd that migrated.
 pub(crate) const PRE_MIGRATION_VERSION_MARKER: &str = "-for-";
 
-/// Restore accepts exactly the files that inspecting a backup calls valid.
-pub(crate) fn validate(connection: &Connection) -> Result<(), Error> {
-    validate_against(connection, Ladder::Required)
-}
-
-fn validate_against(connection: &Connection, ladder: Ladder) -> Result<(), Error> {
-    // A backup from before Efforts became Plans gets the legacy-schema message, not a missing table.
+/// Restore accepts exactly the files that inspecting a backup calls valid, extracting
+/// packaged attachment bytes during the same read pass.
+pub(crate) fn validate_and_extract(
+    connection: &Connection,
+    destination: &Path,
+) -> Result<(), Error> {
     if table_exists(connection, "efforts").unwrap_or(false) {
         return Err(Error::LegacyEffortWorkspace);
     }
-    let check = check_backup(connection, ladder)?;
-    match &check {
+    let check = check_backup_into(
+        connection,
+        Ladder::Required,
+        Some(destination),
+        None,
+        false,
+        None,
+    )?;
+    map_backup_check(&check)
+}
+
+fn map_backup_check(check: &BackupCheck) -> Result<(), Error> {
+    match check {
         BackupCheck::Valid { .. } => Ok(()),
         BackupCheck::NewerFormat {
             backup_version,
@@ -128,6 +147,20 @@ fn validate_against(connection: &Connection, ladder: Ladder) -> Result<(), Error
         }
         other => Err(Error::Backup(other.refusal().unwrap_or_default())),
     }
+}
+
+fn validate_against_metered(
+    connection: &Connection,
+    ladder: Ladder,
+    meter: Option<&Meter<'_>>,
+    preverified_shared: Option<&HashMap<String, u64>>,
+) -> Result<(), Error> {
+    // A backup from before Efforts became Plans gets the legacy-schema message, not a missing table.
+    if table_exists(connection, "efforts").unwrap_or(false) {
+        return Err(Error::LegacyEffortWorkspace);
+    }
+    let check = check_backup_metered(connection, ladder, meter, true, preverified_shared)?;
+    map_backup_check(&check)
 }
 
 /// Open the Workspace for a snapshot only after the accepted Chat prefix settles.
@@ -198,16 +231,14 @@ impl Workspace {
     }
 
     pub(crate) fn read_last_backup(connection: &Connection) -> Result<Option<BackupRecord>, Error> {
-        match connection.query_row(
-            "SELECT path, completed_at FROM last_backup WHERE id = 1",
-            [],
-            |row| {
+        match connection
+            .prepare_cached("SELECT path, completed_at FROM last_backup WHERE id = 1")?
+            .query_row([], |row| {
                 Ok(BackupRecord {
                     path: row.get(0)?,
                     completed_at: row.get(1)?,
                 })
-            },
-        ) {
+            }) {
             Ok(record) => Ok(Some(record)),
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(error) => Err(error.into()),
@@ -254,10 +285,29 @@ impl Workspace {
         let pages: u64 = connection.pragma_query_value(None, "page_count", |row| row.get(0))?;
         let inventory = crate::backup_archive::retained_file_inventory(&root)?;
         let files = inventory.len() as u64;
-        let retained = inventory
-            .iter()
-            .map(|(_, file)| std::fs::metadata(file).map_or(0, |metadata| metadata.len()))
-            .sum::<u64>();
+        let retained = if inventory.len() < 32 {
+            inventory
+                .iter()
+                .map(|(_, file)| std::fs::metadata(file).map_or(0, |metadata| metadata.len()))
+                .sum::<u64>()
+        } else {
+            let workers = crate::attachment_previews::io_worker_count(inventory.len());
+            let chunk_size = inventory.len().div_ceil(workers);
+            let mut sums = vec![0_u64; inventory.len().div_ceil(chunk_size)];
+            std::thread::scope(|scope| {
+                for (chunk, sum_slot) in inventory.chunks(chunk_size).zip(sums.iter_mut()) {
+                    scope.spawn(move || {
+                        *sum_slot = chunk
+                            .iter()
+                            .map(|(_, file)| {
+                                std::fs::metadata(file).map_or(0, |metadata| metadata.len())
+                            })
+                            .sum();
+                    });
+                }
+            });
+            sums.into_iter().sum::<u64>()
+        };
         let database_bytes = pages * database_page_size(connection)?;
         let inventory_ms = crate::elapsed_ms(prep_started);
         tracing::info!(
@@ -283,6 +333,7 @@ impl Workspace {
             &Packing::Linked(&stage),
             Some(&meter),
             Some(inventory),
+            true,
         );
         match snapshot_result {
             Ok(()) => {
@@ -391,6 +442,26 @@ pub(crate) fn save_snapshot(
     save_snapshot_packed(source, root, path, check_schema, &Packing::Embedded, None)
 }
 
+/// [`save_snapshot`] when the caller already holds the Workspace's exclusive lock, so no
+/// concurrent writer exists and neither a writer barrier nor metered pauses are needed.
+pub(crate) fn save_snapshot_exclusive(
+    source: &Connection,
+    root: &Path,
+    path: &Path,
+    check_schema: bool,
+) -> Result<(), Error> {
+    save_snapshot_with_inventory(
+        source,
+        root,
+        path,
+        check_schema,
+        &Packing::Embedded,
+        None,
+        None,
+        true,
+    )
+}
+
 pub(crate) fn save_snapshot_packed(
     source: &Connection,
     root: &Path,
@@ -399,9 +470,20 @@ pub(crate) fn save_snapshot_packed(
     packing: &Packing<'_>,
     meter: Option<&Meter<'_>>,
 ) -> Result<(), Error> {
-    save_snapshot_with_inventory(source, root, path, check_schema, packing, meter, None)
+    save_snapshot_with_inventory(
+        source,
+        root,
+        path,
+        check_schema,
+        packing,
+        meter,
+        None,
+        matches!(packing, Packing::Linked(_)),
+    )
 }
 
+// Internal snapshot orchestration passing borrowed handles and options directly.
+#[allow(clippy::too_many_arguments)]
 fn save_snapshot_with_inventory(
     source: &Connection,
     root: &Path,
@@ -410,6 +492,7 @@ fn save_snapshot_with_inventory(
     packing: &Packing<'_>,
     meter: Option<&Meter<'_>>,
     inventory: Option<Vec<(String, PathBuf)>>,
+    exclusive: bool,
 ) -> Result<(), Error> {
     let started = Instant::now();
     let packing_kind = match packing {
@@ -417,8 +500,16 @@ fn save_snapshot_with_inventory(
         Packing::Shared(_) => "shared",
         Packing::Linked(_) => "linked",
     };
-    let stats =
-        save_snapshot_packed_inner(source, root, path, check_schema, packing, meter, inventory);
+    let stats = save_snapshot_packed_inner(
+        source,
+        root,
+        path,
+        check_schema,
+        packing,
+        meter,
+        inventory,
+        exclusive,
+    );
     match &stats {
         Ok(stats) => tracing::info!(
             packing = packing_kind,
@@ -448,6 +539,8 @@ struct SnapshotStats {
     publish_ms: u64,
 }
 
+// Internal staged-backup writer receiving borrowed connection, paths, and packing options directly.
+#[allow(clippy::too_many_arguments)]
 fn save_snapshot_packed_inner(
     source: &Connection,
     root: &Path,
@@ -456,6 +549,7 @@ fn save_snapshot_packed_inner(
     packing: &Packing<'_>,
     meter: Option<&Meter<'_>>,
     inventory: Option<Vec<(String, PathBuf)>>,
+    exclusive: bool,
 ) -> Result<SnapshotStats, Error> {
     if path.exists() {
         return Err(Error::FileExists(path.to_path_buf()));
@@ -481,6 +575,14 @@ fn save_snapshot_packed_inner(
     }
     .map_err(|e| crate::path_error("destination folder", parent, e))?;
     let mut destination = Connection::open(staged.path())?;
+    // `staged` is a private temp file nobody else reads until publish; disable journaling
+    // during copy and packing, then restore durable defaults before the final sync_all below.
+    destination.execute_batch(
+        "PRAGMA synchronous = OFF;
+         PRAGMA journal_mode = OFF;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA cache_size = -65536;",
+    )?;
     // Walking thousands of folders takes seconds, so it comes before writers are held.
     let mut files = match inventory {
         Some(files) => files,
@@ -491,7 +593,7 @@ fn save_snapshot_packed_inner(
     // Byte-restoring reference writes take only the SQLite writer lock. Freeze them
     // while pinning the database snapshot and matching the file inventory to it.
     let barrier_started = Instant::now();
-    let barrier = if let Some(path) = source.path().filter(|path| !path.is_empty()) {
+    let barrier = if !exclusive && let Some(path) = source.path().filter(|path| !path.is_empty()) {
         let barrier = Connection::open(path)?;
         crate::workspace_storage::configure(&barrier)?;
         barrier.execute_batch("BEGIN IMMEDIATE")?;
@@ -509,18 +611,14 @@ fn save_snapshot_packed_inner(
         // Undo can make both entries point at the same file. Sort after releasing writers.
         files.sort_unstable();
         files.dedup_by(|a, b| a.0 == b.0);
-        // The copy saved before a migration is made while the migration holds the Workspace
-        // exclusively (see `Workspace::open_within`).
         let copy_started = Instant::now();
-        copy_metered(
-            snapshot,
-            &mut destination,
-            meter,
-            matches!(packing, Packing::Linked(_)),
-        )?;
+        copy_metered(snapshot, &mut destination, meter, exclusive)?;
         let copy_ms = crate::elapsed_ms(copy_started);
         Ok((barrier_ms, copy_ms))
     })?;
+    // `copy_metered` resets `journal_mode` to `DELETE` to clear any WAL header copied from
+    // `source`; re-assert `OFF` for staging updates and attachment packing below.
+    destination.execute_batch("PRAGMA journal_mode = OFF;")?;
     crate::connector_calls::policy::forget_backup(&destination)?;
     if check_schema {
         crate::source::forget_connections(&destination)?;
@@ -531,24 +629,37 @@ fn save_snapshot_packed_inner(
     let file_count = files.len() as u64;
     let had_files = !files.is_empty();
     let pack_started = Instant::now();
+    let verify = !check_schema;
     let result = match packing {
-        Packing::Embedded => pack(&destination, files),
-        Packing::Shared(store) => {
-            pack_external(&destination, files, store, ExternalFiles::Copied, meter)
-        }
+        Packing::Embedded => pack(&destination, files, verify).map(|()| None),
+        Packing::Shared(store) => pack_external(
+            &destination,
+            files,
+            store,
+            ExternalFiles::Copied,
+            meter,
+            verify,
+        )
+        .map(Some),
         Packing::Linked(_) => pack_external(
             &destination,
             files,
             &staged_store,
             ExternalFiles::Linked,
             meter,
-        ),
+            verify,
+        )
+        .map(|_| None),
     }
-    .and_then(|()| {
+    .and_then(|preverified| {
         if check_schema {
             // The ladder is not required of the live Workspace: see `Ladder::Unchecked`.
-            validate_against(&destination, Ladder::Unchecked)?;
+            validate_against_metered(&destination, Ladder::Unchecked, meter, preverified.as_ref())?;
         }
+        Ok(())
+    });
+    let result = result.and_then(|()| {
+        destination.execute_batch("PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL;")?;
         Ok(())
     });
     let pack_ms = crate::elapsed_ms(pack_started);

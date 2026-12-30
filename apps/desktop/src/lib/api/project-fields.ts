@@ -1,17 +1,17 @@
 /** A Project's fields and what changes them, for its workflow page. */
-import { z } from "zod";
 import { invoke } from "@/lib/api/bridge-failure";
 import type { BridgeCommand } from "@/lib/api/bridge-commands";
 import { projectFieldSchema, type FieldType } from "@/lib/api/client";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { colorSchema, type TicketTagColor } from "@/lib/api/ticket-tag-groups";
+import { g, type Infer } from "@/lib/wire-guard";
 
 const fieldsSchema = lazySchema(() =>
-  z.array(
-    z.object({
-      id: z.string(),
-      name: z.string(),
-      type: z.enum([
+  g.array(
+    g.object({
+      id: g.string(),
+      name: g.string(),
+      type: g.enum([
         "text",
         "number",
         "date",
@@ -21,34 +21,34 @@ const fieldsSchema = lazySchema(() =>
         "multiple",
         "agent",
       ]),
-      on_cards: z.boolean(),
-      workspace: z.boolean().optional(),
-      position: z.number().int().optional(),
-      position_overridden: z.boolean().optional(),
-      cards_overridden: z.boolean().optional(),
-      types_overridden: z.boolean().optional(),
+      on_cards: g.boolean(),
+      workspace: g.boolean().optional(),
+      position: g.number().int().optional(),
+      position_overridden: g.boolean().optional(),
+      cards_overridden: g.boolean().optional(),
+      types_overridden: g.boolean().optional(),
       /** The ticket types it shows on; empty means all. */
-      types: z.array(z.string()),
+      types: g.array(g.string()),
       /** Tickets of the Project holding a value. */
-      tickets: z.number(),
+      tickets: g.number(),
       /** Those of them whose type the field is not shown on. */
-      kept: z.number(),
-      options: z
+      kept: g.number(),
+      options: g
         .array(
-          z.object({ id: z.string(), name: z.string(), color: colorSchema }),
+          g.object({ id: g.string(), name: g.string(), color: colorSchema }),
         )
         .default([]),
     }),
   ),
 );
-export type ProjectFieldDetail = z.infer<typeof fieldsSchema>[number];
+export type ProjectFieldDetail = Infer<typeof fieldsSchema>[number];
 
 const removedSchema = lazySchema(() =>
-  z.object({ id: z.string(), name: z.string(), tickets: z.number() }),
+  g.object({ id: g.string(), name: g.string(), tickets: g.number() }),
 );
-export type FieldRemoval = z.infer<typeof removedSchema>;
+export type FieldRemoval = Infer<typeof removedSchema>;
 const workspaceDeleteSchema = lazySchema(() =>
-  z.object({ result: z.enum(["deleted", "changed"]), preview: removedSchema }),
+  g.object({ result: g.enum(["deleted", "changed"]), preview: removedSchema }),
 );
 
 /** Beside which field, by ID. */
@@ -61,7 +61,7 @@ const list = async (command: BridgeCommand, args: Record<string, unknown>) =>
 const removal = async (command: BridgeCommand, args: Record<string, unknown>) =>
   removedSchema.parse(await invoke(command, args));
 
-const columnsSchema = lazySchema(() => z.array(projectFieldSchema));
+const columnsSchema = lazySchema(() => g.array(projectFieldSchema));
 
 const inScope =
   <Result>(

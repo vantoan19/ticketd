@@ -230,6 +230,11 @@ new link fact for the same ticket and item. Earlier workspaces keep the facts
 they already recorded and can have empty origin fields. Origin rows contain
 short labels, with local Chat and checkout locations kept in their own records.
 Activities recorded by work commands carry their `work_action` in the origin.
+Status changes into or out of Done can carry their effective `today_day` and
+the ticket's order of transitions on that day in `today_order`. When the clock
+moved back across the Today boundary, `today_wall_day` records the earlier date
+read from the originating device's clock.
+`today_predecessor` can name the previous observed transition into or out of Done.
 
 Attachment arrays record file metadata, never file bytes. `attachments` holds each file's `id`, `display_name`, `original_filename`, `size_bytes`, `kind` (`local_snapshot`, `external_reference`, or `uploaded_copy`), storage `locator` (a private workspace-relative location; ticketd never reads it from an export), `quarantined` (0 or 1), `added_at`, and `purge_state`. `ticket_attachments` pairs `ticket_id` with `attachment_id`. `drive_references` holds the Google Drive identity of a Drive-backed attachment: `attachment_id`, `connection_id`, `file_id`, and its last-known `metadata` as a JSON string; no credential is exported. `attachment_upload_settings` holds the single workspace upload size `limit_bytes` row. `attachment_upload_destination` holds the single current default destination as a JSON string in `destination` (local storage or a Drive folder). `attachment_upload_destinations` records the destination frozen for each upload operation, keyed by the caller's `request_id`, so a retry returns its original choice. `drive_upload_operations` records each Drive upload by `request_id`, `attachment_id` and a JSON `operation` describing its progress. These request IDs belong to upload operations in progress or recovery; they are not replay outcomes of ordinary writes, which stay excluded.
 
@@ -261,6 +266,8 @@ Automation arrays hold what Workspace sync also carries, plus the runs. `automat
 `entities` supplies typed identities for Tickets, Documents, and Plans. `context_mentions` records source and target entity IDs and a passage derived from canonical Markdown; these indexes can be rebuilt from that Markdown. `numeric_mentions` preserves references to ticket numbers before those tickets exist; `activity_mentions` indexes authored Activity briefs.
 
 Follow and inbox records use `local-person` as a stable personal preference scope, independent of editing-agent attribution. Activity inbox entries retain the Activity ID and original brief in `from_value` and `to_value`, and `editing_agent` is descriptive attribution.
+
+The `today_todos` array holds each to-do's `id` and `payload` (a JSON string with its target, title snapshot, note, date or Later, order, attribution, delegation, revision and deletion state). The `today_ticks` array pairs `todo_id` and the tick's `day` with a `payload` containing the completion state and the to-do's snapshot. The `inbox_review_decisions` array identifies a review cycle by `id` and records `dismissed` (0 or 1), `changed_at` and a nullable `deferred_until` date. A Workspace backup restores these records together with the list's daily history.
 
 This portable data export is for inspection and transfer, not a live write
 interface. Generic import is not supported. It is not a full backup: database

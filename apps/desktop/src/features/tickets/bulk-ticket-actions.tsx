@@ -1,3 +1,4 @@
+import { TodayMenuItem } from "@/features/today/TodayMenuItem";
 import { Fragment, useEffect, useState } from "react";
 import {
   Circle,
@@ -12,6 +13,7 @@ import {
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { useOwnerEndingGuard } from "@/features/tabs/owner-ending";
+import "./bulk-controls.css";
 import {
   client,
   type BulkChange,
@@ -468,6 +470,7 @@ export function BulkActions({
         </SubContent>
       </Sub>
       <Separator />
+      <TodayMenuItem kind="ticket" references={selection} />
       <Item
         onSelect={() =>
           void copyFromMenu(`${count} references`, selection.join(", "))

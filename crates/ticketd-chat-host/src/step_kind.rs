@@ -78,9 +78,58 @@ pub struct Shell {
     pub command: String,
 }
 
+/// Single-pass shell analysis producing both the classified [`Shell`] step, any pure
+/// `ticketd` calls, and the unwrapped command text from one `unwrap` + `lex` + `segments` pass.
+pub(crate) struct ShellAnalysis {
+    pub shell: Shell,
+    pub ticketd_calls: Option<Vec<Vec<String>>>,
+    pub unwrapped: String,
+}
+
+/// Reads a command line as a step, its pure `ticketd` calls, and its unwrapped script in one pass.
+pub(crate) fn analyze_shell(command: &str) -> ShellAnalysis {
+    let (script, tokens) = unwrap_and_lex(command, 2);
+    let Ok(tokens) = tokens else {
+        let trimmed = script.trim().to_owned();
+        return ShellAnalysis {
+            shell: Shell {
+                kind: Kind::Run,
+                variant: None,
+                targets: Vec::new(),
+                folder: None,
+                command: trimmed,
+            },
+            ticketd_calls: None,
+            unwrapped: script,
+        };
+    };
+    let segments = segments(tokens);
+    let ticketd_calls = ticketd_calls_from_segments(&segments);
+    let shell = shell_from_segments(&script, &segments);
+    ShellAnalysis {
+        shell,
+        ticketd_calls,
+        unwrapped: script,
+    }
+}
+
 /// Reads a command line as a step.
 pub fn shell(command: &str) -> Shell {
-    let script = unwrap(command, 2);
+    let (script, tokens) = unwrap_and_lex(command, 2);
+    let Ok(tokens) = tokens else {
+        return Shell {
+            kind: Kind::Run,
+            variant: None,
+            targets: Vec::new(),
+            folder: None,
+            command: script.trim().to_owned(),
+        };
+    };
+    let segments = segments(tokens);
+    shell_from_segments(&script, &segments)
+}
+
+fn shell_from_segments(script: &str, segments: &[Segment]) -> Shell {
     let run = |text: &str| Shell {
         kind: Kind::Run,
         variant: None,
@@ -88,13 +137,9 @@ pub fn shell(command: &str) -> Shell {
         folder: None,
         command: text.trim().to_owned(),
     };
-    let Ok(tokens) = lex(&script) else {
-        return run(&script);
-    };
-    let segments = segments(tokens);
     let mut folder: Vec<String> = Vec::new();
     let mut kept: Vec<(usize, Effect)> = Vec::new();
-    for segment in &segments {
+    for segment in segments {
         match pipeline(&segment.stages) {
             Effect::Setup { folder: Some(path) } => folder.push(path),
             Effect::Setup { folder: None } | Effect::Print => {}
@@ -103,9 +148,9 @@ pub fn shell(command: &str) -> Shell {
     }
     let folder = (!folder.is_empty()).then(|| folder.join("/"));
     let Some(&(start, _)) = kept.first() else {
-        return run(&script);
+        return run(script);
     };
-    let command = script.get(start..).unwrap_or(&script).trim().to_owned();
+    let command = script.get(start..).unwrap_or(script).trim().to_owned();
     let (kind, variant, targets) = chain(kept.into_iter().map(|(_, effect)| effect).collect());
     Shell {
         kind,
@@ -129,7 +174,10 @@ pub fn unwrapped(command: &str) -> String {
 fn unwrap(command: &str, depth: usize) -> String {
     let mut text = command.trim().to_owned();
     for _ in 0..depth {
-        let Some(inner) = inner_script(&text) else {
+        let Some(inner) = lex(&text)
+            .ok()
+            .and_then(|tokens| inner_script_from_tokens(&tokens))
+        else {
             break;
         };
         text = inner;
@@ -137,8 +185,25 @@ fn unwrap(command: &str, depth: usize) -> String {
     text
 }
 
-fn inner_script(text: &str) -> Option<String> {
-    let tokens = lex(text).ok()?;
+/// Unwraps up to `depth` shell wrappers and returns the final script together with its
+/// already-lexed tokens so bare and single-wrapped commands are not re-lexed.
+fn unwrap_and_lex(command: &str, depth: usize) -> (String, Result<Vec<Token>, Unbalanced>) {
+    let mut text = command.trim().to_owned();
+    for _ in 0..depth {
+        let tokens = match lex(&text) {
+            Ok(tokens) => tokens,
+            Err(err) => return (text, Err(err)),
+        };
+        let Some(inner) = inner_script_from_tokens(&tokens) else {
+            return (text, Ok(tokens));
+        };
+        text = inner;
+    }
+    let tokens = lex(&text);
+    (text, tokens)
+}
+
+fn inner_script_from_tokens(tokens: &[Token]) -> Option<String> {
     let words: Vec<&Word> = tokens
         .iter()
         .map(|token| match token {
@@ -213,13 +278,43 @@ fn current(word: &mut Option<Word>, at: usize) -> &mut Word {
     })
 }
 
+struct Cursor<'a> {
+    text: &'a str,
+    chars: std::str::CharIndices<'a>,
+    pos: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            chars: text.char_indices(),
+            pos: 0,
+        }
+    }
+
+    fn next(&mut self) -> Option<(usize, char)> {
+        let (at, ch) = self.chars.next()?;
+        self.pos = at + ch.len_utf8();
+        Some((at, ch))
+    }
+
+    fn peek(&self) -> Option<char> {
+        self.text.get(self.pos..)?.chars().next()
+    }
+
+    fn skip_to_end(&mut self) {
+        self.pos = self.text.len();
+        self.chars = self.text[self.pos..].char_indices();
+    }
+}
+
 fn lex(text: &str) -> Result<Vec<Token>, Unbalanced> {
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut cursor = Cursor::new(text);
     let mut tokens = Vec::new();
     let mut word: Option<Word> = None;
     let mut heredocs: Vec<(String, bool)> = Vec::new();
     let mut expect_heredoc = false;
-    let mut i = 0;
     let end_word = |word: &mut Option<Word>,
                     tokens: &mut Vec<Token>,
                     heredoc: &mut bool,
@@ -232,93 +327,82 @@ fn lex(text: &str) -> Result<Vec<Token>, Unbalanced> {
             tokens.push(Token::Word(done));
         }
     };
-    while i < chars.len() {
-        let (at, c) = chars[i];
-        let next = chars.get(i + 1).map(|(_, c)| *c);
+    while let Some((at, c)) = cursor.next() {
+        let next = cursor.peek();
         match c {
             ' ' | '\t' | '\r' => {
                 end_word(&mut word, &mut tokens, &mut expect_heredoc, &mut heredocs)
             }
-            '\\' if next == Some('\n') => i += 1,
+            '\\' if next == Some('\n') => {
+                let _ = cursor.next();
+            }
             '\n' => {
                 end_word(&mut word, &mut tokens, &mut expect_heredoc, &mut heredocs);
                 tokens.push(Token::Separator);
                 // Heredoc bodies are input, never commands: skip to their delimiters.
                 for (delimiter, _) in heredocs.drain(..) {
-                    let mut line = String::new();
-                    i += 1;
-                    loop {
-                        match chars.get(i) {
-                            None => break,
-                            Some((_, '\n')) => {
-                                if line.trim() == delimiter {
-                                    break;
+                    let mut line_start = cursor.pos;
+                    let line_end = loop {
+                        match cursor.next() {
+                            None => break cursor.pos,
+                            Some((nl_at, '\n')) => {
+                                if text[line_start..nl_at].trim() == delimiter {
+                                    break nl_at;
                                 }
-                                line.clear();
+                                line_start = cursor.pos;
                             }
-                            Some((_, c)) => line.push(*c),
+                            Some(_) => {}
                         }
-                        i += 1;
-                    }
-                    if line.trim() != delimiter {
-                        i = chars.len();
+                    };
+                    if text[line_start..line_end].trim() != delimiter {
+                        cursor.skip_to_end();
                     }
                 }
             }
             '\'' => {
                 let word = current(&mut word, at);
-                i += 1;
                 loop {
-                    match chars.get(i) {
+                    match cursor.next() {
                         None => return Err(Unbalanced),
                         Some((_, '\'')) => break,
-                        Some((_, c)) => word.text.push(*c),
+                        Some((_, c)) => word.text.push(c),
                     }
-                    i += 1;
                 }
             }
             '"' => {
                 let word = current(&mut word, at);
-                i += 1;
                 loop {
-                    match chars.get(i) {
+                    match cursor.next() {
                         None => return Err(Unbalanced),
                         Some((_, '"')) => break,
-                        Some((_, '\\')) => {
-                            i += 1;
-                            match chars.get(i) {
-                                None => return Err(Unbalanced),
-                                Some((_, c @ ('"' | '\\' | '$' | '`'))) => word.text.push(*c),
-                                Some((_, c)) => {
-                                    word.text.push('\\');
-                                    word.text.push(*c);
-                                }
+                        Some((_, '\\')) => match cursor.next() {
+                            None => return Err(Unbalanced),
+                            Some((_, c @ ('"' | '\\' | '$' | '`'))) => word.text.push(c),
+                            Some((_, c)) => {
+                                word.text.push('\\');
+                                word.text.push(c);
                             }
-                        }
+                        },
                         Some((_, c @ ('$' | '`'))) => {
                             word.literal = false;
-                            word.text.push(*c);
+                            word.text.push(c);
                         }
-                        Some((_, c)) => word.text.push(*c),
+                        Some((_, c)) => word.text.push(c),
                     }
-                    i += 1;
                 }
             }
-            '\\' => {
-                i += 1;
-                match chars.get(i) {
-                    Some((_, c)) => current(&mut word, at).text.push(*c),
-                    None => return Err(Unbalanced),
-                }
-            }
+            '\\' => match cursor.next() {
+                Some((_, c)) => current(&mut word, at).text.push(c),
+                None => return Err(Unbalanced),
+            },
             '$' | '`' => {
                 let word = current(&mut word, at);
                 word.literal = false;
                 word.text.push(c);
             }
             '#' if word.is_none() => {
-                while i + 1 < chars.len() && chars[i + 1].1 != '\n' {
-                    i += 1;
+                while cursor.peek().is_some_and(|ch| ch != '\n') {
+                    let _ = cursor.next();
                 }
             }
             ';' => {
@@ -328,14 +412,14 @@ fn lex(text: &str) -> Result<Vec<Token>, Unbalanced> {
             '&' if next == Some('&') => {
                 end_word(&mut word, &mut tokens, &mut expect_heredoc, &mut heredocs);
                 tokens.push(Token::Separator);
-                i += 1;
+                let _ = cursor.next();
             }
             '&' if next == Some('>') => {
                 end_word(&mut word, &mut tokens, &mut expect_heredoc, &mut heredocs);
-                i += 1;
-                let append = chars.get(i + 1).map(|(_, c)| *c) == Some('>');
+                let _ = cursor.next();
+                let append = cursor.peek() == Some('>');
                 if append {
-                    i += 1;
+                    let _ = cursor.next();
                 }
                 tokens.push(Token::Redirect(
                     if append { "&>>" } else { "&>" }.to_owned(),
@@ -348,7 +432,7 @@ fn lex(text: &str) -> Result<Vec<Token>, Unbalanced> {
             '|' if next == Some('|') => {
                 end_word(&mut word, &mut tokens, &mut expect_heredoc, &mut heredocs);
                 tokens.push(Token::Separator);
-                i += 1;
+                let _ = cursor.next();
             }
             '|' => {
                 end_word(&mut word, &mut tokens, &mut expect_heredoc, &mut heredocs);
@@ -367,12 +451,12 @@ fn lex(text: &str) -> Result<Vec<Token>, Unbalanced> {
                 };
                 let mut op = fd.unwrap_or_default();
                 op.push(c);
-                while let Some((_, more @ ('>' | '<' | '&' | '|' | '-'))) = chars.get(i + 1) {
-                    if *more == '-' && !op.ends_with("<<") {
+                while let Some(more @ ('>' | '<' | '&' | '|' | '-')) = cursor.peek() {
+                    if more == '-' && !op.ends_with("<<") {
                         break;
                     }
-                    op.push(*more);
-                    i += 1;
+                    op.push(more);
+                    let _ = cursor.next();
                 }
                 if op.ends_with("<<") || op.ends_with("<<-") {
                     expect_heredoc = true;
@@ -381,7 +465,6 @@ fn lex(text: &str) -> Result<Vec<Token>, Unbalanced> {
             }
             c => current(&mut word, at).text.push(c),
         }
-        i += 1;
     }
     end_word(&mut word, &mut tokens, &mut expect_heredoc, &mut heredocs);
     Ok(tokens)
@@ -1093,11 +1176,15 @@ fn chain(effects: Vec<Effect>) -> (Kind, Option<Variant>, Vec<Target>) {
 /// else — another command, a word that expands (`$(…)`), output written to a file —
 /// makes it `None`, so the command is shown as it is and nothing that runs is hidden.
 pub fn ticketd_calls(command: &str) -> Option<Vec<Vec<String>>> {
-    let script = unwrap(command, 2);
-    let tokens = lex(&script).ok()?;
+    let (_, tokens) = unwrap_and_lex(command, 2);
+    let segments = segments(tokens.ok()?);
+    ticketd_calls_from_segments(&segments)
+}
+
+fn ticketd_calls_from_segments(segments: &[Segment]) -> Option<Vec<Vec<String>>> {
     let mut names: Vec<String> = Vec::new();
     let mut calls = Vec::new();
-    for segment in segments(tokens) {
+    for segment in segments {
         let (stage, viewers) = segment.stages.split_first()?;
         if !viewers.iter().all(only_shows) {
             return None;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -8,7 +8,7 @@ import {
 import type { OutlineAgent, OutlineTurn } from "./chat-transcript-tools";
 import "./chat-transcript-tools.css";
 
-export function ChatOutlineRail({
+export const ChatOutlineRail = memo(function ChatOutlineRail({
   turns,
   narrow,
   current,
@@ -30,7 +30,7 @@ export function ChatOutlineRail({
       onAgent={onAgent}
     />
   );
-}
+});
 
 /** The list opens with the turn in view in its middle. */
 const centreCurrent = (list: HTMLUListElement | null) => {

@@ -6,8 +6,9 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { App } from "@/app/App";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import { ChatClientContext } from "@/features/chats/client";
 import { createMockChatClient } from "@/features/chats/mock-client";
 import { bridgeDefault } from "@/test/bridge-defaults";
@@ -30,6 +31,10 @@ Object.defineProperty(window, "matchMedia", {
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+
+beforeAll(async () => {
+  await preloadAllLazyViews();
+});
 
 const plan = { id: "release", name: "Launch", archived: false, purpose: "" };
 const member = (

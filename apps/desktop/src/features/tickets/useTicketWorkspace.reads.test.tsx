@@ -1241,7 +1241,7 @@ test("Board refreshes visible card pages and grouped totals once, defers while h
     expect(listCalls).toHaveLength(6);
     expect(listCalls.every((entry) => entry.status !== null)).toBe(true);
     expectCountFilters();
-    expect(sourceCountCalls).toBe(1);
+    expect(sourceCountCalls).toBe(0);
 
     // Workspace change refreshes each visible Board column once (never twice, never List).
     resetCounters();

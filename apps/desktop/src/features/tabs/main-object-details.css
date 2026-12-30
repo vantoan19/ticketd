@@ -127,6 +127,7 @@
 .main-details-section-head {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 4px;
   min-width: 0;
 }
@@ -156,6 +157,7 @@
 }
 
 .main-details-section-toggle:hover {
+  background: var(--hover);
   color: var(--foreground);
 }
 

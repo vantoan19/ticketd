@@ -174,7 +174,7 @@ pub fn quick_capture_settings(state: State<'_, QuickCapturePrefs>) -> QuickCaptu
 }
 
 #[tauri::command]
-pub fn set_quick_capture_settings(
+pub async fn set_quick_capture_settings(
     app: AppHandle,
     state: State<'_, QuickCapturePrefs>,
     mut settings: QuickCaptureSettings,
@@ -183,8 +183,12 @@ pub fn set_quick_capture_settings(
     let path = state
         .path
         .as_ref()
-        .map_err(|error| format!("Couldn't locate preferences folder: {error}"))?;
-    save_to_path(path, &settings)?;
+        .map_err(|error| format!("Couldn't locate preferences folder: {error}"))?
+        .clone();
+    let to_save = settings.clone();
+    crate::command_dispatch::blocking(move || save_to_path(&path, &to_save))
+        .await
+        .map_err(|error| format!("Couldn't save Quick Capture preferences: {error}"))??;
     {
         let mut guard = state
             .current

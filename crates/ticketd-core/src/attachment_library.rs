@@ -71,17 +71,26 @@ pub(crate) fn attachment_tags_from_row(row: &Row<'_>) -> rusqlite::Result<Vec<St
     })
 }
 
-pub(crate) const USED_ATTACHMENTS: &str = concat!(
-    "used AS (
-    SELECT attachment_id FROM ticket_attachments
-    UNION SELECT attachment_id FROM plan_attachments
-    UNION SELECT attachment_id FROM artifact_members WHERE version_id NOT IN (",
+pub(crate) const ATTACHMENT_IS_USED: &str = concat!(
+    "(EXISTS (SELECT 1 FROM ticket_attachments ta WHERE ta.attachment_id = a.id)
+     OR EXISTS (SELECT 1 FROM plan_attachments pa WHERE pa.attachment_id = a.id)
+     OR EXISTS (SELECT 1 FROM artifact_members am WHERE am.attachment_id = a.id AND am.version_id NOT IN (",
     crate::artifacts::release::released_versions!(),
-    ")
-    UNION SELECT attachment_id FROM artifact_attempt_files
-    UNION SELECT attachment_id FROM embedded_attachments WHERE attachment_id IS NOT NULL
-    UNION SELECT attachment_id FROM attachment_draft_references WHERE attachment_id IS NOT NULL
-)"
+    "))
+     OR EXISTS (SELECT 1 FROM artifact_attempt_files af WHERE af.attachment_id = a.id)
+     OR EXISTS (SELECT 1 FROM embedded_attachments ea WHERE ea.attachment_id = a.id)
+     OR EXISTS (SELECT 1 FROM attachment_draft_references adr WHERE adr.attachment_id = a.id))"
+);
+
+pub(crate) const ATTACHMENT_IS_UNUSED: &str = concat!(
+    "(NOT EXISTS (SELECT 1 FROM ticket_attachments ta WHERE ta.attachment_id = a.id)
+     AND NOT EXISTS (SELECT 1 FROM plan_attachments pa WHERE pa.attachment_id = a.id)
+     AND NOT EXISTS (SELECT 1 FROM artifact_members am WHERE am.attachment_id = a.id AND am.version_id NOT IN (",
+    crate::artifacts::release::released_versions!(),
+    "))
+     AND NOT EXISTS (SELECT 1 FROM artifact_attempt_files af WHERE af.attachment_id = a.id)
+     AND NOT EXISTS (SELECT 1 FROM embedded_attachments ea WHERE ea.attachment_id = a.id)
+     AND NOT EXISTS (SELECT 1 FROM attachment_draft_references adr WHERE adr.attachment_id = a.id))"
 );
 
 impl Workspace {
@@ -125,7 +134,7 @@ impl Workspace {
             query,
             file_type,
             filter,
-            attachment_retention::read_usage_for,
+            attachment_retention::read_usages_for,
         )
     }
 
@@ -141,7 +150,7 @@ impl Workspace {
             query,
             file_type,
             filter,
-            attachment_retention::read_protection_summary,
+            attachment_retention::read_protection_summaries,
         )
     }
 
@@ -150,7 +159,10 @@ impl Workspace {
         query: &AttachmentQuery,
         file_type: AttachmentBrowseType,
         filter: &LibraryTagFilter,
-        read_usage: impl Fn(&Connection, &Attachment) -> Result<Usage, Error>,
+        read_usages: impl Fn(
+            &Connection,
+            &[Attachment],
+        ) -> Result<std::collections::HashMap<String, Usage>, Error>,
     ) -> Result<Vec<AttachmentSearchResult<Usage>>, Error> {
         self.prepare_discovery()?;
         // `run` joins an enclosing read snapshot instead of opening a second transaction.
@@ -160,71 +172,106 @@ impl Workspace {
                 .as_deref()
                 .map(|reference| relationships::id(tx, reference))
                 .transpose()?;
+            let search = query.search.trim();
             let mut values: Vec<Value> = vec![
-                ticket.into(),
-                query.search.trim().to_owned().into(),
-                match query.state {
-                    AttachmentState::All => 0,
-                    AttachmentState::InUse => 1,
-                    AttachmentState::Unused => 2,
-                    AttachmentState::Quarantined => 3,
-                }
-                .into(),
                 query.limit.min(1000).into(),
                 query.offset.into(),
                 file_type.key().to_owned().into(),
             ];
-            let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
-            let mut statement = tx.prepare(
-            &format!("WITH {USED_ATTACHMENTS}, related_sources AS (
-                SELECT ?1 AS id WHERE ?1 IS NOT NULL
-                UNION SELECT id FROM activities WHERE ticket_id=?1
-                UNION SELECT document_id FROM ticket_documents WHERE ticket_id=?1
-                UNION SELECT target_id FROM context_mentions WHERE source_id=?1
-                UNION SELECT supporting_document_id FROM activities WHERE ticket_id=?1
-             ), related AS (
-                SELECT attachment_id FROM ticket_attachments WHERE ticket_id=?1
+            let (with_clause, is_related_column, order_by) = if let Some(ticket_id) = ticket {
+                values.push(ticket_id.into());
+                let ticket_param = values.len();
+                (
+                    format!(
+                        "WITH related_sources AS MATERIALIZED (
+                SELECT ?{ticket_param} AS id
+                UNION SELECT id FROM activities WHERE ticket_id=?{ticket_param}
+                UNION SELECT document_id FROM ticket_documents WHERE ticket_id=?{ticket_param}
+                UNION SELECT target_id FROM context_mentions WHERE source_id=?{ticket_param}
+                UNION SELECT supporting_document_id FROM activities WHERE ticket_id=?{ticket_param}
+             ), related AS MATERIALIZED (
+                SELECT attachment_id FROM ticket_attachments WHERE ticket_id=?{ticket_param}
                 UNION SELECT attachment_id FROM embedded_attachments WHERE source_id IN (SELECT id FROM related_sources)
-             )
-             SELECT a.id, a.id IN (SELECT attachment_id FROM related WHERE attachment_id IS NOT NULL) AS is_related,
+             ) "
+                    ),
+                    "a.id IN (SELECT attachment_id FROM related WHERE attachment_id IS NOT NULL) AS is_related",
+                    "ORDER BY is_related DESC, a.rowid DESC",
+                )
+            } else {
+                (String::new(), "0 AS is_related", "ORDER BY a.rowid DESC")
+            };
+            let search_clause = if search.is_empty() {
+                String::new()
+            } else {
+                values.push(search.to_owned().into());
+                let search_param = values.len();
+                format!(
+                    " AND (instr(lower(a.display_name), lower(?{search_param})) > 0
+                OR instr(lower(a.original_filename), lower(?{search_param})) > 0
+                OR instr(lower(a.kind), lower(?{search_param})) > 0
+                OR instr(lower(a.id), lower(?{search_param})) > 0
+                OR instr(CAST(a.size_bytes AS TEXT), ?{search_param}) > 0
+                OR EXISTS (SELECT 1 FROM drive_references d WHERE d.attachment_id=a.id
+                    AND (instr(lower(d.file_id), lower(?{search_param})) > 0
+                        OR instr(lower(json_extract(d.metadata, '$.name')), lower(?{search_param})) > 0
+                        OR instr(lower(json_extract(d.metadata, '$.mime_type')), lower(?{search_param})) > 0)))"
+                )
+            };
+            let state_clause = match query.state {
+                AttachmentState::All => String::new(),
+                AttachmentState::InUse => format!(" AND {ATTACHMENT_IS_USED}"),
+                AttachmentState::Unused => {
+                    format!(" AND {ATTACHMENT_IS_UNUSED} AND a.quarantined=0")
+                }
+                AttachmentState::Quarantined => {
+                    " AND a.quarantined=1 AND a.purge_state<>'purged'".to_owned()
+                }
+            };
+            let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
+            let mut statement = tx.prepare_cached(&format!(
+                "{with_clause}SELECT {}, {is_related_column},
                     o.last_opened_at, {ATTACHMENT_TAGS_COLUMN}
              FROM attachments a LEFT JOIN attachment_opens o ON o.attachment_id = a.id
-             WHERE NOT EXISTS (SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id)
-             AND (instr(lower(a.display_name), lower(?2)) > 0 OR instr(lower(a.original_filename), lower(?2)) > 0
-                OR instr(lower(a.kind), lower(?2)) > 0 OR instr(lower(a.id), lower(?2)) > 0
-                OR instr(CAST(a.size_bytes AS TEXT), ?2) > 0
-                OR EXISTS (SELECT 1 FROM drive_references d WHERE d.attachment_id=a.id
-                    AND (instr(lower(d.file_id), lower(?2)) > 0
-                        OR instr(lower(json_extract(d.metadata, '$.name')), lower(?2)) > 0
-                        OR instr(lower(json_extract(d.metadata, '$.mime_type')), lower(?2)) > 0)))
-             AND (?3=0 OR (?3=1 AND a.id IN used) OR (?3=2 AND a.id NOT IN used AND a.quarantined=0) OR (?3=3 AND a.quarantined=1 AND a.purge_state<>'purged'))
-             AND (?6 = 'all' OR attachment_browse_type(a.original_filename) = ?6){tags}
-             ORDER BY is_related DESC, a.rowid DESC LIMIT ?4 OFFSET ?5"),
-        )?;
-            let ids = statement
+             WHERE NOT EXISTS (SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id){search_clause}{state_clause}
+             AND (?3 = 'all' OR attachment_browse_type(a.original_filename) = ?3){tags}
+             {order_by} LIMIT ?1 OFFSET ?2",
+                attachments::ATTACHMENT_COLUMNS
+            ))?;
+            let rows = statement
                 .query_map(params_from_iter(values), |row| {
                     Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, bool>(1)?,
-                        row.get("last_opened_at")?,
+                        attachments::attachment_row(row)?,
+                        row.get::<_, bool>(10)?,
+                        row.get::<_, Option<String>>(11)?,
                         attachment_tags_from_row(row)?,
                     ))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
             drop(statement);
-            let results = ids
+            let files: Vec<Attachment> = rows.iter().map(|(file, _, _, _)| file.clone()).collect();
+            let mut usages = read_usages(tx, &files)?;
+            let missing = crate::attachment_previews::snapshots_missing(tx, &files);
+            let results = rows
                 .into_iter()
-                .map(|(id, related, last_opened_at, tags)| {
-                    let attachment = attachments::read_attachment(tx, &id)?;
-                    Ok(AttachmentSearchResult {
-                        missing: self.snapshot_missing(&attachment),
-                        usage: read_usage(tx, &attachment)?,
-                        attachment,
-                        tags,
-                        related,
-                        last_opened_at,
-                    })
-                })
+                .zip(missing)
+                .map(
+                    |((attachment, related, last_opened_at, tags), is_missing)| {
+                        let usage = usages.remove(&attachment.id).ok_or_else(|| {
+                            Error::Attachment(format!(
+                                "missing usage summary for attachment '{}'",
+                                attachment.id
+                            ))
+                        })?;
+                        Ok(AttachmentSearchResult {
+                            missing: is_missing,
+                            usage,
+                            attachment,
+                            tags,
+                            related,
+                            last_opened_at,
+                        })
+                    },
+                )
                 .collect::<Result<Vec<_>, Error>>()?;
             Ok(results)
         })

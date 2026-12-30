@@ -17,6 +17,7 @@ import {
 } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { IconButton } from "@/components/ui/icon-button";
 import { Spinner } from "@/components/ui/spinner";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Textarea } from "@/components/ui/textarea";
@@ -205,11 +206,11 @@ export function SubAgentTray({
     ? (requestAskerTitle(other, chat.sub_agents) ?? chat.harness.name)
     : "";
   const stopButton = stoppable && (
-    <Button
+    <IconButton
       type="button"
-      variant="ghost"
-      size="compact"
-      aria-label={`Stop ${agent.title}`}
+      size="icon-compact"
+      tooltipSide="top"
+      label={`Stop ${agent.title}`}
       busy={stopping}
       onClick={(event) => {
         if (stopping) return;
@@ -229,26 +230,24 @@ export function SubAgentTray({
       }}
     >
       <Square className="chat-stop-mark" fill="currentColor" aria-hidden />
-      Stop
-    </Button>
+    </IconButton>
   );
   const verb = running ? "Steer" : "Send";
   const actions = (stoppable || directInput) && (
     <span className="chat-subagent-actions">
       {stopButton}
       {directInput && (
-        <Button
+        <IconButton
           type="submit"
           form={formId}
-          variant={running ? "secondary" : "default"}
-          size="compact"
+          size="icon-compact"
+          tooltipSide="top"
           disabled={!text.trim()}
           busy={sending}
-          aria-label={`${verb} ${agent.title}`}
+          label={`${verb} ${agent.title}`}
         >
           {running ? <CornerUpRight aria-hidden /> : <ArrowUp aria-hidden />}
-          {verb}
-        </Button>
+        </IconButton>
       )}
     </span>
   );
@@ -260,7 +259,9 @@ export function SubAgentTray({
   const statusFoot = (
     <div className="chat-subagent-foot">
       <span className="chat-subagent-foot-words">
-        {running && !question ? (
+        {own[0]?.request === "approval" ? (
+          <StatusDot tone="attention" size={6} />
+        ) : running && !question ? (
           <Spinner size={14} />
         ) : (
           Icon && (

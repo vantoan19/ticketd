@@ -49,7 +49,7 @@ pub(crate) fn end_active_runs(
 
 /// The Queued and Running runs of Automations that are deleted.
 fn active_runs_of_deleted(connection: &Connection) -> Result<Vec<String>, Error> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT r.id FROM automation_runs r JOIN automations a ON a.id = r.automation_id WHERE a.trashed = 1 AND r.status IN ('queued', 'running')",
     )?;
     Ok(statement
@@ -61,11 +61,10 @@ impl Workspace {
     /// How many Automation runs execute at once on this device. The rest wait in
     /// the queue.
     pub fn automation_runs_at_once(&self) -> Result<usize, Error> {
-        Ok(self.connection.query_row(
-            "SELECT runs_at_once FROM automation_settings WHERE id = 1",
-            [],
-            |row| row.get(0),
-        )?)
+        Ok(self
+            .connection
+            .prepare_cached("SELECT runs_at_once FROM automation_settings WHERE id = 1")?
+            .query_row([], |row| row.get(0))?)
     }
 
     /// Applies from the next run that starts; runs already going are left alone.
@@ -84,11 +83,10 @@ impl Workspace {
 
     /// Whether any Automation is switched on for this device.
     pub fn any_automation_on(&self) -> Result<bool, Error> {
-        Ok(self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM automation_device_state)",
-            [],
-            |row| row.get(0),
-        )?)
+        Ok(self
+            .connection
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM automation_device_state)")?
+            .query_row([], |row| row.get(0))?)
     }
 
     /// Whether the runner has anything to do on this device: an Automation is on, or

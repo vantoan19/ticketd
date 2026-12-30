@@ -1,4 +1,5 @@
 import type { PageZoom, PageZoomAction } from "./use-page-zoom";
+import "./CommandPalette.css";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { FailureDetails } from "@/components/ui/failure-alert";
 import {
@@ -17,14 +18,17 @@ import {
   DocumentNavigation,
   PlanNavigation,
 } from "@/features/documents/navigation";
-import { usePlanProgress } from "@/features/plans/plan-reads";
+import { usePlanProgress } from "@/features/plans/plan-progress-read";
 import type { PlanCounts } from "@/lib/api/plans";
 import { useInboxAttention } from "@/features/tickets/use-inbox-attention";
 import {
   workspaceGraphCommand,
   ContextGraphNavigation,
 } from "@/features/documents/navigation";
-import { useLinkedChats, useChatRequests } from "@/features/chats/use-chats";
+import {
+  useLinkedChats,
+  useChatRequests,
+} from "@/features/chats/chat-contexts";
 import { statusLabel } from "@/features/chats/model";
 import { statusWord } from "@/lib/statuses";
 import { ReminderDateTime } from "@/features/tickets/ReminderDateTime";
@@ -60,6 +64,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type RefObject,
@@ -95,9 +100,16 @@ const targets: {
   key?: ShortcutId;
   alias?: string;
 }[] = [
+  { id: "today", label: "Today", icon: "Calendar", key: "go-today" },
   { id: "inbox", label: "Inbox", icon: "Inbox", key: "go-inbox" },
   { id: "all", label: "All tickets", icon: "ListTodo", key: "go-all" },
   { id: "ready", label: "Ready", icon: "CircleCheck", key: "go-ready" },
+  {
+    id: "progress",
+    label: "In progress",
+    icon: "CirclePlay",
+    key: "go-progress",
+  },
   { id: "chats", label: "Chats", icon: "MessagesSquare", key: "go-chats" },
   { id: "agents", label: "Agents", icon: "Bot" },
   { id: "automations", label: "Automations", icon: "Workflow" },
@@ -162,6 +174,66 @@ const PlanDestination = memo(function PlanDestination({
     </CommandItem>
   );
 });
+
+function TicketLinkedChatItems({
+  ticket,
+  active,
+  matches,
+  run,
+}: {
+  ticket: Pick<BrowseTicket, "id" | "reference">;
+  active: boolean;
+  matches: (label: string) => boolean;
+  run: (action: () => void) => void;
+}) {
+  const chat = useChatRequests();
+  const { list: linkedChats } = useLinkedChats(
+    active ? { kind: "ticket", id: ticket.id } : null,
+  );
+  return (
+    <>
+      {linkedChats?.chats
+        .filter((item) =>
+          matches(
+            item.sub_agent
+              ? `open sub-agent chat ${item.sub_agent.title} ${item.title}`
+              : `open chat ${item.title}`,
+          ),
+        )
+        .map((item) => (
+          <CommandItem
+            key={item.sub_agent ? `${item.id}:${item.sub_agent.id}` : item.id}
+            value={
+              item.sub_agent
+                ? `chat-${item.id}-${item.sub_agent.id}`
+                : `chat-${item.id}`
+            }
+            onSelect={() =>
+              run(() =>
+                chat.requestChat({
+                  kind: "open",
+                  chatId: item.id,
+                  retention: item.retention,
+                  from: ticket.reference,
+                  ...(item.sub_agent && {
+                    subAgent: item.sub_agent.id,
+                  }),
+                }),
+              )
+            }
+          >
+            <DesktopIcon name="MessagesSquare" />
+            <span className="flex-1">
+              {item.sub_agent
+                ? `Open sub-agent, “${item.sub_agent.title}” in “${item.title}”`
+                : `Open its Chat, “${item.title}”`}
+            </span>
+            <CommandShortcut>{statusLabel(item.status)}</CommandShortcut>
+          </CommandItem>
+        ))}
+    </>
+  );
+}
 
 function PaletteFailure({
   failures,
@@ -239,6 +311,7 @@ export function CommandPalette({
   workspaceGraphActive = false,
   create,
   createDisabledReason,
+  addTicketToToday,
   open,
   onOpenChange,
   go,
@@ -281,6 +354,7 @@ export function CommandPalette({
   workspaceGraphActive?: boolean;
   create: (kind: "ticket" | "capture" | "chat" | "plan") => void;
   createDisabledReason: string | null;
+  addTicketToToday?: (reference: string) => void;
   initialTicket: BrowseTicket | null;
   reference: string | null;
   initialScope: TicketCommandScope | null;
@@ -392,10 +466,6 @@ export function CommandPalette({
     close: () => onOpenChange(false),
     refresh,
   });
-  const chat = useChatRequests();
-  const { list: linkedChats } = useLinkedChats(
-    open && actions.ticket ? { kind: "ticket", id: actions.ticket.id } : null,
-  );
   const icons = {
     Status: Circle,
     Project: Folder,
@@ -501,39 +571,42 @@ export function CommandPalette({
             : []),
         ]
       : [];
-  const ticketResults = [
-    ...new Map(
-      [
-        ...search.results,
-        ...memoryTickets.filter(
-          (item) =>
-            !item.trashed &&
-            !search.results.some((result) => result.id === item.id) &&
-            (referencesOnly
-              ? item.reference
-                  .toLowerCase()
-                  .includes(query.trim().toLowerCase())
-              : searchMatch(`${item.reference} ${item.title}`, query) !== null),
-        ),
-      ]
-        .filter(
-          (item) =>
-            !referencesOnly ||
-            item.reference.toLowerCase().includes(query.trim().toLowerCase()),
+  const ticketResults = useMemo(() => {
+    const lowered = query.trim().toLowerCase();
+    const seen = new Set(search.results.map((result) => result.id));
+    const combined = [
+      ...search.results,
+      ...memoryTickets.filter(
+        (item) =>
+          !item.trashed &&
+          !seen.has(item.id) &&
+          (referencesOnly
+            ? item.reference.toLowerCase().includes(lowered)
+            : searchMatch(`${item.reference} ${item.title}`, query) !== null),
+      ),
+    ];
+    const filtered = referencesOnly
+      ? combined.filter((item) =>
+          item.reference.toLowerCase().includes(lowered),
         )
-        .map((item) => [item.id, item]),
-    ).values(),
-  ].slice(0, 8);
-  const matchedDocuments =
-    foundDocuments.query === query ? foundDocuments.items : [];
-  const documentResults = [
-    ...matchedDocuments,
-    ...recentDocuments.filter(
-      (item) =>
-        !matchedDocuments.some((document) => document.id === item.id) &&
-        searchMatch(item.heading, query) !== null,
-    ),
-  ].slice(0, 8);
+      : combined;
+    return [...new Map(filtered.map((item) => [item.id, item])).values()].slice(
+      0,
+      8,
+    );
+  }, [search.results, memoryTickets, referencesOnly, query]);
+  const documentResults = useMemo(() => {
+    const matchedDocuments =
+      foundDocuments.query === query ? foundDocuments.items : [];
+    const seen = new Set(matchedDocuments.map((document) => document.id));
+    return [
+      ...matchedDocuments,
+      ...recentDocuments.filter(
+        (item) =>
+          !seen.has(item.id) && searchMatch(item.heading, query) !== null,
+      ),
+    ].slice(0, 8);
+  }, [foundDocuments, query, recentDocuments]);
   const run = useCallback(
     (action: () => void, focus: "main" | "new-chat" = "main") => {
       navigated.current = focus;
@@ -918,51 +991,33 @@ export function CommandPalette({
                         </CommandShortcut>
                       </CommandItem>
                     )}
-                  {linkedChats?.chats
-                    .filter((item) =>
-                      matches(
-                        item.sub_agent
-                          ? `open sub-agent chat ${item.sub_agent.title} ${item.title}`
-                          : `open chat ${item.title}`,
-                      ),
-                    )
-                    .map((item) => (
+                  {(open || phase !== "closed") && (
+                    <TicketLinkedChatItems
+                      ticket={actions.ticket}
+                      active={open}
+                      matches={matches}
+                      run={run}
+                    />
+                  )}
+                  {addTicketToToday &&
+                    !createDisabledReason &&
+                    matches("Add to Today") && (
                       <CommandItem
-                        key={
-                          item.sub_agent
-                            ? `${item.id}:${item.sub_agent.id}`
-                            : item.id
-                        }
-                        value={
-                          item.sub_agent
-                            ? `chat-${item.id}-${item.sub_agent.id}`
-                            : `chat-${item.id}`
-                        }
+                        value="add-to-today"
+                        shortcutId="ticket-add-today"
                         onSelect={() =>
-                          run(() =>
-                            chat.requestChat({
-                              kind: "open",
-                              chatId: item.id,
-                              retention: item.retention,
-                              from: actions.ticket!.reference,
-                              ...(item.sub_agent && {
-                                subAgent: item.sub_agent.id,
-                              }),
-                            }),
-                          )
+                          run(() => addTicketToToday(actions.ticket!.reference))
                         }
                       >
-                        <DesktopIcon name="MessagesSquare" />
+                        <DesktopIcon name="Calendar" />
                         <span className="flex-1">
-                          {item.sub_agent
-                            ? `Open sub-agent, “${item.sub_agent.title}” in “${item.title}”`
-                            : `Open its Chat, “${item.title}”`}
+                          <CommandMatch text="Add to Today" query={filter} />
                         </span>
-                        <CommandShortcut>
-                          {statusLabel(item.status)}
+                        <CommandShortcut aria-hidden="true">
+                          {shortcutLabel("ticket-add-today")}
                         </CommandShortcut>
                       </CommandItem>
-                    ))}
+                    )}
                   {matches("copy reference") && (
                     <CommandItem
                       value="copy-reference"
@@ -1326,6 +1381,7 @@ export function CommandPalette({
                     .filter(
                       (target) =>
                         matches(target.label) ||
+                        matches("Go to " + target.label) ||
                         (target.alias && matches(target.alias)),
                     )
                     .map((target) => {

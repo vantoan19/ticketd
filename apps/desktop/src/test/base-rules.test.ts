@@ -47,13 +47,13 @@ it("loading skeletons respect the visibility of hidden layout reserves", () => {
 it("styles a record link wherever it is used, not only inside Markdown", () => {
   // The attachment preview is portalled outside .markdown-document, so its
   // "Used in" links rendered as bare centred buttons (shell AT-11). RecordLink
-  // carries its own rule in the shared patterns, not a Markdown descendant.
-  const patterns = readFileSync(
-    join(__dirname, "..", "components", "ui", "patterns.css"),
+  // carries its own rule in record-link.css, not a Markdown descendant.
+  const recordLinkCss = readFileSync(
+    join(__dirname, "..", "components", "ui", "record-link.css"),
     "utf8",
   ).replace(/\/\*[\s\S]*?\*\//g, "");
-  const link = [...patterns.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find((match) =>
-    selectorList(match[1] ?? "").includes(".ui-record-link"),
+  const link = [...recordLinkCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(
+    (match) => selectorList(match[1] ?? "").includes(".ui-record-link"),
   );
   expect(link?.[2]).toMatch(/text-decoration:\s*underline/);
 });
@@ -105,14 +105,24 @@ it("inline button key hints keep the caption role and full destructive contrast"
 });
 
 it("CardFooter uses the transparent F2 Edge-to-Edge Hairline footer contract", () => {
-  const footer = rules.find((rule) =>
+  const cardCss = readFileSync(
+    join(__dirname, "..", "components", "ui", "card.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  const cardRules = [...cardCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(
+    (match) => ({
+      selectors: selectorList(match[1] ?? ""),
+      body: match[2] ?? "",
+    }),
+  );
+  const footer = cardRules.find((rule) =>
     rule.selectors.includes(".ui-card-footer"),
   );
   expect(footer?.body).toContain("background: transparent");
   expect(footer?.body).toContain("inset 0 1px 0 var(--group-hairline)");
   expect(footer?.body).toContain("padding: 10px 16px");
 
-  const wide = rules.find((rule) =>
+  const wide = cardRules.find((rule) =>
     rule.selectors.includes('.ui-card-footer[data-size="wide"]'),
   );
   expect(wide?.body).toContain("padding: 11px 20px");
@@ -149,18 +159,28 @@ it("PopoverFooter uses the transparent F2 Edge-to-Edge Hairline contract for act
 });
 
 it("searchable picker inputs use a 36px hairline-separated search row and the palette uses 52px", () => {
-  const wrapper = rules.find((rule) =>
+  const commandCss = readFileSync(
+    join(__dirname, "..", "components", "ui", "command.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  const commandRules = [...commandCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(
+    (match) => ({
+      selectors: selectorList(match[1] ?? ""),
+      body: match[2] ?? "",
+    }),
+  );
+  const wrapper = commandRules.find((rule) =>
     rule.selectors.includes('[data-slot="command-input-wrapper"]'),
   );
   expect(wrapper?.body).toContain("height: 36px");
   expect(wrapper?.body).toContain("box-shadow: 0 1px var(--group-hairline)");
 
-  const input = rules.find((rule) =>
+  const input = commandRules.find((rule) =>
     rule.selectors.includes('[data-slot="command-input"]'),
   );
   expect(input?.body).toContain("height: 36px");
 
-  const paletteWrapper = rules.find((rule) =>
+  const paletteWrapper = commandRules.find((rule) =>
     rule.selectors.includes(
       '[data-variant="palette"] [data-slot="command-input-wrapper"]',
     ),
@@ -302,19 +322,41 @@ it("Settings and summary cards use paper surfaces, recessed footers, and quiet s
   expect(supportCss).toContain("color: var(--icon-foreground)");
   expect(supportCss).not.toContain("--status-blocked");
 
-  const summary = rules.find((rule) =>
+  const cardCss = readFileSync(
+    join(__dirname, "..", "components", "ui", "card.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  const cardRules = [...cardCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(
+    (match) => ({
+      selectors: selectorList(match[1] ?? ""),
+      body: match[2] ?? "",
+    }),
+  );
+  const summary = cardRules.find((rule) =>
     rule.selectors.includes(".ui-card-summary"),
   );
   expect(summary?.body).toContain("background: var(--card)");
   expect(summary?.body).toContain("border-radius: var(--radius-card)");
   expect(summary?.body).toContain("box-shadow: var(--shadow-card)");
   expect(
-    rules.find((rule) => rule.selectors.includes(".ui-card-footer-summary")),
+    cardRules.find((rule) =>
+      rule.selectors.includes(".ui-card-footer-summary"),
+    ),
   ).toBeUndefined();
 });
 
 it("CommandPalette uses a transparent hairline footer and Geist shortcuts, and AttachmentPreview uses group-hairline dividers", () => {
-  const paletteFooter = rules.find((rule) =>
+  const commandCss = readFileSync(
+    join(__dirname, "..", "components", "ui", "command.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  const commandRules = [...commandCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(
+    (match) => ({
+      selectors: selectorList(match[1] ?? ""),
+      body: match[2] ?? "",
+    }),
+  );
+  const paletteFooter = commandRules.find((rule) =>
     rule.selectors.includes(".ui-palette-footer"),
   );
   expect(paletteFooter?.body).toContain("height: 40px");
@@ -324,7 +366,7 @@ it("CommandPalette uses a transparent hairline footer and Geist shortcuts, and A
   );
   expect(paletteFooter?.body).not.toContain("--footer-band");
 
-  const paletteShortcut = rules.find((rule) =>
+  const paletteShortcut = commandRules.find((rule) =>
     rule.selectors.includes(
       '[data-variant="palette"] [data-slot="command-shortcut"]',
     ),

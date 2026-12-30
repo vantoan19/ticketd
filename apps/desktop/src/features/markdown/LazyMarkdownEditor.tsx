@@ -1,5 +1,4 @@
-import { lazy, Suspense } from "react";
-import { MarkdownDocument } from "./MarkdownDocument";
+import { lazy, Suspense, type ReactNode } from "react";
 import type { MarkdownEditorProps } from "./MarkdownEditor";
 
 const Editor = lazy(() =>
@@ -9,7 +8,10 @@ const Editor = lazy(() =>
 );
 
 /** Load rich editing only when a production authoring surface is opened. */
-export function LazyMarkdownEditor(props: MarkdownEditorProps) {
+export function LazyMarkdownEditor({
+  floatingFallback,
+  ...props
+}: MarkdownEditorProps & { floatingFallback?: ReactNode }) {
   return (
     <Suspense
       fallback={
@@ -19,9 +21,7 @@ export function LazyMarkdownEditor(props: MarkdownEditorProps) {
             data-chrome="floating"
             aria-label={props.label}
           >
-            <div className="rich-document">
-              <MarkdownDocument source={props.value} />
-            </div>
+            <div className="rich-document">{floatingFallback}</div>
             <span className="sr-only" role="status">
               Loading editor…
             </span>

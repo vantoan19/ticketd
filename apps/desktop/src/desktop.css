@@ -1,4 +1,7 @@
 @import "./styles.css";
 
-/* Only the desktop bundle excludes utilities used exclusively by stories. */
+/* Only the desktop bundle excludes utilities used exclusively by stories and tests. */
 @source not "./**/*.stories.tsx";
+@source not "./**/*.test.ts";
+@source not "./**/*.test.tsx";
+@source not "./test/**";

@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { DesktopIcon } from "./desktop-icon";
-import { emptyCopy } from "@/lib/empty-copy";
+import { emptyCopy } from "@/lib/empty-copy-views";
 import { EmptyState } from "./empty-state";
 import { IconTile } from "./icon-tile";
 import { Badge, FilterChip } from "./badge";

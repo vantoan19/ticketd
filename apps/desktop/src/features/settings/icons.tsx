@@ -35,6 +35,7 @@ export const Ban = glyph("Ban");
 export const Bell = glyph("Bell");
 export const BookOpenText = glyph("BookOpenText");
 export const Bot = glyph("Bot");
+export const Calendar = glyph("Calendar");
 export const Check = glyph("Check");
 export const ChevronDown = glyph("ChevronDown");
 export const ChevronLeft = glyph("ChevronLeft");

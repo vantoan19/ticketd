@@ -1,4 +1,4 @@
-import { emptyCopy } from "@/lib/empty-copy";
+import { emptyCopy } from "@/lib/empty-copy-views";
 import { PaneHeader, ReturnCrumb } from "@/components/ui/list-header";
 import { Count } from "@/components/ui/count";
 import { NavigatorSearch } from "@/components/ui/navigator";
@@ -58,6 +58,7 @@ import {
   useState,
 } from "react";
 import { LoadingRows } from "@/components/ui/loading-rows";
+import "./documents.css";
 import { Button } from "@/components/ui/button";
 import { enter } from "@/components/ui/enter";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -95,6 +96,7 @@ export type DocumentCommands = {
 };
 
 const EMPTY_DOCUMENTS: DocumentSummary[] = [];
+const EMPTY_RESULTS: never[] = [];
 /** How many rows of a group or a result part are drawn before "Show N more". */
 const FIRST_ROWS = 8;
 
@@ -140,7 +142,9 @@ export function Documents({
 }) {
   const openGraph = useContext(ContextGraphNavigation);
   // The button a step used, so the Document it opens takes focus on the same one.
-  const steppedWith = useRef<"previous" | "next" | null>(null);
+  const [steppedWith, setSteppedWith] = useState<"previous" | "next" | null>(
+    null,
+  );
   const [readerCloseRequest, setReaderCloseRequest] = useState(0);
   const page = useRef<HTMLDivElement>(null);
   const navigator = useRef<HTMLDivElement>(null);
@@ -385,15 +389,19 @@ export function Documents({
   });
   const pinsWait = useWaiting(pinsRead, { resetKey: filter });
   const recentWait = useWaiting(recentRead, { resetKey: filter });
+  const filterResetKey = useMemo(
+    () => (filter ? JSON.stringify(filter) : ""),
+    [filter],
+  );
   const allWait = useWaiting(allRead, {
-    resetKey: `${sort}:${JSON.stringify(filter)}`,
+    resetKey: `${sort}:${filterResetKey}`,
   });
   const trashWait = useWaiting(trashRead, { resetKey: filter });
   const hasKeptSearchResults = (searchRead.value?.length ?? 0) > 0;
   const searchWait = useWaiting(searchRead, {
     isEmpty: (rows) => rows.length === 0,
     keepPreviousPastDelay: hasKeptSearchResults,
-    resetKey: JSON.stringify([query, filter, includeSupport]),
+    resetKey: `${query}\0${filterResetKey}\0${includeSupport ? 1 : 0}`,
   });
 
   const [answeredQuery, setAnsweredQuery] = useState("");
@@ -476,10 +484,10 @@ export function Documents({
       );
     });
   };
-  const recent = recentRead.value ?? [];
-  const all = allRead.value ?? [];
-  const trash = trashRead.value ?? [];
-  const results = searchRead.value ?? [];
+  const recent = recentRead.value ?? EMPTY_DOCUMENTS;
+  const all = allRead.value ?? EMPTY_DOCUMENTS;
+  const trash = trashRead.value ?? EMPTY_DOCUMENTS;
+  const results = searchRead.value ?? EMPTY_RESULTS;
   const currentGuideId = work
     ? (work.instructions?.find((doc) => doc.active_workflow_guide)?.id ?? null)
     : undefined;
@@ -678,36 +686,50 @@ export function Documents({
     if (searching && listBody.current) listBody.current.scrollTop = 0;
   }, [searching]);
   // A word search lists title matches before Documents that match only inside.
-  const titleHits = searching
-    ? results.filter((doc) => matchesTitle(doc.heading, markQuery))
-    : [];
-  const bodyHits = searching
-    ? results.filter((doc) => !matchesTitle(doc.heading, markQuery))
-    : [];
+  const titleHits = useMemo(
+    () =>
+      searching
+        ? results.filter((doc) => matchesTitle(doc.heading, markQuery))
+        : [],
+    [searching, results, markQuery],
+  );
+  const bodyHits = useMemo(
+    () =>
+      searching
+        ? results.filter((doc) => !matchesTitle(doc.heading, markQuery))
+        : [],
+    [searching, results, markQuery],
+  );
   // Current work: Plan groups, Open tickets, then Instructions, with the two folds last.
-  const groups = (work?.groups ?? []).map(({ plan, documents }) => ({
-    key: plan?.id ?? "open-tickets",
-    label: plan?.name ?? "Open tickets",
-    documents,
-  }));
-  if (work?.instructions?.length)
-    groups.push({
-      key: "instructions",
-      label: "Instructions",
-      documents: work.instructions,
-    });
+  const groups = useMemo(() => {
+    const list = (work?.groups ?? []).map(({ plan, documents }) => ({
+      key: plan?.id ?? "open-tickets",
+      label: plan?.name ?? "Open tickets",
+      documents,
+    }));
+    if (work?.instructions?.length)
+      list.push({
+        key: "instructions",
+        label: "Instructions",
+        documents: work.instructions,
+      });
+    return list;
+  }, [work?.groups, work?.instructions]);
   /** Groups and result parts the person has asked to see in full. */
   const [wholeLists, setWholeLists] = useState<ReadonlySet<string>>(new Set());
   /** Stays listed after closing, so its row is there to take the focus. */
   const [lastClosed, setLastClosed] = useState<string | null>(null);
   const kept = selected?.id ?? lastClosed;
   /** A long list shows its first rows; the open Document is never left out. */
-  const firstRows = (key: string, items: DocumentSummary[]) =>
-    items.length <= FIRST_ROWS + 1 ||
-    wholeLists.has(key) ||
-    items.slice(FIRST_ROWS).some((doc) => doc.id === kept)
-      ? items
-      : items.slice(0, FIRST_ROWS);
+  const firstRows = useCallback(
+    (key: string, items: DocumentSummary[]) =>
+      items.length <= FIRST_ROWS + 1 ||
+      wholeLists.has(key) ||
+      items.slice(FIRST_ROWS).some((doc) => doc.id === kept)
+        ? items
+        : items.slice(0, FIRST_ROWS),
+    [wholeLists, kept],
+  );
   const showMore = (key: string, items: DocumentSummary[]) => {
     const hidden = items.length - firstRows(key, items).length;
     const whole = wholeLists.has(key);
@@ -735,9 +757,17 @@ export function Documents({
     (sum, group) => sum + group.documents.length,
     0,
   );
+  const groupPinIds = useMemo(
+    () => new Set(groupPins.map((pin) => pin.id)),
+    [groupPins],
+  );
+  const pinIds = useMemo(() => new Set(pins.map((doc) => doc.id)), [pins]);
   /** Recent's rows without the Documents the Pinned group already lists. */
-  const unpinned = (items: DocumentSummary[]) =>
-    items.filter((doc) => !groupPins.some((pin) => pin.id === doc.id));
+  const unpinned = useCallback(
+    (items: DocumentSummary[]) =>
+      items.filter((doc) => !groupPinIds.has(doc.id)),
+    [groupPinIds],
+  );
   /** "Recent" over the rows below the Pinned group, so the two groups read apart. */
   const recentHeading = (items: DocumentSummary[]) =>
     groupPins.length > 0 && (
@@ -747,70 +777,126 @@ export function Documents({
         <Count>{unpinned(items).length}</Count>
       </h2>
     );
+  const scopeRows = useMemo(() => {
+    if (showTrash) return trash;
+    if (searching) return [...titleHits, ...bodyHits];
+    if (view === "current") {
+      const currentRows = groups.flatMap((group) =>
+        groupedByTag || groupOpen(group.key) ? group.documents : [],
+      );
+      return [...groupPins, ...currentRows, ...finished.rows, ...unlinked.rows];
+    }
+    return [...groupPins, ...unpinned(sorted ? all : recent)];
+  }, [
+    showTrash,
+    trash,
+    searching,
+    titleHits,
+    bodyHits,
+    view,
+    groups,
+    groupedByTag,
+    groupOpen,
+    groupPins,
+    finished.rows,
+    unlinked.rows,
+    unpinned,
+    sorted,
+    all,
+    recent,
+  ]);
+  const tagVocabulary = tagDisplay.vocabulary?.tags;
+  const tagSections = useMemo(
+    () =>
+      groupedByTag
+        ? groupLibraryRows(
+            searching && !searchWait.ready && !hasKeptSearchResults
+              ? []
+              : scopeRows,
+            (doc) => doc.id,
+            tagVocabulary?.map(({ name }) => name) ?? [],
+          )
+        : null,
+    [
+      groupedByTag,
+      searching,
+      searchWait.ready,
+      hasKeptSearchResults,
+      scopeRows,
+      tagVocabulary,
+    ],
+  );
+  const tagRows = useMemo(
+    () =>
+      tagSections?.groups.flatMap(({ key, items }) =>
+        groupOpen(key)
+          ? items.map((doc) => ({ doc, id: tagOccurrence(key, doc.id) }))
+          : [],
+      ),
+    [tagSections, groupOpen],
+  );
+  const visibleRows = useMemo(
+    () => tagRows?.map(({ doc }) => doc) ?? scopeRows,
+    [tagRows, scopeRows],
+  );
   /** Everything the arrow keys visit, in order: Documents, and the headers that fold them. */
-  const rovingItems: string[] = [];
-  const currentRows = groups.flatMap((group) =>
-    groupedByTag || groupOpen(group.key) ? group.documents : [],
-  );
-  const scopeRows = showTrash
-    ? trash
-    : searching
-      ? [...titleHits, ...bodyHits]
-      : view === "current"
-        ? [...groupPins, ...currentRows, ...finished.rows, ...unlinked.rows]
-        : [...groupPins, ...unpinned(sorted ? all : recent)];
-  const tagSections = groupedByTag
-    ? groupLibraryRows(
-        searching && !searchWait.ready && !hasKeptSearchResults
-          ? []
-          : scopeRows,
-        (doc) => doc.id,
-        tagDisplay.vocabulary?.tags.map(({ name }) => name) ?? [],
-      )
-    : null;
-  const tagRows = tagSections?.groups.flatMap(({ key, items }) =>
-    groupOpen(key)
-      ? items.map((doc) => ({ doc, id: tagOccurrence(key, doc.id) }))
-      : [],
-  );
-  const visibleRows = tagRows?.map(({ doc }) => doc) ?? scopeRows;
-  if (tagSections) {
-    for (const { key, items } of tagSections.groups) {
-      rovingItems.push(`group:${key}`);
-      if (groupOpen(key))
-        rovingItems.push(
-          ...firstRows(key, items).map((doc) => tagOccurrence(key, doc.id)),
-        );
+  const rovingItems = useMemo(() => {
+    const ids: string[] = [];
+    if (tagSections) {
+      for (const { key, items } of tagSections.groups) {
+        ids.push(`group:${key}`);
+        if (groupOpen(key))
+          ids.push(
+            ...firstRows(key, items).map((doc) => tagOccurrence(key, doc.id)),
+          );
+      }
+    } else if (!showTrash && !searching && view === "current") {
+      ids.push(...groupPins.map((doc) => doc.id));
+      for (const group of groups) {
+        const key = group.key;
+        ids.push(`group:${key}`);
+        if (groupOpen(key))
+          ids.push(...firstRows(key, group.documents).map((d) => d.id));
+      }
+      if (work && work.finished > 0) {
+        ids.push("group:finished");
+        ids.push(...finished.rows.map((doc) => doc.id));
+      }
+      if (work && work.unlinked > 0) {
+        ids.push("group:unlinked");
+        ids.push(...unlinked.rows.map((doc) => doc.id));
+      }
+    } else {
+      // The arrow keys skip the title matches that are still folded away.
+      const folded = new Set(
+        searching && !showTrash
+          ? titleHits
+              .slice(firstRows("titles", titleHits).length)
+              .map((d) => d.id)
+          : [],
+      );
+      ids.push(
+        ...visibleRows
+          .filter((doc) => !folded.has(doc.id))
+          .map((doc) => doc.id),
+      );
     }
-  } else if (!showTrash && !searching && view === "current") {
-    rovingItems.push(...groupPins.map((doc) => doc.id));
-    for (const group of groups) {
-      const key = group.key;
-      rovingItems.push(`group:${key}`);
-      if (groupOpen(key))
-        rovingItems.push(...firstRows(key, group.documents).map((d) => d.id));
-    }
-    if (work && work.finished > 0) {
-      rovingItems.push("group:finished");
-      rovingItems.push(...finished.rows.map((doc) => doc.id));
-    }
-    if (work && work.unlinked > 0) {
-      rovingItems.push("group:unlinked");
-      rovingItems.push(...unlinked.rows.map((doc) => doc.id));
-    }
-  } else {
-    // The arrow keys skip the title matches that are still folded away.
-    const folded = new Set(
-      searching && !showTrash
-        ? titleHits
-            .slice(firstRows("titles", titleHits).length)
-            .map((d) => d.id)
-        : [],
-    );
-    rovingItems.push(
-      ...visibleRows.filter((doc) => !folded.has(doc.id)).map((doc) => doc.id),
-    );
-  }
+    return ids;
+  }, [
+    tagSections,
+    groupOpen,
+    firstRows,
+    showTrash,
+    searching,
+    view,
+    groupPins,
+    groups,
+    work,
+    finished.rows,
+    unlinked.rows,
+    titleHits,
+    visibleRows,
+  ]);
   const roving = useGroupedListFocus(
     navigator,
     rovingItems,
@@ -821,28 +907,65 @@ export function Documents({
   );
   // The reader's place in the list as it shows now: a step goes to the neighbour in that order.
   // A Document the list shows twice (pinned, and in its Plan group) counts once, at its first row.
-  const walkable = visibleRows.filter(
-    (doc, index) => visibleRows.findIndex((d) => d.id === doc.id) === index,
-  );
-  const placeAt = selected
-    ? walkable.findIndex((doc) => doc.id === selected.id)
+  const walkable = useMemo(() => {
+    const seen = new Set<string>();
+    const result: DocumentSummary[] = [];
+    for (const doc of visibleRows) {
+      if (seen.has(doc.id)) continue;
+      seen.add(doc.id);
+      result.push(doc);
+    }
+    return result;
+  }, [visibleRows]);
+  const selectedId = selected?.id ?? null;
+  const placeAt = selectedId
+    ? walkable.findIndex((doc) => doc.id === selectedId)
     : -1;
-  const reading: DocumentReading | null = selected && {
-    expanded,
-    onExpandedChange: (value) =>
-      setPreference("openDocuments", value ? "expanded" : "split"),
-    place: placeAt < 0 ? null : { index: placeAt + 1, total: walkable.length },
-    previous: (placeAt > 0 && walkable[placeAt - 1]?.id) || null,
-    next: (placeAt >= 0 && walkable[placeAt + 1]?.id) || null,
-    focus: steppedWith.current,
-    onFocused: () => {
-      steppedWith.current = null;
-    },
-    onStep: (id, direction) => {
-      steppedWith.current = direction;
+  const previousId = (placeAt > 0 && walkable[placeAt - 1]?.id) || null;
+  const nextId = (placeAt >= 0 && walkable[placeAt + 1]?.id) || null;
+  const walkableLength = walkable.length;
+  const handleReadingExpandedChange = useSteady((value: boolean) =>
+    setPreference("openDocuments", value ? "expanded" : "split"),
+  );
+  const handleReadingFocused = useSteady(() => {
+    setSteppedWith(null);
+  });
+  const handleReadingStep = useSteady(
+    (id: string, direction: "previous" | "next") => {
+      setSteppedWith(direction);
       open(id);
     },
-  };
+  );
+  const reading = useMemo<DocumentReading | null>(
+    () =>
+      selectedId
+        ? {
+            expanded,
+            onExpandedChange: handleReadingExpandedChange,
+            place:
+              placeAt < 0
+                ? null
+                : { index: placeAt + 1, total: walkableLength },
+            previous: previousId,
+            next: nextId,
+            focus: steppedWith,
+            onFocused: handleReadingFocused,
+            onStep: handleReadingStep,
+          }
+        : null,
+    [
+      selectedId,
+      expanded,
+      handleReadingExpandedChange,
+      placeAt,
+      walkableLength,
+      previousId,
+      nextId,
+      steppedWith,
+      handleReadingFocused,
+      handleReadingStep,
+    ],
+  );
   const commandDoc = tagRows
     ? tagRows.find(({ id }) => id === roving.focusedId)?.doc
     : visibleRows.find((doc) => doc.id === roving.focusedId);
@@ -853,7 +976,7 @@ export function Documents({
   const commandPinned =
     commandId === selected?.id
       ? readerPinned
-      : pins.some((doc) => doc.id === commandId);
+      : commandId !== null && pinIds.has(commandId);
   const setPin = useCallback(
     async (id: string, pinned: boolean) => {
       await documents.pin(id, pinned);
@@ -953,7 +1076,7 @@ export function Documents({
             roving={roving.item(occurrence, duplicate)}
             today={today}
             selected={selected?.id === doc.id}
-            pinned={pins.some((p) => p.id === doc.id)}
+            pinned={pinIds.has(doc.id)}
             unread={doc.opened === false && !openedHere.has(doc.id)}
             activeGuide={
               !inTrash &&

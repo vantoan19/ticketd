@@ -1643,7 +1643,7 @@ mod tests {
 
 command_family![
     updates_state,
-    updates_set_automatic,
+    updates_set_automatic: blocking,
     updates_check,
     updates_dismiss,
     updates_restart_details,

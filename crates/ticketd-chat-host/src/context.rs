@@ -14,14 +14,15 @@ use crate::cli::CliStatus;
 pub fn for_chat(workspace: &Workspace, chat_id: &str, cli: &CliStatus) -> Result<String, Error> {
     workspace.read(|workspace| {
         let chat = workspace.chat(chat_id)?;
-        let records = workspace.chat_linked_records(chat_id)?;
-        let project = workspace.resolve_chat_project(chat_id)?;
+        if cli.path.is_none() || cli.version.is_none() || cli.problem().is_some() {
+            return Ok(context(cli, &chat.harness, &[], &[], None));
+        }
+        let records = workspace.chat_linked_records_for(&chat)?;
+        let project = workspace.resolve_chat_project_for(&chat)?;
         let project_id = project.as_ref().map(|project| project.id.as_str());
         let topics = workspace.effective_instruction_topics(project_id)?;
         let mut text = context(cli, &chat.harness, &records, &topics, project_id);
-        if cli.problem().is_none()
-            && let Some(board) = workspace.chat_board(chat_id)?
-        {
+        if let Some(board) = workspace.chat_board(chat_id)? {
             append_board(&mut text, &board);
         }
         Ok(text)

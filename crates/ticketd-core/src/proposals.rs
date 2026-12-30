@@ -209,7 +209,7 @@ fn current(
             ..
         } => Ok(Some(ProposedChange::Automation {
             automation_id: Some(id.clone()),
-            definition: crate::automations::one(connection, id)?.definition,
+            definition: crate::automations::load_definition(connection, id)?,
         })),
         ProposedChange::Automation {
             automation_id: None,
@@ -223,11 +223,6 @@ fn reach(
     connection: &Connection,
     change: &ProposedChange,
 ) -> Result<(Vec<AffectedAutomation>, bool), Error> {
-    let affected = |automation: crate::Automation| AffectedAutomation {
-        id: automation.id,
-        name: automation.definition.name,
-        enabled: automation.enabled,
-    };
     Ok(match change {
         ProposedChange::Agent {
             agent_id: Some(id),
@@ -236,24 +231,62 @@ fn reach(
             || changes.instructions.is_some()
             || changes.runs_with.is_some() =>
         {
-            let automations = crate::automations::load(connection, None)?
-                .into_iter()
-                .filter(|automation| {
-                    crate::automations::uses_agent(&automation.definition.steps, id)
-                })
-                .map(affected)
-                .collect();
+            let mut statement = connection.prepare_cached(
+                "SELECT a.id, a.name, a.definition, d.automation_id IS NOT NULL
+                 FROM automations a
+                 LEFT JOIN automation_device_state d ON d.automation_id = a.id
+                 WHERE a.trashed = 0
+                 ORDER BY a.rowid DESC",
+            )?;
+            let rows = statement
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, bool>(3)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut automations = Vec::new();
+            for (automation_id, name, stored, enabled) in rows {
+                let definition = crate::automations::decode(name, &stored)?;
+                if crate::automations::uses_agent(&definition.steps, id) {
+                    automations.push(AffectedAutomation {
+                        id: automation_id,
+                        name: definition.name,
+                        enabled,
+                    });
+                }
+            }
             (automations, false)
         }
         ProposedChange::Automation {
             automation_id: Some(id),
             definition,
         } => {
-            let automation = crate::automations::one(connection, id)?;
+            let found: Option<(String, String, bool)> = connection
+                .prepare_cached(
+                    "SELECT a.name, a.definition, d.automation_id IS NOT NULL
+                     FROM automations a
+                     LEFT JOIN automation_device_state d ON d.automation_id = a.id
+                     WHERE a.id = ?1 AND a.trashed = 0",
+                )?
+                .query_row([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .optional()?;
+            let (name, stored, enabled) =
+                found.ok_or_else(|| Error::AutomationNotFound(id.clone()))?;
+            let current_definition = crate::automations::decode(name, &stored)?;
             // A new start is new background work, which the person switches on.
-            let switches_off =
-                automation.enabled && automation.definition.trigger != definition.trigger;
-            (vec![affected(automation)], switches_off)
+            let switches_off = enabled && current_definition.trigger != definition.trigger;
+            (
+                vec![AffectedAutomation {
+                    id: id.clone(),
+                    name: current_definition.name,
+                    enabled,
+                }],
+                switches_off,
+            )
         }
         ProposedChange::Agent { .. } | ProposedChange::Automation { .. } => (Vec::new(), false),
     })

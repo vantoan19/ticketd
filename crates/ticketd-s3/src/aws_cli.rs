@@ -315,10 +315,28 @@ impl AwsCli {
     /// section) wins over `endpoint_url`, as in the AWS CLI itself. A CLI too old to read
     /// that section is an error when the profile has one.
     pub fn settings(&self, profile: &str) -> Result<ProfileSettings, AwsCliError> {
-        let region = self.config_value(&["region"], profile)?;
-        let endpoint_url = match self.services_endpoint(profile)? {
+        let (region, services_endpoint, endpoint_url) = thread::scope(|scope| {
+            let region = scope.spawn(|| self.config_value(&["region"], profile));
+            let services = scope.spawn(|| self.services_endpoint(profile));
+            let endpoint = self.config_value(&["endpoint_url"], profile);
+            let region = region.join().unwrap_or_else(|_| {
+                Err(AwsCliError::Failed {
+                    exit_code: None,
+                    message: "region lookup panicked".to_owned(),
+                })
+            });
+            let services = services.join().unwrap_or_else(|_| {
+                Err(AwsCliError::Failed {
+                    exit_code: None,
+                    message: "services endpoint lookup panicked".to_owned(),
+                })
+            });
+            (region, services, endpoint)
+        });
+        let region = region?;
+        let endpoint_url = match services_endpoint? {
             Some(endpoint) => Some(endpoint),
-            None => self.config_value(&["endpoint_url"], profile)?,
+            None => endpoint_url?,
         };
         Ok(ProfileSettings {
             region,
@@ -360,11 +378,28 @@ impl AwsCli {
     /// `aws login` for a console sign-in profile, and `None` for any other (static keys, a
     /// credential helper), where the CLI's own message is what the person needs to read.
     pub fn sign_in_command(&self, profile: &str) -> Result<Option<SignInCommand>, AwsCliError> {
-        let is_sso = self.config_value(&["sso_session"], profile)?.is_some()
-            || self.config_value(&["sso_start_url"], profile)?.is_some();
+        let (sso_session, sso_start_url, login_session) = thread::scope(|scope| {
+            let sso_session = scope.spawn(|| self.config_value(&["sso_session"], profile));
+            let sso_start_url = scope.spawn(|| self.config_value(&["sso_start_url"], profile));
+            let login_session = self.config_value(&["login_session"], profile);
+            let sso_session = sso_session.join().unwrap_or_else(|_| {
+                Err(AwsCliError::Failed {
+                    exit_code: None,
+                    message: "sso_session lookup panicked".to_owned(),
+                })
+            });
+            let sso_start_url = sso_start_url.join().unwrap_or_else(|_| {
+                Err(AwsCliError::Failed {
+                    exit_code: None,
+                    message: "sso_start_url lookup panicked".to_owned(),
+                })
+            });
+            (sso_session, sso_start_url, login_session)
+        });
+        let is_sso = sso_session?.is_some() || sso_start_url?.is_some();
         let words: &[&str] = if is_sso {
             &["sso", "login"]
-        } else if self.config_value(&["login_session"], profile)?.is_some() {
+        } else if login_session?.is_some() {
             if self.version < LOGIN_VERSION {
                 return Err(AwsCliError::LoginNeedsNewerCli {
                     found: format!("{}.{}", self.version.0, self.version.1),
@@ -439,6 +474,8 @@ pub struct ProfileCredentials {
     /// The profile's region and endpoint, read once: they do not change with the session, and
     /// each read is a process of the CLI.
     settings: Mutex<Option<ProfileSettings>>,
+    /// Whether the profile has a sign-in command, read once on success.
+    can_sign_in: Mutex<Option<bool>>,
 }
 
 impl ProfileCredentials {
@@ -458,6 +495,7 @@ impl ProfileCredentials {
             clock: Box::new(clock),
             kept: Mutex::new(None),
             settings: Mutex::new(None),
+            can_sign_in: Mutex::new(None),
         }
     }
 
@@ -471,8 +509,32 @@ impl ProfileCredentials {
             return Ok(access.clone());
         }
         *kept = None;
-        let credentials = self.cli.credentials(&self.profile)?;
-        let settings = self.settings()?;
+        let cached_settings = self
+            .settings
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let (credentials, settings) = match cached_settings {
+            Some(settings) => (self.cli.credentials(&self.profile)?, settings),
+            None => {
+                let (credentials, settings) = thread::scope(|scope| {
+                    let creds_handle = scope.spawn(|| self.cli.credentials(&self.profile));
+                    let settings = self.cli.settings(&self.profile);
+                    let credentials = creds_handle.join().unwrap_or_else(|_| {
+                        Err(AwsCliError::Failed {
+                            exit_code: None,
+                            message: "credentials lookup panicked".to_owned(),
+                        })
+                    });
+                    (credentials, settings)
+                });
+                if let Ok(settings) = &settings {
+                    *self.settings.lock().unwrap_or_else(PoisonError::into_inner) =
+                        Some(settings.clone());
+                }
+                (credentials?, settings?)
+            }
+        };
         let access = ProfileAccess {
             credentials,
             region: settings.region,
@@ -480,16 +542,6 @@ impl ProfileCredentials {
         };
         *kept = Some(access.clone());
         Ok(access)
-    }
-
-    fn settings(&self) -> Result<ProfileSettings, AwsCliError> {
-        let mut read = self.settings.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(settings) = read.as_ref() {
-            return Ok(settings.clone());
-        }
-        let settings = self.cli.settings(&self.profile)?;
-        *read = Some(settings.clone());
-        Ok(settings)
     }
 
     /// Drops what is kept, such as after the person signs in again or the service refuses
@@ -501,9 +553,21 @@ impl ProfileCredentials {
     /// Whether the profile has a sign-in command. When that cannot be told, assume it has,
     /// since a failure to read the profile says nothing against its session.
     pub fn can_sign_in(&self) -> bool {
-        self.cli
-            .sign_in_command(&self.profile)
-            .map_or(true, |command| command.is_some())
+        let mut cached = self
+            .can_sign_in
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(value) = *cached {
+            return value;
+        }
+        match self.cli.sign_in_command(&self.profile) {
+            Ok(command) => {
+                let value = command.is_some();
+                *cached = Some(value);
+                value
+            }
+            Err(_) => true,
+        }
     }
 
     fn is_fresh(&self, credentials: &Credentials) -> bool {

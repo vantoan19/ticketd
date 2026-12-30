@@ -1,5 +1,5 @@
-import { useId, type ComponentProps } from "react";
-import { CircleDot } from "@/features/settings/icons";
+import { useId } from "react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 
 /** Load the source's SVG as an image. Only the image's alpha masks the
  * current color. No source markup is inserted into the document. */
@@ -8,11 +8,11 @@ export function SourceIcon({
   size = 24,
 }: {
   svg?: string | null | undefined;
-  size?: ComponentProps<typeof CircleDot>["size"];
+  size?: 12 | 13 | 14 | 15 | 16 | 18 | 20 | 24;
 }) {
   const mask = useId();
   if (!svg || svg.length > 16_384) {
-    return <CircleDot size={size} aria-hidden="true" />;
+    return <DesktopIcon name="CircleDot" size={size} />;
   }
   const href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
   return (

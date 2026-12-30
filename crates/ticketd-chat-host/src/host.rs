@@ -13,7 +13,7 @@ use std::time::Duration;
 use ticketd_core::{
     ChatAttachmentContent, ChatInputChange, ChatInputReceipt, ChatLink, ChatMessage,
     ChatMessageNote, ChatQueueEdit, ChatSnapshot, Error, FailureKind, ManagedWorktreeUse,
-    WorkspaceGuard,
+    Workspace, WorkspaceGuard,
 };
 use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
@@ -191,6 +191,7 @@ pub(crate) fn is_refusal(error: &Error) -> bool {
     matches!(
         error,
         Error::Chat(_)
+            | Error::InvalidToday(_)
             | Error::ChatNotFound(_)
             | Error::ChatTrashed(_)
             | Error::ChatSubmissionUnresolved(_)
@@ -425,6 +426,7 @@ pub(crate) struct Board {
     /// Each entry with the supervisor that reported it (see `report`).
     live: Mutex<HashMap<String, (u64, ChatLive)>>,
     changed: watch::Sender<u64>,
+    running_changed: watch::Sender<u64>,
     /// One signal per Chat that something is waiting on (an Automation run's agent), so
     /// the wait wakes for its own Chat and not for every Chat's every step.
     signals: Mutex<HashMap<String, watch::Sender<u64>>>,
@@ -435,6 +437,7 @@ impl Board {
         Self {
             live: Mutex::new(HashMap::new()),
             changed: watch::channel(0).0,
+            running_changed: watch::channel(0).0,
             signals: Mutex::new(HashMap::new()),
         }
     }
@@ -454,21 +457,40 @@ impl Board {
     /// `supervisor` increases with each supervisor started, so a late report from
     /// one that was still stopping can't replace or clear its replacement's entry.
     pub(crate) fn report(&self, chat_id: &str, supervisor: u64, live: Option<ChatLive>) {
-        {
+        let running_toggled = {
             let mut board = self.live();
-            let current = board.get(chat_id).map(|(owner, _)| *owner);
             match live {
-                Some(live) if current.is_none_or(|owner| owner <= supervisor) => {
+                Some(live) => {
+                    let was_running = match board.get(chat_id) {
+                        Some((owner, existing))
+                            if *owner > supervisor
+                                || (*owner == supervisor && existing == &live) =>
+                        {
+                            return;
+                        }
+                        Some((_, existing)) => existing.running,
+                        None => false,
+                    };
+                    let now_running = live.running;
                     board.insert(chat_id.to_owned(), (supervisor, live));
+                    was_running != now_running
                 }
-                None if current == Some(supervisor) => {
-                    board.remove(chat_id);
+                None => {
+                    if board.get(chat_id).map(|(owner, _)| *owner) != Some(supervisor) {
+                        return;
+                    }
+                    board
+                        .remove(chat_id)
+                        .is_some_and(|(_, previous)| previous.running)
                 }
-                _ => return,
             }
-        }
+        };
         self.changed
             .send_modify(|count| *count = count.wrapping_add(1));
+        if running_toggled {
+            self.running_changed
+                .send_modify(|count| *count = count.wrapping_add(1));
+        }
         self.notify(chat_id);
     }
 
@@ -669,7 +691,7 @@ impl HostLifecycle {
         }
     }
 
-    async fn confirm_restore_cleanup(&self) -> Result<Vec<String>, UnconfirmedCleanup> {
+    async fn confirm_restore_cleanup(self: &Arc<Self>) -> Result<Vec<String>, UnconfirmedCleanup> {
         let mut retired = {
             // A late startup retires a live handle before clearing its open
             // marker. This snapshot sees unfinished cleanup in either place.
@@ -687,13 +709,27 @@ impl HostLifecycle {
                 .collect::<Vec<_>>()
         };
         retired.sort_unstable();
-        for chat_id in &retired {
-            if let Some(reason) = self.close_retired_permission_runtime(chat_id).await {
-                return Err(UnconfirmedCleanup {
-                    chat_id: chat_id.clone(),
-                    reason,
-                });
+        if retired.is_empty() {
+            return Ok(retired);
+        }
+        let mut set = tokio::task::JoinSet::new();
+        for (index, chat_id) in retired.iter().cloned().enumerate() {
+            let lifecycle = Arc::clone(self);
+            set.spawn(async move {
+                let unconfirmed = lifecycle.close_retired_permission_runtime(&chat_id).await;
+                (index, chat_id, unconfirmed)
+            });
+        }
+        let mut first_error: Option<(usize, UnconfirmedCleanup)> = None;
+        while let Some(res) = set.join_next().await {
+            if let Ok((index, chat_id, Some(reason))) = res
+                && first_error.as_ref().is_none_or(|(best, _)| index < *best)
+            {
+                first_error = Some((index, UnconfirmedCleanup { chat_id, reason }));
             }
+        }
+        if let Some((_, error)) = first_error {
+            return Err(error);
         }
         Ok(retired)
     }
@@ -747,6 +783,9 @@ pub struct BranchSessionRequest {
     pub recorded_settings: Option<String>,
 }
 
+/// Workspace state that must still hold when a ticket start reaches the input queue.
+pub type StartAdmission = Box<dyn FnOnce(&Workspace) -> Result<(), Error> + Send + Sync>;
+
 struct SendWithChange<'a> {
     chat_id: &'a str,
     command_id: Option<&'a str>,
@@ -755,6 +794,7 @@ struct SendWithChange<'a> {
     attachments: Vec<ChatAttachmentContent>,
     change: Option<ChatInputChange>,
     note: Option<ChatMessageNote>,
+    admission: Option<StartAdmission>,
 }
 
 impl ChatHost {
@@ -964,6 +1004,36 @@ impl ChatHost {
         self.inner.board.snapshot()
     }
 
+    /// Live state of one Chat, without cloning the rest of the board.
+    pub fn live_for(&self, chat_id: &str) -> ChatLive {
+        self.inner
+            .board
+            .live()
+            .get(chat_id)
+            .map_or_else(ChatLive::idle, |(_, live)| live.clone())
+    }
+
+    /// Number of Chats with work in progress or a request waiting, without cloning live state.
+    pub fn working_count(&self) -> usize {
+        self.inner
+            .board
+            .live()
+            .values()
+            .filter(|(_, live)| live.activity != Activity::Idle)
+            .count()
+    }
+
+    /// IDs of Chats with active work or running background tasks, without cloning live state.
+    pub fn stopping_chat_ids(&self) -> HashSet<String> {
+        self.inner
+            .board
+            .live()
+            .iter()
+            .filter(|(_, (_, live))| live.activity != Activity::Idle || live.background_tasks > 0)
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     /// IDs whose harness process is still in use, without cloning live Chat state.
     pub fn running_chat_ids(&self) -> std::collections::HashSet<String> {
         self.inner
@@ -979,6 +1049,13 @@ impl ChatHost {
     /// without a visible difference, so readers compare what they show.
     pub fn changed(&self) -> watch::Receiver<u64> {
         self.inner.board.changed.subscribe()
+    }
+
+    /// Moves only when any Chat's `running` flag transitions (`false <-> true` or a
+    /// running supervisor stops), letting callers track running Chats without waking
+    /// on streaming deltas.
+    pub fn running_changed(&self) -> watch::Receiver<u64> {
+        self.inner.board.running_changed.subscribe()
     }
 
     /// Starts listening for changes to one Chat only; see `Board::listen`.
@@ -1092,6 +1169,7 @@ impl ChatHost {
             attachments,
             change: edit.map(ChatInputChange::Edit),
             note: None,
+            admission: None,
         })
         .await
     }
@@ -1115,6 +1193,7 @@ impl ChatHost {
             attachments,
             change: (!links.is_empty()).then_some(ChatInputChange::Link(links)),
             note: None,
+            admission: None,
         })
         .await?
         .into_message()
@@ -1138,6 +1217,7 @@ impl ChatHost {
             attachments,
             change: Some(ChatInputChange::Link(links)),
             note: None,
+            admission: None,
         })
         .await?
         .into_message()
@@ -1163,6 +1243,31 @@ impl ChatHost {
             attachments,
             change,
             note,
+            admission: None,
+        })
+        .await?
+        .into_message()
+        .map_err(HostError::from)
+    }
+
+    /// Sends a first input if its ticket or Today start still holds at admission.
+    pub async fn send_start(
+        &self,
+        chat_id: &str,
+        command_id: &str,
+        text: &str,
+        attachments: Vec<ChatAttachmentContent>,
+        admission: StartAdmission,
+    ) -> Result<ChatMessage, HostError> {
+        self.send_with_change(SendWithChange {
+            chat_id,
+            command_id: Some(command_id),
+            text,
+            mode: SendMode::Auto,
+            attachments,
+            change: None,
+            note: None,
+            admission: Some(admission),
         })
         .await?
         .into_message()
@@ -1276,6 +1381,7 @@ impl ChatHost {
             attachments,
             change,
             note,
+            admission,
         } = send;
         self.serving()?;
         // Warm routes preserve mailbox and takeover admission order.
@@ -1341,6 +1447,7 @@ impl ChatHost {
             attachments,
             change,
             note,
+            admission,
             reply,
         })
         .await
@@ -1407,24 +1514,38 @@ impl ChatHost {
         chat_ids: &[String],
         generation: Option<u64>,
     ) -> Vec<UnconfirmedCleanup> {
-        let mut unconfirmed = Vec::new();
-        for chat_id in chat_ids {
-            let (started, closed) = self
-                .close_agent_for(chat_id, StopReason::RunEnded, None, generation)
-                .await;
-            if started
-                && let Some(Closed {
-                    unconfirmed: Some(reason),
-                    ..
-                }) = closed
-            {
-                unconfirmed.push(UnconfirmedCleanup {
-                    chat_id: chat_id.clone(),
-                    reason,
-                });
+        if chat_ids.is_empty() {
+            return Vec::new();
+        }
+        let mut set = tokio::task::JoinSet::new();
+        for (index, chat_id) in chat_ids.iter().enumerate() {
+            let host = self.clone();
+            let chat_id = chat_id.clone();
+            set.spawn(async move {
+                let (started, closed) = host
+                    .close_agent_for(&chat_id, StopReason::RunEnded, None, generation)
+                    .await;
+                let unconfirmed = if started
+                    && let Some(Closed {
+                        unconfirmed: Some(reason),
+                        ..
+                    }) = closed
+                {
+                    Some(UnconfirmedCleanup { chat_id, reason })
+                } else {
+                    None
+                };
+                (index, unconfirmed)
+            });
+        }
+        let mut results = Vec::new();
+        while let Some(res) = set.join_next().await {
+            if let Ok((index, Some(entry))) = res {
+                results.push((index, entry));
             }
         }
-        unconfirmed
+        results.sort_unstable_by_key(|(index, _)| *index);
+        results.into_iter().map(|(_, entry)| entry).collect()
     }
 
     /// Wakes the ordinary queue without bypassing pause, queue order, or a running turn.
@@ -1435,13 +1556,39 @@ impl ChatHost {
 
     /// Lets queued input dispatch again after Stop or a problem.
     pub async fn resume_queue(&self, chat_id: &str) -> Result<(), HostError> {
-        self.ask(chat_id, Command::ResumeQueue).await
+        self.ask(chat_id, |reply| Command::ResumeQueue(None, reply))
+            .await
+    }
+
+    pub async fn resume_start_queue(
+        &self,
+        chat_id: &str,
+        admission: StartAdmission,
+    ) -> Result<(), HostError> {
+        self.ask(chat_id, |reply| {
+            Command::ResumeQueue(Some(admission), reply)
+        })
+        .await
     }
 
     /// Continues a Chat after a claimed usage-limit reset: dispatches queued messages if
     /// any wait, or sends one short continuation prompt without saving a user message.
     pub async fn continue_after_limit(&self, chat_id: &str) -> Result<(), HostError> {
         self.ask(chat_id, Command::ContinueAfterLimit).await
+    }
+
+    /// Continue an interrupted turn once, if it is still the Chat's current work.
+    pub async fn continue_interrupted(
+        &self,
+        chat_id: &str,
+        turn_id: &str,
+    ) -> Result<(), HostError> {
+        let turn_id = turn_id.to_owned();
+        self.ask(chat_id, |reply| Command::ContinueInterrupted {
+            turn_id,
+            reply,
+        })
+        .await
     }
 
     /// Sends one queued input now, alone: it steers the turn in progress or starts one,
@@ -1553,6 +1700,20 @@ impl ChatHost {
                     "An Automation is running this Chat. Reply or stop it to take it over first."
                         .to_owned(),
             }));
+        }
+        if setting == SettingKey::Permission {
+            let id = chat_id.to_owned();
+            let generation = self.workspace_generation();
+            let open = self.inner.persistence.workspace_opener(generation);
+            let planning = tokio::task::spawn_blocking(move || open()?.is_today_planning_chat(&id))
+                .await
+                .map_err(|_| HostError::Quitting)??;
+            self.check_route_workspace(generation)?;
+            if planning {
+                return Ok(SettingChangeState::Done(SettingOutcome::Refused {
+                    reason: "Planning Chats use fixed permissions.".to_owned(),
+                }));
+            }
         }
         let value = value.to_owned();
         self.ask(chat_id, |reply| Command::ChangeSetting {
@@ -2047,7 +2208,7 @@ impl ChatHost {
         let opened = self.inner.persistence.workspace_opener(generation)();
         self.check_route_workspace(generation)?;
         let workspace = opened?;
-        if !workspace.automation_chat_owned_by_run(chat_id, &unattended.settings.run_id)? {
+        if !workspace.unattended_chat_owned_by_run(chat_id, &unattended.settings.run_id)? {
             return Ok(None);
         }
         let chat = workspace.chat(chat_id)?;
@@ -2134,7 +2295,7 @@ impl ChatHost {
         if self.workspace_generation() != generation {
             return Err(HostError::Restoring);
         }
-        if !opened?.automation_chat_owned_by_run(chat_id, &unattended.settings.run_id)? {
+        if !opened?.unattended_chat_owned_by_run(chat_id, &unattended.settings.run_id)? {
             return Ok(false);
         }
         let mut registered = self.unattended();
@@ -2411,6 +2572,7 @@ mod tests {
         Board {
             live: Mutex::new(HashMap::new()),
             changed: watch::channel(0).0,
+            running_changed: watch::channel(0).0,
             signals: Mutex::new(HashMap::new()),
         }
     }

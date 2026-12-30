@@ -223,15 +223,20 @@ fn workspace_facts() -> (WorkspaceHealth, bool, Accounts, Option<PathBuf>) {
 
 /// The operating system and its version, as far as it can be learned cheaply.
 fn os_name() -> String {
-    let version = match std::env::consts::OS {
-        "macos" => command_output("sw_vers", &["-productVersion"]),
-        "linux" => os_release_name(Path::new("/etc/os-release")),
-        _ => None,
-    };
-    match version {
-        Some(version) => format!("{} {version}", std::env::consts::OS),
-        None => std::env::consts::OS.to_string(),
-    }
+    static OS_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    OS_NAME
+        .get_or_init(|| {
+            let version = match std::env::consts::OS {
+                "macos" => command_output("sw_vers", &["-productVersion"]),
+                "linux" => os_release_name(Path::new("/etc/os-release")),
+                _ => None,
+            };
+            match version {
+                Some(version) => format!("{} {version}", std::env::consts::OS),
+                None => std::env::consts::OS.to_string(),
+            }
+        })
+        .clone()
 }
 
 fn command_output(program: &str, args: &[&str]) -> Option<String> {
@@ -253,12 +258,12 @@ fn os_release_name(path: &Path) -> Option<String> {
 }
 
 command_family![
-    diagnostics_log_level,
-    diagnostics_start_report,
-    diagnostics_cancel_report,
-    diagnostics_open_logs_folder,
-    diagnostics_recent_errors,
+    diagnostics_log_level: blocking,
+    diagnostics_start_report: blocking,
+    diagnostics_cancel_report: blocking,
+    diagnostics_open_logs_folder: blocking,
+    diagnostics_recent_errors: blocking,
     diagnostics_export_file_name,
-    diagnostics_issue_details,
+    diagnostics_issue_details: blocking,
     diagnostics_save_report,
 ];

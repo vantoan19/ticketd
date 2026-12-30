@@ -9,9 +9,9 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { TerminalTabView } from "@/features/tabs/terminal/TerminalTabView";
 import {
   TerminalTabIcon,
-  TerminalTabView,
   readTerminalTheme,
   terminalTabTooltip,
   type XtermHandle,

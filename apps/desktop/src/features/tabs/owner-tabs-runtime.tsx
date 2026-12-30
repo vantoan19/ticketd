@@ -1,6 +1,7 @@
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Spinner } from "@/components/ui/spinner";
 import {
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -16,7 +17,8 @@ import {
   type TerminalStatus,
 } from "@/lib/api/terminal";
 import { shortcutLabel } from "@/lib/shortcuts";
-import { BrowserTabView, type BrowserTabMetadataChange } from "./browser";
+import type { BrowserTabMetadataChange } from "./browser";
+import { LazyBrowserTabView as BrowserTabView } from "./browser/LazyBrowserTabView";
 import { useOptionalMainObjectTabs } from "./main-object-tabs-context";
 import type {
   BrowserOwnerTab,
@@ -25,20 +27,19 @@ import type {
   OwnerTabs,
   TerminalOwnerTab,
 } from "./owner-tabs";
-import {
-  createBrowserTarget,
-  createTerminalTarget,
-  formatBrowserTabTitle,
-} from "./tab-targets";
+import { createTerminalTarget, formatBrowserTabTitle } from "./tab-targets";
 import {
   TerminalTabIcon,
   TerminalTabMenuRows,
-  TerminalTabView,
   notifyOwnerTerminalsChanged,
-  subscribeAnyOwnerTerminals,
   terminalTabTooltip,
   type XtermHandleFactory,
 } from "./terminal";
+import { openBrowserTab } from "./open-browser-tab";
+export { openBrowserTab } from "./open-browser-tab";
+export { useRunningTerminalOwners } from "./use-running-terminal-owners";
+
+import { LazyTerminalTabView as TerminalTabView } from "./terminal/LazyTerminalTabView";
 import {
   restoreOwnerTerminals,
   type TerminalRestoreClient,
@@ -73,22 +74,6 @@ function emptyTabsState(): ReactNode {
 }
 
 /**
- * Opens a Browser tab in `store`. Clicked web links open in the owner's italic
- * preview slot by default; explicit `+ → Browser` and pop-up tabs pass
- * `{ keep: true }`.
- */
-export function openBrowserTab(
-  store: OwnerTabs,
-  url?: string,
-  options?: { keep?: boolean },
-): string {
-  return store.open(
-    createBrowserTarget({ url }),
-    options?.keep ? { keep: true } : undefined,
-  );
-}
-
-/**
  * The Terminal shortcut: select the active (else the last) Terminal tab, or
  * open a new one. `⌘`-new always opens a new one.
  */
@@ -119,68 +104,6 @@ export function terminalShortcuts(
     },
     onNewTerminal: openNew,
   };
-}
-
-/**
- * App-wide count of running Terminals per owner, as a predicate for the
- * "terminal running" dot on each owner's Tabs button.
- */
-export function useRunningTerminalOwners(): (
-  owner: MainObjectOwner,
-) => boolean {
-  const terminalClient = useTerminalClient();
-  const [runningByOwner, setRunningByOwner] = useState<Record<string, number>>(
-    {},
-  );
-  useEffect(() => {
-    let active = true;
-    const keyOf = (owner: { kind: string; id: string }) =>
-      `${owner.kind}:${owner.id}`;
-
-    void terminalClient.list(null).then(
-      (items) => {
-        if (!active || !Array.isArray(items)) return;
-        const next: Record<string, number> = {};
-        for (const item of items) {
-          if (item.status.kind !== "running") continue;
-          const key = keyOf(item.owner);
-          next[key] = (next[key] ?? 0) + 1;
-        }
-        setRunningByOwner(next);
-      },
-      () => {},
-    );
-
-    const unsubscribe = subscribeAnyOwnerTerminals((owner) => {
-      const key = keyOf(owner);
-      void terminalClient.list(owner).then(
-        (items) => {
-          if (!active || !Array.isArray(items)) return;
-          const count = items.reduce(
-            (sum, item) => sum + (item.status.kind === "running" ? 1 : 0),
-            0,
-          );
-          setRunningByOwner((previous) => {
-            if ((previous[key] ?? 0) === count) return previous;
-            const copy = { ...previous };
-            if (count === 0) delete copy[key];
-            else copy[key] = count;
-            return copy;
-          });
-        },
-        () => {},
-      );
-    });
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, [terminalClient]);
-
-  return useCallback(
-    (owner) => (runningByOwner[`${owner.kind}:${owner.id}`] ?? 0) > 0,
-    [runningByOwner],
-  );
 }
 
 /**
@@ -523,31 +446,37 @@ export function useOwnerTabsRuntime({
         return <div className="terminal-view" data-terminal-restoring="" />;
       }
       return (
-        <TerminalTabView
-          owner={apiOwner}
-          terminalId={tab.liveTerminalId}
-          folderOverride={tab.folderOverride}
-          initialFolder={tab.cwd ?? defaultFolder}
-          initialShellName={tab.shellName}
-          initialHidden={tab.hiddenFromAgents}
-          hiddenFromAgents={tab.hiddenFromAgents}
-          active={active}
-          client={terminalClient}
-          createHandle={createTerminalHandle}
-          onInfoChange={(info, commandFailed) =>
-            handleTerminalInfoChange(tab, info, commandFailed)
+        <Suspense
+          fallback={
+            <div className="terminal-view" data-terminal-restoring="" />
           }
-          onAutoClose={(liveId) => {
-            store.close(tab.key);
-            // The store releases the shell by the live id it knew; make sure this one ends too.
-            if (liveId !== tab.liveTerminalId) {
-              void terminalClient
-                .close(liveId)
-                .then(() => notifyOwnerTerminalsChanged(apiOwner))
-                .catch(() => {});
+        >
+          <TerminalTabView
+            owner={apiOwner}
+            terminalId={tab.liveTerminalId}
+            folderOverride={tab.folderOverride}
+            initialFolder={tab.cwd ?? defaultFolder}
+            initialShellName={tab.shellName}
+            initialHidden={tab.hiddenFromAgents}
+            hiddenFromAgents={tab.hiddenFromAgents}
+            active={active}
+            client={terminalClient}
+            createHandle={createTerminalHandle}
+            onInfoChange={(info, commandFailed) =>
+              handleTerminalInfoChange(tab, info, commandFailed)
             }
-          }}
-        />
+            onAutoClose={(liveId) => {
+              store.close(tab.key);
+              // The store releases the shell by the live id it knew; make sure this one ends too.
+              if (liveId !== tab.liveTerminalId) {
+                void terminalClient
+                  .close(liveId)
+                  .then(() => notifyOwnerTerminalsChanged(apiOwner))
+                  .catch(() => {});
+              }
+            }}
+          />
+        </Suspense>
       );
     }
     if (tab.kind === "browser") {

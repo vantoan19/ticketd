@@ -194,10 +194,12 @@ impl From<AutomationRun> for AutomationRunSummary {
     }
 }
 
-/// Whose runs a run list shows.
+/// Which runs a run list shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AutomationRunScope {
     All,
+    /// Queued and running runs, for Working now.
+    Active,
     Automation(String),
     /// The runs that acted on the ticket with this reference.
     Ticket(String),
@@ -258,18 +260,37 @@ pub(crate) fn migrate_attention(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
-/// Adds an Attention inbox entry, on its ticket, for each run that needs the person
-/// and has none yet. Called wherever a run ends as Needs attention.
+/// Adds an Attention inbox entry for each run in `run_ids` that needs the person
+/// and has none yet. Called wherever runs end as Needs attention.
+pub(crate) fn announce_runs(connection: &Connection, run_ids: &[String]) -> Result<(), Error> {
+    if run_ids.is_empty() {
+        return Ok(());
+    }
+    let ids_json = serde_json::to_string(run_ids)?;
+    connection
+        .prepare_cached(&format!(
+            "INSERT INTO inbox_entries (person, ticket_id, kind, from_value, to_value, timestamp, editing_agent)
+             SELECT ?1, r.ticket_id, 'automation_run', r.id, COALESCE(r.reason, ''), COALESCE(r.ended_at, r.created_at), a.name
+             FROM automation_runs r JOIN automations a ON a.id = r.automation_id
+             WHERE r.id IN (SELECT value FROM json_each(?2))
+               AND r.{NEEDS_YOU}
+               AND NOT EXISTS (SELECT 1 FROM inbox_entries i WHERE i.kind = 'automation_run' AND i.from_value = r.id)"
+        ))?
+        .execute(params![crate::inbox::LOCAL_PERSON, ids_json])?;
+    Ok(())
+}
+
+/// Adds an Attention inbox entry for each run that needs the person
+/// and has none yet. Called during migration to backfill existing runs.
 pub(crate) fn announce(connection: &Connection) -> Result<(), Error> {
-    connection.execute(
-        &format!(
-            "INSERT INTO inbox_entries (person, ticket_id, kind, from_value, to_value, editing_agent)
-             SELECT ?1, r.ticket_id, 'automation_run', r.id, COALESCE(r.reason, ''), NULLIF(TRIM(json_extract(r.definition, '$.name')), '')
-             FROM automation_runs r WHERE r.{NEEDS_YOU} AND r.ticket_id IS NOT NULL
+    connection
+        .prepare_cached(&format!(
+            "INSERT INTO inbox_entries (person, ticket_id, kind, from_value, to_value, timestamp, editing_agent)
+             SELECT ?1, r.ticket_id, 'automation_run', r.id, COALESCE(r.reason, ''), COALESCE(r.ended_at, r.created_at), a.name
+             FROM automation_runs r JOIN automations a ON a.id = r.automation_id WHERE r.{NEEDS_YOU}
              AND NOT EXISTS (SELECT 1 FROM inbox_entries i WHERE i.kind = 'automation_run' AND i.from_value = r.id)"
-        ),
-        [crate::inbox::LOCAL_PERSON],
-    )?;
+        ))?
+        .execute([crate::inbox::LOCAL_PERSON])?;
     Ok(())
 }
 
@@ -329,9 +350,50 @@ fn read(connection: &Connection, filter: &str, value: &str) -> Result<Vec<Automa
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    let mut steps = connection.prepare(
-        "SELECT step_id, status, reason, chat_id, started_at, ended_at, EXISTS(SELECT 1 FROM chats WHERE chats.id = chat_id AND automation_run_id IS NOT NULL) FROM automation_run_steps WHERE run_id = ?1 ORDER BY position",
-    )?;
+    let mut steps_by_run: std::collections::HashMap<String, Vec<AutomationRunStep>> =
+        std::collections::HashMap::with_capacity(rows.len());
+    if !rows.is_empty() {
+        let run_ids_json =
+            serde_json::to_string(&rows.iter().map(|row| row.0.as_str()).collect::<Vec<_>>())?;
+        let mut steps_stmt = connection.prepare_cached(
+            "SELECT s.run_id, s.step_id, s.status, s.reason, s.chat_id, s.started_at, s.ended_at,
+                    c.id IS NOT NULL
+               FROM automation_run_steps s
+               LEFT JOIN chats c ON c.id = s.chat_id AND c.automation_run_id IS NOT NULL
+              WHERE s.run_id IN (SELECT value FROM json_each(?1))
+              ORDER BY s.run_id, s.position",
+        )?;
+        let step_rows = steps_stmt
+            .query_map([run_ids_json], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, Option<String>>(6)?,
+                    row.get::<_, bool>(7)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        for (run_id, step_id, status, reason, chat_id, started_at, ended_at, chat_owned) in
+            step_rows
+        {
+            steps_by_run
+                .entry(run_id)
+                .or_default()
+                .push(AutomationRunStep {
+                    step_id,
+                    status: named(status)?,
+                    reason,
+                    chat_id,
+                    chat_owned,
+                    started_at,
+                    ended_at,
+                });
+        }
+    }
     rows.into_iter()
         .map(
             |(
@@ -350,44 +412,9 @@ fn read(connection: &Connection, filter: &str, value: &str) -> Result<Vec<Automa
                 answer,
                 automation_deleted,
             )| {
-                let reached = steps
-                    .query_map([&id], |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, String>(1)?,
-                            row.get::<_, Option<String>>(2)?,
-                            row.get::<_, Option<String>>(3)?,
-                            row.get::<_, String>(4)?,
-                            row.get::<_, Option<String>>(5)?,
-                            row.get::<_, bool>(6)?,
-                        ))
-                    })?
-                    .collect::<Result<Vec<_>, _>>()?;
+                let steps = steps_by_run.remove(&id).unwrap_or_default();
                 Ok(AutomationRun {
-                    steps: reached
-                        .into_iter()
-                        .map(
-                            |(
-                                step_id,
-                                status,
-                                reason,
-                                chat_id,
-                                started_at,
-                                ended_at,
-                                chat_owned,
-                            )| {
-                                Ok(AutomationRunStep {
-                                    step_id,
-                                    status: named(status)?,
-                                    reason,
-                                    chat_id,
-                                    chat_owned,
-                                    started_at,
-                                    ended_at,
-                                })
-                            },
-                        )
-                        .collect::<Result<_, Error>>()?,
+                    steps,
                     id,
                     automation_id,
                     automation_name,
@@ -416,27 +443,23 @@ pub(crate) fn one(connection: &Connection, id: &str) -> Result<AutomationRun, Er
 
 fn facts(connection: &Connection, ticket_id: &str) -> Result<TicketFacts, Error> {
     let project_id = connection
-        .query_row(
-            "SELECT project_id FROM tickets WHERE id = ?1",
-            [ticket_id],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT project_id FROM tickets WHERE id = ?1")?
+        .query_row([ticket_id], |row| row.get(0))
         .optional()?
         .flatten();
     let mut statement =
-        connection.prepare("SELECT tag_name FROM ticket_tags WHERE ticket_id = ?1")?;
+        connection.prepare_cached("SELECT tag_name FROM ticket_tags WHERE ticket_id = ?1")?;
     let tags = statement
         .query_map([ticket_id], |row| row.get(0))?
         .collect::<Result<_, _>>()?;
     // The same rule as the ticket list's source filter: a ticket whose ownership was
     // taken back is local.
     let source = connection
-        .query_row(
+        .prepare_cached(
             "SELECT i.provider FROM external_ownership o JOIN external_identities i ON i.ticket_id = o.ticket_id
              WHERE o.ticket_id = ?1 AND o.authority = 'external'",
-            [ticket_id],
-            |row| row.get(0),
-        )
+        )?
+        .query_row([ticket_id], |row| row.get(0))
         .optional()?
         .unwrap_or_else(|| LOCAL_SOURCE.to_owned());
     Ok(TicketFacts {
@@ -475,21 +498,20 @@ fn queue_without_ticket(
 /// How the local time is written where a schedule counts from.
 const LOCAL_TIME: &str = "%Y-%m-%dT%H:%M:%S";
 
-/// Whether any finished Automation run is past retention and due to expire.
+/// Whether an answered or completed Automation run is past retention.
 pub(crate) fn has_expired(connection: &Connection, now: &str) -> Result<bool, Error> {
     Ok(connection.query_row(
-        "SELECT EXISTS(
-            SELECT 1 FROM automation_runs
-            WHERE status NOT IN ('queued', 'running') AND created_at < ?1
-        )",
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM automation_runs
+              WHERE status NOT IN ('queued', 'running') AND NOT ({NEEDS_YOU}) AND created_at < ?1)"
+        ),
         [crate::events::cutoff(connection, now, RETENTION_DAYS)?],
         |row| row.get(0),
     )?)
 }
 
-/// Removes finished runs created more than 90 days before `now`, with the Chats they
-/// still own. A Chat the person took over is no longer owned and stays.
-/// Deletes finished runs past retention, except runs whose Chats are in `pending_chats`.
+/// Removes finished runs past retention and the Chats they still own. Runs still
+/// needing attention and those with a Chat in `pending_chats` stay.
 pub(crate) fn expire(
     connection: &mut Connection,
     now: &str,
@@ -502,11 +524,13 @@ pub(crate) fn expire(
         "CREATE TEMP TABLE IF NOT EXISTS expired_runs (id TEXT PRIMARY KEY); DELETE FROM expired_runs;",
     )?;
     transaction.execute(
-        "INSERT INTO expired_runs SELECT id FROM automation_runs
-         WHERE status NOT IN ('queued', 'running') AND created_at < ?1
-         AND id NOT IN (SELECT automation_run_id FROM chats
-                        WHERE automation_run_id IS NOT NULL
-                        AND id IN (SELECT value FROM json_each(?2)))",
+        &format!(
+            "INSERT INTO expired_runs SELECT id FROM automation_runs
+             WHERE status NOT IN ('queued', 'running') AND NOT ({NEEDS_YOU}) AND created_at < ?1
+             AND id NOT IN (SELECT automation_run_id FROM chats
+                            WHERE automation_run_id IS NOT NULL
+                            AND id IN (SELECT value FROM json_each(?2)))"
+        ),
         params![cutoff, pending_chats],
     )?;
     crate::chats::delete_where(
@@ -570,7 +594,10 @@ fn next_schedule_update(
         let Some(name) = row.get(2)? else {
             return Err(Error::AutomationNotFound(automation_id));
         };
-        let definition = match crate::automations::decode(name, &row.get::<_, String>(3)?) {
+        let Some(stored) = row.get::<_, Option<String>>(3)? else {
+            continue;
+        };
+        let definition = match crate::automations::decode(name, &stored) {
             Ok(definition) => definition,
             // A definition this build cannot read keeps its place in the schedule.
             Err(Error::InvalidAutomation(_)) => continue,
@@ -632,6 +659,53 @@ pub(crate) fn take_over_chat(
     Ok(Some(run))
 }
 
+fn match_and_queue_events(
+    transaction: &Connection,
+    automation_id: &str,
+    definition: &AutomationDefinition,
+    events: &[WorkspaceEvent],
+    facts_by_ticket: &mut std::collections::HashMap<String, TicketFacts>,
+    snapshot: &mut Option<String>,
+) -> Result<usize, Error> {
+    let trigger = definition.trigger.as_ref();
+    let mut created = 0;
+    for event in events {
+        if !matches_trigger(trigger, event) {
+            continue;
+        }
+        if !definition.conditions.is_empty() {
+            if !facts_by_ticket.contains_key(&event.ticket_id) {
+                let loaded = facts(transaction, &event.ticket_id)?;
+                facts_by_ticket.insert(event.ticket_id.clone(), loaded);
+            }
+            if !facts_by_ticket
+                .get(&event.ticket_id)
+                .is_some_and(|cached| cached.satisfies(&definition.conditions))
+            {
+                continue;
+            }
+        }
+        let snapshot_json = match snapshot {
+            Some(serialized) => serialized.as_str(),
+            None => snapshot.insert(serde_json::to_string(definition)?).as_str(),
+        };
+        // The active-run index refuses a second run for the ticket.
+        created += transaction
+            .prepare_cached(
+                "INSERT OR IGNORE INTO automation_runs (id, automation_id, event_id, event, ticket_id, definition, status) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'queued')",
+            )?
+            .execute(params![
+                Uuid::new_v4().to_string(),
+                automation_id,
+                event.id,
+                serde_json::to_string(event)?,
+                event.ticket_id,
+                snapshot_json
+            ])?;
+    }
+    Ok(created)
+}
+
 impl Workspace {
     /// Reads the Workspace events after each switched-on Automation's cursor, in
     /// order, creates a Queued run for each one that matches, and moves the cursor
@@ -643,58 +717,107 @@ impl Workspace {
         // Automation this build can read there is nothing to write, and the write lock
         // stays free for everyone else. One a newer ticketd wrote keeps its cursor (see
         // below), so its waiting events would otherwise take the lock on every pass.
-        let waiting: Vec<String> = {
-            let mut statement = self.connection.prepare(
-                "SELECT s.automation_id FROM automation_device_state s WHERE EXISTS (SELECT 1 FROM workspace_events e WHERE e.id > s.cursor)",
+        let readable_waiting = {
+            let mut statement = self.connection.prepare_cached(
+                "SELECT s.automation_id, a.name, a.definition
+                 FROM automation_device_state s
+                 LEFT JOIN automations a ON a.id = s.automation_id AND a.trashed = 0
+                 WHERE EXISTS (SELECT 1 FROM workspace_events e WHERE e.id > s.cursor)",
             )?;
-            statement
-                .query_map([], |row| row.get(0))?
-                .collect::<Result<_, _>>()?
-        };
-        let mut readable_waiting = false;
-        for automation_id in &waiting {
-            match crate::automations::one(&self.connection, automation_id) {
-                Ok(_) => {
-                    readable_waiting = true;
-                    break;
+            let mut rows = statement.query([])?;
+            let mut found = false;
+            while let Some(row) = rows.next()? {
+                let automation_id: String = row.get(0)?;
+                let Some(name) = row.get::<_, Option<String>>(1)? else {
+                    return Err(Error::AutomationNotFound(automation_id));
+                };
+                let stored: String = row.get(2)?;
+                match crate::automations::decode(name, &stored) {
+                    Ok(_) => {
+                        found = true;
+                        break;
+                    }
+                    Err(Error::InvalidAutomation(_)) => {}
+                    Err(error) => return Err(error),
                 }
-                Err(Error::InvalidAutomation(_)) => {}
-                Err(error) => return Err(error),
             }
-        }
+            found
+        };
         if !readable_waiting {
             return Ok(0);
         }
         crate::write_scope::run(&self.connection, |transaction| {
-            let cursors = {
-                let mut statement = transaction
-                    .prepare("SELECT automation_id, cursor FROM automation_device_state")?;
-                statement
-                    .query_map([], |row| {
-                        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-                    })?
-                    .collect::<Result<Vec<_>, _>>()?
+            let mut automations: Vec<(String, i64, AutomationDefinition)> = Vec::new();
+            {
+                let mut statement = transaction.prepare_cached(
+                    "SELECT s.automation_id, s.cursor, a.name, a.definition
+                     FROM automation_device_state s
+                     LEFT JOIN automations a ON a.id = s.automation_id AND a.trashed = 0",
+                )?;
+                let mut rows = statement.query([])?;
+                while let Some(row) = rows.next()? {
+                    let automation_id: String = row.get(0)?;
+                    let cursor: i64 = row.get(1)?;
+                    let Some(name) = row.get::<_, Option<String>>(2)? else {
+                        return Err(Error::AutomationNotFound(automation_id));
+                    };
+                    let stored: String = row.get(3)?;
+                    let definition = match crate::automations::decode(name, &stored) {
+                        Ok(definition) => definition,
+                        // A definition this build cannot read (made by a newer ticketd) is
+                        // left where it is, cursor and all, and the others still run.
+                        Err(Error::InvalidAutomation(_)) => continue,
+                        Err(error) => return Err(error),
+                    };
+                    automations.push((automation_id, cursor, definition));
+                }
+            }
+            let Some(min_cursor) = automations.iter().map(|(_, cursor, _)| *cursor).min() else {
+                return Ok(0);
             };
             let mut created = 0;
-            // Inside this write lock the log is fixed. Remember the last event of each
-            // kind so later Automations can skip unrelated pages without caching bodies.
+            let mut facts_by_ticket: std::collections::HashMap<String, TicketFacts> =
+                std::collections::HashMap::new();
+            // Inside this write lock the log is fixed. When all unread events fit in one
+            // batch, fetch them once and reuse the slice across every enabled Automation.
+            let shared = crate::events::after(transaction, min_cursor, EVENT_BATCH + 1)?;
+            if shared.len() <= EVENT_BATCH as usize {
+                let max_event_id = shared.last().map(|event| event.id);
+                for (automation_id, cursor, definition) in automations {
+                    let start = shared.partition_point(|event| event.id <= cursor);
+                    let mut snapshot = None;
+                    created += match_and_queue_events(
+                        transaction,
+                        &automation_id,
+                        &definition,
+                        &shared[start..],
+                        &mut facts_by_ticket,
+                        &mut snapshot,
+                    )?;
+                    let new_cursor = max_event_id.map_or(cursor, |last| cursor.max(last));
+                    if new_cursor != cursor {
+                        transaction
+                            .prepare_cached(
+                                "UPDATE automation_device_state SET cursor = ?2 WHERE automation_id = ?1 AND cursor <> ?2",
+                            )?
+                            .execute(params![automation_id, new_cursor])?;
+                    }
+                }
+                return Ok(created);
+            }
+            drop(shared);
+            // Backlog exceeds one batch: remember the last event of each kind so later
+            // Automations can skip unrelated pages without caching bodies.
             let mut scanned_after = i64::MAX;
             let mut last_by_kind = std::collections::HashMap::new();
-            for (automation_id, mut cursor) in cursors {
-                let definition = match crate::automations::one(transaction, &automation_id) {
-                    Ok(automation) => automation.definition,
-                    // A definition this build cannot read (made by a newer ticketd) is
-                    // left where it is, cursor and all, and the others still run.
-                    Err(Error::InvalidAutomation(_)) => continue,
-                    Err(error) => return Err(error),
-                };
-                let snapshot = serde_json::to_string(&definition)?;
+            for (automation_id, mut cursor, definition) in automations {
                 let trigger = definition.trigger.as_ref();
                 let scan_all = cursor < scanned_after;
                 scanned_after = scanned_after.min(cursor);
                 let last_candidate = event_kind(trigger)
                     .and_then(|kind| last_by_kind.get(&kind).copied())
                     .unwrap_or(0);
+                let mut snapshot = None;
                 while scan_all || cursor < last_candidate {
                     let events = crate::events::after(transaction, cursor, EVENT_BATCH)?;
                     let Some(last) = events.last() else { break };
@@ -702,38 +825,24 @@ impl Workspace {
                     if scan_all {
                         last_by_kind.extend(events.iter().map(|event| (event.kind, event.id)));
                     }
-                    for event in &events {
-                        if !matches_trigger(trigger, event) {
-                            continue;
-                        }
-                        if !definition.conditions.is_empty()
-                            && !facts(transaction, &event.ticket_id)?
-                                .satisfies(&definition.conditions)
-                        {
-                            continue;
-                        }
-                        // The active-run index refuses a second run for the ticket.
-                        created += transaction.execute(
-                        "INSERT OR IGNORE INTO automation_runs (id, automation_id, event_id, event, ticket_id, definition, status) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'queued')",
-                        params![
-                            Uuid::new_v4().to_string(),
-                            automation_id,
-                            event.id,
-                            serde_json::to_string(event)?,
-                            event.ticket_id,
-                            snapshot
-                        ],
+                    created += match_and_queue_events(
+                        transaction,
+                        &automation_id,
+                        &definition,
+                        &events,
+                        &mut facts_by_ticket,
+                        &mut snapshot,
                     )?;
-                    }
                 }
                 // Folded or expired events can leave gaps after the last retained row.
                 if let Some(last) = last_by_kind.values().max() {
                     cursor = cursor.max(*last);
                 }
-                transaction.execute(
-                "UPDATE automation_device_state SET cursor = ?2 WHERE automation_id = ?1 AND cursor <> ?2",
-                params![automation_id, cursor],
-            )?;
+                transaction
+                    .prepare_cached(
+                        "UPDATE automation_device_state SET cursor = ?2 WHERE automation_id = ?1 AND cursor <> ?2",
+                    )?
+                    .execute(params![automation_id, cursor])?;
             }
             Ok(created)
         })
@@ -754,7 +863,8 @@ impl Workspace {
         };
         // Keep switch-on order, including a missing or trashed Automation so its error surfaces.
         let mut schedules = self.connection.prepare_cached(
-            "SELECT d.automation_id, d.schedule_from, a.name, a.definition
+            "SELECT d.automation_id, d.schedule_from, a.name,
+                    CASE WHEN instr(a.definition, '\"schedule\"') > 0 THEN a.definition END
              FROM automation_device_state d
              LEFT JOIN automations a ON a.id = d.automation_id AND a.trashed = 0
              ORDER BY d.rowid",
@@ -911,7 +1021,24 @@ impl Workspace {
     /// Refused while anything in the Automation is unfinished, and while the ticket
     /// has an active run of it.
     pub fn run_automation_again(&mut self, run_id: &str) -> Result<AutomationRun, Error> {
-        match self.run_automation_again_after_review(run_id, &[])? {
+        self.run_automation_again_checked(run_id, false)
+    }
+
+    /// Retry an unresolved attention row. A run already handled elsewhere
+    /// cannot queue a second attempt through an out-of-date row.
+    pub fn run_automation_again_if_waiting(
+        &mut self,
+        run_id: &str,
+    ) -> Result<AutomationRun, Error> {
+        self.run_automation_again_checked(run_id, true)
+    }
+
+    fn run_automation_again_checked(
+        &mut self,
+        run_id: &str,
+        must_need_you: bool,
+    ) -> Result<AutomationRun, Error> {
+        match self.run_automation_again_after_review_checked(run_id, &[], None, must_need_you)? {
             AutomationRunAgain::Queued(run) => Ok(*run),
             AutomationRunAgain::Review { .. } => Err(Error::AutomationRun(
                 "Review the earlier run's connector changes before running it again".into(),
@@ -934,11 +1061,36 @@ impl Workspace {
         reviewed: &[AutomationConnectorEffect],
         request_id: Option<Uuid>,
     ) -> Result<AutomationRunAgain, Error> {
+        self.run_automation_again_after_review_checked(run_id, reviewed, request_id, false)
+    }
+
+    /// Confirm the reviewed effects while the run still needs attention.
+    pub fn run_automation_again_with_receipt_if_waiting(
+        &mut self,
+        run_id: &str,
+        reviewed: &[AutomationConnectorEffect],
+        request_id: Option<Uuid>,
+    ) -> Result<AutomationRunAgain, Error> {
+        self.run_automation_again_after_review_checked(run_id, reviewed, request_id, true)
+    }
+
+    fn run_automation_again_after_review_checked(
+        &mut self,
+        run_id: &str,
+        reviewed: &[AutomationConnectorEffect],
+        request_id: Option<Uuid>,
+        must_need_you: bool,
+    ) -> Result<AutomationRunAgain, Error> {
         let receipt = request_id
             .map(|id| {
+                let operation = if must_need_you {
+                    "run_automation_again_if_waiting"
+                } else {
+                    "run_automation_again"
+                };
                 Ok::<_, Error>((
                     id.to_string(),
-                    serde_json::to_string(&("run_automation_again", run_id, reviewed))?,
+                    serde_json::to_string(&(operation, run_id, reviewed))?,
                 ))
             })
             .transpose()?;
@@ -949,6 +1101,9 @@ impl Workspace {
                 return Ok(AutomationRunAgain::Queued(Box::new(again)));
             }
             let run = one(transaction, run_id)?;
+            if must_need_you && !run.needs_you {
+                return Err(Error::AutomationRun("the run no longer needs you".into()));
+            }
             if matches!(
                 run.status,
                 AutomationRunStatus::Queued | AutomationRunStatus::Running
@@ -1004,6 +1159,42 @@ impl Workspace {
             answer(transaction, run_id, DISMISSED)?;
             let run = one(transaction, run_id)?;
             Ok(run)
+        })
+    }
+
+    /// Dismiss or restore one run from the attention list. The previous answer
+    /// must still be the one this action can change.
+    pub fn set_run_attention_dismissed(
+        &mut self,
+        run_id: &str,
+        dismissed: bool,
+    ) -> Result<AutomationRun, Error> {
+        crate::write_scope::run(&self.connection, |transaction| {
+            let run = one(transaction, run_id)?;
+            if run.automation_deleted
+                || if dismissed {
+                    !run.needs_you
+                } else {
+                    run.answer != Some(RunAnswer::Dismissed)
+                }
+            {
+                return Err(Error::AutomationRun("the run's attention changed".into()));
+            }
+            if dismissed {
+                answer(transaction, run_id, DISMISSED)?;
+            } else {
+                let restored = transaction.execute(
+                    "UPDATE automation_runs AS run SET attention_cleared = 0 WHERE id = ?1
+                     AND NOT EXISTS (SELECT 1 FROM automation_runs newer
+                         WHERE newer.automation_id = run.automation_id
+                           AND newer.ticket_id IS run.ticket_id AND newer.rowid > run.rowid)",
+                    [run_id],
+                )?;
+                if restored == 0 {
+                    return Err(Error::AutomationRun("the Automation ran again".into()));
+                }
+            }
+            one(transaction, run_id)
         })
     }
 
@@ -1075,14 +1266,14 @@ impl Workspace {
     }
 
     /// An Automation's runs, newest first.
-    // ponytail: unpaged; the 90-day retention bounds it. Page it when one Automation
+    // ponytail: unpaged. Page it when one Automation
     // makes thousands of runs in that time.
     pub fn automation_runs(&self, automation_id: &str) -> Result<Vec<AutomationRun>, Error> {
         self.read(|_| read(&self.connection, "r.automation_id = ?1", automation_id))
     }
 
     /// The runs of every Automation, newest first.
-    // ponytail: unpaged like the list above; the same retention bounds it.
+    // ponytail: unpaged like the list above.
     pub fn all_automation_runs(&self) -> Result<Vec<AutomationRun>, Error> {
         self.read(|_| {
             // `read` filters on one value; this filter passes every run.
@@ -1100,6 +1291,11 @@ impl Workspace {
     ) -> Result<Vec<AutomationRunSummary>, Error> {
         let (filter, value) = match scope {
             AutomationRunScope::All => ("?1 = ''", ""),
+            // As in running_but_not, select via the partial index before ordering by rowid.
+            AutomationRunScope::Active => (
+                "r.rowid IN (SELECT rowid FROM automation_runs WHERE status IN ('queued', 'running')) AND ?1 = ''",
+                "",
+            ),
             AutomationRunScope::Automation(id) => ("r.automation_id = ?1", id.as_str()),
             AutomationRunScope::Ticket(reference) => (
                 "r.ticket_id = (SELECT id FROM tickets WHERE reference = ?1)",
@@ -1174,10 +1370,16 @@ impl Workspace {
 
     /// The runs going now and the Chats their agent steps work in.
     pub fn running_automation_runs(&self) -> Result<RunningAutomationRuns, Error> {
+        // Repeat the automation_runs_active predicate inside the subquery so SQLite
+        // skips finished runs even with ORDER BY r.rowid DESC.
         let mut statement = self.connection.prepare_cached(
             "SELECT r.id, s.chat_id FROM automation_runs r
                LEFT JOIN automation_run_steps s ON s.run_id = r.id AND s.chat_id IS NOT NULL
-              WHERE r.status = 'running' ORDER BY r.rowid DESC, s.position",
+              WHERE r.rowid IN (
+                  SELECT rowid FROM automation_runs
+                  WHERE status IN ('queued', 'running') AND status = 'running'
+              )
+              ORDER BY r.rowid DESC, s.position",
         )?;
         let rows = statement
             .query_map([], |row| {
@@ -1224,13 +1426,23 @@ fn idle_run_checks_do_not_scan_finished_runs() {
         )
         .unwrap();
 
-    // Interrupt a scan of the history, leaving ample room for both idle checks.
+    // Interrupt a scan of the history, leaving ample room for all idle checks.
     workspace.connection.progress_handler(1000, Some(|| true));
     assert_eq!(
         workspace.end_running_automation_runs(&[], "gone").unwrap(),
         0
     );
     assert!(workspace.start_automation_runs(1).unwrap().is_empty());
+    assert_eq!(
+        workspace.running_automation_runs().unwrap(),
+        RunningAutomationRuns::default()
+    );
+    assert!(
+        workspace
+            .automation_run_summaries(&AutomationRunScope::Active, u32::MAX, 0)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

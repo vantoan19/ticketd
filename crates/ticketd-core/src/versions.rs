@@ -9,7 +9,7 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
     Unchanged,
 )]);
 
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -120,47 +120,44 @@ fn changed_fields(changed: &str) -> Vec<String> {
     changed.split_whitespace().map(str::to_owned).collect()
 }
 
-fn read(connection: &Connection, id: i64) -> Result<Version, Error> {
-    let (kind, record_id, replaced_at, changed, title, body, status, trashed, device, project_status) = connection
-        .query_row(
-            "SELECT kind, record_id, replaced_at, changed, title, body, status, trashed, device,
-                (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = v.project_status_id)
-               FROM record_versions v WHERE id = ?1",
-            [id],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                    row.get::<_, Option<String>>(6)?,
-                    row.get(7)?,
-                    row.get(8)?,
-                    row.get(9)?,
-                ))
-            },
-        )
-        .optional()?
-        .ok_or_else(|| Error::NotFound(format!("version {id}")))?;
+const VERSION_COLUMNS: &str =
+    "v.id, v.kind, v.record_id, v.replaced_at, v.changed, v.title, v.body,
+    v.status, v.trashed, v.device,
+    (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color)
+     FROM project_statuses s WHERE s.id = v.project_status_id)";
+
+fn version_from_row(row: &Row<'_>) -> Result<Version, Error> {
+    let kind: String = row.get(1)?;
+    let changed: String = row.get(4)?;
+    let status: Option<String> = row.get(7)?;
     Ok(Version {
-        id,
+        id: row.get(0)?,
         kind: if kind == "ticket" {
             RecordKind::Ticket
         } else {
             RecordKind::Document
         },
-        record_id,
-        replaced_at,
+        record_id: row.get(2)?,
+        replaced_at: row.get(3)?,
         changed: changed_fields(&changed),
-        device,
-        title,
-        body,
+        title: row.get(5)?,
+        body: row.get(6)?,
         status: status.map(|status| status.parse()).transpose()?,
-        project_status,
-        trashed,
+        trashed: row.get(8)?,
+        device: row.get(9)?,
+        project_status: row.get(10)?,
     })
+}
+
+fn read(connection: &Connection, id: i64) -> Result<Version, Error> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT {VERSION_COLUMNS} FROM record_versions v WHERE v.id = ?1"
+    ))?;
+    let mut rows = statement.query([id])?;
+    match rows.next()? {
+        Some(row) => version_from_row(row),
+        None => Err(Error::NotFound(format!("version {id}"))),
+    }
 }
 
 impl Workspace {
@@ -176,7 +173,7 @@ impl Workspace {
             RecordKind::Ticket => relationships::id(&self.connection, reference)?,
             RecordKind::Document => self.show_document(reference)?.id,
         };
-        let mut statement = self.connection.prepare(
+        let mut statement = self.connection.prepare_cached(
             "SELECT id, replaced_at, changed, device FROM record_versions WHERE kind = ?1 AND record_id = ?2 ORDER BY id DESC",
         )?;
         let versions = statement
@@ -190,6 +187,33 @@ impl Workspace {
             })?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(versions)
+        })
+    }
+
+    /// Every earlier version of a ticket (by Ticket reference) or Document (by id) with its
+    /// content, newest first, loaded in a single query.
+    pub fn versions_with_content(
+        &self,
+        kind: RecordKind,
+        reference: &str,
+    ) -> Result<Vec<Version>, Error> {
+        self.read(|_| {
+            let record_id = match kind {
+                RecordKind::Ticket => relationships::id(&self.connection, reference)?,
+                RecordKind::Document => self.show_document(reference)?.id,
+            };
+            let mut statement = self.connection.prepare_cached(&format!(
+                "SELECT {VERSION_COLUMNS}
+                 FROM record_versions v
+                 WHERE v.kind = ?1 AND v.record_id = ?2
+                 ORDER BY v.id DESC"
+            ))?;
+            let mut rows = statement.query(params![kind.as_str(), record_id])?;
+            let mut versions = Vec::new();
+            while let Some(row) = rows.next()? {
+                versions.push(version_from_row(row)?);
+            }
+            Ok(versions)
         })
     }
 

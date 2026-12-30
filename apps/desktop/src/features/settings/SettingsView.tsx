@@ -25,6 +25,7 @@ import { AboutPage } from "@/features/settings/pages/AboutPage";
 import { AgentPage } from "@/features/settings/pages/AgentPage";
 import { AgentsPage } from "@/features/settings/pages/AgentsPage";
 import { AgentSkillsPage } from "@/features/settings/pages/AgentSkillsPage";
+import { TodayPage } from "./pages/TodayPage";
 import { AppearancePage } from "@/features/settings/pages/AppearancePage";
 import { AttentionPage } from "@/features/settings/pages/AttentionPage";
 import { BrowserPage } from "@/features/settings/pages/BrowserPage";
@@ -263,6 +264,7 @@ export function SettingsView({
     >
       {selected === "setup" && <SetupPage />}
       {selected === "appearance" && <AppearancePage />}
+      {selected === "today" && <TodayPage />}
       {selected === "attention" && <AttentionPage />}
       {selected === "terminal" && <TerminalPage />}
       {selected === "browser" && browserSupported && <BrowserPage />}

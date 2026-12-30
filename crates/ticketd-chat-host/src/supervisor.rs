@@ -80,7 +80,7 @@ use crate::{
     SubAgentOutcome, SubAgentStopper, Submission, SubmissionId, SubmissionKind, Subscription,
     ToolStatus, TurnEvidence, TurnOrigin, TurnOutcome, TurnStarter,
 };
-use views::{AttachRequest, AttachSnapshot, HistorySource, JournalProgress, Views};
+use views::{AttachRequest, AttachSnapshot, HistorySource, JournalProgress, LiveRevisions, Views};
 
 /// How long a Chat whose last sub-agent just finished with no turn running stays working,
 /// for the harness to resume the main agent by itself (Claude Code does, a second or
@@ -118,6 +118,7 @@ pub(crate) enum Command {
         attachments: Vec<ChatAttachmentContent>,
         change: Option<ChatInputChange>,
         note: Option<ChatMessageNote>,
+        admission: Option<crate::StartAdmission>,
         reply: Reply<ChatInputReceipt>,
     },
     ScheduleSaved {
@@ -125,6 +126,7 @@ pub(crate) enum Command {
         reply: Reply<()>,
     },
     SendUnattended {
+        owner: Arc<UnattendedChat>,
         text: String,
         reply: Reply<Instant>,
     },
@@ -150,7 +152,7 @@ pub(crate) enum Command {
         reply: Reply<()>,
     },
     RecoverStorage(Reply<()>),
-    ResumeQueue(Reply<()>),
+    ResumeQueue(Option<crate::StartAdmission>, Reply<()>),
     ScheduleReviewHandoff(Reply<()>),
     /// The person asked for one queued input to go out now, ahead of the queue.
     SendQueuedNow {
@@ -187,6 +189,10 @@ pub(crate) enum Command {
     },
     /// Continues a Chat after a claimed usage-limit reset.
     ContinueAfterLimit(Reply<()>),
+    ContinueInterrupted {
+        turn_id: String,
+        reply: Reply<()>,
+    },
     /// The person asked for input whose delivery is uncertain to be sent again.
     Resend {
         message_id: String,
@@ -667,6 +673,7 @@ pub(crate) struct Supervisor {
     journal: journal::Journal,
     turn_start: Option<ChatTurnReceipt>,
     views: Views,
+    live_revisions: LiveRevisions,
     workspace_generation: u64,
     adapter: Option<Arc<dyn HarnessAdapter>>,
     harness_target: Option<crate::HarnessTarget>,
@@ -709,7 +716,9 @@ pub(crate) struct Supervisor {
     /// The background tasks running in this runtime, by native ID.
     background_tasks: HashMap<String, background_tasks::LiveTask>,
     /// Task output not written yet: (task, run, text, bytes dropped before it), in order.
-    task_output: Vec<(String, Option<String>, String, u64)>,
+    task_output: Vec<(String, Option<String>, background_tasks::BoundedTail, u64)>,
+    /// Total live bytes currently held in `task_output`.
+    pending_task_output_bytes: usize,
     /// Retained run IDs for rejecting stale frames without reading the Workspace.
     task_runs: HashMap<String, ChatBackgroundTaskRuns>,
     task_ends_before_start: HashMap<String, Option<String>>,
@@ -751,6 +760,8 @@ pub(crate) struct Supervisor {
     /// How long queue dispatch waits for one Workspace read. A slow disk delays a
     /// message instead of keeping it; reads that stay quick keep Stop quick.
     queue_read_limit: Duration,
+    /// Whether `pump` still needs to probe Workspace for queued input while idle.
+    queue_probe_needed: bool,
     /// The runtime is being closed on purpose; its connection ending is not a loss.
     closing: bool,
     permissions: permissions::PermissionSettings,
@@ -867,6 +878,7 @@ impl Supervisor {
             persistence,
             turn_start: None,
             views: Views::new(),
+            live_revisions: LiveRevisions::default(),
             workspace_generation: lifecycle.workspace_generation(),
             adapter,
             harness_target,
@@ -915,6 +927,7 @@ impl Supervisor {
             continue_state: ContinueState::default(),
             background_tasks: HashMap::new(),
             task_output: Vec::new(),
+            pending_task_output_bytes: 0,
             task_runs: HashMap::new(),
             task_ends_before_start: HashMap::new(),
             queue_paused: false,
@@ -926,6 +939,7 @@ impl Supervisor {
             queue_read_retry_at: None,
             queue_reader: None,
             queue_read_limit: QUEUE_READ_TIMEOUT,
+            queue_probe_needed: true,
             closing: false,
             permissions: permissions::PermissionSettings::new(chat.effective_settings.clone()),
             lifecycle,
@@ -1098,12 +1112,16 @@ impl Supervisor {
                     self.turn_span().in_scope(|| self.on_done(done));
                 }
                 event = next_event(&mut self.runtime), if !self.shutting_down => {
-                    self.turn_span().in_scope(|| self.on_event(event));
+                    if !self.turn_span().in_scope(|| self.on_event(event)) {
+                        continue;
+                    }
                 }
                 () = stopped, if self.interactions.values().any(|request| !request.from.is_harness()) => {},
                 () = wait_for_retired_cleanup(&mut self.retired_cleanup) => {}
                 () = sleep_until_some(timer), if !self.shutting_down => {
-                    self.turn_span().in_scope(|| self.on_timer());
+                    if !self.turn_span().in_scope(|| self.on_timer()) {
+                        continue;
+                    }
                 }
             }
             if self.commands.pending_control.is_some() {
@@ -1114,10 +1132,11 @@ impl Supervisor {
                 && let Some(value) = self.permissions.take_reopen()
             {
                 self.reopen_for_permission(value).await;
+                self.bump_settings_revision();
             }
             // Before the queue can start another turn, so held changes apply to it.
-            if !self.saving() {
-                self.send_held_settings();
+            if !self.saving() && self.send_held_settings() {
+                self.bump_settings_revision();
             }
             self.pump().await;
             // Dispatch preparation can fail without sending anything that would wake us.
@@ -1231,13 +1250,14 @@ impl Supervisor {
                 *mode = SendMode::Queue;
                 Some(command)
             }
-            Command::ResumeQueue(reply)
+            Command::ResumeQueue(_, reply)
             | Command::SendQueuedNow { reply, .. }
             | Command::Resend { reply, .. }
             | Command::Resume { reply, .. }
             | Command::PrepareFirstSend { reply, .. }
             | Command::SendSubAgent { reply, .. }
-            | Command::Respond { reply, .. } => {
+            | Command::Respond { reply, .. }
+            | Command::ContinueInterrupted { reply, .. } => {
                 let _ = reply.send(Err(superseded()));
                 None
             }
@@ -1271,6 +1291,41 @@ impl Supervisor {
     async fn on_command(&mut self, command: Command) {
         // A command may follow a write made outside this task (links, folder, retention).
         self.views.history_changed();
+        let needs_queue_probe = match &command {
+            Command::Attach { .. }
+            | Command::Stop(_)
+            | Command::StopOrdinary(_)
+            | Command::StopSubAgent { .. }
+            | Command::StopBackgroundTask { .. }
+            | Command::SendSubAgent { .. }
+            | Command::PrepareQueueEdit { .. }
+            | Command::Trash(_)
+            | Command::ChangeSetting { .. }
+            | Command::Shutdown(..) => false,
+            Command::Send { .. }
+            | Command::ScheduleSaved { .. }
+            | Command::SendUnattended { .. }
+            | Command::RecoverStorage(_)
+            | Command::ResumeQueue(..)
+            | Command::ScheduleReviewHandoff(_)
+            | Command::SendQueuedNow { .. }
+            | Command::ReorderQueued { .. }
+            | Command::ConfirmQueueEdit { .. }
+            | Command::Respond { .. }
+            | Command::Resume { .. }
+            | Command::ContinueAfterLimit(_)
+            | Command::ContinueInterrupted { .. }
+            | Command::Resend { .. }
+            | Command::StartWith(_)
+            | Command::PrepareFirstSend { .. }
+            | Command::Changed
+            | Command::LinksChanged => true,
+            #[cfg(test)]
+            Command::StallNextClaimedWrite(_) | Command::BeforeNextNoteWrite(_) => true,
+        };
+        if needs_queue_probe {
+            self.queue_probe_needed = true;
+        }
         match command {
             Command::Attach {
                 start,
@@ -1283,7 +1338,15 @@ impl Supervisor {
                     reply,
                 });
             }
-            Command::SendUnattended { text, reply } => {
+            Command::SendUnattended { owner, text, reply } => {
+                if self.unattended.is_none()
+                    && self.runtime.is_none()
+                    && self.opening.is_none()
+                    && ticketd_core::today::is_planning_claim(&owner.settings.run_id)
+                {
+                    // The Chat may already have an idle history subscriber.
+                    self.unattended = Some(owner);
+                }
                 let Some(unattended) = self.unattended.clone() else {
                     let _ = reply.send(Err(HostError::Quitting));
                     return;
@@ -1294,8 +1357,12 @@ impl Supervisor {
                     let chat_id = self.chat_id.clone();
                     let run_id = unattended.settings.run_id.clone();
                     self.write_unattended_command(move |core| {
-                        core.save_automation_chat_prompt(&chat_id, &run_id, &text)
-                            .map(|message| (message, Instant::now()))
+                        let message = if ticketd_core::today::is_planning_claim(&run_id) {
+                            core.save_planning_prompt(&chat_id, &run_id, &text)
+                        } else {
+                            core.save_automation_chat_prompt(&chat_id, &run_id, &text)
+                        }?;
+                        Ok((message, Instant::now()))
                     })
                     .await
                 }
@@ -1320,6 +1387,7 @@ impl Supervisor {
                 attachments,
                 change,
                 note,
+                admission,
                 reply,
             } => {
                 let input = Arc::new(UserInput {
@@ -1329,7 +1397,7 @@ impl Supervisor {
                     change,
                     note,
                 });
-                let result = self.send(mode, input).await;
+                let result = self.send_with_admission(mode, input, admission).await;
                 let _ = reply.send(result);
             }
             Command::ScheduleSaved { message_id, reply } => {
@@ -1413,11 +1481,14 @@ impl Supervisor {
                 }
                 let _ = reply.send(self.recover_pending_storage().await);
             }
-            Command::ResumeQueue(reply) => {
-                let _ = reply.send(self.resume_queue().await);
+            Command::ResumeQueue(admission, reply) => {
+                let _ = reply.send(self.resume_queue(admission).await);
             }
             Command::ContinueAfterLimit(reply) => {
                 let _ = reply.send(self.continue_after_limit().await);
+            }
+            Command::ContinueInterrupted { turn_id, reply } => {
+                let _ = reply.send(self.continue_interrupted(turn_id).await);
             }
             Command::ScheduleReviewHandoff(reply) => {
                 // Unlike a person's immediate send, a review handoff joins the
@@ -1500,9 +1571,14 @@ impl Supervisor {
                 value,
                 reply,
             } => {
-                let _ = reply.send(self.change_requested_setting(setting, value).await);
+                let result = self.change_requested_setting(setting, value).await;
+                self.bump_settings_revision();
+                let _ = reply.send(result);
             }
-            Command::StartWith(settings) => self.permissions.start_with(settings),
+            Command::StartWith(settings) => {
+                self.permissions.start_with(settings);
+                self.bump_settings_revision();
+            }
             Command::PrepareFirstSend { settings, reply } => {
                 self.prepare_first_send(settings, reply).await;
             }
@@ -1680,6 +1756,7 @@ impl Supervisor {
                         preview_tool_ids,
                     },
                     self.journal.accepted_position(),
+                    self.live_revisions,
                 )
             });
             let _ = request.reply.send(result);
@@ -1741,11 +1818,22 @@ impl Supervisor {
         snapshot.items.splice(..0, missing);
     }
 
+    #[cfg(test)]
     async fn send(
         &mut self,
         mode: SendMode,
         input: Arc<UserInput>,
     ) -> Result<ChatInputReceipt, HostError> {
+        self.send_with_admission(mode, input, None).await
+    }
+
+    async fn send_with_admission(
+        &mut self,
+        mode: SendMode,
+        input: Arc<UserInput>,
+        admission: Option<crate::StartAdmission>,
+    ) -> Result<ChatInputReceipt, HostError> {
+        self.queue_probe_needed = true;
         let stop_revision = self.stop_revision;
         // An already saved edit must return the original receipt even when
         // recovery would reject a new input.
@@ -1813,13 +1901,24 @@ impl Supervisor {
         let auto = mode == SendMode::Auto;
         let (receipt, linked, older) = self
             .write_user_input(move |core| {
-                let (receipt, linked) = core.save_chat_input_with_change(
-                    input.command_id.as_deref(),
-                    &chat,
-                    &input.text,
-                    &input.attachments,
-                    input.change.as_ref(),
-                )?;
+                let (receipt, linked) = if let Some(check) = admission {
+                    core.save_chat_input_checked(
+                        input.command_id.as_deref(),
+                        &chat,
+                        &input.text,
+                        &input.attachments,
+                        input.change.as_ref(),
+                        check,
+                    )?
+                } else {
+                    core.save_chat_input_with_change(
+                        input.command_id.as_deref(),
+                        &chat,
+                        &input.text,
+                        &input.attachments,
+                        input.change.as_ref(),
+                    )?
+                };
                 if let Some(note) = &input.note {
                     core.record_chat_message_note(&chat, &receipt.id, note)?;
                 }
@@ -2013,7 +2112,11 @@ impl Supervisor {
         }) == Some(false)
     }
 
-    async fn resume_queue(&mut self) -> Result<(), HostError> {
+    async fn resume_queue(
+        &mut self,
+        admission: Option<crate::StartAdmission>,
+    ) -> Result<(), HostError> {
+        self.queue_probe_needed = true;
         let stop_revision = self.stop_revision;
         self.recover_pending_storage().await?;
         self.confirm_permission_restart_cleanup().await?;
@@ -2050,7 +2153,11 @@ impl Supervisor {
         let check = superseded.clone();
         let result = self
             .write_workspace_command(move |core| {
-                core.resume_chat_queue_if(&chat, || !check.load(Ordering::SeqCst))
+                let current = || !check.load(Ordering::SeqCst);
+                match admission {
+                    Some(admit) => core.resume_chat_queue_checked(&chat, current, admit),
+                    None => core.resume_chat_queue_if(&chat, current),
+                }
             })
             .await;
         self.queue_resume_superseded = None;
@@ -2070,6 +2177,7 @@ impl Supervisor {
     }
 
     async fn continue_after_limit(&mut self) -> Result<(), HostError> {
+        self.queue_probe_needed = true;
         if self.shutting_down || self.unattended.is_some() || self.lifecycle.serving().is_err() {
             return Ok(());
         }
@@ -2118,6 +2226,45 @@ impl Supervisor {
             self.continue_state.prompt_epoch = Some(epoch);
             self.continue_state.origin_pending = true;
         }
+        self.direct_held_after_off = false;
+        self.stop_pause_epoch = self.accepted_stop_epoch;
+        self.views.invalidate_live();
+        Ok(())
+    }
+
+    async fn continue_interrupted(&mut self, turn_id: String) -> Result<(), HostError> {
+        self.lifecycle.serving()?;
+        self.queue_probe_needed = true;
+        let epoch = self.lifecycle.advice_stops().epoch(&self.chat_id);
+        if self.shutting_down || self.unattended.is_some() {
+            return Err(HostError::Working);
+        }
+        self.recover_pending_storage().await?;
+        if self.continue_state.prompt_epoch.is_some() || self.continue_state.sent {
+            return Ok(());
+        }
+        if self.active.is_some() || self.dispatching.is_some() || self.unconfirmed_start.is_some() {
+            return Err(HostError::Working);
+        }
+        let chat_id = self.chat_id.clone();
+        let can_continue = self
+            .read_workspace_command(move |core| {
+                let chat = core.chat(&chat_id)?;
+                let current = core.chat_latest_turn(&chat_id)?;
+                Ok(!chat.archived
+                    && !chat.trashed
+                    && current.is_some_and(|turn| {
+                        turn.id == turn_id
+                            && turn.position > chat.attention_dismissed_through
+                            && TurnEnding::of(&turn).is_some_and(|ending| ending.can_continue())
+                    }))
+            })
+            .await?;
+        if !can_continue {
+            return Err(Error::Chat("This turn no longer needs to continue.".into()).into());
+        }
+        self.continue_state.prompt_epoch = Some(epoch);
+        self.continue_state.origin_pending = true;
         self.direct_held_after_off = false;
         self.stop_pause_epoch = self.accepted_stop_epoch;
         self.views.invalidate_live();
@@ -2208,9 +2355,7 @@ impl Supervisor {
 
     fn continue_failed(&mut self, detail: &str) {
         self.continue_state.cancel();
-        self.notice(format!(
-            "ticketd could not continue this Chat after the usage limit reset: {detail}"
-        ));
+        self.notice(format!("ticketd could not continue this Chat: {detail}"));
     }
 
     fn on_continue_dispatched(&mut self, attempt: String, current: bool, outcome: DispatchOutcome) {
@@ -2245,6 +2390,7 @@ impl Supervisor {
     /// that input goes; a paused queue stays paused. Refused while a turn runs that
     /// cannot be steered, since the input could only wait in the queue where it is.
     async fn send_queued_now(&mut self, message_id: String) -> Result<(), HostError> {
+        self.queue_probe_needed = true;
         let stop_revision = self.stop_revision;
         if let Some(detail) = self.journal.failure() {
             return Err(HostError::StorageFailed(detail.clone()));
@@ -2354,6 +2500,7 @@ impl Supervisor {
         message_id: String,
         transfer_id: String,
     ) -> Result<bool, HostError> {
+        self.queue_probe_needed = true;
         if self.is_sending(&message_id) {
             return Ok(false);
         }
@@ -2499,6 +2646,7 @@ impl Supervisor {
     /// Only that input is dispatched, as a new submission: the queue is paused first, so
     /// nothing else follows it until the person resumes the queue.
     async fn request_resend(&mut self, message_id: String) -> Result<(), HostError> {
+        self.queue_probe_needed = true;
         let stop_revision = self.stop_revision;
         if let Some(detail) = self.journal.failure() {
             return Err(HostError::StorageFailed(detail.clone()));
@@ -2804,6 +2952,7 @@ impl Supervisor {
         preamble: Option<String>,
         reply: Option<Reply<()>>,
     ) {
+        self.queue_probe_needed = true;
         let readiness = self.lifecycle.serving().and_then(|()| {
             if self.lifecycle.has_runtime_cleanup(&self.chat_id) {
                 return Err(HostError::PermissionRestartCleanupUnconfirmed);
@@ -2888,16 +3037,27 @@ impl Supervisor {
         let admission_chat = chat.clone();
         let worker = tokio::spawn(
             async move {
-                let open_admission_workspace = open_workspace.clone();
                 let ordinary_chat = request.unattended.is_none();
-                let admission = tokio::task::spawn_blocking(move || {
-                    let workspace = open_admission_workspace()?;
+                let admission_fut = tokio::task::spawn_blocking(move || {
+                    let workspace = open_workspace()?;
                     if workspace.chat_worktree_id(&admission_chat.id)?.is_some()
                         && !workspace.chat_execution_folder_available(&admission_chat)?
                     {
                         return Err(Error::Worktree(
                             "the Chat's folder is unavailable. Restore it, or pick another folder"
                                 .to_owned(),
+                        ));
+                    }
+                    let planning = workspace.is_today_planning_chat(&admission_chat.id)?;
+                    if planning
+                        && ordinary_chat
+                        && (admission_chat.harness != "antigravity"
+                            || workspace
+                                .working_planning_turn(&admission_chat.id)?
+                                .is_none())
+                    {
+                        return Err(Error::InvalidToday(
+                            "Send a planning message from Today".into(),
                         ));
                     }
                     let (folder, worktree_use) = workspace.admit_managed_worktree_runtime(
@@ -2934,23 +3094,27 @@ impl Supervisor {
                         worktree_use,
                         silent_link_seq,
                         taken_over,
+                        planning,
+                        previous_context,
                         participant,
                         saved_agent,
-                        previous_context,
                         task_runs,
                     ))
-                })
-                .await
-                .map_err(|error| error.to_string())
-                .and_then(|result| result.map_err(|error| error.to_string()));
+                });
+                let cli_fut = tokio::task::spawn_blocking(crate::cli::executable);
+                let (admission, ticketd_cli) = tokio::join!(admission_fut, cli_fut);
+                let admission = admission
+                    .map_err(|error| error.to_string())
+                    .and_then(|result| result.map_err(|error| error.to_string()));
                 let (
                     folder,
                     worker_use,
                     silent_link_seq,
                     taken_over,
+                    planning,
+                    previous_context,
                     participant,
                     saved_agent,
-                    previous_context,
                     task_runs,
                 ) = match admission {
                     Ok(admission) => admission,
@@ -2976,20 +3140,21 @@ impl Supervisor {
                         return;
                     }
                 };
-                request.working_directory = folder;
-                request.taken_over = taken_over;
-
-                // Reading the context runs the CLI and can take seconds: off the async threads.
+                // Reading the context runs the CLI and can take seconds: off the async threads,
+                // after admission locks in the execution folder and before claiming the harness start.
                 let context = match source {
                     Some(source) => tokio::task::spawn_blocking(move || source(&chat_id))
                         .await
                         .unwrap_or_else(|error| Err(error.to_string())),
                     None => Ok(None),
                 };
-                request.ticketd_cli = tokio::task::spawn_blocking(crate::cli::executable)
-                    .await
-                    .ok()
-                    .flatten();
+                request.working_directory = folder;
+                request.taken_over = taken_over;
+                if planning && ordinary_chat {
+                    request.settings.permission = Some("default".to_owned());
+                    request.recorded_settings = None;
+                }
+                request.ticketd_cli = ticketd_cli.ok().flatten();
                 // A participant keeps its own saved facts, so its session stays out
                 // of the memory the Harness shares across sessions.
                 request.isolate_memory = participant.is_some();
@@ -2998,13 +3163,13 @@ impl Supervisor {
                 {
                     return;
                 }
-                let chat_id = request.chat_id.clone();
+                let open_chat_id = request.chat_id.clone();
                 let unattended = request.unattended.as_ref();
                 let session = lifecycle.sessions.register(
                     &lifecycle,
                     workspace_generation,
                     crate::CallerIdentity {
-                        chat_id: chat_id.clone(),
+                        chat_id: open_chat_id.clone(),
                         participant_id: participant.clone(),
                         run_id: unattended.map(|run| run.run_id.clone()),
                         agent_id: unattended.map(|run| run.agent.clone()).or(saved_agent),
@@ -3015,6 +3180,7 @@ impl Supervisor {
                     .scope(worker_use.clone(), adapter.open(request))
                     .await;
                 let session = if result.is_ok() { session } else { None };
+                let context = if result.is_ok() { context } else { Ok(None) };
                 let (accepted, received) = oneshot::channel();
                 let runtime = result.as_ref().ok().map(|opened| opened.runtime.clone());
                 let _ = open_done.send(FinishedOpen {
@@ -3035,9 +3201,9 @@ impl Supervisor {
                     if let Some(runtime) = runtime
                         && bounded_close(runtime.as_ref()).await.is_some()
                     {
-                        lifecycle.retire_runtime(&chat_id, runtime, true, worker_use);
+                        lifecycle.retire_runtime(&open_chat_id, runtime, true, worker_use);
                     }
-                    lifecycle.release_pending_open_cleanup(&chat_id);
+                    lifecycle.release_pending_open_cleanup(&open_chat_id);
                     let _ = done.send(Done::OpenCleanupComplete);
                 }
             }
@@ -3251,6 +3417,7 @@ impl Supervisor {
         let unconfirmed = self.drive(bounded_close(handle.as_ref())).await;
         self.keep_unanswered_permission();
         self.runtime = None;
+        self.bump_all_live_revisions();
         // Recorded as stopped only when the harness is known to have exited. Otherwise
         // what still ran is left for the loss below to record as lost contact: nothing
         // says whether it runs.
@@ -3374,6 +3541,7 @@ impl Supervisor {
     }
 
     fn on_loss(&mut self, detail: String) {
+        self.queue_probe_needed = true;
         // With nothing in flight, or while ticketd itself closes the runtime, the
         // session simply ended: no turn failed, and the next message opens it again.
         // A setting change on its way is in flight too.
@@ -3385,7 +3553,11 @@ impl Supervisor {
                 && !self.setting_on_its_way());
         self.keep_unanswered_permission();
         self.record(Vec::new());
-        if let Some(runtime) = self.runtime.take()
+        let taken_runtime = self.runtime.take();
+        if taken_runtime.is_some() {
+            self.bump_all_live_revisions();
+        }
+        if let Some(runtime) = taken_runtime
             && !self.closing
             && (self.unattended.is_some() || runtime.worktree_use.is_some())
         {
@@ -3487,15 +3659,19 @@ impl Supervisor {
     /// sent goes first; queued input follows only while a runtime is live and the queue
     /// is not paused, so viewing or restoring a Chat never starts work.
     async fn pump(&mut self) {
+        let now = Instant::now();
+        let wake_just_due = self.sub_agents.wake_deadline().is_some_and(|at| at <= now);
         self.sub_agents.mark_polled();
         self.links.arm_retry(false);
-        if self
-            .queue_read_retry_at
-            .is_some_and(|at| at > Instant::now())
-        {
+        if self.queue_read_retry_at.is_some_and(|at| at > now) {
             return;
         }
-        self.queue_read_retry_at = None;
+        if self.queue_read_retry_at.take().is_some()
+            || wake_just_due
+            || self.workspace_generation != self.lifecycle.workspace_generation()
+        {
+            self.queue_probe_needed = true;
+        }
         if self.shutting_down
             || self.direct_held_after_off
             || self.lifecycle.serving().is_err()
@@ -3522,6 +3698,15 @@ impl Supervisor {
         if idle && self.links.blocks_automatic_turn() {
             return;
         }
+        if idle
+            && !self.queue_probe_needed
+            && self.direct.is_empty()
+            && self.resend.is_none()
+            && self.queue_start.is_none()
+            && self.continue_state.prompt_epoch.is_none()
+        {
+            return;
+        }
         if !idle
             && (self.pending_setting(SettingKey::Permission).is_some()
                 || self
@@ -3533,16 +3718,75 @@ impl Supervisor {
             // read for every event of a streaming turn.
             return;
         }
+        type QueuedBatch = (Vec<ChatMessage>, Option<(String, bool)>);
+        struct PumpSnapshot {
+            chat: Chat,
+            queue: Option<QueuedBatch>,
+            automation_harness_present: Option<bool>,
+        }
         let chat_id = self.chat_id.clone();
         let lookup = chat_id.clone();
+        let wants_queue =
+            idle && self.unattended.is_none()
+                && (self.runtime.is_some() || self.queue_start.is_some())
+                && self.resend.is_none()
+                && !self.direct.iter().any(|(input, _)| {
+                    !self.links.refresh_pending() || !input.requires_link_context
+                });
+        let check_review_handoff = wants_queue
+            && (!self.sub_agents.is_empty()
+                || !self.interactions.is_empty()
+                || (self.runtime.is_none() && self.queue_start != Some(QueueStart::ReviewHandoff)));
+        let wants_automation_harness = self.runtime.is_none() && self.unattended.is_some();
+        let prepared_edits = if wants_queue {
+            self.prepared_queue_edits.clone()
+        } else {
+            HashSet::new()
+        };
         let Some(result) = self
-            .read_queue_workspace(move |core| core.chat(&lookup))
+            .read_queue_workspace(move |core| {
+                core.read(|core| {
+                    let chat = core.chat(&lookup)?;
+                    let active_or_trashed = chat.trashed || (idle && chat.active_turn.is_some());
+                    let queue = if wants_queue && !active_or_trashed && !chat.queue_paused {
+                        let queue = core.chat_queue(&lookup)?;
+                        let first_is_review_handoff = if check_review_handoff {
+                            match queue.iter().find(|message| !message.editing) {
+                                Some(message) if !prepared_edits.contains(&message.id) => {
+                                    Some((message.id.clone(), core.is_review_handoff(&message.id)?))
+                                }
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        };
+                        Some((queue, first_is_review_handoff))
+                    } else {
+                        None
+                    };
+                    let automation_harness_present =
+                        if wants_automation_harness && !active_or_trashed {
+                            Some(core.automation_chat_harness(&lookup)?.is_some())
+                        } else {
+                            None
+                        };
+                    Ok(PumpSnapshot {
+                        chat,
+                        queue,
+                        automation_harness_present,
+                    })
+                })
+            })
             .await
         else {
             return;
         };
-        let chat = match result {
-            Ok(chat) => chat,
+        let PumpSnapshot {
+            chat,
+            queue: mut prefetched_queue,
+            automation_harness_present: mut prefetched_automation_harness,
+        } = match result {
+            Ok(snapshot) => snapshot,
             Err(error) => {
                 if !is_refusal(&error)
                     && (!self.direct.is_empty()
@@ -3568,6 +3812,7 @@ impl Supervisor {
             self.prepared_queue_edits.clear();
             self.resend = None;
             self.continue_state.cancel();
+            self.queue_probe_needed = false;
             return;
         }
         let folder_changed = self
@@ -3589,6 +3834,7 @@ impl Supervisor {
             return;
         }
         // What the person asked to send again goes alone, as a new turn.
+        let mut first_is_review_handoff: Option<(String, bool)> = None;
         loop {
             let resend = self.resend.clone().filter(|_| idle);
             if idle
@@ -3615,30 +3861,82 @@ impl Supervisor {
                 && !chat.queue_paused
                 && (self.runtime.is_some() || self.queue_start.is_some())
             {
-                let lookup = chat_id.clone();
-                let Some(result) = self
-                    .read_queue_workspace(move |core| core.chat_queue(&lookup))
-                    .await
-                else {
-                    return;
-                };
-                match result {
-                    Ok(queue) => {
-                        self.prepared_queue_edits
-                            .retain(|id| queue.iter().any(|message| &message.id == id));
-                        let Some(message) = queue.into_iter().find(|message| !message.editing)
+                let (queue, prefetched_handoff) = match prefetched_queue.take() {
+                    Some(found) => found,
+                    None => {
+                        let lookup = chat_id.clone();
+                        let check_review_handoff = !self.sub_agents.is_empty()
+                            || !self.interactions.is_empty()
+                            || (self.runtime.is_none()
+                                && self.queue_start != Some(QueueStart::ReviewHandoff));
+                        let prepared_edits = self.prepared_queue_edits.clone();
+                        let Some(result) = self
+                            .read_queue_workspace(move |core| {
+                                core.read(|core| {
+                                    let queue = core.chat_queue(&lookup)?;
+                                    let first_is_review_handoff = if check_review_handoff {
+                                        match queue.iter().find(|message| !message.editing) {
+                                            Some(message)
+                                                if !prepared_edits.contains(&message.id) =>
+                                            {
+                                                Some((
+                                                    message.id.clone(),
+                                                    core.is_review_handoff(&message.id)?,
+                                                ))
+                                            }
+                                            _ => None,
+                                        }
+                                    } else {
+                                        None
+                                    };
+                                    Ok((queue, first_is_review_handoff))
+                                })
+                            })
+                            .await
                         else {
-                            self.queue_start = None;
-                            // Nothing of the person's to send: continue after a limit reset or wake for sub-agents.
-                            if !self.continue_prompt_if_due(&chat) {
-                                self.wake_if_due(&chat);
-                            }
                             return;
                         };
-                        if self.prepared_queue_edits.contains(&message.id) {
-                            return;
+                        match result {
+                            Ok(found) => found,
+                            Err(error) => {
+                                if !is_refusal(&error) {
+                                    self.queue_read_retry_at =
+                                        Some(Instant::now() + QUEUE_READ_RETRY);
+                                }
+                                return;
+                            }
                         }
-                        if !self.sub_agents.is_empty() || !self.interactions.is_empty() {
+                    }
+                };
+                first_is_review_handoff = prefetched_handoff;
+                self.prepared_queue_edits
+                    .retain(|id| queue.iter().any(|message| &message.id == id));
+                let Some(message) = queue.into_iter().find(|message| !message.editing) else {
+                    self.queue_start = None;
+                    // Nothing of the person's to send: continue after a limit reset or wake for sub-agents.
+                    if !self.continue_prompt_if_due(&chat) {
+                        self.wake_if_due(&chat);
+                    }
+                    if self.direct.is_empty()
+                        && self.resend.is_none()
+                        && self.queue_start.is_none()
+                        && self.continue_state.prompt_epoch.is_none()
+                        && self.dispatching.is_none()
+                        && self.opening.is_none()
+                        && self.commands.ordinary.is_empty()
+                        && self.commands.control.is_empty()
+                    {
+                        self.queue_probe_needed = false;
+                    }
+                    return;
+                };
+                if self.prepared_queue_edits.contains(&message.id) {
+                    return;
+                }
+                if !self.sub_agents.is_empty() || !self.interactions.is_empty() {
+                    let is_handoff = match &first_is_review_handoff {
+                        Some((id, value)) if id == &message.id => *value,
+                        _ => {
                             let message_id = message.id.clone();
                             let Some(result) = self
                                 .read_queue_workspace(move |core| {
@@ -3649,8 +3947,7 @@ impl Supervisor {
                                 return;
                             };
                             match result {
-                                Ok(true) => return,
-                                Ok(false) => {}
+                                Ok(value) => value,
                                 Err(_) => {
                                     self.queue_read_retry_at =
                                         Some(Instant::now() + QUEUE_READ_RETRY);
@@ -3658,21 +3955,30 @@ impl Supervisor {
                                 }
                             }
                         }
-                        self.pending_input(&message)
-                    }
-                    Err(error) => {
-                        if !is_refusal(&error) {
-                            self.queue_read_retry_at = Some(Instant::now() + QUEUE_READ_RETRY);
-                        }
+                    };
+                    if is_handoff {
                         return;
                     }
                 }
+                self.pending_input(&message)
             } else {
                 if chat.queue_paused {
                     self.queue_start = None;
                 }
                 if !self.continue_prompt_if_due(&chat) {
                     self.wake_if_due(&chat);
+                }
+                if idle
+                    && self.direct.is_empty()
+                    && self.resend.is_none()
+                    && self.queue_start.is_none()
+                    && self.continue_state.prompt_epoch.is_none()
+                    && self.dispatching.is_none()
+                    && self.opening.is_none()
+                    && self.commands.ordinary.is_empty()
+                    && self.commands.control.is_empty()
+                {
+                    self.queue_probe_needed = false;
                 }
                 return;
             };
@@ -3692,22 +3998,32 @@ impl Supervisor {
             }
             if self.runtime.is_none() {
                 if self.unattended.is_some() {
-                    let lookup = chat_id.clone();
-                    let Some(result) = self
-                        .read_queue_workspace(move |core| core.automation_chat_harness(&lookup))
-                        .await
-                    else {
-                        return;
-                    };
-                    match result {
-                        Ok(Some(_)) => {}
-                        Ok(None) => return,
-                        Err(error) => {
-                            if !is_refusal(&error) {
-                                self.queue_read_retry_at = Some(Instant::now() + QUEUE_READ_RETRY);
+                    let has_harness = match prefetched_automation_harness.take() {
+                        Some(present) => present,
+                        None => {
+                            let lookup = chat_id.clone();
+                            let Some(result) = self
+                                .read_queue_workspace(move |core| {
+                                    core.automation_chat_harness(&lookup)
+                                })
+                                .await
+                            else {
+                                return;
+                            };
+                            match result {
+                                Ok(harness) => harness.is_some(),
+                                Err(error) => {
+                                    if !is_refusal(&error) {
+                                        self.queue_read_retry_at =
+                                            Some(Instant::now() + QUEUE_READ_RETRY);
+                                    }
+                                    return;
+                                }
                             }
-                            return;
                         }
+                    };
+                    if !has_harness {
+                        return;
                     }
                 }
                 let review_started_queue = self.queue_start == Some(QueueStart::ReviewHandoff)
@@ -3715,6 +4031,10 @@ impl Supervisor {
                     && resend.is_none();
                 let require_native_history = if review_started_queue {
                     true
+                } else if let Some((_, value)) =
+                    first_is_review_handoff.take_if(|(id, _)| id == &input.id)
+                {
+                    value
                 } else {
                     let message = input.id.clone();
                     match self
@@ -4387,6 +4707,20 @@ impl Supervisor {
     // ------------------------------------------------------------------
 
     fn on_done(&mut self, done: Done) {
+        let needs_queue_probe = match &done {
+            Done::HistoryRead { .. }
+            | Done::Interrupted { .. }
+            | Done::TaskStopsRefused { .. }
+            | Done::SubAgentDispatched { .. } => false,
+            Done::OpenCleanupComplete
+            | Done::Dispatched { .. }
+            | Done::Context { .. }
+            | Done::Responded { .. }
+            | Done::SettingChanged { .. } => true,
+        };
+        if needs_queue_probe {
+            self.queue_probe_needed = true;
+        }
         match done {
             Done::OpenCleanupComplete => {}
             Done::HistoryRead {
@@ -4557,11 +4891,13 @@ impl Supervisor {
                 outcome,
             } => {
                 self.on_setting_changed(generation, setting, value, outcome);
+                self.bump_settings_revision();
             }
         }
     }
 
     async fn on_opened(&mut self, opened: FinishedOpen) {
+        self.queue_probe_needed = true;
         let FinishedOpen {
             generation,
             session,
@@ -4619,6 +4955,7 @@ impl Supervisor {
                     settings: permissions::RuntimeSettings::default(),
                     commands: Vec::new(),
                 });
+                self.bump_all_live_revisions();
                 if opening.preamble.is_some() {
                     self.preamble = opening.preamble;
                 }
@@ -4647,6 +4984,7 @@ impl Supervisor {
                     self.refresh_context(scope);
                 }
                 self.problem = None;
+                self.queue_probe_needed = true;
                 Ok(())
             }
             Err(problem) => {
@@ -5045,15 +5383,19 @@ impl Supervisor {
             .map_or_else(tracing::Span::current, |active| active.span.clone())
     }
 
-    fn on_event(&mut self, event: Option<RuntimeEvent>) {
+    /// Returns `false` only on pure-buffered fast-paths (`TextDelta`, running tool progress,
+    /// or background task output below flush threshold) where no observation, error, or
+    /// checkpoint occurred, letting `run` skip `pump`/`publish`.
+    fn on_event(&mut self, event: Option<RuntimeEvent>) -> bool {
         let Some(runtime) = &self.runtime else {
-            return;
+            return true;
         };
         let Some(event) = event else {
-            return self.on_loss("the connection to the harness ended".to_owned());
+            self.on_loss("the connection to the harness ended".to_owned());
+            return true;
         };
         if event.generation != runtime.generation {
-            return;
+            return true;
         }
         let (run, origin, generation) = (runtime.run.clone(), runtime.origin, runtime.generation);
         let mut observations = Vec::new();
@@ -5071,6 +5413,7 @@ impl Supervisor {
                 submission,
                 evidence,
             } => {
+                self.queue_probe_needed = true;
                 let attempt_id = submission.0;
                 self.steers.remove(&attempt_id);
                 let unconfirmed = self.unconfirmed_start.as_ref() == Some(&attempt_id);
@@ -5096,7 +5439,7 @@ impl Supervisor {
                             }
                         }
                     }
-                    return;
+                    return true;
                 }
                 match evidence {
                     DeliveryEvidence::Acknowledged { turn } => {
@@ -5146,8 +5489,9 @@ impl Supervisor {
             }
             EventKind::TextDelta { turn, item, text } => {
                 let Some(turn_id) = self.turn(&turn, &mut observations) else {
-                    return;
+                    return true;
                 };
+                let had_observations = !observations.is_empty();
                 self.record_if_any(observations);
                 let message_id = format!("{run}:{}", item.0);
                 let buffered: usize = self.text.iter().map(|buffer| buffer.text.len()).sum();
@@ -5155,7 +5499,7 @@ impl Supervisor {
                     self.lose_stop_checkpoint_prefix();
                     self.journal
                         .fail("The Harness response exceeded the Chat history limit.".into());
-                    return;
+                    return true;
                 }
                 match self.text.iter_mut().find(|b| b.message_id == message_id) {
                     Some(buffer) => buffer.text.push_str(&text),
@@ -5172,19 +5516,20 @@ impl Supervisor {
                 self.show_text_at.get_or_insert(now + TEXT_UPDATE_INTERVAL);
                 self.checkpoint_at
                     .get_or_insert(now + TEXT_CHECKPOINT_INTERVAL);
-                if self
+                let checkpointed = self
                     .text
                     .iter()
                     .map(|buffer| buffer.text.len() - buffer.saved)
                     .sum::<usize>()
-                    >= TEXT_CHECKPOINT_BYTES
-                {
+                    >= TEXT_CHECKPOINT_BYTES;
+                if checkpointed {
                     self.record(Vec::new());
                 }
+                return had_observations || checkpointed;
             }
             EventKind::MessageCompleted { turn, item, text } => {
                 let Some(turn_id) = self.turn(&turn, &mut observations) else {
-                    return;
+                    return true;
                 };
                 let message_id = format!("{run}:{}", item.0);
                 // The final text is authoritative and replaces the streamed deltas.
@@ -5207,9 +5552,9 @@ impl Supervisor {
                 detail,
             } => {
                 let Some(turn_id) = self.turn(&turn, &mut observations) else {
-                    return;
+                    return true;
                 };
-                self.on_tool(
+                return self.on_tool(
                     &run,
                     Some(turn_id),
                     ChatOwner::Main,
@@ -5224,7 +5569,7 @@ impl Supervisor {
             EventKind::BackgroundTaskStarted(start) => self.task_started(start, &run),
             EventKind::BackgroundTaskUpdated(update) => self.task_updated(update, &run),
             EventKind::BackgroundTaskProgress(progress) => self.task_progress(progress),
-            EventKind::BackgroundTaskOutputDelta(delta) => self.task_output(delta),
+            EventKind::BackgroundTaskOutputDelta(delta) => return self.task_output(delta),
             EventKind::BackgroundTaskEnded(end) => self.task_ended(end),
             EventKind::BackgroundTasksSnapshot(snapshot) => self.task_snapshot(snapshot, &run),
             event @ (EventKind::SubAgentToolUpdated { .. }
@@ -5240,7 +5585,14 @@ impl Supervisor {
             | EventKind::SubAgentStarted(..)
             | EventKind::SubAgentUpdated { .. }
             | EventKind::SubAgentEnded { .. }) => {
-                self.on_sub_agent_event(event, &run, observations)
+                if matches!(event, EventKind::SubAgentEnded { .. }) {
+                    self.queue_probe_needed = true;
+                }
+                if matches!(event, EventKind::SubAgentDirectInput { .. }) {
+                    self.live_revisions.sub_agent_direct_input =
+                        self.live_revisions.sub_agent_direct_input.wrapping_add(1);
+                }
+                return self.on_sub_agent_event(event, &run, observations);
             }
             EventKind::InteractionRequested(request) => {
                 self.on_interaction(&run, generation, request, observations);
@@ -5249,6 +5601,7 @@ impl Supervisor {
                 request,
                 resolution,
             } => {
+                self.queue_probe_needed = true;
                 let interaction_id = format!("{run}:request:{}", request.0);
                 // The harness may confirm an answer before writing it returns: the
                 // answer being written is what was chosen.
@@ -5276,6 +5629,7 @@ impl Supervisor {
                 outcome,
                 submissions,
             } => {
+                self.queue_probe_needed = true;
                 let observed_at = Instant::now();
                 let evidence = match self.turn_evidence.take() {
                     Some((evidenced, evidence)) if evidenced == turn => evidence,
@@ -5283,7 +5637,7 @@ impl Supervisor {
                 };
                 let outcome = settle(outcome, &evidence);
                 let Some(turn_id) = self.turn(&turn, &mut observations) else {
-                    return;
+                    return true;
                 };
                 let is_active = self.active.as_ref().is_some_and(|a| a.turn_id == turn_id);
                 let receipt =
@@ -5461,6 +5815,7 @@ impl Supervisor {
                         at: now_millis(),
                         compacted_at: runtime.compacted_at,
                     });
+                    self.live_revisions.context = self.live_revisions.context.wrapping_add(1);
                 }
             }
             EventKind::RateLimitsUpdated(update) => {
@@ -5474,25 +5829,30 @@ impl Supervisor {
                     runtime.compacted_at = at;
                     if let Some(context) = &mut runtime.context {
                         context.compacted_at = at;
+                        self.live_revisions.context = self.live_revisions.context.wrapping_add(1);
                     }
                 }
             }
             EventKind::SettingsState(settings) => {
                 if let Some(runtime) = &mut self.runtime {
                     runtime.settings.report(settings);
+                    self.bump_settings_revision();
                 }
             }
             EventKind::CommandsListed(commands) => {
                 if let Some(runtime) = &mut self.runtime {
                     runtime.commands = commands;
+                    self.live_revisions.commands = self.live_revisions.commands.wrapping_add(1);
                 }
             }
             EventKind::Unknown { summary, .. } => self.harness_notice(summary),
         }
+        true
     }
 
     /// A tool item's latest state: recorded at once when it is new or finished, and with
-    /// the next checkpoint while it only reports progress.
+    /// the next checkpoint while it only reports progress. Returns `false` when purely
+    /// buffered without any immediate observation or shell window.
     #[allow(clippy::too_many_arguments)]
     fn on_tool(
         &mut self,
@@ -5505,7 +5865,7 @@ impl Supervisor {
         output: Option<String>,
         detail: Option<ProviderDetail>,
         mut observations: Vec<ChatObservation>,
-    ) {
+    ) -> bool {
         let tool_id = format!("{run}:{}", item.0);
         let state = tool_state(status);
         let input = detail.map(|d| d.payload().to_owned()).unwrap_or_default();
@@ -5539,8 +5899,16 @@ impl Supervisor {
             state,
             output,
         };
-        self.pending_tools.retain(|(id, _)| *id != tool_id);
         if first || state != ChatToolState::Running {
+            if self
+                .pending_tools
+                .last()
+                .is_some_and(|(id, _)| *id == tool_id)
+            {
+                self.pending_tools.pop();
+            } else {
+                self.pending_tools.retain(|(id, _)| *id != tool_id);
+            }
             observations.push(tool);
             if let Some(writes) = window {
                 observations.push(ChatObservation::ShellStep {
@@ -5549,6 +5917,7 @@ impl Supervisor {
                 });
             }
             self.record(observations);
+            true
         } else {
             // Progress of a running tool is saved with the next checkpoint; its window,
             // when this update opens one, goes now (the Step itself was saved when first seen).
@@ -5558,10 +5927,28 @@ impl Supervisor {
                     writes,
                 });
             }
-            self.record_if_any(observations);
-            self.pending_tools.push((tool_id, tool));
-            self.checkpoint_at
-                .get_or_insert(Instant::now() + TEXT_CHECKPOINT_INTERVAL);
+            if !observations.is_empty() {
+                self.pending_tools.retain(|(id, _)| *id != tool_id);
+                self.record(observations);
+                self.pending_tools.push((tool_id, tool));
+                self.checkpoint_at
+                    .get_or_insert(Instant::now() + TEXT_CHECKPOINT_INTERVAL);
+                true
+            } else {
+                if let Some((_, existing)) = self
+                    .pending_tools
+                    .last_mut()
+                    .filter(|(id, _)| *id == tool_id)
+                {
+                    *existing = tool;
+                } else {
+                    self.pending_tools.retain(|(id, _)| *id != tool_id);
+                    self.pending_tools.push((tool_id, tool));
+                }
+                self.checkpoint_at
+                    .get_or_insert(Instant::now() + TEXT_CHECKPOINT_INTERVAL);
+                false
+            }
         }
     }
 
@@ -5615,10 +6002,15 @@ impl Supervisor {
     // Timers and views
     // ------------------------------------------------------------------
 
-    fn on_timer(&mut self) {
+    /// Returns `false` when only the 100 ms text flush timer fired and live state
+    /// has already been published, letting `run` skip redundant `pump`/`publish` work.
+    fn on_timer(&mut self) -> bool {
         let now = Instant::now();
-        self.views.clear_expired_retry(now);
+        let mut needs_work = self.views.clear_expired_retry(now)
+            || self.queue_read_retry_at.is_some_and(|at| at <= now)
+            || self.sub_agents.wake_deadline().is_some_and(|at| at <= now);
         if let Some(opening) = self.opening.take_if(|opening| opening.deadline <= now) {
+            needs_work = true;
             if opening.start_claimed.swap(true, Ordering::SeqCst) {
                 // The adapter may still open a process. The opening worker owns its cleanup.
                 self.lifecycle.hold_pending_open_cleanup(&self.chat_id);
@@ -5640,33 +6032,43 @@ impl Supervisor {
             });
         }
         if self.links.retry_at().is_some_and(|at| at <= now) {
+            needs_work = true;
+            self.queue_probe_needed = true;
             self.retry_link_context();
         }
         if self.show_text_at.is_some_and(|at| at <= now) {
             self.show_text();
         }
         if self.checkpoint_at.is_some_and(|at| at <= now) {
+            needs_work = true;
             self.record(Vec::new());
         }
         if self.stale_tasks_due().is_some_and(|at| at <= now) {
+            needs_work = true;
             self.settle_stale_tasks(now);
         }
         if self.sub_agents.expire_grace(now) {
+            needs_work = true;
+            self.queue_probe_needed = true;
             // The main agent did not resume: the Chat is quiet.
             self.views.history_changed();
         }
         if self.stop_deadline.is_some_and(|at| at <= now) {
+            needs_work = true;
             self.stop_deadline = None;
             if self.stop.is_some() {
                 self.stop = Some(StopState::Unconfirmed);
             }
         }
         if self.unconfirmed_deadline.is_some_and(|at| at <= now) {
+            needs_work = true;
+            self.queue_probe_needed = true;
             self.unconfirmed_deadline = None;
             if let Some(attempt_id) = self.unconfirmed_start.take() {
                 self.delivery_unconfirmed(attempt_id);
             }
         }
+        needs_work || self.views.last_live().is_none()
     }
 
     /// Sends views the streamed text they have not seen, coalesced since the last call.
@@ -5826,21 +6228,184 @@ impl Supervisor {
         }
     }
 
+    fn bump_settings_revision(&mut self) {
+        self.live_revisions.settings = self.live_revisions.settings.wrapping_add(1);
+    }
+
+    fn bump_all_live_revisions(&mut self) {
+        self.live_revisions.settings = self.live_revisions.settings.wrapping_add(1);
+        self.live_revisions.commands = self.live_revisions.commands.wrapping_add(1);
+        self.live_revisions.context = self.live_revisions.context.wrapping_add(1);
+        self.live_revisions.sub_agent_direct_input =
+            self.live_revisions.sub_agent_direct_input.wrapping_add(1);
+    }
+
+    /// Zero-allocation pre-check against the last published `ChatLive` and cached revisions
+    /// for heavy fields (`settings`, `commands`, `context`, `sub_agent_direct_input`).
+    fn live_matches(&mut self) -> bool {
+        self.retired_cleanup = self.lifecycle.watch_retired_runtime_cleanup(&self.chat_id);
+        let can_retry_stop = self.retired_cleanup.is_some();
+        let Some(runtime) = &self.runtime else {
+            return false;
+        };
+        let Some((prev, prev_revs)) = self.views.last_live_with_revisions() else {
+            return false;
+        };
+        if prev_revs != self.live_revisions || !prev.running {
+            return false;
+        }
+        let sub_agent_starting = self.has_pending_sub_agent_start();
+        if prev.sub_agent_starting != sub_agent_starting {
+            return false;
+        }
+        let waking = self.sub_agents.grace_deadline().is_some()
+            || self.wake_waiting()
+            || self.sub_agents.sending_wake();
+        if prev.waking != waking {
+            return false;
+        }
+        let working = self.active.is_some()
+            || !self.sub_agents.is_empty()
+            || sub_agent_starting
+            || waking
+            || self.dispatching.is_some()
+            || self.opening.is_some()
+            || self.unconfirmed_start.is_some();
+        let activity = if !self.interactions.is_empty() {
+            Activity::WaitingForYou
+        } else if working {
+            Activity::Working
+        } else {
+            Activity::Idle
+        };
+        if prev.activity != activity
+            || prev.sub_agents != self.sub_agents.len()
+            || prev.background_tasks != self.background_tasks.len()
+            || prev.delivery_unconfirmed != self.unconfirmed_start.is_some()
+            || prev.saving != self.saving()
+            || prev.stop != self.stop
+            || prev.can_retry_stop != can_retry_stop
+        {
+            return false;
+        }
+        let opening = match (&self.opening, runtime) {
+            _ if !working => None,
+            (Some(opening), _) => Some(opening.origin),
+            (None, runtime) if runtime.turns.is_empty() => Some(runtime.origin),
+            _ => None,
+        };
+        if prev.opening != opening {
+            return false;
+        }
+        let steering = self.active.as_ref().and_then(|_| self.steering());
+        let steering_interrupts_tools = self.active.is_some()
+            && runtime
+                .capabilities
+                .steering
+                .behavior()
+                .is_some_and(|steering| steering.interrupts_tools);
+        let steering_images_refused = self.active.is_some() && self.images_refused(true);
+        if prev.steering != steering
+            || prev.steering_interrupts_tools != steering_interrupts_tools
+            || prev.steering_images_refused != steering_images_refused
+        {
+            return false;
+        }
+        if prev.sending.len() != self.direct.len()
+            || !prev
+                .sending
+                .iter()
+                .zip(self.direct.iter())
+                .all(|(id, (input, _))| id == &input.id)
+        {
+            return false;
+        }
+        if prev.prepared_queue_edits != self.prepared_queue_edits {
+            return false;
+        }
+        let mut live_interactions = self
+            .interactions
+            .iter()
+            .filter(|(_, live)| live.answering.is_none());
+        for existing in &prev.interactions {
+            let Some((id, live)) = live_interactions.next() else {
+                return false;
+            };
+            if existing.interaction_id != *id || existing.kind != live.kind {
+                return false;
+            }
+        }
+        if live_interactions.next().is_some() {
+            return false;
+        }
+        let report = self.journal.confirmation();
+        let shared_failure = report
+            .admission_failure
+            .as_deref()
+            .or(report.failure.as_deref());
+        let failure = self
+            .journal
+            .failure()
+            .map(String::as_str)
+            .or(shared_failure);
+        match failure {
+            Some(detail) => match (&prev.problem, &self.problem) {
+                (
+                    Some(ChatProblem::StorageFailed {
+                        detail: prev_detail,
+                    }),
+                    Some(ChatProblem::CleanupUnconfirmed { reason }),
+                ) => {
+                    const MIDDLE: &str = " Stopping the harness was not confirmed. Tools it started may still be running. ";
+                    prev_detail.len() == detail.len() + MIDDLE.len() + reason.len()
+                        && prev_detail.starts_with(detail)
+                        && prev_detail[detail.len()..].starts_with(MIDDLE)
+                        && prev_detail.ends_with(reason.as_str())
+                }
+                (
+                    Some(ChatProblem::StorageFailed {
+                        detail: prev_detail,
+                    }),
+                    _,
+                ) => prev_detail == detail,
+                _ => false,
+            },
+            None if self.unattended.is_none() && can_retry_stop => matches!(
+                &prev.problem,
+                Some(ChatProblem::CleanupUnconfirmed { reason })
+                    if *reason == HostError::PermissionRestartCleanupUnconfirmed.to_string()
+            ),
+            None => prev.problem == self.problem,
+        }
+    }
+
     /// Stop must be visible and reach the Harness even when a history read would wait.
     fn publish_takeover_stop(&mut self, state: StopState) {
         self.stop = Some(state);
         let live = self.live();
         self.board
             .report(&self.chat_id, self.number, Some(live.clone()));
-        self.views.publish_live(live);
+        self.views.publish_live(live, self.live_revisions);
     }
 
     /// Publishes history and changes to live state since the last call.
     fn publish(&mut self) {
-        // Reading the changes moves nothing live state is built from: built once.
-        let live = self.live();
-        self.board
-            .report(&self.chat_id, self.number, Some(live.clone()));
+        // Fast path: when nothing in `ChatLive` changed, skip building and deep-cloning it.
+        let updated_live = if self.live_matches() {
+            None
+        } else {
+            let live = self.live();
+            let revs = self.live_revisions;
+            let live_changed = self.views.last_live() != Some(&live);
+            if live_changed {
+                self.board
+                    .report(&self.chat_id, self.number, Some(live.clone()));
+                Some((live, revs))
+            } else {
+                self.views.sync_live_revisions(revs);
+                None
+            }
+        };
         let progress = JournalProgress::new(
             self.journal.accepted_position(),
             &self.journal.confirmation(),
@@ -5851,7 +6416,7 @@ impl Supervisor {
             done: &self.done,
         };
         self.views
-            .publish(live, progress, history, self.shutting_down, |id| {
+            .publish(updated_live, progress, history, self.shutting_down, |id| {
                 self.interactions.contains_key(id) || self.journal.resolution_pending(id)
             });
     }
@@ -5974,6 +6539,7 @@ mod tests {
                 attachments: Vec::new(),
                 change: None,
                 note: None,
+                admission: None,
                 reply,
             })
             .await
@@ -5992,7 +6558,10 @@ mod tests {
                 .save_chat_input(None, &chat.id, "Previously queued")
                 .unwrap();
             let (reply, old_resume) = oneshot::channel();
-            commands.send(Command::ResumeQueue(reply)).await.unwrap();
+            commands
+                .send(Command::ResumeQueue(None, reply))
+                .await
+                .unwrap();
             let (reply, old_send_now) = oneshot::channel();
             commands
                 .send(Command::SendQueuedNow {
@@ -6010,6 +6579,7 @@ mod tests {
                     attachments: Vec::new(),
                     change: None,
                     note: None,
+                    admission: None,
                     reply,
                 })
                 .await
@@ -6127,7 +6697,10 @@ mod tests {
             timeout(Duration::from_secs(5), async {
                 loop {
                     let (reply, fresh_resume) = oneshot::channel();
-                    commands.send(Command::ResumeQueue(reply)).await.unwrap();
+                    commands
+                        .send(Command::ResumeQueue(None, reply))
+                        .await
+                        .unwrap();
                     match fresh_resume.await.unwrap() {
                         Ok(()) => break,
                         Err(HostError::Working) => {
@@ -6545,7 +7118,7 @@ mod tests {
             open_workspace()
         });
 
-        let (resumed, ()) = tokio::join!(supervisor.resume_queue(), async {
+        let (resumed, ()) = tokio::join!(supervisor.resume_queue(None), async {
             let deadline = std::time::Instant::now() + Duration::from_secs(10);
             while matches!(waiting.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
                 assert!(
@@ -7793,7 +8366,7 @@ mod tests {
         supervisor.on_dispatched(DispatchOutcome::Written);
 
         supervisor.wait_for_save().await.unwrap();
-        supervisor.resume_queue().await.unwrap();
+        supervisor.resume_queue(None).await.unwrap();
         supervisor.pump().await;
         assert_eq!(supervisor.links.pending_text(), Some("new links"));
     }
@@ -7965,7 +8538,7 @@ mod tests {
             })
         ));
         assert!(matches!(
-            supervisor.resume_queue().await,
+            supervisor.resume_queue(None).await,
             Err(HostError::Harness(Problem {
                 kind: crate::ProblemKind::LoginRequired,
                 ..
@@ -8976,7 +9549,7 @@ mod tests {
         assert_eq!(live.activity, Activity::Idle);
         assert!(!live.waking);
 
-        supervisor.resume_queue().await.unwrap();
+        supervisor.resume_queue(None).await.unwrap();
         supervisor.pump().await;
         assert!(supervisor.dispatching.is_some());
         assert_eq!(supervisor.live().activity, Activity::Working);
@@ -9295,7 +9868,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn continue_after_limit_sends_prompt_preserving_full_access_and_marks_turn_origin() {
+    async fn continuing_an_interrupted_turn_sends_one_prompt_and_marks_its_origin() {
         let dir = tempfile::tempdir().unwrap();
         let workspace_path = dir.path().join("workspace.sqlite3");
         let mut workspace = Workspace::open(&workspace_path).unwrap();
@@ -9317,6 +9890,28 @@ mod tests {
                 &serde_json::json!({ "permission": "full" }).to_string(),
             )
             .unwrap();
+        workspace
+            .record_chat_observations(
+                &chat.id,
+                vec![
+                    ChatObservation::TurnStarted {
+                        turn_id: "quit-turn".to_owned(),
+                        native_turn_id: None,
+                        origin: None,
+                    },
+                    ChatObservation::TurnEnded {
+                        turn_id: "quit-turn".to_owned(),
+                        state: ChatTurnState::Interrupted,
+                        detail: None,
+                        ending: Some("stopped_by_ticketd:quit".to_owned()),
+                        problem: None,
+                        problem_resets_at: None,
+                    },
+                ],
+            )
+            .unwrap();
+        let interrupted = workspace.chat_latest_turn(&chat.id).unwrap().unwrap();
+        workspace.mark_chat_seen(&chat.id).unwrap();
         drop(workspace);
 
         let fake = FakeAdapter::claude();
@@ -9325,7 +9920,15 @@ mod tests {
             vec![Arc::new(fake.clone())],
         )
         .unwrap();
-        host.continue_after_limit(&chat.id).await.unwrap();
+        assert!(
+            host.continue_interrupted(&chat.id, "another-turn")
+                .await
+                .is_err()
+        );
+        host.continue_interrupted(&chat.id, &interrupted.id)
+            .await
+            .unwrap();
+        let _ = host.continue_interrupted(&chat.id, &interrupted.id).await;
         timeout(Duration::from_secs(5), fake.wait_for_submissions(1))
             .await
             .unwrap();

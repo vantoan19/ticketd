@@ -31,6 +31,11 @@ export const topicCopy = {
     when: "When agents break work into a Plan",
     before: "planning",
   },
+  today: {
+    label: "Today",
+    when: "When agents help you plan your day",
+    before: "working on Today",
+  },
   whiteboards: {
     label: "Whiteboards",
     when: "When agents read or change Whiteboards",

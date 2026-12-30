@@ -1,6 +1,6 @@
 //! Resolve credentials and sign in through the user's GitHub CLI.
 
-use std::{io, process::Stdio, time::Duration};
+use std::{io, process::Stdio, sync::OnceLock, time::Duration};
 
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, BufReader},
@@ -70,24 +70,81 @@ pub(crate) const NOT_INSTALLED: &str =
     "the GitHub CLI (gh) was not found. Install it to use GitHub";
 const TIMED_OUT: &str = "the GitHub CLI request timed out";
 
+struct Request {
+    args: Vec<String>,
+    auth: Authentication,
+    timeout: Duration,
+    reply: std::sync::mpsc::SyncSender<Result<Output, SourceError>>,
+}
+
+fn worker() -> Result<&'static tokio::sync::mpsc::UnboundedSender<Request>, SourceError> {
+    static WORKER: OnceLock<Result<tokio::sync::mpsc::UnboundedSender<Request>, String>> =
+        OnceLock::new();
+    WORKER
+        .get_or_init(|| {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Request>();
+            let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<Result<(), String>>(1);
+            std::thread::Builder::new()
+                .name("github-cli".into())
+                .spawn(move || {
+                    let runtime = match tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                    {
+                        Ok(runtime) => {
+                            let _ = ready_tx.send(Ok(()));
+                            runtime
+                        }
+                        Err(error) => {
+                            let _ = ready_tx.send(Err(error.to_string()));
+                            return;
+                        }
+                    };
+                    runtime.block_on(async move {
+                        while let Some(request) = rx.recv().await {
+                            tokio::spawn(async move {
+                                let arg_refs: Vec<&str> =
+                                    request.args.iter().map(String::as_str).collect();
+                                let outcome = run_with_timeout(
+                                    &PROGRAMS,
+                                    &arg_refs,
+                                    request.auth,
+                                    request.timeout,
+                                )
+                                .await;
+                                let _ = request.reply.send(outcome);
+                            });
+                        }
+                    });
+                })
+                .map_err(|error| error.to_string())?;
+            ready_rx
+                .recv()
+                .map_err(|_| "the GitHub CLI worker stopped unexpectedly".to_owned())??;
+            Ok(tx)
+        })
+        .as_ref()
+        .map_err(|detail| {
+            SourceError::Unavailable("could not run the GitHub CLI".into()).with_detail(detail)
+        })
+}
+
 fn run(args: &[&str], auth: Authentication, timeout: Duration) -> Result<Output, SourceError> {
-    // The adapter is synchronous, including when called by a Tokio worker.
-    std::thread::scope(|scope| {
-        std::thread::Builder::new()
-            .name("github-cli".into())
-            .spawn_scoped(scope, || {
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .map_err(process_error)?;
-                runtime.block_on(run_with_timeout(&PROGRAMS, args, auth, timeout))
-            })
-            .map_err(process_error)?
-            .join()
-            .map_err(|_| {
-                SourceError::Unavailable("the GitHub CLI worker stopped unexpectedly".into())
-            })?
-    })
+    // The connector is synchronous, including when called by a Tokio worker.
+    let (reply, rx) = std::sync::mpsc::sync_channel(1);
+    worker()?
+        .send(Request {
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+            auth,
+            timeout,
+            reply,
+        })
+        .map_err(|_| {
+            SourceError::Unavailable("the GitHub CLI worker stopped unexpectedly".into())
+        })?;
+    rx.recv().map_err(|_| {
+        SourceError::Unavailable("the GitHub CLI worker stopped unexpectedly".into())
+    })?
 }
 
 fn command(program: &str) -> Command {

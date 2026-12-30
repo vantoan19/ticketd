@@ -5,6 +5,7 @@ import {
   hiddenBy,
 } from "@/features/markdown/folding";
 import type { OutlineHeading } from "@/features/markdown/outline";
+import { useSteady } from "@/lib/steady";
 
 // Folds are kept per Document under their own key, not as a preference: a preference is one
 // value for the whole app, and a Workspace Document's folds are only this computer's reading state.
@@ -99,37 +100,45 @@ export function useSectionFolds(
     wholeFolds: Iterable<string>,
     introFolds: Iterable<string>,
   ) => [...wholeFolds, ...[...introFolds].map((id) => `${INTRO}${id}`)];
-  return {
-    folded,
-    introFolded,
-    toggle: (id) => {
-      const without = (set: ReadonlySet<string>) =>
-        [...set].filter((other) => other !== id);
-      if (folded.has(id)) change(entries(without(folded), introFolded));
-      else if (introFolded.has(id))
-        change(entries(folded, without(introFolded)));
-      else change(entries([...folded, id], introFolded));
-    },
-    foldAll: () =>
+  const toggle = useSteady((id: string) => {
+    const without = (set: ReadonlySet<string>) =>
+      [...set].filter((other) => other !== id);
+    if (folded.has(id)) change(entries(without(folded), introFolded));
+    else if (introFolded.has(id)) change(entries(folded, without(introFolded)));
+    else change(entries([...folded, id], introFolded));
+  });
+  const foldAll = useSteady(() =>
+    change(
+      entries(
+        new Set([...folded, ...targets]),
+        new Set([...introFolded, ...intros]),
+      ),
+    ),
+  );
+  const unfoldAll = useSteady(() => change([]));
+  const reveal = useSteady((id: string) => {
+    const hiding = new Set(hiddenBy(headings, id, folded));
+    if (hiding.size > 0)
       change(
         entries(
-          new Set([...folded, ...targets]),
-          new Set([...introFolded, ...intros]),
+          [...folded].filter((o) => !hiding.has(o)),
+          introFolded,
         ),
-      ),
-    unfoldAll: () => change([]),
-    reveal: (id) => {
-      const hiding = new Set(hiddenBy(headings, id, folded));
-      if (hiding.size > 0)
-        change(
-          entries(
-            [...folded].filter((o) => !hiding.has(o)),
-            introFolded,
-          ),
-        );
-    },
-    allFolded:
-      targets.every((id) => folded.has(id)) &&
-      intros.every((id) => introFolded.has(id)),
-  };
+      );
+  });
+  const allFolded =
+    targets.every((id) => folded.has(id)) &&
+    intros.every((id) => introFolded.has(id));
+  return useMemo(
+    () => ({
+      folded,
+      introFolded,
+      toggle,
+      foldAll,
+      unfoldAll,
+      reveal,
+      allFolded,
+    }),
+    [folded, introFolded, toggle, foldAll, unfoldAll, reveal, allFolded],
+  );
 }

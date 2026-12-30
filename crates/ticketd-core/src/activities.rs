@@ -58,18 +58,14 @@ pub(crate) fn create_details_document(
     agent: Option<&str>,
 ) -> Result<String, Error> {
     let id = Uuid::new_v4().to_string();
-    tx.execute(
-        "INSERT INTO entities (id, kind) VALUES (?1, 'document')",
-        [&id],
-    )?;
-    let created_at: String = tx.query_row(
-        &format!(
+    tx.prepare_cached("INSERT INTO entities (id, kind) VALUES (?1, 'document')")?
+        .execute([&id])?;
+    let created_at: String = tx
+        .prepare_cached(&format!(
             "INSERT INTO documents (id, body, {}) VALUES (?1, ?2, ?3) RETURNING created_at",
             owner.origin_column()
-        ),
-        params![id, body, update_id],
-        |row| row.get(0),
-    )?;
+        ))?
+        .query_row(params![id, body, update_id], |row| row.get(0))?;
     if owner == RecordOwner::Ticket {
         let origin = RecordOrigin::capture(tx, created_at, agent, Some("Activity"))?;
         provenance::save(tx, Kind::Document, &id, None, &origin, None)?;
@@ -81,9 +77,8 @@ pub(crate) fn create_details_document(
 /// An existing Document an update may link: it must exist and not be in Trash.
 pub(crate) fn linkable_document(tx: &Connection, id: &str) -> Result<(), Error> {
     let trashed: Option<bool> = tx
-        .query_row("SELECT trashed FROM documents WHERE id = ?1", [id], |r| {
-            r.get(0)
-        })
+        .prepare_cached("SELECT trashed FROM documents WHERE id = ?1")?
+        .query_row([id], |r| r.get(0))
         .optional()?;
     match trashed {
         None => Err(Error::DocumentNotFound(id.to_owned())),
@@ -115,7 +110,10 @@ fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Activity> {
 }
 pub(crate) fn get(conn: &Connection, ticket: &str, id: &str) -> Result<Activity, Error> {
     let origin = provenance::projection(Kind::Activity, "a.id", "a.ticket_id");
-    conn.query_row(&format!("SELECT id, ticket_id, brief, reported_at, updated_at, editing_agent, supporting_document_id, {origin} FROM activities a WHERE ticket_id = ?1 AND id = ?2"), params![ticket,id], row).optional()?.ok_or_else(|| Error::ActivityNotFound(id.to_owned()))
+    conn.prepare_cached(&format!("SELECT id, ticket_id, brief, reported_at, updated_at, editing_agent, supporting_document_id, {origin} FROM activities a WHERE ticket_id = ?1 AND id = ?2"))?
+        .query_row(params![ticket, id], row)
+        .optional()?
+        .ok_or_else(|| Error::ActivityNotFound(id.to_owned()))
 }
 /// True when a brief has no visible text: only whitespace, zero-width characters,
 /// or Markdown whitespace entities such as `&#x20;` and `&nbsp;`.
@@ -181,17 +179,28 @@ pub(crate) fn add_with_work_action(
     }
     let agent = crate::history::clean_agent(agent);
     let id = Uuid::new_v4().to_string();
-    let reported_at = conn.query_row(
-        "INSERT INTO activities (id, ticket_id, brief, editing_agent)
-         VALUES (?1, ?2, ?3, ?4) RETURNING reported_at",
-        params![id, ticket, brief, agent],
-        |row| row.get(0),
-    )?;
-    let mut origin = RecordOrigin::capture(conn, reported_at, agent, None)?;
+    let (reported_at, updated_at): (String, String) = conn
+        .prepare_cached(
+            "INSERT INTO activities (id, ticket_id, brief, editing_agent)
+             VALUES (?1, ?2, ?3, ?4) RETURNING reported_at, updated_at",
+        )?
+        .query_row(params![id, ticket, brief, agent], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+    let mut origin = RecordOrigin::capture(conn, reported_at.clone(), agent, None)?;
     origin.work_action = work_action;
     provenance::save(conn, Kind::Activity, &id, Some(ticket), &origin, None)?;
-    crate::document_links::index_activity(conn, &id, brief)?;
-    get(conn, ticket, &id)
+    crate::document_links::index_new_activity(conn, &id, ticket, brief)?;
+    Ok(Activity {
+        id,
+        ticket_id: ticket.to_owned(),
+        brief: brief.to_owned(),
+        reported_at,
+        updated_at,
+        editing_agent: agent.map(str::to_owned),
+        supporting_document_id: None,
+        origin: Some(origin),
+    })
 }
 pub(crate) fn edit(
     conn: &Connection,
@@ -218,7 +227,9 @@ pub(crate) fn edit(
     {
         return Ok((current, false));
     }
-    let changed = conn.execute("UPDATE activities SET brief = COALESCE(?1, brief), editing_agent = COALESCE(?2, editing_agent), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE ticket_id = ?3 AND id = ?4", params![patch.brief,editing_agent,ticket,id])?;
+    let changed = conn
+        .prepare_cached("UPDATE activities SET brief = COALESCE(?1, brief), editing_agent = COALESCE(?2, editing_agent), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE ticket_id = ?3 AND id = ?4")?
+        .execute(params![patch.brief, editing_agent, ticket, id])?;
     if changed == 0 {
         return Err(Error::ActivityNotFound(id.to_owned()));
     }
@@ -227,10 +238,10 @@ pub(crate) fn edit(
     Ok((activity, brief_changed))
 }
 pub(crate) fn delete(conn: &Connection, ticket: &str, id: &str) -> Result<(), Error> {
-    if conn.execute(
-        "DELETE FROM activities WHERE ticket_id = ?1 AND id = ?2",
-        params![ticket, id],
-    )? == 0
+    if conn
+        .prepare_cached("DELETE FROM activities WHERE ticket_id = ?1 AND id = ?2")?
+        .execute(params![ticket, id])?
+        == 0
     {
         return Err(Error::ActivityNotFound(id.to_owned()));
     }
@@ -243,7 +254,7 @@ pub(crate) fn read(
     offset: u32,
 ) -> Result<Vec<Activity>, Error> {
     let origin = provenance::projection(Kind::Activity, "a.id", "a.ticket_id");
-    let mut statement = conn.prepare(&format!("SELECT id, ticket_id, brief, reported_at, updated_at, editing_agent, supporting_document_id, {origin} FROM activities a WHERE ticket_id = ?1 ORDER BY number LIMIT ?2 OFFSET ?3"))?;
+    let mut statement = conn.prepare_cached(&format!("SELECT id, ticket_id, brief, reported_at, updated_at, editing_agent, supporting_document_id, {origin} FROM activities a WHERE ticket_id = ?1 ORDER BY number LIMIT ?2 OFFSET ?3"))?;
     Ok(statement
         .query_map(params![ticket, limit.clamp(1, 100), offset], row)?
         .collect::<Result<Vec<_>, _>>()?)
@@ -289,7 +300,7 @@ pub(crate) const PROGRESS_ELIGIBILITY: &str = "AND NOT EXISTS (SELECT 1 FROM rec
 
 pub(crate) fn latest(conn: &Connection, ticket: &str) -> Result<Option<LatestUpdate>, Error> {
     let origin = provenance::projection(Kind::Activity, "a.id", "a.ticket_id");
-    Ok(conn.query_row(&format!("SELECT id, brief, reported_at, updated_at, editing_agent, supporting_document_id, {origin} FROM activities a WHERE ticket_id = ?1 {PROGRESS_ELIGIBILITY} ORDER BY number DESC LIMIT 1"), [ticket], |row| {
+    Ok(conn.prepare_cached(&format!("SELECT id, brief, reported_at, updated_at, editing_agent, supporting_document_id, {origin} FROM activities a WHERE ticket_id = ?1 {PROGRESS_ELIGIBILITY} ORDER BY number DESC LIMIT 1"))?.query_row([ticket], |row| {
         Ok(LatestUpdate { activity_id: row.get(0)?, supporting_document_id: row.get(5)?, brief: UpdateBrief::of(&row.get::<_, String>(1)?), reported_at: row.get(2)?, updated_at: row.get(3)?, editing_agent: row.get(4)?, origin: provenance::projected(row, 6)? })
     }).optional()?)
 }
@@ -301,10 +312,29 @@ pub(crate) fn latest_review_report(
     let report = eligible_review_report(
         conn,
         "a.reported_at > COALESCE((
-             SELECT h.timestamp FROM visible_ticket_history h
-             WHERE h.ticket_id = ?1 AND h.kind = 'status' AND h.from_value <> h.to_value
-               AND h.from_value IN ('In review', 'Done', 'Canceled', 'Duplicate')
-             ORDER BY h.timestamp DESC, h.number DESC LIMIT 1
+             SELECT MAX(ts) FROM (
+                 SELECT (
+                     SELECT h.timestamp FROM ticket_history h
+                     WHERE h.ticket_id = ?1 AND h.kind = 'status' AND h.from_value <> h.to_value
+                       AND h.from_value IN ('In review', 'Done', 'Canceled', 'Duplicate')
+                       AND (h.sync_snapshot = 0 OR NOT EXISTS (
+                           SELECT 1 FROM record_origins o WHERE o.id = h.origin_id AND o.kind = 'status'
+                            AND o.ticket_id = h.ticket_id AND o.to_status = h.to_value
+                       ))
+                     ORDER BY h.timestamp DESC, h.number DESC LIMIT 1
+                 ) AS ts
+                 UNION ALL
+                 SELECT (
+                     SELECT o.created_at FROM record_origins o
+                     WHERE o.ticket_id = ?1 AND o.kind = 'status' AND o.from_status <> o.to_status
+                       AND o.from_status IN ('In review', 'Done', 'Canceled', 'Duplicate')
+                       AND NOT EXISTS (
+                           SELECT 1 FROM ticket_history h
+                           WHERE h.origin_id = o.id AND h.origin_id IS NOT NULL AND h.sync_snapshot = 0
+                       )
+                     ORDER BY o.created_at DESC, o.rowid ASC LIMIT 1
+                 ) AS ts
+             )
          ), '')",
         [ticket],
     )?;
@@ -326,14 +356,21 @@ pub(crate) fn inbox_review_report(
     };
     eligible_review_report(
         conn,
-        "((?2 = 0 AND ?3 = '[]') OR a.id IN (
+        "(?4 IS NULL OR COALESCE(a.editing_agent, (SELECT o.actor FROM record_origins o
+             WHERE o.kind = 'activity' AND o.record_id = a.id AND o.ticket_id = a.ticket_id)) = ?4)
+         AND ((?2 = 0 AND ?3 = '[]') OR a.id IN (
              SELECT json_extract(e.current, '$.id') FROM workspace_events e
              WHERE e.ticket_id = ?1 AND e.type = 'activity.created'
                AND e.id > ?2 AND e.actor != 'workspace_sync'
                AND NOT EXISTS (SELECT 1 FROM json_each(?3) undone
                    WHERE e.id BETWEEN json_extract(undone.value, '$[0]') AND json_extract(undone.value, '$[1]'))
          ))",
-        params![ticket, boundary, serde_json::to_string(&undone_intervals)?],
+        params![
+            ticket,
+            boundary,
+            serde_json::to_string(&undone_intervals)?,
+            crate::inbox::report_author(conn, ticket)?
+        ],
     )
 }
 
@@ -398,13 +435,17 @@ fn review_event_window(
     });
     if reset.is_none() {
         // A synced origin can supply history that has no local raw row.
-        let imported_reset: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM visible_ticket_history
-                WHERE ticket_id = ?1 AND kind = 'status' AND number < 0
-                  AND from_value IN ('In review', 'Done', 'Canceled', 'Duplicate'))",
-            [ticket],
-            |row| row.get(0),
-        )?;
+        let imported_reset: bool = conn
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM record_origins o
+                    WHERE o.ticket_id = ?1 AND o.kind = 'status'
+                      AND o.from_status IN ('In review', 'Done', 'Canceled', 'Duplicate')
+                      AND NOT EXISTS (
+                          SELECT 1 FROM ticket_history h
+                          WHERE h.origin_id = o.id AND h.origin_id IS NOT NULL AND h.sync_snapshot = 0
+                      ))",
+            )?
+            .query_row([ticket], |row| row.get(0))?;
         if imported_reset {
             return Ok(None);
         }
@@ -467,34 +508,45 @@ fn confirmed_review_undo(
 ) -> Result<bool, Error> {
     // The guarded inverse of Move to Done and the dedicated Undo Send back both
     // save receipts. A bare transition back into review starts another cycle.
+    // Pre-filter on the small `request` column via `instr` before touching the large
+    // `outcome` JSON payload.
     Ok(conn.prepare_cached(
         "SELECT EXISTS (
             SELECT 1 FROM request_outcomes undo
-            WHERE json_extract(undo.outcome, '$.value.id') = ?1
-              AND json_extract(undo.outcome, '$.value.status_history_number') = ?4
-              AND (
-                (json_extract(undo.request, '$.operation') = 'undo_send_back' AND EXISTS (
-                    SELECT 1 FROM request_outcomes sent
-                    WHERE sent.id = json_extract(undo.request, '$.send_request_id')
-                      AND json_extract(sent.request, '$.expected_status_history_number') = ?2
-                      AND json_extract(sent.outcome, '$.value.status_history_number') = ?3
-                      AND json_extract(sent.outcome, '$.value.ticket.id') = ?1
-                )) OR (
-                    json_extract(undo.request, '$.operation') = 'change_ticket'
+            WHERE (
+                (instr(undo.request, 'undo_send_back') > 0
+                    AND json_extract(undo.request, '$.operation') = 'undo_send_back'
+                    AND json_extract(undo.outcome, '$.value.id') = ?1
+                    AND json_extract(undo.outcome, '$.value.status_history_number') = ?4
+                    AND EXISTS (
+                        SELECT 1 FROM request_outcomes sent
+                        WHERE sent.id = json_extract(undo.request, '$.send_request_id')
+                          AND json_extract(sent.request, '$.expected_status_history_number') = ?2
+                          AND json_extract(sent.outcome, '$.value.status_history_number') = ?3
+                          AND json_extract(sent.outcome, '$.value.ticket.id') = ?1
+                    ))
+                OR (instr(undo.request, 'change_ticket') > 0
+                    AND instr(undo.request, 'In review') > 0
+                    AND instr(undo.request, 'Done') > 0
+                    AND json_extract(undo.request, '$.operation') = 'change_ticket'
                     AND json_extract(undo.request, '$.patch.status') = 'In review'
                     AND json_extract(undo.request, '$.patch.expected_status') = 'Done'
                     AND json_extract(undo.request, '$.patch.expected_status_history_number') = ?3
+                    AND json_extract(undo.outcome, '$.value.id') = ?1
+                    AND json_extract(undo.outcome, '$.value.status_history_number') = ?4
                     AND EXISTS (
                         SELECT 1 FROM request_outcomes done
-                        WHERE json_extract(done.outcome, '$.value.id') = ?1
-                          AND json_extract(done.outcome, '$.value.status_history_number') = ?3
+                        WHERE instr(done.request, 'change_ticket') > 0
+                          AND instr(done.request, 'Done') > 0
+                          AND instr(done.request, 'In review') > 0
                           AND json_extract(done.request, '$.operation') = 'change_ticket'
                           AND json_extract(done.request, '$.patch.status') = 'Done'
                           AND json_extract(done.request, '$.patch.expected_status') = 'In review'
                           AND json_extract(done.request, '$.patch.expected_status_history_number') = ?2
-                    )
-                )
-              )
+                          AND json_extract(done.outcome, '$.value.id') = ?1
+                          AND json_extract(done.outcome, '$.value.status_history_number') = ?3
+                    ))
+            )
         )",
     )?.query_row(params![ticket, original, decision, restored], |row| row.get(0))?)
 }
@@ -507,8 +559,8 @@ fn eligible_review_report(
     // A work start or partial progress should not hide a finished or ordinary report.
     let origin = provenance::projection(Kind::Activity, "a.id", "a.ticket_id");
     Ok(conn
-        .query_row(
-            &format!("SELECT a.id, a.brief, a.reported_at, a.updated_at, a.editing_agent, a.supporting_document_id, {origin}
+        .prepare_cached(&format!(
+            "SELECT a.id, a.brief, a.reported_at, a.updated_at, a.editing_agent, a.supporting_document_id, {origin}
              FROM activities a
              WHERE a.ticket_id = ?1 AND {within_cycle}
                AND NOT EXISTS (
@@ -516,20 +568,19 @@ fn eligible_review_report(
                    WHERE o.kind = 'activity' AND o.record_id = a.id AND o.ticket_id = a.ticket_id
                      AND o.work_action IN ('start', 'progress')
                )
-             ORDER BY a.reported_at DESC, a.id DESC LIMIT 1"),
-            parameters,
-            |row| {
-                Ok(LatestUpdate {
-                    activity_id: row.get(0)?,
-                    brief: UpdateBrief::of(&row.get::<_, String>(1)?),
-                    reported_at: row.get(2)?,
-                    updated_at: row.get(3)?,
-                    editing_agent: row.get(4)?,
-                    supporting_document_id: row.get(5)?,
-                    origin: provenance::projected(row, 6)?,
-                })
-            },
-        )
+             ORDER BY a.reported_at DESC, a.id DESC LIMIT 1"
+        ))?
+        .query_row(parameters, |row| {
+            Ok(LatestUpdate {
+                activity_id: row.get(0)?,
+                brief: UpdateBrief::of(&row.get::<_, String>(1)?),
+                reported_at: row.get(2)?,
+                updated_at: row.get(3)?,
+                editing_agent: row.get(4)?,
+                supporting_document_id: row.get(5)?,
+                origin: provenance::projected(row, 6)?,
+            })
+        })
         .optional()?)
 }
 
@@ -599,7 +650,7 @@ pub(crate) fn newest(
     offset: u32,
 ) -> Result<Vec<ActivityFeedEntry>, Error> {
     let origin = provenance::projection(Kind::Activity, "a.id", "a.ticket_id");
-    let mut statement = conn.prepare(&format!("SELECT id, ticket_id, brief, reported_at, updated_at, editing_agent, supporting_document_id, {origin} FROM activities a WHERE ticket_id = ?1 ORDER BY reported_at DESC, number DESC LIMIT ?2 OFFSET ?3"))?;
+    let mut statement = conn.prepare_cached(&format!("SELECT id, ticket_id, brief, reported_at, updated_at, editing_agent, supporting_document_id, {origin} FROM activities a WHERE ticket_id = ?1 ORDER BY reported_at DESC, number DESC LIMIT ?2 OFFSET ?3"))?;
     Ok(statement
         .query_map(params![ticket, limit.clamp(1, 100), offset], row)?
         .map(|activity| activity.map(|activity| ActivityFeedEntry::Authored { activity }))
@@ -607,11 +658,9 @@ pub(crate) fn newest(
 }
 
 pub(crate) fn count(conn: &Connection, ticket: &str) -> Result<u32, Error> {
-    Ok(conn.query_row(
-        "SELECT COUNT(*) FROM activities WHERE ticket_id = ?1",
-        [ticket],
-        |row| row.get(0),
-    )?)
+    Ok(conn
+        .prepare_cached("SELECT COUNT(*) FROM activities WHERE ticket_id = ?1")?
+        .query_row([ticket], |row| row.get(0))?)
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -630,58 +679,117 @@ pub(crate) fn feed(
     offset: u32,
 ) -> Result<Vec<ActivityFeedEntry>, Error> {
     let activity_origin = provenance::projection(Kind::Activity, "a.id", "a.ticket_id");
-    let status_origin = provenance::projection(Kind::Status, "h.origin_id", "h.ticket_id");
-    let field = crate::fields::history_sql("h");
-    let mut statement = conn.prepare(&format!(
-        "SELECT * FROM (
-            SELECT 1 AS kind, number AS seq, id, brief, reported_at, updated_at,
-                   editing_agent, NULL, NULL, supporting_document_id, {activity_origin}, NULL, NULL, NULL, NULL, NULL
-              FROM activities a WHERE ticket_id=?1
+    let status_origin = provenance::projection(Kind::Status, "page.origin_id", "?1");
+    let field = crate::fields::history_sql("page");
+    let mut statement = conn.prepare_cached(&format!(
+        "WITH page AS MATERIALIZED (
+            SELECT * FROM (
+                SELECT 1 AS is_activity, a.number AS seq, NULL AS kind, a.reported_at,
+                       NULL AS editing_agent, NULL AS from_value, NULL AS to_value,
+                       NULL AS origin_id, NULL AS from_status_id, NULL AS to_status_id
+                  FROM activities a
+                 WHERE a.ticket_id = ?1
+                 ORDER BY a.reported_at DESC, a.number DESC
+                 LIMIT (?2 + ?3)
+            )
             UNION ALL
-            SELECT 0, number, kind, NULL, timestamp, NULL, editing_agent,
-                   from_value, to_value, NULL, {status_origin},
-                   (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id),
-                   (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id),
-                   (SELECT name FROM automation_agents a WHERE h.kind = 'assigned_agent' AND a.id = h.from_value),
-                   (SELECT name FROM automation_agents a WHERE h.kind = 'assigned_agent' AND a.id = h.to_value),
-                   {field}
-              FROM visible_ticket_history h WHERE ticket_id=?1
-         ) ORDER BY reported_at DESC, kind DESC, seq DESC LIMIT ?2 OFFSET ?3"
+            SELECT * FROM (
+                SELECT 0 AS is_activity, h.number AS seq, h.kind, h.timestamp AS reported_at,
+                       h.editing_agent, h.from_value, h.to_value,
+                       CASE WHEN h.sync_snapshot = 0 THEN h.origin_id END AS origin_id,
+                       h.from_status_id, h.to_status_id
+                  FROM ticket_history h
+                 WHERE h.ticket_id = ?1
+                   AND (h.sync_snapshot = 0 OR NOT EXISTS (
+                       SELECT 1 FROM record_origins o WHERE o.id = h.origin_id AND o.kind = 'status'
+                        AND o.ticket_id = h.ticket_id AND o.to_status = h.to_value
+                   ))
+                 ORDER BY h.timestamp DESC, h.number DESC
+                 LIMIT (?2 + ?3)
+            )
+            UNION ALL
+            SELECT * FROM (
+                SELECT 0 AS is_activity, -o.rowid AS seq, 'status' AS kind, o.created_at AS reported_at,
+                       NULL AS editing_agent, o.from_status AS from_value, o.to_status AS to_value,
+                       o.id AS origin_id, o.from_status_id, o.to_status_id
+                  FROM record_origins o
+                 WHERE o.ticket_id = ?1 AND o.kind = 'status'
+                   AND NOT EXISTS (
+                       SELECT 1 FROM ticket_history h
+                        WHERE h.origin_id = o.id AND h.origin_id IS NOT NULL AND h.sync_snapshot = 0
+                   )
+                 ORDER BY o.created_at DESC, o.rowid ASC
+                 LIMIT (?2 + ?3)
+            )
+            ORDER BY reported_at DESC, is_activity DESC, seq DESC
+            LIMIT ?2 OFFSET ?3
+        )
+        SELECT page.is_activity,
+               page.seq,
+               CASE WHEN page.is_activity = 1 THEN a.id ELSE page.kind END,
+               a.brief,
+               page.reported_at,
+               a.updated_at,
+               CASE WHEN page.is_activity = 1 THEN a.editing_agent ELSE page.editing_agent END,
+               page.from_value,
+               page.to_value,
+               a.supporting_document_id,
+               CASE WHEN page.is_activity = 1 THEN {activity_origin}
+                    WHEN page.origin_id IS NOT NULL THEN {status_origin} END,
+               CASE WHEN page.is_activity = 0 AND page.from_status_id IS NOT NULL THEN
+                   (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = page.from_status_id)
+               END,
+               CASE WHEN page.is_activity = 0 AND page.to_status_id IS NOT NULL THEN
+                   (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = page.to_status_id)
+               END,
+               CASE WHEN page.is_activity = 0 AND page.kind = 'assigned_agent' THEN
+                   (SELECT name FROM automation_agents ag WHERE ag.id = page.from_value)
+               END,
+               CASE WHEN page.is_activity = 0 AND page.kind = 'assigned_agent' THEN
+                   (SELECT name FROM automation_agents ag WHERE ag.id = page.to_value)
+               END,
+               CASE WHEN page.is_activity = 0 THEN {field} END
+          FROM page
+          LEFT JOIN activities a ON page.is_activity = 1 AND a.number = page.seq
+         ORDER BY page.reported_at DESC, page.is_activity DESC, page.seq DESC"
     ))?;
     Ok(statement
-        .query_map(params![ticket, limit.clamp(1, 100), offset], |row| {
-            if row.get::<_, i64>(0)? == 1 {
-                Ok(ActivityFeedEntry::Authored {
-                    activity: Activity {
-                        id: row.get(2)?,
-                        ticket_id: ticket.to_owned(),
-                        brief: row.get(3)?,
-                        reported_at: row.get(4)?,
-                        updated_at: row.get(5)?,
-                        editing_agent: row.get(6)?,
-                        supporting_document_id: row.get(9)?,
-                        origin: provenance::projected(row, 10)?,
-                    },
-                })
-            } else {
-                Ok(ActivityFeedEntry::Automatic {
-                    id: row.get(1)?,
-                    event: crate::HistoryEntry {
-                        kind: row.get(2)?,
-                        from_value: row.get(7)?,
-                        to_value: row.get(8)?,
-                        timestamp: row.get(4)?,
-                        origin: provenance::projected(row, 10)?,
-                        editing_agent: row.get(6)?,
-                        from_project_status: row.get(11)?,
-                        to_project_status: row.get(12)?,
-                        from_agent: row.get(13)?,
-                        to_agent: row.get(14)?,
-                        field: row.get(15)?,
-                    },
-                })
-            }
-        })?
+        .query_map(
+            params![ticket, i64::from(limit.clamp(1, 100)), i64::from(offset)],
+            |row| {
+                if row.get::<_, i64>(0)? == 1 {
+                    Ok(ActivityFeedEntry::Authored {
+                        activity: Activity {
+                            id: row.get(2)?,
+                            ticket_id: ticket.to_owned(),
+                            brief: row.get(3)?,
+                            reported_at: row.get(4)?,
+                            updated_at: row.get(5)?,
+                            editing_agent: row.get(6)?,
+                            supporting_document_id: row.get(9)?,
+                            origin: provenance::projected(row, 10)?,
+                        },
+                    })
+                } else {
+                    Ok(ActivityFeedEntry::Automatic {
+                        id: row.get(1)?,
+                        event: crate::HistoryEntry {
+                            kind: row.get(2)?,
+                            from_value: row.get(7)?,
+                            to_value: row.get(8)?,
+                            timestamp: row.get(4)?,
+                            origin: provenance::projected(row, 10)?,
+                            editing_agent: row.get(6)?,
+                            from_project_status: row.get(11)?,
+                            to_project_status: row.get(12)?,
+                            from_agent: row.get(13)?,
+                            to_agent: row.get(14)?,
+                            field: row.get(15)?,
+                        },
+                    })
+                }
+            },
+        )?
         .collect::<Result<Vec<_>, _>>()?)
 }
 
@@ -699,16 +807,15 @@ pub struct AgentUpdate {
 /// agent's write differs from a person's. It stops at the first match.
 pub(crate) fn first_by_agent(conn: &Connection) -> Result<Option<AgentUpdate>, Error> {
     Ok(conn
-        .query_row(
+        .prepare_cached(
             "SELECT t.reference, a.editing_agent, a.reported_at FROM activities a JOIN tickets t ON t.id = a.ticket_id WHERE a.editing_agent IS NOT NULL AND a.editing_agent != '' ORDER BY a.number LIMIT 1",
-            [],
-            |row| {
-                Ok(AgentUpdate {
-                    reference: row.get(0)?,
-                    editing_agent: row.get(1)?,
-                    reported_at: row.get(2)?,
-                })
-            },
-        )
+        )?
+        .query_row([], |row| {
+            Ok(AgentUpdate {
+                reference: row.get(0)?,
+                editing_agent: row.get(1)?,
+                reported_at: row.get(2)?,
+            })
+        })
         .optional()?)
 }

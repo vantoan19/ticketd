@@ -9,9 +9,11 @@ import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 export function SidebarSettingsButton({
   current,
   onClick,
+  onPreload,
 }: {
   current: boolean;
   onClick: ComponentProps<typeof IconButton>["onClick"];
+  onPreload?: (() => void) | undefined;
 }) {
   useEffect(() => {
     void refreshDetailedLogging();
@@ -43,6 +45,8 @@ export function SidebarSettingsButton({
         aria-current={current ? "page" : undefined}
         aria-description={description || undefined}
         onClick={onClick}
+        onPointerEnter={onPreload}
+        onFocus={onPreload}
       >
         <DesktopIcon name="Settings" />
         {!!description && (

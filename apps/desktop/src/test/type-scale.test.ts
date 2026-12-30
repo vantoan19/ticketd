@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 // Guards the type scale in DESIGN.md section 3: 12 caption, 13 controls and details,
-// 14 rows and Chat text, 13 mono code, 15 Documents, 24 titles, 28 quiet page openings.
+// 14 rows, 15 Chat and Documents, 13 mono code, 24 titles, and 26 or 28 entry headings.
 
 const srcDir = join(__dirname, "..");
 
@@ -65,6 +65,10 @@ describe("type scale", () => {
       "--text-row-line: 20px",
       "--text-body: 14px",
       "--text-body-line: 23px",
+      "--text-conversation: 15px",
+      "--text-conversation-line: 22px",
+      "--text-entry: 26px",
+      "--text-entry-line: 34px",
       "--text-hero: 28px",
       "--text-hero-line: 36px",
       "--text-code: 13px",
