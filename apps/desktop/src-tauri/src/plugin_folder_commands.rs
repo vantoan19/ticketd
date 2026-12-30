@@ -127,10 +127,22 @@ pub(crate) fn register_approved(
             continue;
         }
         for entry in &plugin.folder.servers {
-            let view = crate::open_workspace()?.folder_connector_view(&plugin, entry)?;
-            if view.refresh_pending {
-                interrupted.push((plugin.clone(), entry.clone()));
-                continue;
+            match crate::open_workspace()
+                .and_then(|workspace| workspace.folder_connector_view(&plugin, entry))
+            {
+                Ok(view) if view.refresh_pending => {
+                    interrupted.push((plugin.clone(), entry.clone(), view.binding_revision));
+                    continue;
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        error_kind = error.kind().code(),
+                        plugin_id = %plugin.folder.name,
+                        "could not read an approved plugin connector"
+                    );
+                    continue;
+                }
             }
             if let Err(error) = register(
                 broker,
@@ -153,7 +165,7 @@ pub(crate) fn register_approved(
         let registry = registry.clone();
         tauri::async_runtime::spawn(async move {
             let operations = app.state::<PluginFolderOperations>();
-            for (plugin, entry) in interrupted {
+            for (plugin, entry, binding) in interrupted {
                 if let Err(error) = refresh_resumed_connector(
                     &registry,
                     &plugin,
@@ -161,6 +173,7 @@ pub(crate) fn register_approved(
                     &operations,
                     &broker,
                     changes_recovered,
+                    binding,
                 )
                 .await
                 {
@@ -389,15 +402,12 @@ async fn plugin_folder_approve(
             let updated = approved.clone();
             let server = entry.clone();
             let pending = blocking(move || {
-                Ok::<_, BridgeFailure>(
-                    crate::open_workspace()?
-                        .folder_connector_view(&updated, &server)?
-                        .refresh_pending,
-                )
+                let view = crate::open_workspace()?.folder_connector_view(&updated, &server)?;
+                Ok::<_, BridgeFailure>(view.binding_revision.filter(|_| view.refresh_pending))
             })
             .await?;
             match pending {
-                Ok(true) => {
+                Ok(Some(binding)) => {
                     if let Err(error) = refresh_resumed_connector(
                         &registry,
                         &approved,
@@ -405,6 +415,7 @@ async fn plugin_folder_approve(
                         &operations,
                         broker.inner(),
                         changes.0,
+                        Some(binding),
                     )
                     .await
                     {
@@ -416,7 +427,7 @@ async fn plugin_folder_approve(
                     }
                     continue;
                 }
-                Ok(false) => {}
+                Ok(None) => {}
                 Err(error) => {
                     tracing::warn!(
                         error_kind = error.code,
@@ -452,6 +463,7 @@ pub(crate) async fn refresh_resumed_connector(
     operations: &PluginFolderOperations,
     broker: &Arc<ReadBroker>,
     changes_recovered: bool,
+    expected: Option<Uuid>,
 ) -> Result<(), BridgeFailure> {
     let id = ConnectorId::from_plugin(&plugin.folder, &entry.name)
         .ok_or("The plugin connector is unavailable.")?;
@@ -463,6 +475,7 @@ pub(crate) async fn refresh_resumed_connector(
         )
     })
     .await??
+    .filter(|binding| expected.is_none_or(|expected| *binding == expected))
     .ok_or_else(|| BridgeFailure::rejected("The plugin connector sign-in changed."))?;
     let attempt = Uuid::new_v4();
     operations.refreshes.lock()?.insert(

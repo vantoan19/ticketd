@@ -1250,31 +1250,273 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_hosted_browser_read_retries_once_when_the_service_marks_sign_in() {
+        use crate::reads::{ReadAdmission, ReadBroker, ReadCaller};
+        use ticketd_core::{
+            ChatObservation, NewChat,
+            app_channel::AppReply,
+            connector_calls::ConnectorAction,
+            connector_setup::{BrowserClientAuth, BrowserGrant},
+        };
+
+        for refuse_retry in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let folder = root.path().join("fixture");
+            fs::create_dir(&folder).unwrap();
+            fs::write(
+                folder.join("plugin.json"),
+                json!({
+                    "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+                    "name": "browser-fixture"
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let resource = format!("https://{address}/mcp");
+            fs::write(
+                folder.join("mcp.json"),
+                json!({
+                    "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+                    "mcpServers": {"Docs": {"type": "streamable-http", "url": resource}}
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let db = root.path().join("workspace.sqlite3");
+            let mut workspace = Workspace::open(&db).unwrap();
+            let registry = ExtensionRegistry::new(root.path().join("extensions")).plugins();
+            let plugin = registry
+                .add(registry.prepare(&folder).unwrap(), &workspace)
+                .unwrap();
+            let chat = workspace
+                .create_chat(
+                    None,
+                    NewChat {
+                        title: None,
+                        harness: "codex".into(),
+                        execution_folder: root.path().display().to_string(),
+                        folder_managed: false,
+                        links: Vec::new(),
+                    },
+                )
+                .unwrap();
+            workspace
+                .record_chat_observations(
+                    &chat.id,
+                    vec![ChatObservation::TurnStarted {
+                        turn_id: "browser-fixture".into(),
+                        native_turn_id: None,
+                        origin: None,
+                    }],
+                )
+                .unwrap();
+            drop(workspace);
+            let session = WorkspaceSession::for_file_with_memory_keys(db).unwrap();
+            let entry = &plugin.folder.servers[0];
+            let mut adapter =
+                FolderRemote::new(registry.clone(), plugin.clone(), entry.clone(), Vec::new())
+                    .unwrap();
+            adapter.endpoint = Some(format!("http://{address}/mcp"));
+            let inventory = json!({
+                "name": "fixture_read",
+                "annotations": {"readOnlyHint": true},
+                "inputSchema": {"type": "object"}
+            });
+            let reviewed = adapter
+                .review_inventory(&[serde_json::from_value(inventory.clone()).unwrap()])
+                .unwrap();
+            session
+                .write(|workspace| {
+                    let pending = workspace.begin_folder_connector_sign_in(
+                        plugin.clone(),
+                        entry,
+                        BTreeMap::new(),
+                    )?;
+                    let checked = pending.check_browser(
+                        BrowserGrant {
+                            resource: resource.clone(),
+                            token_endpoint: format!("http://{address}/token"),
+                            revocation_endpoint: None,
+                            client_id: "browser-fixture-client".into(),
+                            client_secret: None,
+                            auth_method: BrowserClientAuth::None,
+                            access_token: "old-fixture-token".into(),
+                            refresh_token: Some("fixture-refresh-token".into()),
+                            expires_at: None,
+                        },
+                        reviewed.clone(),
+                    )?;
+                    workspace.complete_folder_connector_sign_in(checked, &registry)
+                })
+                .unwrap();
+            adapter.tools = reviewed;
+            let id = adapter.id().as_str().to_owned();
+            let broker_session = session.clone();
+            let broker = Arc::new(ReadBroker::new(
+                Arc::new(move || broker_session.workspace()),
+                Default::default(),
+            ));
+            broker.register_remote_connector(Arc::new(adapter), true);
+
+            let server = tokio::spawn(serve_browser_reads(listener, inventory, refuse_retry));
+            let command = ConnectorAction::Call {
+                connector: id,
+                tool: "fixture_read".into(),
+                input: Input::new(),
+                set: Vec::new(),
+                again: false,
+            }
+            .command()
+            .unwrap();
+            let reply = broker
+                .answers(
+                    ReadAdmission {
+                        caller: ReadCaller {
+                            chat_id: chat.id,
+                            participant_id: None,
+                            run_id: None,
+                            agent_id: None,
+                            advice_lead_chat_id: None,
+                        },
+                        change_approval: None,
+                        unattended_refusal: None,
+                        while_current: Arc::new(|effect| {
+                            effect();
+                            true
+                        }),
+                    },
+                    command,
+                )
+                .await;
+            let AppReply::Success { output } = reply else {
+                panic!("expected a connector outcome");
+            };
+            assert_eq!(
+                output["state"],
+                if refuse_retry { "not_made" } else { "made" }
+            );
+            assert_eq!(
+                session
+                    .read(|workspace| workspace.folder_connector_view(&plugin, entry))
+                    .unwrap()
+                    .status,
+                if refuse_retry {
+                    PluginConnectorStatus::SignInAgain
+                } else {
+                    PluginConnectorStatus::Connected
+                },
+            );
+            tokio::time::timeout(std::time::Duration::from_secs(5), server)
+                .await
+                .unwrap()
+                .unwrap();
+        }
+    }
+
+    async fn serve_browser_reads(listener: TcpListener, inventory: Value, refuse_retry: bool) {
+        let mut reads = 0;
+        let mut renewals = 0;
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let (headers, body) = fixture_request(&mut stream).await;
+            let (status, response) = if headers.starts_with("post /token ") {
+                renewals += 1;
+                assert_eq!((reads, renewals), (1, 1));
+                assert!(
+                    String::from_utf8_lossy(&body).contains("refresh_token=fixture-refresh-token")
+                );
+                (
+                    "200 OK",
+                    json!({
+                        "access_token": "new-fixture-token",
+                        "token_type": "Bearer",
+                        "expires_in": 600,
+                    })
+                    .to_string(),
+                )
+            } else if headers.starts_with("get ") {
+                ("405 Method Not Allowed", String::new())
+            } else {
+                let call: Value = serde_json::from_slice(&body).unwrap();
+                let result = match call["method"].as_str().unwrap() {
+                    "initialize" => Some(json!({
+                        "protocolVersion": "2025-11-25",
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "fixture", "version": "1"},
+                    })),
+                    "notifications/initialized" => None,
+                    "tools/list" => Some(json!({"tools": [inventory]})),
+                    "tools/call" => {
+                        reads += 1;
+                        assert_eq!(call["params"]["name"], "fixture_read");
+                        let expected = if reads == 1 {
+                            "old-fixture-token"
+                        } else {
+                            "new-fixture-token"
+                        };
+                        assert!(
+                            headers
+                                .lines()
+                                .any(|line| line == format!("authorization: bearer {expected}"))
+                        );
+                        Some(if reads == 1 || refuse_retry {
+                            json!({"isError": true, "content": [{"type": "text", "text": "[sign in] Credential refused."}]})
+                        } else {
+                            json!({"content": [{"type": "text", "text": "The requested item."}]})
+                        })
+                    }
+                    method => panic!("The connector attempted unexpected method {method}"),
+                };
+                result.map_or(("202 Accepted", String::new()), |result| {
+                    (
+                        "200 OK",
+                        json!({"jsonrpc": "2.0", "id": call["id"], "result": result}).to_string(),
+                    )
+                })
+            };
+            stream.write_all(format!(
+                "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{response}",
+                response.len()
+            ).as_bytes()).await.unwrap();
+            if reads == 2 {
+                assert_eq!(renewals, 1);
+                return;
+            }
+        }
+    }
+
+    async fn fixture_request(stream: &mut tokio::net::TcpStream) -> (String, Vec<u8>) {
+        let mut request = Vec::new();
+        loop {
+            let mut chunk = [0; 4096];
+            let read = stream.read(&mut chunk).await.unwrap();
+            assert_ne!(read, 0);
+            request.extend_from_slice(&chunk[..read]);
+            if let Some(offset) = request.windows(4).position(|window| window == b"\r\n\r\n") {
+                let headers = String::from_utf8_lossy(&request[..offset]).to_ascii_lowercase();
+                let len = headers
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length: "))
+                    .and_then(|len| len.parse::<usize>().ok())
+                    .unwrap_or(0);
+                let body = offset + 4;
+                if request.len() >= body + len {
+                    return (headers, request[body..body + len].to_vec());
+                }
+            }
+        }
+    }
+
     async fn serve_fixture(listener: TcpListener, sample: bool, bearer: bool) {
         let mut listed = false;
         let mut initialized = false;
         let mut samples = 0;
         while !listed || !initialized || (sample && samples < 2) {
             let (mut stream, _) = listener.accept().await.unwrap();
-            let mut request = Vec::new();
-            let (headers, body) = loop {
-                let mut chunk = [0; 4096];
-                let read = stream.read(&mut chunk).await.unwrap();
-                assert_ne!(read, 0);
-                request.extend_from_slice(&chunk[..read]);
-                if let Some(offset) = request.windows(4).position(|window| window == b"\r\n\r\n") {
-                    let headers = String::from_utf8_lossy(&request[..offset]).to_ascii_lowercase();
-                    let len = headers
-                        .lines()
-                        .find_map(|line| line.strip_prefix("content-length: "))
-                        .and_then(|len| len.parse::<usize>().ok())
-                        .unwrap_or(0);
-                    let body = offset + 4;
-                    if request.len() >= body + len {
-                        break (headers, &request[body..body + len]);
-                    }
-                }
-            };
+            let (headers, body) = fixture_request(&mut stream).await;
             assert!(headers.contains("x-product: fixture-product"));
             if bearer {
                 assert!(
@@ -1286,7 +1528,7 @@ mod tests {
             let (status, response) = if headers.starts_with("get ") {
                 ("405 Method Not Allowed", String::new())
             } else {
-                let call: Value = serde_json::from_slice(body).unwrap();
+                let call: Value = serde_json::from_slice(&body).unwrap();
                 let result = match call["method"].as_str().unwrap() {
                     "initialize" => Some(json!({
                         "protocolVersion": "2025-11-25",
