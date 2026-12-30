@@ -270,11 +270,7 @@ export function SplitTicketWorkspace({
       >
         <div style={{ display: "contents" }}>{listContent}</div>
       </ResizablePanel>
-      <ResizableHandle
-        overlay
-        primary
-        aria-label="Resize ticket list"
-      />
+      <ResizableHandle overlay primary aria-label="Resize ticket list" />
       <ResizablePanel
         id="detail"
         panelRef={detailPanelRef}

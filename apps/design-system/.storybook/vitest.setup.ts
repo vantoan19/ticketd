@@ -10,11 +10,16 @@ window.ResizeObserver ??= class {
 };
 Element.prototype.scrollIntoView ??= () => {};
 
-// Stories that render lazy-loaded views can settle dynamic imports or React
-// scheduler callbacks right as jsdom tears down; flush both while `window` exists.
+// Unmount stories first so settling lazy imports cannot mount nested lazy
+// children, then drain any in-flight dynamic imports and React scheduler tasks
+// before jsdom tears down `window`.
 afterEach(async () => {
+  cleanup();
   await vi.dynamicImportSettled();
   cleanup();
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
   await new Promise<void>((resolve) => {
     setImmediate(resolve);
   });
