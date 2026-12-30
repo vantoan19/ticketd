@@ -820,6 +820,16 @@ function AppContent() {
     key: number;
   } | null>(null);
   const sidebarFolded = useSidebarFolded();
+  const fullChats = shownView === "chats" && shownGraphOrigin === null;
+  const [chatSidebarFolded, setChatSidebarFolded] = useState<boolean>();
+  // The visit has its own layout and never needs to write the desktop preference.
+  if (fullChats !== (chatSidebarFolded !== undefined)) {
+    setChatSidebarFolded(fullChats ? true : undefined);
+  }
+  const toggleChatSidebar = useCallback(() => {
+    setChatSidebarFolded((folded) => !folded);
+  }, []);
+  const sidebarScroll = useRef(0);
   // The window opening, and a workspace switch, play the launch cascade; coming
   // back to the window does not.
   const workspaceRoot = useRef<HTMLDivElement>(null);
@@ -1549,6 +1559,7 @@ function AppContent() {
     clearOpened();
     bulk.reset();
     mainObjectTabs.registry.reset();
+    sidebarScroll.current = 0;
     nav.reset();
     await workspaceReplaced();
     // After the reads are dropped, so the launch does not animate the old
@@ -1564,8 +1575,22 @@ function AppContent() {
   };
   useReminderNotifications(openNotifiedTicket);
   const isMobile = useIsMobile();
-  const { resolvePaletteFocus, resolveSettingsFocus } =
-    useResponsiveNavigationFocus(isMobile, paletteReturn);
+  const restoreSidebarScroll = useCallback(
+    (body: HTMLDivElement | null) => {
+      if (body && !isMobile && !fullChats) {
+        body.scrollTop = sidebarScroll.current;
+      }
+    },
+    [fullChats, isMobile],
+  );
+  const rememberSidebarScroll = useCallback(
+    (position: number) => {
+      if (!isMobile && !fullChats) sidebarScroll.current = position;
+    },
+    [fullChats, isMobile],
+  );
+  const { resolvePaletteFocus, resolveSettingsFocus, resolveNavigationFocus } =
+    useResponsiveNavigationFocus(isMobile, paletteReturn, shownView);
   /**
    * The run a ticket, the Inbox or a notification asked to see, opened by the
    * Automations page.
@@ -1981,7 +2006,9 @@ function AppContent() {
                             onOpenPage={setSettingsSection}
                             needsPageRef={needsPageRef}
                           >
-                            <SidebarProvider open={!sidebarFolded}>
+                            <SidebarProvider
+                              open={!(chatSidebarFolded ?? sidebarFolded)}
+                            >
                               <StatusLineBoundary>
                                 <a
                                   className="skip-link"
@@ -2308,6 +2335,13 @@ function AppContent() {
                                     />
                                   ) : (
                                     <WorkspaceSidebar
+                                      chatSidebarFolded={chatSidebarFolded}
+                                      onToggleChatSidebar={toggleChatSidebar}
+                                      restoreScroll={restoreSidebarScroll}
+                                      rememberScroll={rememberSidebarScroll}
+                                      resolveReturnFocus={
+                                        resolveNavigationFocus
+                                      }
                                       onOpenPalette={openPaletteFrom}
                                       onPreloadView={preloadDestination}
                                       createDisabledReason={

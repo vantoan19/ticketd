@@ -65,6 +65,7 @@ import {
   openNewTicket,
   projectForRemote,
   renderBulk,
+  resizeViewport,
   setupAppTestLifecycle,
   sidebarNewTicket,
   viewportState,
@@ -2310,6 +2311,38 @@ test("the narrow navigation trigger sits in the view's header and gets focus bac
   });
   expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
   expect(document.activeElement).toBe(trigger);
+});
+
+test("choosing Chats in the navigation sheet focuses the new destination's navigation opener", async () => {
+  viewportState.narrowViewport = true;
+  bridge.invoke.mockImplementation(bridgeDefault);
+  localStorage.setItem(
+    "ticketd.preferences",
+    JSON.stringify({ sidebar: "open" }),
+  );
+  const user = userEvent.setup();
+  render(<App />);
+
+  const opener = await screen.findByRole("button", { name: "Open navigation" });
+  await user.click(opener);
+  const sheet = await screen.findByRole("dialog", { name: "Navigation" });
+  await user.keyboard("{Shift>}{Tab}{/Shift}");
+  expect(sheet.contains(document.activeElement)).toBe(true);
+  await user.click(within(sheet).getByRole("button", { name: "Chats" }));
+
+  await screen.findByRole("list", { name: "Chats" });
+  expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
+  const nextOpener = screen.getByRole("button", { name: "Open navigation" });
+  expect(nextOpener).not.toBe(opener);
+  await waitFor(() => expect(document.activeElement).toBe(nextOpener));
+
+  act(() => resizeViewport(false));
+  fireEvent.click(
+    within(
+      screen.getByRole("navigation", { name: "Workspace views" }),
+    ).getByRole("button", { name: "All tickets" }),
+  );
+  expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeTruthy();
 });
 
 test("narrow navigation keeps Sync status open for a backup and closes overlays in order", async () => {
