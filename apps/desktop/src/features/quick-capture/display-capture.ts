@@ -1,0 +1,123 @@
+/**
+ * Pictures and recordings of a screen or window, taken by the page itself. The
+ * web engine shows its own picker, so nothing is captured that the person did
+ * not choose there.
+ */
+
+export type DisplayRecording = {
+  stop: () => void;
+  /** Settles once recording has stopped, for whatever reason. */
+  finished: Promise<{ file: File; reachedLimit: boolean }>;
+};
+
+/** A recording is kept in memory until it is saved, so it never grows past this. */
+const MAX_RECORDING_BYTES = 100 * 1024 * 1024;
+const BITS_PER_SECOND = 2_500_000;
+/** Room for the seconds the encoder still writes before it stops. */
+const HEADROOM_BYTES = 1024 * 1024;
+/** MP4 plays everywhere ticketd runs; WebM is what older engines can write. */
+const RECORDING_TYPES = ["video/mp4;codecs=avc1", "video/mp4", "video/webm"];
+/** Lets the picker leave the screen before the picture is taken. */
+const PICKER_LEAVES_MS = 300;
+
+/** What the person picked, or null when they closed the picker. */
+async function pickDisplay(): Promise<MediaStream | null> {
+  try {
+    return await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: 30 },
+      audio: false,
+    });
+  } catch (reason) {
+    if (reason instanceof DOMException && reason.name === "NotAllowedError")
+      return null;
+    throw reason;
+  }
+}
+
+function release(stream: MediaStream) {
+  for (const track of stream.getTracks()) track.stop();
+}
+
+export async function takeDisplayPicture(): Promise<File | null> {
+  const stream = await pickDisplay();
+  if (!stream) return null;
+  try {
+    const video = document.createElement("video");
+    video.muted = true;
+    video.srcObject = stream;
+    await video.play();
+    await new Promise((done) => setTimeout(done, PICKER_LEAVES_MS));
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext("2d")?.drawImage(video, 0, 0);
+    const picture = await new Promise<Blob | null>((done) =>
+      canvas.toBlob(done, "image/png"),
+    );
+    if (!picture) throw new Error("The screen gave no picture.");
+    return new File([picture], `screenshot-${Date.now()}.png`, {
+      type: "image/png",
+    });
+  } finally {
+    release(stream);
+  }
+}
+
+export async function startDisplayRecording(
+  uploadLimit: number,
+): Promise<DisplayRecording | null> {
+  const stream = await pickDisplay();
+  if (!stream) return null;
+  try {
+    const mimeType = RECORDING_TYPES.find((type) =>
+      MediaRecorder.isTypeSupported(type),
+    );
+    const recorder = new MediaRecorder(stream, {
+      ...(mimeType && { mimeType }),
+      videoBitsPerSecond: BITS_PER_SECOND,
+    });
+    const limit = Math.min(uploadLimit, MAX_RECORDING_BYTES);
+    const most = Math.max(limit - HEADROOM_BYTES, limit / 2);
+    const parts: Blob[] = [];
+    let size = 0;
+    let reachedLimit = false;
+    const stop = () => {
+      if (recorder.state !== "inactive") recorder.stop();
+    };
+    const finished = new Promise<{ file: File; reachedLimit: boolean }>(
+      (done, fail) => {
+        recorder.ondataavailable = ({ data }) => {
+          parts.push(data);
+          size += data.size;
+          if (size >= most && recorder.state !== "inactive") {
+            reachedLimit = true;
+            stop();
+          }
+        };
+        recorder.onerror = () => {
+          release(stream);
+          fail(new Error("The screen recording stopped unexpectedly."));
+        };
+        recorder.onstop = () => {
+          release(stream);
+          if (!size) return fail(new Error("Nothing was recorded."));
+          const type = recorder.mimeType.split(";")[0] || "video/webm";
+          const extension = type === "video/mp4" ? "mp4" : "webm";
+          done({
+            file: new File(parts, `recording-${Date.now()}.${extension}`, {
+              type,
+            }),
+            reachedLimit,
+          });
+        };
+      },
+    );
+    // Closing the recorded window, or the engine's own Stop sharing, ends it too.
+    stream.getVideoTracks()[0]?.addEventListener("ended", stop);
+    recorder.start(1000);
+    return { stop, finished };
+  } catch (reason) {
+    release(stream);
+    throw reason;
+  }
+}

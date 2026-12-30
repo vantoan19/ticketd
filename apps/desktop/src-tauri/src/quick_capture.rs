@@ -26,6 +26,11 @@ const WINDOW_WIDTH: f64 = 580.0;
 const INITIAL_WINDOW_HEIGHT: f64 = 248.0;
 const MIN_WINDOW_HEIGHT: f64 = 200.0;
 const MAX_WINDOW_HEIGHT: f64 = 680.0;
+/// Room for the web engine's screen picker, which opens inside the window.
+const PICKER_WINDOW_HEIGHT: f64 = 560.0;
+/// The bar Quick Capture becomes while the screen is recorded.
+const RECORDING_BAR: tauri::LogicalSize<f64> = tauri::LogicalSize::new(264.0, 48.0);
+const RECORDING_BAR_TOP: f64 = 24.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -50,8 +55,23 @@ pub struct QuickCaptureContext {
     pub active_project_id: Option<String>,
     pub upload_limit: u64,
     pub interactive_capture_supported: bool,
+    /// The page can take a picture or a recording of a screen or window itself.
+    pub display_capture_supported: bool,
     pub platform: &'static str,
 }
+
+/// How far the page's own screen capture has come.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DisplayCaptureStage {
+    Idle,
+    /// The screen picker is open, or a picture is being taken.
+    Picking,
+    Recording,
+}
+
+/// Where the window was before it made room for the picker and became the recording bar.
+type WindowPlace = (PhysicalPosition<i32>, PhysicalSize<u32>);
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -116,6 +136,8 @@ pub struct QuickCaptureState {
     registered_shortcut: Mutex<Option<String>>,
     shortcut_status: Mutex<ShortcutStatus>,
     suppress_blur_hide: AtomicBool,
+    display_capture: Mutex<DisplayCaptureStage>,
+    place_before_capture: Mutex<Option<WindowPlace>>,
     open_seq: AtomicU64,
     pending_open: Mutex<Option<OpenModePayload>>,
 }
@@ -131,13 +153,27 @@ impl Default for QuickCaptureState {
                 error: None,
             }),
             suppress_blur_hide: AtomicBool::new(false),
+            display_capture: Mutex::new(DisplayCaptureStage::Idle),
+            place_before_capture: Mutex::new(None),
             open_seq: AtomicU64::new(0),
             pending_open: Mutex::new(None),
         }
     }
 }
 
-/// Formats Markdown image embeds cleanly and appends them after any typed body text.
+fn is_recording(filename: &str) -> bool {
+    std::path::Path::new(filename)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            ["mp4", "m4v", "mov", "webm", "ogv"]
+                .iter()
+                .any(|video| extension.eq_ignore_ascii_case(video))
+        })
+}
+
+/// Appends staged files after any typed body text: an image as an embed, a recording as
+/// a link on its own line, since only images show in place.
 pub fn compose_markdown_body(body: &str, embeds: &[(String, String)]) -> String {
     let trimmed = body.trim_end();
     if embeds.is_empty() {
@@ -150,7 +186,8 @@ pub fn compose_markdown_body(body: &str, embeds: &[(String, String)]) -> String 
                 .replace('[', "\\[")
                 .replace(']', "\\]")
                 .replace('\n', " ");
-            format!("![{alt}]({uri})")
+            let embed = if is_recording(filename) { "" } else { "!" };
+            format!("{embed}[{alt}]({uri})")
         })
         .collect();
     let gallery = lines.join("\n\n");
@@ -400,6 +437,12 @@ pub fn persist_capture(
     }
 }
 
+fn display_capture_stage(app: &AppHandle) -> DisplayCaptureStage {
+    app.try_state::<QuickCaptureState>()
+        .and_then(|state| state.display_capture.lock().ok().map(|stage| *stage))
+        .unwrap_or(DisplayCaptureStage::Idle)
+}
+
 fn ensure_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     if let Some(existing) = app.get_webview_window(QUICK_CAPTURE_WINDOW_LABEL) {
         return Ok(existing);
@@ -422,11 +465,10 @@ fn ensure_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     crate::with_main_browser_args(app, builder).build()
 }
 
-/// Centers Quick Capture on the display currently holding the pointer, falling
-/// back to the primary monitor when cursor coordinates are unavailable.
-fn center_on_active_monitor(app: &AppHandle, window: &WebviewWindow) {
-    let monitor = app
-        .cursor_position()
+/// The display currently holding the pointer, or the primary one when cursor
+/// coordinates are unavailable.
+fn active_monitor(app: &AppHandle) -> Option<tauri::Monitor> {
+    app.cursor_position()
         .ok()
         .and_then(|cursor| {
             app.available_monitors().ok().and_then(|monitors| {
@@ -440,9 +482,11 @@ fn center_on_active_monitor(app: &AppHandle, window: &WebviewWindow) {
                 })
             })
         })
-        .or_else(|| app.primary_monitor().ok().flatten());
+        .or_else(|| app.primary_monitor().ok().flatten())
+}
 
-    let Some(monitor) = monitor else {
+fn center_on_active_monitor(app: &AppHandle, window: &WebviewWindow) {
+    let Some(monitor) = active_monitor(app) else {
         let _ = window.center();
         return;
     };
@@ -457,6 +501,36 @@ fn center_on_active_monitor(app: &AppHandle, window: &WebviewWindow) {
     // Slightly above vertical center (Spotlight / Claude Desktop optical balance).
     let y = mon_pos.y + ((mon_size.height as i32 - win_size.height as i32) * 38 / 100);
     let _ = window.set_position(PhysicalPosition::new(x, y));
+}
+
+/// Leaves the window out of what is captured, and makes room for the picker in it.
+fn make_room_for_picker(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    state: &QuickCaptureState,
+) -> tauri::Result<()> {
+    window.set_content_protected(true)?;
+    let place = (window.outer_position()?, window.inner_size()?);
+    if let Ok(mut before) = state.place_before_capture.lock() {
+        *before = Some(place);
+    }
+    window.set_size(tauri::LogicalSize::new(WINDOW_WIDTH, PICKER_WINDOW_HEIGHT))?;
+    center_on_active_monitor(app, window);
+    Ok(())
+}
+
+/// Makes the window a small bar at the top of the display while it records.
+fn show_recording_bar(app: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> {
+    window.set_size(RECORDING_BAR)?;
+    if let Some(monitor) = active_monitor(app) {
+        let scale = monitor.scale_factor();
+        let left = (f64::from(monitor.size().width) - RECORDING_BAR.width * scale) / 2.0;
+        window.set_position(PhysicalPosition::new(
+            monitor.position().x + left as i32,
+            monitor.position().y + (RECORDING_BAR_TOP * scale) as i32,
+        ))?;
+    }
+    Ok(())
 }
 
 pub fn show_window(app: &AppHandle, mode: Option<CaptureKind>, start_screenshot: bool) {
@@ -509,8 +583,9 @@ pub fn set_blur_guard(app: &AppHandle, suppressed: bool) {
 }
 
 /// What a saved note's notification says under its title: the note's text.
-fn note_notification_body(body: &str) -> &str {
+fn note_notification_body(body: &str, only_recordings: bool) -> &str {
     match body.trim() {
+        "" if only_recordings => "Recording",
         "" => "Picture",
         text => text,
     }
@@ -518,12 +593,12 @@ fn note_notification_body(body: &str) -> &str {
 
 /// Says a note was saved. Shown from here, so a click can bring the note into
 /// view: the capture window is already hidden.
-fn notify_note_saved(app: &AppHandle, id: &str, body: &str) {
+fn notify_note_saved(app: &AppHandle, id: &str, body: &str, only_recordings: bool) {
     let shown = app
         .notification()
         .builder()
         .title("Saved to Scratchpad")
-        .body(note_notification_body(body))
+        .body(note_notification_body(body, only_recordings))
         .extra(NOTE_NOTIFICATION, id)
         .show();
     if let Err(error) = shown {
@@ -560,6 +635,15 @@ fn open_note_on_click(app: &AppHandle) {
 
 /// Handles a Quick Capture intent triggered from the tray icon, tray menu, or global shortcut.
 pub fn handle_intent(app: &AppHandle, intent: QuickCaptureIntent) {
+    // The window holds the picker or is the recording bar: leave it as it is, and take
+    // the keyboard to Share or Stop.
+    if display_capture_stage(app) != DisplayCaptureStage::Idle {
+        if let Some(window) = app.get_webview_window(QUICK_CAPTURE_WINDOW_LABEL) {
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+        return;
+    }
     match intent {
         QuickCaptureIntent::Toggle => {
             if let Some(window) = app.get_webview_window(QUICK_CAPTURE_WINDOW_LABEL)
@@ -671,7 +755,10 @@ pub fn on_run_event(app: &AppHandle, event: &RunEvent) {
             ..
         } if label == QUICK_CAPTURE_WINDOW_LABEL => {
             api.prevent_close();
-            hide_window(app);
+            // Hiding the recording bar would take away the only Stop.
+            if display_capture_stage(app) == DisplayCaptureStage::Idle {
+                hide_window(app);
+            }
         }
         RunEvent::WindowEvent {
             label,
@@ -725,6 +812,7 @@ pub fn quick_capture_context(
         active_project_id,
         upload_limit,
         interactive_capture_supported: cfg!(target_os = "macos"),
+        display_capture_supported: cfg!(windows),
         platform: std::env::consts::OS,
     })
 }
@@ -752,8 +840,55 @@ pub fn quick_capture_set_blur_guard(app: AppHandle, suppressed: bool) {
     set_blur_guard(&app, suppressed);
 }
 
+/// Prepares the window for the page's own screen capture: it stays open while another
+/// window has the focus, is left out of what is captured, has room for the picker, and is a
+/// small bar while recording. `Idle` puts it back.
+#[tauri::command]
+pub fn quick_capture_set_display_capture(
+    app: AppHandle,
+    state: State<'_, QuickCaptureState>,
+    stage: DisplayCaptureStage,
+) -> Result<(), BridgeFailure> {
+    let failed = |error: tauri::Error| {
+        tracing::warn!(%error, "could not prepare quick capture for screen capture");
+        BridgeFailure::plain("Couldn't prepare the Quick Capture window for screen capture")
+    };
+    let Some(window) = app.get_webview_window(QUICK_CAPTURE_WINDOW_LABEL) else {
+        return Ok(());
+    };
+    if let Ok(mut current) = state.display_capture.lock() {
+        *current = stage;
+    }
+    match stage {
+        DisplayCaptureStage::Picking => {
+            set_blur_guard(&app, true);
+            make_room_for_picker(&app, &window, &state).map_err(failed)
+        }
+        DisplayCaptureStage::Recording => show_recording_bar(&app, &window).map_err(failed),
+        DisplayCaptureStage::Idle => {
+            let before = state
+                .place_before_capture
+                .lock()
+                .ok()
+                .and_then(|mut place| place.take());
+            if let Some((position, size)) = before {
+                let _ = window.set_size(size);
+                let _ = window.set_position(position);
+            }
+            let _ = window.set_content_protected(false);
+            let _ = window.show();
+            let _ = window.set_focus();
+            set_blur_guard(&app, false);
+            Ok(())
+        }
+    }
+}
+
 #[tauri::command]
 pub fn quick_capture_resize(app: AppHandle, height: f64) {
+    if display_capture_stage(&app) != DisplayCaptureStage::Idle {
+        return;
+    }
     if let Some(window) = app.get_webview_window(QUICK_CAPTURE_WINDOW_LABEL) {
         let clamped = height.clamp(MIN_WINDOW_HEIGHT, MAX_WINDOW_HEIGHT);
         let _ = window.set_size(tauri::LogicalSize::new(WINDOW_WIDTH, clamped));
@@ -767,6 +902,7 @@ pub async fn quick_capture_submit(
 ) -> Result<QuickCaptureSubmitResult, BridgeFailure> {
     let open_after = input.open_after;
     let body_for_notification = input.body.clone();
+    let only_recordings = input.images.iter().all(|file| is_recording(&file.filename));
     let (mut result, queued) = crate::command_dispatch::blocking(move || {
         let decoded_images: Vec<(String, String, Vec<u8>)> = input
             .images
@@ -826,7 +962,7 @@ pub async fn quick_capture_submit(
         if open_after {
             open_note(&app, id.clone());
         } else {
-            notify_note_saved(&app, id, &body_for_notification);
+            notify_note_saved(&app, id, &body_for_notification, only_recordings);
             let _ = app.emit_to("main", NOTE_CAPTURED_EVENT, id);
         }
     } else if open_after {
@@ -878,6 +1014,24 @@ mod tests {
         assert_eq!(
             compose_markdown_body("   ", &embeds[..1]),
             "![screen \\[1\\].png](ticketd://attachment/ws/a1)"
+        );
+    }
+
+    #[test]
+    fn a_recording_is_a_link_on_its_own_line() {
+        let embeds = vec![
+            (
+                "shot.png".to_owned(),
+                "ticketd://attachment/ws/a1".to_owned(),
+            ),
+            (
+                "Recording.MP4".to_owned(),
+                "ticketd://attachment/ws/a2".to_owned(),
+            ),
+        ];
+        assert_eq!(
+            compose_markdown_body("Steps", &embeds),
+            "Steps\n\n![shot.png](ticketd://attachment/ws/a1)\n\n[Recording.MP4](ticketd://attachment/ws/a2)"
         );
     }
 
@@ -1007,9 +1161,13 @@ mod tests {
     }
 
     #[test]
-    fn a_note_notification_says_the_text_or_that_it_is_a_picture() {
-        assert_eq!(note_notification_body(" Ask Kozo Mill\n"), "Ask Kozo Mill");
-        assert_eq!(note_notification_body(""), "Picture");
+    fn a_note_notification_says_the_text_or_what_was_captured() {
+        assert_eq!(
+            note_notification_body(" Ask Kozo Mill\n", true),
+            "Ask Kozo Mill"
+        );
+        assert_eq!(note_notification_body("", false), "Picture");
+        assert_eq!(note_notification_body("", true), "Recording");
     }
 
     #[test]
@@ -1083,6 +1241,7 @@ command_family![
     quick_capture_shortcut_status,
     quick_capture_hide,
     quick_capture_set_blur_guard,
+    quick_capture_set_display_capture,
     quick_capture_resize,
     quick_capture_submit,
 ];

@@ -453,6 +453,7 @@ export type BridgeCommand =
   | "quick_capture_screen_permission"
   | "quick_capture_screenshot"
   | "quick_capture_set_blur_guard"
+  | "quick_capture_set_display_capture"
   | "quick_capture_settings"
   | "quick_capture_shortcut_status"
   | "quick_capture_submit"

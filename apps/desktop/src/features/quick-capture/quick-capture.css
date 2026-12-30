@@ -22,6 +22,34 @@ html.qc-window body {
   line-height: var(--text-ui-line);
 }
 
+/* The window makes room for the screen picker; the draft's surface fills it. */
+.qc-root[data-picking] {
+  min-height: 100vh;
+}
+
+/* The recording bar takes the whole window; the draft waits behind it. */
+.qc-root[data-recording] > :not(.qc-recording) {
+  display: none;
+}
+
+.qc-recording {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 100vh;
+  padding: 0 8px 0 16px;
+  user-select: none;
+}
+
+.qc-recording-time {
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.qc-recording .ui-button {
+  margin-left: auto;
+}
+
 .qc-root .ui-button,
 .qc-root .qc-tag-remove {
   gap: 8px;
@@ -417,6 +445,15 @@ html.qc-window body {
   height: 28px;
   padding: 0 8px;
   color: var(--icon-foreground);
+}
+
+/* Beside Screenshot and Record, Attach is its icon alone; the word stays its name. */
+.qc-footer-left[data-crowded] .ui-button:last-of-type span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .qc-footer-left .ui-button:hover {

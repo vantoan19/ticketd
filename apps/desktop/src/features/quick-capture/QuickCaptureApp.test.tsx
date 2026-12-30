@@ -31,6 +31,7 @@ function makeClient(
       activeProjectId: "proj-1",
       uploadLimit: 100 * 1024 * 1024,
       interactiveCaptureSupported: true,
+      displayCaptureSupported: false,
       platform: "macos",
     })),
     projects: vi.fn(async () => [
@@ -82,6 +83,8 @@ function makeClient(
       dataBase64: "iVBORw0KGgo=",
       byteSize: 2048,
     })),
+    captureDisplay: vi.fn(async () => null),
+    recordDisplay: vi.fn(async () => null),
     screenCapturePermission: vi.fn(async () => ({
       supported: true,
       status: "granted" as const,
@@ -104,7 +107,132 @@ function makeClient(
   };
 }
 
+/** Quick Capture on Windows, where the page captures the screen itself. */
+const onWindows: Partial<QuickCaptureClient> = {
+  context: vi.fn(async () => ({
+    activeProjectId: null,
+    uploadLimit: 100 * 1024 * 1024,
+    interactiveCaptureSupported: false,
+    displayCaptureSupported: true,
+    platform: "windows",
+  })),
+};
+
 describe("QuickCaptureApp", () => {
+  it("records the screen from a small bar and attaches the recording to the kept draft", async () => {
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, {
+        createObjectURL: () => "blob:recording",
+        revokeObjectURL: vi.fn(),
+      }),
+    );
+    const user = userEvent.setup();
+    let finish: (reachedLimit: boolean) => void = () => {};
+    const stop = vi.fn(() => finish(false));
+    const client = makeClient({
+      ...onWindows,
+      recordDisplay: vi.fn(async () => ({
+        stop,
+        finished: new Promise<{ file: File; reachedLimit: boolean }>((done) => {
+          finish = (reachedLimit) =>
+            done({
+              file: new File(["film"], "recording-1.mp4", {
+                type: "video/mp4",
+              }),
+              reachedLimit,
+            });
+        }),
+      })),
+    });
+    render(<QuickCaptureApp client={client} />);
+    await user.type(screen.getByRole("textbox", { name: "Note" }), "It jumps");
+    await user.click(await screen.findByRole("button", { name: "Record" }));
+
+    const stopButton = await screen.findByRole("button", { name: "Stop" });
+    fireEvent.keyDown(stopButton, { key: "Escape" });
+    expect(client.hide).not.toHaveBeenCalled();
+    await user.click(stopButton);
+    await screen.findByRole("button", { name: "Preview recording-1.mp4" });
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    await user.click(
+      screen.getByRole("button", { name: "Save to Scratchpad" }),
+    );
+
+    await waitFor(() => expect(client.submit).toHaveBeenCalled());
+    expect(vi.mocked(client.submit).mock.calls[0]![0]).toMatchObject({
+      body: "It jumps",
+      images: [{ filename: "recording-1.mp4", dataBase64: btoa("film") }],
+    });
+    await waitFor(() =>
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:recording"),
+    );
+  });
+
+  it.each([
+    ["attaches a recording that stopped at the limit", 100, "status"],
+    ["refuses a recording that passed the limit", 2, "alert"],
+  ])("%s and says one thing about it", async (_, uploadLimit, role) => {
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, {
+        createObjectURL: () => "blob:recording",
+        revokeObjectURL: vi.fn(),
+      }),
+    );
+    const user = userEvent.setup();
+    const client = makeClient({
+      context: vi.fn(async () => ({
+        activeProjectId: null,
+        uploadLimit,
+        interactiveCaptureSupported: false,
+        displayCaptureSupported: true,
+        platform: "windows",
+      })),
+      recordDisplay: vi.fn(async () => ({
+        stop: vi.fn(),
+        finished: Promise.resolve({
+          file: new File(["film"], "recording-1.mp4", { type: "video/mp4" }),
+          reachedLimit: true,
+        }),
+      })),
+    });
+    render(<QuickCaptureApp client={client} />);
+    await user.click(await screen.findByRole("button", { name: "Record" }));
+    expect((await screen.findByRole(role)).textContent).toContain("limit");
+    expect(
+      screen.queryByRole(role === "status" ? "alert" : "status"),
+    ).toBeNull();
+    expect(screen.queryAllByText("recording-1.mp4")).toHaveLength(
+      role === "status" ? 1 : 0,
+    );
+  });
+
+  it.each(["Screenshot", "Record"])(
+    "keeps the draft when no screen is chosen for %s",
+    async (action) => {
+      const user = userEvent.setup();
+      const client = makeClient(onWindows);
+      render(<QuickCaptureApp client={client} />);
+      const note = screen.getByRole<HTMLTextAreaElement>("textbox", {
+        name: "Note",
+      });
+      await user.type(note, "Keep me");
+      await user.click(await screen.findByRole("button", { name: action }));
+      expect((await screen.findByRole("status")).textContent).toContain(
+        "No screen or window was chosen",
+      );
+      expect(note.value).toBe("Keep me");
+      expect(client.captureScreenshot).not.toHaveBeenCalled();
+    },
+  );
+
+  it("offers Record only where the page can capture the screen", async () => {
+    render(<QuickCaptureApp client={makeClient()} />);
+    await screen.findByRole("button", { name: "Screenshot" });
+    expect(screen.queryByRole("button", { name: "Record" })).toBeNull();
+  });
+
   it("offers tags under # in a note and sends the chosen one", async () => {
     const user = userEvent.setup();
     const client = makeClient({
