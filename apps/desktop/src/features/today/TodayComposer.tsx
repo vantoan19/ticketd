@@ -271,7 +271,7 @@ export function TodayComposer({
         <div className="mt-5">
           {choosing && (
             <div className="mb-1 flex items-center justify-between">
-              <h3 className="text-base font-medium">
+              <h3 className="text-(length:--text-reading) leading-(--text-reading-line) font-medium">
                 {searchable ? "Tickets" : "Choose tickets"}
               </h3>
               <Button

@@ -118,7 +118,7 @@ export function TodayWorking({
 
   return (
     <section className="mt-8" aria-label="Agents at work">
-      <h3 className="mb-2 text-base font-medium">
+      <h3 className="mb-2 text-(length:--text-reading) leading-(--text-reading-line) font-medium">
         Working now{" "}
         <span className="ms-1 text-ui leading-(--text-ui-line) font-normal text-muted-foreground tabular-nums">
           {rows.length}

@@ -950,7 +950,7 @@ function TodayListContent({
             </span>
           </span>
           <div className="min-w-0">
-            <h2 className="text-xl font-medium tracking-tight text-balance sm:text-2xl">
+            <h2 className="text-(length:--text-ticket-title-compact) leading-(--text-ticket-title-compact-line) font-medium tracking-tight text-balance sm:text-2xl sm:leading-(--text-title-line)">
               {needsCount
                 ? needsCount === 1
                   ? "1 thing needs you"
@@ -1026,7 +1026,7 @@ function TodayListContent({
           </div>
         ))}
       {needsCount > 0 && (
-        <h3 className="mb-2 text-base font-medium">
+        <h3 className="mb-2 text-(length:--text-reading) leading-(--text-reading-line) font-medium">
           Your to-dos{" "}
           <span className="ms-1 text-ui leading-(--text-ui-line) font-normal text-muted-foreground tabular-nums">
             {open.length}
@@ -1088,7 +1088,7 @@ function TodayListContent({
             aria-expanded={doneOpen}
             onClick={() => setDoneOpen(!doneOpen)}
           >
-            <span className="text-base font-medium">
+            <span className="text-(length:--text-reading) leading-(--text-reading-line) font-medium">
               Done{" "}
               <span className="ms-1 text-ui font-normal text-muted-foreground tabular-nums">
                 {doneCount}
