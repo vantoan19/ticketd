@@ -2163,13 +2163,15 @@ html[data-window-bar] {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  /* The scrollbar uses the sidebar's right gutter, so the rows keep their width. */
-  margin-right: -9px;
+  /* Keep the scrollbar in its own lane even when a list starts overflowing. */
+  margin-right: -8px;
+  scrollbar-gutter: stable;
   scroll-padding-block: 6px;
-  --scrollbar-size: 9px;
+  --scrollbar-size: 8px;
 }
 /* Quiet like `.q-scroll`: no thumb until the sidebar is in use. */
 .sidebar-body::-webkit-scrollbar-thumb {
+  border-width: 2px;
   background: var(--scrollbar-thumb-idle) padding-box;
 }
 .sidebar-body:is(:hover, :focus-within)::-webkit-scrollbar-thumb {
@@ -2260,6 +2262,9 @@ html[data-window-bar] {
 .sidebar-jump {
   margin: 0 0 8px;
 }
+.sidebar:not([data-collapsed]) .sidebar-jump {
+  margin-right: 8px;
+}
 .sidebar .sidebar-jump button {
   height: 32px;
   background: var(--recessed);
@@ -2278,10 +2283,7 @@ html[data-window-bar] {
   padding-inline: 0;
   margin-inline-start: auto;
   color: var(--muted-foreground);
-  font-family: inherit;
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 500;
+  font: inherit;
 }
 /* What the rail drops fades with a slight blur: out first, in once the width
    has arrived. The elements stay in the row and the narrowing clips them. The
@@ -2406,6 +2408,7 @@ html[data-window-bar] {
 }
 .sidebar-nav {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0;
   margin-top: 0;
 }
@@ -2429,7 +2432,7 @@ html[data-window-bar] {
   text-align: left;
   color: var(--foreground);
   font-size: var(--text-sidebar);
-  font-weight: 400;
+  font-weight: 350;
   line-height: var(--text-sidebar-line);
   overflow: hidden;
   white-space: nowrap;
@@ -2462,8 +2465,6 @@ html[data-window-bar] {
   align-items: center;
   gap: 6px;
   margin-left: auto;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
 }
@@ -2505,6 +2506,9 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   flex-shrink: 0;
   width: 100cqi;
 }
+.sidebar:not([data-collapsed]) .sidebar-body > * {
+  width: calc(100cqi - 8px);
+}
 .sidebar-scroll {
   flex: none;
 }
@@ -2517,6 +2521,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   margin: 0 0 var(--sidebar-row-gap);
   padding: 0 2px 0 8px;
   font-size: var(--text-sidebar);
+  font-weight: 500;
   line-height: var(--text-sidebar-line);
 }
 /* Projects and Plans headings open their page: the nav row's hover and
@@ -2602,23 +2607,11 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   background: var(--background);
   border-radius: 0;
 }
-/* The row pitch never changes with height: short windows give up space between
-   groups first, then scroll. */
-@media (max-height: 859px) {
-  .sidebar-group {
-    padding-top: 12px;
-  }
-}
 /* Collapsed: a 48px icon column. Names stay on the buttons as tooltips and
    accessible names; counts give way to the unread dot at the icon's corner. */
 .sidebar[data-collapsed] {
   width: var(--workspace-navigation-rail-width);
   padding-inline: 9px;
-}
-/* The folded rail holds a few fixed destinations (Projects and Plans fold into
-   one menu each) and does not scroll; the window's minimum height fits it. */
-.sidebar[data-collapsed] [data-sidebar="content"] {
-  overflow: hidden;
 }
 .sidebar[data-collapsed] .brand {
   flex-direction: column;
@@ -2666,14 +2659,6 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   button[data-active="true"]
   [data-slot="status-dot"] {
   box-shadow: 0 0 0 2px var(--accent);
-}
-/* One line between groups: work views │ Projects │ Context │ Plans. */
-.sidebar[data-collapsed] .sidebar-group::before {
-  content: "";
-  display: block;
-  height: 1px;
-  margin: 0 4px 6px;
-  background: var(--border);
 }
 .sidebar[data-collapsed] .new-ticket-split {
   flex-direction: column;
