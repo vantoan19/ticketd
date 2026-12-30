@@ -17,7 +17,10 @@ use super::{Command, Supervisor, next_event, sleep_until_some};
 use crate::StopReason;
 use crate::TurnEnding;
 use crate::host::{CLOSE_TIMEOUT, ChatProblem, HostError, is_refusal};
-use crate::persistence::{Admission, Confirmation, DeferredObservationBudget, Persistence};
+use crate::persistence::{
+    BatchAdmission, Confirmation, DeferredObservationBudget, MAX_DRAIN_BATCH_BYTES,
+    MAX_DRAIN_BATCH_ENTRIES, Persistence,
+};
 use crate::unattended::ObservedEnd;
 
 const ADMISSION_RETRY: Duration = Duration::from_millis(125);
@@ -107,7 +110,7 @@ struct AdmittedObservation {
     position: u64,
 }
 
-type AdmissionResult = Result<Result<Admission, String>, JoinError>;
+type AdmissionResult = Result<Result<BatchAdmission, String>, JoinError>;
 
 pub(super) enum JournalEvent {
     Confirmed(Confirmation),
@@ -144,7 +147,7 @@ pub(super) struct Journal {
     // Batches waiting for the journal itself. Only the oldest can be admitted next.
     deferred: VecDeque<DeferredObservation>,
     admission_retry_at: Option<Instant>,
-    admission: Option<JoinHandle<Result<Admission, String>>>,
+    admission: Option<JoinHandle<Result<BatchAdmission, String>>>,
     admission_recheck: Option<JoinHandle<Result<(), String>>>,
     input_checkout: Option<JoinHandle<()>>,
     #[cfg(test)]
@@ -206,42 +209,57 @@ impl Journal {
         if self.admission.is_some() || self.admission_unconfirmed {
             return;
         }
-        let Some(head) = self.deferred.front() else {
+        if self.deferred.is_empty() {
             return;
-        };
+        }
         self.admission_retry_at = None;
-        let batch = head.batch.clone();
-        let encoded = head.encoded.clone();
+        let mut entries = Vec::with_capacity(self.deferred.len().min(MAX_DRAIN_BATCH_ENTRIES));
+        let mut total_bytes = 0usize;
+        for pending in &self.deferred {
+            let bytes = pending.encoded.len();
+            if entries.len() >= MAX_DRAIN_BATCH_ENTRIES
+                || (!entries.is_empty()
+                    && total_bytes.saturating_add(bytes) > MAX_DRAIN_BATCH_BYTES)
+            {
+                break;
+            }
+            total_bytes = total_bytes.saturating_add(bytes);
+            entries.push((pending.batch.clone(), pending.encoded.clone()));
+        }
         let persistence = persistence.clone();
         self.admission = Some(spawn_blocking(move || {
-            persistence.try_accept(generation, batch, Some(&encoded))
+            persistence.try_accept_many(generation, entries)
         }));
     }
 
     fn finish_admission(
         &mut self,
         result: AdmissionResult,
-    ) -> Result<Option<AdmittedObservation>, String> {
+    ) -> Result<Vec<AdmittedObservation>, String> {
         self.admission = None;
         match result {
-            Ok(Ok(Admission::Accepted(position))) => {
-                let Some(DeferredObservation { batch, ending, .. }) = self.deferred.pop_front()
-                else {
-                    return Ok(None);
-                };
+            Ok(Ok(BatchAdmission::Accepted(positions))) => {
+                let mut admitted = Vec::with_capacity(positions.len());
+                for position in positions {
+                    let Some(DeferredObservation { batch, ending, .. }) = self.deferred.pop_front()
+                    else {
+                        break;
+                    };
+                    admitted.push(AdmittedObservation {
+                        batch,
+                        ending,
+                        position,
+                    });
+                }
                 self.admission_retry_at = (!self.deferred.is_empty()).then(Instant::now);
-                Ok(Some(AdmittedObservation {
-                    batch,
-                    ending,
-                    position,
-                }))
+                Ok(admitted)
             }
-            Ok(Ok(Admission::Busy)) => {
+            Ok(Ok(BatchAdmission::Busy)) => {
                 if let Some(head) = self.deferred.front_mut() {
                     head.retain_on_rejection = true;
                 }
                 self.admission_retry_at = Some(Instant::now() + ADMISSION_RETRY);
-                Ok(None)
+                Ok(Vec::new())
             }
             Ok(Err(error)) => {
                 if self
@@ -422,7 +440,7 @@ impl Journal {
 }
 
 async fn wait_admission(
-    task: &mut Option<JoinHandle<Result<Admission, String>>>,
+    task: &mut Option<JoinHandle<Result<BatchAdmission, String>>>,
 ) -> AdmissionResult {
     match task {
         Some(task) => task.await,
@@ -854,7 +872,7 @@ impl Supervisor {
     }
 
     pub(super) fn receive_admission(&mut self, result: AdmissionResult) -> Result<(), String> {
-        if let Some(admitted) = self.journal.finish_admission(result)? {
+        for admitted in self.journal.finish_admission(result)? {
             self.record_admission(admitted);
         }
         Ok(())

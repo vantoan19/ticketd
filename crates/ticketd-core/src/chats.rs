@@ -4218,18 +4218,7 @@ fn read_sub_agent_link_pairs_for_chats(
             .push((sub_agent_id, ticket_id));
     }
     drop(statement);
-    let mut pending_stmt = connection.prepare_cached(
-        "SELECT DISTINCT chat_id FROM chat_link_observations
-         WHERE chat_id IN (SELECT value FROM json_each(?1)) AND resolved = 0",
-    )?;
-    let pending_chats: Vec<String> = pending_stmt
-        .query_map([&json], |row| row.get(0))?
-        .collect::<Result<_, _>>()?;
-    drop(pending_stmt);
-    for chat_id in pending_chats {
-        let pairs = by_chat.entry(chat_id.clone()).or_default();
-        auto_link::resolve_sub_agent_links_in_memory(connection, &chat_id, pairs)?;
-    }
+    auto_link::resolve_sub_agent_links_in_memory_batch(connection, chat_ids, &mut by_chat)?;
     Ok(by_chat)
 }
 
@@ -5697,36 +5686,54 @@ impl Workspace {
     /// undelivered input and ticketd's local notes.
     pub fn automation_chat_ended_without_work(&self, chat_id: &str) -> Result<bool, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            let ended_without_turn: bool = connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM chats c
-                   JOIN automation_run_steps s ON s.chat_id = c.id AND s.run_id = c.automation_run_id
-                   WHERE c.id = ?1 AND s.status <> 'running'
-                   AND NOT EXISTS (SELECT 1 FROM chat_turns t WHERE t.chat_id = c.id))",
-                [chat_id],
-                |row| row.get(0),
-            )?;
-            if !ended_without_turn {
-                return Ok(false);
-            }
-            let history = read_history(connection, chat_id, i64::MIN, i64::MAX, None)?;
-            Ok(history.items.iter().all(|item| match item {
-                ChatItem::Message(message) => {
-                    message.role == ChatRole::User
-                        && message.turn_id.is_none()
-                        && matches!(
-                            message.standing(),
-                            ChatInputStanding::Queued | ChatInputStanding::SetAside
-                        )
-                }
-                ChatItem::Notice(notice) => {
-                    !notice.from_harness && notice.sub_agents_stopped.is_none()
-                }
-                ChatItem::Session(session) => session.origin != ChatSessionOrigin::FreshSession,
-                ChatItem::Turn(_)
-                | ChatItem::Tool(_)
-                | ChatItem::Interaction(_)
-                | ChatItem::SubAgentRun(_) => false,
-            }))
+            Ok(connection
+                .prepare_cached(
+                    "SELECT EXISTS(
+                         SELECT 1 FROM chats c
+                         JOIN automation_run_steps s
+                           ON s.chat_id = c.id AND s.run_id = c.automation_run_id
+                         WHERE c.id = ?1
+                           AND s.status <> 'running'
+                           AND NOT EXISTS (SELECT 1 FROM chat_turns WHERE chat_id = ?1)
+                           AND NOT EXISTS (SELECT 1 FROM chat_tools WHERE chat_id = ?1)
+                           AND NOT EXISTS (SELECT 1 FROM chat_interactions WHERE chat_id = ?1)
+                           AND NOT EXISTS (SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = ?1)
+                           AND NOT EXISTS (
+                               SELECT 1 FROM chat_sessions
+                               WHERE chat_id = ?1 AND origin = 'fresh_session'
+                           )
+                           AND NOT EXISTS (
+                               SELECT 1 FROM chat_notices
+                               WHERE chat_id = ?1
+                                 AND (from_harness <> 0 OR sub_agents_stopped IS NOT NULL)
+                           )
+                           AND NOT EXISTS (
+                               SELECT 1 FROM chat_messages m
+                               WHERE m.chat_id = ?1
+                                 AND (
+                                     m.role <> 'user'
+                                     OR m.turn_id IS NOT NULL
+                                     OR EXISTS (
+                                         SELECT 1 FROM chat_submission_attempts a
+                                         WHERE a.message_id = m.id
+                                           AND (a.delivery = 'acknowledged' OR a.turn_id IS NOT NULL)
+                                     )
+                                     OR (
+                                         NOT EXISTS (
+                                             SELECT 1 FROM chat_submission_attempts a
+                                             WHERE a.message_id = m.id AND a.decision = 'discarded'
+                                         )
+                                         AND EXISTS (
+                                             SELECT 1 FROM chat_submission_attempts a
+                                             WHERE a.message_id = m.id
+                                               AND a.delivery IN ('possible', 'uncertain')
+                                         )
+                                     )
+                                 )
+                           )
+                     )",
+                )?
+                .query_row([chat_id], |row| row.get(0))?)
         })
     }
 

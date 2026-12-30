@@ -17,6 +17,7 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[
 
 use std::{
     borrow::Borrow,
+    collections::HashMap,
     fs::{File, OpenOptions},
     path::{Path, PathBuf},
     sync::Arc,
@@ -773,11 +774,15 @@ impl Workspace {
         })
     }
 
+    fn matches_journal_workspace(&self, bound: &JournalWorkspace) -> Result<bool, Error> {
+        Ok(workspace_path(self)? == bound.path
+            && bound.still_at_path()?
+            && workspace_generation(&self.connection)? == bound.generation)
+    }
+
     /// Whether an opened Workspace is still the one bound to the Chat journal owner.
     pub fn matches_chat_journal(&self, journal: &ChatJournal) -> Result<bool, Error> {
-        Ok(workspace_path(self)? == journal.workspace.path
-            && journal.workspace.still_at_path()?
-            && workspace_generation(&self.connection)? == journal.workspace.generation)
+        self.matches_journal_workspace(&journal.workspace)
     }
 }
 
@@ -844,6 +849,10 @@ pub struct ChatJournal {
     pending: Option<(usize, usize)>,
     generation_ensured: bool,
 }
+
+/// Lock-free predicate checking whether an opened Workspace still matches a journal's
+/// currently bound path, file identity, and workspace generation.
+pub type WorkspaceMatcher = Arc<dyn Fn(&Workspace) -> Result<bool, Error> + Send + Sync>;
 
 impl ChatJournal {
     pub fn open(workspace: &Workspace, max_bytes: usize) -> Result<Self, Error> {
@@ -995,6 +1004,13 @@ impl ChatJournal {
         Arc::new(move || Ok(file_identity(&path)?.as_ref() == Some(&file)))
     }
 
+    /// Returns a lock-free predicate checking whether an opened Workspace still matches
+    /// this journal's currently bound path, file identity, and workspace generation.
+    pub fn workspace_matcher(&self) -> WorkspaceMatcher {
+        let bound = self.workspace.clone();
+        Arc::new(move |workspace| workspace.matches_journal_workspace(&bound))
+    }
+
     fn verify_files_at_path(&self) -> Result<(), Error> {
         Self::verify_files(&self.workspace, &self.owner_file, &self.sidecar_file)
     }
@@ -1115,6 +1131,13 @@ impl ChatJournal {
         self.append_encoded(payload).map_err(unavailable)
     }
 
+    /// Accepts the maximal non-empty contiguous prefix of `payloads` that fits within
+    /// the journal's pending batch and byte limits in one `synchronous = EXTRA` sidecar
+    /// transaction. Returns `LIMIT_REACHED` only when even the first payload does not fit.
+    pub fn accept_encoded_batch(&mut self, payloads: &[&[u8]]) -> Result<Vec<u64>, Error> {
+        self.append_encoded_batch(payloads).map_err(unavailable)
+    }
+
     fn append_encoded(&mut self, payload: &[u8]) -> Result<u64, Error> {
         self.verify_admission_target()?;
         let pending = self.pending;
@@ -1155,6 +1178,77 @@ impl ChatJournal {
                 self.generation_ensured = true;
                 self.verify_admission_target()?;
                 Ok(position)
+            }
+            Err(error) => {
+                self.invalidate_cache();
+                Err(error)
+            }
+        }
+    }
+
+    fn append_encoded_batch(&mut self, payloads: &[&[u8]]) -> Result<Vec<u64>, Error> {
+        match payloads {
+            [] => return Ok(Vec::new()),
+            [single] => return self.append_encoded(single).map(|position| vec![position]),
+            _ => {}
+        }
+        self.verify_admission_target()?;
+        let pending = self.pending;
+        let generation_ensured = self.generation_ensured;
+        let result = (|| -> Result<(Vec<u64>, usize, usize), Error> {
+            let transaction = self
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            Self::verify_target(&self.workspace, &self.owner_file, &self.sidecar_file)?;
+            let (mut count, mut bytes) = match pending {
+                Some(cached) => cached,
+                None => Self::query_pending(&transaction, &self.key)?,
+            };
+            let mut fit_count = 0usize;
+            for payload in payloads {
+                if Self::check_room(count, bytes, self.max_bytes, payload.len()).is_err() {
+                    break;
+                }
+                count = count.saturating_add(1);
+                bytes = bytes.saturating_add(payload.len());
+                fit_count += 1;
+            }
+            if fit_count == 0 {
+                return Err(journal_error(LIMIT_REACHED));
+            }
+            if !generation_ensured {
+                Self::ensure_generation(&transaction, &self.key)?;
+            }
+            let mut positions = Vec::with_capacity(fit_count);
+            {
+                let mut insert = transaction.prepare_cached(
+                    "INSERT INTO chat_pending_observations (generation, batch_id, payload)
+                     VALUES (?1, ?2, ?3) RETURNING position",
+                )?;
+                for payload in payloads.iter().take(fit_count) {
+                    let position: u64 = insert.query_row(
+                        params![self.key, Uuid::new_v4().to_string(), *payload],
+                        |row| row.get(0),
+                    )?;
+                    positions.push(position);
+                }
+            }
+            if let Some(&last_position) = positions.last() {
+                transaction
+                    .prepare_cached(
+                        "UPDATE chat_pending_journals SET accepted = ?2 WHERE generation = ?1",
+                    )?
+                    .execute(params![self.key, last_position])?;
+            }
+            transaction.commit()?;
+            Ok((positions, count, bytes))
+        })();
+        match result {
+            Ok((positions, count, bytes)) => {
+                self.pending = Some((count, bytes));
+                self.generation_ensured = true;
+                self.verify_admission_target()?;
+                Ok(positions)
             }
             Err(error) => {
                 self.invalidate_cache();
@@ -1312,15 +1406,26 @@ impl ChatJournal {
         if rows.is_empty() {
             return Ok(Vec::new());
         }
-        let mut entries = Vec::with_capacity(rows.len());
+        let mut selected: Vec<(u64, String, Option<Arc<ChatObservationBatch>>)> =
+            Vec::with_capacity(rows.len());
+        let mut miss_positions: Vec<u64> = Vec::new();
         let mut total_bytes = 0usize;
         for (position, id, payload_len) in rows {
-            if !entries.is_empty() && total_bytes.saturating_add(payload_len) > max_bytes {
+            if !selected.is_empty() && total_bytes.saturating_add(payload_len) > max_bytes {
                 break;
             }
-            let batch = if let Some(batch) = cached(position) {
-                batch
-            } else {
+            total_bytes = total_bytes.saturating_add(payload_len);
+            let batch = cached(position);
+            if batch.is_none() {
+                miss_positions.push(position);
+            }
+            selected.push((position, id, batch));
+        }
+        let mut missing_payloads: HashMap<u64, Vec<u8>> = HashMap::new();
+        match miss_positions.as_slice() {
+            [] => {}
+            [position] => {
+                let position = *position;
                 let payload: Vec<u8> = self
                     .connection
                     .prepare_cached(
@@ -1328,9 +1433,32 @@ impl ChatJournal {
                          WHERE generation = ?1 AND position = ?2",
                     )?
                     .query_row(params![&self.key, position], |row| row.get(0))?;
-                Arc::new(serde_json::from_slice(&payload)?)
+                missing_payloads.insert(position, payload);
+            }
+            positions => {
+                let positions_json = serde_json::to_string(positions)?;
+                let mut statement = self.connection.prepare_cached(
+                    "SELECT position, payload FROM chat_pending_observations
+                     WHERE generation = ?1 AND position IN (SELECT value FROM json_each(?2))",
+                )?;
+                let mut payload_rows = statement.query(params![&self.key, &positions_json])?;
+                missing_payloads.reserve(positions.len());
+                while let Some(row) = payload_rows.next()? {
+                    missing_payloads.insert(row.get(0)?, row.get(1)?);
+                }
+            }
+        }
+        let mut entries = Vec::with_capacity(selected.len());
+        for (position, id, cached_batch) in selected {
+            let batch = match cached_batch {
+                Some(batch) => batch,
+                None => {
+                    let payload = missing_payloads
+                        .remove(&position)
+                        .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+                    Arc::new(serde_json::from_slice(&payload)?)
+                }
             };
-            total_bytes = total_bytes.saturating_add(payload_len);
             entries.push(JournaledChatBatch {
                 position,
                 id,
