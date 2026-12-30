@@ -2663,7 +2663,6 @@ button.web-source-pill {
   padding: 2px 16px 16px;
 }
 .chat-approval-deny {
-  order: -1;
   max-width: 100%;
 }
 .chat-approval-grants {

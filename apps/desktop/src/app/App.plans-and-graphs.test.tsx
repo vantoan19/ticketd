@@ -2075,8 +2075,12 @@ test.each([
           title: "wants to run",
           command: "npm test -- board",
           options: [
-            { id: "allow", label: "Allow once" },
-            { id: "session", label: "Allow for this session" },
+            { id: "allow", label: "Allow once", approval_scope: "allow_once" },
+            {
+              id: "session",
+              label: "Allow for this session",
+              approval_scope: "allow_for_session",
+            },
             { id: "deny", label: "Decline" },
           ],
           state: "pending",
@@ -2257,7 +2261,7 @@ test.each([false, true])(
         title: "Run the check",
         command: "npm test -- board",
         options: [
-          { id: "allow", label: "Allow once" },
+          { id: "allow", label: "Allow once", approval_scope: "allow_once" },
           { id: "deny", label: "Decline" },
         ],
         state: "pending",
@@ -2297,7 +2301,7 @@ test.each([false, true])(
         title: "Run the check",
         command: "npm test -- board",
         options: [
-          { id: "allow", label: "Allow once" },
+          { id: "allow", label: "Allow once", approval_scope: "allow_once" },
           { id: "deny", label: "Decline" },
         ],
         state: "pending",

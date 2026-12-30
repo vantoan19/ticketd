@@ -50,8 +50,8 @@ const approval: TranscriptItem = {
   title: "Codex wants to run",
   subject: "npm install demo-package",
   options: [
-    { id: "once", label: "Allow once" },
-    { id: "deny", label: "Deny" },
+    { id: "once", label: "Allow once", approval_scope: "allow_once" },
+    { id: "deny", label: "Deny", approval_scope: "deny_once" },
   ],
   free_text: false,
   state: "pending",
@@ -323,8 +323,8 @@ test("pending requests show a 1 of N pager with Previous and Next controls that 
     title: "Codex wants to run",
     subject: "git status",
     options: [
-      { id: "once", label: "Allow once" },
-      { id: "deny", label: "Deny" },
+      { id: "once", label: "Allow once", approval_scope: "allow_once" },
+      { id: "deny", label: "Deny", approval_scope: "deny_once" },
     ],
     free_text: false,
     state: "pending",

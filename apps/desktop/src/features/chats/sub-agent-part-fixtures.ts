@@ -187,9 +187,9 @@ export function subAgentPartFixtures(now = Date.now()) {
           title: "wants to run",
           subject: "npm test -- rate-limit",
           options: [
-            { id: "allow", label: "Allow once" },
+            { id: "allow", label: "Allow once", approval_scope: "allow_once" },
             { id: "allow_session", label: "Allow for this session" },
-            { id: "deny", label: "Deny" },
+            { id: "deny", label: "Deny", approval_scope: "deny_once" },
           ],
           free_text: false,
           state: "pending",

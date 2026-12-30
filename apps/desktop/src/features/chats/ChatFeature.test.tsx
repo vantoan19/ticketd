@@ -110,7 +110,9 @@ const waitingChat = () => ({
       request: "approval" as const,
       title: "Codex wants to run",
       subject: "npm test",
-      options: [{ id: "once", label: "Allow once" }],
+      options: [
+        { id: "once", label: "Allow once", approval_scope: "allow_once" },
+      ],
       free_text: false,
       state: "pending" as const,
     },

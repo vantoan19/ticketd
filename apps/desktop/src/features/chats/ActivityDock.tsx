@@ -65,7 +65,6 @@ import {
   approvalTitleParts,
   askerOf,
   cutTitle,
-  isDenyOption,
   recordNamer,
   requestAskerTitle,
   requestTargetKey,
@@ -338,15 +337,22 @@ function Request({
   const indexedOptions: IndexedOption[] = request.options.map(
     (option, index) => ({ option, index }),
   );
-  const denies = indexedOptions.filter(({ option }) => isDenyOption(option));
-  const grants = indexedOptions.filter(({ option }) => !isDenyOption(option));
-  const deny = denies[0];
+  const onceChoices = indexedOptions.filter(
+    ({ option }) => option.approval_scope === "allow_once",
+  );
+  const denyChoices = indexedOptions.filter(
+    ({ option }) => option.approval_scope === "deny_once",
+  );
+  const [once] = onceChoices;
+  const [deny] = denyChoices;
   const useChoiceRows =
     question ||
-    denies.length > 1 ||
-    indexedOptions.some(({ option }) => option.warning || option.description) ||
-    // Interleaved choices use rows so the reading order follows the request.
-    (deny && deny.index > 0 && deny.index < indexedOptions.length - 1);
+    onceChoices.length !== 1 ||
+    denyChoices.length > 1 ||
+    indexedOptions.some(
+      ({ option }) =>
+        !option.approval_scope || option.warning || option.description,
+    );
   const choiceRows = (
     <div className="chat-request-options">
       {indexedOptions.map(({ option, index }) => {
@@ -647,10 +653,13 @@ function Request({
               {useChoiceRows && choiceRows}
             </div>
           </div>
-          {indexedOptions.length > 0 && !useChoiceRows && (
+          {once && !useChoiceRows && (
             <ApprovalActions
               deny={deny}
-              grants={grants}
+              once={once}
+              more={indexedOptions.filter(
+                (item) => item !== once && item !== deny,
+              )}
               selected={selected}
               onPick={pick}
             />

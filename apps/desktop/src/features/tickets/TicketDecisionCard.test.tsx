@@ -1254,7 +1254,9 @@ test("the pending approval keeps the exact command and opens the recorded outcom
             request: "approval",
             title: "Codex wants to run",
             command,
-            options: [{ id: "once", label: "Allow once" }],
+            options: [
+              { id: "once", label: "Allow once", approval_scope: "allow_once" },
+            ],
             free_text: false,
             state: "pending",
           },

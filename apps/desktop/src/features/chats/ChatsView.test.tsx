@@ -95,9 +95,13 @@ const approval: TranscriptItem = {
   title: "Codex wants to run",
   subject: "npm install @pagerduty/pdjs",
   options: [
-    { id: "once", label: "Allow once" },
-    { id: "session", label: "Allow for this session" },
-    { id: "deny", label: "Deny" },
+    { id: "once", label: "Allow once", approval_scope: "allow_once" },
+    {
+      id: "session",
+      label: "Allow for this session",
+      approval_scope: "allow_for_session",
+    },
+    { id: "deny", label: "Deny", approval_scope: "deny_once" },
   ],
   free_text: false,
   state: "pending",
@@ -2061,7 +2065,7 @@ test("Antigravity approval warnings stay with their choices when an answer needs
   const allowWarning = "Adds a rule to always allow this command.";
   const denyWarning = "Adds a rule to always deny this command.";
   const options = [
-    { id: "once", label: "Allow once" },
+    { id: "once", label: "Allow once", approval_scope: "allow_once" },
     { id: "provider-option-7", label: "Allow always", warning: allowWarning },
     { id: "provider-option-9", label: "Deny always", warning: denyWarning },
   ];
@@ -2129,6 +2133,78 @@ test("Antigravity approval warnings stay with their choices when an answer needs
   ]);
 });
 
+test("the approval split uses supplied scope even when a wider grant is first", async () => {
+  const client = await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [
+      {
+        ...approval,
+        options: [
+          {
+            id: "allow_for_session",
+            label: "Allow for this session",
+            approval_scope: "allow_for_session",
+          },
+          {
+            id: "allow",
+            label: "Allow once",
+            approval_scope: "allow_once",
+          },
+          { id: "deny", label: "Deny", approval_scope: "deny_once" },
+        ],
+      },
+    ]),
+  );
+  const answer = vi.spyOn(client, "answer");
+  const user = userEvent.setup();
+  const deny = button("Deny");
+  const allowOnce = button("Allow once");
+  const more = button("More ways to allow");
+
+  noButton("Allow for this session");
+  expect(deny.getAttribute("aria-keyshortcuts")).toBe("3");
+  expect(allowOnce.getAttribute("aria-keyshortcuts")).toBe("2");
+  deny.focus();
+  await user.tab();
+  expect(document.activeElement).toBe(allowOnce);
+  await user.tab();
+  expect(document.activeElement).toBe(more);
+  await user.keyboard("2");
+  expect(answer.mock.calls).toEqual([["c1", "req-1", { option_id: "allow" }]]);
+});
+
+test("an approval with unknown scope keeps every choice in supplied order", async () => {
+  const client = await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [
+      {
+        ...approval,
+        options: [
+          { id: "allow", label: "Allow always" },
+          { id: "once", label: "Allow once" },
+          { id: "deny", label: "Deny" },
+        ],
+      },
+    ]),
+  );
+  const answer = vi.spyOn(client, "answer");
+  const user = userEvent.setup();
+  const choices = within(
+    screen.getByRole("group", {
+      name: "Codex wants to run npm install @pagerduty/pdjs",
+    }),
+  ).getAllByRole("button");
+  expect(choices).toEqual([
+    button("Allow always"),
+    button("Allow once"),
+    button("Deny"),
+  ]);
+  expect(
+    choices.map((choice) => choice.getAttribute("aria-keyshortcuts")),
+  ).toEqual(["1", "2", "3"]);
+  choices[0].focus();
+  await user.keyboard("2");
+  expect(answer.mock.calls).toEqual([["c1", "req-1", { option_id: "once" }]]);
+});
+
 test("an approval preserves option focus order, numbered shortcuts, and retry", async () => {
   const client = await open(
     one({ id: "c1", title: "Limiter", activity: "waiting" }, [
@@ -2155,8 +2231,8 @@ test("an approval preserves option focus order, numbered shortcuts, and retry", 
   expect(deny.getAttribute("aria-keyshortcuts")).toBe("3");
 
   const user = userEvent.setup();
-  once.focus();
-  for (const choice of [more, deny]) {
+  deny.focus();
+  for (const choice of [once, more]) {
     await user.tab();
     expect(document.activeElement).toBe(choice);
   }
@@ -2220,9 +2296,13 @@ test("arrow keys visit both visible approval choices when Deny is supplied first
       {
         ...approval,
         options: [
-          { id: "deny", label: "Deny" },
-          { id: "once", label: "Allow once" },
-          { id: "session", label: "Allow for this session" },
+          { id: "deny", label: "Deny", approval_scope: "deny_once" },
+          { id: "once", label: "Allow once", approval_scope: "allow_once" },
+          {
+            id: "session",
+            label: "Allow for this session",
+            approval_scope: "allow_for_session",
+          },
         ],
       },
     ]),
@@ -2432,7 +2512,9 @@ test("the message box leaves a question alone while another card shows", async (
         kind: "request",
         request: "approval",
         title: "Codex wants to run a command",
-        options: [{ id: "allow", label: "Allow once" }],
+        options: [
+          { id: "allow", label: "Allow once", approval_scope: "allow_once" },
+        ],
         free_text: false,
         state: "pending",
       },

@@ -137,42 +137,38 @@ function MoreGrants({
 
 export function ApprovalActions({
   deny,
-  grants,
+  once,
+  more,
   selected,
   onPick,
 }: {
   deny: IndexedOption | undefined;
-  grants: readonly IndexedOption[];
+  once: IndexedOption;
+  more: readonly IndexedOption[];
   selected: string | null;
   onPick: PickOption;
 }) {
-  const [primary, ...more] = grants;
-  const denyButton = deny ? (
-    <span className="chat-approval-deny">
-      <ApprovalButton item={deny} selected={selected} onPick={onPick} />
-    </span>
-  ) : null;
-  const denyFirst = deny && (!primary || deny.index < primary.index);
   return (
     <div className="chat-request-footer" data-slot="approval-footer">
-      {denyFirst && denyButton}
-      {primary && (
-        <div
-          className="chat-approval-grants"
-          data-split={more.length ? "" : undefined}
-        >
-          <ApprovalButton
-            item={primary}
-            primary
-            selected={selected}
-            onPick={onPick}
-          />
-          {more.length > 0 && (
-            <MoreGrants options={more} selected={selected} onPick={onPick} />
-          )}
-        </div>
+      {deny && (
+        <span className="chat-approval-deny">
+          <ApprovalButton item={deny} selected={selected} onPick={onPick} />
+        </span>
       )}
-      {!denyFirst && denyButton}
+      <div
+        className="chat-approval-grants"
+        data-split={more.length ? "" : undefined}
+      >
+        <ApprovalButton
+          item={once}
+          primary
+          selected={selected}
+          onPick={onPick}
+        />
+        {more.length > 0 && (
+          <MoreGrants options={more} selected={selected} onPick={onPick} />
+        )}
+      </div>
     </div>
   );
 }

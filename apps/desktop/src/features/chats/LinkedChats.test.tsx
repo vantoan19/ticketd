@@ -41,7 +41,7 @@ const approval: TranscriptItem = {
   request: "approval",
   title: "Codex wants to run",
   subject: "npm test",
-  options: [{ id: "once", label: "Allow once" }],
+  options: [{ id: "once", label: "Allow once", approval_scope: "allow_once" }],
   free_text: false,
   state: "pending",
 };

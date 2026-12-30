@@ -563,8 +563,8 @@ async function waiting(count: number) {
           title: "Scout wants to run a command",
           command: "one\ntwo\nthree\nfour\nfive\nsix",
           options: [
-            { id: "allow", label: "Allow once" },
-            { id: "deny", label: "Deny" },
+            { id: "allow", label: "Allow once", approval_scope: "allow_once" },
+            { id: "deny", label: "Deny", approval_scope: "deny_once" },
           ],
           free_text: false,
           state: "pending",
