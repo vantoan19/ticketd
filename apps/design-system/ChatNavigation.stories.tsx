@@ -10,7 +10,6 @@ import { installWidthQueries } from "@/lib/width-queries";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import { cn } from "cn";
 
 const tickets = [
   ticketFor("T-12", {
@@ -55,7 +54,11 @@ function ChatNavigation({ narrow }: { narrow: boolean }) {
     };
   }, []);
   return (
-    <div className={cn("flex h-dvh flex-col", narrow && "mx-auto max-w-md")}>
+    <div
+      className={
+        narrow ? "mx-auto flex h-dvh max-w-md flex-col" : "flex h-dvh flex-col"
+      }
+    >
       <TestReads>
         <StatusLineRegion>
           <ChatClientContext value={client}>
