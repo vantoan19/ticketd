@@ -1101,7 +1101,7 @@ test.each(["no sign-in", "an API key"])(
         /If this program uses a key, an agent that runs commands could read it/,
       ),
     ).toBeTruthy();
-    expect(review.getByText(/A command downloads code/)).toBeTruthy();
+    expect(review.getByText(/A command may download code/)).toBeTruthy();
     if (usesKey)
       expect(review.getByText("Harbor API key · Secret")).toBeTruthy();
     else expect(review.queryByText(/Sign-in fields/)).toBeNull();
@@ -1124,7 +1124,7 @@ test.each(["no sign-in", "an API key"])(
         /If this program uses a key, an agent that runs commands could read it/,
       ),
     ).toBeTruthy();
-    expect(signIn.getByText(/A command downloads code/)).toBeTruthy();
+    expect(signIn.getByText(/A command may download code/)).toBeTruthy();
     if (usesKey) {
       expect(signIn.getByLabelText("Harbor API key")).toBeTruthy();
     } else {
@@ -1264,7 +1264,7 @@ test("a queued CLI request shows program facts and cancels without approving", a
   expect(
     review.getByText(/with access to your files and the network/),
   ).toBeTruthy();
-  expect(review.getByText(/A command downloads code/)).toBeTruthy();
+  expect(review.getByText(/A command may download code/)).toBeTruthy();
   expect(
     review.getByText('"npx" "-y" "postbox-mcp@1.0" "one argument"'),
   ).toBeTruthy();

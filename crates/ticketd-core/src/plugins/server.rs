@@ -67,7 +67,8 @@ impl ProgramDescriptor {
             || (matches!(command, "npm" | "pnpm" | "yarn")
                 && self
                     .args
-                    .first()
+                    .iter()
+                    .find(|arg| !arg.starts_with('-'))
                     .is_some_and(|arg| matches!(arg.as_str(), "exec" | "dlx")))
     }
 }

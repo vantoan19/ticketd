@@ -918,6 +918,24 @@ fn development_uses_the_original_folder_and_turning_it_off_requires_changed_file
 }
 
 #[test]
+fn a_program_preview_recognizes_launcher_options_before_the_subcommand() {
+    let storage = tempfile::tempdir().unwrap();
+    let plugins = ExtensionRegistry::new(storage.path().join("extensions")).plugins();
+    for (command, args, expected) in [
+        ("npm", vec!["--yes", "exec", "server"], true),
+        ("pnpm", vec!["--silent", "dlx", "server"], true),
+        ("npm", vec!["run", "exec"], false),
+        ("npx", vec!["server"], true),
+    ] {
+        let server = serde_json::json!({"type":"stdio","command":command,"args":args});
+        let origin = folder("acme.launch", &format!(r#""local":{server}"#));
+        let prepared = plugins.prepare(origin.path()).unwrap();
+        let preview = prepared.folder().servers[0].program.as_ref().unwrap();
+        assert_eq!(preview.downloads_code, expected, "{server}");
+    }
+}
+
+#[test]
 fn a_program_preview_shows_the_managed_and_development_working_folders() {
     let origin = folder(
         "acme.launch",

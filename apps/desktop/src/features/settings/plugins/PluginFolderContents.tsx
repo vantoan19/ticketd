@@ -186,7 +186,7 @@ export function PluginProgramWarning({
         files and the network. If this program uses a key, an agent that runs
         commands could read it.
         {programs.some((program) => program.downloads_code) &&
-          " A command downloads code when it starts, so ticketd can’t show you what will run."}
+          " A command may download code when it starts, so ticketd can’t show you what will run."}
       </AlertDescription>
     </Alert>
   );
@@ -316,7 +316,7 @@ function ServerFacts({
           {program.downloads_code && (
             <SettingsRow
               title="Downloads"
-              description="Downloads code when it starts."
+              description="May download code when it starts."
             />
           )}
         </>
