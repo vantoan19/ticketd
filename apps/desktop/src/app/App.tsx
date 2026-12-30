@@ -2038,6 +2038,7 @@ function AppContent() {
                                       chatConnectorDialogs > 0
                                     }
                                     onAdded={() => {
+                                      void sourceConnectionsChanged();
                                       openView("settings");
                                       setSettingsSection("plugins");
                                       setPluginFolderRevision(

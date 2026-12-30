@@ -44,6 +44,7 @@ import userEvent from "@testing-library/user-event";
 import { App } from "@/app/App";
 import type { RefreshReport, WireSourceEntry } from "@/lib/api/sources";
 import { workspaceClient } from "@/lib/api/workspace";
+import { pluginFoldersClient } from "@/lib/api/plugin-folders";
 import { showAnswersByFrame } from "@/lib/workspace-reads";
 import { deferred } from "@/lib/workspace-reads/test-support";
 import { bridgeDefault } from "@/test/bridge-defaults";
@@ -207,6 +208,102 @@ test("Settings renders the registered providers' display data as text and an iso
     `data:image/svg+xml,${encodeURIComponent(beaconIcon)}`,
   );
   expect(icon?.querySelector("script")).toBeNull();
+});
+
+test("an external plugin approval refreshes the cached connector directory on return to Settings", async ({
+  onTestFinished,
+}) => {
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  let requestFolder: ((folder: string) => void) | undefined;
+  const listen = vi
+    .spyOn(pluginFoldersClient, "listen")
+    .mockImplementation(async (onRequest) => {
+      requestFolder = onRequest;
+      return () => {};
+    });
+  onTestFinished(() => {
+    listen.mockRestore();
+    token.mockRestore();
+  });
+
+  const path = "/fixtures/harbor";
+  const connector = {
+    id: "plugin:harbor:crm",
+    name: "Harbor CRM",
+    description: "Find customers",
+    sign_in: "none_required",
+    sign_in_fields: [],
+    status: "disconnected",
+    plugin_name: "harbor",
+    server_name: "crm",
+    plugin_display_name: "Harbor",
+    host: "mcp.harbor.test",
+    opens: "",
+    reads: "",
+    asks: "",
+    uses_browser: false,
+    account: null,
+    last_used_at: null,
+  };
+  const installed = {
+    folder: {
+      name: "harbor",
+      display_name: "Harbor",
+      publisher: null,
+      version: null,
+      warnings: [],
+      servers: [
+        {
+          name: "crm",
+          type: "streamable-http",
+          hosts: [connector.host],
+          address: "https://mcp.harbor.test/team",
+          sign_in: [],
+          sign_in_fields: [],
+          tools: {},
+          tickets: null,
+          program: null,
+        },
+      ],
+    },
+    origin: path,
+    revision: "reviewed",
+    approval_id: "reviewed@approval",
+  };
+  let approved = false;
+  const listConnectors = vi.fn(() => (approved ? [connector] : []));
+  await renderReviewApp({
+    list_plugin_connectors: listConnectors,
+    list_plugin_folders: () => (approved ? [installed] : []),
+    plugin_folder_prepare: { ...installed, id: "review" },
+    plugin_folder_approve: () => {
+      approved = true;
+      return installed;
+    },
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Plugins" }));
+  const cachedList = await screen.findByRole("list", { name: "Connectors" });
+  expect(
+    within(cachedList).queryByRole("button", { name: "Connect Harbor CRM" }),
+  ).toBeNull();
+  expect(listConnectors).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Back to All tickets" }));
+  await waitFor(() => expect(cachedList.isConnected).toBe(false));
+
+  expect(requestFolder).toBeDefined();
+  act(() => requestFolder?.(path));
+  const review = await screen.findByRole("dialog", { name: "Add Harbor?" });
+  fireEvent.click(within(review).getByRole("button", { name: "Add plugin" }));
+
+  expect(
+    await screen.findByRole(
+      "button",
+      { name: "Connect Harbor CRM" },
+      { timeout: 4_000 },
+    ),
+  ).toBeTruthy();
 });
 
 test("entering Ticket sources checks the registry after an older startup read finishes", async ({
