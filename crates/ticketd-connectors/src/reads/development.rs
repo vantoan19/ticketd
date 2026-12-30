@@ -58,7 +58,6 @@ impl ReadServer for Development {
             },
             ReadTool {
                 connector: DEVELOPMENT_CONNECTOR.into(),
-                snapshot_fields: Vec::new(),
                 tool: "read_note".into(),
                 description: "Read a synthetic note by id. Use delay_ms or repeat to exercise result pickup and paging.".into(),
                 input: json!({
@@ -234,6 +233,7 @@ impl DevelopmentChanges for Development {
             comparison: Some(ComparisonSource {
                 tool: "read_note".into(),
                 input: Input::from_iter([("id".into(), json!(NOTE_ID))]),
+                snapshot_fields: Vec::new(),
             }),
             preview: Some(ConnectorApprovalPreview::Change {
                 replacement: update.text,
