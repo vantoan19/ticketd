@@ -37,12 +37,12 @@ export function RecentConnectorCalls({
         <FailureAlert failure={failure} size="compact" onRetry={retry} />
       )}
       {!calls && !failure && (
-        <p className="text-sm text-muted-foreground" role="status">
+        <p className="plugin-read-message" role="status">
           Loading recent activity…
         </p>
       )}
       {calls?.length === 0 && (
-        <p className="text-sm text-muted-foreground">No recent calls</p>
+        <p className="plugin-read-message">No recent calls</p>
       )}
       {calls && calls.length > 0 && (
         <SettingsList role="list" aria-label="Recent calls">
@@ -59,7 +59,10 @@ export function RecentConnectorCalls({
               }
               description={call.chat_title}
               detail={
-                <time dateTime={call.started_at}>
+                <time
+                  className="connector-call-time block"
+                  dateTime={call.started_at}
+                >
                   {relativeDateTime(call.started_at)}
                 </time>
               }

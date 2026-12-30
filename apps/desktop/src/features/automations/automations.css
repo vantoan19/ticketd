@@ -171,6 +171,21 @@
   background: var(--background);
   box-shadow: none;
 }
+.auto-agent-connectors {
+  --set-inset: 12px;
+  --set-row: 10px;
+}
+@container auto-agent (max-width: 420px) {
+  .auto-agent-connectors .settings-list-row:has(.ui-button) {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .auto-agent-connectors
+    .settings-list-row:has(.ui-button)
+    .settings-list-row-main {
+    flex-basis: 100%;
+  }
+}
 /* A tool or a limit: one line, the note wrapping before the name does. */
 .auto-agent-tool {
   display: grid;

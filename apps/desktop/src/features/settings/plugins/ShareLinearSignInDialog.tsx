@@ -104,7 +104,7 @@ export function ShareLinearSignInDialog({
     >
       {sources.length > 1 && (
         <div className="mb-3 flex flex-col gap-2">
-          <span className="text-sm font-medium" id={label}>
+          <span className="font-medium" id={label}>
             Ticket source
           </span>
           <Select

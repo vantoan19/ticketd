@@ -25,7 +25,11 @@
   color: var(--disabled-foreground);
 }
 .program-facts dd {
+  align-items: start;
   overflow-wrap: anywhere;
+}
+.ui-dialog .program-facts {
+  --set-inset: 12px;
 }
 .program-facts dt:first-of-type,
 .program-facts dt:first-of-type + dd {

@@ -545,7 +545,7 @@ export function PluginsPage({
           folders?.length === 0 &&
           !connectors.some(hasSavedSignIn) && <PluginsPicture />}
         <WaitingGate when={waiting}>
-          <p className="text-sm text-muted-foreground" role="status">
+          <p className="plugin-read-message" role="status">
             Loading plugins…
           </p>
         </WaitingGate>

@@ -73,6 +73,7 @@
 .plugin-directory-recovery {
   display: flex;
   flex-wrap: wrap;
+  align-items: baseline;
   gap: 0 8px;
 }
 
@@ -168,7 +169,7 @@
 }
 
 .plugins-consent > li > svg {
-  margin-top: 2px;
+  margin-top: 1px;
 }
 
 .plugins-share-picture {
@@ -243,8 +244,18 @@
 [data-connector-group-choice] {
   position: relative;
   z-index: 1;
+  display: inline-grid;
+  grid-template-columns: calc(var(--spacing) * 4) 1fr auto;
   min-inline-size: 7rem;
-  justify-content: space-between;
+}
+
+.connector-tool-choice-label {
+  grid-column: 2;
+  text-align: start;
+}
+
+[data-connector-group-choice] > svg:last-child {
+  grid-column: 3;
 }
 
 .connector-tool-group > .ui-expand > .ui-expand-body {

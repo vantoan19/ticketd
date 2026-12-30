@@ -117,7 +117,10 @@ export function AgentConnectors({ agentId }: { agentId: string }) {
     0,
   );
   return (
-    <section className="auto-agent-field" aria-label="Connectors">
+    <section
+      className="auto-agent-field auto-agent-connectors"
+      aria-label="Connectors"
+    >
       <span className="auto-agent-label">Connectors</span>
       {loadFailure && (
         <FailureAlert size="compact" failure={loadFailure} onRetry={retry} />
@@ -133,7 +136,8 @@ export function AgentConnectors({ agentId }: { agentId: string }) {
       {onlyAvailable ? (
         <Button
           variant="outline"
-          size="compact"
+          size="compact-wrap"
+          className="self-start"
           disabled={busy}
           onClick={() => void choose(onlyAvailable.id, true)}
         >
@@ -183,7 +187,7 @@ export function AgentConnectors({ agentId }: { agentId: string }) {
                 )}
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size="compact"
                   aria-label={`Remove ${connector.name}`}
                   disabled={busy}
                   onClick={() => void choose(connector.id, false)}
@@ -236,7 +240,7 @@ export function AgentConnectors({ agentId }: { agentId: string }) {
                       </Button>
                       <Button
                         variant="ghost"
-                        size="sm"
+                        size="compact"
                         aria-label={`Turn off ${tool.description}`}
                         disabled={busy}
                         onClick={() => void choose(connector.id, false, tool)}
@@ -267,12 +271,12 @@ export function AgentConnectors({ agentId }: { agentId: string }) {
           {connector.unavailable_tools.map((tool) => (
             <SettingsRow
               key={tool}
-              title={tool}
+              title={<code className="font-mono font-normal">{tool}</code>}
               description="Unavailable on this computer"
               trailing={
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size="compact"
                   aria-label={`Turn off ${tool}`}
                   disabled={busy}
                   onClick={() => void choose(connector.id, false, tool)}

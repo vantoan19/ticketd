@@ -11,7 +11,7 @@ import { type RegisteredExtension } from "@/lib/api/sources";
 import "@/features/settings/sources/custom-source.css";
 
 /**
- * What a program is, as the person reads it: the same four facts in the
+ * What a program is, as the person reads it: the same core facts in the
  * consent and on the source's page.
  */
 export function ProgramFacts({
@@ -30,18 +30,18 @@ export function ProgramFacts({
     <dl className="cli-details program-facts">
       <dt>Source</dt>
       <dd>
-        <span className="cli-code">{`${extension.id} ${extension.version}`}</span>
+        <code className="font-mono">{`${extension.id} ${extension.version}`}</code>
       </dd>
       <dt>Runs</dt>
       <dd>
-        <span className="cli-code whitespace-pre-wrap">
+        <code className="whitespace-pre-wrap font-mono">
           {extension.command}
-        </span>
+        </code>
       </dd>
       <dt>Connects to</dt>
       <dd>
         {extension.hosts.length > 0 ? (
-          <span className="cli-code">{extension.hosts.join(", ")}</span>
+          <code className="font-mono">{extension.hosts.join(", ")}</code>
         ) : (
           "No hosts declared"
         )}
@@ -50,11 +50,11 @@ export function ProgramFacts({
         <>
           <dt>{fromLabel}</dt>
           <dd>
-            <span className="cli-code">
+            <code className="whitespace-pre-wrap font-mono">
               {fromLabel === "From"
                 ? extension.origin
                 : homeRelative(withoutVerbatim(extension.origin))}
-            </span>
+            </code>
           </dd>
         </>
       )}

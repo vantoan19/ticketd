@@ -162,11 +162,11 @@ export function PublicationNotice({
       <AlertTitle level={3}>Publish outcome unknown</AlertTitle>
       <AlertDescription>
         {providerName(attempt.provider, entries)} may have created an issue in{" "}
-        <span className="source-number">
+        <span className="source-number font-mono">
           {attempt.destination_label ?? attempt.destination}
         </span>{" "}
         when you published{" "}
-        <span className="source-number">{attempt.reference}</span> at{" "}
+        <span className="source-number font-mono">{attempt.reference}</span> at{" "}
         {formatDateTime(attempt.started_at)}. This ticket stays Local until the
         outcome is settled.
       </AlertDescription>
@@ -621,8 +621,10 @@ export function PublishDialog({
               </li>
               <li>
                 Reference{" "}
-                <span className="source-number">{ticket.reference}</span> and
-                status {statusWord(ticket)}
+                <span className="source-number font-mono">
+                  {ticket.reference}
+                </span>{" "}
+                and status {statusWord(ticket)}
               </li>
               <li>
                 {preview.local
@@ -633,7 +635,8 @@ export function PublishDialog({
               {subtickets.length > 0 ? (
                 subtickets.map((reference) => (
                   <li key={reference}>
-                    Subticket <span className="source-number">{reference}</span>{" "}
+                    Subticket{" "}
+                    <span className="source-number font-mono">{reference}</span>{" "}
                     stays local unless you publish it separately
                   </li>
                 ))

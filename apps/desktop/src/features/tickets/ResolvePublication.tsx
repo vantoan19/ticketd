@@ -249,7 +249,10 @@ export function ReviewBody({
                 key={candidate.identity.id}
                 className="publication-candidate-card"
               >
-                <SourceLink url={candidate.url} className="source-number">
+                <SourceLink
+                  url={candidate.url}
+                  className="source-number font-mono"
+                >
                   {candidate.display}
                 </SourceLink>
                 <h4>{candidate.title}</h4>
@@ -285,7 +288,7 @@ export function ReviewBody({
             ))}
           {known && (
             <p>
-              <SourceLink url={known.url} className="source-number">
+              <SourceLink url={known.url} className="source-number font-mono">
                 {known.display}
               </SourceLink>{" "}
               was created for this attempt.{" "}

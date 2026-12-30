@@ -169,7 +169,9 @@ export function ExtensionApproval({
             <>
               <dt>Runs in</dt>
               <dd>
-                <span className="cli-code">{extension.path}</span>
+                <code className="whitespace-pre-wrap font-mono">
+                  {extension.path}
+                </code>
               </dd>
             </>
           )}

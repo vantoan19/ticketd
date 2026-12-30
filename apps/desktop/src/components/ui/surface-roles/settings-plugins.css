@@ -32,16 +32,27 @@
 
 .plugin-directory-name {
   color: var(--foreground);
-  font-size: var(--text-row);
   font-weight: 500;
-  line-height: var(--text-row-line);
+}
+
+.plugin-folder-development,
+.plugin-folder-drop.attachment-dropzone,
+[data-folder-review] [data-slot="status-label"],
+.plugin-directory-name,
+.plugin-directory-byline,
+.installed-plugin-brings,
+.plugin-read-message,
+.connector-call-time,
+.connector-tool-choice-copy {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 
 .plugin-directory-byline,
-.installed-plugin-brings {
+.installed-plugin-brings,
+.plugin-read-message,
+.connector-call-time {
   color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
 }
 
 .installed-plugin-list {

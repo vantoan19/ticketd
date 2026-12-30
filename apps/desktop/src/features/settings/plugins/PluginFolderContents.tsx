@@ -64,7 +64,7 @@ export function PluginFolderContents({
         <>
           {update ? (
             <div className="grid min-w-0 gap-2 wrap-anywhere">
-              <p className="text-sm">
+              <p>
                 This bundle replaces the installed plugin{" "}
                 <CodeText>{folder.name}</CodeText>.
               </p>
@@ -76,9 +76,7 @@ export function PluginFolderContents({
               </dl>
             </div>
           ) : (
-            <p className="text-sm text-muted-foreground">
-              {pluginByline(folder)}
-            </p>
+            <p className="text-muted-foreground">{pluginByline(folder)}</p>
           )}
           {programs.length ? (
             <PluginProgramWarning programs={programs} />
@@ -166,13 +164,11 @@ function Identity({
   plugin: PluginIdentity;
 }) {
   return (
-    <div className="min-w-0">
-      <dt className="text-xs text-muted-foreground">{label}</dt>
+    <div className="grid min-w-0 content-start gap-1">
+      <dt className="text-muted-foreground">{label}</dt>
       <dd className="grid">
-        <span className="text-sm font-medium">{plugin.display_name}</span>
-        <span className="text-xs text-muted-foreground">
-          {pluginByline(plugin)}
-        </span>
+        <span className="font-medium">{plugin.display_name}</span>
+        <span className="text-muted-foreground">{pluginByline(plugin)}</span>
       </dd>
     </div>
   );
@@ -368,7 +364,9 @@ function SignInFields({ server }: { server: PluginFolderServer }) {
 
 function CodeText({ children }: { children: string }) {
   return (
-    <code className="break-all whitespace-pre-wrap font-mono">{children}</code>
+    <code className="wrap-anywhere whitespace-pre-wrap font-mono">
+      {children}
+    </code>
   );
 }
 
@@ -412,7 +410,7 @@ export function PluginChanges({
                 description={
                   <div className="grid gap-1">
                     {server.reconnect && (
-                      <StatusLabel tone="attention" size="caption">
+                      <StatusLabel tone="attention">
                         Reconnect after approval
                       </StatusLabel>
                     )}

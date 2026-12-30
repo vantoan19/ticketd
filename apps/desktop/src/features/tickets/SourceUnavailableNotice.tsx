@@ -60,11 +60,19 @@ export function SourceUnavailableNotice({
         <AlertDescription>
           {notice.detail.split(source.display).map((part, index) => (
             <span key={index}>
-              {index > 0 && <code>{source.display}</code>}
+              {index > 0 && <code className="font-mono">{source.display}</code>}
               {part}
             </span>
           ))}
         </AlertDescription>
+        {failure && !retrying && (
+          <div className="flex flex-wrap items-center gap-x-2">
+            <AlertDescription role="alert">
+              Still unavailable. {failure.sentence}
+            </AlertDescription>
+            <FailureDetails details={failure.details} variant="popover" small />
+          </div>
+        )}
       </div>
       <AlertActions
         leading={
@@ -72,16 +80,6 @@ export function SourceUnavailableNotice({
             <SourceLink url={source.url}>Open on {name}</SourceLink>
             {canRefresh && retrying && (
               <span role="status">Refreshing {name}…</span>
-            )}
-            {failure && !retrying && (
-              <>
-                <span role="alert">Still unavailable. {failure.sentence}</span>
-                <FailureDetails
-                  details={failure.details}
-                  variant="popover"
-                  small
-                />
-              </>
             )}
           </>
         }

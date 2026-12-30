@@ -452,7 +452,8 @@ export function ConnectorDialog({
                 : undefined
               : browserHost && (
                   <>
-                    You sign in at <strong>{browserHost}</strong>. You can
+                    You sign in at{" "}
+                    <span className="font-mono">{browserHost}</span>. You can
                     disconnect any time.
                   </>
                 )
@@ -569,11 +570,13 @@ export function ConnectorDialog({
     >
       {connecting && folderConnector && (
         <>
-          <p className="text-sm text-muted-foreground">
+          <p className="text-muted-foreground">
             Comes with {connector.plugin_display_name ?? connector.plugin_name}
           </p>
           {connector.host && (
-            <p className="break-all text-sm">Connects to {connector.host}</p>
+            <p className="wrap-anywhere">
+              Connects to <span className="font-mono">{connector.host}</span>
+            </p>
           )}
           {!showsBrowser && (
             <ConnectionDisclosure
@@ -605,10 +608,7 @@ export function ConnectorDialog({
           )}
           {sourceChoices.length > 0 && (
             <div className="flex flex-col gap-2">
-              <label
-                className="text-sm font-medium"
-                htmlFor={`${keyId}-choice`}
-              >
+              <label className="font-medium" htmlFor={`${keyId}-choice`}>
                 Sign-in
               </label>
               <Select
@@ -634,7 +634,7 @@ export function ConnectorDialog({
                 </SelectContent>
               </Select>
               {sharedSource && (
-                <p className="text-sm text-muted-foreground">
+                <p className="text-muted-foreground">
                   Agents will use your saved ticket source sign-in for{" "}
                   {sharedSource.account}.
                 </p>
@@ -690,7 +690,7 @@ export function ConnectorDialog({
         </>
       )}
       {connecting && browserStage === "checking" && (
-        <p className="text-sm text-muted-foreground" role="status">
+        <p className="text-muted-foreground" role="status">
           Checking the connection…
         </p>
       )}
@@ -709,7 +709,7 @@ export function ConnectorDialog({
             }
           />
           {(browserStage === "preparing" || browserStage === "opening") && (
-            <p className="text-sm text-muted-foreground" role="status">
+            <p className="text-muted-foreground" role="status">
               {browserStage === "preparing"
                 ? "Finding the sign-in page…"
                 : "Opening your browser…"}
@@ -868,8 +868,8 @@ export function Disclosure({
     <li>
       <DesktopIcon name={icon} size={16} />
       <div className="min-w-0 wrap-anywhere">
-        <strong className="block text-sm font-medium">{heading}</strong>
-        <div className="text-xs text-muted-foreground">{children}</div>
+        <strong className="block font-medium">{heading}</strong>
+        <div className="text-muted-foreground">{children}</div>
       </div>
     </li>
   );

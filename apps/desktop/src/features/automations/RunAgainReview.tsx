@@ -1,6 +1,7 @@
 import { useId, useState, type RefObject } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { ConnectorMark } from "@/features/settings/plugins/PluginsPicture";
@@ -11,7 +12,6 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { plural } from "@/lib/format";
-import { ArrowUpRight, ExternalLink, RotateCcw } from "@/lib/icons";
 import "./automations.css";
 import type { AutomationConnectorEffect } from "./client";
 
@@ -60,7 +60,7 @@ export function RunAgainReview({
       description="The new run may do these a second time. Check what isn’t confirmed first."
       primaryLabel="Run again"
       blockedReason={null}
-      primaryIcon={<RotateCcw />}
+      primaryIcon={<DesktopIcon name="RotateCcw" />}
       onSubmit={onRunAgain}
       busy={busy}
       preventDismiss={busy}
@@ -69,9 +69,9 @@ export function RunAgainReview({
       {linkFailure && <FailureAlert failure={linkFailure} size="compact" />}
       <Card asChild variant="summary">
         <section aria-labelledby={headingId}>
-          <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2">
+          <header className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-3 py-2">
             <h3 id={headingId} className="flex items-center gap-3 font-medium">
-              <ArrowUpRight className="size-4 shrink-0" aria-hidden />
+              <DesktopIcon name="ArrowUpRight" />
               The earlier run
             </h3>
             <span className="text-muted-foreground">{summary}</span>
@@ -88,7 +88,7 @@ export function RunAgainReview({
                       <ConnectorMark id={connector} />
                     </span>
                     <div className="min-w-0 wrap-anywhere">
-                      <div>{target}</div>
+                      <div className="font-medium">{target}</div>
                       <div className="text-muted-foreground">
                         {connectorName(connector)} · {tool.replaceAll("_", " ")}
                       </div>
@@ -120,7 +120,7 @@ export function RunAgainReview({
                         }}
                       >
                         Open
-                        <ExternalLink data-icon="inline-end" aria-hidden />
+                        <DesktopIcon name="ExternalLink" />
                       </Button>
                     )}
                   </div>

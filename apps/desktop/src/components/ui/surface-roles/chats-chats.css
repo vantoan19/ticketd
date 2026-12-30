@@ -2623,6 +2623,11 @@ button.chat-steps:hover .chat-step-command {
   color: var(--icon-foreground);
 }
 
+.chat-connector-status {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
 .chat-connector-preview dt {
   color: var(--muted-foreground);
 }

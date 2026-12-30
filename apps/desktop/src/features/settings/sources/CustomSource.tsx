@@ -162,7 +162,7 @@ export function ProgramSection({
           }
           onSubmit={() => void remove()}
         >
-          <p className="text-sm text-muted-foreground">
+          <p className="text-muted-foreground">
             The copy ticketd keeps of {confirmation.name} is deleted. Tickets it
             brought in stay.
           </p>

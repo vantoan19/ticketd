@@ -1134,7 +1134,7 @@ export function SourceCard({
             )}
             {!saved && pluginChoice && (
               <div className="flex flex-wrap items-center gap-2">
-                <p className="text-sm text-muted-foreground">
+                <p className="text-muted-foreground">
                   {sharedSignIn
                     ? `Using ${sharedSignIn.account} from Plugins.`
                     : `Use ${pluginChoice.account} from Plugins or enter a sign-in below.`}

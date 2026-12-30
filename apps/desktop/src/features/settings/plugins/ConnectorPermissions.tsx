@@ -269,9 +269,13 @@ export function ConnectorPermissions({
       {readFailure && (
         <FailureAlert size="compact" failure={readFailure} onRetry={retry} />
       )}
-      {!tools && !readFailure && <p role="status">Loading tool settings…</p>}
+      {!tools && !readFailure && (
+        <p className="plugin-read-message" role="status">
+          Loading tool settings…
+        </p>
+      )}
       {tools?.length === 0 && (
-        <p className="text-sm text-muted-foreground">No tools are available.</p>
+        <p className="plugin-read-message">No tools are available.</p>
       )}
       {tools && tools.length > 0 && (
         <SettingsList
@@ -346,7 +350,9 @@ export function ConnectorPermissions({
                           {selection && selection !== "mixed" && (
                             <ChoiceIcon choice={selection} />
                           )}
-                          {choiceLabel}
+                          <span className="connector-tool-choice-label">
+                            {choiceLabel}
+                          </span>
                           <span className="sr-only" id={`${groupId}-choice`}>
                             {selection === confirmedSelection
                               ? "Current choice"
@@ -374,11 +380,11 @@ export function ConnectorPermissions({
                               }}
                             >
                               <ChoiceIcon choice={value} />
-                              <span className="grid">
+                              <span className="connector-tool-choice-copy grid">
                                 {label}
                                 <span
                                   id={`${groupId}-${value}`}
-                                  className="text-xs text-muted-foreground"
+                                  className="text-muted-foreground"
                                 >
                                   {permissionHelp[value].description}
                                 </span>

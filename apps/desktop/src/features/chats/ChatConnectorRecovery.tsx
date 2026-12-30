@@ -127,7 +127,7 @@ export function ChatConnectorRecovery({
       {stopped ? (
         <>
           <p
-            className="text-sm text-muted-foreground"
+            className="chat-connector-status text-muted-foreground"
             role="status"
             tabIndex={-1}
             ref={statusMessage}
@@ -148,7 +148,7 @@ export function ChatConnectorRecovery({
         </>
       ) : connected && !dialog ? (
         <p
-          className="text-sm text-muted-foreground"
+          className="chat-connector-status text-muted-foreground"
           role="status"
           tabIndex={-1}
           ref={statusMessage}
@@ -165,7 +165,10 @@ export function ChatConnectorRecovery({
         />
       )}
       {missing && (
-        <p className="text-sm text-muted-foreground" role="status">
+        <p
+          className="chat-connector-status text-muted-foreground"
+          role="status"
+        >
           This connector is unavailable. Check Settings → Plugins.
         </p>
       )}

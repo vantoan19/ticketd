@@ -56,8 +56,8 @@ export function PluginFolderDrop({
       >
         <DesktopIcon name="Package" />
         <div className="min-w-0">
-          <p className="text-sm font-medium">Drop a plugin bundle here</p>
-          <p className="text-xs text-muted-foreground">
+          <p className="font-medium">Drop a plugin bundle here</p>
+          <p className="text-muted-foreground">
             .ticketd-plugin or .zip · Review before approval
           </p>
         </div>
@@ -73,7 +73,7 @@ export function PluginFolderDrop({
         </Button>
       </div>
       {!bundleOnly && (
-        <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+        <div className="plugin-folder-development flex flex-wrap items-baseline gap-1 text-muted-foreground">
           Developing a plugin?
           <Button
             ref={folderOpener}
@@ -352,7 +352,7 @@ export function PluginFolderDialog({
             }}
           />
           {!replacing && (
-            <p className="text-sm text-muted-foreground">
+            <p className="text-muted-foreground">
               Or run <code className="font-mono">ticketd plugin add PATH</code>{" "}
               in a terminal. It opens the same dialog here.
             </p>

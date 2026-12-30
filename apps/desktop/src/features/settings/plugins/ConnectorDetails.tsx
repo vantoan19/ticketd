@@ -343,7 +343,14 @@ export function ConnectorDetails({
             />
           )}
           {connector.host && (
-            <SettingsRow title="Connects to" description={connector.host} />
+            <SettingsRow
+              title="Connects to"
+              description={
+                <code className="wrap-anywhere font-mono">
+                  {connector.host}
+                </code>
+              }
+            />
           )}
           {(folderConnector || connector.sign_in !== "none_required") &&
             !connector.plugin_changes_pending &&
