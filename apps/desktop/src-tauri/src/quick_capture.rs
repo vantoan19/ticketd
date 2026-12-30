@@ -461,7 +461,16 @@ fn ensure_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     .disable_drag_drop_handler()
     .always_on_top(true)
     .skip_taskbar(true)
-    .visible(false);
+    .visible(false)
+    // A page that starts over has let go of its capture, and cannot say so.
+    .on_page_load(|window, payload| {
+        let app = window.app_handle();
+        if payload.event() == tauri::webview::PageLoadEvent::Started
+            && display_capture_stage(app) != DisplayCaptureStage::Idle
+        {
+            end_display_capture(app, &window);
+        }
+    });
     crate::with_main_browser_args(app, builder).build()
 }
 
@@ -517,6 +526,27 @@ fn make_room_for_picker(
     window.set_size(tauri::LogicalSize::new(WINDOW_WIDTH, PICKER_WINDOW_HEIGHT))?;
     center_on_active_monitor(app, window);
     Ok(())
+}
+
+/// Puts the window back as it was before the capture, in front and focused.
+fn end_display_capture(app: &AppHandle, window: &WebviewWindow) {
+    let state = app.state::<QuickCaptureState>();
+    if let Ok(mut stage) = state.display_capture.lock() {
+        *stage = DisplayCaptureStage::Idle;
+    }
+    let before = state
+        .place_before_capture
+        .lock()
+        .ok()
+        .and_then(|mut place| place.take());
+    if let Some((position, size)) = before {
+        let _ = window.set_size(size);
+        let _ = window.set_position(position);
+    }
+    let _ = window.set_content_protected(false);
+    let _ = window.show();
+    let _ = window.set_focus();
+    set_blur_guard(app, false);
 }
 
 /// Makes the window a small bar at the top of the display while it records.
@@ -866,19 +896,7 @@ pub fn quick_capture_set_display_capture(
         }
         DisplayCaptureStage::Recording => show_recording_bar(&app, &window).map_err(failed),
         DisplayCaptureStage::Idle => {
-            let before = state
-                .place_before_capture
-                .lock()
-                .ok()
-                .and_then(|mut place| place.take());
-            if let Some((position, size)) = before {
-                let _ = window.set_size(size);
-                let _ = window.set_position(position);
-            }
-            let _ = window.set_content_protected(false);
-            let _ = window.show();
-            let _ = window.set_focus();
-            set_blur_guard(&app, false);
+            end_display_capture(&app, &window);
             Ok(())
         }
     }

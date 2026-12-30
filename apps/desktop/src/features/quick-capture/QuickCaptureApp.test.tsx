@@ -152,8 +152,16 @@ describe("QuickCaptureApp", () => {
     const stopButton = await screen.findByRole("button", { name: "Stop" });
     fireEvent.keyDown(stopButton, { key: "Escape" });
     expect(client.hide).not.toHaveBeenCalled();
+    // fireEvent answers false when the page keeps the engine from acting on it.
+    expect(fireEvent.keyDown(stopButton, { key: "F5" })).toBe(false);
+    expect(fireEvent.keyDown(stopButton, { key: "r", ctrlKey: true })).toBe(
+      false,
+    );
+    expect(fireEvent.contextMenu(stopButton)).toBe(false);
+    expect(fireEvent.keyDown(stopButton, { key: "Enter" })).toBe(true);
     await user.click(stopButton);
     await screen.findByRole("button", { name: "Preview recording-1.mp4" });
+    expect(fireEvent.contextMenu(document.body)).toBe(true);
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
     await user.click(
       screen.getByRole("button", { name: "Save to Scratchpad" }),
@@ -226,6 +234,27 @@ describe("QuickCaptureApp", () => {
       expect(client.captureScreenshot).not.toHaveBeenCalled();
     },
   );
+
+  it("attaches only videos ticketd can play", async () => {
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, {
+        createObjectURL: () => "blob:recording",
+        revokeObjectURL: vi.fn(),
+      }),
+    );
+    render(<QuickCaptureApp client={makeClient()} />);
+    fireEvent.change(screen.getByLabelText("Attach images or videos"), {
+      target: {
+        files: [
+          new File(["a"], "clip.mkv", { type: "video/x-matroska" }),
+          new File(["b"], "phone.mov", { type: "video/quicktime" }),
+        ],
+      },
+    });
+    await screen.findByRole("button", { name: "Preview phone.mov" });
+    expect(screen.queryByText("clip.mkv")).toBeNull();
+  });
 
   it("offers Record only where the page can capture the screen", async () => {
     render(<QuickCaptureApp client={makeClient()} />);

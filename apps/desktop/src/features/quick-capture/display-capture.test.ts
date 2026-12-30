@@ -1,6 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { defaultQuickCaptureClient } from "./client";
 import { startDisplayRecording, takeDisplayPicture } from "./display-capture";
+
+const stages: string[] = [];
+vi.mock("@/lib/api/bridge-failure", async (real) => ({
+  ...(await real<object>()),
+  invoke: async (_: string, { stage }: { stage: string }) => {
+    stages.push(stage);
+  },
+}));
 
 const MB = 1024 * 1024;
 
@@ -12,6 +21,11 @@ class FakeRecorder {
   ondataavailable: (event: { data: Blob }) => void = () => {};
   onstop: () => void = () => {};
   onerror: () => void = () => {};
+  /** As the engine does it: the error, then what it has, then the stop. */
+  fail() {
+    this.onerror();
+    this.stop();
+  }
   constructor(
     _: MediaStream,
     readonly options: {
@@ -39,6 +53,7 @@ const track = Object.assign(new EventTarget(), { stop: vi.fn() });
 const getDisplayMedia = vi.fn();
 
 beforeEach(() => {
+  stages.length = 0;
   track.stop.mockClear();
   getDisplayMedia.mockReset().mockResolvedValue({
     getTracks: () => [track],
@@ -47,7 +62,10 @@ beforeEach(() => {
   vi.stubGlobal("MediaRecorder", FakeRecorder);
   vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia } });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 test("closing the picker is not a failure", async () => {
   getDisplayMedia.mockRejectedValue(new DOMException("no", "NotAllowedError"));
@@ -66,6 +84,7 @@ test.each([
     "the recorded window closing",
     () => track.dispatchEvent(new Event("ended")),
   ],
+  ["an engine error", () => FakeRecorder.last.fail()],
 ])("%s ends the recording and lets go of the screen", async (_, end) => {
   const recording = await startDisplayRecording(MB);
   FakeRecorder.last.write(10);
@@ -89,4 +108,38 @@ test("a recording stops by itself while it still fits the upload limit", async (
   const { file, reachedLimit } = await recording!.finished;
   expect(reachedLimit).toBe(true);
   expect(file.size).toBeLessThanOrEqual(20 * MB);
+});
+
+test("a window that closes before it is drawn does not leave Screenshot waiting", async () => {
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockReturnValue(
+    new Promise(() => {}),
+  );
+  const picture = takeDisplayPicture();
+  const refused = expect(picture).rejects.toThrow(
+    "The screen gave no picture.",
+  );
+  await vi.waitFor(() => expect(HTMLMediaElement.prototype.play).toBeCalled());
+  track.dispatchEvent(new Event("ended"));
+  await refused;
+  expect(track.stop).toHaveBeenCalled();
+});
+
+test("the window is put back last, however a capture ends", async () => {
+  const { captureDisplay, recordDisplay } = defaultQuickCaptureClient;
+
+  const recording = await recordDisplay(MB);
+  expect(stages).toEqual(["picking", "recording"]);
+  recording!.stop();
+  await recording!.finished;
+  expect(stages).toEqual(["picking", "recording", "idle"]);
+
+  const cancelled = new DOMException("no", "NotAllowedError");
+  const refused = new DOMException("no", "NotReadableError");
+  for (const reason of [cancelled, refused])
+    for (const capture of [captureDisplay, () => recordDisplay(MB)]) {
+      stages.length = 0;
+      getDisplayMedia.mockRejectedValue(reason);
+      await capture().catch(() => {});
+      expect(stages).toEqual(["picking", "idle"]);
+    }
 });

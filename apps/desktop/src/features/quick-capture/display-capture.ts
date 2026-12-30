@@ -27,10 +27,21 @@ const BITS_PER_SECOND = 2_500_000;
 const KEY_FRAME_MS = 1000;
 /** Room for what a busy screen writes between two key frames. */
 const HEADROOM_BYTES = 4 * 1024 * 1024;
-/** MP4 plays everywhere ticketd runs; WebM is what older engines can write. */
-const RECORDING_TYPES = ["video/mp4;codecs=avc1", "video/mp4", "video/webm"];
+/**
+ * MP4 plays everywhere ticketd runs; WebM is what older engines can write. avc3
+ * keeps the frame size beside the frames, so a window resized while it is
+ * recorded still plays; avc1 writes it once, for the first size.
+ */
+const RECORDING_TYPES = [
+  "video/mp4;codecs=avc3",
+  "video/mp4;codecs=avc1",
+  "video/mp4",
+  "video/webm",
+];
 /** Lets the picker leave the screen before the picture is taken. */
 const PICKER_LEAVES_MS = 300;
+/** A window that closes, or never draws, would otherwise be waited for forever. */
+const FIRST_FRAME_MS = 5000;
 
 /** What the person picked, or null when they closed the picker. */
 async function pickDisplay(): Promise<MediaStream | null> {
@@ -57,7 +68,14 @@ export async function takeDisplayPicture(): Promise<File | null> {
     const video = document.createElement("video");
     video.muted = true;
     video.srcObject = stream;
-    await video.play();
+    await Promise.race([
+      video.play(),
+      new Promise((_, fail) => {
+        const gone = () => fail(new Error("The screen gave no picture."));
+        stream.getVideoTracks()[0]?.addEventListener("ended", gone);
+        setTimeout(gone, FIRST_FRAME_MS);
+      }),
+    ]);
     await new Promise((done) => setTimeout(done, PICKER_LEAVES_MS));
     const canvas = document.createElement("canvas");
     canvas.width = video.videoWidth;
@@ -107,10 +125,7 @@ export async function startDisplayRecording(
             stop();
           }
         };
-        recorder.onerror = () => {
-          release(stream);
-          fail(new Error("The screen recording stopped unexpectedly."));
-        };
+        // An error stops the recorder too, after it hands over what it has.
         recorder.onstop = () => {
           release(stream);
           if (!size) return fail(new Error("Nothing was recorded."));

@@ -122,6 +122,11 @@ it("takes the title from a note's first line and keeps the rest", () => {
     title: "Sample pack",
     body: "![a](ticketd://attachment/w/a)\n\nThree papers.",
   });
+  const recording = "[recording-1.mp4](ticketd://attachment/w/b)";
+  expect(fromNote(`${recording}\nSlow save`)).toEqual({
+    title: "Slow save",
+    body: recording,
+  });
   const long = "x".repeat(1200);
   expect(fromNote(long)).toEqual({ title: "x".repeat(1000), body: long });
 });

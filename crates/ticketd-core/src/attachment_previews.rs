@@ -1512,7 +1512,7 @@ pub(crate) fn classify(header: &[u8]) -> Option<&'static str> {
             && size <= header.len()
             && matches!(
                 header.get(8..12)?,
-                b"isom" | b"iso2" | b"mp41" | b"mp42" | b"avc1" | b"M4V " | b"M4A "
+                b"isom" | b"iso2" | b"mp41" | b"mp42" | b"avc1" | b"M4V " | b"M4A " | b"qt  "
             )
         {
             return Some(if header.get(8..12) == Some(b"M4A ") {

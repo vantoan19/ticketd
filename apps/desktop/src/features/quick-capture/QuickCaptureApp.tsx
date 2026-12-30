@@ -56,9 +56,12 @@ const VIDEO_TYPES: Record<string, string> = {
   webm: "video/webm",
 };
 
-/** The image or video type of a file, or null when it is neither. */
+/**
+ * The image or video type of a file, or null when it is neither. A video goes by
+ * its extension, as the saved file does: other kinds could not be played.
+ */
 function mediaType(file: File): string | null {
-  if (/^(image|video)\//.test(file.type)) return file.type;
+  if (file.type.startsWith("image/")) return file.type;
   const extension = /\.(\w+)$/.exec(file.name)?.[1]?.toLowerCase() ?? "";
   if (/^(png|jpe?g|webp|gif|bmp|avif)$/.test(extension)) return "image/png";
   return VIDEO_TYPES[extension] ?? null;
@@ -265,6 +268,25 @@ export function QuickCaptureApp({
     }, 0);
     return () => window.clearTimeout(timer);
   }, [focusRequest]);
+
+  // Reloading the page would lose the draft and what is being captured.
+  useEffect(() => {
+    if (!capturing) return;
+    const keep = (event: globalThis.KeyboardEvent | MouseEvent) => {
+      const reloads =
+        !("key" in event) ||
+        event.key === "F5" ||
+        ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "r");
+      if (reloads) event.preventDefault();
+    };
+    window.addEventListener("keydown", keep, true);
+    // The engine's own menu offers Refresh.
+    window.addEventListener("contextmenu", keep, true);
+    return () => {
+      window.removeEventListener("keydown", keep, true);
+      window.removeEventListener("contextmenu", keep, true);
+    };
+  }, [capturing]);
 
   // Dynamically resize the frameless native window to fit content cleanly.
   useEffect(() => {
@@ -1036,7 +1058,7 @@ export function QuickCaptureApp({
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/*,video/*"
+            accept={`image/*,.${Object.keys(VIDEO_TYPES).join(",.")}`}
             multiple
             hidden
             aria-label="Attach images or videos"
