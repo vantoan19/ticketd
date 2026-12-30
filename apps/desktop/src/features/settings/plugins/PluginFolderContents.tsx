@@ -81,7 +81,7 @@ export function PluginFolderContents({
           {programs.length ? (
             <PluginProgramWarning programs={programs} />
           ) : (
-            <Alert presentation="callout" role="note">
+            <Alert role="note">
               <AlertDescription>
                 No plugin code runs on this computer. Agents reach the service’s
                 server through ticketd.
@@ -180,7 +180,7 @@ export function PluginProgramWarning({
   programs: PluginProgram[];
 }) {
   return (
-    <Alert presentation="callout" tone="attention" role="note">
+    <Alert tone="attention" role="note">
       <AlertDescription>
         This plugin runs a program on this computer as you, with access to your
         files and the network. If this program uses a key, an agent that runs

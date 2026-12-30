@@ -312,6 +312,8 @@
   gap: 8px;
 }
 
-[data-folder-review] .settings-list-row {
-  padding: 8px 12px;
+[data-folder-review] {
+  --set-row: 8px;
+  --set-inset: 12px;
+  --set-line: 6px;
 }
