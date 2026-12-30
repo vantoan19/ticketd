@@ -1,5 +1,3 @@
-import { DesktopIcon } from "@/components/ui/desktop-icon";
-import { IconButton } from "@/components/ui/icon-button";
 import {
   SidebarMenu,
   SidebarMenuButton,
@@ -22,16 +20,14 @@ export function SidebarAgentsList({
   agents,
   agentChats,
   work,
-  current,
+  open,
   onOpen,
-  onOpenDirectory,
 }: {
   agents: NonNullable<AgentReads["agents"]["value"]>;
   agentChats: NonNullable<AgentReads["agentChats"]["value"]>;
   work: NonNullable<AgentReads["work"]["value"]>;
-  current: AgentRoute | null;
+  open: string | null;
   onOpen: (route: AgentRoute) => void;
-  onOpenDirectory: () => void;
 }) {
   const chats = useChatList("active", true);
   const recentFirst = useRecentFirst();
@@ -42,52 +38,33 @@ export function SidebarAgentsList({
     work,
     unavailable: new Map(),
   });
-  const open = current?.page === "home" ? current.agentId : null;
   const shown = recentFirst(agents).filter(
     (agent, index) => index < SHOWN || agent.id === open,
   );
   return (
-    <div className="sidebar-group">
-      <div className="sidebar-heading">
-        <button
-          type="button"
-          className="sidebar-heading-link"
-          onClick={onOpenDirectory}
-        >
-          Personal Agents
-        </button>
-        <IconButton
-          label="New Agent"
-          size="icon-row-action"
-          onClick={() => onOpen({ page: "new" })}
-        >
-          <DesktopIcon name="Plus" />
-        </IconButton>
-      </div>
-      <nav aria-label="Personal Agents" className="sidebar-nav">
-        <SidebarMenu>
-          {shown.map((agent) => {
-            const needs = activity.get(agent.id)?.now.kind === "needs";
-            return (
-              <SidebarMenuItem key={agent.id}>
-                <SidebarMenuButton
-                  isActive={agent.id === open}
-                  onClick={() => onOpen({ page: "home", agentId: agent.id })}
-                >
-                  <AgentFace agent={agent} size={18} />{" "}
-                  <Tooltip content={agent.name} overflowOnly>
-                    <span className="sidebar-label">{agent.name}</span>
-                  </Tooltip>
-                  <span className="sidebar-count">
-                    {needs && <span className="sr-only">Needs you</span>}
-                    <span>@{agent.handle}</span>
-                  </span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            );
-          })}
-        </SidebarMenu>
-      </nav>
-    </div>
+    <nav aria-label="Personal Agents" className="sidebar-nav">
+      <SidebarMenu>
+        {shown.map((agent) => {
+          const needs = activity.get(agent.id)?.now.kind === "needs";
+          return (
+            <SidebarMenuItem key={agent.id}>
+              <SidebarMenuButton
+                isActive={agent.id === open}
+                onClick={() => onOpen({ page: "home", agentId: agent.id })}
+              >
+                <AgentFace agent={agent} size={18} />{" "}
+                <Tooltip content={agent.name} overflowOnly>
+                  <span className="sidebar-label">{agent.name}</span>
+                </Tooltip>
+                <span className="sidebar-count">
+                  {needs && <span className="sr-only">Needs you</span>}
+                  <span>@{agent.handle}</span>
+                </span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          );
+        })}
+      </SidebarMenu>
+    </nav>
   );
 }

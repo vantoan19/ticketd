@@ -2314,10 +2314,6 @@ function AppContent() {
                                         createDisabledReason
                                       }
                                       counts={counts}
-                                      hasTickets={
-                                        workspace.tickets.length > 0 ||
-                                        (counts?.total ?? 0) > 0
-                                      }
                                       view={view}
                                       workflowProject={
                                         view === "workflow"

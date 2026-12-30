@@ -63,6 +63,7 @@ function mount(over: {
   activePlan?: string;
   signal?: FakeChangeSignal;
   projects?: { id: string; name: string; paths: string[] }[];
+  activeProject?: string;
 }) {
   const attention = {
     entries: Array.from({ length: over.unread ?? 0 }, (_, id) => ({
@@ -85,7 +86,7 @@ function mount(over: {
   const createTriggerRef = { current: null };
   const navigation = {
     kind: "all" as const,
-    project: "all",
+    project: over.activeProject ?? "all",
     plan: over.activePlan ?? "",
   };
   const projects = (over.projects ?? []) as never;
@@ -101,7 +102,6 @@ function mount(over: {
                 onOpenPalette={onOpenPalette}
                 createDisabledReason={null}
                 counts={null}
-                hasTickets
                 setView={setView}
                 projects={projects}
                 plans={plans}
@@ -166,6 +166,43 @@ test("renders the Desktop 70 wordmark, search jump hint, and section hierarchy",
   expect(screen.getByRole("button", { name: "Projects" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Plans" })).toBeTruthy();
   expect(screen.getByText("Context").className).toContain("sidebar-heading");
+});
+
+test("opens each primary and Context destination from its own row", () => {
+  const setView = vi.fn();
+  mount({ setView });
+  const primary = within(
+    screen.getByRole("navigation", { name: "Workspace views" }),
+  );
+  expect(
+    primary.getAllByRole("button").map((row) => row.textContent?.trim()),
+  ).toEqual([
+    "Today",
+    "Inbox",
+    "All tickets",
+    "Chats",
+    "Whiteboard",
+    "Automations",
+  ]);
+  const context = within(screen.getByRole("navigation", { name: "Context" }));
+  expect(
+    context.getAllByRole("button").map((row) => row.textContent?.trim()),
+  ).toEqual(["Documents", "Artifacts", "Files"]);
+  fireEvent.click(primary.getByRole("button", { name: "Whiteboard" }));
+  fireEvent.click(context.getByRole("button", { name: "Files" }));
+  expect(setView.mock.calls).toEqual([["whiteboards"], ["attachments"]]);
+});
+
+test("a selected Plan takes precedence over the retained Project scope", () => {
+  const { container } = mount({
+    activeProject: "project",
+    activePlan: "plan",
+    projects: [{ id: "project", name: "Studio", paths: [] }],
+    plans: [{ id: "plan", name: "Launch", archived: false }],
+  });
+  expect(
+    Array.from(container.querySelectorAll('[aria-current="page"]')),
+  ).toEqual([screen.getByRole("button", { name: "Launch" })]);
 });
 
 test("stays still when its parent re-renders with unchanged props", () => {
