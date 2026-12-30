@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import {
@@ -245,6 +246,87 @@ test("keeps the focused output anchored as its Step changes above it", async () 
   size(box, 400, 1500);
   resized(column);
   expect(box.scrollTop).toBe(580);
+});
+
+test("keeps a focused result in view when the window shrinks", async () => {
+  vi.stubGlobal("innerHeight", 800);
+  const frame = () =>
+    act(async () => {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+    });
+  try {
+    const user = userEvent.setup();
+    const { box, column, view } = setup();
+    size(box, 600, 1000);
+    resized(column);
+    const rect = (top: number, height: number) =>
+      ({ top, height, bottom: top + height }) as DOMRect;
+    let earlier = 0;
+    const trigger = view.getByRole("button", { name: "Expand Step" });
+    trigger.getBoundingClientRect = () =>
+      rect(920 + earlier - box.scrollTop, 20);
+    const body = document.getElementById("step-body")!;
+    body.getBoundingClientRect = () => rect(940 + earlier - box.scrollTop, 100);
+    const action = document.createElement("button");
+    action.type = "button";
+    action.textContent = "Copy SHA";
+    action.getBoundingClientRect = () =>
+      rect(1000 + earlier - box.scrollTop, 28);
+    body.append(action);
+
+    await user.tab();
+    expect(document.activeElement).toBe(trigger);
+    await user.keyboard("{Enter}");
+    size(box, 580, 1150);
+    resized(box);
+    await frame();
+    await user.tab();
+    await frame();
+    expect(document.activeElement).toBe(action);
+    expect(body.getBoundingClientRect().bottom).toBe(580);
+    const beforeResize = box.scrollTop;
+
+    vi.stubGlobal("innerHeight", 795);
+    size(box, 575, 1150);
+    fireEvent.resize(window);
+    resized(box);
+    expect(box.scrollTop).toBe(beforeResize);
+
+    // A dock change by itself keeps the reading offset.
+    size(box, 500, 1150);
+    resized(box);
+    expect(box.scrollTop).toBe(beforeResize);
+    size(box, 575, 1150);
+    resized(box);
+
+    vi.stubGlobal("innerHeight", 600);
+    size(box, 410, 1300);
+    fireEvent.resize(window);
+    resized(box);
+    await frame();
+    expect(document.activeElement).toBe(action);
+    expect(action.getBoundingClientRect().bottom).toBeLessThanOrEqual(410);
+    expect(body.getBoundingClientRect().bottom).toBe(410);
+
+    // Subsequent Steps preserve the corrected reading offset.
+    earlier = 36;
+    size(box, 410, 1336);
+    resized(column);
+    expect(body.getBoundingClientRect().bottom).toBe(410);
+
+    // An explicit wheel scroll releases the disclosure, even with focus held.
+    wheelUp(box, 430);
+    vi.stubGlobal("innerHeight", 580);
+    size(box, 390, 1336);
+    fireEvent.resize(window);
+    resized(box);
+    expect(document.activeElement).toBe(action);
+    expect(box.scrollTop).toBe(430);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 test("opening a short result reveals its body through every frame of the Jump strip", () => {

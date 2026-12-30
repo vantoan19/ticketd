@@ -141,6 +141,37 @@ function revealDisclosure(
   return needed > 0;
 }
 
+function revealFocusedDisclosure(
+  box: HTMLElement,
+  focused: Element,
+  trigger: Element,
+  detail: HTMLElement,
+) {
+  const top = box.getBoundingClientRect().top + box.clientTop;
+  const height = box.clientHeight;
+  const bottom = top + height;
+  const focus = focused.getBoundingClientRect();
+  if (focus.top >= top && focus.bottom <= bottom) return false;
+  if (focus.height > height && focus.top < bottom && focus.bottom > top)
+    return false;
+
+  const body = detail.getBoundingClientRect();
+  const cardTop = Math.min(
+    trigger.getBoundingClientRect().top,
+    body.top,
+    focus.top,
+  );
+  const cardBottom = Math.max(body.bottom, focus.bottom);
+  const cardFits = cardBottom - cardTop <= height;
+  const targetTop = cardFits ? cardTop : focus.top;
+  const targetBottom = cardFits
+    ? cardBottom
+    : Math.min(focus.bottom, focus.top + height);
+  const offset = box.scrollTop;
+  box.scrollTop += targetTop < top ? targetTop - top : targetBottom - bottom;
+  return box.scrollTop !== offset;
+}
+
 /** Keeps where the Chat is now, for when it reopens this session. */
 function remember(
   chatId: string,
@@ -373,12 +404,20 @@ export function useTranscriptScroll(
   useEffect(() => {
     const box = root.current;
     if (!box || !column || typeof ResizeObserver === "undefined") return;
+    let windowWidth = window.innerWidth;
+    let windowHeight = window.innerHeight;
     let revealFrame: number | undefined;
     const cancelRevealFrame = () => {
       if (revealFrame !== undefined) cancelAnimationFrame(revealFrame);
       revealFrame = undefined;
     };
     const observer = new ResizeObserver(() => {
+      // Keep the reading offset for dock and content changes. A smaller
+      // window can otherwise leave the held keyboard focus outside the pane.
+      const windowShrank =
+        window.innerWidth < windowWidth || window.innerHeight < windowHeight;
+      windowWidth = window.innerWidth;
+      windowHeight = window.innerHeight;
       let revealed = false;
       if (follows.current) {
         box.scrollTop = box.scrollHeight;
@@ -421,6 +460,16 @@ export function useTranscriptScroll(
                 disclosure.current = null;
               }
             });
+          }
+        }
+        const held = heldDisclosure.current;
+        const focused = anchor.current.element;
+        if (windowShrank && held && focused === document.activeElement) {
+          const body = document.getElementById(held.bodyId);
+          if (body && box.contains(body)) {
+            revealed =
+              revealFocusedDisclosure(box, focused, held.trigger, body) ||
+              revealed;
           }
         }
         lastTop.current = box.scrollTop;
