@@ -5066,23 +5066,21 @@ test.each(["standard", "summary"] as const)(
 
       act(() => {
         client.push(chatId, stepItem("lint", lint));
-        client.push(
-          chatId,
-          inTurn({
-            id: "files",
-            at,
-            kind: "files",
-            state: "ended",
-            files: [
-              {
-                path: "src/auth/limiter.ts",
-                open_path: "/work/src/auth/limiter.ts",
-                kind: "modified",
-                confirmed: true,
-              },
-            ],
-          }),
-        );
+        client.push(chatId, {
+          id: "files",
+          at,
+          kind: "files",
+          turn_id: "t1",
+          state: "ended",
+          files: [
+            {
+              path: "src/auth/limiter.ts",
+              open_path: "/work/src/auth/limiter.ts",
+              kind: "modified",
+              confirmed: true,
+            },
+          ],
+        });
         client.push(
           chatId,
           inTurn({
